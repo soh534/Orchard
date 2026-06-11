@@ -1,0 +1,18 @@
+# Runtime state and logs (state-dir pattern; never in git)
+state.json
+*.log
+*.old
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# .NET
+bin/
+obj/
+
+# Secrets -- API keys NEVER in git
+*.secret
+.env
+secrets.json
