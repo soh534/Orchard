@@ -16,3 +16,9 @@ obj/
 *.secret
 .env
 secrets.json
+
+# Local private data (e.g. exported conversations) -- never in git
+.local/
+
+# Market data cache -- regenerable via run_backtest.py --fetch
+data/
