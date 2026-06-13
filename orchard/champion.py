@@ -23,7 +23,11 @@ def decide(closes: pd.DataFrame, universe: list[str], top_n: int,
     Returns target weights summing to 1.0; unfilled goes to cash.
     """
     px = closes[universe]
-    mkt = px.mean(axis=1)
+    # Regime gate on an equal-weight RETURN index (rebase each name to its
+    # first value, then average) — NOT a mean of price levels, which would let
+    # high-priced names dominate the proxy (Block-0 R5 fix).
+    rebased = px / px.apply(lambda c: c[c.first_valid_index()])
+    mkt = rebased.mean(axis=1)
     if mkt.iloc[-1] < mkt.rolling(GATE_MA_DAYS).mean().iloc[-1]:
         return {cash: 1.0}  # risk-off: gate failed, everything to T-bills
 

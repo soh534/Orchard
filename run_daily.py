@@ -50,11 +50,13 @@ def run_book(book, lines):
     paper.journal(name, {"event": "mark", "asof": f"{asof:%Y-%m-%d}", "value": round(value, 2)})
     paper.save_state(name, state)
 
-    # gate diagnostic
+    # gate diagnostic (equal-weight return index, matches decide())
     uni = book["universe"](asof)
-    mkt = closes[uni].mean(axis=1)
-    gate_on = mkt.iloc[-1] >= mkt.rolling(GATE_MA_DAYS).mean().iloc[-1]
-    margin = mkt.iloc[-1] / mkt.rolling(GATE_MA_DAYS).mean().iloc[-1] - 1
+    sub = closes[uni]
+    mkt = (sub / sub.apply(lambda c: c[c.first_valid_index()])).mean(axis=1)
+    ma = mkt.rolling(GATE_MA_DAYS).mean()
+    gate_on = mkt.iloc[-1] >= ma.iloc[-1]
+    margin = mkt.iloc[-1] / ma.iloc[-1] - 1
 
     lines += [f"## {book['label']}", "",
               f"- **Value:** ${value:,.2f}  ({status})",
