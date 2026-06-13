@@ -1,10 +1,8 @@
-"""Daily paper-portfolio heartbeat for champion v5.
+"""Daily paper-portfolio heartbeat — runs every book in orchard/books.py.
 
-Run any time (idempotent): refreshes prices, marks the book to market,
-rebalances if a new month-end has passed, journals everything, and writes a
+Idempotent: refreshes prices, marks each book to market, rebalances any book
+whose next month-end has passed, journals everything, writes a combined
 plain-words brief to data/state/brief_latest.md (also printed).
-
-First run: initializes a $10,000 paper book at the latest close.
 """
 
 import sys
@@ -12,65 +10,74 @@ from datetime import datetime
 
 import pandas as pd
 
-from orchard import paper
-from orchard.champion import CASH, decide_v5, signal_table
-from orchard.data import UNIVERSE, PriceStore, fetch
+from orchard import books, paper
+from orchard.champion import CASH, GATE_MA_DAYS, decide
+from orchard.data import fetch
 
 START_VALUE = 10_000.0
+
+
+def month_ends(index):
+    return pd.DatetimeIndex(index.to_series().groupby(index.to_period("M")).max())
+
+
+def run_book(book, lines):
+    closes = book["closes"]
+    name, top_n = book["name"], book["top_n"]
+    asof = closes.index[-1]
+    prices = closes.loc[asof]
+    mes = month_ends(closes.index)
+
+    state = paper.load_state(name)
+    if state is None:
+        uni = book["universe"](asof)
+        weights = decide(closes.loc[:asof], uni, top_n)
+        state = {"cash": START_VALUE, "positions": {}, "last_rebalance": None}
+        state = paper.rebalance(name, state, weights, prices, f"{asof:%Y-%m-%d}")
+        status = f"initialized ${START_VALUE:,.0f}"
+    else:
+        last_rb = pd.Timestamp(state["last_rebalance"])
+        due = [d for d in mes if d > last_rb and d <= asof]
+        if due:
+            uni = book["universe"](due[-1])
+            weights = decide(closes.loc[:due[-1]], uni, top_n)
+            state = paper.rebalance(name, state, weights, closes.loc[due[-1]], f"{due[-1]:%Y-%m-%d}")
+            status = f"rebalanced for {due[-1]:%Y-%m-%d}"
+        else:
+            status = "no trade (between month-ends)"
+
+    value = paper.mark_to_market(state, prices)
+    paper.journal(name, {"event": "mark", "asof": f"{asof:%Y-%m-%d}", "value": round(value, 2)})
+    paper.save_state(name, state)
+
+    # gate diagnostic
+    uni = book["universe"](asof)
+    mkt = closes[uni].mean(axis=1)
+    gate_on = mkt.iloc[-1] >= mkt.rolling(GATE_MA_DAYS).mean().iloc[-1]
+    margin = mkt.iloc[-1] / mkt.rolling(GATE_MA_DAYS).mean().iloc[-1] - 1
+
+    lines += [f"## {book['label']}", "",
+              f"- **Value:** ${value:,.2f}  ({status})",
+              f"- **Gate:** {'ON — invested' if gate_on else 'OFF — all T-bills'} "
+              f"({margin:+.1%} vs 200-day average)",
+              "- **Holdings:**"]
+    held = sorted(state["positions"].items(), key=lambda kv: -kv[1] * prices.get(kv[0], 0))
+    for t, n in held:
+        v = n * prices[t]
+        label = "T-bills (cash)" if t == CASH else t
+        lines.append(f"    - {label}: ${v:,.0f} ({v / value:.0%})")
+    lines.append("")
+
 
 if "--no-fetch" not in sys.argv:
     print("refreshing prices...", flush=True)
     fetch()
 
-store = PriceStore()
-closes = store.closes.dropna(how="all")
-asof = closes.index[-1]
-prices = closes.loc[asof]
-month_ends = store.month_ends()
-
-state = paper.load_state()
-lines = [f"# Orchard paper brief — data through {asof:%Y-%m-%d}",
-         f"_generated {datetime.now():%Y-%m-%d %H:%M} local_", ""]
-
-if state is None:
-    weights = decide_v5(closes, UNIVERSE)
-    state = {"cash": START_VALUE, "positions": {}, "last_rebalance": None}
-    state = paper.rebalance(state, weights, prices, f"{asof:%Y-%m-%d}")
-    lines.append(f"**Initialized** paper book with ${START_VALUE:,.0f}.")
-else:
-    last_rb = pd.Timestamp(state["last_rebalance"])
-    due = [d for d in month_ends if d > last_rb and d <= asof]
-    if due:
-        weights = decide_v5(store.window(due[-1]), UNIVERSE)
-        state = paper.rebalance(state, weights, closes.loc[due[-1]], f"{due[-1]:%Y-%m-%d}")
-        lines.append(f"**Rebalanced** on schedule for month-end {due[-1]:%Y-%m-%d}.")
-
-value = paper.mark_to_market(state, prices)
-paper.journal({"event": "mark", "asof": f"{asof:%Y-%m-%d}", "value": round(value, 2)})
-paper.save_state(state)
-
-sig = signal_table(closes, UNIVERSE)
-gate = "ON (invested)" if sig.attrs["gate_on"] else "OFF (cash)"
-lines += [f"**Book value:** ${value:,.2f}", "",
-          f"**Regime gate:** {gate} — market is {sig.attrs['gate_margin']:+.1%} vs its 200-day average.", "",
-          "**Holdings:**"]
-for t, n in sorted(state["positions"].items(), key=lambda kv: -kv[1] * prices.get(kv[0], 0)):
-    v = n * prices[t]
-    label = "T-bills (parked cash)" if t == CASH else t
-    lines.append(f"- {label}: ${v:,.2f} ({v / value:.0%})")
-
-lines += ["", "**Signal board (top 8 by quiet strength):**",
-          "", "| rank | ticker | score | 12-1 return | volatility |", "|---|---|---|---|---|"]
-for i, (t, row) in enumerate(sig.head(8).iterrows(), 1):
-    held = " ←held" if t in state["positions"] else ""
-    lines.append(f"| {i} | {t}{held} | {row.score:.2f} | {row.mom_12_1:+.0%} | {row.vol:.0%} |")
-
-nxt = [d for d in month_ends if d > asof]
-nxt_str = f"{nxt[0]:%Y-%m-%d}" if nxt else "next month-end"
-lines += ["", f"**Next scheduled decision:** {nxt_str}. Between now and then the system deliberately does nothing."]
+lines = [f"# Orchard paper brief — {datetime.now():%Y-%m-%d %H:%M} local", ""]
+for book in books.all_books():
+    run_book(book, lines)
 
 brief = "\n".join(lines)
 paper.STATE_DIR.mkdir(parents=True, exist_ok=True)
 (paper.STATE_DIR / "brief_latest.md").write_text(brief, encoding="utf-8")
-print()
-print(brief)
+print("\n" + brief)
