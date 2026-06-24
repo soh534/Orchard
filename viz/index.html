@@ -1,0 +1,187 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Market Explorer</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="data.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d0f12; color: #e6e6e6;
+         font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif; }
+  #bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+         padding: 8px 12px; background: #15181d; border-bottom: 1px solid #262b33; }
+  .grp { display: flex; gap: 6px; align-items: center; }
+  .grp label { color: #9aa3ad; }
+  select, button { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
+                   border-radius: 5px; padding: 3px 7px; font: inherit; }
+  button { cursor: pointer; }
+  #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
+  #slider { width: 360px; }
+  #map { width: 100vw; height: calc(100vh - 50px); display: block; }
+  .leaf text { font: 9px sans-serif; fill: #0d0f12; pointer-events: none;
+               paint-order: stroke; }
+  .sector-label { font: 10px sans-serif; fill: #cfd6de; font-weight: 600;
+                  text-transform: uppercase; letter-spacing: .04em; pointer-events: none; }
+  #tip { position: fixed; pointer-events: none; background: #20242b; color: #e6e6e6;
+         border: 1px solid #3a424d; border-radius: 6px; padding: 6px 9px; font-size: 12px;
+         opacity: 0; transition: opacity .08s; z-index: 9; }
+  #tip b { color: #fff; }
+  .muted { color: #6b7480; }
+</style>
+
+<div id="bar">
+  <div class="grp">
+    <button id="play">▶</button>
+    <input id="slider" type="range" min="0" value="0">
+    <span id="date">—</span>
+  </div>
+  <div class="grp">
+    <label>window</label>
+    <select id="window">
+      <option value="1">1 day</option>
+      <option value="5">1 week</option>
+      <option value="21" selected>1 month</option>
+      <option value="63">3 months</option>
+      <option value="126">6 months</option>
+      <option value="252">1 year</option>
+    </select>
+  </div>
+  <div class="grp">
+    <label>size</label>
+    <select id="sizeMetric"></select>
+    <label><input type="checkbox" id="sizeLog" checked> log</label>
+  </div>
+  <div class="grp">
+    <label>color</label>
+    <select id="colorMetric"></select>
+    <label><input type="checkbox" id="colorZero" checked> center 0</label>
+  </div>
+  <div class="grp muted" id="status"></div>
+</div>
+<svg id="map"></svg>
+<div id="tip"></div>
+
+<script>
+const D = window.MARKET_DATA;
+const stocks = D.stocks, dates = D.dates;
+
+// --- METRIC PROVIDERS (computed on the fly; the renderer is metric-blind) ---
+const METRICS = {
+  marketcap: { label: "Market cap", signed: false,
+               fn: (s, i, W) => s.px[i] != null ? s.shares * s.px[i] : null },
+  return:    { label: "Return (window)", signed: true,
+               fn: (s, i, W) => (i - W >= 0 && s.px[i] != null && s.px[i-W] != null && s.px[i-W] > 0)
+                                ? s.px[i] / s.px[i-W] - 1 : null },
+  price:     { label: "Price", signed: false,
+               fn: (s, i, W) => s.px[i] },
+};
+for (const [k, m] of Object.entries(METRICS)) {
+  for (const sel of ["sizeMetric", "colorMetric"]) {
+    const o = document.createElement("option"); o.value = k; o.textContent = m.label;
+    document.getElementById(sel).appendChild(o);
+  }
+}
+document.getElementById("sizeMetric").value = "marketcap";
+document.getElementById("colorMetric").value = "return";
+
+// --- UI STATE ---
+const $ = id => document.getElementById(id);
+$("slider").max = dates.length - 1;
+$("slider").value = dates.length - 1;
+
+const svg = d3.select("#map");
+const tip = $("tip");
+let playing = null;
+
+function fmt(metricKey, v) {
+  if (v == null) return "—";
+  if (metricKey === "return") return (v * 100).toFixed(1) + "%";
+  if (metricKey === "marketcap") return "$" + d3.format(".3~s")(v).replace("G", "B");
+  return d3.format(".2f")(v);
+}
+
+function render() {
+  const i = +$("slider").value;
+  const W = +$("window").value;
+  const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
+  const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
+
+  // disable normalization toggles that don't apply
+  $("sizeLog").disabled = sizeM.signed;          // log needs positive values
+  $("colorZero").disabled = !colorM.signed;      // center-0 only for signed
+  const useLog = $("sizeLog").checked && !sizeM.signed;
+  const center0 = $("colorZero").checked && colorM.signed;
+
+  $("date").textContent = dates[i];
+
+  // compute raw metric values for every stock at this frame
+  const rows = [];
+  for (const s of stocks) {
+    const sz = sizeM.fn(s, i, W), cl = colorM.fn(s, i, W);
+    if (sz == null || sz <= 0 || cl == null) continue;   // need a positive size + a color
+    rows.push({ s, sz, cl });
+  }
+  $("status").textContent = `${rows.length} stocks`;
+
+  // --- SIZE normalization -> treemap area (min-max, optional log) ---
+  let sv = rows.map(r => useLog ? Math.log(r.sz) : r.sz);
+  const smin = d3.min(sv), smax = d3.max(sv), srange = (smax - smin) || 1;
+  rows.forEach((r, k) => r.area = 1 + 99 * (sv[k] - smin) / srange);
+
+  // --- COLOR scale (diverging around 0, or min-max), red->yellow->green ---
+  const cv = rows.map(r => r.cl);
+  let color;
+  if (center0) {
+    const M = d3.max(cv, Math.abs) || 1e-9;
+    color = d3.scaleDiverging(d3.interpolateRdYlGn).domain([-M, 0, M]);
+  } else {
+    color = d3.scaleSequential(d3.interpolateRdYlGn).domain([d3.min(cv), d3.max(cv)]);
+  }
+
+  // --- group by sector -> hierarchy -> treemap ---
+  const bySector = d3.group(rows, r => r.s.sector);
+  const hier = { children: [...bySector].map(([name, rs]) =>
+                  ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
+  const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
+  const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => b.value - a.value);
+  d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(15).round(true)(root);
+
+  svg.selectAll("*").remove();
+
+  // sector labels
+  svg.append("g").selectAll("text").data(root.children || []).join("text")
+     .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
+     .text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
+
+  // leaves
+  const leaf = svg.append("g").selectAll("g").data(root.leaves()).join("g")
+     .attr("class", "leaf").attr("transform", d => `translate(${d.x0},${d.y0})`);
+  leaf.append("rect")
+     .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
+     .attr("fill", d => color(d.data.row.cl))
+     .on("mousemove", (e, d) => {
+        const r = d.data.row;
+        tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name}<br>` +
+          `<span class="muted">${r.s.sector}</span><br>` +
+          `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${fmt(colorKey, r.cl)}`;
+        tip.style.opacity = 1; tip.style.left = (e.clientX + 12) + "px"; tip.style.top = (e.clientY + 12) + "px";
+     })
+     .on("mouseleave", () => tip.style.opacity = 0);
+  leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")
+     .attr("x", 3).attr("y", 11).text(d => d.data.row.s.t);
+}
+
+// --- controls ---
+["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero"]
+  .forEach(id => $(id).addEventListener("input", render));
+$("play").addEventListener("click", () => {
+  if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
+  $("play").textContent = "⏸";
+  playing = setInterval(() => {
+    let v = +$("slider").value;
+    if (v >= dates.length - 1) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
+    $("slider").value = v + 1; render();
+  }, 60);
+});
+window.addEventListener("resize", render);
+render();
+</script>

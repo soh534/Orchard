@@ -22,3 +22,11 @@ secrets.json
 
 # Market data cache -- regenerable via run_backtest.py --fetch
 data/
+
+# Market explorer generated data -- regenerable via viz/build_data.py
+viz/data.js
+viz/data.json
+viz/fundamentals.json
+
+# Machine-local Claude config (launch.json has absolute paths; settings are local)
+.claude/
