@@ -27,6 +27,7 @@ data/
 viz/data.js
 viz/data.json
 viz/fundamentals.json
+viz/.last_refresh
 
 # Machine-local Claude config (launch.json has absolute paths; settings are local)
 .claude/

@@ -14,11 +14,19 @@
   select, button { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
                    border-radius: 5px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
+  #search { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
+            border-radius: 5px; padding: 3px 7px; font: inherit; width: 84px;
+            text-transform: uppercase; }
+  #search::placeholder { text-transform: none; color: #6b7480; }
+  .transport { gap: 3px; }
+  .transport button { width: 30px; padding-left: 0; padding-right: 0; text-align: center; }
+  #play { font-weight: 700; }
   #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
   #slider { width: 360px; }
   #map { width: 100vw; height: calc(100vh - 50px); display: block; }
   .leaf text { font: 9px sans-serif; fill: #0d0f12; pointer-events: none;
                paint-order: stroke; }
+  .leaf text.val { font-size: 8px; opacity: .8; }
   .sector-label { font: 10px sans-serif; fill: #cfd6de; font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; pointer-events: none; }
   #tip { position: fixed; pointer-events: none; background: #20242b; color: #e6e6e6;
@@ -29,10 +37,23 @@
 </style>
 
 <div id="bar">
-  <div class="grp">
-    <button id="play">▶</button>
+  <div class="grp transport">
+    <button id="back" title="step back (←)">◁</button>
+    <button id="play" title="play / pause">▶</button>
+    <button id="fwd" title="step forward (→)">▷</button>
     <input id="slider" type="range" min="0" value="0">
     <span id="date">—</span>
+  </div>
+  <div class="grp">
+    <label>step</label>
+    <select id="step">
+      <option value="1" selected>1 day</option>
+      <option value="5">1 week</option>
+      <option value="21">1 month</option>
+      <option value="63">3 months</option>
+      <option value="126">6 months</option>
+      <option value="252">1 year</option>
+    </select>
   </div>
   <div class="grp">
     <label>window</label>
@@ -48,12 +69,16 @@
   <div class="grp">
     <label>size</label>
     <select id="sizeMetric"></select>
-    <label><input type="checkbox" id="sizeLog" checked> log</label>
+    <label><input type="checkbox" id="sizeLog"> log</label>
   </div>
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
+  </div>
+  <div class="grp">
+    <label>find</label>
+    <input id="search" type="text" placeholder="ticker" autocomplete="off">
   </div>
   <div class="grp muted" id="status"></div>
 </div>
@@ -63,6 +88,9 @@
 <script>
 const D = window.MARKET_DATA;
 const stocks = D.stocks, dates = D.dates;
+// ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
+// means the same severity on EVERY date -> colors are comparable across time.
+const DAILY_BAND = 0.05;
 
 // --- METRIC PROVIDERS (computed on the fly; the renderer is metric-blind) ---
 const METRICS = {
@@ -131,8 +159,12 @@ function render() {
   const cv = rows.map(r => r.cl);
   let color;
   if (center0) {
-    const M = d3.max(cv, Math.abs) || 1e-9;
-    color = d3.scaleDiverging(d3.interpolateRdYlGn).domain([-M, 0, M]);
+    // FIXED band -> no per-frame rebase, immune to single-name outliers
+    // (DELL -21.6% just clamps to full red instead of washing everyone out).
+    // Band grows ~sqrt(window) since return magnitude scales with time.
+    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt(W)
+                                       : (d3.max(cv, Math.abs) || 1e-9);
+    color = d3.scaleDiverging(d3.interpolateRdYlGn).domain([-band, 0, band]).clamp(true);
   } else {
     color = d3.scaleSequential(d3.interpolateRdYlGn).domain([d3.min(cv), d3.max(cv)]);
   }
@@ -166,8 +198,11 @@ function render() {
         tip.style.opacity = 1; tip.style.left = (e.clientX + 12) + "px"; tip.style.top = (e.clientY + 12) + "px";
      })
      .on("mouseleave", () => tip.style.opacity = 0);
-  leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")
-     .attr("x", 3).attr("y", 11).text(d => d.data.row.s.t);
+  const labeled = leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
+  labeled.append("text").attr("x", 3).attr("y", 11).text(d => d.data.row.s.t);
+  labeled.filter(d => (d.y1 - d.y0) > 22).append("text")
+     .attr("class", "val").attr("x", 3).attr("y", 21)
+     .text(d => fmt(colorKey, d.data.row.cl));
 }
 
 // --- controls ---
@@ -182,6 +217,40 @@ $("play").addEventListener("click", () => {
     $("slider").value = v + 1; render();
   }, 60);
 });
+function step(dir) {
+  if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; }
+  const by = +$("step").value;
+  const v = Math.max(0, Math.min(dates.length - 1, +$("slider").value + dir * by));
+  $("slider").value = v; render();
+}
+$("back").addEventListener("click", () => step(-1));
+$("fwd").addEventListener("click", () => step(1));
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;  // don't hijack typing
+  if (e.key === "ArrowLeft")  { e.preventDefault(); step(-1); }
+  if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+});
+
+// --- ticker search: flash the matching box white 3x ---
+function highlight() {
+  const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");
+  if (!q) return;
+  const match = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === q);
+  if (match.empty()) { $("status").textContent = `“${q}” not on the map at this date`; return; }
+  match.raise();
+  const rect = match.select("rect");
+  let n = 0;
+  (function pulse() {
+    if (n++ >= 3) { rect.attr("stroke", null); return; }
+    rect.attr("stroke", "#fff").attr("stroke-width", 3).attr("stroke-opacity", 1)
+        .transition().duration(280).attr("stroke-opacity", 0)
+        .on("end", () => setTimeout(pulse, 60));
+  })();
+}
+$("search").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); highlight(); }
+});
+
 window.addEventListener("resize", render);
 render();
 </script>
