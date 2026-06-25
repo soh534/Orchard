@@ -11,6 +11,8 @@
          padding: 8px 12px; background: #15181d; border-bottom: 1px solid #262b33; }
   .grp { display: flex; gap: 6px; align-items: center; }
   .grp label { color: #9aa3ad; }
+  .grp.sep { border-left: 1px solid #2a3038; padding-left: 16px; }
+  #status { margin-left: auto; }
   select, button { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
                    border-radius: 5px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
@@ -18,15 +20,23 @@
             border-radius: 5px; padding: 3px 7px; font: inherit; width: 84px;
             text-transform: uppercase; }
   #search::placeholder { text-transform: none; color: #6b7480; }
+  #legbar { width: 90px; height: 10px; border-radius: 3px;
+            background: linear-gradient(to right, #f0455a, #262b33, #13c08a); }
+  #legend span.muted { font-variant-numeric: tabular-nums; }
   .transport { gap: 3px; }
   .transport button { width: 30px; padding-left: 0; padding-right: 0; text-align: center; }
   #play { font-weight: 700; }
   #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
   #slider { width: 360px; }
-  #map { width: 100vw; height: calc(100vh - 50px); display: block; }
-  .leaf text { font: 9px sans-serif; fill: #0d0f12; pointer-events: none;
-               paint-order: stroke; }
-  .leaf text.val { font-size: 8px; opacity: .8; }
+  #map { width: 100vw; height: calc(100vh - 66px); display: block; }
+  #timeline { position: relative; width: 100vw; height: 16px; background: #15181d;
+              border-bottom: 1px solid #262b33; cursor: pointer; }
+  .ddband { position: absolute; top: 0; height: 100%;
+            background: rgba(242,69,90,.20); border-left: 1px solid rgba(242,69,90,.55); }
+  .ddband:hover { background: rgba(242,69,90,.36); }
+  #tlmarker { position: absolute; top: 0; height: 100%; width: 1px;
+              background: #e6e6e6; pointer-events: none; }
+  .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: #cfd6de; font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; pointer-events: none; }
   #tip { position: fixed; pointer-events: none; background: #20242b; color: #e6e6e6;
@@ -66,7 +76,7 @@
       <option value="252">1 year</option>
     </select>
   </div>
-  <div class="grp">
+  <div class="grp sep">
     <label>size</label>
     <select id="sizeMetric"></select>
     <label><input type="checkbox" id="sizeLog"> log</label>
@@ -76,12 +86,18 @@
     <select id="colorMetric"></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
   </div>
-  <div class="grp">
+  <div class="grp" id="legend">
+    <span id="legLo" class="muted">—</span>
+    <span id="legbar"></span>
+    <span id="legHi" class="muted">—</span>
+  </div>
+  <div class="grp sep">
     <label>find</label>
     <input id="search" type="text" placeholder="ticker" autocomplete="off">
   </div>
   <div class="grp muted" id="status"></div>
 </div>
+<div id="timeline"></div>
 <svg id="map"></svg>
 <div id="tip"></div>
 
@@ -91,6 +107,14 @@ const stocks = D.stocks, dates = D.dates;
 // ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
 const DAILY_BAND = 0.05;
+// Slate diverging palette: vivid red/green, calm recedes into a dark mid
+// (replaces RdYlGn's muddy yellow). t=0 -> red, .5 -> slate, 1 -> green.
+const PALETTE = d3.interpolateRgbBasis(["#f0455a", "#262b33", "#13c08a"]);
+// readable label color for a given box fill: dark on bright, light on dark.
+function textColor(fill) {
+  const c = d3.color(fill).rgb();
+  return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255 > 0.55 ? "#0d0f12" : "#e6e6e6";
+}
 
 // --- METRIC PROVIDERS (computed on the fly; the renderer is metric-blind) ---
 const METRICS = {
@@ -140,6 +164,8 @@ function render() {
   const center0 = $("colorZero").checked && colorM.signed;
 
   $("date").textContent = dates[i];
+  const _mk = document.getElementById("tlmarker");
+  if (_mk) { _mk.style.left = (i / (dates.length - 1) * 100) + "%"; }
 
   // compute raw metric values for every stock at this frame
   const rows = [];
@@ -164,9 +190,13 @@ function render() {
     // Band grows ~sqrt(window) since return magnitude scales with time.
     const band = colorKey === "return" ? DAILY_BAND * Math.sqrt(W)
                                        : (d3.max(cv, Math.abs) || 1e-9);
-    color = d3.scaleDiverging(d3.interpolateRdYlGn).domain([-band, 0, band]).clamp(true);
+    color = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
+    $("legLo").textContent = "-" + fmt(colorKey, band);
+    $("legHi").textContent = "+" + fmt(colorKey, band);
   } else {
-    color = d3.scaleSequential(d3.interpolateRdYlGn).domain([d3.min(cv), d3.max(cv)]);
+    color = d3.scaleSequential(PALETTE).domain([d3.min(cv), d3.max(cv)]);
+    $("legLo").textContent = fmt(colorKey, d3.min(cv));
+    $("legHi").textContent = fmt(colorKey, d3.max(cv));
   }
 
   // --- group by sector -> hierarchy -> treemap ---
@@ -179,10 +209,17 @@ function render() {
 
   svg.selectAll("*").remove();
 
-  // sector labels
-  svg.append("g").selectAll("text").data(root.children || []).join("text")
-     .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
-     .text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
+  // sector labels + aggregate (equal-weight mean of the color metric, by sign)
+  const secMean = d => d3.mean(d.leaves(), L => L.data.row.cl);
+  const secColor = v => colorKey !== "return" ? "#cfd6de"
+                      : (v == null || Math.abs(v) < 0.001) ? "#9aa3ad"
+                      : v > 0 ? "#13c08a" : "#f0455a";
+  const secG = svg.append("g").selectAll("text").data(root.children || []).join("text")
+     .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11);
+  secG.append("tspan").text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
+  secG.filter(d => (d.x1 - d.x0) > 115).append("tspan").attr("dx", 6)
+     .style("fill", d => secColor(secMean(d)))
+     .text(d => fmt(colorKey, secMean(d)));
 
   // leaves
   const leaf = svg.append("g").selectAll("g").data(root.leaves()).join("g")
@@ -199,9 +236,16 @@ function render() {
      })
      .on("mouseleave", () => tip.style.opacity = 0);
   const labeled = leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
-  labeled.append("text").attr("x", 3).attr("y", 11).text(d => d.data.row.s.t);
-  labeled.filter(d => (d.y1 - d.y0) > 22).append("text")
-     .attr("class", "val").attr("x", 3).attr("y", 21)
+  const fs = d => Math.max(9, Math.min((d.x1 - d.x0) / 4.5, (d.y1 - d.y0) / 2.4, 22));
+  const vfs = d => Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
+  labeled.append("text").attr("x", 4)
+     .attr("y", d => fs(d) + 1).attr("font-size", d => fs(d))
+     .attr("fill", d => textColor(color(d.data.row.cl)))
+     .text(d => d.data.row.s.t);
+  labeled.filter(d => (d.y1 - d.y0) > fs(d) + vfs(d) + 5).append("text")
+     .attr("class", "val").attr("x", 4)
+     .attr("y", d => fs(d) + vfs(d) + 2).attr("font-size", d => vfs(d))
+     .attr("fill", d => textColor(color(d.data.row.cl)))
      .text(d => fmt(colorKey, d.data.row.cl));
 }
 
@@ -251,6 +295,28 @@ $("search").addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); highlight(); }
 });
 
+// --- drawdown timeline ribbon (data-driven shading + click-to-jump) ---
+const tl = $("timeline");
+const dateIdx = ds => {
+  for (let k = 0; k < dates.length; k++) { if (dates[k] >= ds) { return k; } }
+  return dates.length - 1;
+};
+(D.drawdowns || []).forEach(ev => {
+  const a = dateIdx(ev.s), t = dateIdx(ev.t), n = dates.length - 1;
+  const band = document.createElement("div");
+  band.className = "ddband";
+  band.style.left = (a / n * 100) + "%";
+  band.style.width = ((t - a) / n * 100) + "%";
+  band.title = `${ev.s} → ${ev.t}   ${(ev.dep * 100).toFixed(0)}%`;
+  band.addEventListener("click", e => { e.stopPropagation(); $("slider").value = t; render(); });
+  tl.appendChild(band);
+});
+const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk);
+tl.addEventListener("click", e => {
+  const r = tl.getBoundingClientRect();
+  $("slider").value = Math.round((e.clientX - r.left) / r.width * (dates.length - 1));
+  render();
+});
 window.addEventListener("resize", render);
 render();
 </script>
