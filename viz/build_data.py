@@ -36,6 +36,33 @@ def load_meta():
     return m.set_index("Symbol")
 
 
+def load_spy() -> pd.Series:
+    return pd.read_parquet(DATA / "daily_closes.parquet")["SPY"].loc[START:].dropna()
+
+
+def drawdown_episodes(s: pd.Series, thresh: float = 0.10) -> list[dict]:
+    """Peak->trough windows where SPY fell >= thresh from a high. Computed from
+    data (never hardcoded) so the timeline shading stays correct as data grows."""
+    dd = s / s.cummax() - 1
+    eps, in_ep, last_peak = [], False, s.index[0]
+    for date, val in dd.items():
+        if val >= -1e-9:
+            last_peak = date
+            if in_ep:
+                if trough <= -thresh:
+                    eps.append((start, trough_date, trough))
+                in_ep = False
+        else:
+            if not in_ep:
+                in_ep, start, trough, trough_date = True, last_peak, val, date
+            elif val < trough:
+                trough, trough_date = val, date
+    if in_ep and trough <= -thresh:
+        eps.append((start, trough_date, trough))
+    return [{"s": st.strftime("%Y-%m-%d"), "t": tr.strftime("%Y-%m-%d"),
+             "dep": round(float(d), 3)} for st, tr, d in eps]
+
+
 def fetch_fundamentals(tickers):
     """Shares outstanding + current market cap per ticker (cached one-time)."""
     cache = HERE / "fundamentals.json"
@@ -81,7 +108,10 @@ def main():
             "px": closes,
         })
 
-    out = {"granularity": GRANULARITY, "dates": dates, "stocks": stocks}
+    drawdowns = drawdown_episodes(load_spy())
+    print(f"  {len(drawdowns)} drawdown episodes (>=10%) for the timeline")
+    out = {"granularity": GRANULARITY, "dates": dates, "stocks": stocks,
+           "drawdowns": drawdowns}
     # Emit as a JS global (not .json) so index.html loads it via <script> —
     # browsers block fetch() of local file:// json, but script tags work.
     path = HERE / "data.js"
