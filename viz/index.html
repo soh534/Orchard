@@ -45,6 +45,28 @@
          opacity: 0; transition: opacity .08s; z-index: 9; }
   #tip b { color: #fff; }
   .muted { color: #6b7480; }
+  #hud { position: fixed; top: 58px; left: 14px; z-index: 8; display: none;
+         background: rgba(21,24,29,.93); border: 1px solid #2a3038; border-radius: 8px;
+         padding: 8px 11px; font-size: 12px; min-width: 178px; }
+  #hud.on { display: block; }
+  #hudPnl { font-size: 19px; font-weight: 700; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+  .ddrow { padding: 2px 0; border-top: 1px solid #20242b; }
+  .ddrow .k { color: #9aa3ad; }
+  .ddrow .v { float: right; font-variant-numeric: tabular-nums; }
+  .ddrow .dd-dates { clear: both; color: #6b7480; font-size: 11px; }
+  #trades { position: fixed; top: 58px; right: 14px; z-index: 8; display: none;
+            width: 250px; max-height: calc(100vh - 74px); overflow-y: auto;
+            background: rgba(21,24,29,.93); border: 1px solid #2a3038; border-radius: 8px;
+            padding: 6px 4px 6px 8px; font-size: 12px; }
+  #trades.on { display: block; }
+  #tradesHdr { font-weight: 600; margin: 2px 4px 6px; }
+  .trow { padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+  .trow:hover { background: #20242b; }
+  .trow .tk { font-weight: 600; }
+  .trow .pnl { float: right; font-variant-numeric: tabular-nums; }
+  .trow .pnl.up { color: #13c08a; }
+  .trow .pnl.down { color: #f0455a; }
+  .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
 </style>
 
 <div id="bar">
@@ -86,11 +108,17 @@
     <label>color</label>
     <select id="colorMetric"></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
+    <label><input type="checkbox" id="showPrice"> price</label>
   </div>
   <div class="grp" id="legend">
     <span id="legLo" class="muted">—</span>
     <span id="legbar"></span>
     <span id="legHi" class="muted">—</span>
+  </div>
+  <div class="grp sep">
+    <label>strategy</label>
+    <select id="strategy"></select>
+    <button id="tradesBtn" disabled>trades ▾</button>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -101,6 +129,15 @@
 <div id="timeline"></div>
 <svg id="map"></svg>
 <div id="tip"></div>
+<div id="hud">
+  <div id="hudPos"></div>
+  <div id="hudPnl">—</div>
+  <div id="hudDD"></div>
+</div>
+<div id="trades">
+  <div id="tradesHdr"></div>
+  <div id="tradesList"></div>
+</div>
 
 <script>
 const D = window.MARKET_DATA;
@@ -184,6 +221,153 @@ function fmt(metricKey, v) {
   return d3.format(".2f")(v);
 }
 
+// --- STRATEGY ENGINE (pluggable: each strategy gives prep(W) -> (dayIdx -> ticker|CASH)) ---
+const CASH = "$CASH";
+const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
+
+const STRATEGIES = {
+  none: { label: "(none)" },
+  netflow: {
+    label: "Net-flow follow",
+    prep: (W) => {                          // O(1) window net flow via prefix sums of mfm*vol*px
+      const pre = stocks.map(s => {
+        const n = s.px.length, P = new Float64Array(n + 1);
+        for (let k = 0; k < n; k++) {
+          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
+          P[k + 1] = P[k] + (m != null && v != null && p != null ? m * v * p : 0);
+        }
+        return P;
+      });
+      return (i) => {                       // decide at the close of day i
+        if (i < W - 1) { return CASH; }     // warm-up: need a full window of real prior data
+        let g = null, G = -Infinity, R = Infinity;
+        for (let si = 0; si < stocks.length; si++) {
+          if (stocks[si].px[i] == null) { continue; }
+          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
+          if (nf > G) { G = nf; g = stocks[si].t; }
+          if (nf < R) { R = nf; }
+        }
+        return (g != null && G > Math.abs(R)) ? g : CASH;   // most-green beats most-red -> hold, else cash
+      };
+    },
+  },
+};
+
+function drawdownTracks(eq) {                // def A: worst peak-to-trough within trailing H days, running max
+  const N = eq.length, out = {};
+  for (const [lbl, H] of HORIZONS) {
+    const val = new Array(N).fill(null), pk = new Array(N).fill(null), tr = new Array(N).fill(null);
+    let run = 0, runPk = null, runTr = null;
+    for (let t = 0; t < N; t++) {
+      let hi = -Infinity, hiIdx = t;
+      for (let k = Math.max(0, t - H); k <= t; k++) { if (eq[k] > hi) { hi = eq[k]; hiIdx = k; } }
+      const dd = hi > 0 ? 1 - eq[t] / hi : 0;
+      if (t >= H) {                                            // full window exists
+        if (dd > run) { run = dd; runPk = hiIdx; runTr = t; }  // remember the peak->trough that set the record
+        val[t] = run; pk[t] = runPk; tr[t] = runTr;
+      }
+    }
+    out[lbl] = { val, pk, tr };
+  }
+  return out;
+}
+
+let _bt = null, _btKey = "";
+function backtest(stratKey, W) {
+  const key = stratKey + "|" + W;
+  if (_btKey === key) { return _bt; }
+  const strat = STRATEGIES[stratKey], N = dates.length, byT = {};
+  for (const s of stocks) { byT[s.t] = s; }
+  const decide = strat.prep ? strat.prep(W) : null;
+  const held = new Array(N).fill(CASH), eq = new Array(N).fill(1);
+  for (let i = 1; i < N; i++) {
+    held[i] = decide ? decide(i - 1) : CASH;          // close[i-1] decision, executed at open[i]
+    let r = 0;
+    const h = held[i - 1];
+    if (h !== CASH) {
+      const s = byT[h], a = s.o && s.o[i - 1], b = s.o && s.o[i];   // open[i-1] -> open[i]
+      if (a != null && b != null && a > 0) { r = b / a - 1; }
+    }
+    eq[i] = eq[i - 1] * (1 + r);
+  }
+  _bt = { held, eq, dd: drawdownTracks(eq), legs: tradeLegs(held) };
+  _btKey = key;
+  return _bt;
+}
+
+function updateHUD(bt, i) {
+  $("hud").classList.add("on");
+  const h = bt.held[i];
+  $("hudPos").innerHTML = `<span class="muted">${STRATEGIES[$("strategy").value].label}</span> &middot; ` +
+    (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`);
+  const g = (bt.eq[i] - 1) * 100;
+  $("hudPnl").textContent = (g >= 0 ? "+" : "") + g.toFixed(1) + "%";
+  $("hudPnl").style.color = g >= 0 ? "#13c08a" : "#f0455a";
+  let rows = "";
+  for (const [lbl] of HORIZONS) {
+    const d = bt.dd[lbl], v = d.val[i];
+    if (v == null) {
+      rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v muted">—</span></div>`;
+    } else {
+      rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v">−${(v * 100).toFixed(1)}%</span>` +
+              `<div class="dd-dates">${dates[d.pk[i]]} → ${dates[d.tr[i]]}</div></div>`;
+    }
+  }
+  $("hudDD").innerHTML = rows;
+}
+function hideHUD() { $("hud").classList.remove("on"); }
+
+function tradeLegs(held) {                  // held -> list of holding legs (open[a]->open[exit])
+  const byT = {}; for (const s of stocks) { byT[s.t] = s; }
+  const N = held.length, legs = [];
+  let a = 0;
+  for (let i = 1; i <= N; i++) {
+    if (i === N || held[i] !== held[i - 1]) {
+      const t = held[i - 1];
+      if (t !== CASH) {
+        const s = byT[t], inP = s.o ? s.o[a] : null, isOpen = (i === N);
+        const outP = s.o ? (isOpen ? (s.px[N - 1] != null ? s.px[N - 1] : s.o[N - 1]) : s.o[i]) : null;
+        legs.push({ ticker: t, inIdx: a, inDate: dates[a], inPrice: inP,
+                    outDate: isOpen ? dates[N - 1] : dates[i], outPrice: outP,
+                    ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen });
+      }
+      a = i;
+    }
+  }
+  return legs;
+}
+const fmtP = v => v == null ? "—" : v.toFixed(2);
+let _listKey = "";
+function renderTradeList(bt) {
+  const legs = bt.legs;
+  $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>`;
+  let html = "";
+  for (let k = legs.length - 1; k >= 0; k--) {      // newest first
+    const L = legs[k], cls = L.ret == null ? "" : (L.ret >= 0 ? "up" : "down");
+    const pct = L.ret == null ? "—" : (L.ret >= 0 ? "+" : "") + (L.ret * 100).toFixed(1) + "%";
+    html += `<div class="trow" data-i="${L.inIdx}"><span class="tk">${L.ticker}</span>` +
+      `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}</span>` +
+      `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
+  }
+  $("tradesList").innerHTML = html;
+}
+$("tradesList").addEventListener("click", e => {
+  const row = e.target.closest(".trow");
+  if (row) { $("slider").value = row.dataset.i; render(); }
+});
+let tradesOpen = false;
+$("tradesBtn").addEventListener("click", () => {
+  tradesOpen = !tradesOpen;
+  $("tradesBtn").textContent = tradesOpen ? "trades ▴" : "trades ▾";
+  render();
+});
+
+for (const [k, s] of Object.entries(STRATEGIES)) {
+  const o = document.createElement("option"); o.value = k; o.textContent = s.label;
+  $("strategy").appendChild(o);
+}
+$("strategy").value = "none";
+
 function render() {
   const i = +$("slider").value;
   const W = +$("window").value;
@@ -195,6 +379,7 @@ function render() {
   $("colorZero").disabled = !colorM.signed;      // center-0 only for signed
   const useLog = $("sizeLog").checked && !sizeM.signed;
   const center0 = $("colorZero").checked && colorM.signed;
+  const showPrice = $("showPrice").checked;
 
   $("date").textContent = dates[i];
   const _mk = document.getElementById("tlmarker");
@@ -280,10 +465,37 @@ function render() {
      .attr("y", d => fs(d) + vfs(d) + 2).attr("font-size", d => vfs(d))
      .attr("fill", d => textColor(color(d.data.row.cl)))
      .text(d => fmt(colorKey, d.data.row.cl));
+  if (showPrice) {
+    labeled.filter(d => (d.y1 - d.y0) > fs(d) + 2 * vfs(d) + 8).append("text")
+       .attr("class", "val").attr("x", 4)
+       .attr("y", d => fs(d) + 2 * vfs(d) + 3).attr("font-size", d => vfs(d))
+       .attr("fill", d => textColor(color(d.data.row.cl)))
+       .text(d => d.data.row.s.px[i] != null ? "$" + d.data.row.s.px[i].toFixed(2) : "");
+  }
+
+  // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
+  const sk = $("strategy").value;
+  $("tradesBtn").disabled = !(sk !== "none" && STRATEGIES[sk].prep);
+  if (sk !== "none" && STRATEGIES[sk].prep) {
+    const bt = backtest(sk, W);
+    const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
+    const border = (tk, col) => {
+      const m = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === tk);
+      if (!m.empty()) { m.raise(); m.select("rect").attr("stroke", col).attr("stroke-width", 3); }
+    };
+    if (h !== CASH) { border(h, h !== hPrev ? "#13c08a" : "#ffd24a"); }   // bought today vs holding
+    if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#f0455a"); }      // sold today
+    updateHUD(bt, i);
+    if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
+    $("trades").classList.toggle("on", tradesOpen);
+  } else {
+    hideHUD();
+    $("trades").classList.remove("on");
+  }
 }
 
 // --- controls ---
-["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero"]
+["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice"]
   .forEach(id => $(id).addEventListener("input", render));
 $("play").addEventListener("click", () => {
   if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
