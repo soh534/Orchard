@@ -5,9 +5,11 @@ This builder is where the "providers" live — each metric self-sources its data
   - price provider: daily closes from data/sp500_closes.parquet
   - market-cap provider: shares outstanding (yfinance fast_info, cached); the app
     computes market-cap-as-of-date = shares * close[date]
-  - volume + money-flow providers: daily volume + a 20-day Chaikin Money Flow,
-    from OHLCV (yfinance, cached in ohlcv.parquet). The app reads volume for
-    dollar-volume (= volume * close) and CMF for the net-flow color.
+  - volume + money-flow providers: daily volume + the daily Money Flow Multiplier
+    (MFM, the Accumulation/Distribution building block), from OHLCV (yfinance,
+    cached in ohlcv.parquet). The app reads volume + MFM to compute, over the
+    chosen window: dollar volume (= sum volume*close), CMF (= sum(MFM*vol)/sum vol),
+    and dollar net-flow (= sum MFM*vol*close).
   - sector/name provider: data/sp500_members.csv
 
 v1: S&P 500, daily granularity. `granularity` is a parameter even though only
@@ -89,7 +91,7 @@ def fetch_fundamentals(tickers):
 
 
 def fetch_ohlcv(tickers):
-    """High/Low/Volume for CMF + dollar-volume (Close also comes here). Cached;
+    """High/Low/Close/Volume for the money-flow + dollar-volume metrics. Cached;
     refetched only when the closes parquet has a newer last date, so it stays in
     step with the daily refresh instead of re-downloading on every build."""
     cache = HERE / "ohlcv.parquet"
@@ -98,22 +100,23 @@ def fetch_ohlcv(tickers):
         cached = pd.read_parquet(cache)
         if cached.index.max() >= closes_last:
             return cached
-    print("fetching OHLCV for volume + CMF (~1-2 min)...", flush=True)
+    print("fetching OHLCV for volume + money flow (~1-2 min)...", flush=True)
     raw = yf.download(tickers, start=START, auto_adjust=True, progress=False, threads=True)
     df = pd.concat({f: raw[f] for f in ("High", "Low", "Close", "Volume")}, axis=1)
     df.to_parquet(cache)
     return df
 
 
-def compute_cmf(ohlcv, tickers, window=20):
-    """Chaikin Money Flow per ticker -> DataFrame (dates x tickers).
-    MFM = ((C-L)-(H-C))/(H-L) (where it closed in the day's range, -1..+1);
-    CMF = sum(MFM * Volume) / sum(Volume) over `window` days."""
-    H, L, C, V = (ohlcv[f][tickers] for f in ("High", "Low", "Close", "Volume"))
+def compute_mfm(ohlcv, tickers):
+    """Money Flow Multiplier per day -> DataFrame (dates x tickers).
+    MFM = ((C-L)-(H-C))/(H-L), in [-1, +1] — where the close landed in the day's
+    range. It's the building block of Accumulation/Distribution; the app reads MFM
+    + volume to compute, over the chosen window: CMF = sum(MFM*vol)/sum(vol), and
+    dollar net-flow = sum(MFM*vol*close). Shipping MFM (not a fixed-window CMF)
+    lets both follow the UI window control."""
+    H, L, C = (ohlcv[f][tickers] for f in ("High", "Low", "Close"))
     rng = (H - L).where(lambda x: x != 0)
-    mfm = ((C - L) - (H - C)) / rng
-    mfv = mfm * V
-    return mfv.rolling(window).sum() / V.rolling(window).sum()
+    return ((C - L) - (H - C)) / rng
 
 
 def main():
@@ -128,9 +131,9 @@ def main():
     ohlcv = fetch_ohlcv(keep)
     keep = [t for t in keep if t in ohlcv["Close"].columns]   # only names we got OHLCV for
     px = px[keep]
-    cmf = compute_cmf(ohlcv, keep).reindex(px.index)
+    mfm = compute_mfm(ohlcv, keep).reindex(px.index)
     vol_m = ohlcv["Volume"][keep].reindex(px.index) / 1e6     # daily volume, millions of shares
-    print(f"  volume + 20d CMF computed for {len(keep)} tickers")
+    print(f"  volume + money-flow multiplier computed for {len(keep)} tickers")
 
     def rnd(v, n):
         return None if pd.isna(v) else round(float(v), n)
@@ -146,7 +149,7 @@ def main():
             "mcap": fund[t]["mcap"],
             "px": [rnd(v, 3) for v in px[t].values],
             "vol": [rnd(v, 2) for v in vol_m[t].values],     # daily volume (millions of shares)
-            "cmf": [rnd(v, 3) for v in cmf[t].values],       # 20-day Chaikin Money Flow
+            "mfm": [rnd(v, 3) for v in mfm[t].values],       # daily money-flow multiplier (-1..1)
         })
 
     drawdowns = drawdown_episodes(load_spy())

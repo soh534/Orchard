@@ -135,8 +135,26 @@ const METRICS = {
                  }
                  return any ? sum : null;            // $millions traded over the window
                } },
-  cmf:       { label: "Money flow (CMF, 20d)", signed: true,
-               fn: (s, i, W) => (s.cmf && s.cmf[i] != null) ? s.cmf[i] : null },
+  cmf:       { label: "Money flow (CMF, window)", signed: true,
+               fn: (s, i, W) => {                   // sum(MFM*vol)/sum(vol) over window, -1..+1
+                 if (!s.mfm || !s.vol) return null;
+                 let mfv = 0, v = 0;
+                 for (let j = Math.max(0, i - W + 1); j <= i; j++) {
+                   if (s.mfm[j] != null && s.vol[j] != null) { mfv += s.mfm[j] * s.vol[j]; v += s.vol[j]; }
+                 }
+                 return v > 0 ? mfv / v : null;
+               } },
+  netflow:   { label: "Net flow ($, window)", signed: true,
+               fn: (s, i, W) => {                   // sum(MFM*vol*price) over window = A/D in $millions
+                 if (!s.mfm || !s.vol) return null;
+                 let sum = 0, any = false;
+                 for (let j = Math.max(0, i - W + 1); j <= i; j++) {
+                   if (s.mfm[j] != null && s.vol[j] != null && s.px[j] != null) {
+                     sum += s.mfm[j] * s.vol[j] * s.px[j]; any = true;
+                   }
+                 }
+                 return any ? sum : null;
+               } },
 };
 for (const [k, m] of Object.entries(METRICS)) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
@@ -161,6 +179,7 @@ function fmt(metricKey, v) {
   if (metricKey === "return") return (v * 100).toFixed(1) + "%";
   if (metricKey === "marketcap") return "$" + d3.format(".3~s")(v).replace("G", "B");
   if (metricKey === "dollarvol") return "$" + d3.format(".3~s")(v * 1e6).replace("G", "B");
+  if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + d3.format(".3~s")(Math.abs(v) * 1e6).replace("G", "B");
   if (metricKey === "cmf") return d3.format("+.2f")(v);
   return d3.format(".2f")(v);
 }
