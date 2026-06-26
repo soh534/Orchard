@@ -29,7 +29,8 @@
   #play { font-weight: 700; }
   #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
   #slider { width: 360px; }
-  #map { flex: 1 1 auto; min-height: 0; width: 100%; display: block; }
+  #stage { flex: 1 1 auto; min-height: 0; display: flex; }
+  #map { flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; display: block; }
   #timeline { position: relative; width: 100%; height: 16px; background: #15181d;
               border-bottom: 1px solid #262b33; cursor: pointer; }
   .ddband { position: absolute; top: 0; height: 100%;
@@ -54,10 +55,9 @@
   .ddrow .k { color: #9aa3ad; }
   .ddrow .v { float: right; font-variant-numeric: tabular-nums; }
   .ddrow .dd-dates { clear: both; color: #6b7480; font-size: 11px; }
-  #trades { position: fixed; top: 58px; right: 14px; z-index: 8; display: none;
-            width: 250px; max-height: calc(100vh - 74px); overflow-y: auto;
-            background: rgba(21,24,29,.93); border: 1px solid #2a3038; border-radius: 8px;
-            padding: 6px 4px 6px 8px; font-size: 12px; }
+  #trades { flex: 0 0 270px; height: 100%; overflow-y: auto; display: none; box-sizing: border-box;
+            background: #15181d; border-left: 1px solid #2a3038;
+            padding: 6px 8px; font-size: 12px; }
   #trades.on { display: block; }
   #tradesHdr { font-weight: 600; margin: 2px 4px 6px; }
   .trow { padding: 3px 4px; border-radius: 4px; cursor: pointer; }
@@ -67,6 +67,11 @@
   .trow .pnl.up { color: #13c08a; }
   .trow .pnl.down { color: #f0455a; }
   .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
+  #dd { position: fixed; top: 58px; right: 14px; z-index: 8; display: none;
+        background: rgba(21,24,29,.93); border: 1px solid #2a3038; border-radius: 8px;
+        padding: 8px 11px; font-size: 12px; min-width: 200px; }
+  #dd.on { display: block; }
+  #ddHdr { font-weight: 600; margin: 2px 0 4px; }
 </style>
 
 <div id="bar">
@@ -118,6 +123,7 @@
   <div class="grp sep">
     <label>strategy</label>
     <select id="strategy"></select>
+    <button id="ddBtn" disabled>drawdowns ▾</button>
     <button id="tradesBtn" disabled>trades ▾</button>
   </div>
   <div class="grp sep">
@@ -127,16 +133,21 @@
   <div class="grp muted" id="status"></div>
 </div>
 <div id="timeline"></div>
+<div id="stage">
 <svg id="map"></svg>
+<div id="trades">
+  <div id="tradesHdr"></div>
+  <div id="tradesList"></div>
+</div>
+</div>
 <div id="tip"></div>
 <div id="hud">
   <div id="hudPos"></div>
   <div id="hudPnl">—</div>
-  <div id="hudDD"></div>
 </div>
-<div id="trades">
-  <div id="tradesHdr"></div>
-  <div id="tradesList"></div>
+<div id="dd">
+  <div id="ddHdr">Max drawdowns</div>
+  <div id="ddBody"></div>
 </div>
 
 <script>
@@ -251,6 +262,32 @@ const STRATEGIES = {
       };
     },
   },
+  topcap: {
+    label: "Largest market cap",
+    prep: () => (i) => {                     // hold the biggest company; switch when #1 changes (always invested)
+      let g = null, G = -Infinity;
+      for (let si = 0; si < stocks.length; si++) {
+        const s = stocks[si];
+        if (s.px[i] == null) { continue; }
+        const mc = s.shares * s.px[i];      // current shares x price-as-of-date (approx; see caveat)
+        if (mc > G) { G = mc; g = s.t; }
+      }
+      return g == null ? CASH : g;
+    },
+  },
+  topret: {
+    label: "Highest return (window)",
+    prep: (W) => (i) => {                    // hold the single best window-return name (always invested)
+      let g = null, G = -Infinity;
+      for (let si = 0; si < stocks.length; si++) {
+        const s = stocks[si];
+        if (i - W < 0 || s.px[i] == null || s.px[i - W] == null || s.px[i - W] <= 0) { continue; }
+        const r = s.px[i] / s.px[i - W] - 1;
+        if (r > G) { G = r; g = s.t; }
+      }
+      return g == null ? CASH : g;
+    },
+  },
 };
 
 function drawdownTracks(eq) {                // def A: worst peak-to-trough within trailing H days, running max
@@ -313,7 +350,7 @@ function updateHUD(bt, i) {
               `<div class="dd-dates">${dates[d.pk[i]]} → ${dates[d.tr[i]]}</div></div>`;
     }
   }
-  $("hudDD").innerHTML = rows;
+  $("ddBody").innerHTML = rows;
 }
 function hideHUD() { $("hud").classList.remove("on"); }
 
@@ -355,12 +392,9 @@ $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (row) { $("slider").value = row.dataset.i; render(); }
 });
-let tradesOpen = false;
-$("tradesBtn").addEventListener("click", () => {
-  tradesOpen = !tradesOpen;
-  $("tradesBtn").textContent = tradesOpen ? "trades ▴" : "trades ▾";
-  render();
-});
+let openPanel = "";   // "" | "trades" | "dd" — at most one floating panel open
+$("tradesBtn").addEventListener("click", () => { openPanel = openPanel === "trades" ? "" : "trades"; render(); });
+$("ddBtn").addEventListener("click", () => { openPanel = openPanel === "dd" ? "" : "dd"; render(); });
 
 for (const [k, s] of Object.entries(STRATEGIES)) {
   const o = document.createElement("option"); o.value = k; o.textContent = s.label;
@@ -380,6 +414,15 @@ function render() {
   const useLog = $("sizeLog").checked && !sizeM.signed;
   const center0 = $("colorZero").checked && colorM.signed;
   const showPrice = $("showPrice").checked;
+
+  // panel visibility set BEFORE the treemap measures the map, so it reflows around an open trades panel
+  const sk = $("strategy").value;
+  const stratActive = sk !== "none" && STRATEGIES[sk].prep;
+  $("tradesBtn").disabled = !stratActive; $("ddBtn").disabled = !stratActive;
+  $("trades").classList.toggle("on", stratActive && openPanel === "trades");
+  $("dd").classList.toggle("on", stratActive && openPanel === "dd");
+  $("tradesBtn").textContent = openPanel === "trades" ? "trades ▴" : "trades ▾";
+  $("ddBtn").textContent = openPanel === "dd" ? "drawdowns ▴" : "drawdowns ▾";
 
   $("date").textContent = dates[i];
   const _mk = document.getElementById("tlmarker");
@@ -474,9 +517,7 @@ function render() {
   }
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
-  const sk = $("strategy").value;
-  $("tradesBtn").disabled = !(sk !== "none" && STRATEGIES[sk].prep);
-  if (sk !== "none" && STRATEGIES[sk].prep) {
+  if (stratActive) {
     const bt = backtest(sk, W);
     const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
     const border = (tk, col) => {
@@ -487,10 +528,8 @@ function render() {
     if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#f0455a"); }      // sold today
     updateHUD(bt, i);
     if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
-    $("trades").classList.toggle("on", tradesOpen);
   } else {
     hideHUD();
-    $("trades").classList.remove("on");
   }
 }
 
