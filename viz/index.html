@@ -6,7 +6,8 @@
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
-         font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif; }
+         font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif;
+         height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
   #bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
          padding: 8px 12px; background: #15181d; border-bottom: 1px solid #262b33; }
   .grp { display: flex; gap: 6px; align-items: center; }
@@ -28,8 +29,8 @@
   #play { font-weight: 700; }
   #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
   #slider { width: 360px; }
-  #map { width: 100vw; height: calc(100vh - 66px); display: block; }
-  #timeline { position: relative; width: 100vw; height: 16px; background: #15181d;
+  #map { flex: 1 1 auto; min-height: 0; width: 100%; display: block; }
+  #timeline { position: relative; width: 100%; height: 16px; background: #15181d;
               border-bottom: 1px solid #262b33; cursor: pointer; }
   .ddband { position: absolute; top: 0; height: 100%;
             background: rgba(242,69,90,.20); border-left: 1px solid rgba(242,69,90,.55); }
@@ -125,6 +126,17 @@ const METRICS = {
                                 ? s.px[i] / s.px[i-W] - 1 : null },
   price:     { label: "Price", signed: false,
                fn: (s, i, W) => s.px[i] },
+  dollarvol: { label: "Dollar volume (window)", signed: false,
+               fn: (s, i, W) => {
+                 if (!s.vol) return null;
+                 let sum = 0, any = false;
+                 for (let j = Math.max(0, i - W + 1); j <= i; j++) {
+                   if (s.vol[j] != null && s.px[j] != null) { sum += s.vol[j] * s.px[j]; any = true; }
+                 }
+                 return any ? sum : null;            // $millions traded over the window
+               } },
+  cmf:       { label: "Money flow (CMF, 20d)", signed: true,
+               fn: (s, i, W) => (s.cmf && s.cmf[i] != null) ? s.cmf[i] : null },
 };
 for (const [k, m] of Object.entries(METRICS)) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
@@ -148,6 +160,8 @@ function fmt(metricKey, v) {
   if (v == null) return "—";
   if (metricKey === "return") return (v * 100).toFixed(1) + "%";
   if (metricKey === "marketcap") return "$" + d3.format(".3~s")(v).replace("G", "B");
+  if (metricKey === "dollarvol") return "$" + d3.format(".3~s")(v * 1e6).replace("G", "B");
+  if (metricKey === "cmf") return d3.format("+.2f")(v);
   return d3.format(".2f")(v);
 }
 
