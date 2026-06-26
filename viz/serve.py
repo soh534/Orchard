@@ -35,6 +35,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     print("refresh failed, serving existing data:", e)
         super().do_GET()
 
+    def end_headers(self):
+        # Never let the browser cache index.html or data.js, so a plain F5 always
+        # shows the freshly-synced data instead of a stale cached copy.
+        self.send_header("Cache-Control", "no-store, max-age=0, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        super().end_headers()
+
     def log_message(self, *args):   # quiet
         pass
 

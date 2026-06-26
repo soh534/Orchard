@@ -156,8 +156,9 @@ def main():
 
     drawdowns = drawdown_episodes(load_spy())
     print(f"  {len(drawdowns)} drawdown episodes (>=10%) for the timeline")
+    spy = load_spy().reindex(px.index)                    # SPY series for the buy & hold benchmark strategy
     out = {"granularity": GRANULARITY, "dates": dates, "stocks": stocks,
-           "drawdowns": drawdowns}
+           "drawdowns": drawdowns, "spy": [rnd(v, 3) for v in spy.values]}
     # Emit as a JS global (not .json) so index.html loads it via <script> —
     # browsers block fetch() of local file:// json, but script tags work.
     path = HERE / "data.js"
