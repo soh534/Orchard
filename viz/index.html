@@ -46,20 +46,15 @@
          opacity: 0; transition: opacity .08s; z-index: 9; }
   #tip b { color: #fff; }
   .muted { color: #6b7480; }
-  #hud { position: fixed; top: 58px; left: 14px; z-index: 8; display: none;
-         background: rgba(21,24,29,.93); border: 1px solid #2a3038; border-radius: 8px;
-         padding: 8px 11px; font-size: 12px; min-width: 178px; }
-  #hud.on { display: block; }
-  #hudPnl { font-size: 19px; font-weight: 700; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+  #side { flex: 0 0 280px; height: 100%; overflow-y: auto; display: none; box-sizing: border-box;
+          background: #15181d; border-left: 1px solid #2a3038; padding: 8px 10px; font-size: 12px; }
+  #side.on { display: block; }
+  #sidePnl { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 1px 0 2px; }
+  #side h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #cfd6de; }
   .ddrow { padding: 2px 0; border-top: 1px solid #20242b; }
   .ddrow .k { color: #9aa3ad; }
   .ddrow .v { float: right; font-variant-numeric: tabular-nums; }
   .ddrow .dd-dates { clear: both; color: #6b7480; font-size: 11px; }
-  #trades { flex: 0 0 270px; height: 100%; overflow-y: auto; display: none; box-sizing: border-box;
-            background: #15181d; border-left: 1px solid #2a3038;
-            padding: 6px 8px; font-size: 12px; }
-  #trades.on { display: block; }
-  #tradesHdr { font-weight: 600; margin: 2px 4px 6px; }
   .trow { padding: 3px 4px; border-radius: 4px; cursor: pointer; }
   .trow:hover { background: #20242b; }
   .trow .tk { font-weight: 600; }
@@ -67,11 +62,6 @@
   .trow .pnl.up { color: #13c08a; }
   .trow .pnl.down { color: #f0455a; }
   .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
-  #dd { position: fixed; top: 58px; right: 14px; z-index: 8; display: none;
-        background: rgba(21,24,29,.93); border: 1px solid #2a3038; border-radius: 8px;
-        padding: 8px 11px; font-size: 12px; min-width: 200px; }
-  #dd.on { display: block; }
-  #ddHdr { font-weight: 600; margin: 2px 0 4px; }
 </style>
 
 <div id="bar">
@@ -123,8 +113,7 @@
   <div class="grp sep">
     <label>strategy</label>
     <select id="strategy"></select>
-    <button id="ddBtn" disabled>drawdowns ▾</button>
-    <button id="tradesBtn" disabled>trades ▾</button>
+    <button id="panelBtn" disabled>panel ▾</button>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -135,24 +124,22 @@
 <div id="timeline"></div>
 <div id="stage">
 <svg id="map"></svg>
-<div id="trades">
-  <div id="tradesHdr"></div>
+<div id="side">
+  <div id="sideHead"></div>
+  <h4>Max drawdowns</h4>
+  <div id="ddBody"></div>
+  <h4 id="tradesHdr"></h4>
   <div id="tradesList"></div>
 </div>
 </div>
 <div id="tip"></div>
-<div id="hud">
-  <div id="hudPos"></div>
-  <div id="hudPnl">—</div>
-</div>
-<div id="dd">
-  <div id="ddHdr">Max drawdowns</div>
-  <div id="ddBody"></div>
-</div>
 
 <script>
 const D = window.MARKET_DATA;
 const stocks = D.stocks, dates = D.dates;
+// benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
+const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spy, px: D.spy } } : {};
+const INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);
 // ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
 const DAILY_BAND = 0.05;
@@ -238,6 +225,10 @@ const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252]
 
 const STRATEGIES = {
   none: { label: "(none)" },
+  sp500bh: {
+    label: "S&P 500 buy & hold",
+    prep: () => () => BENCH.SPY ? "SPY" : CASH,   // hold the index the whole period (close-to-close benchmark)
+  },
   netflow: {
     label: "Net-flow follow",
     prep: (W) => {                          // O(1) window net flow via prefix sums of mfm*vol*px
@@ -313,8 +304,7 @@ let _bt = null, _btKey = "";
 function backtest(stratKey, W) {
   const key = stratKey + "|" + W;
   if (_btKey === key) { return _bt; }
-  const strat = STRATEGIES[stratKey], N = dates.length, byT = {};
-  for (const s of stocks) { byT[s.t] = s; }
+  const strat = STRATEGIES[stratKey], N = dates.length;
   const decide = strat.prep ? strat.prep(W) : null;
   const held = new Array(N).fill(CASH), eq = new Array(N).fill(1);
   for (let i = 1; i < N; i++) {
@@ -322,7 +312,7 @@ function backtest(stratKey, W) {
     let r = 0;
     const h = held[i - 1];
     if (h !== CASH) {
-      const s = byT[h], a = s.o && s.o[i - 1], b = s.o && s.o[i];   // open[i-1] -> open[i]
+      const s = INSTR[h], a = s && s.o && s.o[i - 1], b = s && s.o && s.o[i];   // open[i-1] -> open[i] (SPY: close-to-close)
       if (a != null && b != null && a > 0) { r = b / a - 1; }
     }
     eq[i] = eq[i - 1] * (1 + r);
@@ -333,13 +323,12 @@ function backtest(stratKey, W) {
 }
 
 function updateHUD(bt, i) {
-  $("hud").classList.add("on");
   const h = bt.held[i];
-  $("hudPos").innerHTML = `<span class="muted">${STRATEGIES[$("strategy").value].label}</span> &middot; ` +
-    (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`);
   const g = (bt.eq[i] - 1) * 100;
-  $("hudPnl").textContent = (g >= 0 ? "+" : "") + g.toFixed(1) + "%";
-  $("hudPnl").style.color = g >= 0 ? "#13c08a" : "#f0455a";
+  $("sideHead").innerHTML =
+    `<div><span class="muted">${STRATEGIES[$("strategy").value].label}</span> &middot; ` +
+    (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`) + `</div>` +
+    `<div id="sidePnl" style="color:${g >= 0 ? '#13c08a' : '#f0455a'}">${g >= 0 ? '+' : ''}${g.toFixed(1)}%</div>`;
   let rows = "";
   for (const [lbl] of HORIZONS) {
     const d = bt.dd[lbl], v = d.val[i];
@@ -352,18 +341,16 @@ function updateHUD(bt, i) {
   }
   $("ddBody").innerHTML = rows;
 }
-function hideHUD() { $("hud").classList.remove("on"); }
 
 function tradeLegs(held) {                  // held -> list of holding legs (open[a]->open[exit])
-  const byT = {}; for (const s of stocks) { byT[s.t] = s; }
   const N = held.length, legs = [];
   let a = 0;
   for (let i = 1; i <= N; i++) {
     if (i === N || held[i] !== held[i - 1]) {
       const t = held[i - 1];
       if (t !== CASH) {
-        const s = byT[t], inP = s.o ? s.o[a] : null, isOpen = (i === N);
-        const outP = s.o ? (isOpen ? (s.px[N - 1] != null ? s.px[N - 1] : s.o[N - 1]) : s.o[i]) : null;
+        const s = INSTR[t], inP = s && s.o ? s.o[a] : null, isOpen = (i === N);
+        const outP = s && s.o ? (isOpen ? (s.px[N - 1] != null ? s.px[N - 1] : s.o[N - 1]) : s.o[i]) : null;
         legs.push({ ticker: t, inIdx: a, inDate: dates[a], inPrice: inP,
                     outDate: isOpen ? dates[N - 1] : dates[i], outPrice: outP,
                     ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen });
@@ -392,9 +379,8 @@ $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (row) { $("slider").value = row.dataset.i; render(); }
 });
-let openPanel = "";   // "" | "trades" | "dd" — at most one floating panel open
-$("tradesBtn").addEventListener("click", () => { openPanel = openPanel === "trades" ? "" : "trades"; render(); });
-$("ddBtn").addEventListener("click", () => { openPanel = openPanel === "dd" ? "" : "dd"; render(); });
+let panelOpen = true;   // the consolidated strategy side panel (readout + drawdowns + trades)
+$("panelBtn").addEventListener("click", () => { panelOpen = !panelOpen; render(); });
 
 for (const [k, s] of Object.entries(STRATEGIES)) {
   const o = document.createElement("option"); o.value = k; o.textContent = s.label;
@@ -415,14 +401,12 @@ function render() {
   const center0 = $("colorZero").checked && colorM.signed;
   const showPrice = $("showPrice").checked;
 
-  // panel visibility set BEFORE the treemap measures the map, so it reflows around an open trades panel
+  // side panel visibility set BEFORE the treemap measures the map, so it reflows around the panel
   const sk = $("strategy").value;
   const stratActive = sk !== "none" && STRATEGIES[sk].prep;
-  $("tradesBtn").disabled = !stratActive; $("ddBtn").disabled = !stratActive;
-  $("trades").classList.toggle("on", stratActive && openPanel === "trades");
-  $("dd").classList.toggle("on", stratActive && openPanel === "dd");
-  $("tradesBtn").textContent = openPanel === "trades" ? "trades ▴" : "trades ▾";
-  $("ddBtn").textContent = openPanel === "dd" ? "drawdowns ▴" : "drawdowns ▾";
+  $("panelBtn").disabled = !stratActive;
+  $("side").classList.toggle("on", stratActive && panelOpen);
+  $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
 
   $("date").textContent = dates[i];
   const _mk = document.getElementById("tlmarker");
@@ -528,8 +512,6 @@ function render() {
     if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#f0455a"); }      // sold today
     updateHUD(bt, i);
     if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
-  } else {
-    hideHUD();
   }
 }
 
