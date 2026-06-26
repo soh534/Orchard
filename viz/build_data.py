@@ -98,11 +98,11 @@ def fetch_ohlcv(tickers):
     closes_last = pd.read_parquet(DATA / "sp500_closes.parquet").index.max()
     if cache.exists():
         cached = pd.read_parquet(cache)
-        if cached.index.max() >= closes_last:
+        if "Open" in cached.columns.get_level_values(0) and cached.index.max() >= closes_last:
             return cached
-    print("fetching OHLCV for volume + money flow (~1-2 min)...", flush=True)
+    print("fetching OHLCV for volume + money flow + open (~1-2 min)...", flush=True)
     raw = yf.download(tickers, start=START, auto_adjust=True, progress=False, threads=True)
-    df = pd.concat({f: raw[f] for f in ("High", "Low", "Close", "Volume")}, axis=1)
+    df = pd.concat({f: raw[f] for f in ("Open", "High", "Low", "Close", "Volume")}, axis=1)
     df.to_parquet(cache)
     return df
 
@@ -133,6 +133,7 @@ def main():
     px = px[keep]
     mfm = compute_mfm(ohlcv, keep).reindex(px.index)
     vol_m = ohlcv["Volume"][keep].reindex(px.index) / 1e6     # daily volume, millions of shares
+    op = ohlcv["Open"][keep].reindex(px.index)                # daily open, for next-day-open execution
     print(f"  volume + money-flow multiplier computed for {len(keep)} tickers")
 
     def rnd(v, n):
@@ -148,6 +149,7 @@ def main():
             "shares": fund[t]["shares"],
             "mcap": fund[t]["mcap"],
             "px": [rnd(v, 3) for v in px[t].values],
+            "o": [rnd(v, 3) for v in op[t].values],          # daily open (next-day-open execution)
             "vol": [rnd(v, 2) for v in vol_m[t].values],     # daily volume (millions of shares)
             "mfm": [rnd(v, 3) for v in mfm[t].values],       # daily money-flow multiplier (-1..1)
         })
