@@ -8,12 +8,12 @@
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
          font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif;
          height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
-  #bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center;
+  #bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; flex: 0 0 auto;
          padding: 8px 12px; background: #15181d; border-bottom: 1px solid #262b33; }
   .grp { display: flex; gap: 6px; align-items: center; }
   .grp label { color: #9aa3ad; }
   .grp.sep { border-left: 1px solid #2a3038; padding-left: 16px; }
-  #status { margin-left: auto; }
+  #status { margin-left: auto; min-width: 72px; }
   select, button { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
                    border-radius: 5px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
@@ -23,7 +23,7 @@
   #search::placeholder { text-transform: none; color: #6b7480; }
   #legbar { width: 90px; height: 10px; border-radius: 3px;
             background: linear-gradient(to right, #f0455a, #262b33, #13c08a); }
-  #legend span.muted { font-variant-numeric: tabular-nums; }
+  #legend span.muted { font-variant-numeric: tabular-nums; display: inline-block; min-width: 50px; }
   .transport { gap: 3px; }
   .transport button { width: 30px; padding-left: 0; padding-right: 0; text-align: center; }
   #play { font-weight: 700; }
@@ -31,7 +31,7 @@
   #slider { width: 360px; }
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
   #map { flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; display: block; }
-  #timeline { position: relative; width: 100%; height: 16px; background: #15181d;
+  #timeline { position: relative; width: 100%; height: 16px; flex: 0 0 16px; background: #15181d;
               border-bottom: 1px solid #262b33; cursor: pointer; }
   .ddband { position: absolute; top: 0; height: 100%;
             background: rgba(242,69,90,.20); border-left: 1px solid rgba(242,69,90,.55); }
@@ -46,9 +46,14 @@
          opacity: 0; transition: opacity .08s; z-index: 9; }
   #tip b { color: #fff; }
   .muted { color: #6b7480; }
-  #side { flex: 0 0 280px; height: 100%; overflow-y: auto; display: none; box-sizing: border-box;
+  #side { flex: 0 0 280px; height: 100%; overflow: hidden; display: none; flex-direction: column; box-sizing: border-box;
           background: #15181d; border-left: 1px solid #2a3038; padding: 8px 10px; font-size: 12px; }
-  #side.on { display: block; }
+  #side.on { display: flex; }
+  #sideTop { flex: 0 0 auto; }
+  #sideTrades { flex: 1 1 auto; overflow-y: auto; scrollbar-gutter: stable; min-height: 50px; }
+  #markLegend { font-size: 11px; color: #9aa3ad; margin: 2px 0 4px; }
+  #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
+  #splitter:hover { background: #3a4452; }
   #sidePnl { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 1px 0 2px; }
   #side h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #cfd6de; }
   .ddrow { padding: 2px 0; border-top: 1px solid #20242b; }
@@ -62,6 +67,18 @@
   .trow .pnl.up { color: #13c08a; }
   .trow .pnl.down { color: #f0455a; }
   .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
+  #bktRange { margin: 4px 0 2px; }
+  .bktrow { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  .bktrow input[type=range] { flex: 1; min-width: 0; }
+  .bklbl { color: #9aa3ad; width: 28px; }
+  .bkdate { font-variant-numeric: tabular-nums; color: #cfd6de; width: 74px; text-align: right; font-size: 11px; }
+  .bkfix { color: #9aa3ad; font-size: 11px; }
+  #chartHead { display: flex; justify-content: space-between; align-items: center; color: #9aa3ad; margin-top: 8px; }
+  #chart { width: 100%; height: 130px; display: block; }
+  #chartLegend { font-size: 11px; margin-top: 2px; }
+  #chartLegend i { font-style: normal; }
+  #chartLegend .cs { color: #4db8ff; }
+  #chartLegend .cb { color: #8a93a0; }
 </style>
 
 <div id="bar">
@@ -124,12 +141,24 @@
 <div id="timeline"></div>
 <div id="stage">
 <svg id="map"></svg>
+<div id="splitter"></div>
 <div id="side">
+  <div id="sideTop">
   <div id="sideHead"></div>
+  <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
+  <div id="bktRange">
+    <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><span id="bktStartLbl" class="bkdate"></span></div>
+    <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><span id="bktEndLbl" class="bkdate"></span></div>
+    <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
+  </div>
+  <div id="chartHead"><span>equity vs SPY</span><label><input type="checkbox" id="chartLog" checked> log</label></div>
+  <svg id="chart"></svg>
+  <div id="chartLegend"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
   <h4>Max drawdowns</h4>
   <div id="ddBody"></div>
   <h4 id="tradesHdr"></h4>
-  <div id="tradesList"></div>
+  </div>
+  <div id="sideTrades"><div id="tradesList"></div></div>
 </div>
 </div>
 <div id="tip"></div>
@@ -138,7 +167,7 @@
 const D = window.MARKET_DATA;
 const stocks = D.stocks, dates = D.dates;
 // benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
-const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spy, px: D.spy } } : {};
+const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};  // o = SPY open (open-to-open, like the strategies)
 const INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);
 // ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
@@ -208,6 +237,14 @@ $("slider").value = dates.length - 1;
 const svg = d3.select("#map");
 const tip = $("tip");
 let playing = null;
+function placeTip(e) {                        // show #tip near the cursor, flipped to stay on-screen
+  tip.style.opacity = 1;
+  const pad = 12, tw = tip.offsetWidth, th = tip.offsetHeight;
+  let x = e.clientX + pad, y = e.clientY + pad;
+  if (x + tw > window.innerWidth) { x = e.clientX - pad - tw; }    // flip left near the right edge
+  if (y + th > window.innerHeight) { y = e.clientY - pad - th; }   // flip up near the bottom
+  tip.style.left = Math.max(0, x) + "px"; tip.style.top = Math.max(0, y) + "px";
+}
 
 function fmt(metricKey, v) {
   if (v == null) return "—";
@@ -231,6 +268,7 @@ const STRATEGIES = {
   },
   netflow: {
     label: "Net-flow follow",
+    warmup: (W) => W,                         // can't trade until a full window of prior data exists
     prep: (W) => {                          // O(1) window net flow via prefix sums of mfm*vol*px
       const pre = stocks.map(s => {
         const n = s.px.length, P = new Float64Array(n + 1);
@@ -268,6 +306,7 @@ const STRATEGIES = {
   },
   topret: {
     label: "Highest return (window)",
+    warmup: (W) => W,                         // needs a full window for the return
     prep: (W) => (i) => {                    // hold the single best window-return name (always invested)
       let g = null, G = -Infinity;
       for (let si = 0; si < stocks.length; si++) {
@@ -281,17 +320,17 @@ const STRATEGIES = {
   },
 };
 
-function drawdownTracks(eq) {                // def A: worst peak-to-trough within trailing H days, running max
+function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-to-trough in trailing H, running max
   const N = eq.length, out = {};
   for (const [lbl, H] of HORIZONS) {
     const val = new Array(N).fill(null), pk = new Array(N).fill(null), tr = new Array(N).fill(null);
     let run = 0, runPk = null, runTr = null;
-    for (let t = 0; t < N; t++) {
+    for (let t = a; t <= b; t++) {
       let hi = -Infinity, hiIdx = t;
-      for (let k = Math.max(0, t - H); k <= t; k++) { if (eq[k] > hi) { hi = eq[k]; hiIdx = k; } }
+      for (let k = Math.max(a, t - H); k <= t; k++) { if (eq[k] > hi) { hi = eq[k]; hiIdx = k; } }
       const dd = hi > 0 ? 1 - eq[t] / hi : 0;
-      if (t >= H) {                                            // full window exists
-        if (dd > run) { run = dd; runPk = hiIdx; runTr = t; }  // remember the peak->trough that set the record
+      if (t - a >= H) {                                        // full H-day window since the start
+        if (dd > run) { run = dd; runPk = hiIdx; runTr = t; }
         val[t] = run; pk[t] = runPk; tr[t] = runTr;
       }
     }
@@ -300,24 +339,39 @@ function drawdownTracks(eq) {                // def A: worst peak-to-trough with
   return out;
 }
 
-let _bt = null, _btKey = "";
-function backtest(stratKey, W) {
-  const key = stratKey + "|" + W;
-  if (_btKey === key) { return _bt; }
+let _decKey = "", _held = null;
+function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
+  const k = stratKey + "|" + W;
+  if (_decKey === k) { return _held; }
   const strat = STRATEGIES[stratKey], N = dates.length;
   const decide = strat.prep ? strat.prep(W) : null;
-  const held = new Array(N).fill(CASH), eq = new Array(N).fill(1);
-  for (let i = 1; i < N; i++) {
-    held[i] = decide ? decide(i - 1) : CASH;          // close[i-1] decision, executed at open[i]
+  const held = new Array(N).fill(CASH);
+  for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - 1) : CASH; }
+  _held = held; _decKey = k; return held;
+}
+
+let _bt = null, _btKey = "";
+function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
+  const key = stratKey + "|" + W + "|" + a + "|" + b;
+  if (_btKey === key) { return _bt; }
+  const N = dates.length, held = decisions(stratKey, W);
+  const eq = new Array(N).fill(1);             // eq[a]=1; compounds a+1..b; flat outside the window
+  for (let i = a + 1; i <= b; i++) {
     let r = 0;
     const h = held[i - 1];
     if (h !== CASH) {
-      const s = INSTR[h], a = s && s.o && s.o[i - 1], b = s && s.o && s.o[i];   // open[i-1] -> open[i] (SPY: close-to-close)
-      if (a != null && b != null && a > 0) { r = b / a - 1; }
+      const s = INSTR[h], pa = s && s.o && s.o[i - 1], pb = s && s.o && s.o[i];   // open[i-1]->open[i] (SPY: close)
+      if (pa != null && pb != null && pa > 0) { r = pb / pa - 1; }
     }
     eq[i] = eq[i - 1] * (1 + r);
   }
-  _bt = { held, eq, dd: drawdownTracks(eq), legs: tradeLegs(held) };
+  for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
+  const spyEq = new Array(N).fill(null);       // SPY benchmark (open-to-open), rebased to the window start
+  if (BENCH.SPY) {
+    const so = BENCH.SPY.o;
+    if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
+  }
+  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), legs: tradeLegs(held, a, b), a, b };
   _btKey = key;
   return _bt;
 }
@@ -333,7 +387,7 @@ function updateHUD(bt, i) {
   for (const [lbl] of HORIZONS) {
     const d = bt.dd[lbl], v = d.val[i];
     if (v == null) {
-      rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v muted">—</span></div>`;
+      rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v muted">—</span><div class="dd-dates">&nbsp;</div></div>`;
     } else {
       rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v">−${(v * 100).toFixed(1)}%</span>` +
               `<div class="dd-dates">${dates[d.pk[i]]} → ${dates[d.tr[i]]}</div></div>`;
@@ -342,20 +396,20 @@ function updateHUD(bt, i) {
   $("ddBody").innerHTML = rows;
 }
 
-function tradeLegs(held) {                  // held -> list of holding legs (open[a]->open[exit])
-  const N = held.length, legs = [];
-  let a = 0;
-  for (let i = 1; i <= N; i++) {
-    if (i === N || held[i] !== held[i - 1]) {
+function tradeLegs(held, a, b) {            // holding legs within [a,b] (open[start]->open[exit])
+  const legs = [];
+  let s0 = a;
+  for (let i = a + 1; i <= b + 1; i++) {
+    if (i > b || held[i] !== held[i - 1]) {
       const t = held[i - 1];
       if (t !== CASH) {
-        const s = INSTR[t], inP = s && s.o ? s.o[a] : null, isOpen = (i === N);
-        const outP = s && s.o ? (isOpen ? (s.px[N - 1] != null ? s.px[N - 1] : s.o[N - 1]) : s.o[i]) : null;
-        legs.push({ ticker: t, inIdx: a, inDate: dates[a], inPrice: inP,
-                    outDate: isOpen ? dates[N - 1] : dates[i], outPrice: outP,
+        const s = INSTR[t], inP = s && s.o ? s.o[s0] : null, isOpen = (i > b);
+        const outP = s && s.o ? (isOpen ? (s.px[b] != null ? s.px[b] : s.o[b]) : s.o[i]) : null;
+        legs.push({ ticker: t, inIdx: s0, inDate: dates[s0], inPrice: inP,
+                    outDate: isOpen ? dates[b] : dates[i], outPrice: outP,
                     ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen });
       }
-      a = i;
+      s0 = i;
     }
   }
   return legs;
@@ -375,6 +429,49 @@ function renderTradeList(bt) {
   }
   $("tradesList").innerHTML = html;
 }
+
+let _chartKey = "", _chartCtx = null;
+function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; cursor at current date
+  const svg = d3.select("#chart"), node = svg.node();
+  const W0 = node.clientWidth || 256, H0 = 130, pad = 6, a = bt.a, b = bt.b;
+  svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none");
+  const x = d3.scaleLinear().domain([a, b]).range([pad, W0 - pad]);
+  const key = _btKey + "|" + logY + "|" + W0;
+  if (key !== _chartKey) {                    // redraw lines only when data/log/width change
+    svg.selectAll("*").remove();
+    const ser = [];
+    for (let t = a; t <= b; t++) { if (bt.eq[t] != null) { ser.push(bt.eq[t]); } if (bt.spyEq[t] != null) { ser.push(bt.spyEq[t]); } }
+    let lo = d3.min(ser) || 1, hi = d3.max(ser) || 1;
+    if (lo === hi) { hi = lo * 1.01 + 1e-6; }
+    const y = logY ? d3.scaleLog().domain([Math.max(lo, 1e-6), hi]).range([H0 - pad, pad])
+                   : d3.scaleLinear().domain([lo, hi]).range([H0 - pad, pad]);
+    const pathOf = arr => { let d = ""; for (let t = a; t <= b; t++) { const v = arr[t]; if (v == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1); } return d; };
+    if (lo <= 1 && hi >= 1) {                 // 0% baseline
+      svg.append("line").attr("x1", pad).attr("x2", W0 - pad).attr("y1", y(1)).attr("y2", y(1))
+         .attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2");
+    }
+    svg.append("path").attr("d", pathOf(bt.spyEq)).attr("fill", "none").attr("stroke", "#8a93a0").attr("stroke-width", 1);
+    svg.append("path").attr("d", pathOf(bt.eq)).attr("fill", "none").attr("stroke", "#4db8ff").attr("stroke-width", 1.5);
+    svg.append("line").attr("id", "chartCursor").attr("y1", pad).attr("y2", H0 - pad)
+       .attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", .55);
+    _chartKey = key;
+  }
+  const ci = Math.max(a, Math.min(b, i));
+  svg.select("#chartCursor").attr("x1", x(ci)).attr("x2", x(ci));
+  _chartCtx = { x, bt };
+}
+$("chart").addEventListener("mousemove", e => {
+  if (!_chartCtx) { return; }
+  const el = e.currentTarget, r = el.getBoundingClientRect();
+  const mx = (e.clientX - r.left) * (el.viewBox.baseVal.width / r.width);
+  const bt = _chartCtx.bt;
+  const idx = Math.max(bt.a, Math.min(bt.b, Math.round(_chartCtx.x.invert(mx))));
+  const pct = v => v != null ? ((v - 1) * 100 >= 0 ? "+" : "") + ((v - 1) * 100).toFixed(1) + "%" : "—";
+  tip.innerHTML = `<b>${dates[idx]}</b><br><span style="color:#4db8ff">strategy</span>: ${pct(bt.eq[idx])}` +
+    `<br><span style="color:#8a93a0">SPY</span>: ${pct(bt.spyEq[idx])}`;
+  placeTip(e);
+});
+$("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (row) { $("slider").value = row.dataset.i; render(); }
@@ -387,9 +484,48 @@ for (const [k, s] of Object.entries(STRATEGIES)) {
   $("strategy").appendChild(o);
 }
 $("strategy").value = "none";
+$("bktStart").max = dates.length - 1; $("bktStart").value = 0;
+$("bktEnd").max = dates.length - 1; $("bktEnd").value = dates.length - 1;
+let _snapEnd = false, lastA = 0, lastB = dates.length - 1;   // _snapEnd: jump scrubber to end; lastA/B: window before this move (for "fix period")
+function onBkt(which) {
+  const N = dates.length;
+  if ($("fixPeriod").checked) {                 // keep the window WIDTH fixed; slide both handles together
+    const width = lastB - lastA;
+    if (which === "start") {
+      const ns = Math.max(0, Math.min(N - 1 - width, +$("bktStart").value));
+      $("bktStart").value = ns; $("bktEnd").value = ns + width;
+    } else {
+      const ne = Math.max(width, Math.min(N - 1, +$("bktEnd").value));
+      $("bktEnd").value = ne; $("bktStart").value = ne - width;
+    }
+  } else if (+$("bktStart").value > +$("bktEnd").value) {   // independent handles: don't let them cross
+    if (which === "start") { $("bktStart").value = $("bktEnd").value; } else { $("bktEnd").value = $("bktStart").value; }
+  }
+  lastA = +$("bktStart").value; lastB = +$("bktEnd").value;
+  _snapEnd = true; render();
+}
+$("bktStart").addEventListener("input", () => onBkt("start"));
+$("bktEnd").addEventListener("input", () => onBkt("end"));
+$("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; lastB = +$("bktEnd").value; });
+$("chartLog").addEventListener("change", render);
+
+let sidePx = 280;                            // side-panel width; drag the splitter to resize
+$("splitter").addEventListener("mousedown", e => {
+  e.preventDefault();
+  const stage = $("stage");
+  let raf = null;
+  const onMove = ev => {
+    const r = stage.getBoundingClientRect();
+    sidePx = Math.max(180, Math.min(r.width - 220, r.right - ev.clientX - 3));
+    $("side").style.flexBasis = sidePx + "px";
+    if (!raf) { raf = requestAnimationFrame(() => { raf = null; render(); }); }   // reflow map + chart live
+  };
+  const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); };
+  document.addEventListener("mousemove", onMove);
+  document.addEventListener("mouseup", onUp);
+});
 
 function render() {
-  const i = +$("slider").value;
   const W = +$("window").value;
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
@@ -405,8 +541,28 @@ function render() {
   const sk = $("strategy").value;
   const stratActive = sk !== "none" && STRATEGIES[sk].prep;
   $("panelBtn").disabled = !stratActive;
-  $("side").classList.toggle("on", stratActive && panelOpen);
+  const showSide = stratActive && panelOpen;
+  $("side").classList.toggle("on", showSide);
+  $("splitter").style.display = showSide ? "block" : "none";
+  $("side").style.flexBasis = sidePx + "px";
   $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
+
+  // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
+  let a = 0, bEnd = dates.length - 1;
+  if (stratActive) {
+    const warmup = STRATEGIES[sk].warmup ? STRATEGIES[sk].warmup(W) : 0;   // earliest day the strategy can trade
+    $("bktStart").min = warmup; $("bktEnd").min = warmup;                  // can't start the window before that
+    a = Math.max(warmup, +$("bktStart").value); bEnd = Math.max(warmup, +$("bktEnd").value);
+    if (a > bEnd) { const t = a; a = bEnd; bEnd = t; }
+    $("bktStart").value = a; $("bktEnd").value = bEnd;
+    $("slider").min = a; $("slider").max = bEnd;
+    $("bktStartLbl").textContent = dates[a]; $("bktEndLbl").textContent = dates[bEnd];
+  } else {
+    $("slider").min = 0; $("slider").max = dates.length - 1;
+  }
+  if (_snapEnd) { $("slider").value = bEnd; _snapEnd = false; }   // window changed -> cursor to the end
+  const i = Math.max(a, Math.min(bEnd, +$("slider").value));
+  $("slider").value = i;
 
   $("date").textContent = dates[i];
   const _mk = document.getElementById("tlmarker");
@@ -477,7 +633,7 @@ function render() {
         tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name}<br>` +
           `<span class="muted">${r.s.sector}</span><br>` +
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${fmt(colorKey, r.cl)}`;
-        tip.style.opacity = 1; tip.style.left = (e.clientX + 12) + "px"; tip.style.top = (e.clientY + 12) + "px";
+        placeTip(e);
      })
      .on("mouseleave", () => tip.style.opacity = 0);
   const labeled = leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
@@ -502,16 +658,17 @@ function render() {
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   if (stratActive) {
-    const bt = backtest(sk, W);
+    const bt = backtest(sk, W, a, bEnd);
     const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
     const border = (tk, col) => {
       const m = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === tk);
       if (!m.empty()) { m.raise(); m.select("rect").attr("stroke", col).attr("stroke-width", 3); }
     };
-    if (h !== CASH) { border(h, h !== hPrev ? "#13c08a" : "#ffd24a"); }   // bought today vs holding
-    if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#f0455a"); }      // sold today
+    if (h !== CASH) { border(h, h !== hPrev ? "#22d3ee" : "#ffd24a"); }   // bought=cyan, holding=gold
+    if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#ff4dd2"); }      // sold=magenta
     updateHUD(bt, i);
     if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
+    drawChart(bt, i, $("chartLog").checked);
   }
 }
 
