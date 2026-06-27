@@ -86,11 +86,13 @@
   .trow .pnl.up { color: #13c08a; }
   .trow .pnl.down { color: #f0455a; }
   .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
+  #zoomBack { font: inherit; font-size: 11px; font-weight: normal; margin-left: 6px; background: #20242b; color: #7ad1ff; border: 1px solid #313842; border-radius: 4px; cursor: pointer; padding: 0 6px; }
+  #zoomBack:hover { background: #2a3038; }
   #bktRange { margin: 4px 0 2px; }
   .bktrow { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
   .bktrow input[type=range] { flex: 1; min-width: 0; }
   .bklbl { color: #9aa3ad; width: 28px; }
-  .bkdate { font-variant-numeric: tabular-nums; color: #cfd6de; width: 74px; text-align: right; font-size: 11px; }
+  .bkdate { color-scheme: dark; box-sizing: border-box; width: 120px; background: #20242b; color: #cfd6de; border: 1px solid #313842; border-radius: 4px; font: inherit; font-size: 11px; padding: 1px 2px; }
   .bkfix { color: #9aa3ad; font-size: 11px; }
   #chartHead { display: flex; justify-content: space-between; align-items: center; color: #9aa3ad; margin-top: 8px; }
   #chart { width: 100%; height: 130px; display: block; }
@@ -186,8 +188,8 @@
   <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
-    <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><span id="bktStartLbl" class="bkdate"></span></div>
-    <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><span id="bktEndLbl" class="bkdate"></span></div>
+    <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
+    <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
   </div>
   <div id="chartHead"><span>equity vs SPY</span><label><input type="checkbox" id="chartLog" checked> log</label></div>
@@ -330,6 +332,35 @@ const STRATEGIES = {
       };
     },
   },
+  netflowMacd: {
+    label: "Net-flow + MACD",
+    warmup: (W) => Math.max(W, 35),           // net flow needs W; MACD(12,26,9) needs ~26+9 bars to mean anything
+    prep: (W) => {                          // = netflow, plus a MACD>=signal veto on the stock it would buy
+      const pre = stocks.map(s => {
+        const n = s.px.length, P = new Float64Array(n + 1);
+        for (let k = 0; k < n; k++) {
+          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
+          P[k + 1] = P[k] + (m != null && v != null && p != null ? m * v * p : 0);
+        }
+        return P;
+      });
+      const macds = stocks.map(s => macdSeries(s.px));   // MACD line + signal per stock (12/26/9 on close)
+      return (i) => {                       // decide at the close of day i
+        if (i < W - 1) { return CASH; }
+        let g = null, gi = -1, G = -Infinity, R = Infinity;
+        for (let si = 0; si < stocks.length; si++) {
+          if (stocks[si].px[i] == null) { continue; }
+          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
+          if (nf > G) { G = nf; g = stocks[si].t; gi = si; }
+          if (nf < R) { R = nf; }
+        }
+        if (g == null || G <= Math.abs(R)) { return CASH; }    // same net-flow accumulation gate as netflow
+        const m = macds[gi];                                   // veto: don't buy if MACD is below signal (also exits on bearish cross)
+        if (m.line[i] == null || m.sig[i] == null || m.line[i] < m.sig[i]) { return CASH; }
+        return g;
+      };
+    },
+  },
   topcap: {
     label: "Largest market cap",
     prep: () => (i) => {                     // hold the biggest company; switch when #1 changes (always invested)
@@ -445,7 +476,7 @@ function tradeLegs(held, a, b) {            // holding legs within [a,b] (open[s
         const s = INSTR[t], inP = s && s.o ? s.o[s0] : null, isOpen = (i > b);
         const outP = s && s.o ? (isOpen ? (s.px[b] != null ? s.px[b] : s.o[b]) : s.o[i]) : null;
         legs.push({ ticker: t, inIdx: s0, inDate: dates[s0], inPrice: inP,
-                    outDate: isOpen ? dates[b] : dates[i], outPrice: outP,
+                    outIdx: isOpen ? b : i, outDate: isOpen ? dates[b] : dates[i], outPrice: outP,
                     ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen });
       }
       s0 = i;
@@ -457,12 +488,13 @@ const fmtP = v => v == null ? "—" : v.toFixed(2);
 let _listKey = "";
 function renderTradeList(bt) {
   const legs = bt.legs;
-  $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>`;
+  $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>` +
+    (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
   let html = "";
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], cls = L.ret == null ? "" : (L.ret >= 0 ? "up" : "down");
     const pct = L.ret == null ? "—" : (L.ret >= 0 ? "+" : "") + (L.ret * 100).toFixed(1) + "%";
-    html += `<div class="trow" data-i="${L.inIdx}"><span class="tk">${L.ticker}</span>` +
+    html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}</span>` +
       `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
   }
@@ -628,10 +660,26 @@ $("vsplit").addEventListener("mousedown", e => {
   document.addEventListener("mousemove", onMove);
   document.addEventListener("mouseup", onUp);
 });
+let _preZoom = null;   // window + scrubber before a trade-zoom, so "↩ back" / Esc can restore it
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
-  if (row) { $("slider").value = row.dataset.i; render(); }
+  if (!row) { return; }
+  if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value }; }
+  $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
+  lastA = +row.dataset.i; lastB = +row.dataset.o;                           // keep fix-period width consistent
+  _snapEnd = false; $("slider").value = row.dataset.i;                      // land the scrubber on the entry day
+  render();
 });
+function zoomBack() {                                  // restore the window + scrubber from before the trade-zoom
+  if (!_preZoom) { return; }
+  $("bktStart").value = _preZoom.a; $("bktEnd").value = _preZoom.b;
+  lastA = _preZoom.a; lastB = _preZoom.b;
+  $("slider").min = 0; $("slider").max = dates.length - 1;   // un-clamp first, else value pins to the zoomed range
+  _snapEnd = false; $("slider").value = _preZoom.i; _preZoom = null;
+  render();
+}
+$("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") { zoomBack(); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { zoomBack(); } });
 let panelOpen = true;   // the consolidated strategy side panel (readout + drawdowns + trades)
 $("panelBtn").addEventListener("click", () => { panelOpen = !panelOpen; render(); });
 
@@ -643,6 +691,14 @@ $("strategy").value = "none";
 $("bktStart").max = dates.length - 1; $("bktStart").value = 0;
 $("bktEnd").max = dates.length - 1; $("bktEnd").value = dates.length - 1;
 let _snapEnd = false, lastA = 0, lastB = dates.length - 1;   // _snapEnd: jump scrubber to end; lastA/B: window before this move (for "fix period")
+function dateToIdx(str) {                       // snap a calendar date to the nearest trading-day index (on or before)
+  if (!str) { return null; }
+  if (str <= dates[0]) { return 0; }
+  if (str >= dates[dates.length - 1]) { return dates.length - 1; }
+  let lo = 0, hi = dates.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (dates[mid] <= str) { lo = mid; } else { hi = mid - 1; } }
+  return lo;
+}
 function onBkt(which) {
   const N = dates.length;
   if ($("fixPeriod").checked) {                 // keep the window WIDTH fixed; slide both handles together
@@ -662,6 +718,8 @@ function onBkt(which) {
 }
 $("bktStart").addEventListener("input", () => onBkt("start"));
 $("bktEnd").addEventListener("input", () => onBkt("end"));
+$("bktStartDate").addEventListener("change", () => { const ix = dateToIdx($("bktStartDate").value); if (ix != null) { $("bktStart").value = ix; onBkt("start"); } });
+$("bktEndDate").addEventListener("change", () => { const ix = dateToIdx($("bktEndDate").value); if (ix != null) { $("bktEnd").value = ix; onBkt("end"); } });
 $("fixPeriod").addEventListener("change", () => { lastA = +$("bktStart").value; lastB = +$("bktEnd").value; });
 $("chartLog").addEventListener("change", render);
 
@@ -712,7 +770,9 @@ function render() {
     if (a > bEnd) { const t = a; a = bEnd; bEnd = t; }
     $("bktStart").value = a; $("bktEnd").value = bEnd;
     $("slider").min = a; $("slider").max = bEnd;
-    $("bktStartLbl").textContent = dates[a]; $("bktEndLbl").textContent = dates[bEnd];
+    $("bktStartDate").value = dates[a]; $("bktEndDate").value = dates[bEnd];
+    $("bktStartDate").min = $("bktEndDate").min = dates[warmup];
+    $("bktStartDate").max = $("bktEndDate").max = dates[dates.length - 1];
   } else {
     $("slider").min = 0; $("slider").max = dates.length - 1;
   }
