@@ -98,7 +98,9 @@ def fetch_ohlcv(tickers):
     closes_last = pd.read_parquet(DATA / "sp500_closes.parquet").index.max()
     if cache.exists():
         cached = pd.read_parquet(cache)
-        if "Open" in cached.columns.get_level_values(0) and cached.index.max() >= closes_last:
+        have = set(cached["Close"].columns) if "Close" in cached.columns.get_level_values(0) else set()
+        if ("Open" in cached.columns.get_level_values(0) and cached.index.max() >= closes_last
+                and "SPY" in have):
             return cached
     print("fetching OHLCV for volume + money flow + open (~1-2 min)...", flush=True)
     raw = yf.download(tickers, start=START, auto_adjust=True, progress=False, threads=True)
@@ -128,7 +130,7 @@ def main():
     print(f"  got fundamentals for {len(fund)} tickers")
 
     keep = [t for t in px.columns if t in fund and t in meta.index]
-    ohlcv = fetch_ohlcv(keep)
+    ohlcv = fetch_ohlcv(keep + ["SPY"])      # +SPY so we have its OPEN (open-to-open, like the strategies)
     keep = [t for t in keep if t in ohlcv["Close"].columns]   # only names we got OHLCV for
     px = px[keep]
     mfm = compute_mfm(ohlcv, keep).reindex(px.index)
@@ -156,9 +158,10 @@ def main():
 
     drawdowns = drawdown_episodes(load_spy())
     print(f"  {len(drawdowns)} drawdown episodes (>=10%) for the timeline")
-    spy = load_spy().reindex(px.index)                    # SPY series for the buy & hold benchmark strategy
-    out = {"granularity": GRANULARITY, "dates": dates, "stocks": stocks,
-           "drawdowns": drawdowns, "spy": [rnd(v, 3) for v in spy.values]}
+    spy_c = ohlcv["Close"]["SPY"].reindex(px.index)       # SPY close + open for the buy & hold benchmark
+    spy_o = ohlcv["Open"]["SPY"].reindex(px.index)        # open -> open-to-open, time-aligned with strategies
+    out = {"granularity": GRANULARITY, "dates": dates, "stocks": stocks, "drawdowns": drawdowns,
+           "spy": [rnd(v, 3) for v in spy_c.values], "spyO": [rnd(v, 3) for v in spy_o.values]}
     # Emit as a JS global (not .json) so index.html loads it via <script> —
     # browsers block fetch() of local file:// json, but script tags work.
     path = HERE / "data.js"
