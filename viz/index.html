@@ -30,7 +30,8 @@
   #date { font-variant-numeric: tabular-nums; min-width: 96px; font-weight: 600; }
   #slider { width: 360px; }
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
-  #map { flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; display: block; }
+  #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  #map { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
   #timeline { position: relative; width: 100%; height: 16px; flex: 0 0 16px; background: #15181d;
               border-bottom: 1px solid #262b33; cursor: pointer; }
   .ddband { position: absolute; top: 0; height: 100%;
@@ -52,6 +53,24 @@
   #sideTop { flex: 0 0 auto; }
   #sideTrades { flex: 1 1 auto; overflow-y: auto; scrollbar-gutter: stable; min-height: 50px; }
   #markLegend { font-size: 11px; color: #9aa3ad; margin: 2px 0 4px; }
+  #vsplit { flex: 0 0 6px; cursor: row-resize; background: #1b1f25; display: none; }
+  #vsplit:hover { background: #3a4452; }
+  #stockpane { flex: 0 0 240px; display: none; flex-direction: column; overflow: hidden; box-sizing: border-box;
+               background: #15181d; border-top: 1px solid #2a3038; }
+  #stockpane.on { display: flex; }
+  #vsplit.on { display: block; }
+  #stockHead { padding: 4px 10px; font-size: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #stockHead .tkn { font-weight: 600; font-size: 14px; }
+  #stockHead select, #stockHead input, #stockHead button { background: #20242b; color: #e6e6e6; border: 1px solid #313842; border-radius: 4px; font: inherit; padding: 1px 4px; }
+  #stockHead input { width: 46px; }
+  #stockHead .addind { display: flex; gap: 4px; align-items: center; }
+  #stockHead .chip { border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; }
+  #stockHead .cx { cursor: pointer; opacity: .7; }
+  #stockHead .x { margin-left: auto; cursor: pointer; }
+  #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
+  #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
+  .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
   #splitter:hover { background: #3a4452; }
   #sidePnl { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 1px 0 2px; }
@@ -140,13 +159,33 @@
 </div>
 <div id="timeline"></div>
 <div id="stage">
+<div id="mapcol">
 <svg id="map"></svg>
+<div id="vsplit"></div>
+<div id="stockpane">
+  <div id="stockHead">
+    <span id="stockTk" class="tkn"></span>
+    <span id="indChips"></span>
+    <span class="addind">
+      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="rsi">RSI</option></select>
+      <input id="indPeriod" type="number" min="2" value="20" title="period">
+      <button id="indAdd">+ add</button>
+    </span>
+    <span id="stockClose" class="x" title="close">✕</span>
+  </div>
+  <div id="stockBody">
+    <svg id="priceChart"></svg>
+    <svg id="volChart"></svg>
+  </div>
+</div>
+</div>
 <div id="splitter"></div>
 <div id="side">
   <div id="sideTop">
   <div id="sideHead"></div>
   <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
+    <div class="bktrow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><span id="bktStartLbl" class="bkdate"></span></div>
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><span id="bktEndLbl" class="bkdate"></span></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
@@ -472,6 +511,123 @@ $("chart").addEventListener("mousemove", e => {
   placeTip(e);
 });
 $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
+
+// --- individual-stock inspect chart (price + EMA overlay, MACD sub-pane) ---
+let selectedTicker = null, stockH = 240, _stockKey = "", _spx = null, _svx = null, _subxs = [];
+let activeInds = [], _indColorI = 0;        // user-added indicators (nothing by default)
+const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a"];
+function emaSeries(arr, period) {            // EMA of a (possibly gappy) close series
+  const k = 2 / (period + 1), out = new Array(arr.length).fill(null); let e = null;
+  for (let i = 0; i < arr.length; i++) { const v = arr[i]; if (v == null) { out[i] = e; continue; } e = e == null ? v : v * k + e * (1 - k); out[i] = e; }
+  return out;
+}
+function macdSeries(arr) {                   // MACD(12,26,9): line, signal, histogram
+  const f = emaSeries(arr, 12), s = emaSeries(arr, 26);
+  const line = arr.map((_, i) => (f[i] != null && s[i] != null) ? f[i] - s[i] : null);
+  const sig = emaSeries(line, 9);
+  const hist = line.map((v, i) => (v != null && sig[i] != null) ? v - sig[i] : null);
+  return { line, sig, hist };
+}
+function smaSeries(arr, p) {
+  const out = new Array(arr.length).fill(null);
+  for (let i = p - 1; i < arr.length; i++) { let s = 0, n = 0; for (let k = i - p + 1; k <= i; k++) { if (arr[k] != null) { s += arr[k]; n++; } } if (n) { out[i] = s / n; } }
+  return out;
+}
+function rsiSeries(arr, p) {                 // Wilder's RSI
+  const out = new Array(arr.length).fill(null); let ag = null, al = null;
+  for (let i = 1; i < arr.length; i++) {
+    if (arr[i] == null || arr[i - 1] == null) { out[i] = out[i - 1]; continue; }
+    const ch = arr[i] - arr[i - 1], g = Math.max(0, ch), l = Math.max(0, -ch);
+    ag = ag == null ? g : (ag * (p - 1) + g) / p; al = al == null ? l : (al * (p - 1) + l) / p;
+    out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+  return out;
+}
+const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(".2~s")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
+function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
+  const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
+  const svg = d3.select(svgEl), W0 = svgEl.clientWidth || 256, H0 = svgEl.clientHeight || 80;
+  const pt = 14, pb = 14, pl = 44, pr = 6;
+  svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
+  const vals = [];
+  for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
+  if (hist) { for (let t = a; t <= b; t++) { if (hist[t] != null) { vals.push(hist[t]); } } }
+  if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
+  let lo = d3.min(vals), hi = d3.max(vals);
+  if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
+  const x = d3.scaleLinear().domain([a, b]).range([pl, W0 - pr]);
+  const y = d3.scaleLinear().domain([lo, hi]).range([H0 - pb, pt]);
+  for (const v of y.ticks(3)) {                  // y gridlines + value labels
+    svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", "#20242b");
+    svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(yfmt(v));
+  }
+  for (let j = 0; j < 4; j++) {                   // x date labels
+    const idx = Math.round(a + (b - a) * j / 3), anc = j === 0 ? "start" : (j === 3 ? "end" : "middle");
+    svg.append("text").attr("x", j === 0 ? pl : (j === 3 ? W0 - pr : x(idx))).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", "#6b7480").attr("font-size", 9).text(dates[idx]);
+  }
+  if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
+  if (bars) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
+    for (let t = a; t <= b; t++) { const vv = bars.arr[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", y(vv)).attr("height", y(0) - y(vv)).attr("fill", bars.color); } }
+  if (hist) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
+    for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", vv >= 0 ? "#1d7a5e" : "#7a2b3a"); } }
+  for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w); }
+  let lx = pl + 4; for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color }] : [])) { svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", L.color).attr("font-size", 10).text(L.name); lx += L.name.length * 6.2 + 10; }
+  svg.append("line").attr("class", "scursor").attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", .5);
+  return x;
+}
+function drawStock(t, i, a, b) {
+  const inst = INSTR[t]; if (!inst || !inst.px) { return; }
+  $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
+  const px = inst.px;
+  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, JSON.stringify(activeInds)].join("|");
+  if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
+    const lines = [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];
+    for (const d of activeInds) {
+      if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaSeries(px, d.period), color: d.color, w: 1.3 }); }
+      else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(px, d.period), color: d.color, w: 1.3 }); }
+    }
+    _spx = plotPane($("priceChart"), a, b, { lines });
+    _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
+    if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
+    const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
+    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "rsi")) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "subpane"); body.appendChild(svg);
+      let opts;
+      if (d.key === "macd") { const m = macdSeries(px); opts = { lines: [{ name: "MACD", arr: m.line, color: "#4db8ff", w: 1.2 }, { name: "signal", arr: m.sig, color: "#ff9f1c", w: 1 }], hist: m.hist }; }
+      else { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
+      _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
+    }
+    _stockKey = key;
+  }
+  if (_spx) { d3.select($("priceChart")).select(".scursor").attr("x1", _spx(i)).attr("x2", _spx(i)); }
+  if (_svx) { d3.select($("volChart")).select(".scursor").attr("x1", _svx(i)).attr("x2", _svx(i)); }
+  for (const s of _subxs) { d3.select(s.svg).select(".scursor").attr("x1", s.x(i)).attr("x2", s.x(i)); }
+}
+function renderChips() {
+  $("indChips").innerHTML = activeInds.map((d, idx) =>
+    `<span class="chip" style="border-color:${d.color};color:${d.color}">${d.key.toUpperCase()}${d.key === "macd" ? "" : " " + d.period}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
+}
+$("indAdd").addEventListener("click", () => {
+  activeInds.push({ key: $("indType").value, period: Math.max(2, +$("indPeriod").value || 20), color: IND_COLORS[_indColorI++ % IND_COLORS.length] });
+  renderChips(); _stockKey = ""; render();
+});
+$("indChips").addEventListener("click", e => {
+  const cx = e.target.closest(".cx"); if (cx) { activeInds.splice(+cx.dataset.idx, 1); renderChips(); _stockKey = ""; render(); }
+});
+$("stockClose").addEventListener("click", () => { selectedTicker = null; render(); });
+$("vsplit").addEventListener("mousedown", e => {
+  e.preventDefault();
+  let raf = null;
+  const onMove = ev => {
+    stockH = Math.max(120, Math.min(window.innerHeight - 220, window.innerHeight - ev.clientY - 3));
+    $("stockpane").style.flexBasis = stockH + "px";
+    if (!raf) { raf = requestAnimationFrame(() => { raf = null; render(); }); }
+  };
+  const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); };
+  document.addEventListener("mousemove", onMove);
+  document.addEventListener("mouseup", onUp);
+});
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (row) { $("slider").value = row.dataset.i; render(); }
@@ -490,12 +646,12 @@ let _snapEnd = false, lastA = 0, lastB = dates.length - 1;   // _snapEnd: jump s
 function onBkt(which) {
   const N = dates.length;
   if ($("fixPeriod").checked) {                 // keep the window WIDTH fixed; slide both handles together
-    const width = lastB - lastA;
+    const width = lastB - lastA, lo = +$("bktStart").min;   // lo = warm-up lower bound (don't shrink at it)
     if (which === "start") {
-      const ns = Math.max(0, Math.min(N - 1 - width, +$("bktStart").value));
+      const ns = Math.max(lo, Math.min(N - 1 - width, +$("bktStart").value));
       $("bktStart").value = ns; $("bktEnd").value = ns + width;
     } else {
-      const ne = Math.max(width, Math.min(N - 1, +$("bktEnd").value));
+      const ne = Math.max(lo + width, Math.min(N - 1, +$("bktEnd").value));
       $("bktEnd").value = ne; $("bktStart").value = ne - width;
     }
   } else if (+$("bktStart").value > +$("bktEnd").value) {   // independent handles: don't let them cross
@@ -526,7 +682,7 @@ $("splitter").addEventListener("mousedown", e => {
 });
 
 function render() {
-  const W = +$("window").value;
+  const colorW = +$("window").value, stratW = +$("stratWindow").value;
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
@@ -550,7 +706,7 @@ function render() {
   // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
   let a = 0, bEnd = dates.length - 1;
   if (stratActive) {
-    const warmup = STRATEGIES[sk].warmup ? STRATEGIES[sk].warmup(W) : 0;   // earliest day the strategy can trade
+    const warmup = STRATEGIES[sk].warmup ? STRATEGIES[sk].warmup(stratW) : 0;   // earliest day the strategy can trade
     $("bktStart").min = warmup; $("bktEnd").min = warmup;                  // can't start the window before that
     a = Math.max(warmup, +$("bktStart").value); bEnd = Math.max(warmup, +$("bktEnd").value);
     if (a > bEnd) { const t = a; a = bEnd; bEnd = t; }
@@ -564,6 +720,14 @@ function render() {
   const i = Math.max(a, Math.min(bEnd, +$("slider").value));
   $("slider").value = i;
 
+  // individual-stock chart: the clicked stock, else the strategy's held stock
+  let stockT = selectedTicker;
+  if (!stockT && stratActive) { const _b = backtest(sk, stratW, a, bEnd); if (_b.held[i] !== CASH) { stockT = _b.held[i]; } }
+  const showStock = !!(stockT && INSTR[stockT] && INSTR[stockT].px);
+  $("stockpane").classList.toggle("on", showStock);
+  $("vsplit").classList.toggle("on", showStock);
+  $("stockpane").style.flexBasis = stockH + "px";
+
   $("date").textContent = dates[i];
   const _mk = document.getElementById("tlmarker");
   if (_mk) { _mk.style.left = (i / (dates.length - 1) * 100) + "%"; }
@@ -571,7 +735,7 @@ function render() {
   // compute raw metric values for every stock at this frame
   const rows = [];
   for (const s of stocks) {
-    const sz = sizeM.fn(s, i, W), cl = colorM.fn(s, i, W);
+    const sz = sizeM.fn(s, i, colorW), cl = colorM.fn(s, i, colorW);
     if (sz == null || sz <= 0 || cl == null) continue;   // need a positive size + a color
     rows.push({ s, sz, cl });
   }
@@ -589,7 +753,7 @@ function render() {
     // FIXED band -> no per-frame rebase, immune to single-name outliers
     // (DELL -21.6% just clamps to full red instead of washing everyone out).
     // Band grows ~sqrt(window) since return magnitude scales with time.
-    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt(W)
+    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt(colorW)
                                        : (d3.max(cv, Math.abs) || 1e-9);
     color = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
     $("legLo").textContent = "-" + fmt(colorKey, band);
@@ -635,7 +799,8 @@ function render() {
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${fmt(colorKey, r.cl)}`;
         placeTip(e);
      })
-     .on("mouseleave", () => tip.style.opacity = 0);
+     .on("mouseleave", () => tip.style.opacity = 0)
+     .on("click", (e, d) => { selectedTicker = d.data.row.s.t; render(); });
   const labeled = leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
   const fs = d => Math.max(9, Math.min((d.x1 - d.x0) / 4.5, (d.y1 - d.y0) / 2.4, 22));
   const vfs = d => Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
@@ -658,7 +823,7 @@ function render() {
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   if (stratActive) {
-    const bt = backtest(sk, W, a, bEnd);
+    const bt = backtest(sk, stratW, a, bEnd);
     const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
     const border = (tk, col) => {
       const m = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === tk);
@@ -670,10 +835,11 @@ function render() {
     if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
     drawChart(bt, i, $("chartLog").checked);
   }
+  if (showStock) { drawStock(stockT, i, a, bEnd); }
 }
 
 // --- controls ---
-["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice"]
+["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow"]
   .forEach(id => $(id).addEventListener("input", render));
 $("play").addEventListener("click", () => {
   if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
