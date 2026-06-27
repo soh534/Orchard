@@ -29,9 +29,11 @@ Or from a terminal: `python viz/serve.py --open`
 - **step** = how far each ◁/▷ (and each play frame) jumps — 1 day up to 1 year.
 
 **What the colors mean** depends on two controls:
-- **window** = the look-back the *return* is measured over. The slider is the *end*
-  date; the window is *how far back*. "6-month map ending March 2024" = window
-  `6 months`, slider on March 2024. (A stock can be green on 1-month, red on 1-year.)
+- **window** = the look-back the *return* is measured over, for the **map** (color
+  and size). The slider is the *end* date; the window is *how far back*. "6-month
+  map ending March 2024" = window `6 months`, slider on March 2024. (A stock can be
+  green on 1-month, red on 1-year.) This drives only the map — strategies have their
+  own independent **`lookback`** control in the strategy panel.
 - **color** dropdown = which metric drives color (green→red). **center 0** anchors
   the scale at zero (green = up, red = down) for signed metrics like return.
 
