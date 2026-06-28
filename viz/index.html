@@ -51,7 +51,7 @@
           background: #15181d; border-left: 1px solid #2a3038; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
-  #sideDD { flex: 0 1 auto; max-height: 30%; overflow-y: auto; scrollbar-gutter: stable; }
+  #sideDD { flex: 0 0 auto; max-height: 55%; overflow-y: auto; scrollbar-gutter: stable; }
   #sideTrades { flex: 1 1 auto; overflow-y: auto; scrollbar-gutter: stable; min-height: 90px; }
   #markLegend { font-size: 11px; color: #9aa3ad; margin: 2px 0 4px; }
   #vsplit { flex: 0 0 6px; cursor: row-resize; background: #1b1f25; display: none; }
@@ -72,6 +72,7 @@
   #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
+  .subpane.sig { background: #171b21; }          /* the strategy's OWN decision-signal pane */
   #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
   #splitter:hover { background: #3a4452; }
   #sidePnl { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 1px 0 2px; }
@@ -170,11 +171,12 @@
     <span id="stockTk" class="tkn"></span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="rsi">RSI</option></select>
+      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option></select>
       <input id="indPeriod" type="number" min="2" value="20" title="period">
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <button id="indAdd">+ add</button>
     </span>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <span id="stockClose" class="x" title="close">✕</span>
   </div>
   <div id="stockBody">
@@ -303,6 +305,12 @@ function fmt(metricKey, v) {
 
 // --- STRATEGY ENGINE (pluggable: each strategy gives prep(W) -> (dayIdx -> ticker|CASH)) ---
 const CASH = "$CASH";
+function histRolledOver(h, i) {                // momentum rolled over: 2 consecutive declining histogram bars (robust to 1-day wiggles)
+  return i >= 2 && h[i] != null && h[i - 1] != null && h[i - 2] != null && h[i] < h[i - 1] && h[i - 1] < h[i - 2];
+}
+function histRising(h, i) {                     // inflow building: histogram positive AND rising — so we don't re-enter into a decline (no flip-flop with the rollover exit)
+  return i >= 1 && h[i] != null && h[i - 1] != null && h[i] >= 0 && h[i] > h[i - 1];
+}
 const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
 
 const STRATEGIES = {
@@ -338,6 +346,8 @@ const STRATEGIES = {
   },
   netflowMacd: {
     label: "Net-flow + MACD",
+    ind: () => ({ key: "macd", mode: "classic" }),    // veto runs on classic 12/26/9 price-MACD
+    holdOk: (h, k) => h[k] != null && h[k] >= 0,       // held requires MACD >= signal at the decision bar
     warmup: (W) => Math.max(W, 35),           // net flow needs W; MACD(12,26,9) needs ~26+9 bars to mean anything
     prep: (W) => {                          // = netflow, plus a MACD>=signal veto on the stock it would buy
       const pre = stocks.map(s => {
@@ -367,6 +377,8 @@ const STRATEGIES = {
   },
   netflowOsc: {
     label: "Net-flow + flow-MACD",
+    ind: (W) => ({ key: "fmacd", mode: "strat" }),     // cumulative flow-MACD, lengths scaled to the lookback
+    holdOk: (h, k) => !histRolledOver(h, k),           // held requires the histogram not to have rolled over at the decision bar
     warmup: (W) => W,                          // window pick needs W; MACD+signal (~0.43W) is warm by then
     prep: (W) => {                          // net-flow pick + STATEFUL MACD-vs-signal crossover on the held name's own flow line
       const slow = Math.max(2, Math.round(W / 3)), fast = Math.max(1, Math.round(W / 8)), sigN = Math.max(1, Math.round(W / 10));
@@ -395,8 +407,48 @@ const STRATEGIES = {
           if (nf < R) { R = nf; }
         }
         if (cur === CASH) {                     // flat: enter top-flow name if market accumulating AND its flow-MACD is bullish
-          if (g != null && G > Math.abs(R) && hist[gi][i] != null && hist[gi][i] >= 0) { cur = g; ci = gi; }
-        } else if (hist[ci][i] == null || hist[ci][i] < 0) {   // holding: exit on the held name's MACD down-cross (inflow stalled)
+          if (g != null && G > Math.abs(R) && histRising(hist[gi], i)) { cur = g; ci = gi; }
+        } else if (histRolledOver(hist[ci], i)) {   // holding: exit when the flow-MACD histogram rolls over (inflow decelerating)
+          cur = CASH; ci = -1;
+        }
+        return cur;
+      };
+    },
+  },
+  flowMacdRate: {
+    label: "Net-flow + flow-MACD (rate)",
+    ind: (W) => ({ key: "frate", mode: "strat" }),     // daily-flow MACD, lengths scaled to the lookback
+    holdOk: (h, k) => !histRolledOver(h, k),
+    warmup: (W) => W,
+    prep: (W) => {                          // like netflowOsc, but the flow-MACD runs on DAILY flow (not the cumulative A/D line)
+      const slow = Math.max(2, Math.round(W / 3)), fast = Math.max(1, Math.round(W / 8)), sigN = Math.max(1, Math.round(W / 10));
+      const pre = [], hist = [];
+      for (const s of stocks) {
+        const n = s.px.length, P = new Float64Array(n + 1), f = new Array(n);
+        for (let k = 0; k < n; k++) {
+          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
+          const flow = (m != null && v != null && p != null) ? m * v * p : 0;
+          f[k] = flow; P[k + 1] = P[k] + flow;        // f = daily flow rate; P = cumulative (for the net-flow window pick)
+        }
+        pre.push(P);
+        const fe = emaSeries(f, fast), se = emaSeries(f, slow);       // EMAs of the DAILY flow rate, not the cumulative line
+        const macd = fe.map((v, t) => (v != null && se[t] != null) ? v - se[t] : null);
+        const sig = emaSeries(macd, sigN);
+        hist.push(macd.map((v, t) => (v != null && sig[t] != null) ? v - sig[t] : null));
+      }
+      let cur = CASH, ci = -1;
+      return (i) => {
+        if (i < W - 1) { return CASH; }
+        let g = null, gi = -1, G = -Infinity, R = Infinity;
+        for (let si = 0; si < stocks.length; si++) {
+          if (stocks[si].px[i] == null) { continue; }
+          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
+          if (nf > G) { G = nf; g = stocks[si].t; gi = si; }
+          if (nf < R) { R = nf; }
+        }
+        if (cur === CASH) {
+          if (g != null && G > Math.abs(R) && histRising(hist[gi], i)) { cur = g; ci = gi; }
+        } else if (histRolledOver(hist[ci], i)) {
           cur = CASH; ci = -1;
         }
         return cur;
@@ -491,10 +543,21 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
 function updateHUD(bt, i) {
   const h = bt.held[i];
   const g = (bt.eq[i] - 1) * 100;
+  const _c = checkStrategy($("strategy").value, +$("stratWindow").value);
+  const _name = _c.desc ? ({ macd: "MACD", fmacd: "flow-MACD", frate: "flow-MACD-rate" })[_c.desc.key] + " " + stratLens(_c.desc, +$("stratWindow").value).join("/") : "";
+  const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
+  const _ok = _c.viol === 0 && !_churny;
+  const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-day` : ``;
+  const _badge = _c.has
+    ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
+      + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
+      + ` · ${_c.trades} trades${_oneDay}</div>`
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} trades${_oneDay}</div>`;
   $("sideHead").innerHTML =
     `<div><span class="muted">${STRATEGIES[$("strategy").value].label}</span> &middot; ` +
     (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`) + `</div>` +
-    `<div id="sidePnl" style="color:${g >= 0 ? '#13c08a' : '#f0455a'}">${g >= 0 ? '+' : ''}${g.toFixed(1)}%</div>`;
+    `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? '#9aa3ad' : (g > 0 ? '#13c08a' : '#f0455a')}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
+    _badge;
   let rows = "";
   for (const [lbl] of HORIZONS) {
     const d = bt.dd[lbl], v = d.val[i];
@@ -612,9 +675,45 @@ function adLine(s) {                          // cumulative dollar A/D line: run
   return out;
 }
 function flowMacdSeries(s, fast, slow, sigN) { return macdSeries(adLine(s), fast, slow, sigN); }   // MACD of the A/D line
+function dailyFlow(s) {                        // each day's signed $ flow (MFM*vol*price) — NOT cumulative (0 when data missing)
+  const n = s.px.length, out = new Array(n);
+  for (let k = 0; k < n; k++) { const m = s.mfm ? s.mfm[k] : null, v = s.vol ? s.vol[k] : null, p = s.px[k]; out[k] = (m != null && v != null && p != null) ? m * v * p : 0; }
+  return out;
+}
+function flowMacdRateSeries(s, fast, slow, sigN) { return macdSeries(dailyFlow(s), fast, slow, sigN); }   // MACD of the daily flow rate
 function macdLens(d) {                         // resolve (fast,slow,signal) for a MACD-family chip
   if (d.mode === "strat") { const W = +$("stratWindow").value; return [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))]; }
   return [12, 26, 9];                          // classic
+}
+function stratLens(desc, W) {                  // the (fast,slow,signal) a strategy's signal actually uses
+  return desc.mode === "strat" ? [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))] : [12, 26, 9];
+}
+function stratHist(desc, stock, W) {            // the histogram series the strategy decides on
+  const [f, s, sg] = stratLens(desc, W);
+  if (desc.key === "macd") { return macdSeries(stock.px, f, s, sg).hist; }
+  if (desc.key === "fmacd") { return flowMacdSeries(stock, f, s, sg).hist; }
+  if (desc.key === "frate") { return flowMacdRateSeries(stock, f, s, sg).hist; }
+  return null;
+}
+let _check = null, _checkKey = "";
+function checkStrategy(sk, W) {                 // self-audit: do held days match the strategy's own signal? (+ churn sanity)
+  const k = sk + "|" + W; if (_checkKey === k) { return _check; }
+  const strat = STRATEGIES[sk], held = decisions(sk, W), N = dates.length;
+  const has = !!(strat.ind && strat.holdOk), desc = has ? strat.ind(W) : null, cache = {};
+  let heldDays = 0, viol = 0, trades = 0, oneDay = 0, runStart = 0;
+  for (let i = 0; i < N; i++) {
+    const cur = held[i], prev = i > 0 ? held[i - 1] : CASH;
+    if (cur !== prev) {
+      if (prev !== CASH) { trades++; if (i - runStart <= 1) { oneDay++; } }   // completed run [runStart, i-1]
+      if (cur !== CASH) { runStart = i; }
+    }
+    if (has && i >= 1 && cur && cur !== CASH) {
+      heldDays++;
+      const hist = cache[cur] || (cache[cur] = (INSTR[cur] ? stratHist(desc, INSTR[cur], W) : null));
+      if (!hist || !strat.holdOk(hist, i - 1)) { viol++; }   // check the DECISION bar (i-1), accounting for t+1
+    }
+  }
+  _check = { has, heldDays, viol, trades, oneDay, desc }; _checkKey = k; return _check;
 }
 function smaSeries(arr, p) {
   const out = new Array(arr.length).fill(null);
@@ -641,6 +740,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
   if (hist) { for (let t = a; t <= b; t++) { if (hist[t] != null) { vals.push(hist[t]); } } }
   if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
+  if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); } } }   // fit the open-price markers too
   let lo = d3.min(vals), hi = d3.max(vals);
   if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
   const x = d3.scaleLinear().domain([a, b]).range([pl, W0 - pr]);
@@ -649,42 +749,72 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", "#20242b");
     svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(yfmt(v));
   }
-  for (let j = 0; j < 4; j++) {                   // x date labels
-    const idx = Math.round(a + (b - a) * j / 3), anc = j === 0 ? "start" : (j === 3 ? "end" : "middle");
-    svg.append("text").attr("x", j === 0 ? pl : (j === 3 ? W0 - pr : x(idx))).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", "#6b7480").attr("font-size", 9).text(dates[idx]);
+  const _slot = (W0 - pl - pr) / Math.max(1, b - a + 1);    // px per trading day
+  if (_slot >= 4) {                                // a faint gridline per day -> each trading day is its own column
+    for (let t = a; t <= b; t++) { const xx = x(t); svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#181c22"); }
+  }
+  const _ls = Math.max(1, Math.ceil(52 / _slot));  // label every day that fits; thins only when too dense to read
+  for (let t = a; t <= b; t += _ls) {
+    const anc = t === a ? "start" : (t + _ls > b ? "end" : "middle");
+    svg.append("text").attr("x", Math.min(Math.max(x(t), pl), W0 - pr)).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", "#6b7480").attr("font-size", 9).text(dates[t]);
   }
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
+  if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", 1.2).attr("opacity", 0.7); } }   // buy/sell day-lines
   if (bars) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
     for (let t = a; t <= b; t++) { const vv = bars.arr[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", y(vv)).attr("height", y(0) - y(vv)).attr("fill", bars.color); } }
   if (hist) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
     for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", vv >= 0 ? "#1d7a5e" : "#7a2b3a"); } }
-  for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w); }
+  for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }
+  if (opts.markers) { for (const mk of opts.markers) {     // entry/exit at the OPEN price (where the strategy actually traded)
+    if (mk.t < a || mk.t > b || mk.v == null) { continue; }
+    const mx = x(mk.t), my = y(mk.v), r = 4.5;
+    const dd = mk.dir === "up" ? `M${mx},${(my - r).toFixed(1)} L${(mx - r).toFixed(1)},${(my + r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my + r * 0.8).toFixed(1)} Z`
+                               : `M${mx},${(my + r).toFixed(1)} L${(mx - r).toFixed(1)},${(my - r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my - r * 0.8).toFixed(1)} Z`;
+    svg.append("path").attr("d", dd).attr("fill", mk.color).attr("stroke", "#0b0d10").attr("stroke-width", 0.6);
+  } }
   let lx = pl + 4; for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color }] : [])) { svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", L.color).attr("font-size", 10).text(L.name); lx += L.name.length * 6.2 + 10; }
   svg.append("line").attr("class", "scursor").attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", .5);
+  svg.on("mousemove", function (e) {              // hover readout: exact date + each series value (to verify the math)
+    const t = Math.max(a, Math.min(b, Math.round(x.invert(d3.pointer(e, this)[0]))));
+    let html = `<b>${dates[t]}</b>`;
+    for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
+    if (hist && hist[t] != null) { html += `<br>hist: ${fmtNum(hist[t])}`; }
+    if (bars && bars.arr[t] != null) { html += `<br>${bars.name}: ${yfmt(bars.arr[t])}`; }
+    tip.innerHTML = html; placeTip(e);
+  }).on("mouseleave", () => { tip.style.opacity = 0; });
   return x;
 }
-function drawStock(t, i, a, b) {
+function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
   const px = inst.px;
-  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds)].join("|");
+  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     const lines = [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];
     for (const d of activeInds) {
       if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaSeries(px, d.period), color: d.color, w: 1.3 }); }
       else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(px, d.period), color: d.color, w: 1.3 }); }
     }
-    _spx = plotPane($("priceChart"), a, b, { lines });
+    if ($("showOpen").checked && inst.o) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // the open-to-open path the strategy/equity follows
+    const markers = [], sigVlines = [];          // ▲/▼ at open prices (price pane); cyan/magenta day-lines (signal pane)
+    for (const L of (legs || [])) {
+      if (inst.o && inst.o[L.inIdx] != null) { markers.push({ t: L.inIdx, v: inst.o[L.inIdx], dir: "up", color: "#22d3ee" }); }
+      if (!L.open && inst.o && inst.o[L.outIdx] != null) { markers.push({ t: L.outIdx, v: inst.o[L.outIdx], dir: "down", color: "#ff4dd2" }); }
+      sigVlines.push({ t: L.inIdx, color: "#22d3ee" }); if (!L.open) { sigVlines.push({ t: L.outIdx, color: "#ff4dd2" }); }
+    }
+    _spx = plotPane($("priceChart"), a, b, { lines, markers });
     _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
-    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "rsi")) {
+    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi")) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", "subpane"); body.appendChild(svg);
+      svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); body.appendChild(svg);
       let opts;
-      if (d.key === "macd") { const [f, sl, sg] = macdLens(d), m = macdSeries(px, f, sl, sg); opts = { lines: [{ name: "MACD " + f + "/" + sl + "/" + sg, arr: m.line, color: "#4db8ff", w: 1.2 }, { name: "signal", arr: m.sig, color: "#ff9f1c", w: 1 }], hist: m.hist }; }
-      else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: "#13c08a", w: 1.2 }, { name: "signal", arr: m.sig, color: "#ff9f1c", w: 1 }], hist: m.hist }; }
+      if (d.key === "macd") { const [f, sl, sg] = macdLens(d), m = macdSeries(px, f, sl, sg); opts = { lines: [{ name: "MACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
+      else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
+      else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
       else { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
+      if (d.auto) { opts.lines[0].name += " · strategy"; opts.vlines = sigVlines; }   // THIS pane is the MACD the strategy decides on
       _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
     }
     _stockKey = key;
@@ -696,25 +826,33 @@ function drawStock(t, i, a, b) {
 function renderChips() {
   $("indChips").innerHTML = activeInds.map((d, idx) => {
     let lbl;
-    if (d.key === "macd" || d.key === "fmacd") { const [f, sl, sg] = macdLens(d); lbl = (d.key === "fmacd" ? "fMACD " : "MACD ") + f + "/" + sl + "/" + sg + (d.mode === "strat" ? " · strat" : ""); }
+    if (d.key === "macd" || d.key === "fmacd" || d.key === "frate") { const [f, sl, sg] = macdLens(d); lbl = (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : "")); }
     else { lbl = d.key.toUpperCase() + " " + d.period; }
     return `<span class="chip" style="border-color:${d.color};color:${d.color}">${lbl}<span class="cx" data-idx="${idx}"> ✕</span></span>`;
   }).join("");
 }
 $("indAdd").addEventListener("click", () => {
   const key = $("indType").value, d = { key, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
-  if (key === "macd" || key === "fmacd") { d.mode = $("indPreset").value; } else { d.period = Math.max(2, +$("indPeriod").value || 20); }
+  if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; } else { d.period = Math.max(2, +$("indPeriod").value || 20); }
   activeInds.push(d); renderChips(); _stockKey = ""; render();
 });
 $("indType").addEventListener("change", () => {
-  const macd = $("indType").value === "macd" || $("indType").value === "fmacd";
+  const macd = ["macd", "fmacd", "frate"].includes($("indType").value);
   $("indPeriod").style.display = macd ? "none" : "";
   $("indPreset").style.display = macd ? "" : "none";
 });
 $("stratWindow").addEventListener("change", renderChips);   // relabel "· strat" MACD chips when lookback changes
+function syncStrategyInd() {                                // ensure the chart shows the strategy's OWN MACD (auto-added — so you never have to guess which to add)
+  activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
+  const strat = STRATEGIES[$("strategy").value];
+  if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, color: "#e6e6e6" }); }
+  renderChips();
+}
+$("strategy").addEventListener("change", () => { syncStrategyInd(); _stockKey = ""; render(); });
 $("indChips").addEventListener("click", e => {
   const cx = e.target.closest(".cx"); if (cx) { activeInds.splice(+cx.dataset.idx, 1); renderChips(); _stockKey = ""; render(); }
 });
+$("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
 $("stockClose").addEventListener("click", () => { selectedTicker = null; render(); });
 $("vsplit").addEventListener("mousedown", e => {
   e.preventDefault();
@@ -735,7 +873,7 @@ $("tradesList").addEventListener("click", e => {
   if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value }; }
   $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
   lastA = +row.dataset.i; lastB = +row.dataset.o;                           // keep fix-period width consistent
-  _snapEnd = false; $("slider").value = row.dataset.i;                      // land the scrubber on the entry day
+  _snapEnd = false; $("slider").value = row.dataset.o;                      // land on the exit -> HUD shows the trade's realized P&L
   render();
 });
 function zoomBack() {                                  // restore the window + scrubber from before the trade-zoom
@@ -806,6 +944,37 @@ $("splitter").addEventListener("mousedown", e => {
   document.addEventListener("mousemove", onMove);
   document.addEventListener("mouseup", onUp);
 });
+
+// --- persist & restore the last view (localStorage) ---
+const VIEWKEY = "orchard.viz.view";
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen"];
+function saveView() {
+  const v = {};
+  for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.sidePx = sidePx; v.stockH = stockH; v.panelOpen = panelOpen;
+  try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
+}
+let _saveT = null;
+function queueSave() { if (_saveT) { return; } _saveT = setTimeout(() => { _saveT = null; saveView(); }, 500); }   // coalesce rapid renders
+function loadView() {
+  let v = null; try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {}
+  if (!v) { return; }
+  for (const id of VIEW_IDS) {
+    if (v[id] == null) { continue; }
+    const el = $(id); if (!el) { continue; }
+    if (el.type === "checkbox") { el.checked = v[id]; }
+    else if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } }  // ignore stale options
+    else { el.value = v[id]; }
+  }
+  if (Array.isArray(v.activeInds)) { activeInds = v.activeInds; _indColorI = activeInds.length; }   // continue the color rotation past restored indicators
+  if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
+  if (typeof v.sidePx === "number") { sidePx = v.sidePx; }
+  if (typeof v.stockH === "number") { stockH = v.stockH; }
+  if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
+  syncStrategyInd();                                          // make sure the strategy's own MACD is on the chart after a restore too
+  lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
+}
+window.addEventListener("beforeunload", saveView);
 
 function render() {
   const colorW = +$("window").value, stratW = +$("stratWindow").value;
@@ -950,6 +1119,7 @@ function render() {
   }
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
+  let stockLegs = [];
   if (stratActive) {
     const bt = backtest(sk, stratW, a, bEnd);
     const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
@@ -962,8 +1132,10 @@ function render() {
     updateHUD(bt, i);
     if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
     drawChart(bt, i, $("chartLog").checked);
+    if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
   }
-  if (showStock) { drawStock(stockT, i, a, bEnd); }
+  if (showStock) { drawStock(stockT, i, a, bEnd, stockLegs); }
+  queueSave();
 }
 
 // --- controls ---
@@ -1035,5 +1207,6 @@ tl.addEventListener("click", e => {
   render();
 });
 window.addEventListener("resize", render);
+loadView();
 render();
 </script>
