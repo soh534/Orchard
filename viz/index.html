@@ -51,7 +51,8 @@
           background: #15181d; border-left: 1px solid #2a3038; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
-  #sideTrades { flex: 1 1 auto; overflow-y: auto; scrollbar-gutter: stable; min-height: 50px; }
+  #sideDD { flex: 0 1 auto; max-height: 30%; overflow-y: auto; scrollbar-gutter: stable; }
+  #sideTrades { flex: 1 1 auto; overflow-y: auto; scrollbar-gutter: stable; min-height: 90px; }
   #markLegend { font-size: 11px; color: #9aa3ad; margin: 2px 0 4px; }
   #vsplit { flex: 0 0 6px; cursor: row-resize; background: #1b1f25; display: none; }
   #vsplit:hover { background: #3a4452; }
@@ -169,8 +170,9 @@
     <span id="stockTk" class="tkn"></span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="rsi">RSI</option></select>
+      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="rsi">RSI</option></select>
       <input id="indPeriod" type="number" min="2" value="20" title="period">
+      <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <button id="indAdd">+ add</button>
     </span>
     <span id="stockClose" class="x" title="close">✕</span>
@@ -195,10 +197,12 @@
   <div id="chartHead"><span>equity vs SPY</span><label><input type="checkbox" id="chartLog" checked> log</label></div>
   <svg id="chart"></svg>
   <div id="chartLegend"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
+  </div>
+  <div id="sideDD">
   <h4>Max drawdowns</h4>
   <div id="ddBody"></div>
-  <h4 id="tradesHdr"></h4>
   </div>
+  <h4 id="tradesHdr"></h4>
   <div id="sideTrades"><div id="tradesList"></div></div>
 </div>
 </div>
@@ -358,6 +362,44 @@ const STRATEGIES = {
         const m = macds[gi];                                   // veto: don't buy if MACD is below signal (also exits on bearish cross)
         if (m.line[i] == null || m.sig[i] == null || m.line[i] < m.sig[i]) { return CASH; }
         return g;
+      };
+    },
+  },
+  netflowOsc: {
+    label: "Net-flow + flow-MACD",
+    warmup: (W) => W,                          // window pick needs W; MACD+signal (~0.43W) is warm by then
+    prep: (W) => {                          // net-flow pick + STATEFUL MACD-vs-signal crossover on the held name's own flow line
+      const slow = Math.max(2, Math.round(W / 3)), fast = Math.max(1, Math.round(W / 8)), sigN = Math.max(1, Math.round(W / 10));
+      const pre = [], hist = [];
+      for (const s of stocks) {
+        const n = s.px.length, P = new Float64Array(n + 1);
+        for (let k = 0; k < n; k++) {
+          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
+          P[k + 1] = P[k] + (m != null && v != null && p != null ? m * v * p : 0);   // cumulative $ flow = the A/D line
+        }
+        pre.push(P);
+        const line = P.subarray(1);
+        const fe = emaSeries(line, fast), se = emaSeries(line, slow);
+        const macd = fe.map((v, t) => (v != null && se[t] != null) ? v - se[t] : null);   // MACD line of the A/D line
+        const sig = emaSeries(macd, sigN);                                                // signal = EMA(macd)
+        hist.push(macd.map((v, t) => (v != null && sig[t] != null) ? v - sig[t] : null));  // histogram = MACD - signal
+      }
+      let cur = CASH, ci = -1;                  // STATE: held ticker + its index (engine calls decide() in day order)
+      return (i) => {
+        if (i < W - 1) { return CASH; }
+        let g = null, gi = -1, G = -Infinity, R = Infinity;
+        for (let si = 0; si < stocks.length; si++) {
+          if (stocks[si].px[i] == null) { continue; }
+          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
+          if (nf > G) { G = nf; g = stocks[si].t; gi = si; }
+          if (nf < R) { R = nf; }
+        }
+        if (cur === CASH) {                     // flat: enter top-flow name if market accumulating AND its flow-MACD is bullish
+          if (g != null && G > Math.abs(R) && hist[gi][i] != null && hist[gi][i] >= 0) { cur = g; ci = gi; }
+        } else if (hist[ci][i] == null || hist[ci][i] < 0) {   // holding: exit on the held name's MACD down-cross (inflow stalled)
+          cur = CASH; ci = -1;
+        }
+        return cur;
       };
     },
   },
@@ -553,12 +595,26 @@ function emaSeries(arr, period) {            // EMA of a (possibly gappy) close 
   for (let i = 0; i < arr.length; i++) { const v = arr[i]; if (v == null) { out[i] = e; continue; } e = e == null ? v : v * k + e * (1 - k); out[i] = e; }
   return out;
 }
-function macdSeries(arr) {                   // MACD(12,26,9): line, signal, histogram
-  const f = emaSeries(arr, 12), s = emaSeries(arr, 26);
+function macdSeries(arr, fast = 12, slow = 26, sigN = 9) {   // MACD: line, signal, histogram (default 12/26/9)
+  const f = emaSeries(arr, fast), s = emaSeries(arr, slow);
   const line = arr.map((_, i) => (f[i] != null && s[i] != null) ? f[i] - s[i] : null);
-  const sig = emaSeries(line, 9);
+  const sig = emaSeries(line, sigN);
   const hist = line.map((v, i) => (v != null && sig[i] != null) ? v - sig[i] : null);
   return { line, sig, hist };
+}
+function adLine(s) {                          // cumulative dollar A/D line: running sum of MFM*vol*price
+  const n = s.px.length, out = new Array(n); let c = 0;
+  for (let k = 0; k < n; k++) {
+    const m = s.mfm ? s.mfm[k] : null, v = s.vol ? s.vol[k] : null, p = s.px[k];
+    if (m != null && v != null && p != null) { c += m * v * p; }
+    out[k] = c;
+  }
+  return out;
+}
+function flowMacdSeries(s, fast, slow, sigN) { return macdSeries(adLine(s), fast, slow, sigN); }   // MACD of the A/D line
+function macdLens(d) {                         // resolve (fast,slow,signal) for a MACD-family chip
+  if (d.mode === "strat") { const W = +$("stratWindow").value; return [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))]; }
+  return [12, 26, 9];                          // classic
 }
 function smaSeries(arr, p) {
   const out = new Array(arr.length).fill(null);
@@ -611,7 +667,7 @@ function drawStock(t, i, a, b) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
   const px = inst.px;
-  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, JSON.stringify(activeInds)].join("|");
+  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds)].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     const lines = [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];
     for (const d of activeInds) {
@@ -622,11 +678,12 @@ function drawStock(t, i, a, b) {
     _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
-    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "rsi")) {
+    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "rsi")) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.setAttribute("class", "subpane"); body.appendChild(svg);
       let opts;
-      if (d.key === "macd") { const m = macdSeries(px); opts = { lines: [{ name: "MACD", arr: m.line, color: "#4db8ff", w: 1.2 }, { name: "signal", arr: m.sig, color: "#ff9f1c", w: 1 }], hist: m.hist }; }
+      if (d.key === "macd") { const [f, sl, sg] = macdLens(d), m = macdSeries(px, f, sl, sg); opts = { lines: [{ name: "MACD " + f + "/" + sl + "/" + sg, arr: m.line, color: "#4db8ff", w: 1.2 }, { name: "signal", arr: m.sig, color: "#ff9f1c", w: 1 }], hist: m.hist }; }
+      else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: "#13c08a", w: 1.2 }, { name: "signal", arr: m.sig, color: "#ff9f1c", w: 1 }], hist: m.hist }; }
       else { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
       _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
     }
@@ -637,13 +694,24 @@ function drawStock(t, i, a, b) {
   for (const s of _subxs) { d3.select(s.svg).select(".scursor").attr("x1", s.x(i)).attr("x2", s.x(i)); }
 }
 function renderChips() {
-  $("indChips").innerHTML = activeInds.map((d, idx) =>
-    `<span class="chip" style="border-color:${d.color};color:${d.color}">${d.key.toUpperCase()}${d.key === "macd" ? "" : " " + d.period}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
+  $("indChips").innerHTML = activeInds.map((d, idx) => {
+    let lbl;
+    if (d.key === "macd" || d.key === "fmacd") { const [f, sl, sg] = macdLens(d); lbl = (d.key === "fmacd" ? "fMACD " : "MACD ") + f + "/" + sl + "/" + sg + (d.mode === "strat" ? " · strat" : ""); }
+    else { lbl = d.key.toUpperCase() + " " + d.period; }
+    return `<span class="chip" style="border-color:${d.color};color:${d.color}">${lbl}<span class="cx" data-idx="${idx}"> ✕</span></span>`;
+  }).join("");
 }
 $("indAdd").addEventListener("click", () => {
-  activeInds.push({ key: $("indType").value, period: Math.max(2, +$("indPeriod").value || 20), color: IND_COLORS[_indColorI++ % IND_COLORS.length] });
-  renderChips(); _stockKey = ""; render();
+  const key = $("indType").value, d = { key, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
+  if (key === "macd" || key === "fmacd") { d.mode = $("indPreset").value; } else { d.period = Math.max(2, +$("indPeriod").value || 20); }
+  activeInds.push(d); renderChips(); _stockKey = ""; render();
 });
+$("indType").addEventListener("change", () => {
+  const macd = $("indType").value === "macd" || $("indType").value === "fmacd";
+  $("indPeriod").style.display = macd ? "none" : "";
+  $("indPreset").style.display = macd ? "" : "none";
+});
+$("stratWindow").addEventListener("change", renderChips);   // relabel "· strat" MACD chips when lookback changes
 $("indChips").addEventListener("click", e => {
   const cx = e.target.closest(".cx"); if (cx) { activeInds.splice(+cx.dataset.idx, 1); renderChips(); _stockKey = ""; render(); }
 });
