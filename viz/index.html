@@ -62,6 +62,8 @@
   #vsplit.on { display: block; }
   #stockHead { padding: 4px 10px; font-size: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   #stockHead .tkn { font-weight: 600; font-size: 14px; }
+  #stockFollow { font-size: 11px; color: #ffb454; }
+  #stockFollow .flink { color: #7ad1ff; cursor: pointer; text-decoration: underline; }
   #stockHead select, #stockHead input, #stockHead button { background: #20242b; color: #e6e6e6; border: 1px solid #313842; border-radius: 4px; font: inherit; padding: 1px 4px; }
   #stockHead input { width: 46px; }
   #stockHead .addind { display: flex; gap: 4px; align-items: center; }
@@ -169,6 +171,7 @@
 <div id="stockpane">
   <div id="stockHead">
     <span id="stockTk" class="tkn"></span>
+    <span id="stockFollow"></span>
     <span id="indChips"></span>
     <span class="addind">
       <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option></select>
@@ -345,7 +348,7 @@ const STRATEGIES = {
     },
   },
   netflowMacd: {
-    label: "Net-flow + MACD",
+    label: "Net-flow + price-MACD",
     ind: () => ({ key: "macd", mode: "classic" }),    // veto runs on classic 12/26/9 price-MACD
     holdOk: (h, k) => h[k] != null && h[k] >= 0,       // held requires MACD >= signal at the decision bar
     warmup: (W) => Math.max(W, 35),           // net flow needs W; MACD(12,26,9) needs ~26+9 bars to mean anything
@@ -599,7 +602,7 @@ function renderTradeList(bt) {
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], cls = L.ret == null ? "" : (L.ret >= 0 ? "up" : "down");
     const pct = L.ret == null ? "—" : (L.ret >= 0 ? "+" : "") + (L.ret * 100).toFixed(1) + "%";
-    html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}"><span class="tk">${L.ticker}</span>` +
+    html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}</span>` +
       `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
   }
@@ -848,12 +851,13 @@ function syncStrategyInd() {                                // ensure the chart 
   if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, color: "#e6e6e6" }); }
   renderChips();
 }
-$("strategy").addEventListener("change", () => { syncStrategyInd(); _stockKey = ""; render(); });
+$("strategy").addEventListener("change", () => { selectedTicker = null; syncStrategyInd(); _stockKey = ""; render(); });   // follow the new strategy, not a stale pin
 $("indChips").addEventListener("click", e => {
   const cx = e.target.closest(".cx"); if (cx) { activeInds.splice(+cx.dataset.idx, 1); renderChips(); _stockKey = ""; render(); }
 });
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
 $("stockClose").addEventListener("click", () => { selectedTicker = null; render(); });
+$("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; render(); } });   // jump back to the strategy's stock
 $("vsplit").addEventListener("mousedown", e => {
   e.preventDefault();
   let raf = null;
@@ -870,7 +874,8 @@ let _preZoom = null;   // window + scrubber before a trade-zoom, so "↩ back" /
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
-  if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value }; }
+  if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker }; }
+  selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
   $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
   lastA = +row.dataset.i; lastB = +row.dataset.o;                           // keep fix-period width consistent
   _snapEnd = false; $("slider").value = row.dataset.o;                      // land on the exit -> HUD shows the trade's realized P&L
@@ -881,7 +886,7 @@ function zoomBack() {                                  // restore the window + s
   $("bktStart").value = _preZoom.a; $("bktEnd").value = _preZoom.b;
   lastA = _preZoom.a; lastB = _preZoom.b;
   $("slider").min = 0; $("slider").max = dates.length - 1;   // un-clamp first, else value pins to the zoomed range
-  _snapEnd = false; $("slider").value = _preZoom.i; _preZoom = null;
+  _snapEnd = false; $("slider").value = _preZoom.i; selectedTicker = _preZoom.tk; _preZoom = null;
   render();
 }
 $("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") { zoomBack(); } });
@@ -1019,11 +1024,14 @@ function render() {
 
   // individual-stock chart: the clicked stock, else the strategy's held stock
   let stockT = selectedTicker;
-  if (!stockT && stratActive) { const _b = backtest(sk, stratW, a, bEnd); if (_b.held[i] !== CASH) { stockT = _b.held[i]; } }
+  const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[i] : CASH;
+  if (!stockT && heldNow !== CASH) { stockT = heldNow; }
   const showStock = !!(stockT && INSTR[stockT] && INSTR[stockT].px);
   $("stockpane").classList.toggle("on", showStock);
   $("vsplit").classList.toggle("on", showStock);
   $("stockpane").style.flexBasis = stockH + "px";
+  $("stockFollow").innerHTML = (stratActive && selectedTicker && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
+    ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
   $("date").textContent = dates[i];
   const _mk = document.getElementById("tlmarker");
