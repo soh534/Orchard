@@ -2,7 +2,7 @@
 
 A time-scrubbable, configurable map of the market — a Finviz-style treemap of the
 S&P 500 where you drag a slider through history and watch sectors and stocks
-heat up and cool down. Built entirely from free daily data.
+heat up and cool down. Built from Polygon daily data — survivorship-free (delisted names included).
 
 ## How to open it
 
@@ -12,11 +12,11 @@ close it to stop.
 
 Or from a terminal: `python viz/serve.py --open`
 
-- Needs **internet** (it loads the d3 [Data-Driven Documents] charting library from
-  a CDN); all the market data is **local**.
-- On a new trading day, the first open **auto-fetches** the latest data (~1–2 min,
-  once). Every open/refresh after that is instant — it only re-downloads when
-  there's genuinely a new session.
+- Needs **internet** for the d3 [Data-Driven Documents] charting library (CDN); all the
+  market data is a **local Polygon cache** on disk.
+- On a new trading day, the first open **pulls just that session from Polygon**
+  (incremental — seconds) and rebuilds; otherwise it serves the local cache instantly.
+  If Polygon can't be reached, it serves the cache and retries on the next new session.
 
 > Opening `index.html` by double-click also works, but then the data only updates
 > when *you* rebuild it — the server (`launch.bat` / `serve.py`) is what makes
@@ -61,22 +61,27 @@ Or from a terminal: `python viz/serve.py --open`
 
 ## Data & how it's built
 
-`build_data.py` is the **data layer**. It assembles `data.js` from:
-- daily closes — `../data/sp500_closes.parquet`,
-- shares outstanding / market cap — fetched once from Yahoo (`fundamentals.json`),
-- sectors & names — `../data/sp500_members.csv`,
+The data layer is **`researchv2/polygon_build.py`** — it assembles `data.js` from a
+local **Polygon** cache (`researchv2/_polycache/`, downloaded once; no yahoo):
+- daily OHLCV per ticker — Polygon aggregates, **including delisted names**,
+- name / shares / market cap / sector — Polygon reference,
+- point-in-time S&P 500 membership — `data/sp500_changes.csv` via `sp500_universe.py`,
 - S&P 500 drawdown episodes for the timeline (computed from SPY, not hardcoded).
 
-`data.js`, `fundamentals.json`, and the parquets are **gitignored / regenerable**.
-After a `git pull` on a fresh machine, run **`python viz/build_data.py`** before
-opening (or just open via `launch.bat`/`serve.py`, which rebuilds if needed).
+It's **survivorship-free**: the universe is every ticker that was an S&P member at any
+point in-window (~658, incl. ~155 delisted), and each is **masked to its true membership
+window**, so the treemap and strategies only ever see the real constituents on each date.
+
+The cache + `data.js` are **gitignored / regenerable**. On a fresh machine, put your key
+in `.env` (`POLYGON_API_KEY=...`), run **`python researchv2/polygon_fetch.py`** and
+**`polygon_ref.py`** to download the cache, then open via `launch.bat`/`serve.py`.
+`refresh.py` pulls any new session from Polygon on open — or serves the cache if it can't.
 
 **Honest caveats:**
-- **Market cap** uses *current* shares × past price — approximate historically
-  (ignores buybacks/issuance; splits cancel out via split-adjusted prices).
-- **Survivorship:** scrubbing back shows *today's* S&P members as they were then,
-  silently omitting names that have since dropped out. Fine for a viz, not a backtest.
-- **Universe:** S&P 500 (US large-cap) only for now.
+- **Market cap** uses *latest-known* shares × past price — approximate historically
+  (ignores buybacks/issuance; splits cancel via adjusted prices).
+- **Survivorship is handled** (delisted names + PIT masking); broader/foreign is roadmap.
+- **Universe:** S&P 500 (US large-cap) for now.
 
 ## Architecture (and where it's going)
 
@@ -85,7 +90,8 @@ normalized number from a dropdown — the renderer doesn't know or care what the
 number *means*. Each metric is a self-sourcing **provider** in the data layer, so
 adding a metric is a new provider with zero change to the renderer.
 
-`granularity` is a data-layer parameter (only `daily` implemented). The roadmap —
-all of which slots into the same core via new providers — is: a **volume / money-flow**
-metric, a **world-map** view (circles at company HQs), a **broader / foreign**
-universe, and eventually **1-minute** granularity (recent-only on free data).
+`granularity` is a data-layer parameter (only `daily` implemented). Money-flow metrics
+(CMF, net flow, flow-MACD) already exist. The roadmap — all of which slots into the same
+core via new providers — is: **real signed-dollar flow** (Polygon tick trades, replacing
+the MFM proxy), a **world-map** view (circles at company HQs), a **broader / foreign**
+universe, and eventually **1-minute** granularity (Polygon has the bars).

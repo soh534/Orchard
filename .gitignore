@@ -23,7 +23,11 @@ secrets.json
 # Market data cache -- regenerable via run_backtest.py --fetch
 data/
 
-# Market explorer generated data -- regenerable via viz/build_data.py
+# Polygon caches -- downloaded once from the API, regenerable
+researchv2/_flowcache/
+researchv2/_polycache/
+
+# Market explorer generated data -- regenerable via researchv2/polygon_build.py
 viz/data.js
 viz/data.json
 viz/fundamentals.json

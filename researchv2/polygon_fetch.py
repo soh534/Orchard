@@ -1,0 +1,144 @@
+"""Fetch Polygon daily aggregates for the survivorship-free S&P universe.
+
+One call per ticker (8 years of daily bars fits in a page); delisted names return
+their real partial history. Cached per-ticker in _polycache/aggs/ (resumable: a
+re-run skips tickers already pulled). Key read from ../.env, never printed.
+"""
+
+import json
+import urllib.request
+import urllib.error
+from pathlib import Path
+
+import pandas as pd
+
+from sp500_universe import universe   # same dir
+
+from paths import AGGS as CACHE   # shared cache
+
+ROOT = Path(__file__).resolve().parent.parent
+START = "2018-01-01"
+import datetime as _dt
+END = _dt.date.today().isoformat()
+
+
+def _key():
+    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+        if line.startswith("POLYGON_API_KEY="):
+            return line.split("=", 1)[1].strip()
+    raise RuntimeError("POLYGON_API_KEY not in .env")
+
+
+def _get(url, key):
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def fetch_one(ticker, key):
+    poly = ticker.replace("-", ".")              # Polygon uses BRK.B not BRK-B
+    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/day/{START}/{END}"
+           f"?adjusted=true&limit=50000")
+    rows = []
+    while url:
+        d = _get(url, key)
+        rows += d.get("results", [])
+        url = d.get("next_url")
+    return rows
+
+
+# --- incremental refresh: append genuinely-new sessions, no re-download ---
+
+def latest_expected_session():
+    """Most recent weekday whose US close (~4pm ET) has passed (holiday-blind;
+    the .last_refresh marker in refresh.py absorbs holidays)."""
+    now_et = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).replace(tzinfo=None)
+    d = now_et.date()
+    if now_et.hour < 16:
+        d -= _dt.timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= _dt.timedelta(days=1)
+    return d
+
+
+def cache_last_date():
+    """Last trading day in the cache (SPY = the calendar anchor)."""
+    f = CACHE / "SPY.json"
+    if not f.exists():
+        return None
+    rows = json.loads(f.read_text())
+    return pd.to_datetime(max(r["t"] for r in rows), unit="ms").date() if rows else None
+
+
+def _grouped(date, key):
+    url = f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=true"
+    return _get(url, key).get("results", []) or []
+
+
+def _append_bar(ticker, bar):
+    f = CACHE / f"{ticker}.json"
+    rows = json.loads(f.read_text()) if f.exists() else []
+    if any(r["t"] == bar["t"] for r in rows[-6:]):     # dedup the recent tail
+        return
+    rows.append({k: bar[k] for k in ("v", "vw", "o", "c", "h", "l", "t", "n") if k in bar})
+    f.write_text(json.dumps(rows))
+
+
+def update_to(target):
+    """Append missing sessions (cache_last+1 .. target) FROM POLYGON: SPY fixes the
+    real trading days, grouped-daily fills the universe for each. Returns new last date."""
+    key = _key()
+    last = cache_last_date()
+    if last is None or last >= target:
+        return last
+    fr = (last + _dt.timedelta(days=1)).isoformat()
+    spy_new = fetch_one_range("SPY", fr, target.isoformat(), key)
+    for bar in spy_new:
+        _append_bar("SPY", bar)
+    p2o = {t.replace("-", "."): t for t in universe()}
+    for bar in spy_new:                                # one grouped call per real trading day
+        d = pd.to_datetime(bar["t"], unit="ms").date()
+        for b in _grouped(d.isoformat(), key):
+            if b.get("T") in p2o:
+                _append_bar(p2o[b["T"]], b)
+    return cache_last_date()
+
+
+def fetch_one_range(poly_ticker, fr, to, key):
+    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly_ticker}/range/1/day/{fr}/{to}"
+           f"?adjusted=true&limit=50000")
+    rows = []
+    while url:
+        d = _get(url, key)
+        rows += d.get("results", [])
+        url = d.get("next_url")
+    return rows
+
+
+def main():
+    key = _key()
+    u = universe()
+    got = empty = err = 0
+    for i, t in enumerate(u):
+        f = CACHE / f"{t}.json"
+        if f.exists():
+            got += 1
+            continue
+        try:
+            rows = fetch_one(t, key)
+            f.write_text(json.dumps(rows))
+            if rows:
+                got += 1
+            else:
+                empty += 1
+                print(f"  {t}: NO DATA")
+        except Exception as e:
+            err += 1
+            print(f"  {t}: ERR {str(e)[:80]}")
+        if i % 50 == 0:
+            print(f"{i}/{len(u)} ...", flush=True)
+    print(f"DONE: {got} with data, {empty} empty, {err} errors, of {len(u)} tickers")
+
+
+if __name__ == "__main__":
+    main()
