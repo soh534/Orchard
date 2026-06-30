@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>Market Explorer</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
-<script src="data.js"></script>
+<script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
@@ -74,6 +74,8 @@
   #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
+  .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: #1b1f25; }
+  .hsplit:hover { background: #3a4452; }
   .subpane.sig { background: #171b21; }          /* the strategy's OWN decision-signal pane */
   #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
   #splitter:hover { background: #3a4452; }
@@ -174,9 +176,10 @@
     <span id="stockFollow"></span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option></select>
+      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option><option value="deriv">derivative</option></select>
       <input id="indPeriod" type="number" min="2" value="20" title="period">
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
+      <select id="indSource" style="display:none" title="derivative of"></select>
       <button id="indAdd">+ add</button>
     </span>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
@@ -202,11 +205,13 @@
   <div id="chartHead"><span>equity vs SPY</span><label><input type="checkbox" id="chartLog" checked> log</label></div>
   <svg id="chart"></svg>
   <div id="chartLegend"><i class="cs">— strategy</i> &nbsp; <i class="cb">— SPY</i></div>
+  <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
   </div>
   <div id="sideDD">
   <h4>Max drawdowns</h4>
   <div id="ddBody"></div>
   </div>
+  <div id="ddSplit" class="hsplit" title="drag to resize drawdowns vs trades"></div>
   <h4 id="tradesHdr"></h4>
   <div id="sideTrades"><div id="tradesList"></div></div>
 </div>
@@ -612,10 +617,10 @@ function renderTradeList(bt) {
 let _chartKey = "", _chartCtx = null;
 function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; cursor at current date
   const svg = d3.select("#chart"), node = svg.node();
-  const W0 = node.clientWidth || 256, H0 = 130, pad = 6, a = bt.a, b = bt.b;
+  const W0 = node.clientWidth || 256, H0 = node.clientHeight || 130, pad = 6, a = bt.a, b = bt.b;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none");
   const x = d3.scaleLinear().domain([a, b]).range([pad, W0 - pad]);
-  const key = _btKey + "|" + logY + "|" + W0;
+  const key = _btKey + "|" + logY + "|" + W0 + "|" + H0;
   if (key !== _chartKey) {                    // redraw lines only when data/log/width change
     svg.selectAll("*").remove();
     const ser = [];
@@ -654,7 +659,7 @@ $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
 
 // --- individual-stock inspect chart (price + EMA overlay, MACD sub-pane) ---
 let selectedTicker = null, stockH = 240, _stockKey = "", _spx = null, _svx = null, _subxs = [];
-let activeInds = [], _indColorI = 0;        // user-added indicators (nothing by default)
+let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a"];
 function emaSeries(arr, period) {            // EMA of a (possibly gappy) close series
   const k = 2 / (period + 1), out = new Array(arr.length).fill(null); let e = null;
@@ -787,6 +792,105 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }).on("mouseleave", () => { tip.style.opacity = 0; });
   return x;
 }
+function diffSeries(arr) {                       // first difference: change per day (the derivative)
+  const out = new Array(arr.length).fill(null);
+  for (let i = 1; i < arr.length; i++) {
+    if (arr[i] != null && arr[i - 1] != null) { out[i] = arr[i] - arr[i - 1]; }
+  }
+  return out;
+}
+function indSeries(d, inst) {                    // the numeric output series of ANY indicator (recursive for derivatives)
+  const px = inst.px;
+  if (d.key === "ema") { return emaSeries(px, d.period); }
+  if (d.key === "sma") { return smaSeries(px, d.period); }
+  if (d.key === "rsi") { return rsiSeries(px, d.period); }
+  if (d.key === "macd") { const [f, sl, sg] = macdLens(d); return macdSeries(px, f, sl, sg).hist; }
+  if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d); return flowMacdSeries(inst, f, sl, sg).hist; }
+  if (d.key === "frate") { const [f, sl, sg] = macdLens(d); return flowMacdRateSeries(inst, f, sl, sg).hist; }
+  if (d.key === "deriv") { return diffSeries(srcSeries(d.src, inst)); }
+  return px;
+}
+function srcSeries(src, inst) {                  // resolve a derivative's source series
+  if (src === "price") { return inst.px; }
+  const s = activeInds.find(x => x.id === src);
+  return s ? indSeries(s, inst) : inst.px;
+}
+function indLabel(d) {                            // chip + pane label
+  if (d.key === "deriv") { return "Δ " + srcLabel(d.src); }
+  if (d.key === "macd" || d.key === "fmacd" || d.key === "frate") {
+    const [f, sl, sg] = macdLens(d);
+    return (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : ""));
+  }
+  return d.key.toUpperCase() + " " + d.period;
+}
+function srcLabel(src) {
+  if (src === "price") { return "price"; }
+  const s = activeInds.find(x => x.id === src);
+  return s ? indLabel(s) : "(removed)";
+}
+function populateIndSource() {                   // fill the "derivative of" picker with price + every active indicator
+  $("indSource").innerHTML = '<option value="price">price</option>' +
+    activeInds.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
+}
+let paneWeights = { price: 4, vol: 1 };          // draggable pane heights (flex-grow); subpanes keyed by "ind"+id
+let chartH = 130;
+$("chartSplit").addEventListener("mousedown", e => {         // strategy panel: resize the equity chart height
+  e.preventDefault();
+  const ch = $("chart"), h0 = ch.clientHeight || chartH, y0 = e.clientY;
+  const onMove = ev => { chartH = Math.max(60, h0 + (ev.clientY - y0)); ch.style.height = chartH + "px"; };
+  const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); _chartKey = ""; render(); };
+  document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
+});
+$("ddSplit").addEventListener("mousedown", e => {            // strategy panel: resize drawdowns vs trades
+  e.preventDefault();
+  const dd = $("sideDD"), tr = $("sideTrades");
+  const wDD0 = +dd.style.flexGrow || 1, wTR0 = +tr.style.flexGrow || 2;
+  const pxPerW = ((dd.clientHeight + tr.clientHeight) || 1) / (wDD0 + wTR0), y0 = e.clientY;
+  const onMove = ev => {
+    let dW = (ev.clientY - y0) / pxPerW;
+    dW = Math.max(-(wDD0 - 0.3), Math.min(wTR0 - 0.3, dW));
+    dd.style.flexGrow = wDD0 + dW; tr.style.flexGrow = wTR0 - dW;
+  };
+  const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
+  document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
+});
+function _paneDef(key) { return key === "price" ? 4 : key === "vol" ? 1 : 2; }
+function _paneList() {                            // chart panes top-to-bottom with their weight keys
+  const list = [{ el: $("priceChart"), key: "price" }, { el: $("volChart"), key: "vol" }];
+  $("stockBody").querySelectorAll(".subpane").forEach(el => list.push({ el, key: el.dataset.wkey }));
+  return list;
+}
+function layoutChartPanes() {                    // apply stored heights + a drag handle between each pair of panes
+  const body = $("stockBody");
+  body.querySelectorAll(".hsplit").forEach(el => el.remove());
+  const panes = _paneList();
+  panes.forEach(p => { p.el.style.flexGrow = (paneWeights[p.key] != null ? paneWeights[p.key] : _paneDef(p.key)); });
+  for (let i = 0; i < panes.length - 1; i++) {
+    const a = panes[i], b = panes[i + 1];
+    const sp = document.createElement("div");
+    sp.className = "hsplit";
+    sp.addEventListener("mousedown", e => startPaneDrag(e, a, b));
+    body.insertBefore(sp, b.el);
+  }
+}
+function startPaneDrag(e, a, b) {
+  e.preventDefault();
+  const body = $("stockBody"), panes = _paneList();
+  const totalW = panes.reduce((s, p) => s + (+p.el.style.flexGrow || _paneDef(p.key)), 0);
+  const pxPerW = (body.clientHeight || 1) / totalW;
+  const y0 = e.clientY, wA0 = +a.el.style.flexGrow || _paneDef(a.key), wB0 = +b.el.style.flexGrow || _paneDef(b.key);
+  const onMove = ev => {
+    let dW = (ev.clientY - y0) / pxPerW;
+    dW = Math.max(-(wA0 - 0.3), Math.min(wB0 - 0.3, dW));   // keep both panes >= 0.3 weight
+    a.el.style.flexGrow = wA0 + dW; b.el.style.flexGrow = wB0 - dW;
+    paneWeights[a.key] = wA0 + dW; paneWeights[b.key] = wB0 - dW;
+  };
+  const onUp = () => {
+    document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp);
+    _stockKey = ""; render();   // re-plot crisp at the new sizes (panes stretch live during the drag)
+  };
+  document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
+}
 function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
@@ -809,17 +913,19 @@ function drawStock(t, i, a, b, legs) {
     _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
-    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi")) {
+    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "deriv")) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); body.appendChild(svg);
+      svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
       let opts;
       if (d.key === "macd") { const [f, sl, sg] = macdLens(d), m = macdSeries(px, f, sl, sg); opts = { lines: [{ name: "MACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
       else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
       else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
-      else { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
+      else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
+      else { opts = { lines: [{ name: indLabel(d), arr: indSeries(d, inst), color: d.color, w: 1.2 }], refs: [0] }; }   // derivative: own pane, change-per-day around a zero line
       if (d.auto) { opts.lines[0].name += " · strategy"; opts.vlines = sigVlines; }   // THIS pane is the MACD the strategy decides on
       _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
     }
+    layoutChartPanes();
     _stockKey = key;
   }
   if (_spx) { d3.select($("priceChart")).select(".scursor").attr("x1", _spx(i)).attr("x2", _spx(i)); }
@@ -827,28 +933,28 @@ function drawStock(t, i, a, b, legs) {
   for (const s of _subxs) { d3.select(s.svg).select(".scursor").attr("x1", s.x(i)).attr("x2", s.x(i)); }
 }
 function renderChips() {
-  $("indChips").innerHTML = activeInds.map((d, idx) => {
-    let lbl;
-    if (d.key === "macd" || d.key === "fmacd" || d.key === "frate") { const [f, sl, sg] = macdLens(d); lbl = (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : "")); }
-    else { lbl = d.key.toUpperCase() + " " + d.period; }
-    return `<span class="chip" style="border-color:${d.color};color:${d.color}">${lbl}<span class="cx" data-idx="${idx}"> ✕</span></span>`;
-  }).join("");
+  $("indChips").innerHTML = activeInds.map((d, idx) =>
+    `<span class="chip" style="border-color:${d.color};color:${d.color}">${indLabel(d)}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
 }
 $("indAdd").addEventListener("click", () => {
-  const key = $("indType").value, d = { key, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
-  if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; } else { d.period = Math.max(2, +$("indPeriod").value || 20); }
+  const key = $("indType").value, d = { key, id: _indSeq++, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
+  if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
+  else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
+  else { d.period = Math.max(2, +$("indPeriod").value || 20); }
   activeInds.push(d); renderChips(); _stockKey = ""; render();
 });
 $("indType").addEventListener("change", () => {
-  const macd = ["macd", "fmacd", "frate"].includes($("indType").value);
-  $("indPeriod").style.display = macd ? "none" : "";
+  const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
+  $("indPeriod").style.display = (macd || deriv) ? "none" : "";
   $("indPreset").style.display = macd ? "" : "none";
+  $("indSource").style.display = deriv ? "" : "none";
+  if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
 });
 $("stratWindow").addEventListener("change", renderChips);   // relabel "· strat" MACD chips when lookback changes
 function syncStrategyInd() {                                // ensure the chart shows the strategy's OWN MACD (auto-added — so you never have to guess which to add)
   activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
   const strat = STRATEGIES[$("strategy").value];
-  if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, color: "#e6e6e6" }); }
+  if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, id: _indSeq++, color: "#e6e6e6" }); }
   renderChips();
 }
 $("strategy").addEventListener("change", () => { selectedTicker = null; syncStrategyInd(); _stockKey = ""; render(); });   // follow the new strategy, not a stale pin
