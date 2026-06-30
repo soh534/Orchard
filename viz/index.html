@@ -182,6 +182,8 @@
       <select id="indSource" style="display:none" title="derivative of"></select>
       <button id="indAdd">+ add</button>
     </span>
+    <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: go long while the chosen indicator is > 0, flat when ≤ 0 — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
+    <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <span id="stockClose" class="x" title="close">✕</span>
   </div>
@@ -208,7 +210,7 @@
   <div id="chartSplit" class="hsplit" title="drag to resize the equity chart"></div>
   </div>
   <div id="sideDD">
-  <h4>Max drawdowns</h4>
+  <h4 id="ddHdr">Max drawdowns</h4>
   <div id="ddBody"></div>
   </div>
   <div id="ddSplit" class="hsplit" title="drag to resize drawdowns vs trades"></div>
@@ -490,6 +492,16 @@ const STRATEGIES = {
       return g == null ? CASH : g;
     },
   },
+  signal: {                                  // single-stock scratch test: long while a chosen indicator is positive
+    label: "Signal test",
+    prep: () => {                            // reads the pinned stock + chosen signal (globals); cache keyed by sigTag()
+      const tk = selectedTicker, inst = tk && INSTR[tk];
+      const sd = activeInds.find(d => d.id === signalIndId);
+      if (!inst || !sd) { return () => CASH; }    // no stock pinned or no signal chosen -> empty test
+      const sig = indSeries(sd, inst);            // the signal series on THIS stock (respects W if the signal is W-scaled)
+      return (i) => (sig[i] != null && sig[i] > 0) ? tk : CASH;   // hold while signal > 0, cash when <= 0
+    },
+  },
 };
 
 function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-to-trough in trailing H, running max
@@ -513,37 +525,42 @@ function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-t
 
 let _decKey = "", _held = null;
 function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
-  const k = stratKey + "|" + W;
+  const k = stratKey + "|" + W + (stratKey === "signal" ? "|" + sigTag() : "");   // Signal test also depends on the stock + chosen signal
   if (_decKey === k) { return _held; }
   const strat = STRATEGIES[stratKey], N = dates.length;
   const decide = strat.prep ? strat.prep(W) : null;
+  const lag = (stratKey === "signal" && signalExec === "close") ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1)
   const held = new Array(N).fill(CASH);
-  for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - 1) : CASH; }
+  for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - lag) : CASH; }
   _held = held; _decKey = k; return held;
 }
 
 let _bt = null, _btKey = "";
 function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
-  const key = stratKey + "|" + W + "|" + a + "|" + b;
+  const key = stratKey + "|" + W + "|" + a + "|" + b + (stratKey === "signal" ? "|" + sigTag() : "");
   if (_btKey === key) { return _bt; }
   const N = dates.length, held = decisions(stratKey, W);
+  const PF = (stratKey === "signal" && signalExec === "close") ? "px" : "o";   // fill price: this-close (same-day) or next-open (t+1)
   const eq = new Array(N).fill(1);             // eq[a]=1; compounds a+1..b; flat outside the window
   for (let i = a + 1; i <= b; i++) {
     let r = 0;
     const h = held[i - 1];
     if (h !== CASH) {
-      const s = INSTR[h], pa = s && s.o && s.o[i - 1], pb = s && s.o && s.o[i];   // open[i-1]->open[i] (SPY: close)
+      const s = INSTR[h], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];   // price[i-1]->price[i]
       if (pa != null && pb != null && pa > 0) { r = pb / pa - 1; }
     }
     eq[i] = eq[i - 1] * (1 + r);
   }
   for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
-  const spyEq = new Array(N).fill(null);       // SPY benchmark (open-to-open), rebased to the window start
-  if (BENCH.SPY) {
+  const spyEq = new Array(N).fill(null);       // benchmark (open-to-open), rebased to the window start
+  if (stratKey === "signal") {                 // Signal test: benchmark is buy & hold of the SAME stock (did timing beat holding?), on the same price basis
+    const s = selectedTicker && INSTR[selectedTicker];
+    if (s && s[PF] && s[PF][a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = s[PF][i] != null ? s[PF][i] / s[PF][a] : null; } }
+  } else if (BENCH.SPY) {
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), legs: tradeLegs(held, a, b), a, b };
+  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: tradeLegs(held, a, b, PF), a, b };
   _btKey = key;
   return _bt;
 }
@@ -561,33 +578,49 @@ function updateHUD(bt, i) {
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
     : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} trades${_oneDay}</div>`;
-  $("sideHead").innerHTML =
-    `<div><span class="muted">${STRATEGIES[$("strategy").value].label}</span> &middot; ` +
-    (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`) + `</div>` +
+  const _sk = $("strategy").value;
+  let _line1;
+  if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
+    const sd = activeInds.find(d => d.id === signalIndId);
+    _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${selectedTicker || "—"}</b> &middot; ` +
+      `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
+      (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
+      ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
+  } else {
+    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
+      (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`) + `</div>`;
+  }
+  $("sideHead").innerHTML = _line1 +
     `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? '#9aa3ad' : (g > 0 ? '#13c08a' : '#f0455a')}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
     _badge;
+  const _bench = bt.ddBench;
+  const _hdr = $("ddHdr");
+  if (_hdr) { _hdr.innerHTML = `Max drawdowns ${_bench ? `<span class="muted" style="font-weight:400;font-size:11px">strat · <span style="color:#8a93a0">${_benchLabel}</span></span>` : ""}`; }
   let rows = "";
   for (const [lbl] of HORIZONS) {
     const d = bt.dd[lbl], v = d.val[i];
     if (v == null) {
       rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v muted">—</span><div class="dd-dates">&nbsp;</div></div>`;
     } else {
-      rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v">−${(v * 100).toFixed(1)}%</span>` +
+      const vb = _bench ? _bench[lbl].val[i] : null;
+      const bcol = vb == null ? "" : ` <span style="color:#8a93a0">−${(vb * 100).toFixed(1)}%</span>`;   // benchmark DD, gray to match its equity line
+      rows += `<div class="ddrow"><span class="k">${lbl} maxDD</span><span class="v">−${(v * 100).toFixed(1)}%${bcol}</span>` +
               `<div class="dd-dates">${dates[d.pk[i]]} → ${dates[d.tr[i]]}</div></div>`;
     }
   }
   $("ddBody").innerHTML = rows;
 }
 
-function tradeLegs(held, a, b) {            // holding legs within [a,b] (open[start]->open[exit])
+function tradeLegs(held, a, b, PF) {            // holding legs within [a,b] (price[start]->price[exit]); PF = "o" (next-open) or "px" (this-close)
+  PF = PF || "o";
   const legs = [];
   let s0 = a;
   for (let i = a + 1; i <= b + 1; i++) {
     if (i > b || held[i] !== held[i - 1]) {
       const t = held[i - 1];
       if (t !== CASH) {
-        const s = INSTR[t], inP = s && s.o ? s.o[s0] : null, isOpen = (i > b);
-        const outP = s && s.o ? (isOpen ? (s.px[b] != null ? s.px[b] : s.o[b]) : s.o[i]) : null;
+        const s = INSTR[t], inP = s && s[PF] ? s[PF][s0] : null, isOpen = (i > b);
+        const outP = s && s[PF] ? (isOpen ? (s.px[b] != null ? s.px[b] : s[PF][b]) : s[PF][i]) : null;
         legs.push({ ticker: t, inIdx: s0, inDate: dates[s0], inPrice: inP,
                     outIdx: isOpen ? b : i, outDate: isOpen ? dates[b] : dates[i], outPrice: outP,
                     ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen });
@@ -651,8 +684,8 @@ $("chart").addEventListener("mousemove", e => {
   const bt = _chartCtx.bt;
   const idx = Math.max(bt.a, Math.min(bt.b, Math.round(_chartCtx.x.invert(mx))));
   const pct = v => v != null ? ((v - 1) * 100 >= 0 ? "+" : "") + ((v - 1) * 100).toFixed(1) + "%" : "—";
-  tip.innerHTML = `<b>${dates[idx]}</b><br><span style="color:#4db8ff">strategy</span>: ${pct(bt.eq[idx])}` +
-    `<br><span style="color:#8a93a0">SPY</span>: ${pct(bt.spyEq[idx])}`;
+  tip.innerHTML = `<b>${dates[idx]}</b><br><span style="color:#4db8ff">${_benchLabel === "SPY" ? "strategy" : "signal"}</span>: ${pct(bt.eq[idx])}` +
+    `<br><span style="color:#8a93a0">${_benchLabel}</span>: ${pct(bt.spyEq[idx])}`;
   placeTip(e);
 });
 $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
@@ -660,6 +693,8 @@ $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
 // --- individual-stock inspect chart (price + EMA overlay, MACD sub-pane) ---
 let selectedTicker = null, stockH = 240, _stockKey = "", _spx = null, _svx = null, _subxs = [];
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
+let signalIndId = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, last-shown stock, chart benchmark label
+let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
 const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a"];
 function emaSeries(arr, period) {            // EMA of a (possibly gappy) close series
   const k = 2 / (period + 1), out = new Array(arr.length).fill(null); let e = null;
@@ -705,7 +740,7 @@ function stratHist(desc, stock, W) {            // the histogram series the stra
 }
 let _check = null, _checkKey = "";
 function checkStrategy(sk, W) {                 // self-audit: do held days match the strategy's own signal? (+ churn sanity)
-  const k = sk + "|" + W; if (_checkKey === k) { return _check; }
+  const k = sk + "|" + W + (sk === "signal" ? "|" + sigTag() : ""); if (_checkKey === k) { return _check; }
   const strat = STRATEGIES[sk], held = decisions(sk, W), N = dates.length;
   const has = !!(strat.ind && strat.holdOk), desc = has ? strat.ind(W) : null, cache = {};
   let heldDays = 0, viol = 0, trades = 0, oneDay = 0, runStart = 0;
@@ -832,6 +867,24 @@ function populateIndSource() {                   // fill the "derivative of" pic
   $("indSource").innerHTML = '<option value="price">price</option>' +
     activeInds.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
 }
+function sigTag() {                               // identity of the current Signal test config (stock + resolved signal + exec) -> cache key
+  const d = activeInds.find(x => x.id === signalIndId);
+  return (selectedTicker || "") + "/" + (d ? indLabel(d) : "off") + "/" + signalExec;
+}
+function indUsesW(d) {                            // does this indicator's timing depend on the lookback W? (only the W-scaled MACD family does)
+  if (!d) { return false; }
+  if (d.key === "macd" || d.key === "fmacd" || d.key === "frate") { return d.mode === "strat"; }
+  if (d.key === "deriv") { return indUsesW(activeInds.find(x => x.id === d.src)); }
+  return false;
+}
+function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense)
+  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv"].includes(d.key));
+  $("sigPick").innerHTML = '<option value="">off</option>' +
+    cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
+  $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
+  $("sigExec").style.display = signalIndId == null ? "none" : "";   // the exec toggle only matters while a signal is active
+  $("sigExec").value = signalExec;
+}
 let paneWeights = { price: 4, vol: 1 };          // draggable pane heights (flex-grow); subpanes keyed by "ind"+id
 let chartH = 130;
 $("chartSplit").addEventListener("mousedown", e => {         // strategy panel: resize the equity chart height
@@ -895,7 +948,7 @@ function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
   const px = inst.px;
-  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked].join("|");
+  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     const lines = [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];
     for (const d of activeInds) {
@@ -905,8 +958,8 @@ function drawStock(t, i, a, b, legs) {
     if ($("showOpen").checked && inst.o) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // the open-to-open path the strategy/equity follows
     const markers = [], sigVlines = [];          // ▲/▼ at open prices (price pane); cyan/magenta day-lines (signal pane)
     for (const L of (legs || [])) {
-      if (inst.o && inst.o[L.inIdx] != null) { markers.push({ t: L.inIdx, v: inst.o[L.inIdx], dir: "up", color: "#22d3ee" }); }
-      if (!L.open && inst.o && inst.o[L.outIdx] != null) { markers.push({ t: L.outIdx, v: inst.o[L.outIdx], dir: "down", color: "#ff4dd2" }); }
+      if (L.inPrice != null) { markers.push({ t: L.inIdx, v: L.inPrice, dir: "up", color: "#22d3ee" }); }   // entry at the actual fill price (open or close, per exec mode)
+      if (!L.open && L.outPrice != null) { markers.push({ t: L.outIdx, v: L.outPrice, dir: "down", color: "#ff4dd2" }); }
       sigVlines.push({ t: L.inIdx, color: "#22d3ee" }); if (!L.open) { sigVlines.push({ t: L.outIdx, color: "#ff4dd2" }); }
     }
     _spx = plotPane($("priceChart"), a, b, { lines, markers });
@@ -922,7 +975,9 @@ function drawStock(t, i, a, b, legs) {
       else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
       else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
       else { opts = { lines: [{ name: indLabel(d), arr: indSeries(d, inst), color: d.color, w: 1.2 }], refs: [0] }; }   // derivative: own pane, change-per-day around a zero line
-      if (d.auto) { opts.lines[0].name += " · strategy"; opts.vlines = sigVlines; }   // THIS pane is the MACD the strategy decides on
+      if (d.auto) { opts.lines[0].name += " · strategy"; }   // THIS pane is the MACD the strategy decides on
+      if (d.id === signalIndId) { opts.lines[0].name += " · signal"; }   // THIS pane drives the Signal test buy/sell
+      if (d.auto || d.id === signalIndId) { opts.vlines = sigVlines; }   // cyan/magenta day-lines at each entry/exit
       _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
     }
     layoutChartPanes();
@@ -935,6 +990,7 @@ function drawStock(t, i, a, b, legs) {
 function renderChips() {
   $("indChips").innerHTML = activeInds.map((d, idx) =>
     `<span class="chip" style="border-color:${d.color};color:${d.color}">${indLabel(d)}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
+  populateSigPick();                             // keep the signal picker's options + selection current
 }
 $("indAdd").addEventListener("click", () => {
   const key = $("indType").value, d = { key, id: _indSeq++, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
@@ -957,9 +1013,38 @@ function syncStrategyInd() {                                // ensure the chart 
   if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, id: _indSeq++, color: "#e6e6e6" }); }
   renderChips();
 }
-$("strategy").addEventListener("change", () => { selectedTicker = null; syncStrategyInd(); _stockKey = ""; render(); });   // follow the new strategy, not a stale pin
+$("strategy").addEventListener("change", () => {                              // follow the new strategy, not a stale pin
+  if ($("strategy").value !== "signal") { selectedTicker = null; signalIndId = null; }   // Signal test keeps its pinned stock + chosen signal
+  syncStrategyInd(); _stockKey = ""; render();
+});
+$("sigPick").addEventListener("change", () => {                               // turn an indicator into a single-stock long/flat backtest
+  const v = $("sigPick").value;
+  signalIndId = v === "" ? null : +v;
+  if (signalIndId != null) {
+    if (!selectedTicker && _shownStock) { selectedTicker = _shownStock; }     // pin whatever stock is on the chart so the test has a subject
+    $("strategy").value = "signal";
+  } else if ($("strategy").value === "signal") {
+    $("strategy").value = "none"; selectedTicker = null;
+  }
+  $("sigExec").style.display = signalIndId == null ? "none" : "";   // reveal/hide the exec toggle to match
+  _decKey = _btKey = _checkKey = "";            // signal config changed -> recompute everything
+  _stockKey = ""; render();
+});
+$("sigExec").addEventListener("change", () => {                              // switch the Signal test between next-open and this-close fills
+  signalExec = $("sigExec").value;
+  _decKey = _btKey = _checkKey = "";
+  _stockKey = ""; render();
+});
 $("indChips").addEventListener("click", e => {
-  const cx = e.target.closest(".cx"); if (cx) { activeInds.splice(+cx.dataset.idx, 1); renderChips(); _stockKey = ""; render(); }
+  const cx = e.target.closest(".cx"); if (!cx) { return; }
+  const idx = +cx.dataset.idx, removed = activeInds[idx];
+  activeInds.splice(idx, 1);
+  if (removed && removed.id === signalIndId) {                                // removed the indicator we were signal-testing
+    signalIndId = null;
+    if ($("strategy").value === "signal") { $("strategy").value = "none"; selectedTicker = null; }
+    _decKey = _btKey = _checkKey = "";
+  }
+  renderChips(); _stockKey = ""; render();
 });
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
 $("stockClose").addEventListener("click", () => { selectedTicker = null; render(); });
@@ -1062,7 +1147,7 @@ const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "col
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.sidePx = sidePx; v.stockH = stockH; v.panelOpen = panelOpen;
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.sidePx = sidePx; v.stockH = stockH; v.panelOpen = panelOpen;
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
 let _saveT = null;
@@ -1077,8 +1162,10 @@ function loadView() {
     else if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } }  // ignore stale options
     else { el.value = v[id]; }
   }
-  if (Array.isArray(v.activeInds)) { activeInds = v.activeInds; _indColorI = activeInds.length; }   // continue the color rotation past restored indicators
+  if (Array.isArray(v.activeInds)) { activeInds = v.activeInds; _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq); }   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
+  if ("signalIndId" in v) { signalIndId = v.signalIndId; }
+  if ("signalExec" in v) { signalExec = v.signalExec; }
   if (typeof v.sidePx === "number") { sidePx = v.sidePx; }
   if (typeof v.stockH === "number") { stockH = v.stockH; }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
@@ -1102,6 +1189,8 @@ function render() {
   // side panel visibility set BEFORE the treemap measures the map, so it reflows around the panel
   const sk = $("strategy").value;
   const stratActive = sk !== "none" && STRATEGIES[sk].prep;
+  _benchLabel = sk === "signal" ? "buy & hold" : "SPY";
+  $("stratWindow").disabled = (sk === "signal" && !indUsesW(activeInds.find(d => d.id === signalIndId)));   // lookback is n/a here unless the signal is W-scaled
   $("panelBtn").disabled = !stratActive;
   const showSide = stratActive && panelOpen;
   $("side").classList.toggle("on", showSide);
@@ -1132,6 +1221,7 @@ function render() {
   let stockT = selectedTicker;
   const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[i] : CASH;
   if (!stockT && heldNow !== CASH) { stockT = heldNow; }
+  _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = !!(stockT && INSTR[stockT] && INSTR[stockT].px);
   $("stockpane").classList.toggle("on", showStock);
   $("vsplit").classList.toggle("on", showStock);
@@ -1246,6 +1336,8 @@ function render() {
     updateHUD(bt, i);
     if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
     drawChart(bt, i, $("chartLog").checked);
+    $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
+    $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
   }
   if (showStock) { drawStock(stockT, i, a, bEnd, stockLegs); }
