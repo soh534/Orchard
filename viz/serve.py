@@ -8,7 +8,9 @@ hitting F5 always show current data; a plain file:// page can't run Python.
 """
 
 import http.server
+import os
 import sys
+import time
 import webbrowser
 from functools import partial
 from pathlib import Path
@@ -17,17 +19,25 @@ from threading import Lock, Timer
 import refresh   # same directory
 
 HERE = Path(__file__).resolve().parent
-PORT = 8765
+PORT = int(os.environ.get("PORT") or 8765)   # honor an assigned port (preview/autoPort); default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
-        # Only the page load triggers a sync — asset requests (data.js, favicon)
-        # are served straight. refresh() is cheap when data is already current.
-        # The lock means a second tab/refresh during a 1-2 min refetch WAITS for
-        # it, then finds the data current (a no-op) instead of refetching again.
+        # Redirect the bare entry URL to a uniquely-versioned one so the browser can
+        # NEVER serve a cached index.html (earlier preview-server loads cached it
+        # without no-store, and no-store alone wasn't dislodging it). The unique ?v=
+        # busts index.html; index.html in turn busts data.js the same way.
         if self.path in ("/", "/index.html"):
+            self.send_response(302)
+            self.send_header("Location", "/index.html?v=" + str(int(time.time() * 1000)))
+            self.end_headers()
+            return
+        # The actual versioned page load triggers a sync; asset requests (data.js,
+        # favicon) are served straight. refresh() is cheap when data is current; the
+        # lock serializes concurrent loads during a genuine refetch.
+        if self.path.startswith("/index.html"):
             with _refresh_lock:
                 try:
                     refresh.main()
@@ -47,13 +57,57 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+def _free_port(port):
+    """Kill anything already listening on `port` so launch.bat ALWAYS starts ONE
+    fresh server running the current code. Stale instances can otherwise stack
+    (SO_REUSEADDR) and silently serve old data. Windows; best-effort, never fatal."""
+    import subprocess
+    try:
+        out = subprocess.check_output(["netstat", "-ano", "-p", "tcp"], text=True)
+    except Exception:
+        return
+    pids = set()
+    for ln in out.splitlines():
+        p = ln.split()
+        if len(p) >= 5 and p[0] == "TCP" and p[3] == "LISTENING" and p[1].endswith(f":{port}"):
+            pids.add(p[4])
+    for pid in pids:
+        if pid.isdigit() and pid != "0":
+            subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
+
+
+def _open_browser(url):
+    """Open in a PRIVATE/incognito window so the page is NEVER served from a stale
+    cache (the original 'still shows the 26th' headache). Edge InPrivate first (the
+    user's browser), then Chrome incognito; else the default browser — the ?v=
+    cache-bust still protects that fallback path."""
+    import subprocess
+    for exe, flag in (
+        (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "--inprivate"),
+        (r"C:\Program Files\Microsoft\Edge\Application\msedge.exe", "--inprivate"),
+        (r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--incognito"),
+        (r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe", "--incognito"),
+    ):
+        if os.path.exists(exe):
+            try:
+                subprocess.Popen([exe, flag, url])
+                return
+            except Exception:
+                pass
+    webbrowser.open(url)
+
+
 def main():
+    _free_port(PORT)        # take over cleanly: kill any stale predecessor first
     handler = partial(Handler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("", PORT), handler)
-    url = f"http://localhost:{PORT}/"
+    # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
+    # cached page without contacting the server (it caches "/" hard and won't even
+    # ask). Every launch gets a fresh ?v=, guaranteeing current data.
+    open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
     if "--open" in sys.argv:
-        Timer(0.6, lambda: webbrowser.open(url)).start()
-    print(f"Market Explorer at {url}  (Ctrl-C to stop)")
+        Timer(0.6, lambda: _open_browser(open_url)).start()
+    print(f"Market Explorer at http://localhost:{PORT}/  (Ctrl-C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
