@@ -184,6 +184,7 @@
     </span>
     <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: go long while the chosen indicator is > 0, flat when ≤ 0 — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="candlestick view — daily open/high/low/close, green up / red down (auto-falls back to the line beyond ~400 visible days)"><input type="checkbox" id="showCandle"> candles</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <span id="stockClose" class="x" title="close">✕</span>
   </div>
@@ -200,6 +201,7 @@
   <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
+    <div class="bktrow" id="momRow" style="display:none" title="12-1 momentum basket: rank by the lookback return ending 1 month ago, hold the top N equal-weight, rebalance monthly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
@@ -322,6 +324,19 @@ function histRising(h, i) {                     // inflow building: histogram po
   return i >= 1 && h[i] != null && h[i - 1] != null && h[i] >= 0 && h[i] > h[i - 1];
 }
 const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
+
+// --- momentum-basket params (12-1 = skip the last month; vol-target = Barroso-Santa-Clara crash control) ---
+const MOM_SKIP = 21, MOM_TVOL = 0.12, MOM_VOLWIN = 126;   // 12-1 skip-month; 12% annualized target vol; 126-day realized-vol window
+function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N by momentum
+function momTag() { const v = document.getElementById("momVol"); return MOM_N() + (v && v.checked ? "|v" : "|n"); }   // cache key extra for basket strategies
+function sameHold(a, b) {                                   // membership-equal (ignores weight drift, so vol-scaling isn't counted as a trade)
+  if (a === b) { return true; }
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) { return false; }
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) { return false; }
+  for (const k of ka) { if (!(k in b)) { return false; } }
+  return true;
+}
 
 const STRATEGIES = {
   none: { label: "(none)" },
@@ -492,6 +507,47 @@ const STRATEGIES = {
       return g == null ? CASH : g;
     },
   },
+  mom121: {                                  // long-only 12-1 cross-sectional momentum, top-N equal-weight, monthly, vol-targeted
+    label: "12-1 momentum basket",
+    basket: true,
+    warmup: (W) => W + MOM_SKIP,             // need W formation days ending MOM_SKIP days ago
+    prep: (W) => {                           // one forward pass -> a full weight schedule; engine applies it t+1 (no look-ahead)
+      const N = dates.length, sz = MOM_N(), vt = document.getElementById("momVol").checked;
+      const mo = dates.map(d => d.slice(0, 7));               // YYYY-MM per day, to detect month rollover
+      const wts = new Array(N).fill(null);                    // wts[i] = equal-weight top-N basket active at close of day i (or null = CASH)
+      let cur = null;
+      for (let i = 0; i < N; i++) {
+        const monthEnd = (i === N - 1) || (mo[i + 1] !== mo[i]);   // last trading day of a month -> rebalance, executes next open
+        if (i >= W + MOM_SKIP && monthEnd) {
+          const scored = [];
+          for (const s of stocks) {
+            const pn = s.px[i - MOM_SKIP], pt = s.px[i - MOM_SKIP - W];   // 12-1 momentum: return over [i-SKIP-W, i-SKIP]
+            if (s.px[i] != null && pn != null && pt != null && pt > 0) { scored.push([pn / pt - 1, s.t]); }
+          }
+          scored.sort((a, b) => b[0] - a[0]);
+          const k = Math.min(sz, scored.length);
+          cur = k ? Object.fromEntries(scored.slice(0, k).map(x => [x[1], 1 / k])) : null;
+        }
+        wts[i] = cur;                                         // carry the basket between monthly rebalances
+      }
+      if (!vt) { return (i) => wts[i] || CASH; }
+      const ret = new Array(N).fill(0);                       // unscaled basket daily return (close basis) -> realized vol estimate
+      for (let i = 1; i < N; i++) { ret[i] = holdRet(wts[i - 1], i, "px"); }
+      const scaled = new Array(N).fill(null);
+      for (let i = 0; i < N; i++) {
+        const w = wts[i]; if (!w) { continue; }
+        let sc = 1;
+        if (i >= MOM_VOLWIN) {                                // realized vol over the trailing window, annualized
+          let m = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { m += ret[k]; } m /= MOM_VOLWIN;
+          let v = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { const d = ret[k] - m; v += d * d; } v /= (MOM_VOLWIN - 1);
+          const rv = Math.sqrt(v * 252);
+          if (rv > 0) { sc = Math.min(1, MOM_TVOL / rv); }    // long-only: de-risk only, never lever above 1x; rest sits in cash
+        }
+        scaled[i] = Object.fromEntries(Object.entries(w).map(([t, x]) => [t, x * sc]));
+      }
+      return (i) => scaled[i] || CASH;
+    },
+  },
   signal: {                                  // single-stock scratch test: long while a chosen indicator is positive
     label: "Signal test",
     prep: () => {                            // reads the pinned stock + chosen signal (globals); cache keyed by sigTag()
@@ -523,9 +579,23 @@ function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-t
   return out;
 }
 
+function holdRet(h, i, PF) {                    // day-i return (i-1 -> i) of holding h: CASH | ticker string | {ticker: weight} basket
+  if (h === CASH || h == null) { return 0; }
+  if (typeof h === "string") {
+    const s = INSTR[h], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
+    return (pa != null && pb != null && pa > 0) ? pb / pa - 1 : 0;
+  }
+  let r = 0;                                    // weighted basket: Σ w·(p[i]/p[i-1]-1); the cash weight (1-Σw) earns 0
+  for (const tk in h) {
+    const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
+    if (pa != null && pb != null && pa > 0) { r += h[tk] * (pb / pa - 1); }
+  }
+  return r;
+}
+
 let _decKey = "", _held = null;
 function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
-  const k = stratKey + "|" + W + (stratKey === "signal" ? "|" + sigTag() : "");   // Signal test also depends on the stock + chosen signal
+  const k = stratKey + "|" + W + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // Signal test depends on stock+signal; basket on size+vol-target
   if (_decKey === k) { return _held; }
   const strat = STRATEGIES[stratKey], N = dates.length;
   const decide = strat.prep ? strat.prep(W) : null;
@@ -537,20 +607,13 @@ function decisions(stratKey, W) {              // held[] is independent of the w
 
 let _bt = null, _btKey = "";
 function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
-  const key = stratKey + "|" + W + "|" + a + "|" + b + (stratKey === "signal" ? "|" + sigTag() : "");
+  const basket = STRATEGIES[stratKey].basket;
+  const key = stratKey + "|" + W + "|" + a + "|" + b + (stratKey === "signal" ? "|" + sigTag() : (basket ? "|" + momTag() : ""));
   if (_btKey === key) { return _bt; }
   const N = dates.length, held = decisions(stratKey, W);
   const PF = (stratKey === "signal" && signalExec === "close") ? "px" : "o";   // fill price: this-close (same-day) or next-open (t+1)
   const eq = new Array(N).fill(1);             // eq[a]=1; compounds a+1..b; flat outside the window
-  for (let i = a + 1; i <= b; i++) {
-    let r = 0;
-    const h = held[i - 1];
-    if (h !== CASH) {
-      const s = INSTR[h], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];   // price[i-1]->price[i]
-      if (pa != null && pb != null && pa > 0) { r = pb / pa - 1; }
-    }
-    eq[i] = eq[i - 1] * (1 + r);
-  }
+  for (let i = a + 1; i <= b; i++) { eq[i] = eq[i - 1] * (1 + holdRet(held[i - 1], i, PF)); }
   for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
   const spyEq = new Array(N).fill(null);       // benchmark (open-to-open), rebased to the window start
   if (stratKey === "signal") {                 // Signal test: benchmark is buy & hold of the SAME stock (did timing beat holding?), on the same price basis
@@ -560,13 +623,14 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: tradeLegs(held, a, b, PF), a, b };
+  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? [] : tradeLegs(held, a, b, PF), basket, a, b };
   _btKey = key;
   return _bt;
 }
 
 function updateHUD(bt, i) {
   const h = bt.held[i];
+  const _basket = bt.basket;
   const g = (bt.eq[i] - 1) * 100;
   const _c = checkStrategy($("strategy").value, +$("stratWindow").value);
   const _name = _c.desc ? ({ macd: "MACD", fmacd: "flow-MACD", frate: "flow-MACD-rate" })[_c.desc.key] + " " + stratLens(_c.desc, +$("stratWindow").value).join("/") : "";
@@ -577,7 +641,7 @@ function updateHUD(bt, i) {
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} trades${_oneDay}</div>`;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} ${_basket ? "rebalances · monthly" + (document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay}</div>`;
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -586,6 +650,10 @@ function updateHUD(bt, i) {
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
       ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
+  } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
+    const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
+    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
+      ((typeof h === "object" && h) ? `<b>${Object.keys(h).length}</b> names <span class="muted">· ${(inv * 100).toFixed(0)}% invested</span>` : '<span class="muted">CASH</span>') + `</div>`;
   } else {
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
       (h === CASH ? '<span class="muted">CASH</span>' : `<b>${h}</b>`) + `</div>`;
@@ -643,6 +711,27 @@ function renderTradeList(bt) {
     html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}</span>` +
       `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
+  }
+  $("tradesList").innerHTML = html;
+}
+function renderHoldings(bt, i) {                  // basket: the current holdings at the cursor date (weight + return since the last rebalance), click to pin
+  const h = bt.held[i], names = (typeof h === "object" && h) ? Object.keys(h) : [];
+  const inv = names.reduce((s, tk) => s + h[tk], 0);
+  $("tradesHdr").innerHTML = `Holdings <span class="muted">(${names.length}${names.length ? ", " + (inv * 100).toFixed(0) + "% inv" : ""})</span>`
+    + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
+  if (!names.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
+  let r = i; while (r > bt.a && sameHold(bt.held[r], bt.held[r - 1])) { r--; }   // first day of the current holding period = the last rebalance
+  const rows = names.map(tk => {
+    const s = INSTR[tk], p0 = s && s.px ? s.px[r] : null, p1 = s && s.px ? s.px[i] : null;
+    return { tk, w: h[tk], ret: (p0 != null && p1 != null && p0 > 0) ? p1 / p0 - 1 : null };
+  }).sort((x, y) => y.w - x.w || ((y.ret == null ? -9 : y.ret) - (x.ret == null ? -9 : x.ret)));
+  let html = "";
+  for (const R of rows) {
+    const cls = R.ret == null ? "" : (R.ret >= 0 ? "up" : "down");
+    const pct = R.ret == null ? "—" : (R.ret >= 0 ? "+" : "") + (R.ret * 100).toFixed(1) + "%";
+    html += `<div class="trow hrow" data-tk="${R.tk}"><span class="tk">${R.tk}</span>` +
+      `<span class="pnl ${cls}">${pct}</span>` +
+      `<div class="tmeta">${(R.w * 100).toFixed(1)}% wt · since ${dates[r]}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -740,14 +829,15 @@ function stratHist(desc, stock, W) {            // the histogram series the stra
 }
 let _check = null, _checkKey = "";
 function checkStrategy(sk, W) {                 // self-audit: do held days match the strategy's own signal? (+ churn sanity)
-  const k = sk + "|" + W + (sk === "signal" ? "|" + sigTag() : ""); if (_checkKey === k) { return _check; }
+  const k = sk + "|" + W + (sk === "signal" ? "|" + sigTag() : (STRATEGIES[sk].basket ? "|" + momTag() : "")); if (_checkKey === k) { return _check; }
   const strat = STRATEGIES[sk], held = decisions(sk, W), N = dates.length;
   const has = !!(strat.ind && strat.holdOk), desc = has ? strat.ind(W) : null, cache = {};
   let heldDays = 0, viol = 0, trades = 0, oneDay = 0, runStart = 0;
   for (let i = 0; i < N; i++) {
     const cur = held[i], prev = i > 0 ? held[i - 1] : CASH;
-    if (cur !== prev) {
-      if (prev !== CASH) { trades++; if (i - runStart <= 1) { oneDay++; } }   // completed run [runStart, i-1]
+    const changed = strat.basket ? !sameHold(cur, prev) : (cur !== prev);   // baskets: count membership changes (rebalances), not daily weight drift
+    if (changed) {
+      if (prev !== CASH) { trades++; if (!strat.basket && i - runStart <= 1) { oneDay++; } }   // completed run [runStart, i-1]
       if (cur !== CASH) { runStart = i; }
     }
     if (has && i >= 1 && cur && cur !== CASH) {
@@ -784,6 +874,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (hist) { for (let t = a; t <= b; t++) { if (hist[t] != null) { vals.push(hist[t]); } } }
   if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
   if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); } } }   // fit the open-price markers too
+  if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
   let lo = d3.min(vals), hi = d3.max(vals);
   if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
   const x = d3.scaleLinear().domain([a, b]).range([pl, W0 - pr]);
@@ -807,6 +898,16 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     for (let t = a; t <= b; t++) { const vv = bars.arr[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", y(vv)).attr("height", y(0) - y(vv)).attr("fill", bars.color); } }
   if (hist) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
     for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", vv >= 0 ? "#1d7a5e" : "#7a2b3a"); } }
+  if (opts.candles) {                              // daily candlesticks: wick = high-low, body = open-close; green up, red down
+    const c = opts.candles, up = "#13c08a", dn = "#f0455a", cw = Math.max(1, _slot * 0.62);
+    for (let t = a; t <= b; t++) {
+      const o = c.o[t], cl = c.c[t], hh = c.h[t], ll = c.l[t];
+      if (o == null || cl == null) { continue; }
+      const col = cl >= o ? up : dn, cx = x(t);
+      if (hh != null && ll != null) { svg.append("line").attr("x1", cx).attr("x2", cx).attr("y1", y(hh)).attr("y2", y(ll)).attr("stroke", col).attr("stroke-width", 1); }
+      const yo = y(o), yc = y(cl); svg.append("rect").attr("x", cx - cw / 2).attr("width", cw).attr("y", Math.min(yo, yc)).attr("height", Math.max(1, Math.abs(yo - yc))).attr("fill", col);
+    }
+  }
   for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }
   if (opts.markers) { for (const mk of opts.markers) {     // entry/exit at the OPEN price (where the strategy actually traded)
     if (mk.t < a || mk.t > b || mk.v == null) { continue; }
@@ -820,6 +921,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   svg.on("mousemove", function (e) {              // hover readout: exact date + each series value (to verify the math)
     const t = Math.max(a, Math.min(b, Math.round(x.invert(d3.pointer(e, this)[0]))));
     let html = `<b>${dates[t]}</b>`;
+    if (opts.candles) { const c = opts.candles; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}`; } }
     for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
     if (hist && hist[t] != null) { html += `<br>hist: ${fmtNum(hist[t])}`; }
     if (bars && bars.arr[t] != null) { html += `<br>${bars.name}: ${yfmt(bars.arr[t])}`; }
@@ -948,21 +1050,22 @@ function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
   const px = inst.px;
-  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked].join("|");
+  const useCandle = $("showCandle").checked && inst.h && inst.l && (b - a + 1) <= 400;   // candles beyond ~400 days go sub-pixel -> fall back to the close line
+  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
-    const lines = [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];
+    const lines = useCandle ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles carry OHLC themselves, so drop the close line
     for (const d of activeInds) {
       if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaSeries(px, d.period), color: d.color, w: 1.3 }); }
       else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(px, d.period), color: d.color, w: 1.3 }); }
     }
-    if ($("showOpen").checked && inst.o) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // the open-to-open path the strategy/equity follows
+    if ($("showOpen").checked && inst.o && !useCandle) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // open overlay is redundant once candles show the open
     const markers = [], sigVlines = [];          // ▲/▼ at open prices (price pane); cyan/magenta day-lines (signal pane)
     for (const L of (legs || [])) {
       if (L.inPrice != null) { markers.push({ t: L.inIdx, v: L.inPrice, dir: "up", color: "#22d3ee" }); }   // entry at the actual fill price (open or close, per exec mode)
       if (!L.open && L.outPrice != null) { markers.push({ t: L.outIdx, v: L.outPrice, dir: "down", color: "#ff4dd2" }); }
       sigVlines.push({ t: L.inIdx, color: "#22d3ee" }); if (!L.open) { sigVlines.push({ t: L.outIdx, color: "#ff4dd2" }); }
     }
-    _spx = plotPane($("priceChart"), a, b, { lines, markers });
+    _spx = plotPane($("priceChart"), a, b, useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines, markers });
     _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
@@ -1047,6 +1150,7 @@ $("indChips").addEventListener("click", e => {
   renderChips(); _stockKey = ""; render();
 });
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
+$("showCandle").addEventListener("change", () => { _stockKey = ""; render(); });   // line <-> candlestick view
 $("stockClose").addEventListener("click", () => { selectedTicker = null; render(); });
 $("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; render(); } });   // jump back to the strategy's stock
 $("vsplit").addEventListener("mousedown", e => {
@@ -1065,6 +1169,7 @@ let _preZoom = null;   // window + scrubber before a trade-zoom, so "↩ back" /
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
+  if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
   if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker }; }
   selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
   $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
@@ -1143,7 +1248,7 @@ $("splitter").addEventListener("mousedown", e => {
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "momN", "momVol"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -1197,6 +1302,8 @@ function render() {
   $("splitter").style.display = showSide ? "block" : "none";
   $("side").style.flexBasis = sidePx + "px";
   $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
+  const isBasket = stratActive && STRATEGIES[sk].basket;
+  $("momRow").style.display = isBasket ? "" : "none";   // basket-size + vol-target controls only for the momentum basket
 
   // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
   let a = 0, bEnd = dates.length - 1;
@@ -1220,13 +1327,13 @@ function render() {
   // individual-stock chart: the clicked stock, else the strategy's held stock
   let stockT = selectedTicker;
   const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[i] : CASH;
-  if (!stockT && heldNow !== CASH) { stockT = heldNow; }
+  if (!stockT && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // baskets hold many names -> no auto-pin (click a holding instead)
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = !!(stockT && INSTR[stockT] && INSTR[stockT].px);
   $("stockpane").classList.toggle("on", showStock);
   $("vsplit").classList.toggle("on", showStock);
   $("stockpane").style.flexBasis = stockH + "px";
-  $("stockFollow").innerHTML = (stratActive && selectedTicker && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
+  $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
     ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
   $("date").textContent = dates[i];
@@ -1331,10 +1438,17 @@ function render() {
       const m = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === tk);
       if (!m.empty()) { m.raise(); m.select("rect").attr("stroke", col).attr("stroke-width", 3); }
     };
-    if (h !== CASH) { border(h, h !== hPrev ? "#22d3ee" : "#ffd24a"); }   // bought=cyan, holding=gold
-    if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#ff4dd2"); }      // sold=magenta
+    if (bt.basket) {                                                       // light up the whole basket: entered=cyan, held=gold, dropped=magenta
+      const cur = (typeof h === "object" && h) ? h : {}, prev = (typeof hPrev === "object" && hPrev) ? hPrev : {};
+      for (const tk in cur) { border(tk, (tk in prev) ? "#ffd24a" : "#22d3ee"); }
+      for (const tk in prev) { if (!(tk in cur)) { border(tk, "#ff4dd2"); } }
+    } else {
+      if (h !== CASH) { border(h, h !== hPrev ? "#22d3ee" : "#ffd24a"); }   // bought=cyan, holding=gold
+      if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#ff4dd2"); }      // sold=magenta
+    }
     updateHUD(bt, i);
-    if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
+    if (bt.basket) { renderHoldings(bt, i); }                              // holdings depend on the cursor date, so re-render every frame
+    else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
     drawChart(bt, i, $("chartLog").checked);
     $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
     $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
@@ -1345,7 +1459,7 @@ function render() {
 }
 
 // --- controls ---
-["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow"]
+["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
   .forEach(id => $(id).addEventListener("input", render));
 $("play").addEventListener("click", () => {
   if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
