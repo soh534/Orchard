@@ -1,0 +1,110 @@
+"""Polygon 1-minute aggregates for a single ticker over a date range.
+
+Powers the industry-standard volume profile (distribute each minute's volume across
+its [low, high] into price bins) and, later, intraday candles. Fetched on demand and
+cached per ticker-month on the shared cache: past months are immutable, the
+current month is refreshed when the cache predates today. Key from ../.env, never printed.
+
+  python polygon_minute.py NVDA 2026-01-01 2026-06-30   # ad-hoc pull/inspect
+"""
+
+import datetime as dt
+import json
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from paths import MINUTE as CACHE   # shared cache
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _key():
+    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+        if line.startswith("POLYGON_API_KEY="):
+            return line.split("=", 1)[1].strip()
+    raise RuntimeError("POLYGON_API_KEY not in .env")
+
+
+def _get(url, key):
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})   # key stays out of the URL
+    with urllib.request.urlopen(req, timeout=90) as r:
+        return json.loads(r.read())
+
+
+def _month_bounds(y, m):
+    a = dt.date(y, m, 1)
+    b = (dt.date(y + 1, 1, 1) if m == 12 else dt.date(y, m + 1, 1)) - dt.timedelta(days=1)
+    return a.isoformat(), b.isoformat()
+
+
+def _fetch_month(ticker, y, m, key):
+    poly = ticker.replace("-", ".")                  # Polygon uses BRK.B not BRK-B
+    a, b = _month_bounds(y, m)
+    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{a}/{b}"
+           f"?adjusted=true&sort=asc&limit=50000")
+    rows = []
+    while url:
+        d = _get(url, key)
+        rows += d.get("results", [])
+        url = d.get("next_url")
+    return rows
+
+
+def month_bars(ticker, y, m, key=None):
+    """Cached minute bars for (ticker, year, month). Past months permanent; the current
+    month is refetched when its cache is from an earlier day (so today's session fills in)."""
+    cache = CACHE / f"{ticker}_{y:04d}-{m:02d}.json"
+    today = dt.date.today()
+    current = (y == today.year and m == today.month)
+    if cache.exists() and (not current or dt.date.fromtimestamp(cache.stat().st_mtime) >= today):
+        return json.loads(cache.read_text())
+    rows = _fetch_month(ticker, y, m, key or _key())
+    cache.write_text(json.dumps(rows))
+    return rows
+
+
+def _et_offset(d):
+    """US Eastern UTC offset in hours for date d (DST-aware, no tzdata dependency):
+    EDT (-4) from the 2nd Sunday of March to the 1st Sunday of November, else EST (-5)."""
+    mar = dt.date(d.year, 3, 1); start = mar + dt.timedelta(days=(6 - mar.weekday()) % 7 + 7)
+    nov = dt.date(d.year, 11, 1); end = nov + dt.timedelta(days=(6 - nov.weekday()) % 7)
+    return -4 if start <= d < end else -5
+
+
+def _et(t_ms):
+    u = dt.datetime.fromtimestamp(t_ms / 1000, dt.timezone.utc)
+    return u + dt.timedelta(hours=_et_offset(u.date()))
+
+
+def bars_range(ticker, start, end, key=None, rth=True):
+    """Minute bars (Polygon agg dicts: t, o, h, l, c, v, ...) for [start, end] inclusive,
+    assembled from the per-month cache (fetching only months not yet cached). rth=True keeps
+    only the regular session (09:30-16:00 ET) — the standard basis for a volume profile."""
+    key = key or _key()
+    s, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
+    months, y, m = [], s.year, s.month
+    while (y, m) <= (e.year, e.month):
+        months.append((y, m)); m, y = (1, y + 1) if m == 12 else (m + 1, y)
+    with ThreadPoolExecutor(max_workers=min(8, len(months))) as ex:   # months are I/O-bound; fetch concurrently (each caches its own file)
+        parts = list(ex.map(lambda ym: month_bars(ticker, ym[0], ym[1], key), months))
+    out = [r for part in parts for r in part]
+    res = []
+    for r in out:
+        et = _et(r.get("t", 0))
+        if not (s <= et.date() <= e):
+            continue
+        if rth:
+            mins = et.hour * 60 + et.minute
+            if mins < 570 or mins >= 960:            # 09:30 = 570, 16:00 = 960
+                continue
+        res.append(r)
+    return res
+
+
+if __name__ == "__main__":
+    import sys
+    r = bars_range(sys.argv[1], sys.argv[2], sys.argv[3])
+    print(len(r), "bars (regular session)")
+    if r:
+        print("first", _et(r[0]["t"]).isoformat(), "last", _et(r[-1]["t"]).isoformat())
