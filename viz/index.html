@@ -3,6 +3,7 @@
 <title>Market Explorer</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
+<script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
@@ -199,6 +200,7 @@
     <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), or both (overlay the daily POC + value area on the minute profile to compare)"><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="mark earnings-announcement dates (EDGAR 8-K item 2.02) with a dashed vertical line through every pane — daily view only"><input type="checkbox" id="showEarn"> earnings</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines (daily view): F = FOMC decision (2pm, on the candle), X = monthly options expiration, C/J = CPI & jobs report (once their dates are filled in macro.js)"><input type="checkbox" id="showMacro"> macro</label>
     <span id="stockPeriod" title="visible period — auto-picks the candle size like IBKR (2h→1min, 1D/2D→5min, 1W→15min, 1M→2h, 3M→4h, 6M–2Y→daily, 5Y→weekly, Max→monthly). Scroll to zoom, drag to pan.">period <button data-d="0.31" data-bar="1m">2h</button><button data-d="1" data-bar="5m">1D</button><button data-d="2" data-bar="5m">2D</button><button data-d="5" data-bar="15m">1W</button><button data-d="21" data-bar="2h">1M</button><button data-d="63" data-bar="4h">3M</button><button data-d="126" data-bar="1D">6M</button><button data-d="252" data-bar="1D">1Y</button><button data-d="504" data-bar="1D">2Y</button><button data-d="1260" data-bar="1W">5Y</button><button data-d="0" data-bar="1M">Max</button></span>
     <select id="stockInterval" style="font-size:11px;margin-left:4px" title="candle size — 1D/1W/1M aggregate daily bars (day/week/month candles); 1h/15m/5m aggregate intraday minute bars over a recent window. The period buttons auto-pick this."><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option><option value="4h">4h</option><option value="2h">2h</option><option value="1h">1h</option><option value="15m">15m</option><option value="5m">5m</option><option value="1m">1m</option></select>
     <span id="stockClose" class="x" title="close">✕</span>
@@ -924,6 +926,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", 1.2).attr("opacity", 0.7); } }   // buy/sell day-lines
   if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.6); if (opts.earnLabel) { svg.append("text").attr("x", ex).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#9b8cff").attr("font-size", 9).text("E"); } } }   // earnings-announcement dates (EDGAR 8-K item 2.02)
+  if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx — letters at the top, earnings "E" stays at the bottom
   if (opts.profile) {                              // volume-at-price: horizontal bars on the right; value area brighter, POC gold; dashed POC/VAH/VAL lines
     const p = opts.profile, maxW = (W0 - pl - pr) * 0.30, xR = W0 - pr;
     for (let bn = 0; bn < p.nbins; bn++) {
@@ -1232,8 +1235,30 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
     if (d.key === "ema") { ind.push({ name: "EMA" + d.period, arr: emaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "sma") { ind.push({ name: "SMA" + d.period, arr: smaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
   }
+  let earnX = null, macroX = null;                 // earnings + macro events mapped onto the intraday bars
+  if (($("showEarn").checked && inst.earn && inst.earn.length) || $("showMacro").checked) {
+    const dayFirst = {}, barDay = [], barMin = [];
+    for (let j = 0; j < agg.n; j++) { const p = _etParts(min.t[agg.mi[j]]); barDay.push(p.date); barMin.push(p.mins); if (dayFirst[p.date] === undefined) { dayFirst[p.date] = j; } }
+    if ($("showEarn").checked && inst.earn) {
+      earnX = [];
+      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); } }   // overnight release -> the gap before the reaction day's first bar
+    }
+    if ($("showMacro").checked) {
+      macroX = [];
+      for (const ev of macroLines()) {
+        const d = dates[Math.ceil(ev.t)], j0 = dayFirst[d];
+        if (j0 === undefined) { continue; }
+        if (ev.letter === "F") {                   // FOMC statement 14:00 ET -> the exact bar containing 2pm
+          let j = j0; while (j + 1 < agg.n && barDay[j + 1] === d && barMin[j + 1] <= 840) { j++; }
+          macroX.push({ t: j, color: ev.color, letter: ev.letter });
+        } else if (ev.t % 1 !== 0) { macroX.push({ t: j0 - 0.5, color: ev.color, letter: ev.letter }); }   // pre-open release (CPI/jobs 8:30) -> gap before the day's first bar
+        else { macroX.push({ t: j0, color: ev.color, letter: ev.letter }); }                                // OpEx -> marked on the day's first bar
+      }
+    }
+  }
   const opts = $("showCandle").checked ? { lines: ind, candles: { o: agg.o, h: agg.h, l: agg.l, c: agg.c }, xlabels: agg.label }
                                        : { lines: [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }].concat(ind), xlabels: agg.label };
+  opts.earn = earnX; opts.earnLabel = true; opts.macro = macroX; opts.macroLabel = true;
   if (_intraExt.pending) { opts.vpLoading = "loading earlier bars…"; }   // extension in flight: keep the chart, show a hint
   if ($("showVP").checked) {                        // profile over the VISIBLE bars' minutes -> updates continuously as you scroll
     const m0 = agg.mi[va], m1 = vb + 1 < agg.n ? agg.mi[vb + 1] : min.t.length;
@@ -1241,7 +1266,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
     if (p) { opts.profile = p; }
   }
   _spx = plotPane($("priceChart"), va, vb, opts);
-  _svx = plotPane($("volChart"), va, vb, { bars: { arr: agg.v.map(v => v / 1e6), name: "volume (M)", color: "#3a4452", oc: $("showCandle").checked ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label });
+  _svx = plotPane($("volChart"), va, vb, { bars: { arr: agg.v.map(v => v / 1e6), name: "volume (M)", color: "#3a4452", oc: $("showCandle").checked ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn: earnX, macro: macroX });
 }
 function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
   const N = dates.length;
@@ -1250,6 +1275,36 @@ function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit
 }
 const INTRA_BARS = new Set(["1m", "5m", "15m", "1h", "2h", "4h"]);   // minute-sourced bar sizes; 1D/1W/1M are daily-sourced
 function isIntraday() { return INTRA_BARS.has($("stockInterval").value); }
+
+let _macroCache = null;                            // market-wide event lines on the daily axis: [{t: x, color, letter}], computed once
+function macroLines() {
+  if (_macroCache) { return _macroCache; }
+  const out = [], DI = new Map(dates.map((d, i) => [d, i]));
+  const bis = ds => { let lo = 0, hi = dates.length; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };   // first trading day >= ds
+  const M = window.MACRO_EVENTS || {};
+  const add = (list, color, letter, midSession) => {   // midSession (FOMC 2pm): line ON the candle; pre-open releases: line in the gap before it
+    for (const ds of (list || [])) {
+      const k = DI.get(ds);
+      if (k != null) { out.push({ t: midSession ? k : k - 0.5, color, letter }); }
+      else { const r = bis(ds); if (r > 0 && r < dates.length) { out.push({ t: r - 0.5, color, letter }); } }   // weekend/holiday (e.g. FOMC 2020-03-15, a Sunday) -> gap before the next session
+    }
+  };
+  add(M.fomc, "#ffb454", "F", true);
+  add(M.cpi, "#7ad1ff", "C", false);
+  add(M.jobs, "#ff7ac8", "J", false);
+  const y0 = +dates[0].slice(0, 4), y1 = +dates[dates.length - 1].slice(0, 4);
+  for (let y = y0; y <= y1; y++) {                 // OpEx: 3rd Friday each month; if that Friday is a market holiday (e.g. Good Friday 2025-04-18), the prior trading day
+    for (let m = 0; m < 12; m++) {
+      const wd1 = new Date(Date.UTC(y, m, 1)).getUTCDay();
+      let day = 15 + ((5 - wd1 + 7) % 7);
+      let k = DI.get(y + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0")), tries = 0;
+      while (k == null && tries++ < 3) { const d2 = new Date(Date.UTC(y, m, day - tries)); k = DI.get(d2.toISOString().slice(0, 10)); }
+      if (k != null) { out.push({ t: k, color: "#8a93a0", letter: "X" }); }
+    }
+  }
+  _macroCache = out.sort((p, q) => p.t - q.t);
+  return _macroCache;
+}
 
 function aggDaily(inst, sa, sb, unit) {           // aggregate daily bars [sa,sb] into weekly ('W') or monthly ('M') OHLCV candles (IBKR-style coarser bars)
   const O = [], H = [], L = [], C = [], V = [], LB = [], SI = []; let key = null;
@@ -1268,16 +1323,21 @@ function aggDaily(inst, sa, sb, unit) {           // aggregate daily bars [sa,sb
   }
   return { o: O, h: H, l: L, c: C, v: V, label: LB, si: SI, n: O.length };
 }
+function _aggBarOf(agg, r) {                       // aggregated bar containing trading-day index r (-1 if before the first bar)
+  let lo = 0, hi = agg.si.length - 1, j = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (agg.si[m] <= r) { j = m; lo = m + 1; } else { hi = m - 1; } }
+  return j;
+}
 function earnToAgg(earn, agg) {                    // map earnings reaction days -> the aggregated bar that contains them (a line on that bar)
   if (!earn || !agg.n) { return []; }
   const out = new Set();
-  for (const g of earn) {
-    const r = Math.ceil(g);                        // reaction trading-day index
-    let lo = 0, hi = agg.si.length - 1, j = -1;
-    while (lo <= hi) { const m = (lo + hi) >> 1; if (agg.si[m] <= r) { j = m; lo = m + 1; } else { hi = m - 1; } }
-    if (j >= 0 && r < (j + 1 < agg.si.length ? agg.si[j + 1] : Infinity)) { out.add(j); }
-  }
+  for (const g of earn) { const j = _aggBarOf(agg, Math.ceil(g)); if (j >= 0) { out.add(j); } }
   return [...out];
+}
+function macroToAgg(agg) {                         // map macro events -> aggregated bars (line on the bar containing the event day)
+  const out = [];
+  for (const ev of macroLines()) { const j = _aggBarOf(agg, Math.ceil(ev.t)); if (j >= 0) { out.push({ t: j, color: ev.color, letter: ev.letter }); } }
+  return out;
 }
 function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + EMA/SMA + volume + earnings + daily VP
   const agg = aggDaily(inst, 0, sb, unit);         // aggregate the FULL history up to the window end -> indicators computed on it are already warm at the visible left edge (pro-tool behavior)
@@ -1291,15 +1351,16 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
     else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
   }
   const earn = ($("showEarn").checked && inst.earn) ? earnToAgg(inst.earn, agg) : null;
+  const macro = $("showMacro").checked ? macroToAgg(agg) : null;
   const opts = useCandle ? { lines, candles: { o: agg.o, h: agg.h, l: agg.l, c: agg.c }, xlabels: agg.label }
                          : { lines, xlabels: agg.label };
-  opts.earn = earn; opts.earnLabel = true;
+  opts.earn = earn; opts.earnLabel = true; opts.macro = macro; opts.macroLabel = true;
   if ($("showVP").checked && inst.h) {             // volume profile from the daily bars over the same window (minute is impractical over months)
     const p = computeProfile({ h: inst.h.slice(sa, sb + 1), l: inst.l.slice(sa, sb + 1), v: inst.vol.slice(sa, sb + 1) }, 64);
     if (p) { p.tag = "daily"; opts.profile = p; }
   }
   _spx = plotPane($("priceChart"), a, b, opts);
-  _svx = plotPane($("volChart"), a, b, { bars: { arr: agg.v, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn });
+  _svx = plotPane($("volChart"), a, b, { bars: { arr: agg.v, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn, macro });
 }
 function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
@@ -1309,7 +1370,7 @@ function drawStock(t, i, a, b, legs) {
   const useCandle = $("showCandle").checked && !!(inst.h && inst.l);   // candles at EVERY zoom level (dense high-low bars when zoomed way out; never a flat line)
   const interval = $("stockInterval").value;    // "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle, $("showVP").checked, $("vpSrc").value, interval, $("showEarn").checked, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle, $("showVP").checked, $("vpSrc").value, interval, $("showEarn").checked, $("showMacro").checked, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     if (isIntraday()) { drawIntradayPanes(inst, t, interval); layoutChartPanes(); }
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
@@ -1345,11 +1406,13 @@ function drawStock(t, i, a, b, legs) {
       } else { vpLoading = "zoom in to ≤ ~6 months for the minute profile (or switch to daily)"; }
     }
     const earn = ($("showEarn").checked && inst.earn && inst.earn.length) ? inst.earn : null;   // earnings-announcement day-lines through every pane
+    const macro = $("showMacro").checked ? macroLines() : null;                                 // market-wide event lines (FOMC / OpEx / CPI / jobs)
     const priceOpts = useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines, markers };
     priceOpts.profile = profile; priceOpts.profile2 = profile2; priceOpts.vpLoading = vpLoading;
     priceOpts.earn = earn; priceOpts.earnLabel = true;
+    priceOpts.macro = macro; priceOpts.macroLabel = true;
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
-    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: inst.o, c: px } : null }, yfmt: v => fmtNum(v) + "M", earn }) : null;
+    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: inst.o, c: px } : null }, yfmt: v => fmtNum(v) + "M", earn, macro }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
     for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "deriv")) {
@@ -1441,6 +1504,7 @@ $("indChips").addEventListener("click", e => {
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
 $("showCandle").addEventListener("change", () => { _stockKey = ""; render(); });   // line <-> candlestick view (candles render at any zoom now)
 $("showEarn").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide earnings-announcement lines
+$("showMacro").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide market-wide event lines (FOMC/OpEx/CPI/jobs)
 $("showVP").addEventListener("change", () => { _stockKey = ""; render(); });   // toggle the volume profile
 $("vpSrc").addEventListener("change", () => { _stockKey = ""; render(); });   // profile source: minute / daily / both
 $("stockInterval").addEventListener("change", () => { _intraDays = null; _intra = null; _stockKey = ""; render(); });   // manual bar-size change: default intraday span, drop cached view
@@ -1604,7 +1668,7 @@ $("splitter").addEventListener("mousedown", e => {
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showEarn", "showVP", "vpSrc", "stockInterval", "momN", "momVol"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showEarn", "showMacro", "showVP", "vpSrc", "stockInterval", "momN", "momVol"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
