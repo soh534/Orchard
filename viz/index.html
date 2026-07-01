@@ -75,6 +75,12 @@
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: #1b1f25; }
+  #stockPeriod { font-size: 11px; color: #9aa3ad; display: inline-flex; gap: 2px; align-items: center; }
+  #stockPeriod button { background: #1b1f25; color: #9aa3ad; border: 1px solid #2a3038; border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
+  #stockPeriod button:hover { color: #e6e6e6; border-color: #3a4452; }
+  #stockPeriod button.on { color: #22d3ee; border-color: #22d3ee; }
+  #priceChart { cursor: grab; }
+  #stockBody svg { user-select: none; -webkit-user-select: none; }   /* dragging to pan must not select the chart's text/elements */
   .hsplit:hover { background: #3a4452; }
   .subpane.sig { background: #171b21; }          /* the strategy's OWN decision-signal pane */
   #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
@@ -184,8 +190,10 @@
     </span>
     <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: go long while the chosen indicator is > 0, flat when ≤ 0 — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
-    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="candlestick view — daily open/high/low/close, green up / red down (auto-falls back to the line beyond ~400 visible days)"><input type="checkbox" id="showCandle"> candles</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="candlestick view — daily open/high/low/close, green up / red down; candles at every zoom (dense high-low bars when zoomed way out)"><input type="checkbox" id="showCandle" checked> candles</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y."><input type="checkbox" id="showVP"> vol profile</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
+    <span id="stockPeriod" title="visible period — or scroll on the chart to zoom, drag it to pan">period <button data-d="63">3M</button><button data-d="126">6M</button><button data-d="252">1Y</button><button data-d="504">2Y</button><button data-d="0">Max</button></span>
     <span id="stockClose" class="x" title="close">✕</span>
   </div>
   <div id="stockBody">
@@ -781,6 +789,7 @@ $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
 
 // --- individual-stock inspect chart (price + EMA overlay, MACD sub-pane) ---
 let selectedTicker = null, stockH = 240, _stockKey = "", _spx = null, _svx = null, _subxs = [];
+let stockView = null, _ssa = 0, _ssb = 0, _lastStockArgs = null;   // stock-chart zoom: explicit window {a,b} (buttons/drag/wheel) or null=default; last-drawn window + args for a cheap stock-only redraw
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 let signalIndId = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, last-shown stock, chart benchmark label
 let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
@@ -875,6 +884,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
   if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); } } }   // fit the open-price markers too
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
+  if (opts.profile) { vals.push(opts.profile.lo, opts.profile.hi); }   // the volume profile must fit the price axis too
   let lo = d3.min(vals), hi = d3.max(vals);
   if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
   const x = d3.scaleLinear().domain([a, b]).range([pl, W0 - pr]);
@@ -894,19 +904,46 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", 1.2).attr("opacity", 0.7); } }   // buy/sell day-lines
+  if (opts.profile) {                              // volume-at-price: horizontal bars on the right; value area brighter, POC gold; dashed POC/VAH/VAL lines
+    const p = opts.profile, maxW = (W0 - pl - pr) * 0.30, xR = W0 - pr;
+    for (let bn = 0; bn < p.nbins; bn++) {
+      const w = (p.bins[bn] / p.maxV) * maxW; if (w < 0.5) { continue; }
+      const yTop = y(p.lo + (bn + 1) * p.step), yBot = y(p.lo + bn * p.step);
+      svg.append("rect").attr("x", xR - w).attr("width", w).attr("y", Math.min(yTop, yBot)).attr("height", Math.max(1, Math.abs(yBot - yTop)))
+         .attr("fill", bn === p.poc ? "#e0a52e" : (bn >= p.vaLo && bn <= p.vaHi ? "#4a6b8a" : "#33414f")).attr("opacity", 0.5);
+    }
+    for (const pl_ of [[p.pocPrice, "#e0a52e", null], [p.vahPrice, "#7f93a6", "3,2"], [p.valPrice, "#7f93a6", "3,2"]]) {
+      if (pl_[0] < lo || pl_[0] > hi) { continue; }
+      svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(pl_[0])).attr("y2", y(pl_[0])).attr("stroke", pl_[1]).attr("stroke-dasharray", pl_[2]).attr("stroke-width", 1).attr("opacity", 0.85);
+    }
+    svg.append("text").attr("x", W0 - pr - 2).attr("y", Math.max(pt + 8, y(p.pocPrice) - 2)).attr("text-anchor", "end").attr("fill", "#e0a52e").attr("font-size", 9).text("POC " + fmtNum(p.pocPrice));
+  }
+  if (opts.vpLoading) { svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(opts.vpLoading); }
   if (bars) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
     for (let t = a; t <= b; t++) { const vv = bars.arr[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", y(vv)).attr("height", y(0) - y(vv)).attr("fill", bars.color); } }
   if (hist) { const bw = Math.max(1, (W0 - pl - pr) / (b - a + 1) * 0.8);
     for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; } svg.append("rect").attr("x", x(t) - bw / 2).attr("width", bw).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", vv >= 0 ? "#1d7a5e" : "#7a2b3a"); } }
-  if (opts.candles) {                              // daily candlesticks: wick = high-low, body = open-close; green up, red down
-    const c = opts.candles, up = "#13c08a", dn = "#f0455a", cw = Math.max(1, _slot * 0.62);
+  if (opts.candles) {                              // candlesticks BATCHED into 2-4 paths (fast + flicker-free at any zoom); green up, red down
+    const c = opts.candles, up = "#13c08a", dn = "#f0455a", cw = Math.max(1, _slot * 0.62), thin = _slot < 2;   // dense zoom-out (< 2px/bar) -> high-low bars only (no body)
+    let uw = "", dw = "", ub = "", db = "";        // up/down wick + body path strings
     for (let t = a; t <= b; t++) {
-      const o = c.o[t], cl = c.c[t], hh = c.h[t], ll = c.l[t];
-      if (o == null || cl == null) { continue; }
-      const col = cl >= o ? up : dn, cx = x(t);
-      if (hh != null && ll != null) { svg.append("line").attr("x1", cx).attr("x2", cx).attr("y1", y(hh)).attr("y2", y(ll)).attr("stroke", col).attr("stroke-width", 1); }
-      const yo = y(o), yc = y(cl); svg.append("rect").attr("x", cx - cw / 2).attr("width", cw).attr("y", Math.min(yo, yc)).attr("height", Math.max(1, Math.abs(yo - yc))).attr("fill", col);
+      const o = c.o[t], cl = c.c[t]; if (o == null || cl == null) { continue; }
+      const hh = c.h[t] != null ? c.h[t] : Math.max(o, cl), ll = c.l[t] != null ? c.l[t] : Math.min(o, cl);
+      const upC = cl >= o, cx = x(t).toFixed(1);
+      const wick = "M" + cx + "," + y(hh).toFixed(1) + "L" + cx + "," + y(ll).toFixed(1);
+      if (upC) { uw += wick; } else { dw += wick; }
+      if (!thin) {                                 // body rectangle drawn as a path
+        let yt = Math.min(y(o), y(cl)), yb = Math.max(y(o), y(cl)); if (yb - yt < 1) { yb = yt + 1; }
+        const x0 = (x(t) - cw / 2).toFixed(1), x1 = (x(t) + cw / 2).toFixed(1);
+        const body = "M" + x0 + "," + yt.toFixed(1) + "L" + x1 + "," + yt.toFixed(1) + "L" + x1 + "," + yb.toFixed(1) + "L" + x0 + "," + yb.toFixed(1) + "Z";
+        if (upC) { ub += body; } else { db += body; }
+      }
     }
+    const sw = thin ? Math.max(1, cw) : 1;
+    if (uw) { svg.append("path").attr("d", uw).attr("stroke", up).attr("stroke-width", sw).attr("fill", "none"); }
+    if (dw) { svg.append("path").attr("d", dw).attr("stroke", dn).attr("stroke-width", sw).attr("fill", "none"); }
+    if (ub) { svg.append("path").attr("d", ub).attr("fill", up); }
+    if (db) { svg.append("path").attr("d", db).attr("fill", dn); }
   }
   for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }
   if (opts.markers) { for (const mk of opts.markers) {     // entry/exit at the OPEN price (where the strategy actually traded)
@@ -1046,12 +1083,60 @@ function startPaneDrag(e, a, b) {
   };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 }
+// --- volume profile: industry-standard from 1-minute bars (volume spread across each minute's [low,high]) ---
+let _vpBars = {}, _vpErr = {}, _vpTimer = null, _vpWant = null;
+function ensureVP(tk, aDate, bDate) {             // {bars} if ready, {err} if it failed, else {loading} — schedules a debounced /minutes fetch
+  const key = tk + "|" + aDate + "|" + bDate;
+  if (_vpBars[key]) { return { bars: _vpBars[key] }; }
+  if (_vpErr[key]) { return { err: _vpErr[key] }; }
+  _vpWant = { key, tk, a: aDate, b: bDate };
+  if (_vpTimer) { clearTimeout(_vpTimer); }
+  _vpTimer = setTimeout(() => {                   // wait until the user stops zooming/panning, then fetch once
+    _vpTimer = null; const w = _vpWant; if (!w || _vpBars[w.key] || _vpErr[w.key]) { return; }
+    const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), 150000);   // never hang forever
+    fetch("/minutes?ticker=" + encodeURIComponent(w.tk) + "&start=" + w.a + "&end=" + w.b, { signal: ctrl.signal })
+      .then(r => r.json())
+      .then(d => { clearTimeout(to); if (d.error) { _vpErr[w.key] = "volume profile: " + d.error; } else if (d.h) { _vpBars[w.key] = { h: d.h, l: d.l, v: d.v }; } redrawStock(); })
+      .catch(() => { clearTimeout(to); _vpErr[w.key] = "volume profile unavailable (timed out)"; redrawStock(); });
+  }, 250);
+  return { loading: true };
+}
+function computeProfile(bars, nbins) {            // volume-at-price histogram + POC + 70% value area
+  const H = bars.h, L = bars.l, V = bars.v, n = H.length;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) { if (H[i] > hi) { hi = H[i]; } if (L[i] < lo) { lo = L[i]; } }
+  if (!isFinite(lo) || hi <= lo) { return null; }
+  const step = (hi - lo) / nbins, bins = new Float64Array(nbins); let tot = 0;
+  for (let i = 0; i < n; i++) {
+    const v = V[i]; if (v == null) { continue; }
+    let b0 = Math.floor((L[i] - lo) / step), b1 = Math.floor((H[i] - lo) / step);
+    if (b0 < 0) { b0 = 0; } if (b1 > nbins - 1) { b1 = nbins - 1; }
+    const w = v / (b1 - b0 + 1);                  // uniform distribution of the minute's volume across [low,high]
+    for (let b = b0; b <= b1; b++) { bins[b] += w; }
+    tot += v;
+  }
+  let poc = 0; for (let b = 1; b < nbins; b++) { if (bins[b] > bins[poc]) { poc = b; } }
+  let loI = poc, hiI = poc, acc = bins[poc]; const target = tot * 0.7;   // value area = 70% of volume around the POC
+  while (acc < target && (loI > 0 || hiI < nbins - 1)) {
+    const dn = loI > 0 ? bins[loI - 1] : -1, up = hiI < nbins - 1 ? bins[hiI + 1] : -1;
+    if (up >= dn) { hiI++; acc += bins[hiI]; } else { loI--; acc += bins[loI]; }
+  }
+  let mx = 0; for (let b = 0; b < nbins; b++) { if (bins[b] > mx) { mx = bins[b]; } }
+  return { bins: Array.from(bins), lo, hi, step, nbins, poc, vaLo: loI, vaHi: hiI, maxV: mx,
+           pocPrice: lo + (poc + 0.5) * step, vahPrice: lo + (hiI + 1) * step, valPrice: lo + loI * step };
+}
+function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
+  const N = dates.length;
+  if (stockView) { return { a: Math.max(0, stockView.a), b: Math.min(N - 1, stockView.b) }; }
+  return { a: Math.max(0, bEnd - 251), b: Math.min(N - 1, bEnd) };               // default: last ~1Y (Max button widens to full history)
+}
 function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   $("stockTk").textContent = t + (inst.name ? "  " + inst.name : "");
   const px = inst.px;
-  const useCandle = $("showCandle").checked && inst.h && inst.l && (b - a + 1) <= 400;   // candles beyond ~400 days go sub-pixel -> fall back to the close line
-  const key = [t, a, b, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle].join("|");
+  const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
+  const useCandle = $("showCandle").checked && !!(inst.h && inst.l);   // candles at EVERY zoom level (dense high-low bars when zoomed way out; never a flat line)
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle, $("showVP").checked].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     const lines = useCandle ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles carry OHLC themselves, so drop the close line
     for (const d of activeInds) {
@@ -1065,8 +1150,19 @@ function drawStock(t, i, a, b, legs) {
       if (!L.open && L.outPrice != null) { markers.push({ t: L.outIdx, v: L.outPrice, dir: "down", color: "#ff4dd2" }); }
       sigVlines.push({ t: L.inIdx, color: "#22d3ee" }); if (!L.open) { sigVlines.push({ t: L.outIdx, color: "#ff4dd2" }); }
     }
-    _spx = plotPane($("priceChart"), a, b, useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines, markers });
-    _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
+    let profile = null, vpLoading = "";            // volume profile over the visible range (opt-in; minute data fetched on demand)
+    if ($("showVP").checked && inst.h) {
+      if ((sb - sa + 1) <= 130) {                  // ~6 months: a sensible profile window, and a fetch size that stays well under the timeout
+        const st = ensureVP(t, dates[sa], dates[sb]);
+        if (st.bars) { profile = computeProfile(st.bars, 64); }
+        else if (st.err) { vpLoading = st.err; }
+        else { vpLoading = "loading volume profile… (first time for a name ~15–25s, then instant)"; }
+      } else { vpLoading = "zoom in to ≤ ~6 months for the volume profile"; }
+    }
+    const priceOpts = useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines, markers };
+    priceOpts.profile = profile; priceOpts.vpLoading = vpLoading;
+    _spx = plotPane($("priceChart"), sa, sb, priceOpts);
+    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452" }, yfmt: v => fmtNum(v) + "M" }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
     for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "deriv")) {
@@ -1081,14 +1177,17 @@ function drawStock(t, i, a, b, legs) {
       if (d.auto) { opts.lines[0].name += " · strategy"; }   // THIS pane is the MACD the strategy decides on
       if (d.id === signalIndId) { opts.lines[0].name += " · signal"; }   // THIS pane drives the Signal test buy/sell
       if (d.auto || d.id === signalIndId) { opts.vlines = sigVlines; }   // cyan/magenta day-lines at each entry/exit
-      _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
+      _subxs.push({ svg, x: plotPane(svg, sa, sb, opts) });
     }
     layoutChartPanes();
     _stockKey = key;
   }
-  if (_spx) { d3.select($("priceChart")).select(".scursor").attr("x1", _spx(i)).attr("x2", _spx(i)); }
-  if (_svx) { d3.select($("volChart")).select(".scursor").attr("x1", _svx(i)).attr("x2", _svx(i)); }
-  for (const s of _subxs) { d3.select(s.svg).select(".scursor").attr("x1", s.x(i)).attr("x2", s.x(i)); }
+  const inWin = i >= sa && i <= sb, ci = Math.max(sa, Math.min(sb, i));   // hide the cursor when the scrubber date is outside the zoomed window
+  const setCur = (el, xf) => { const c = d3.select(el).select(".scursor"); if (inWin) { c.attr("x1", xf(ci)).attr("x2", xf(ci)).attr("opacity", 0.5); } else { c.attr("opacity", 0); } };
+  if (_spx) { setCur($("priceChart"), _spx); }
+  if (_svx) { setCur($("volChart"), _svx); }
+  for (const s of _subxs) { setCur(s.svg, s.x); }
+  highlightPeriod();
 }
 function renderChips() {
   $("indChips").innerHTML = activeInds.map((d, idx) =>
@@ -1118,6 +1217,7 @@ function syncStrategyInd() {                                // ensure the chart 
 }
 $("strategy").addEventListener("change", () => {                              // follow the new strategy, not a stale pin
   if ($("strategy").value !== "signal") { selectedTicker = null; signalIndId = null; }   // Signal test keeps its pinned stock + chosen signal
+  stockView = null;                                                            // reset the stock-chart zoom to the new context's default
   syncStrategyInd(); _stockKey = ""; render();
 });
 $("sigPick").addEventListener("change", () => {                               // turn an indicator into a single-stock long/flat backtest
@@ -1150,7 +1250,52 @@ $("indChips").addEventListener("click", e => {
   renderChips(); _stockKey = ""; render();
 });
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
-$("showCandle").addEventListener("change", () => { _stockKey = ""; render(); });   // line <-> candlestick view
+$("showCandle").addEventListener("change", () => { _stockKey = ""; render(); });   // line <-> candlestick view (candles render at any zoom now)
+$("showVP").addEventListener("change", () => { _stockKey = ""; render(); });   // toggle the volume profile
+function highlightPeriod() {                      // light up the active preset (a trailing span ending at the latest session)
+  const span = _ssb - _ssa + 1, N = dates.length, atEnd = _ssb === N - 1;
+  $("stockPeriod").querySelectorAll("button").forEach(bn => {
+    const d = +bn.dataset.d;
+    bn.classList.toggle("on", d === 0 ? (_ssa === 0 && atEnd) : (atEnd && Math.abs(span - d) <= 2));
+  });
+}
+let _rafStock = 0;
+function redrawStock() {                           // repaint ONLY the stock chart (pan/zoom), coalesced to one paint per animation frame -> smooth, no flicker
+  if (_rafStock || !_lastStockArgs) { return; }
+  _rafStock = requestAnimationFrame(() => {
+    _rafStock = 0;
+    const A = _lastStockArgs; if (!A) { return; }
+    _stockKey = ""; drawStock(A.t, A.i, A.a, A.b, A.legs); queueSave();
+  });
+}
+$("stockPeriod").addEventListener("click", e => {                            // preset spans: trailing period ending at the latest session
+  const btn = e.target.closest("button"); if (!btn) { return; }
+  const d = +btn.dataset.d, N = dates.length, b = N - 1;
+  stockView = d === 0 ? { a: 0, b } : { a: Math.max(0, b - d + 1), b };
+  redrawStock();
+});
+let _panS = null;
+$("priceChart").addEventListener("mousedown", e => { e.preventDefault(); _panS = { x0: e.clientX, a: _ssa, b: _ssb, wpx: $("priceChart").clientWidth || 700 }; $("priceChart").style.cursor = "grabbing"; document.body.style.userSelect = "none"; });
+window.addEventListener("mousemove", e => {                                  // drag the chart to pan through time
+  if (!_panS) { return; }
+  const N = dates.length, span = _panS.b - _panS.a + 1, perDay = Math.max(0.4, (_panS.wpx - 50) / span);
+  const dd = Math.round((e.clientX - _panS.x0) / perDay);
+  let na = _panS.a - dd, nb = _panS.b - dd;
+  if (na < 0) { nb -= na; na = 0; } if (nb > N - 1) { na -= (nb - (N - 1)); nb = N - 1; }
+  na = Math.max(0, na); nb = Math.min(N - 1, nb);
+  if (na !== _ssa || nb !== _ssb) { stockView = { a: na, b: nb }; redrawStock(); }
+});
+window.addEventListener("mouseup", () => { if (_panS) { _panS = null; $("priceChart").style.cursor = "grab"; document.body.style.userSelect = ""; } });
+$("priceChart").addEventListener("wheel", e => {                             // scroll on the chart to zoom (around the cursor)
+  e.preventDefault();
+  const N = dates.length, span = _ssb - _ssa + 1, rect = $("priceChart").getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 50)));
+  const anchor = _ssa + frac * span;
+  const ns = Math.max(20, Math.min(N, Math.round(span * (e.deltaY < 0 ? 0.82 : 1.22))));
+  let na = Math.round(anchor - frac * ns), nb = na + ns - 1;
+  if (na < 0) { na = 0; nb = ns - 1; } if (nb > N - 1) { nb = N - 1; na = nb - ns + 1; } na = Math.max(0, na);
+  if (na !== _ssa || nb !== _ssb) { stockView = { a: na, b: nb }; redrawStock(); }
+}, { passive: false });
 $("stockClose").addEventListener("click", () => { selectedTicker = null; render(); });
 $("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; render(); } });   // jump back to the strategy's stock
 $("vsplit").addEventListener("mousedown", e => {
@@ -1248,7 +1393,7 @@ $("splitter").addEventListener("mousedown", e => {
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "momN", "momVol"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showVP", "momN", "momVol"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -1454,7 +1599,7 @@ function render() {
     $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
   }
-  if (showStock) { drawStock(stockT, i, a, bEnd, stockLegs); }
+  if (showStock) { _lastStockArgs = { t: stockT, i, a, b: bEnd, legs: stockLegs }; drawStock(stockT, i, a, bEnd, stockLegs); }
   queueSave();
 }
 

@@ -14,5 +14,6 @@ CACHE_ROOT = (Path(_od) / "orchard_cache") if _od else (Path(__file__).resolve()
 AGGS = CACHE_ROOT / "aggs"     # daily OHLCV per ticker (+ SPY)
 REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector per ticker
 FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
-for _d in (AGGS, REF, FLOW):
+MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV per ticker-month (volume profile / intraday candles)
+for _d in (AGGS, REF, FLOW, MINUTE):
     _d.mkdir(parents=True, exist_ok=True)

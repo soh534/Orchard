@@ -8,6 +8,7 @@ hitting F5 always show current data; a plain file:// page can't run Python.
 """
 
 import http.server
+import json
 import os
 import sys
 import time
@@ -25,6 +26,32 @@ _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
+        # On-demand intraday: minute bars for a ticker+range, for the volume profile
+        # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
+        if self.path.startswith("/minutes"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper()
+            a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
+            try:
+                import polygon_minute   # researchv2 is on sys.path via `import refresh`
+                bars = polygon_minute.bars_range(tk, a, b)
+                body = json.dumps({"ticker": tk, "start": a, "end": b, "n": len(bars),
+                                   "t": [x["t"] for x in bars], "o": [x.get("o") for x in bars],
+                                   "h": [x.get("h") for x in bars], "l": [x.get("l") for x in bars],
+                                   "c": [x.get("c") for x in bars], "v": [x.get("v") for x in bars]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
         # Redirect the bare entry URL to a uniquely-versioned one so the browser can
         # NEVER serve a cached index.html (earlier preview-server loads cached it
         # without no-store, and no-store alone wasn't dislodging it). The unique ?v=
