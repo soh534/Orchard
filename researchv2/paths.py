@@ -15,5 +15,6 @@ AGGS = CACHE_ROOT / "aggs"     # daily OHLCV per ticker (+ SPY)
 REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector per ticker
 FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV per ticker-month (volume profile / intraday candles)
-for _d in (AGGS, REF, FLOW, MINUTE):
+EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
+for _d in (AGGS, REF, FLOW, MINUTE, EARN):
     _d.mkdir(parents=True, exist_ok=True)
