@@ -15,13 +15,19 @@ import time
 import webbrowser
 from functools import partial
 from pathlib import Path
-from threading import Lock, Timer
+from threading import Lock, Thread, Timer
 
 import refresh   # same directory
 
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT") or 8765)   # honor an assigned port (preview/autoPort); default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
+
+# Browser-liveness state for the auto-exit watchdog (launch.bat mode): the page
+# heartbeats /ping every 10s and beacons /bye when a tab closes, so the server can
+# shut itself down instead of dangling after the browser is gone.
+_hb = {"last": time.time(), "seen": False, "bye": None, "active": 0, "started": time.time()}
+_hb_lock = Lock()
 
 
 def _daily_payload(tk):
@@ -82,6 +88,34 @@ def _daily_payload(tk):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
+        # Any request means the browser is alive: refresh the heartbeat, cancel a
+        # pending /bye fuse, and track in-flight work so the watchdog never exits
+        # mid-refresh or mid-fetch (a killed data.js/cache write would corrupt it).
+        with _hb_lock:
+            _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
+        try:
+            if self.path.startswith("/ping"):    # page heartbeat (see watchdog)
+                self.send_response(204)
+                self.end_headers()
+                return
+            self._get()
+        finally:
+            with _hb_lock:
+                _hb["active"] -= 1
+
+    def do_POST(self):
+        # pagehide beacon: the (last) tab is closing -> arm a short exit fuse.
+        # A reload or a surviving tab cancels it with its next request/heartbeat.
+        if self.path.startswith("/bye"):
+            with _hb_lock:
+                _hb["bye"] = time.time() + 25
+            self.send_response(204)
+            self.end_headers()
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def _get(self):
         # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
         # viz doesn't have loaded (search box beyond the S&P universe).
         if self.path.startswith("/daily"):
@@ -202,17 +236,46 @@ def _open_browser(url):
     webbrowser.open(url)
 
 
+def _watchdog(server):
+    """Auto-exit when the browser is gone, so launch.bat leaves nothing dangling.
+    Exit when the /bye fuse expires (tab closed) or on prolonged heartbeat silence
+    (150s — safely above Chrome/Edge's 1-per-minute background-tab timer throttle),
+    or if the browser never connects at all within 5 min. Never exits while a
+    request/refresh is in flight (a killed write would corrupt data.js/cache).
+    A big gap between loop ticks means the machine slept — grace, not exit."""
+    prev = time.time()
+    while True:
+        time.sleep(5)
+        now = time.time()
+        with _hb_lock:
+            if now - prev > 30:                  # woke from sleep: let the browser resume its timers
+                _hb["last"] = now
+                _hb["bye"] = None
+            prev = now
+            busy = _hb["active"] > 0 or _refresh_lock.locked()
+            gone = ((_hb["bye"] is not None and now > _hb["bye"])
+                    or (_hb["seen"] and now - _hb["last"] > 150)
+                    or (not _hb["seen"] and now - _hb["started"] > 300))
+        if gone and not busy:
+            print("browser closed - shutting down.")
+            server.shutdown()
+            return
+
+
 def main():
     _free_port(PORT)        # take over cleanly: kill any stale predecessor first
     handler = partial(Handler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("", PORT), handler)
+    if "--open" in sys.argv or "--watchdog" in sys.argv:   # launch.bat mode: auto-exit with the browser (manual/preview runs keep running forever)
+        Thread(target=_watchdog, args=(server,), daemon=True).start()
     # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
     # cached page without contacting the server (it caches "/" hard and won't even
     # ask). Every launch gets a fresh ?v=, guaranteeing current data.
     open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
     if "--open" in sys.argv:
         Timer(0.6, lambda: _open_browser(open_url)).start()
-    print(f"Market Explorer at http://localhost:{PORT}/  (Ctrl-C to stop)")
+    auto = "auto-exits when the browser closes; " if ("--open" in sys.argv or "--watchdog" in sys.argv) else ""
+    print(f"Market Explorer at http://localhost:{PORT}/  ({auto}Ctrl-C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
