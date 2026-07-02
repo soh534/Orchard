@@ -24,8 +24,86 @@ PORT = int(os.environ.get("PORT") or 8765)   # honor an assigned port (preview/a
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 
 
+def _daily_payload(tk):
+    """Everything the viz needs to chart ANY ticker on demand: daily OHLCV rows, name/
+    sector/mcap, and earnings reaction-session dates. Cache-first on the shared
+    cache -- fetches from Polygon/EDGAR only what's missing, so repeats are instant."""
+    import bisect
+    import json as _json
+    import pandas as pd
+    import polygon_fetch as pf
+    import polygon_ref as pr
+    import polygon_build as pb
+    import earnings as ea
+    import watchlist as wl
+    from paths import AGGS, REF, EARN
+
+    key = None
+    af = AGGS / f"{tk}.json"
+    if not af.exists():
+        key = pf._key()
+        af.write_text(_json.dumps(pf.fetch_one(tk, key)))
+    rows = _json.loads(af.read_text())
+    if not rows or len(rows) < 5:                # 0-1 bar shell records = not a real US listing (Polygon covers US symbols only)
+        raise RuntimeError(f"no usable US daily history for {tk} (Polygon covers US-listed symbols)")
+
+    rf = REF / f"{tk}.json"
+    if not rf.exists():
+        key = key or pf._key()
+        rf.write_text(_json.dumps(pr.fetch_one(tk, key)))
+    ref = _json.loads(rf.read_text())
+
+    earn_dates = []
+    try:                                     # earnings are a nice-to-have; the chart must not fail on an EDGAR hiccup
+        if not ea._is_current(tk):
+            cik = wl._sec_cik(tk)            # non-S&P CIKs via SEC's full ticker map
+            if cik:
+                ea.fetch(tk, cik)
+        ef = EARN / f"{tk}.json"
+        if ef.exists():
+            spy = _json.loads((AGGS / "SPY.json").read_text())
+            cal = sorted({pd.to_datetime(r["t"], unit="ms").strftime("%Y-%m-%d") for r in spy})
+            cal = [d for d in cal if d >= pb.START]
+            for ev in _json.loads(ef.read_text()).get("events", []):
+                d, amc = pb._reaction_anchor(ev)             # UTC acceptance -> ET, 4pm cutoff
+                i = bisect.bisect_right(cal, d) if amc else bisect.bisect_left(cal, d)
+                if 0 <= i < len(cal):
+                    earn_dates.append(cal[i])                # the session that opens on the news
+    except Exception as e:
+        print(f"earnings for {tk} skipped: {e}")
+
+    dts = [pd.to_datetime(r["t"], unit="ms").strftime("%Y-%m-%d") for r in rows]
+    return {"t": tk, "name": ref.get("name") or tk, "sector": pb._sic_sector(ref.get("sic")),
+            "shares": ref.get("shares"), "mcap": ref.get("mcap"), "dates": dts,
+            "o": [r.get("o") for r in rows], "h": [r.get("h") for r in rows],
+            "l": [r.get("l") for r in rows], "c": [r.get("c") for r in rows],
+            "v": [r.get("v") for r in rows], "earnDates": sorted(set(earn_dates))}
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
+        # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
+        # viz doesn't have loaded (search box beyond the S&P universe).
+        if self.path.startswith("/daily"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            try:
+                if not tk:
+                    raise RuntimeError("no ticker")
+                body = json.dumps(_daily_payload(tk)).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
         # On-demand intraday: minute bars for a ticker+range, for the volume profile
         # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
         if self.path.startswith("/minutes"):

@@ -171,7 +171,7 @@
   </div>
   <div class="grp sep">
     <label>find</label>
-    <input id="search" type="text" placeholder="ticker" autocomplete="off">
+    <input id="search" type="text" placeholder="any ticker" autocomplete="off" title="S&amp;P names flash on the map; any other US symbol (SIVE, AAOI, …) is fetched from Polygon and charted as a session extra">
     <span id="watchlist" title="watchlist — names outside the S&amp;P 500; click to chart"></span>
   </div>
   <div class="grp muted" id="status"></div>
@@ -1190,13 +1190,41 @@ function extendIntraday() {                        // pan/zoom pushed into the l
   if (!_intra || _intraExt.pending || _intraExt.extra >= 460) { return; }   // cap ~2y of intraday scroll-back
   _intraExt.extra += 60; _intraExt.pending = true; redrawStock();
 }
+function _aggInst(agg) {                           // wrap aggregated bars as an instrument-like object so ANY indicator (incl. flow-based) can run on them
+  const n = agg.c.length, mfm = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    const h = agg.h[i], l = agg.l[i], c = agg.c[i];
+    if (h != null && l != null && c != null && h !== l) { mfm[i] = ((c - l) - (h - c)) / (h - l); }
+  }
+  return { px: agg.c, o: agg.o, h: agg.h, l: agg.l, vol: agg.v, mfm };
+}
+function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/derivative subpanes for ANY bar series (daily inst, or an aggregated pseudo-inst via _aggInst)
+  extra = extra || {};
+  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
+  const px = inst.px;
+  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "deriv")) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
+    let opts;
+    if (d.key === "macd") { const [f, sl, sg] = macdLens(d), m = macdSeries(px, f, sl, sg); opts = { lines: [{ name: "MACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
+    else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
+    else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
+    else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
+    else { opts = { lines: [{ name: indLabel(d), arr: indSeries(d, inst), color: d.color, w: 1.2 }], refs: [0] }; }   // derivative: own pane, change-per-BAR around a zero line
+    if (d.auto) { opts.lines[0].name += " · strategy"; }   // THIS pane is the MACD the strategy decides on
+    if (d.id === signalIndId) { opts.lines[0].name += " · signal"; }   // THIS pane drives the Signal test buy/sell
+    if ((d.auto || d.id === signalIndId) && extra.sigVlines) { opts.vlines = extra.sigVlines; }   // cyan/magenta day-lines at each entry/exit (daily view)
+    opts.earn = extra.earn; opts.macro = extra.macro; opts.xlabels = extra.xlabels;   // event lines continue down through the indicator panes
+    _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
+  }
+}
 function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume + profile; scroll/zoom moves _intra.view WITHIN the fetched bars; hitting the left edge auto-extends the window
   const im = { "4h": 240, "2h": 120, "1h": 60, "15m": 15, "5m": 5, "1m": 1 }[interval], baseBack = { "4h": 66, "2h": 60, "1h": 45, "15m": 10, "5m": 4, "1m": 3 }[interval];   // initial TRADING days of minute bars
   const ekey = t + "|" + interval;
   if (_intraExt.key !== ekey) { _intraExt = { key: ekey, extra: 0, pending: false }; }   // new ticker/interval -> reset the scroll-back extension
   const daysBack = baseBack + _intraExt.extra;
   const N = dates.length, sb = N - 1, sa = Math.max(0, sb - daysBack + 1);
-  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // intraday: no daily indicator panes
+  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // cleared for the loading/empty early-returns; rebuilt on the intraday bars at the end
   const ikey = ekey + "|" + _intraExt.extra;
   if (!_intra || _intra.key !== ikey) {            // (re)fetch on ticker/interval change or a window extension — never on plain scroll
     const st = ensureVP(t, dates[sa], dates[sb]);
@@ -1267,6 +1295,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   }
   _spx = plotPane($("priceChart"), va, vb, opts);
   _svx = plotPane($("volChart"), va, vb, { bars: { arr: agg.v.map(v => v / 1e6), name: "volume (M)", color: "#3a4452", oc: $("showCandle").checked ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn: earnX, macro: macroX });
+  buildSubpanes(_aggInst(agg), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label });   // MACD/RSI/derivative subpanes on the intraday bars (derivative = change per bar)
 }
 function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
   const N = dates.length;
@@ -1341,7 +1370,7 @@ function macroToAgg(agg) {                         // map macro events -> aggreg
 }
 function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + EMA/SMA + volume + earnings + daily VP
   const agg = aggDaily(inst, 0, sb, unit);         // aggregate the FULL history up to the window end -> indicators computed on it are already warm at the visible left edge (pro-tool behavior)
-  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // no MACD/RSI subpanes in weekly/monthly view
+  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // cleared for the empty early-return; rebuilt on the weekly/monthly bars at the end
   if (!agg.n) { _spx = plotPane($("priceChart"), 0, 0, { lines: [] }); d3.select($("volChart")).selectAll("*").remove(); _svx = null; return; }
   let a = 0; for (let j = 0; j < agg.si.length; j++) { if (agg.si[j] <= sa) { a = j; } else { break; } }   // first visible bar = the one containing sa; earlier bars exist only to warm the indicators
   const b = agg.n - 1, useCandle = $("showCandle").checked;
@@ -1361,6 +1390,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   }
   _spx = plotPane($("priceChart"), a, b, opts);
   _svx = plotPane($("volChart"), a, b, { bars: { arr: agg.v, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn, macro });
+  buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label });   // MACD/RSI/derivative subpanes on the weekly/monthly bars
 }
 function drawStock(t, i, a, b, legs) {
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
@@ -1414,22 +1444,7 @@ function drawStock(t, i, a, b, legs) {
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
     _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: inst.o, c: px } : null }, yfmt: v => fmtNum(v) + "M", earn, macro }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
-    const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
-    for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "deriv")) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
-      let opts;
-      if (d.key === "macd") { const [f, sl, sg] = macdLens(d), m = macdSeries(px, f, sl, sg); opts = { lines: [{ name: "MACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
-      else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
-      else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
-      else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
-      else { opts = { lines: [{ name: indLabel(d), arr: indSeries(d, inst), color: d.color, w: 1.2 }], refs: [0] }; }   // derivative: own pane, change-per-day around a zero line
-      if (d.auto) { opts.lines[0].name += " · strategy"; }   // THIS pane is the MACD the strategy decides on
-      if (d.id === signalIndId) { opts.lines[0].name += " · signal"; }   // THIS pane drives the Signal test buy/sell
-      if (d.auto || d.id === signalIndId) { opts.vlines = sigVlines; }   // cyan/magenta day-lines at each entry/exit
-      opts.earn = earn;                             // earnings lines continue down through the indicator panes
-      _subxs.push({ svg, x: plotPane(svg, sa, sb, opts) });
-    }
+    buildSubpanes(inst, sa, sb, { sigVlines, earn, macro });   // MACD/RSI/derivative subpanes on the daily bars
     layoutChartPanes();
     }
     _stockKey = key;
@@ -1914,7 +1929,31 @@ $("watchlist").addEventListener("click", e => {
 });
 renderWatchlist();
 
-// --- ticker search: flash the box on the map, or pin any loaded name (incl. watchlist extras) ---
+// --- ticker search: flash the box on the map, pin any loaded name, or FETCH any US symbol on demand ---
+function fetchTicker(q) {                          // any-symbol search: daily bars + ref + earnings via the server (cache-first); chart-only extra for this session
+  $("status").textContent = q + ": fetching from Polygon…";
+  fetch("/daily?ticker=" + encodeURIComponent(q))
+    .then(r => r.json())
+    .then(d => {
+      if (d.error || !d.dates || !d.dates.length) { $("status").textContent = q + ": " + (d.error || "no data"); return; }
+      const N = dates.length, DI = new Map(dates.map((ds, i) => [ds, i]));
+      const px = new Array(N).fill(null), o = new Array(N).fill(null), h = new Array(N).fill(null), l = new Array(N).fill(null), vol = new Array(N).fill(null), mfm = new Array(N).fill(null);
+      for (let k = 0; k < d.dates.length; k++) {
+        const i = DI.get(d.dates[k]); if (i == null) { continue; }   // align by date string onto our trading calendar
+        px[i] = d.c[k]; o[i] = d.o[k]; h[i] = d.h[k]; l[i] = d.l[k];
+        vol[i] = d.v[k] != null ? d.v[k] / 1e6 : null;               // millions, matching data.js units
+        if (d.h[k] != null && d.l[k] != null && d.c[k] != null && d.h[k] !== d.l[k]) { mfm[i] = ((d.c[k] - d.l[k]) - (d.h[k] - d.c[k])) / (d.h[k] - d.l[k]); }
+      }
+      const bis = ds => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };
+      const earn = (d.earnDates || []).map(ds => { const i = DI.has(ds) ? DI.get(ds) : bis(ds); return (i > 0 && i < N) ? i - 0.5 : null; }).filter(x => x != null);   // gap before the reaction session
+      const inst = { t: d.t, name: d.name, sector: d.sector, shares: d.shares, mcap: d.mcap, px, o, h, l, vol, mfm, earn, extra: true };
+      INSTR[d.t] = inst;
+      if (!extras.some(s => s.t === d.t)) { extras.push(inst); renderWatchlist(); }   // session chip; add to researchv2/watchlist.txt to make it permanent
+      selectedTicker = d.t; stockView = null; _stockKey = ""; render();
+      $("status").textContent = d.t + " loaded (session only — add to watchlist.txt to keep)";
+    })
+    .catch(() => { $("status").textContent = q + ": fetch failed (needs the launch.bat server)"; });
+}
 function highlight() {
   const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");
   if (!q) return;
@@ -1922,7 +1961,7 @@ function highlight() {
   if (match.empty()) {
     if (INSTR[q] && INSTR[q].px) { selectedTicker = q; render();   // not on the map but loaded (watchlist extra / off-date member) -> pin its chart
       $("status").textContent = `${q} pinned${INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)"}`; }
-    else { $("status").textContent = `“${q}” not found`; }
+    else { fetchTicker(q); }                                       // unknown symbol -> pull it from Polygon on demand
     return;
   }
   match.raise();
