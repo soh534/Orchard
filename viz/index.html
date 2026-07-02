@@ -187,7 +187,7 @@
     <span id="stockFollow"></span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option><option value="deriv">derivative</option></select>
+      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option><option value="rspy">vs SPY</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="deriv">derivative</option></select>
       <input id="indPeriod" type="number" min="2" value="20" title="period">
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -219,6 +219,7 @@
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
     <div class="bktrow" id="momRow" style="display:none" title="12-1 momentum basket: rank by the lookback return ending 1 month ago, hold the top N equal-weight, rebalance monthly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
+    <div class="bktrow" id="exitRow" title="exit layer on top of the strategy (single-name strategies only). Stop-loss fills INTRADAY at the stop price — or at the open if it gapped through (gaps are not protected). Time stop: not profitable after N days -> exit next open. Cooldown: days before the same stopped name may be re-bought."><span class="bklbl">exits</span><select id="exitStop"><option value="">no stop</option><option value="f7">stop 7%</option><option value="f8">stop 8%</option><option value="f10">stop 10%</option><option value="a2">ATR×2</option><option value="a3">ATR×3</option><option value="t10">trail 10%</option><option value="t15">trail 15%</option></select><select id="exitTime"><option value="">no time</option><option value="10">10d flat</option><option value="21">21d flat</option></select><select id="exitCool"><option value="0">cool 0</option><option value="3">cool 3</option><option value="5" selected>cool 5</option><option value="10">cool 10</option></select></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
@@ -610,6 +611,72 @@ function holdRet(h, i, PF) {                    // day-i return (i-1 -> i) of ho
   return r;
 }
 
+// ---- exit layer: stop-losses / time exits applied ON TOP of any single-name strategy ----
+// The strategy decides what it WANTS to hold; this layer decides whether you're still
+// allowed to hold it. Fills are modeled like real stop orders: intraday at the stop price,
+// or at the open when the day gaps through (so overnight gaps are honestly NOT protected).
+let _atrCache = {};
+function atrSeries(inst) {                       // Wilder ATR(14) from daily H/L/C
+  const hit = _atrCache[inst.t]; if (hit) { return hit; }
+  const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
+  let atr = null; const seed = [];
+  for (let i = 1; i < n; i++) {
+    const h = H && H[i], l = L && L[i], pc = px[i - 1];
+    if (h == null || l == null || pc == null) { out[i] = atr; continue; }
+    const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(pc - l));
+    if (atr == null) { seed.push(tr); if (seed.length === 14) { atr = seed.reduce((x, y) => x + y) / 14; } }
+    else { atr = (atr * 13 + tr) / 14; }
+    out[i] = atr;
+  }
+  _atrCache[inst.t] = out; return out;
+}
+function exitCfg() {
+  const s = $("exitStop").value, t = +$("exitTime").value || 0, cool = +$("exitCool").value || 0;
+  return { s, t, cool, on: !!(s || t), tag: s + "|" + t + "|" + cool };
+}
+function applyExits(held) {   // -> { held, fills, nStops, nTime, nWhip }; fills[d] = intraday exit price on day d (the last held day)
+  const cfg = exitCfg(), N = dates.length;
+  const heldX = new Array(N).fill(CASH), fills = {}, lastStop = {};
+  let cur = CASH, s0 = -1, E = null, hiC = null, stop = null;
+  let nStops = 0, nTime = 0, nWhip = 0;
+  for (let i = 0; i < N; i++) {
+    let want = (typeof held[i] === "string") ? held[i] : CASH;   // overlay is single-name only
+    if (want !== CASH && lastStop[want] && i - lastStop[want].day <= cfg.cool) { want = CASH; }   // cooldown: don't re-buy a just-stopped name
+    if (cur !== CASH && want !== cur) { cur = CASH; }            // the strategy rotated out on its own at open[i]
+    if (cur === CASH && want !== CASH) {                         // enter a new leg at open[i]
+      const inst = INSTR[want];
+      cur = want; s0 = i; E = inst && inst.o ? inst.o[i] : null; hiC = E; stop = null;
+      const ls = lastStop[want];
+      if (ls && E != null && i - ls.day <= 21 && E > ls.fill) { nWhip++; }   // re-bought higher within ~1mo of the stop -> that stop was noise
+      if (E != null && cfg.s) {
+        if (cfg.s[0] === "f") { stop = { lvl: E * (1 - (+cfg.s.slice(1)) / 100) }; }
+        else if (cfg.s[0] === "a") { const a0 = i > 0 ? atrSeries(inst)[i - 1] : null; if (a0 != null) { stop = { lvl: E - (+cfg.s.slice(1)) * a0 }; } }
+        else if (cfg.s[0] === "t") { stop = { pct: (+cfg.s.slice(1)) / 100, lvl: E * (1 - (+cfg.s.slice(1)) / 100) }; }
+      }
+    }
+    if (cur === CASH) { continue; }                              // heldX[i] stays CASH
+    heldX[i] = cur;
+    const inst = INSTR[cur], o = inst.o && inst.o[i], l = inst.l && inst.l[i], c = inst.px[i];
+    if (stop) {
+      if (stop.pct != null && hiC != null) { stop.lvl = Math.max(stop.lvl, hiC * (1 - stop.pct)); }   // trailing: ratchet off the highest close
+      let F = null;
+      if (o != null && o <= stop.lvl) { F = o; }                 // gapped through the stop -> filled at the open (you eat the gap)
+      else if (l != null && l <= stop.lvl) { F = stop.lvl; }     // touched intraday -> filled at the stop
+      else if (l == null && c != null && c <= stop.lvl) { F = c; }   // no H/L data -> close-based fallback
+      if (F != null) {
+        fills[i] = F; nStops++; lastStop[cur] = { day: i, fill: F };
+        cur = CASH; stop = null; continue;
+      }
+    }
+    if (cfg.t && (i - s0 + 1) >= cfg.t && c != null && E != null && c <= E) {   // time stop: still not profitable after N days -> exit next open
+      nTime++; lastStop[cur] = { day: i, fill: c };
+      cur = CASH; stop = null; continue;
+    }
+    if (c != null && (hiC == null || c > hiC)) { hiC = c; }
+  }
+  return { held: heldX, fills, nStops, nTime, nWhip };
+}
+
 let _decKey = "", _held = null;
 function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
   const k = stratKey + "|" + W + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // Signal test depends on stock+signal; basket on size+vol-target
@@ -625,12 +692,22 @@ function decisions(stratKey, W) {              // held[] is independent of the w
 let _bt = null, _btKey = "";
 function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
   const basket = STRATEGIES[stratKey].basket;
-  const key = stratKey + "|" + W + "|" + a + "|" + b + (stratKey === "signal" ? "|" + sigTag() : (basket ? "|" + momTag() : ""));
+  const xcfg = exitCfg(), xOn = xcfg.on && !basket;   // exit layer applies to single-name strategies only
+  const key = stratKey + "|" + W + "|" + a + "|" + b + (stratKey === "signal" ? "|" + sigTag() : (basket ? "|" + momTag() : "")) + (xOn ? "|x" + xcfg.tag : "");
   if (_btKey === key) { return _bt; }
-  const N = dates.length, held = decisions(stratKey, W);
+  const N = dates.length;
+  let held = decisions(stratKey, W), fills = null, exit = null;
+  if (xOn) { const X = applyExits(held); held = X.held; fills = X.fills; exit = { stops: X.nStops, time: X.nTime, whip: X.nWhip }; }
   const PF = (stratKey === "signal" && signalExec === "close") ? "px" : "o";   // fill price: this-close (same-day) or next-open (t+1)
   const eq = new Array(N).fill(1);             // eq[a]=1; compounds a+1..b; flat outside the window
-  for (let i = a + 1; i <= b; i++) { eq[i] = eq[i - 1] * (1 + holdRet(held[i - 1], i, PF)); }
+  for (let i = a + 1; i <= b; i++) {
+    let r;
+    if (fills && fills[i - 1] != null && typeof held[i - 1] === "string" && held[i - 1] !== CASH) {
+      const s = INSTR[held[i - 1]], pa = s && s[PF] && s[PF][i - 1];   // stopped intraday on day i-1: that day's return runs to the FILL, then cash
+      r = (pa != null && pa > 0) ? fills[i - 1] / pa - 1 : 0;
+    } else { r = holdRet(held[i - 1], i, PF); }
+    eq[i] = eq[i - 1] * (1 + r);
+  }
   for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
   const spyEq = new Array(N).fill(null);       // benchmark (open-to-open), rebased to the window start
   if (stratKey === "signal") {                 // Signal test: benchmark is buy & hold of the SAME stock (did timing beat holding?), on the same price basis
@@ -640,7 +717,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? [] : tradeLegs(held, a, b, PF), basket, a, b };
+  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? [] : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
   _btKey = key;
   return _bt;
 }
@@ -654,11 +731,14 @@ function updateHUD(bt, i) {
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-day` : ``;
-  const _badge = _c.has
+  const _x = bt.exit;                          // exit-layer stats: stops taken, time-outs, whipsaws (re-bought higher within ~1mo)
+  const _xline = _x ? `<div class="muted" style="font-size:11px;margin-top:1px">⛔ ${_x.stops} stop${_x.stops === 1 ? "" : "s"}${_x.time ? ` · ${_x.time} time-out${_x.time === 1 ? "" : "s"}` : ""}${_x.whip ? ` · <span style="color:#ffb454">${_x.whip} whipsaw</span>` : ""}</div>` : "";
+  for (const _id of ["exitStop", "exitTime", "exitCool"]) { $(_id).disabled = !!_basket; }   // exits are single-name only (per-name basket stops = later)
+  const _badge = (_c.has
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} ${_basket ? "rebalances · monthly" + (document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay}</div>`;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} ${_basket ? "rebalances · monthly" + (document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay}</div>`) + _xline;
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -696,7 +776,7 @@ function updateHUD(bt, i) {
   $("ddBody").innerHTML = rows;
 }
 
-function tradeLegs(held, a, b, PF) {            // holding legs within [a,b] (price[start]->price[exit]); PF = "o" (next-open) or "px" (this-close)
+function tradeLegs(held, a, b, PF, fills) {     // holding legs within [a,b] (price[start]->price[exit]); PF = "o" (next-open) or "px" (this-close); fills = intraday stop fills by day
   PF = PF || "o";
   const legs = [];
   let s0 = a;
@@ -704,11 +784,16 @@ function tradeLegs(held, a, b, PF) {            // holding legs within [a,b] (pr
     if (i > b || held[i] !== held[i - 1]) {
       const t = held[i - 1];
       if (t !== CASH) {
-        const s = INSTR[t], inP = s && s[PF] ? s[PF][s0] : null, isOpen = (i > b);
-        const outP = s && s[PF] ? (isOpen ? (s.px[b] != null ? s.px[b] : s[PF][b]) : s[PF][i]) : null;
+        const s = INSTR[t], inP = s && s[PF] ? s[PF][s0] : null;
+        const stopF = fills ? fills[i - 1] : null;              // this leg ended on a stop: exited intraday on its last held day, at the fill
+        let isOpen = (i > b) && stopF == null;
+        let outP, outIdx;
+        if (stopF != null) { outP = stopF; outIdx = i - 1; }
+        else if (isOpen) { outP = s && (s.px[b] != null ? s.px[b] : (s[PF] ? s[PF][b] : null)); outIdx = b; }
+        else { outP = s && s[PF] ? s[PF][i] : null; outIdx = i; }
         legs.push({ ticker: t, inIdx: s0, inDate: dates[s0], inPrice: inP,
-                    outIdx: isOpen ? b : i, outDate: isOpen ? dates[b] : dates[i], outPrice: outP,
-                    ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen });
+                    outIdx, outDate: dates[outIdx], outPrice: outP,
+                    ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen, stopped: stopF != null });
       }
       s0 = i;
     }
@@ -726,7 +811,7 @@ function renderTradeList(bt) {
     const L = legs[k], cls = L.ret == null ? "" : (L.ret >= 0 ? "up" : "down");
     const pct = L.ret == null ? "—" : (L.ret >= 0 ? "+" : "") + (L.ret * 100).toFixed(1) + "%";
     html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
-      `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}</span>` +
+      `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}${L.stopped ? " ·stop" : ""}</span>` +
       `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
   }
   $("tradesList").innerHTML = html;
@@ -1007,6 +1092,46 @@ function diffSeries(arr) {                       // first difference: change per
   }
   return out;
 }
+// ---- residual (market-stripped) price indices: what the stock did ON ITS OWN ----
+// rspy: daily return minus SPY's (β=1)  ·  rbeta: minus rolling-β×SPY (252d, shrunk toward 1)
+// rsec: minus the equal-weight return of the stock's own sector. Compounded into an index
+// (1.0 at the first valid day); the price pane rebases it to the view's left edge for overlay.
+let _residCache = {}, _secRetCache = {};
+function _dRet(arr, i) { return (arr[i] != null && arr[i - 1] != null && arr[i - 1] > 0) ? arr[i] / arr[i - 1] - 1 : null; }
+function sectorRets(sec) {                        // equal-weight daily return of a sector (PIT: only names trading that day)
+  if (_secRetCache[sec]) { return _secRetCache[sec]; }
+  const N = dates.length, sum = new Float64Array(N), cnt = new Int32Array(N);
+  for (const s of stocks) {
+    if (s.sector !== sec) { continue; }
+    for (let i = 1; i < N; i++) { const r = _dRet(s.px, i); if (r != null) { sum[i] += r; cnt[i]++; } }
+  }
+  const out = new Array(N).fill(null);
+  for (let i = 1; i < N; i++) { if (cnt[i] >= 3) { out[i] = sum[i] / cnt[i]; } }
+  _secRetCache[sec] = out; return out;
+}
+function residSeries(inst, kind) {                // cumulative residual-return index for one stock
+  const ck = kind + "|" + inst.t, hit = _residCache[ck]; if (hit) { return hit; }
+  const N = dates.length, out = new Array(N).fill(null), spy = BENCH.SPY && BENCH.SPY.px;
+  const bench = kind === "rsec" ? sectorRets(inst.sector) : null;
+  let idx = null, win = [], sI = 0, sM = 0, sIM = 0, sMM = 0;   // rolling-β running sums (rbeta)
+  for (let i = 1; i < N; i++) {
+    const ri = _dRet(inst.px, i);
+    const rm = kind === "rsec" ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null);
+    if (ri == null || rm == null) { out[i] = idx; continue; }
+    let beta = 1;
+    if (kind === "rbeta") {
+      if (win.length >= 60) {                     // need a real sample before trusting β; else β=1
+        const n = win.length, cov = sIM / n - (sI / n) * (sM / n), varM = sMM / n - (sM / n) * (sM / n);
+        if (varM > 1e-9) { beta = 0.67 * (cov / varM) + 0.33; }   // shrink toward 1 (noisy single-stock βs)
+      }
+      win.push([ri, rm]); sI += ri; sM += rm; sIM += ri * rm; sMM += rm * rm;
+      if (win.length > 252) { const [oi, om] = win.shift(); sI -= oi; sM -= om; sIM -= oi * om; sMM -= om * om; }
+    }
+    idx = (idx == null ? 1 : idx) * (1 + (ri - beta * rm));
+    out[i] = idx;
+  }
+  _residCache[ck] = out; return out;
+}
 function indSeries(d, inst) {                    // the numeric output series of ANY indicator (recursive for derivatives)
   const px = inst.px;
   if (d.key === "ema") { return emaSeries(px, d.period); }
@@ -1015,6 +1140,7 @@ function indSeries(d, inst) {                    // the numeric output series of
   if (d.key === "macd") { const [f, sl, sg] = macdLens(d); return macdSeries(px, f, sl, sg).hist; }
   if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d); return flowMacdSeries(inst, f, sl, sg).hist; }
   if (d.key === "frate") { const [f, sl, sg] = macdLens(d); return flowMacdRateSeries(inst, f, sl, sg).hist; }
+  if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec") { return residSeries(inst, d.key); }
   if (d.key === "deriv") { return diffSeries(srcSeries(d.src, inst)); }
   return px;
 }
@@ -1024,6 +1150,9 @@ function srcSeries(src, inst) {                  // resolve a derivative's sourc
   return s ? indSeries(s, inst) : inst.px;
 }
 function indLabel(d) {                            // chip + pane label
+  if (d.key === "rspy") { return "vs SPY"; }
+  if (d.key === "rbeta") { return "vs mkt β"; }
+  if (d.key === "rsec") { return "vs sector"; }
   if (d.key === "deriv") { return "Δ " + srcLabel(d.src); }
   if (d.key === "macd" || d.key === "fmacd" || d.key === "frate") {
     const [f, sl, sg] = macdLens(d);
@@ -1409,6 +1538,12 @@ function drawStock(t, i, a, b, legs) {
     for (const d of activeInds) {
       if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaSeries(px, d.period), color: d.color, w: 1.3 }); }
       else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(px, d.period), color: d.color, w: 1.3 }); }
+      else if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec") {   // residual price: rebased to the view's left edge -> "what price would be on its own moves"
+        const idx = residSeries(inst, d.key);
+        let base = null;
+        for (let t = sa; t <= sb; t++) { if (idx[t] != null && px[t] != null) { base = px[t] / idx[t]; break; } }
+        if (base != null) { lines.push({ name: indLabel(d), arr: idx.map(v => v != null ? v * base : null), color: d.color, w: 1.2, dash: "4,3" }); }
+      }
     }
     if ($("showOpen").checked && inst.o && !useCandle) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // open overlay is redundant once candles show the open
     const markers = [], sigVlines = [];          // ▲/▼ at open prices (price pane); cyan/magenta day-lines (signal pane)
@@ -1465,12 +1600,13 @@ $("indAdd").addEventListener("click", () => {
   const key = $("indType").value, d = { key, id: _indSeq++, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
   if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
+  else if (key === "rspy" || key === "rbeta" || key === "rsec") { /* residual overlays take no parameters */ }
   else { d.period = Math.max(2, +$("indPeriod").value || 20); }
   activeInds.push(d); renderChips(); _stockKey = ""; render();
 });
 $("indType").addEventListener("change", () => {
-  const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
-  $("indPeriod").style.display = (macd || deriv) ? "none" : "";
+  const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv", resid = ["rspy", "rbeta", "rsec"].includes(v);
+  $("indPeriod").style.display = (macd || deriv || resid) ? "none" : "";
   $("indPreset").style.display = macd ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
@@ -1605,11 +1741,15 @@ $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
-  if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker }; }
+  if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker, sv: stockView, iv: $("stockInterval").value }; }
   selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
   $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
   lastA = +row.dataset.i; lastB = +row.dataset.o;                           // keep fix-period width consistent
   _snapEnd = false; $("slider").value = row.dataset.o;                      // land on the exit -> HUD shows the trade's realized P&L
+  const N = dates.length, ti = +row.dataset.i, to = +row.dataset.o;         // aim the STOCK CHART at the trade too: its span + context padding
+  const pad = Math.max(5, Math.round((to - ti) * 0.35), Math.ceil((30 - (to - ti)) / 2));   // >=30 visible bars so a 1-day trade still has context
+  stockView = { a: Math.max(0, ti - pad), b: Math.min(N - 1, to + pad) };
+  if ($("stockInterval").value !== "1D") { $("stockInterval").value = "1D"; }   // trade spans are daily-scale; intraday would ignore the zoom
   render();
 });
 function zoomBack() {                                  // restore the window + scrubber from before the trade-zoom
@@ -1617,7 +1757,10 @@ function zoomBack() {                                  // restore the window + s
   $("bktStart").value = _preZoom.a; $("bktEnd").value = _preZoom.b;
   lastA = _preZoom.a; lastB = _preZoom.b;
   $("slider").min = 0; $("slider").max = dates.length - 1;   // un-clamp first, else value pins to the zoomed range
-  _snapEnd = false; $("slider").value = _preZoom.i; selectedTicker = _preZoom.tk; _preZoom = null;
+  _snapEnd = false; $("slider").value = _preZoom.i; selectedTicker = _preZoom.tk;
+  stockView = _preZoom.sv !== undefined ? _preZoom.sv : null;               // restore the stock-chart view (and interval) from before the trade-zoom
+  if (_preZoom.iv) { $("stockInterval").value = _preZoom.iv; }
+  _preZoom = null;
   render();
 }
 $("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") { zoomBack(); } });
@@ -1683,7 +1826,7 @@ $("splitter").addEventListener("mousedown", e => {
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showEarn", "showMacro", "showVP", "vpSrc", "stockInterval", "momN", "momVol"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showEarn", "showMacro", "showVP", "vpSrc", "stockInterval", "momN", "momVol", "exitStop", "exitTime", "exitCool"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -1713,6 +1856,8 @@ function loadView() {
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
 }
 window.addEventListener("beforeunload", saveView);
+setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: serve.py auto-exits once the browser is gone (launch.bat mode)
+window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); } catch (e) {} });   // tab closing -> fast server exit (a reload or another tab cancels it)
 
 function render() {
   const colorW = +$("window").value, stratW = +$("stratWindow").value;
@@ -1894,7 +2039,7 @@ function render() {
 }
 
 // --- controls ---
-["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
+["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("play").addEventListener("click", () => {
   if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }

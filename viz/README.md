@@ -6,9 +6,10 @@ heat up and cool down. Built from Polygon daily data — survivorship-free (deli
 
 ## How to open it
 
-**Easiest — double-click `launch.bat`.** It starts a tiny local server and opens
-your browser to the map. The console window staying open = the server running;
-close it to stop.
+**Easiest — double-click `launch.bat`.** It starts a tiny local server (in its
+own console window) and opens your browser to the map. **Close the browser tab
+and the server exits by itself** a few seconds later — nothing left running.
+Closing its console window (or Ctrl-C in it) also stops it.
 
 Or from a terminal: `python viz/serve.py --open`
 
