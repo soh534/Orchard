@@ -81,9 +81,9 @@
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: #1b1f25; }
   #stockPeriod, #stockStep { font-size: 11px; color: #9aa3ad; display: inline-flex; gap: 2px; align-items: center; }
-  #stockPeriod button, #stockStep button, #yLockBtn, #wLockBtn { background: #1b1f25; color: #9aa3ad; border: 1px solid #2a3038; border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
-  #stockPeriod button:hover, #stockStep button:hover, #yLockBtn:hover, #wLockBtn:hover { color: #e6e6e6; border-color: #3a4452; }
-  #stockPeriod button.on, #yLockBtn.on, #wLockBtn.on { color: #22d3ee; border-color: #22d3ee; }
+  #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn { background: #1b1f25; color: #9aa3ad; border: 1px solid #2a3038; border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
+  #stockPeriod button:hover, #stockStep button:hover, #yLockBtn:hover, #barLockBtn:hover { color: #e6e6e6; border-color: #3a4452; }
+  #stockPeriod button.on, #yLockBtn.on, #barLockBtn.on { color: #22d3ee; border-color: #22d3ee; }
   #priceChart { cursor: grab; }
   #stockBody svg { user-select: none; -webkit-user-select: none; }   /* dragging to pan must not select the chart's text/elements */
   .hsplit:hover { background: #3a4452; }
@@ -205,12 +205,16 @@
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="mark earnings-announcement dates (EDGAR 8-K item 2.02) with a dashed vertical line through every pane — daily view only"><input type="checkbox" id="showEarn"> earnings</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines (daily view): F = FOMC decision (2pm, on the candle), X = monthly options expiration, C/J = CPI & jobs report (once their dates are filled in macro.js)"><input type="checkbox" id="showMacro"> macro</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="shade the quietest stretches OF THE CURRENT VIEW, at the current bar size — scale-relative: window = ~1/8 of the visible span; a stretch qualifies when its range is in the bottom third of the view's ranges AND price ends within half that range of where it started. Zoom out for big bases, zoom in for the lulls inside them."><input type="checkbox" id="showConsol"> consol</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="trend visualizer — a ribbon along the bottom of the price pane: green = UPTREND (close above a rising EMA), red = DOWNTREND (close below a falling one), blank = transition / no clear trend. Window-relative: the EMA length is ~1/8 of the visible span, so it always shows the trend AT THE SCALE you're looking at — zoom out for the regime, zoom in for the local trend."><input type="checkbox" id="showTrend"> trend</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="absorption bars — strong volume that FAILED to move price: volume ≥ 2× its trailing 20-bar median AND candle body ≤ 0.4× the typical bar range, with a clear 5-bar press into the bar. Green column = absorbed while pressing DOWN (buyers defended — candidate buyer wall), red = absorbed while pressing UP (sellers defended). Scale-relative, works at every bar size."><input type="checkbox" id="showAbsorb"> absorb</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="wall signal — after an absorption bar, wait (up to 5 bars) for the first candle whose BODY (open→close) fully clears the absorption body: entirely above = long, entirely below = short; candles straddling the zone are 'no verdict yet'. The arrow is drawn on the day AFTER that confirmation — the first day you could act (enter at its open). Filled = the wall HELD (bounce), hollow = the wall BROKE (breakout). Dotted ray = the defended price, until a close crosses back through it."><input type="checkbox" id="showWallSig"> wall sig</label>
+    <button id="wallCase" title="jump to a random wall-signal firing — any stock, any moment (daily bars). Press repeatedly to flip through cases; the status bar says what you landed on.">🎲 case</button>
     <span id="stockPeriod" title="visible period — auto-picks the candle size like IBKR (2h→1min, 1D/2D→5min, 1W→15min, 1M→2h, 3M→4h, 6M→daily, 1Y–5Y→weekly, Max→monthly). Scroll to zoom, drag to pan.">period <button data-d="0.31" data-bar="1m">2h</button><button data-d="1" data-bar="5m">1D</button><button data-d="2" data-bar="5m">2D</button><button data-d="5" data-bar="15m">1W</button><button data-d="21" data-bar="2h">1M</button><button data-d="63" data-bar="4h">3M</button><button data-d="126" data-bar="1D">6M</button><button data-d="252" data-bar="1W">1Y</button><button data-d="504" data-bar="1W">2Y</button><button data-d="1260" data-bar="1W">5Y</button><button data-d="0" data-bar="1M">Max</button></span>
     <span id="stockStep" title="step the visible window back / forward in time by the chosen amount (also ← / → keys); now = jump back to the latest session. In intraday, stepping past the loaded bars fetches older history."><button id="stepBack">◀</button><select id="stepAmt"><option value="1D">1D</option><option value="1W">1W</option><option value="1M" selected>1M</option><option value="3M">3M</option><option value="1Y">1Y</option><option value="page">page</option></select><button id="stepFwd">▶</button><button id="stepNow">now</button></span>
     <span title="view history — ⟨ restores what you were looking at before the last jump (period click, area-select zoom, bar-size change, now, quiz); ⟩ re-applies it. Also Alt+← / Alt+→. Smooth pan/zoom isn't recorded — it's already reversible."><button id="navBackBtn" disabled>⟨</button><button id="navFwdBtn" disabled>⟩</button></span>
     <select id="stockInterval" style="font-size:11px;margin-left:4px" title="candle size — 1D/1W/1M aggregate daily bars (day/week/month candles); 1h/15m/5m aggregate intraday minute bars over a recent window. The period buttons auto-pick this."><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option><option value="4h">4h</option><option value="2h">2h</option><option value="1h">1h</option><option value="15m">15m</option><option value="5m">5m</option><option value="1m">1m</option></select>
     <button id="yLockBtn" title="freeze the vertical price range — scrub / pan / step left-right without the y-axis rescaling. Click again to release; auto-clears when you switch stocks. Price outside the frozen range clips at the pane edge.">y-lock</button>
-    <button id="wLockBtn" title="freeze the candle WIDTH — panning, stepping, switching stocks or bar sizes keeps this px-per-candle (the visible span adapts to fit). Explicit zooms (wheel / period buttons / area-select) re-base the lock to the new width. Click again to release.">w-lock</button>
+    <button id="barLockBtn" title="freeze the candle SIZE (bar duration) — zooming in/out only changes the visible span; the auto-granularity ladder (1m↔4h↔1D↔1W↔1M) stays put. The bar-size dropdown and period buttons still change it explicitly. In intraday, zooming out past the loaded bars fetches older history. Click again to release.">bar-lock</button>
     <span id="stockRange" style="font-size:11px;color:#6b7480;margin-left:6px" title="the visible window: dates · span · bars"></span>
     <span id="stockClose" class="x" title="close">✕</span>
   </div>
@@ -1265,10 +1269,6 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   svgEl.dataset.vpdiv = gut ? xrDiv : "";          // let the pane's mouse handlers know where the divider is (drag-to-resize, cursor semantics)
   const x = d3.scaleLinear().domain([a, b]).range([pl, xr]);
   const y = d3.scaleLinear().domain([lo, hi]).range([H0 - pb, pt]);
-  if (svgEl.id === "priceChart") {                 // candle-width bookkeeping for the w-lock (capture "what's on screen now"; apply a pending re-base)
-    _lastDrawPx = xr - pl; _lastSlotPx = _lastDrawPx / Math.max(1, b - a + 1);
-    if (wLock && wLock.rebase) { wLock.px = _lastSlotPx; wLock.rebase = false; }
-  }
   const nyt = Math.max(3, Math.min(10, Math.round((H0 - pt - pb) / 45)));   // height-adaptive y-gridlines (~1 per 45px): tall price panes get fine steps (85/90/95...), small subpanes stay at 3
   for (const v of y.ticks(nyt)) {                  // y gridlines + value labels
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", "#20242b");
@@ -1284,7 +1284,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     svg.append("text").attr("x", Math.min(Math.max(x(t), pl), xr)).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", "#6b7480").attr("font-size", 9).text(opts.xlabels ? opts.xlabels[t] : dates[t]);
   }
   if (gut) { svg.append("line").attr("x1", xrDiv).attr("x2", xrDiv).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#2a3038").attr("stroke-width", 1); }   // divider between the price region and the profile column
-  if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", "#7ad1ff").attr("opacity", 0.08); } }   // consolidation shading (under everything)
+  if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", sp.color || "#7ad1ff").attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
+  if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? "#13c08a" : "#f0455a").attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", vl.dash ? 1 : 1.2).attr("stroke-dasharray", vl.dash || null).attr("opacity", vl.dash ? 0.65 : 0.7); } }   // buy/sell day-lines (dash = earnings-style dotted)
   if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.6); if (opts.earnLabel) { svg.append("text").attr("x", ex).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#9b8cff").attr("font-size", 9).text("E"); } } }   // earnings-announcement dates (EDGAR 8-K item 2.02)
@@ -1324,12 +1325,18 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (db) { svg.append("path").attr("d", db).attr("fill", dn); }
   }
   for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }
-  if (opts.markers) { for (const mk of opts.markers) {     // entry/exit at the OPEN price (where the strategy actually traded)
+  if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
+    const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
+    if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
+    svg.append("line").attr("x1", x(a2) - _slot / 2).attr("x2", x(b2) + _slot / 2).attr("y1", y(ry.p)).attr("y2", y(ry.p)).attr("stroke", ry.color).attr("stroke-dasharray", "2,2").attr("stroke-width", 1.1).attr("opacity", 0.75);
+  } }
+  if (opts.markers) { for (const mk of opts.markers) {     // entry/exit at the OPEN price (where the strategy actually traded); wall signals ride the same renderer with an offset + stem
     if (mk.t < a || mk.t > b || mk.v == null) { continue; }
-    const mx = x(mk.t), my = y(mk.v), r = 4.5;
+    const mx = x(mk.t), my = y(mk.v) + (mk.dy || 0), r = mk.r || 4.5;
+    if (mk.dy) { svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", y(mk.v)).attr("y2", my + (mk.dy > 0 ? -r : r)).attr("stroke", mk.color).attr("stroke-width", 1).attr("opacity", 0.7 * (mk.op || 1)); }   // stem from the bar to the floated glyph
     const dd = mk.dir === "up" ? `M${mx},${(my - r).toFixed(1)} L${(mx - r).toFixed(1)},${(my + r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my + r * 0.8).toFixed(1)} Z`
                                : `M${mx},${(my + r).toFixed(1)} L${(mx - r).toFixed(1)},${(my - r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my - r * 0.8).toFixed(1)} Z`;
-    svg.append("path").attr("d", dd).attr("fill", mk.color).attr("stroke", "#0b0d10").attr("stroke-width", 0.6);
+    svg.append("path").attr("d", dd).attr("fill", mk.hollow ? "none" : mk.color).attr("stroke", mk.hollow ? mk.color : (mk.outline || "#0b0d10")).attr("stroke-width", mk.hollow ? 1.4 : (mk.outline ? 1 : 0.6)).attr("opacity", mk.op || 1);   // hollow = breakout-flavor wall signal; dimmed = graded weak
   } }
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
@@ -1522,8 +1529,7 @@ let paneWeights = { price: 4, vol: 1 };          // draggable pane heights (flex
 let vpGutW = null;                               // profile-column width in px (drag the divider to set; null = auto ~16% of the pane)
 let yLock = null, _lastPriceDom = null, _lastVolDom = null;   // y-axis lock: frozen {lo, hi, tk, vlo, vhi, iv}; _last*Dom = each pane's current domain (captured every draw)
 function volLock() { return (yLock && yLock.vlo != null && yLock.iv === $("stockInterval").value) ? { lo: yLock.vlo, hi: yLock.vhi } : null; }   // volume heights lock only at the bar size they were frozen on (volume per bar isn't comparable across sizes)
-let wLock = null, _lastSlotPx = null, _lastDrawPx = null;   // candle-WIDTH lock {px, rebase}: pan/step/stock/bar-size switches keep px-per-candle; explicit zooms re-base it
-function wLockBars() { return (wLock && !wLock.rebase && _lastDrawPx && wLock.px > 0) ? Math.max(10, Math.round(_lastDrawPx / wLock.px)) : null; }   // how many bars fit the pane at the locked width
+let barLock = false;                             // bar-SIZE lock: zooming changes only the visible span — the auto-granularity ladder is disabled; only explicit picks (dropdown / period buttons) change the candle duration
 let chartH = 130;
 $("chartSplit").addEventListener("mousedown", e => {         // strategy panel: resize the equity chart height
   e.preventDefault();
@@ -1771,9 +1777,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
     }
   }
   const agg = _intra.agg, min = _intra.min;
-  let va = Math.max(0, _intra.view.a); const vb = Math.min(agg.n - 1, _intra.view.b);
-  const _wbI = wLockBars();
-  if (_wbI && vb - va + 1 !== _wbI) { va = Math.max(0, vb - _wbI + 1); _intra.view = { a: va, b: vb }; }   // width lock: pin px-per-candle (view state updated so pan/zoom continue from what's shown)
+  const va = Math.max(0, _intra.view.a), vb = Math.min(agg.n - 1, _intra.view.b);
   const ind = [];                                  // EMA/SMA/poly overlays on the aggregated intraday closes (EMA20 on a 2h chart = the last 20 two-hour bars)
   for (const d of activeInds) {
     if (d.key === "ema") { ind.push({ name: "EMA" + d.period, arr: emaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
@@ -1831,8 +1835,12 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const rGutter = $("showVP").checked;             // split layout: profile in its own right column, all panes aligned
   opts.rGutter = rGutter;
   opts.yLock = yLock;
-  const shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, va, vb) : null;   // quiet stretches at THIS bar size
+  let shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, va, vb) : [];   // quiet stretches at THIS bar size
+  if ($("showAbsorb").checked) { shades = shades.concat(absorbSpansView(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb)); }   // absorption bars at THIS bar size
+  if (!shades.length) { shades = null; }
   opts.shades = shades;
+  if ($("showWallSig").checked) { const ws = wallSignals(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb); opts.markers = (opts.markers || []).concat(ws.marks); opts.rays = ws.rays; }   // confirmation arrows + wall-level rays
+  if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, va, vb); }
   _spx = plotPane($("priceChart"), va, vb, opts);
   _svx = plotPane($("volChart"), va, vb, { bars: { arr: agg.v.map(v => v / 1e6), name: "volume (M)", color: "#3a4452", oc: $("showCandle").checked ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock() });
   buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6) }), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently)
@@ -1848,6 +1856,71 @@ const INTRA_BASE = { "4h": 66, "2h": 60, "1h": 45, "15m": 10, "5m": 4, "1m": 3 }
 const IV_ORDER = ["1m", "5m", "15m", "1h", "2h", "4h"];                                       // fine -> coarse, for auto-granularity on zoom
 function isIntraday() { return INTRA_BARS.has($("stockInterval").value); }
 
+function trendRibbonView(c, a, b) {                // trend-state ribbon, window-RELATIVE: green = UPTREND (close above a rising EMA), red = DOWNTREND (below a falling one), blank = neither. EMA length = ~1/8 of the visible span, so "trend" always means trend AT THE SCALE YOU ARE LOOKING AT.
+  const N = Math.max(5, Math.round((b - a + 1) / 8));
+  const e = emaSeries(c, N), out = [];
+  for (let t = Math.max(a, 3); t <= b; t++) {
+    if (c[t] == null || e[t] == null || e[t - 3] == null) { continue; }
+    const mv = [];                                 // typical bar-to-bar move, for the slope deadband (scale-relative at any bar size)
+    for (let k = Math.max(1, t - 20); k < t; k++) { if (c[k] != null && c[k - 1] != null) { mv.push(Math.abs(c[k] - c[k - 1])); } }
+    if (mv.length < 10) { continue; }
+    const S = mv.sort((x, y) => x - y)[(mv.length - 1) >> 1];
+    const sl = e[t] - e[t - 3];
+    if (Math.abs(sl) < 0.5 * S) { continue; }      // the EMA barely moved -> no trend, blank
+    if (c[t] > e[t] && sl > 0) { out.push({ t, up: true }); }
+    else if (c[t] < e[t] && sl < 0) { out.push({ t, up: false }); }
+  }
+  return out;
+}
+function absorbBarsView(o, c, h, l, v, a, b) {     // core absorption detector -> [{t, side}]; side −1 = pressed DOWN into the bar (buyer wall), +1 = pressed UP (seller wall)
+  const out = [];
+  const med = arr => { if (!arr.length) { return null; } const s = arr.slice().sort((x, y) => x - y); return s[(s.length - 1) >> 1]; };
+  for (let t = Math.max(a, 1); t <= b; t++) {
+    if (v[t] == null || o[t] == null || c[t] == null) { continue; }
+    const vw = [], rw = [];
+    for (let k = Math.max(0, t - 20); k < t; k++) {
+      if (v[k] != null && v[k] > 0) { vw.push(v[k]); }
+      const hh = h && h[k] != null ? h[k] : null, ll = l && l[k] != null ? l[k] : null;
+      if (hh != null && ll != null && hh > ll) { rw.push(hh - ll); }
+    }
+    const vmed = med(vw), rmed = med(rw);
+    if (!vmed || !rmed || vw.length < 10) { continue; }                      // need a real baseline behind the bar
+    if (!(v[t] >= 2 * vmed && Math.abs(c[t] - o[t]) <= 0.4 * rmed)) { continue; }
+    const k0 = Math.max(0, t - 5), drift = (c[t - 1] != null && c[k0] != null) ? c[t - 1] - c[k0] : 0;
+    if (Math.abs(drift) < 0.5 * rmed) { continue; }                          // no clear press into the bar -> churn, not absorption
+    out.push({ t, side: drift < 0 ? -1 : 1 });
+  }
+  return out;
+}
+function absorbSpansView(o, c, h, l, v, a, b) {    // absorption bars as shaded columns; green = buyer wall candidate, red = seller wall
+  return absorbBarsView(o, c, h, l, v, a, b).map(x => ({ a: x.t, b: x.t, color: x.side < 0 ? "#13c08a" : "#f0455a", op: 0.16 }));
+}
+function wallSignals(o, c, h, l, v, a, b) {        // wait-for-resolution confirmation -> {marks, rays}: the first candle whose BODY fully clears the absorption body decides; straddling candles = no verdict yet (wait up to 5 bars)
+  const marks = [], rays = [];
+  for (const x of absorbBarsView(o, c, h, l, v, Math.max(0, a - 6), b)) {    // an absorption bar left of the view can still confirm inside it
+    const t = x.t, ac = c[t];
+    const bTop = Math.max(o[t], c[t]), bBot = Math.min(o[t], c[t]);          // the absorption BODY: the price the battle settled at
+    let sig = 0, tc = 0;
+    for (let k = t + 1; k <= Math.min(b, t + 5); k++) {
+      if (o[k] == null || c[k] == null) { continue; }
+      if (Math.min(o[k], c[k]) > bTop) { sig = 1; tc = k; break; }           // whole body above the wall: the market spent a session valued beyond it (candle color no longer matters)
+      if (Math.max(o[k], c[k]) < bBot) { sig = -1; tc = k; break; }          // whole body below
+    }
+    if (!sig) { continue; }                                                  // nothing cleared within 5 bars -> the wall went stale unresolved
+    const hollow = sig > 0 ? x.side > 0 : x.side < 0;                        // broke the defending side (breakout) vs confirmed it (bounce)
+    let end = Math.min(b, tc + 15);                                          // the wall ray runs until a close crosses back through the level (cap 15 bars)
+    for (let k = tc + 1; k <= Math.min(b, tc + 15); k++) {
+      if (c[k] == null) { continue; }
+      if ((sig > 0 && c[k] < ac) || (sig < 0 && c[k] > ac)) { end = k; break; }
+    }
+    rays.push({ a: t, b: end, p: ac, color: sig > 0 ? "#13c08a" : "#f0455a" });
+    const t2 = tc + 1;                                                       // the ACTION day: the verdict is known at the confirmation close, so the tradeable arrow belongs on the next bar (enter at its open)
+    if (t2 > b || c[t2] == null) { continue; }                               // action day not on screen yet -> the arrow appears when it exists
+    if (sig > 0) { marks.push({ t: t2, abs: t, v: (l && l[t2] != null) ? l[t2] : c[t2], dir: "up", color: "#13c08a", hollow, dy: 15, r: 5.5, outline: "#e6e6e6" }); }
+    else { marks.push({ t: t2, abs: t, v: (h && h[t2] != null) ? h[t2] : c[t2], dir: "down", color: "#f0455a", hollow, dy: -15, r: 5.5, outline: "#e6e6e6" }); }
+  }
+  return { marks, rays };
+}
 function consolSpansView(c, h, l, a, b) {          // scale-RELATIVE consolidations: the quietest stretches OF THE CURRENT VIEW, at the current bar size
   const K = Math.max(5, Math.round((b - a + 1) / 8));   // detection window = ~1/8 of what you're looking at
   const rng = {}, vals = [];
@@ -1971,8 +2044,12 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   const rGutter = $("showVP").checked && !!inst.h; // split layout: profile in its own right column, all panes aligned
   opts.rGutter = rGutter;
   opts.yLock = yLock;
-  const shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, a, b) : null;   // quiet stretches at THIS bar size (weeks/months)
+  let shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, a, b) : [];   // quiet stretches at THIS bar size (weeks/months)
+  if ($("showAbsorb").checked) { shades = shades.concat(absorbSpansView(agg.o, agg.c, agg.h, agg.l, agg.v, a, b)); }
+  if (!shades.length) { shades = null; }
   opts.shades = shades;
+  if ($("showWallSig").checked) { const ws = wallSignals(agg.o, agg.c, agg.h, agg.l, agg.v, a, b); opts.markers = (opts.markers || []).concat(ws.marks); opts.rays = ws.rays; }   // confirmation arrows + wall-level rays
+  if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, a, b); }
   _selCtx = { a, b, si: agg.si, n: agg.n };        // selection-zoom mapping: weekly/monthly pane bar -> first daily index
   _spx = plotPane($("priceChart"), a, b, opts);
   _svx = plotPane($("volChart"), a, b, { bars: { arr: agg.v, name: "volume (M)", color: "#3a4452", oc: useCandle ? { o: agg.o, c: agg.c } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock() });
@@ -1985,16 +2062,13 @@ function drawStock(t, i, a, b, legs) {
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
     : t + (inst.name ? "  " + inst.name : "") + (inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "");
   const px = inst.px;
-  const sw = stockWindow(a, b); let sa = sw.a; const sb = sw.b;   // the visible window (period buttons / drag / wheel, or default)
+  const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
   const useCandle = $("showCandle").checked && !!(inst.h && inst.l);   // candles at EVERY zoom level (dense high-low bars when zoomed way out; never a flat line)
   const interval = $("stockInterval").value;    // "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday
-  const _wb = !isIntraday() ? wLockBars() : null;                 // width lock: pin px-per-candle -> the visible span adapts (bars -> days at this bar size)
-  if (_wb) { const dpb = interval === "1W" ? 5 : interval === "1M" ? 21 : 1; sa = Math.max(0, sb - _wb * dpb + 1); }
-  _ssa = sa; _ssb = sb;
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
   if (_navTk !== t) { _navBack = []; _navFwd = []; _navTk = t; navBtns(); }   // view history is per-stock — a different name's views make no sense here
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle, $("showVP").checked, $("vpSrc").value, interval, $("showEarn").checked, $("showMacro").checked, $("showConsol").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, useCandle, $("showVP").checked, $("vpSrc").value, interval, $("showEarn").checked, $("showMacro").checked, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     if (isIntraday()) { drawIntradayPanes(inst, t, interval); layoutChartPanes(); }
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
@@ -2052,8 +2126,12 @@ function drawStock(t, i, a, b, legs) {
     priceOpts.macro = macro; priceOpts.macroLabel = true;
     priceOpts.vlines = sigVlines;                            // dotted buy/sell day-lines on the price pane (not just the signal subpane)
     priceOpts.yLock = yLock;
-    const shades = $("showConsol").checked ? consolSpansView(px, inst.h, inst.l, sa, sb) : null;   // scale-relative consolidation shading
+    let shades = $("showConsol").checked ? consolSpansView(px, inst.h, inst.l, sa, sb) : [];   // scale-relative consolidation shading
+    if ($("showAbsorb").checked && inst.o && inst.vol) { shades = shades.concat(absorbSpansView(inst.o, px, inst.h, inst.l, inst.vol, sa, sb)); }
+    if (!shades.length) { shades = null; }
     priceOpts.shades = shades;
+    if ($("showWallSig").checked && inst.o && inst.vol) { const ws = wallSignals(inst.o, px, inst.h, inst.l, inst.vol, sa, sb); for (const mk of ws.marks) { markers.push(mk); } priceOpts.rays = ws.rays; }   // confirmation arrows + wall-level rays
+    if ($("showTrend").checked) { priceOpts.ribbon = trendRibbonView(px, sa, sb); }
     const rGutter = $("showVP").checked && !!inst.h;         // profile on -> split layout: price left, profile in its own right column (every pane reserves it, so bars stay under their candles)
     priceOpts.rGutter = rGutter;
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
@@ -2152,14 +2230,17 @@ $("yLockBtn").addEventListener("click", () => {   // freeze / release the vertic
   $("yLockBtn").classList.toggle("on", !!yLock);
   _stockKey = ""; render();
 });
-$("wLockBtn").addEventListener("click", () => {   // freeze / release the candle width (pan/step/switch keeps px-per-candle; the span adapts)
-  wLock = wLock ? null : (_lastSlotPx ? { px: _lastSlotPx } : null);
-  $("wLockBtn").classList.toggle("on", !!wLock);
-  _stockKey = ""; render();
+$("barLockBtn").addEventListener("click", () => { // freeze / release the bar size (zoom changes only the span; the granularity ladder stays put)
+  barLock = !barLock;
+  $("barLockBtn").classList.toggle("on", barLock);
+  queueSave();
 });
 $("showEarn").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide earnings-announcement lines
 $("showMacro").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide market-wide event lines (FOMC/OpEx/CPI/jobs)
 $("showConsol").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide consolidation shading
+$("showAbsorb").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide absorption bars
+$("showTrend").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide the trend ribbon
+$("showWallSig").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide wall-signal arrows
 $("showVP").addEventListener("change", () => { _stockKey = ""; render(); });   // toggle the volume profile
 $("vpSrc").addEventListener("change", () => { _stockKey = ""; render(); });   // profile source: minute / daily / both
 $("stockInterval").addEventListener("change", () => { navPush(); _intraDays = null; _intra = null; _intraEnd = null; _stockKey = ""; render(); });   // manual bar-size change: default LIVE intraday span, drop cached view
@@ -2202,7 +2283,6 @@ $("stockPeriod").addEventListener("click", e => {                            // 
   _intraEnd = null;                                                           // period presets are trailing windows anchored at the LATEST session
   if (bar && $("stockInterval").value !== bar) { $("stockInterval").value = bar; }
   if (intra) { _intra = null; }                                              // rebuild the intraday view to the requested span
-  if (wLock) { wLock.rebase = true; }                                        // explicit zoom -> the width lock re-bases to whatever this period renders
   redrawStock();
 });
 const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "1Y": 252 };       // time-machine stride in trading days ("page" = one full visible span)
@@ -2293,8 +2373,7 @@ window.addEventListener("mouseup", () => {
   if (s.x1 == null || Math.abs(s.x1 - s.x0) < 8 || !_spx) { return; }        // a shift-click, not a selection
   applySelZoom(Math.round(_spx.invert(Math.min(s.x0, s.x1))), Math.round(_spx.invert(Math.max(s.x0, s.x1))));
 });
-function applySelZoom(pa, pb) {                    // zoom the window to selected pane bars [pa,pb]; bar size rides the same ladder as the wheel
-  if (wLock) { wLock.rebase = true; }              // explicit zoom -> the width lock re-bases to the selection's width
+function applySelZoom(pa, pb) {                    // zoom the window to selected pane bars [pa,pb]; bar size rides the same ladder as the wheel (unless bar-locked)
   const interval = $("stockInterval").value;
   if (isIntraday()) {
     if (!_intra) { return; }
@@ -2303,9 +2382,11 @@ function applySelZoom(pa, pb) {                    // zoom the window to selecte
     const agg = _intra.agg, min = _intra.min;
     const startMin = agg.mi[na], endMin = (nb + 1 < agg.n ? agg.mi[nb + 1] : min.t.length) - 1;
     navPush();                                                               // selection jump -> remember where we were
-    let ni = IV_ORDER.indexOf(interval);
-    while (ni > 0 && Math.round((endMin - startMin + 1) / INTRA_IM[IV_ORDER[ni]]) < 35) { ni--; }   // refine until the selection fills >=35 bars (or 1m)
-    if (IV_ORDER[ni] !== interval && switchIntraSize(IV_ORDER[ni], startMin, endMin)) { return; }
+    if (!barLock) {
+      let ni = IV_ORDER.indexOf(interval);
+      while (ni > 0 && Math.round((endMin - startMin + 1) / INTRA_IM[IV_ORDER[ni]]) < 35) { ni--; }   // refine until the selection fills >=35 bars (or 1m)
+      if (IV_ORDER[ni] !== interval && switchIntraSize(IV_ORDER[ni], startMin, endMin)) { return; }
+    }
     _intra.view = { a: na, b: nb }; redrawStock(); return;
   }
   let da, db;
@@ -2320,7 +2401,7 @@ function applySelZoom(pa, pb) {                    // zoom the window to selecte
   navPush();                                                                 // selection jump -> remember where we were
   stockView = { a: da, b: db };
   const s = db - da + 1;
-  if (s < 35) {                                    // small selection -> intraday bars over those dates (same handoff as wheel zoom-in)
+  if (!barLock && s < 35) {                        // small selection -> intraday bars over those dates (same handoff as wheel zoom-in)
     const perDay = { "4h": 2, "2h": 4, "1h": 7, "15m": 26, "5m": 78, "1m": 390 };
     const size = IV_ORDER.slice().reverse().find(iv => s * perDay[iv] >= 60) || "1m";
     $("stockInterval").value = size;
@@ -2328,7 +2409,8 @@ function applySelZoom(pa, pb) {                    // zoom the window to selecte
     _intraDays = s; _intra = null;
     _stockKey = ""; redrawStock(); return;
   }
-  autoDailyIv(s); redrawStock();
+  if (!barLock) { autoDailyIv(s); }
+  redrawStock();
 }
 window.addEventListener("mousemove", e => {                                  // drag the chart to pan (daily window, or intraday view)
   if (!_panS) { return; }
@@ -2365,9 +2447,8 @@ function switchIntraSize(iv, startMin, endMin) { // re-aggregate the SAME cached
   _stockKey = ""; redrawStock();
   return true;
 }
-$("priceChart").addEventListener("wheel", e => {                             // scroll on the chart to zoom (around the cursor); bar size auto-scales with the zoom
+$("priceChart").addEventListener("wheel", e => {                             // scroll on the chart to zoom (around the cursor); bar size auto-scales with the zoom (unless bar-locked)
   e.preventDefault();
-  if (wLock) { wLock.rebase = true; }                                        // explicit zoom -> the width lock re-bases to the wheeled width
   const rect = $("priceChart").getBoundingClientRect();
   const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 50)));
   const factor = e.deltaY < 0 ? 0.82 : 1.22;
@@ -2379,7 +2460,7 @@ $("priceChart").addEventListener("wheel", e => {                             // 
     if (na < 0) { na = 0; nb = ns - 1; } if (nb > n - 1) { nb = n - 1; na = nb - ns + 1; } na = Math.max(0, na);
     const agg = _intra.agg, min = _intra.min, oi = IV_ORDER.indexOf($("stockInterval").value);
     const startMin = agg.mi[na], endMin = (nb + 1 < agg.n ? agg.mi[nb + 1] : min.t.length) - 1;
-    if (factor > 1 && (nb - na + 1 > 330 || (na === 0 && nb === n - 1))) {   // zooming OUT: coarsen the bars (pan-left is what fetches older history, not zoom)
+    if (!barLock && factor > 1 && (nb - na + 1 > 330 || (na === 0 && nb === n - 1))) {   // zooming OUT: coarsen the bars (pan-left is what fetches older history, not zoom)
       if (oi < IV_ORDER.length - 1 && switchIntraSize(IV_ORDER[oi + 1], startMin, endMin)) { return; }
       if (oi === IV_ORDER.length - 1) {                                     // beyond 4h -> hand off to the DAILY chart over the same dates
         const d0 = _etParts(min.t[startMin]).date, d1 = _etParts(min.t[endMin]).date;
@@ -2389,7 +2470,8 @@ $("priceChart").addEventListener("wheel", e => {                             // 
         autoDailyIv(ib - ia + 1); _stockKey = ""; redrawStock(); return;
       }
     }
-    if (factor < 1 && nb - na + 1 < 35 && oi > 0 && switchIntraSize(IV_ORDER[oi - 1], startMin, endMin)) { return; }   // zooming IN: finer size (down to 1m)
+    if (barLock && factor > 1 && na === 0 && nb === n - 1) { extendIntraday(); }   // locked zoom-out at the fetched wall -> buffer older bars instead of coarsening
+    if (!barLock && factor < 1 && nb - na + 1 < 35 && oi > 0 && switchIntraSize(IV_ORDER[oi - 1], startMin, endMin)) { return; }   // zooming IN: finer size (down to 1m)
     _intra.view = { a: na, b: nb }; redrawStock(); return;
   }
   const N = dates.length, lim = quizMax(), span = _ssb - _ssa + 1, anchor = _ssa + frac * span;
@@ -2399,7 +2481,7 @@ $("priceChart").addEventListener("wheel", e => {                             // 
   if (na !== _ssa || nb !== _ssb) {
     stockView = { a: na, b: nb };
     const s = nb - na + 1;
-    if (factor < 1 && s < 35 && $("stockInterval").value === "1D") {         // zooming IN past daily resolution -> intraday bars over THESE dates (any era; that period's minutes fetch on demand)
+    if (!barLock && factor < 1 && s < 35 && $("stockInterval").value === "1D") {   // zooming IN past daily resolution -> intraday bars over THESE dates (any era; that period's minutes fetch on demand)
       const perDay = { "4h": 2, "2h": 4, "1h": 7, "15m": 26, "5m": 78, "1m": 390 };
       const size = IV_ORDER.slice().reverse().find(iv => s * perDay[iv] >= 60) || "1m";
       $("stockInterval").value = size;
@@ -2407,7 +2489,8 @@ $("priceChart").addEventListener("wheel", e => {                             // 
       _intraDays = s; _intra = null;
       _stockKey = ""; redrawStock(); return;
     }
-    autoDailyIv(s); redrawStock();
+    if (!barLock) { autoDailyIv(s); }
+    redrawStock();
   }
 }, { passive: false });
 $("stockClose").addEventListener("click", () => { selectedTicker = null; if (_quiz) { _quiz = null; quizBar(); } render(); });
@@ -2514,11 +2597,11 @@ $("splitter").addEventListener("mousedown", e => {
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showEarn", "showMacro", "showConsol", "showVP", "vpSrc", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showCandle", "showEarn", "showMacro", "showConsol", "showAbsorb", "showWallSig", "showTrend", "showVP", "vpSrc", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.sidePx = sidePx; v.stockH = stockH; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.wLock = wLock;
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.sidePx = sidePx; v.stockH = stockH; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock;
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
 let _saveT = null;
@@ -2541,7 +2624,7 @@ function loadView() {
   if (typeof v.stockH === "number") { stockH = v.stockH; }
   if (typeof v.vpGutW === "number") { vpGutW = v.vpGutW; }
   if (v.yLock && typeof v.yLock.lo === "number" && v.yLock.tk) { yLock = v.yLock; $("yLockBtn").classList.add("on"); }
-  if (v.wLock && typeof v.wLock.px === "number" && v.wLock.px > 0) { wLock = { px: v.wLock.px }; $("wLockBtn").classList.add("on"); }
+  if (v.barLock === true) { barLock = true; $("barLockBtn").classList.add("on"); }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   syncStrategyInd();                                          // make sure the strategy's own MACD is on the chart after a restore too
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
@@ -2823,6 +2906,36 @@ function quizBar() {
   }
 }
 $("quizBtn").addEventListener("click", startQuiz);
+
+// --- wall-signal case browser: flip through random firings anywhere in the universe ---
+let _wallCaseCache = {}, _wallLast = "";           // per-stock firing lists, scanned lazily on first visit
+function wallCaseJump() {
+  for (let tries = 0; tries < 60; tries++) {
+    const s = stocks[Math.floor(Math.random() * stocks.length)];
+    if (!(s.o && s.h && s.l && s.px && s.vol)) { continue; }
+    let cases = _wallCaseCache[s.t];
+    if (cases === undefined) {
+      const ws = wallSignals(s.o, s.px, s.h, s.l, s.vol, 21, dates.length - 1);
+      cases = ws.marks.map(mk => ({ t: mk.abs, dir: mk.dir, hollow: mk.hollow }));     // center each case on its absorption bar
+      _wallCaseCache[s.t] = cases;
+    }
+    if (!cases.length) { continue; }
+    const cs = cases[Math.floor(Math.random() * cases.length)], key = s.t + "|" + cs.t;
+    if (key === _wallLast && tries < 59) { continue; }                       // don't serve the same case twice in a row
+    _wallLast = key;
+    if (_quiz) { _quiz = null; quizBar(); }                                  // a case jump is incompatible with an open quiz round
+    $("showWallSig").checked = true; $("showAbsorb").checked = true;         // the whole point is observing the setup
+    navPush();
+    selectedTicker = s.t;
+    $("stockInterval").value = "1D"; _intra = null; _intraEnd = null; _intraDays = null;
+    stockView = { a: Math.max(0, cs.t - 45), b: Math.min(dates.length - 1, cs.t + 25) };   // press context left, resolution context right
+    _stockKey = ""; render();
+    $("status").textContent = "wall case: " + s.t + " · " + (cs.dir === "up" ? "LONG" : "SHORT") + " " + (cs.hollow ? "breakout (wall broke)" : "bounce (wall held)") + " · absorbed " + dates[cs.t];
+    return;
+  }
+  $("status").textContent = "no wall-signal firing found in 60 draws — press again";
+}
+$("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
 // --- ticker search: flash the box on the map, pin any loaded name, or FETCH any US symbol on demand ---
 function fetchTicker(q) {                          // any-symbol search: daily bars + ref + earnings via the server (cache-first); chart-only extra for this session
