@@ -9,7 +9,8 @@ Behavior:
     (incremental: SPY sets the calendar, grouped-daily fills the universe) and rebuild;
   - if Polygon can't be reached (offline / not posted yet), serve the cached data and
     mark the target so we don't retry it until a newer session appears;
-  - if only the builder changed, rebuild data.js from the cache (no network);
+  - if the builder changed OR the cache is newer than data.js (an out-of-band
+    fetch, or a synced cache from the other machine), rebuild it (no network);
   - otherwise serve what's there. All open-time reads are local unless a NEW session
     is genuinely available.
 """
@@ -31,7 +32,14 @@ def rebuild_datajs():
 
 def datajs_stale():
     dj = HERE / "data.js"
-    return (not dj.exists()) or (BUILDER.stat().st_mtime > dj.stat().st_mtime)
+    if not dj.exists():
+        return True
+    djm = dj.stat().st_mtime
+    if BUILDER.stat().st_mtime > djm:            # builder code changed -> rebuild
+        return True
+    import polygon_fetch as pf                   # cache advanced out-of-band (a direct polygon_fetch run, or the other machine's synced cache)? SPY.json is the calendar anchor -- rewritten on every new session, so a newer SPY.json than data.js means the cache is ahead of the browser file.
+    spy = pf.CACHE / "SPY.json"
+    return spy.exists() and spy.stat().st_mtime > djm
 
 
 def main():
