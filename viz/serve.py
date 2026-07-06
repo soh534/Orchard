@@ -20,7 +20,7 @@ from threading import Lock, Thread, Timer
 import refresh   # same directory
 
 HERE = Path(__file__).resolve().parent
-PORT = int(os.environ.get("PORT") or 8765)   # honor an assigned port (preview/autoPort); default 8765
+PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 
 # Browser-liveness state for the auto-exit watchdog (launch.bat mode): the page
@@ -83,7 +83,7 @@ def _daily_payload(tk):
             "shares": ref.get("shares"), "mcap": ref.get("mcap"), "dates": dts,
             "o": [r.get("o") for r in rows], "h": [r.get("h") for r in rows],
             "l": [r.get("l") for r in rows], "c": [r.get("c") for r in rows],
-            "v": [r.get("v") for r in rows], "earnDates": sorted(set(earn_dates))}
+            "v": [r.get("v") for r in rows], "vw": [r.get("vw") for r in rows], "earnDates": sorted(set(earn_dates))}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -104,6 +104,33 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1
 
     def do_POST(self):
+        # Persist a searched ticker to the permanent watchlist (researchv2/watchlist.txt) so it
+        # survives across sessions; a later data.js rebuild picks it up (its bars are already cached
+        # from the /daily search). Appended, deduped, one per line.
+        if self.path.startswith("/watchlist"):
+            import re
+            from urllib.parse import urlparse, parse_qs
+            with _hb_lock:                                    # active user action -> keep the watchdog off
+                _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
+            tk = (parse_qs(urlparse(self.path).query).get("add") or [""])[0].strip().upper()
+            wf = HERE.parent / "researchv2" / "watchlist.txt"
+            if not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", tk):
+                body = json.dumps({"error": "bad ticker"}).encode()
+                self.send_response(400)
+            else:
+                lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
+                have = {l.strip().upper() for l in lines if l.strip() and not l.strip().startswith("#")}
+                if tk not in have:
+                    with wf.open("a", encoding="utf-8") as f:
+                        f.write(tk + "\n")
+                    have.add(tk)
+                body = json.dumps({"ok": True, "added": tk, "watchlist": sorted(have)}).encode()
+                self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         # pagehide beacon: the (last) tab is closing -> arm a short exit fuse.
         # A reload or a surviving tab cancels it with its next request/heartbeat.
         if self.path.startswith("/bye"):

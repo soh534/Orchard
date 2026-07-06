@@ -75,18 +75,43 @@ def _grouped(date, key):
     return _get(url, key).get("results", []) or []
 
 
-def _append_bar(ticker, bar):
+def _append_bar(ticker, bar, key=None):
     f = CACHE / f"{ticker}.json"
     rows = json.loads(f.read_text()) if f.exists() else []
     if any(r["t"] == bar["t"] for r in rows[-6:]):     # dedup the recent tail
         return
+    prev, cur = (rows[-1].get("c") if rows else None), bar.get("c")
+    if key and prev and cur and prev > 0 and cur > 0 and max(prev / cur, cur / prev) >= 1.9:
+        # A >=1.9x overnight jump = a stock split the grouped-daily append can't back-adjust
+        # (the new day is post-split but the cached HISTORY isn't re-adjusted). Re-fetch the full
+        # ADJUSTED series — authoritative: a real split comes back correctly back-adjusted, a real
+        # crash (a dying stock's -50% day) comes back unchanged. No heuristic split-vs-crash guess.
+        try:
+            full = fetch_one(ticker, key)
+            if full:
+                f.write_text(json.dumps(full))
+                print(f"  {ticker}: {max(prev/cur, cur/prev):.1f}x jump {prev:.1f}->{cur:.1f} — re-fetched full adjusted history")
+                return
+        except Exception as e:
+            print(f"  {ticker}: jump re-fetch failed ({str(e)[:60]}) — appended raw")
     rows.append({k: bar[k] for k in ("v", "vw", "o", "c", "h", "l", "t", "n") if k in bar})
     f.write_text(json.dumps(rows))
 
 
+def _watchlist():
+    """Watchlist extras (researchv2/watchlist.txt) — charted on demand, but the bulk
+    refresh must keep them current too, or they silently lag the S&P universe."""
+    wf = Path(__file__).resolve().parent / "watchlist.txt"
+    if not wf.exists():
+        return []
+    return [s for s in (l.strip().upper() for l in wf.read_text(encoding="utf-8").splitlines())
+            if s and not s.startswith("#")]
+
+
 def update_to(target):
     """Append missing sessions (cache_last+1 .. target) FROM POLYGON: SPY fixes the
-    real trading days, grouped-daily fills the universe for each. Returns new last date."""
+    real trading days, grouped-daily fills the universe AND the watchlist for each.
+    Returns new last date."""
     key = _key()
     last = cache_last_date()
     if last is None or last >= target:
@@ -94,13 +119,30 @@ def update_to(target):
     fr = (last + _dt.timedelta(days=1)).isoformat()
     spy_new = fetch_one_range("SPY", fr, target.isoformat(), key)
     for bar in spy_new:
-        _append_bar("SPY", bar)
+        _append_bar("SPY", bar, key)
+    watch = _watchlist()
     p2o = {t.replace("-", "."): t for t in universe()}
+    for t in watch:                                    # watchlist extras ride the same grouped fill as the S&P universe
+        p2o.setdefault(t.replace("-", "."), t)
     for bar in spy_new:                                # one grouped call per real trading day
         d = pd.to_datetime(bar["t"], unit="ms").date()
         for b in _grouped(d.isoformat(), key):
             if b.get("T") in p2o:
-                _append_bar(p2o[b["T"]], b)
+                _append_bar(p2o[b["T"]], b, key)
+    for t in watch:                                    # OTC/foreign extras aren't in the us-stocks grouped set -> top up individually
+        f = CACHE / f"{t}.json"
+        cur = None
+        if f.exists():
+            rows = json.loads(f.read_text())
+            if rows:
+                cur = pd.to_datetime(max(r["t"] for r in rows), unit="ms").date()
+        if cur is None or cur < target:
+            try:
+                full = fetch_one(t, key)
+                if full:
+                    f.write_text(json.dumps(full))
+            except Exception as e:
+                print(f"  {t}: extra top-up failed ({str(e)[:50]})")
     return cache_last_date()
 
 
