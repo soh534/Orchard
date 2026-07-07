@@ -50,6 +50,17 @@ def _daily_payload(tk):
         key = pf._key()
         af.write_text(_json.dumps(pf.fetch_one(tk, key)))
     rows = _json.loads(af.read_text())
+    if rows:                                     # cache-first must not mean STALE-forever: if the tail is behind the latest expected session, refetch the full adjusted series (one request; also picks up splits)
+        last = pd.to_datetime(max(r["t"] for r in rows), unit="ms").date()
+        if last < pf.latest_expected_session():
+            try:
+                key = key or pf._key()
+                fresh = pf.fetch_one(tk, key)
+                if fresh and len(fresh) >= len(rows):   # a delisted name comes back unchanged-or-shorter — keep the cache and stop re-asking
+                    af.write_text(_json.dumps(fresh))
+                    rows = fresh
+            except Exception:
+                pass                             # offline -> serve the cache
     if not rows or len(rows) < 5:                # 0-1 bar shell records = not a real US listing (Polygon covers US symbols only)
         raise RuntimeError(f"no usable US daily history for {tk} (Polygon covers US-listed symbols)")
 
@@ -112,9 +123,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             with _hb_lock:                                    # active user action -> keep the watchdog off
                 _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
-            tk = (parse_qs(urlparse(self.path).query).get("add") or [""])[0].strip().upper()
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("add") or [""])[0].strip().upper()
+            rm = (q.get("remove") or [""])[0].strip().upper()
             wf = HERE.parent / "researchv2" / "watchlist.txt"
-            if not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", tk):
+            if rm and re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", rm):     # remove: rewrite without that name (comments kept)
+                lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
+                kept = [l for l in lines if l.split("#", 1)[0].strip().upper() != rm]
+                wf.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+                have = {l.split("#", 1)[0].strip().upper() for l in kept if l.split("#", 1)[0].strip()}
+                body = json.dumps({"ok": True, "removed": rm, "watchlist": sorted(have)}).encode()
+                self.send_response(200)
+            elif not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", tk):
                 body = json.dumps({"error": "bad ticker"}).encode()
                 self.send_response(400)
             else:
@@ -143,6 +163,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
+        # The live watchlist (researchv2/watchlist.txt) — the ONE store for every watched
+        # name. The viz syncs from this at load so a just-added name shows without a rebuild.
+        if self.path.startswith("/watchlist"):
+            wf = HERE.parent / "researchv2" / "watchlist.txt"
+            names = []
+            if wf.exists():
+                for l in wf.read_text(encoding="utf-8").splitlines():
+                    s = l.split("#", 1)[0].strip().upper()
+                    if s:
+                        names.append(s)
+            body = json.dumps({"watchlist": sorted(set(names))}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
         # viz doesn't have loaded (search box beyond the S&P universe).
         if self.path.startswith("/daily"):
@@ -293,7 +330,7 @@ def main():
     _free_port(PORT)        # take over cleanly: kill any stale predecessor first
     handler = partial(Handler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("", PORT), handler)
-    if "--open" in sys.argv or "--watchdog" in sys.argv:   # launch.bat mode: auto-exit with the browser (manual/preview runs keep running forever)
+    if "--watchdog" in sys.argv:   # OPT-IN only. Edge puts idle tabs to SLEEP (timers fully suspended -> heartbeat dies), so the --open auto-exit killed the server overnight and the morning refresh hit a dead server. _free_port already prevents stacking; the default is: stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
     # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
     # cached page without contacting the server (it caches "/" hard and won't even
@@ -301,7 +338,7 @@ def main():
     open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
     if "--open" in sys.argv:
         Timer(0.6, lambda: _open_browser(open_url)).start()
-    auto = "auto-exits when the browser closes; " if ("--open" in sys.argv or "--watchdog" in sys.argv) else ""
+    auto = "auto-exits when the browser closes; " if "--watchdog" in sys.argv else ""
     print(f"Market Explorer at http://localhost:{PORT}/  ({auto}Ctrl-C to stop)")
     try:
         server.serve_forever()

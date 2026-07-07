@@ -24,6 +24,8 @@
   #search::placeholder { text-transform: none; color: #6b7480; }
   .wchip { display: inline-block; margin-left: 5px; padding: 1px 6px; font-size: 11px; color: #c8b6ff; background: #241f33; border: 1px solid #3a3350; border-radius: 10px; cursor: pointer; }
   .wchip:hover { background: #2e2842; color: #e0d4ff; }
+  .wchip-tmp { border-style: dashed; border-color: #5a5470; color: #8f88a3; background: transparent; }   /* session-fetched, NOT saved — dies on refresh unless ☆'d */
+  .wchip-tmp:hover { color: #b0a8c6; background: #241f33; }
   .wbadge { font-size: 10px; color: #c8b6ff; background: #241f33; border: 1px solid #3a3350; border-radius: 8px; padding: 0 5px; margin-left: 6px; vertical-align: middle; }
   #legbar { width: 90px; height: 10px; border-radius: 3px;
             background: linear-gradient(to right, #f0455a, #262b33, #13c08a); }
@@ -228,9 +230,10 @@
    </div>
    <div class="hrow">
     <span id="stockFollow"></span>
-    <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to your quick-access watchlist. S&P members are saved as favorites in this browser; non-S&P names are appended to researchv2/watchlist.txt (needs the launch.bat server) so their data survives a rebuild.">☆ watchlist</button>
+    <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the volume pane in DOLLAR volume (per-bar VWAP × shares, $M) instead of share count — turnover (売買代金), the default on Japanese platforms and shown on Bloomberg. Measures money changing hands, so bars stay comparable across price eras (a 6× price run makes share volume understate late-period activity) and across stocks."><input type="checkbox" id="volDollar"> $vol</label>
     <span class="hgrp"><span class="glbl">profile</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y."><input type="checkbox" id="showVP"> on</label>
       <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), or impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open). Minute bars on intraday (close as the dollar-vol price), daily bars on daily/weekly/monthly."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option></select>
@@ -298,9 +301,9 @@
 <script>
 const D = window.MARKET_DATA;
 const stocks = D.stocks, dates = D.dates, extras = D.extras || [];   // extras = chart-only watchlist names (NOT in the treemap or the strategy universe)
-const _permWatch = new Set(extras.map(s => s.t));   // the PERMANENT watchlist (from watchlist.txt, baked into data.js); session-fetched extras aren't in here until "☆ watchlist" persists them
-const _favs = new Set((() => { try { return JSON.parse(localStorage.getItem("orchard.viz.favs")) || []; } catch (e) { return []; } })());   // client-side favorites — quick-access chips for ANY name (incl. S&P members, which don't go in watchlist.txt since their data is already in the universe)
-function saveFavs() { try { localStorage.setItem("orchard.viz.favs", JSON.stringify([..._favs])); } catch (e) {} }
+const _permWatch = new Set(D.watch || extras.map(s => s.t));   // the ONE watchlist: researchv2/watchlist.txt (git-synced, machine- and port-independent). S&P members included — baked into data.js as D.watch, synced live from the server below. Session-fetched extras are NOT in here until "☆ watchlist" persists them.
+fetch("/watchlist").then(r => r.json()).then(d => { if (d.watchlist) { _permWatch.clear(); for (const t of d.watchlist) { _permWatch.add(t); } renderWatchlist(); } }).catch(() => {});   // the server file is AUTHORITATIVE — REPLACE the baked list (don't union), so an add AND a remove both survive a browser refresh without waiting for the nightly data.js rebuild
+try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
 // benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
 const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};  // o = SPY open (open-to-open, like the strategies)
 const INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } for (const s of extras) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);   // extras are chartable/searchable but never treemap boxes
@@ -1283,6 +1286,12 @@ function effortSeries(arr, a, b) {                 // volume vs the MEDIAN of th
   return out;
 }
 function candleNet() { const v = $("viewMode").value; return v === "hollow" || v === "gapless"; }   // in these views candles are colored by close-vs-PREVIOUS-close (net move); volume + impact follow suit
+function volArr(v, vw, c) {                        // volume-pane series: shares (M), or DOLLAR volume ($M = M-shares × per-bar VWAP, close fallback) when $vol is on — turnover, comparable across price eras
+  if (!$("volDollar").checked || !v) { return v; }
+  return v.map((x, i) => x == null ? null : x * (vw && vw[i] != null ? vw[i] : (c && c[i] != null ? c[i] : 0)));
+}
+function volName() { return $("volDollar").checked ? "$ volume (M)" : "volume (M)"; }
+function volFmt() { return $("volDollar").checked ? (v => "$" + fmtNum(v) + "M") : (v => fmtNum(v) + "M"); }
 function candleColUp(C, O, t) {                    // is bar t "up" per the active view's candle coloring? (net for hollow/gapless, session otherwise)
   if (candleNet()) { for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { return C[t] >= C[k]; } } return (O && O[t] != null) ? C[t] >= O[t] : true; }
   return (O && O[t] != null) ? C[t] >= O[t] : true;
@@ -1322,7 +1331,7 @@ function effortPct(arr, t) {                       // percentile of bar t's volu
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
   const svg = d3.select(svgEl), W0 = svgEl.clientWidth || 256, H0 = svgEl.clientHeight || 80;
-  const pt = 14, pb = 14, pl = 44, pr = 6;
+  const pt = 14, pb = 14, pl = 44, pr = 30;        // pr gives the last candle real breathing room off the monitor edge (mirrors the left label gutter's air)
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
@@ -1782,7 +1791,8 @@ function ensureVP(tk, aDate, bDate) {             // {bars} if ready, {err} if i
     fetch("/minutes?ticker=" + encodeURIComponent(w.tk) + "&start=" + w.a + "&end=" + w.b, { signal: ctrl.signal })
       .then(r => r.json())
       .then(d => { clearTimeout(to); _vpBusy = null; if (d.error) { _vpErr[w.key] = "volume profile: " + d.error; } else if (d.h) { _vpBars[w.key] = { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v }; } redrawStock(); })
-      .catch(() => { clearTimeout(to); _vpBusy = null; _vpErr[w.key] = "volume profile unavailable (timed out)"; redrawStock(); });
+      .catch(() => { clearTimeout(to); _vpBusy = null; _vpErr[w.key] = "volume profile: first fetch is caching minute data — retrying…"; redrawStock();
+        setTimeout(() => { delete _vpErr[w.key]; redrawStock(); }, 4000); });   // the server keeps caching month-by-month even after the abort, so a retry resumes from disk and converges — never a dead permanent "timed out"
   }, 250);
   return { loading: true };
 }
@@ -2049,7 +2059,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   if ($("showShelves").checked) { opts.shelves = shelfRays(agg.o, agg.c, agg.vw, agg.v, va, vb); }   // heavy-volume VWAP shelves (cohort cost-basis levels)
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, va, vb); }
   _spx = plotPane($("priceChart"), va, vb, opts);
-  _svx = plotPane($("volChart"), va, vb, { bars: { arr: agg.v.map(v => v / 1e6), name: "volume (M)", color: "#3a4452", oc: _vm !== "line" ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock() });
+  _svx = plotPane($("volChart"), va, vb, { bars: { arr: volArr(agg.v.map(v => v / 1e6), agg.vw, agg.c), name: volName(), color: "#3a4452", oc: _vm !== "line" ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock() });
   buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6) }), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently)
 }
 function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
@@ -2321,7 +2331,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, a, b); }
   _selCtx = { a, b, si: agg.si, n: agg.n };        // selection-zoom mapping: weekly/monthly pane bar -> first daily index
   _spx = plotPane($("priceChart"), a, b, opts);
-  _svx = plotPane($("volChart"), a, b, { bars: { arr: agg.v, name: "volume (M)", color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: v => fmtNum(v) + "M", xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock() });
+  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock() });
   buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label, rGutter });   // MACD/RSI/derivative subpanes on the weekly/monthly bars
 }
 function drawStock(t, i, a, b, legs) {
@@ -2331,9 +2341,16 @@ function drawStock(t, i, a, b, legs) {
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
     : t + (inst.name ? "  " + inst.name : "") + (inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "");
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name
-  const _persisted = inst.extra ? _permWatch.has(t) : _favs.has(t);   // non-S&P: saved to watchlist.txt · S&P: in favorites
-  const _canWatch = !!(!_persisted && !(_quiz && !_quiz.revealed));   // any chartable name not already on the watchlist -> offer to add it
-  $("watchAdd").style.display = _canWatch ? "" : "none"; if (_canWatch) { $("watchAdd").dataset.tk = t; }
+  const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
+  const _canWatch = !(_quiz && !_quiz.revealed);     // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove)
+  $("watchAdd").style.display = _canWatch ? "" : "none";
+  if (_canWatch) {
+    const wa = $("watchAdd");
+    wa.dataset.tk = t; wa.dataset.mode = _persisted ? "remove" : "add";
+    wa.textContent = _persisted ? "★ remove" : "☆ watchlist";
+    wa.title = _persisted ? ("remove " + t + " from the watchlist (researchv2/watchlist.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
+                          : "add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, git-synced across machines. Failures are loud (NOT SAVED), never a silent local-only save.";
+  }
   const px = inst.px;
   const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && !!(inst.h && inst.l), useCurves = vm === "curves" && !!(inst.h && inst.l);   // candles/hollow/gapless/curves at EVERY zoom level; curves = one O→H→L→C stroke per bar
@@ -2418,7 +2435,7 @@ function drawStock(t, i, a, b, legs) {
     const rGutter = $("showVP").checked && !!inst.h;         // profile on -> split layout: price left, profile in its own right column (every pane reserves it, so bars stay under their candles)
     priceOpts.rGutter = rGutter;
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
-    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: inst.vol, name: "volume (M)", color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: v => fmtNum(v) + "M", earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock() }) : null;
+    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock() }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     buildSubpanes(inst, sa, sb, { sigVlines, earn, macro, rGutter });   // MACD/RSI/derivative subpanes on the daily bars
     layoutChartPanes();
@@ -2507,6 +2524,7 @@ $("indChips").addEventListener("click", e => {
   renderChips(); _stockKey = ""; render();
 });
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
+$("volDollar").addEventListener("change", () => { _stockKey = ""; render(); });   // volume pane: shares <-> dollar volume (turnover)
 $("viewMode").addEventListener("change", e => { e.target.blur(); _stockKey = ""; render(); });   // candles <-> line <-> curves
 $("yLockBtn").addEventListener("click", () => {   // freeze / release the vertical price range (scrub without rescaling)
   if (yLock) { yLock = null; }
@@ -2858,7 +2876,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "viewMode", "showEarn", "showMacro", "showConsol", "showAbsorb", "showWallSig", "showWallSig2", "showTrend", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "volDollar", "viewMode", "showEarn", "showMacro", "showConsol", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -3223,29 +3241,38 @@ window.addEventListener("keydown", e => {
 // --- watchlist chips (chart-only names outside the S&P) ---
 function renderWatchlist() {
   const seen = new Set(), items = [];
-  for (const s of extras) { if (!seen.has(s.t)) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — not in the S&P 500" }); } }   // non-S&P extras (watchlist.txt)
-  for (const t of _favs) { if (!seen.has(t) && INSTR[t]) { seen.add(t); items.push({ t, tip: INSTR[t].name || t }); } }                       // S&P favorites (localStorage)
+  for (const t of _permWatch) { if (!seen.has(t)) { seen.add(t); const inst = INSTR[t]; items.push({ t, tip: (inst ? (inst.name || t) : t + " — data loads on click") + (inst && inst.extra ? " — not in the S&P 500" : ""), saved: true }); } }   // the saved watchlist (watchlist.txt): rendered even if the name isn't baked into data.js yet (added since the last rebuild) — clicking fetches it
+  for (const s of extras) { if (!seen.has(s.t) && s.session) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — SESSION ONLY, NOT SAVED: click the chart's ☆ to keep it", saved: false }); } }   // session-fetched chips only (s.session) — a baked extra that was REMOVED from the watchlist must not sneak back as a chip
   items.sort((a, b) => a.t.localeCompare(b.t));   // alphabetical
-  $("watchlist").innerHTML = items.map(s => `<span class="wchip" data-tk="${s.t}" title="${s.tip}">${s.t}</span>`).join("");
+  $("watchlist").innerHTML = items.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${s.t}</span>`).join("");
 }
 $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
-  if (c) { selectedTicker = c.dataset.tk; render(); }
+  if (!c) { return; }
+  const tk = c.dataset.tk;
+  if (INSTR[tk] && INSTR[tk].px) { selectedTicker = tk; render(); }
+  else { fetchTicker(tk); }                        // saved name not yet baked into data.js — fetch on demand
 });
 $("watchAdd").addEventListener("click", e => {
-  const tk = e.currentTarget.dataset.tk, inst = INSTR[tk]; if (!tk || !inst) { return; }
-  if (inst.extra) {                                              // non-S&P: persist to watchlist.txt (needs the server) so its DATA survives a rebuild
-    $("status").textContent = tk + ": adding to watchlist…";
-    fetch("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })
+  const tk = e.currentTarget.dataset.tk, mode = e.currentTarget.dataset.mode; if (!tk || !INSTR[tk]) { return; }
+  if (mode === "remove") {
+    fetch("/watchlist?remove=" + encodeURIComponent(tk), { method: "POST" })
       .then(r => r.json())
       .then(d => {
-        if (d.ok) { _permWatch.add(tk); $("watchAdd").style.display = "none"; renderWatchlist(); $("status").textContent = tk + " added to your watchlist (permanent)"; }
-        else { $("status").textContent = tk + ": " + (d.error || "add failed"); }
+        if (d.ok) { _permWatch.delete(tk); renderWatchlist(); _stockKey = ""; render(); $("status").textContent = tk + " removed from the watchlist"; }   // re-render flips the button back to ☆ (and a session-fetched name reverts to a dashed chip)
+        else { $("status").textContent = tk + ": NOT REMOVED — " + (d.error || "failed"); }
       })
-      .catch(() => { $("status").textContent = tk + ": watchlist add failed (needs the launch.bat server)"; });
-  } else {                                                       // S&P member: client-side favorite (data's already in the universe, no server needed)
-    _favs.add(tk); saveFavs(); $("watchAdd").style.display = "none"; renderWatchlist(); $("status").textContent = tk + " added to your watchlist";
+      .catch(() => { $("status").textContent = tk + ": NOT REMOVED — watchlist server unreachable"; });
+    return;
   }
+  $("status").textContent = tk + ": adding to watchlist…";
+  fetch("/watchlist?add=" + encodeURIComponent(tk), { method: "POST" })   // ONE path for every name (S&P or not): the server file, or a loud failure — never a silent local-only save
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok) { _permWatch.add(tk); renderWatchlist(); _stockKey = ""; render(); $("status").textContent = tk + " saved to the watchlist (watchlist.txt — permanent, syncs across machines)"; }   // re-render flips the button to ★ remove
+      else { $("status").textContent = tk + ": NOT SAVED — " + (d.error || "add failed"); }
+    })
+    .catch(() => { $("status").textContent = tk + ": NOT SAVED — watchlist server unreachable"; });
 });
 renderWatchlist();
 
@@ -3368,7 +3395,7 @@ function fetchTicker(q) {                          // any-symbol search: daily b
       const earn = (d.earnDates || []).map(ds => { const i = DI.has(ds) ? DI.get(ds) : bis(ds); return (i > 0 && i < N) ? i - 0.5 : null; }).filter(x => x != null);   // gap before the reaction session
       const inst = { t: d.t, name: d.name, sector: d.sector, shares: d.shares, mcap: d.mcap, px, o, h, l, vol, vw, mfm, earn, extra: true };
       INSTR[d.t] = inst;
-      if (!extras.some(s => s.t === d.t)) { extras.push(inst); renderWatchlist(); }   // session chip; add to researchv2/watchlist.txt to make it permanent
+      if (!extras.some(s => s.t === d.t)) { inst.session = true; extras.push(inst); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
       selectedTicker = d.t; _stockKey = ""; render();   // keep the current window/period — the searched stock shows the same dates
       $("status").textContent = d.t + " loaded (session only — add to watchlist.txt to keep)";
     })
