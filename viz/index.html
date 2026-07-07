@@ -233,7 +233,7 @@
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
-    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the volume pane in DOLLAR volume (per-bar VWAP × shares, $M) instead of share count — turnover (売買代金), the default on Japanese platforms and shown on Bloomberg. Measures money changing hands, so bars stay comparable across price eras (a 6× price run makes share volume understate late-period activity) and across stocks."><input type="checkbox" id="volDollar"> $vol</label>
+    <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <span class="hgrp"><span class="glbl">profile</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y."><input type="checkbox" id="showVP"> on</label>
       <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), or impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open). Minute bars on intraday (close as the dollar-vol price), daily bars on daily/weekly/monthly."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option></select>
@@ -1390,8 +1390,13 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const r = svg.append("rect").attr("x", Math.round(x(t) - bw / 2)).attr("width", bwW).attr("y", y(vv)).attr("height", y(0) - y(vv)).attr("fill", col).attr("opacity", op);
       if (e != null && e >= 3) { r.attr("stroke", "#ffd24a").attr("stroke-width", 1); }        // record effort: gold rim
     } }
-  if (hist) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw));   // same integer width as the candle bodies + volume bars, so impact/MACD bars line up under their candles
-    for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; } svg.append("rect").attr("x", Math.round(x(t) - bw / 2)).attr("width", bwW).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", (opts.histCol && opts.histCol[t]) || (vv >= 0 ? "#1d7a5e" : "#7a2b3a")); } }
+  if (hist) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw)), hEff = opts.histEffort;   // same integer width as the candle bodies + volume bars, so impact/MACD bars line up under their candles
+    for (let t = a; t <= b; t++) { const vv = hist[t]; if (vv == null) { continue; }
+      const e = hEff ? hEff[t] : null;                 // when the volume pane's effort is passed (impact pane): mute normal bars so the heavy-volume ones pop, matching the volume highlight
+      const op = hEff ? (e != null && e >= 2 ? 0.95 : 0.55) : 1;   // 0.55 muted / 0.95 highlighted — same contrast as the volume pane's candle-colored bars
+      const r = svg.append("rect").attr("x", Math.round(x(t) - bw / 2)).attr("width", bwW).attr("y", Math.min(y(0), y(vv))).attr("height", Math.abs(y(vv) - y(0))).attr("fill", (opts.histCol && opts.histCol[t]) || (vv >= 0 ? "#1d7a5e" : "#7a2b3a")).attr("opacity", op);
+      if (e != null && e >= 3) { r.attr("stroke", "#ffd24a").attr("stroke-width", 1); }   // record-effort: same gold rim as the volume pane
+    } }
   if (opts.curves) {                               // curvy mode: one smooth stroke per bar — in at OPEN, up to HIGH, down to LOW, out at CLOSE (the H-then-L order is a drawing convention; OHLC doesn't record the true path)
     const cv = opts.curves, pts = [];
     for (let t = a; t <= b; t++) {
@@ -1490,7 +1495,16 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     svg.append("text").attr("x", W0 - pr - 2).attr("y", Math.max(pt + 18, y(p.pocPrice) + 11)).attr("text-anchor", "end").attr("fill", col).attr("font-size", 9).text("daily POC " + fmtNum(p.pocPrice));
   }
   if (opts.vpLoading) { svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(opts.vpLoading); }
-  let lx = pl + 4; for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color }] : []).concat(opts.histName ? [{ name: opts.histName, color: "#8fae9d" }] : [])) { svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", L.color).attr("font-size", 10).text(L.name); lx += L.name.length * 6.2 + 10; }
+  let lx = pl + 4;
+  for (const L of lines.concat(bars ? [{ name: bars.name, color: bars.color, volToggle: svgEl.id === "volChart" }] : []).concat(opts.histName ? [{ name: opts.histName, color: "#8fae9d", impactToggle: opts.histToggle }] : [])) {
+    let nm = L.name, col = L.color;
+    if (L.volToggle) { const on = $("volDollar").checked; nm = (on ? "☑ " : "☐ ") + nm; col = on ? "#22d3ee" : "#9aa3ad"; }   // the $vol toggle lives ON the volume pane: click the legend to switch share <-> dollar volume (turnover)
+    if (L.impactToggle) { nm = "⇄ " + nm; col = _impactInv ? "#22d3ee" : "#8fae9d"; }   // click the impact legend to invert: illiquidity (impact) <-> depth (1/impact)
+    const tx = svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", col).attr("font-size", 10).text(nm);
+    if (L.volToggle) { tx.style("cursor", "pointer"); tx.append("title").text("click to toggle share ↔ dollar volume (turnover, 売買代金)"); tx.on("click", () => { const cb = $("volDollar"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }); }
+    if (L.impactToggle) { tx.style("cursor", "pointer"); tx.append("title").text(_impactInv ? "depth = $-volume / |return|: tall = absorption (a wall), short = vacuum. Click for impact (illiquidity)." : "impact = |return| / $-volume (Amihud illiquidity): tall = vacuum, short = absorption. Click to invert → depth."); tx.on("click", () => { _impactInv = !_impactInv; _stockKey = ""; render(); }); }
+    lx += nm.length * 6.2 + 10;
+  }
   svg.append("line").attr("class", "scursor").attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", .5);
   svg.on("mousemove", function (e) {              // hover readout: exact date + each series value (to verify the math)
     const ptr = d3.pointer(e, this), isPrice = svgEl.id === "priceChart";
@@ -1912,8 +1926,9 @@ function _aggInst(agg) {                           // wrap aggregated bars as an
     const h = agg.h[i], l = agg.l[i], c = agg.c[i];
     if (h != null && l != null && c != null && h !== l) { mfm[i] = ((c - l) - (h - c)) / (h - l); }
   }
-  return { px: agg.c, o: agg.o, h: agg.h, l: agg.l, vol: agg.v, mfm };
+  return { px: agg.c, o: agg.o, h: agg.h, l: agg.l, vol: agg.v, vw: agg.vw, mfm };
 }
+let _impactInv = false;                            // impact pane inverted (depth = 1/impact) instead of Amihud illiquidity; toggled by clicking its legend, persisted
 function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/derivative subpanes for ANY bar series (daily inst, or an aggregated pseudo-inst via _aggInst)
   extra = extra || {};
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
@@ -1926,10 +1941,23 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
     else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
     else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
     else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
-    else if (d.key === "impact") {                 // magnitude bars (all upward), colored to MATCH the active candle (session for candles, net for hollow/gapless); short on heavy volume = absorption, tall on thin volume = vacuum
-      const raw = impactSeries(inst), imp = raw.map(v => v == null ? null : v * 1e6), C = inst.px, O = inst.o;   // ×1e6 = |return| per $1M traded (a readable scale; heights are self-scaled so this only affects the hover number)
-      opts = { hist: imp.map(v => v == null ? null : Math.abs(v)), histCol: imp.map((v, t) => v == null ? null : (candleColUp(C, O, t) ? "#1d7a5e" : "#7a2b3a")),
-               histSigned: imp, histName: "impact = |return| / dollar-volume · Amihud illiquidity, per $1M traded (price-invariant)", histShort: "impact" };
+    else if (d.key === "impact") {                 // magnitude bars colored to MATCH the active candle; click the legend to INVERT (illiquidity <-> depth)
+      const raw = impactSeries(inst), C = inst.px, O = inst.o;
+      let imp, hn, hs;
+      if (_impactInv) {                             // INVERSE = dollar-volume / |return| (depth / liquidity): tall = absorption (a wall held), short = vacuum
+        const inv = raw.map(v => (v != null && v !== 0) ? 1 / Math.abs(v) : null);   // raw is SIGNED (up/down); invert the MAGNITUDE (down bars keep their bar, color comes from candleColUp)
+        const win = []; for (let t = a; t <= b; t++) { if (inv[t] != null) { win.push(inv[t]); } }
+        win.sort((x, y) => x - y);
+        const cap = win.length ? win[Math.min(win.length - 1, Math.floor(win.length * 0.95))] : null;   // clamp the top 5% so a single near-flat-return bar doesn't crush the whole pane's scale
+        imp = (cap != null) ? inv.map(v => v == null ? null : Math.min(v, cap)) : inv;
+        hn = "1/impact · $-vol / |return| (depth)"; hs = "1/impact";
+      } else {
+        imp = raw.map(v => v == null ? null : v * 1e6);   // ×1e6 = |return| per $1M traded (readable; heights self-scale so this only affects the hover number)
+        hn = "impact · |return| / $-vol (Amihud)"; hs = "impact";
+      }
+      opts = { hist: imp.map(v => v == null ? null : Math.abs(v)), histCol: imp.map((v, t) => v == null ? null : (candleColUp(C, O, t) ? "#13c08a" : "#f0455a")),   // same bright green/red as the volume pane + candles
+               histEffort: effortSeries(volArr(inst.vol, inst.vw, inst.px), a, b),   // carry the volume pane's unusual-volume highlight onto the impact bars
+               histSigned: imp, histName: hn, histShort: hs, histToggle: true };
     }
     else { opts = { lines: [{ name: indLabel(d), arr: indSeries(d, inst), color: d.color, w: 1.2 }], refs: [0] }; }   // derivative: own pane, change-per-BAR around a zero line
     if (d.auto) { opts.lines[0].name += " · strategy"; }   // THIS pane is the MACD the strategy decides on
@@ -2060,7 +2088,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, va, vb); }
   _spx = plotPane($("priceChart"), va, vb, opts);
   _svx = plotPane($("volChart"), va, vb, { bars: { arr: volArr(agg.v.map(v => v / 1e6), agg.vw, agg.c), name: volName(), color: "#3a4452", oc: _vm !== "line" ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock() });
-  buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6) }), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently)
+  buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6), vw: agg.vw }), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently)
 }
 function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
   const qb = quizMax();                            // during a quiz the future is fenced off at the cut
@@ -2880,7 +2908,7 @@ const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "col
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes;
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv;
   v.sliderAtEnd = +$("slider").value >= dates.length - 1;      // was the treemap cursor on the LIVE edge? -> follow new sessions on reload (the saved index would strand it on the old last day)
   v.chartView = viewSnap();                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
@@ -2911,6 +2939,7 @@ function loadView() {
   if (typeof v.vpGutW === "number") { vpGutW = v.vpGutW; }
   if (v.yLock && typeof v.yLock.lo === "number" && v.yLock.tk) { yLock = v.yLock; $("yLockBtn").classList.add("on"); }
   if (v.barLock === true) { barLock = true; $("barLockBtn").classList.add("on"); }
+  if (typeof v._impactInv === "boolean") { _impactInv = v._impactInv; }
   if (v.chartView && typeof v.chartView === "object") {        // restore the exact chart window (period/zoom/anchor) across refreshes
     const s = v.chartView;
     stockView = (s.sv && typeof s.sv.a === "number") ? { a: s.sv.a, b: s.sv.b } : null;
