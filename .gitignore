@@ -36,3 +36,4 @@ viz/.last_refresh
 
 # Machine-local Claude config (launch.json has absolute paths; settings are local)
 .claude/
+viz/.events_cache.json

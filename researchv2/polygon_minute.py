@@ -52,13 +52,25 @@ def _fetch_month(ticker, y, m, key):
 
 
 def month_bars(ticker, y, m, key=None):
-    """Cached minute bars for (ticker, year, month). Past months permanent; the current
-    month is refetched when its cache is from an earlier day (so today's session fills in)."""
+    """Cached minute bars for (ticker, year, month). Past months permanent. The CURRENT
+    month is fresh only if its cache was written AFTER the latest 20:00 ET extended-session
+    close — an ET-anchored rule. (The old local-date rule broke from Japan: a cache written
+    mid-US-session is already the NEXT local day, so it looked fresh while missing the rest
+    of the session and all of after-hours.)"""
     cache = CACHE / f"{ticker}_{y:04d}-{m:02d}.json"
-    today = dt.date.today()
-    current = (y == today.year and m == today.month)
-    if cache.exists() and (not current or dt.date.fromtimestamp(cache.stat().st_mtime) >= today):
-        return json.loads(cache.read_text())
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    off = _et_offset(now_utc.date())
+    et_now = (now_utc + dt.timedelta(hours=off)).replace(tzinfo=None)
+    current = (y == et_now.year and m == et_now.month)
+    if cache.exists():
+        if not current:
+            return json.loads(cache.read_text())
+        last_close = et_now.replace(hour=20, minute=0, second=0, microsecond=0)
+        if et_now.hour < 20:
+            last_close -= dt.timedelta(days=1)
+        mtime_et = (dt.datetime.fromtimestamp(cache.stat().st_mtime, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
+        if mtime_et >= last_close:                   # written since the latest full close -> complete through then (intra-session growth comes from /live)
+            return json.loads(cache.read_text())
     rows = _fetch_month(ticker, y, m, key or _key())
     cache.write_text(json.dumps(rows))
     return rows

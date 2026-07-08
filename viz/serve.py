@@ -22,6 +22,17 @@ import refresh   # same directory
 HERE = Path(__file__).resolve().parent
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
+_min_locks, _min_locks_guard = {}, Lock()   # per-ticker /minutes locks (see _minute_lock)
+_caps_lock = Lock()                         # /caps: one market-cap sweep at a time
+
+
+def _minute_lock(tk):
+    """One minute-fetch per ticker at a time: month caches are the shared resource, so a
+    duplicate request should WAIT and then read from cache, not redo the same downloads."""
+    with _min_locks_guard:
+        if tk not in _min_locks:
+            _min_locks[tk] = Lock()
+        return _min_locks[tk]
 
 # Browser-liveness state for the auto-exit watchdog (launch.bat mode): the page
 # heartbeats /ping every 10s and beacons /bye when a tab closes, so the server can
@@ -180,6 +191,166 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # Market-cap map for the whole market (ticker -> market_cap). Polygon only exposes
+        # market_cap on the PER-TICKER detail endpoint, so this sweeps ~13k names on 16
+        # threads once (~2-3 min) and caches to disk for 30 days. Powers the cap-tier lists.
+        if self.path.startswith("/caps"):
+            import polygon_fetch as pf
+            from paths import AGGS
+            from concurrent.futures import ThreadPoolExecutor
+            f = AGGS.parent / "market_caps.json"
+            try:
+                with _caps_lock:                     # one builder at a time; late requests wait, then read the file
+                    if not (f.exists() and (time.time() - f.stat().st_mtime) < 30 * 86400):
+                        key = pf._key()
+                        names, url = [], "https://api.polygon.io/v3/reference/tickers?market=stocks&active=true&limit=1000"
+                        while url:
+                            d = pf._get(url, key)
+                            names += [r["ticker"] for r in (d.get("results") or []) if r.get("type") in ("CS", "ADRC")]
+                            url = d.get("next_url")
+                        def one(tk):
+                            try:
+                                r = pf._get(f"https://api.polygon.io/v3/reference/tickers/{tk}", key).get("results") or {}
+                                return (tk, r.get("market_cap"))
+                            except Exception:
+                                return (tk, None)
+                        with ThreadPoolExecutor(max_workers=16) as ex:
+                            caps = {tk: mc for tk, mc in ex.map(one, names) if mc}
+                        f.write_text(json.dumps({"n": len(caps), "caps": caps}))
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
+        # Whole-market daily bars for ONE session (grouped aggregates, ~12k names) — powers
+        # the Rank panel's market universe over the CHOSEN window: fixed completed sessions,
+        # not a live feed. Completed sessions cache to disk permanently.
+        if self.path.startswith("/grouped"):
+            import re as _re
+            import datetime as _dt
+            from urllib.parse import urlparse, parse_qs
+            import polygon_fetch as pf
+            from paths import AGGS
+            ds = (parse_qs(urlparse(self.path).query).get("date") or [""])[0]
+            try:
+                if not _re.match(r"^\d{4}-\d{2}-\d{2}$", ds):
+                    raise RuntimeError("bad date")
+                gdir = AGGS.parent / "grouped"
+                gdir.mkdir(exist_ok=True)
+                f = gdir / f"{ds}.json"
+                if f.exists():
+                    body = f.read_bytes()
+                else:
+                    rows = pf._grouped(ds, pf._key())
+                    out = [{"t": r.get("T"), "c": r.get("c"), "v": r.get("v"), "vw": r.get("vw")}
+                           for r in rows if r.get("T") and r.get("c")]
+                    body = json.dumps({"date": ds, "rows": out}).encode()
+                    today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
+                    if ds < today:                   # a completed session never changes -> permanent cache
+                        f.write_bytes(body)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
+        # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
+        # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
+        if self.path.startswith("/events"):
+            import datetime as _dt
+            import polygon_fetch as pf
+            cf = HERE / ".events_cache.json"
+            today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
+            try:
+                cached = json.loads(cf.read_text()) if cf.exists() else None
+                if not cached or cached.get("date") != today:
+                    key = pf._key()
+                    ipos = []
+                    d = pf._get("https://api.polygon.io/vX/reference/ipos?limit=250", key)
+                    for r in d.get("results", []) or []:
+                        ld, stat = r.get("listing_date"), (r.get("ipo_status") or "").lower()
+                        if (ld and ld >= today) or stat in ("pending", "rumor"):
+                            ipos.append({"t": r.get("ticker"), "name": (r.get("issuer_name") or "")[:48], "date": ld,
+                                         "status": stat, "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
+                    wf = HERE.parent / "researchv2" / "watchlist.txt"
+                    names = sorted({l.split("#", 1)[0].strip().upper() for l in wf.read_text(encoding="utf-8").splitlines()
+                                    if l.split("#", 1)[0].strip()}) if wf.exists() else []
+                    divs = []
+                    for tk in names:                 # one small call per name, once per day
+                        try:
+                            dd = pf._get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}"
+                                         f"&ex_dividend_date.gte={today}&limit=2&sort=ex_dividend_date&order=asc", key)
+                            for r in dd.get("results", []) or []:
+                                divs.append({"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")})
+                        except Exception:
+                            pass
+                    cached = {"date": today, "ipos": ipos, "divs": divs}
+                    cf.write_text(json.dumps(cached))
+                body = json.dumps(cached).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
+        # TODAY's minute bars, straight from Polygon on every call (NO cache — today is
+        # a moving target). The Starter plan delays intraday 15 min, so the newest bar
+        # is ~15 min old; the viz polls this to grow the last candles during the session.
+        if self.path.startswith("/live"):
+            from urllib.parse import urlparse, parse_qs
+            import datetime as _dt
+            import polygon_fetch as pf
+            tk = (parse_qs(urlparse(self.path).query).get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            try:
+                if not tk:
+                    raise RuntimeError("no ticker")
+                today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
+                poly = tk.replace("-", ".")
+                url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{today}/{today}"
+                       f"?adjusted=true&sort=asc&limit=50000")
+                rows = []
+                key = pf._key()
+                while url:
+                    d = pf._get(url, key)
+                    rows += d.get("results", [])
+                    url = d.get("next_url")
+                body = json.dumps({"ticker": tk, "date": today, "n": len(rows),
+                                   "t": [r["t"] for r in rows], "o": [r.get("o") for r in rows],
+                                   "h": [r.get("h") for r in rows], "l": [r.get("l") for r in rows],
+                                   "c": [r.get("c") for r in rows], "v": [r.get("v") for r in rows],
+                                   "vw": [r.get("vw") for r in rows]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
         # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
         # viz doesn't have loaded (search box beyond the S&P universe).
         if self.path.startswith("/daily"):
@@ -209,9 +380,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("ticker") or [""])[0].upper()
             a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
+            eth = (q.get("eth") or ["0"])[0] == "1"   # extended hours: pre/post-market minutes too (the month cache stores RAW rows, so this is a read-time filter — no refetch)
             try:
                 import polygon_minute   # researchv2 is on sys.path via `import refresh`
-                bars = polygon_minute.bars_range(tk, a, b)
+                with _minute_lock(tk):  # serialize minute-fetches PER TICKER: a duplicate request (retry, or bars+profile racing) waits for the first, then reads the months it just cached — instead of both stampeding Polygon for the same uncached months
+                    bars = polygon_minute.bars_range(tk, a, b, rth=not eth)
                 body = json.dumps({"ticker": tk, "start": a, "end": b, "n": len(bars),
                                    "t": [x["t"] for x in bars], "o": [x.get("o") for x in bars],
                                    "h": [x.get("h") for x in bars], "l": [x.get("l") for x in bars],
