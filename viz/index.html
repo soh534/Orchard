@@ -4,6 +4,7 @@
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
+<script>document.write('<scr' + 'ipt src="breakout_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the breakout study's replay trades; 404 is fine (strategy just sits flat) -->
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
@@ -267,7 +268,7 @@
     <span class="hgrp"><span class="glbl">tape</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="shade the quietest stretches OF THE CURRENT VIEW, at the current bar size — scale-relative: window = ~1/8 of the visible span; a stretch qualifies when its range is in the bottom third of the view's ranges AND price ends within half that range of where it started. Zoom out for big bases, zoom in for the lulls inside them."><input type="checkbox" id="showConsol"> consol</label>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="contraction / coil detector (the VCP signature) — amber shading where VOLUME and RANGE are BOTH shrinking together (each window's last third ≤ 0.7× its first third, window ≈ 1/8 of the visible span). Both sides withdrawing = disagreement collapsing = the coil that tends to precede a sharp break; the break's direction + volume is the signal, not the coil itself. Scale-relative: zoom out for big bases, in for micro-coils."><input type="checkbox" id="showCoil"> coil</label>
-      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="breakout-SETUP detector — cyan shading where FOUR conditions hold at once: (1) a bounded BASE (window range ≤ ~1.2·typical·√window — a random-walk-sized box, so trend legs don't count), (2) HIGHER LOWS rising into it, (3) the close pressing within one typical bar of the PRE-EXISTING ceiling, (4) up-bars owning ≥55% of recent volume. The cyan ▲ arrow lands on the bar AFTER the break (a close through the ceiling on ≥1.5× median volume) — the first bar you could act on, enter at its open; nothing about that bar's outcome is used (zero lookahead). Scale-relative (window ≈ 1/6 of the visible span) — works on a daily base like ANET or a pre-market 1m coil like TVRD."><input type="checkbox" id="showSetup"> setup</label>
+      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="breakout-SETUP detector — cyan shading where FOUR conditions hold at once: (1) a bounded BASE (trimmed height ≤ ~1.2·typical·√window, one outlier bar forgiven — trend legs don't count), (2) the LOWS holding or rising (flat rectangles qualify, deteriorating floors don't), (3) the close within ~1 typical bar BELOW the pre-existing ceiling and NOT already through it (a days-old breakout is not a live setup), (4) up-bars owning ≥52% of recent volume. The cyan ▲ arrow lands on the bar AFTER the break (a close through the ceiling on ≥1.5× median volume) — the first bar you could act on, enter at its open; zero lookahead. Scale-relative (window ≈ 1/6 of the visible span)."><input type="checkbox" id="showSetup"> setup</label>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="trend visualizer — a ribbon along the bottom of the price pane, driven by the window-relative Hull MA (~1/8 of the visible span): green = Hull rising, red = falling, blank = flat (slope deadband). Hull turns with ~1 bar of lag at this scale, so flips arrive early; the trade-off is an occasional head-fake at sharp V-turns. Zoom out for the regime, zoom in for the local trend."><input type="checkbox" id="showTrend"> trend</label>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="absorption bars — strong volume that FAILED to move price: volume ≥ 2× its trailing 20-bar median AND ≥ 1.5× the last-5-bar median (so a market-wide volume step-up after a quiet stretch can't fake it) AND the highest of the last 4 bars (if a bigger bar just printed, THAT was the event) AND candle body ≤ 0.4× the typical bar range, with a clear 5-bar press into the bar AND the bar standing at the press's FRONT LINE (its high near the press high for seller walls / its low near the press low for buyer walls — heavy volume after price already gave ground doesn't count). Green column = absorbed while pressing DOWN (buyers defended — candidate buyer wall), red = absorbed while pressing UP (sellers defended). Scale-relative, works at every bar size."><input type="checkbox" id="showAbsorb"> absorb</label>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="wall signal — the candle RIGHT AFTER an absorption bar must confirm, or the wall is disqualified: its BODY (open→close) must sit entirely beyond the absorption bar's RANGE (above its high = long, below its low = short) AND it must close in the strong half of its own range (upper half for longs, lower for shorts). The arrow is drawn on the day AFTER that confirmation — the first day you could act (enter at its open). Filled = the wall HELD (bounce), hollow = the wall BROKE (breakout). Dotted ray = the defended price, until a close crosses back through it."><input type="checkbox" id="showWallSig"> wall sig</label>
@@ -615,6 +616,44 @@ const STRATEGIES = {
         if (r > G) { G = r; g = s.t; }
       }
       return g == null ? CASH : g;
+    },
+  },
+  breakoutReplay: {                          // EXACT replay of the breakout study's winning variant (E1 hold60): the 921 trades simulated in researchv2/breakout_sim.py, loaded from viz/breakout_trades.js (regenerate with the sim if missing). Close-basis replay — entry/exit days settle at the close instead of the study's opens/stops, so the equity curve is a near-exact approximation; the TRADES are the study's own.
+    label: "breakout study · replay",
+    basket: true,
+    warmup: () => 0,
+    prep: () => {
+      const BT = window.BREAKOUT_TRADES;
+      if (!BT || !BT.trades || !BT.trades.length) { return () => CASH; }   // trades file not generated on this machine -> flat (run researchv2/breakout_sim.py, then the emit step)
+      const DI = new Map(dates.map((d, i) => [d, i]));
+      const N = dates.length, wts = new Array(N).fill(null);
+      const entriesAt = {}, exitsAt = {};            // exact SHARES-AND-CASH accounting with the study's own fill prices — static weight fractions would compound differently than the study's buy-and-hold dollars
+      for (const tr of BT.trades) {
+        const e = DI.get(tr.entryDate); if (e == null) { continue; }
+        const x = tr.exitDate != null ? DI.get(tr.exitDate) : null;
+        (entriesAt[e] = entriesAt[e] || []).push(tr);
+        (exitsAt[x == null ? N - 1 : x] = exitsAt[x == null ? N - 1 : x] || []).push(tr);
+      }
+      let cash = 1, eq = 1; const pos = new Map();   // ticker+entryDate key -> { tk, shares }
+      for (let j = 0; j < N; j++) {
+        for (const tr of (exitsAt[j] || [])) {       // exits first, at the study's exit fill
+          const key = tr.ticker + "|" + tr.entryDate, p = pos.get(key);
+          if (p) { cash += p.shares * tr.exitPx; pos.delete(key); }
+        }
+        for (const tr of (entriesAt[j] || [])) {     // entries at the study's entry fill, sized as its fraction of CURRENT equity
+          const dollars = tr.weight * eq;
+          pos.set(tr.ticker + "|" + tr.entryDate, { tk: tr.ticker, shares: dollars / tr.entryPx });
+          cash -= dollars;
+        }
+        let mv = 0; const w = {};
+        for (const p of pos.values()) {
+          const inst = INSTR[p.tk], px = inst && inst.px ? inst.px[j] : null;
+          if (px != null) { const v = p.shares * px; mv += v; w[p.tk] = (w[p.tk] || 0) + v; }
+        }
+        eq = cash + mv;
+        if (mv > 0 && eq > 0) { for (const tk in w) { w[tk] /= eq; } wts[j] = w; }   // true daily fractions of equity -> the engine's compounding now matches the study's
+      }
+      return (i) => wts[i] || CASH;
     },
   },
   mom121: {                                  // long-only 12-1 cross-sectional momentum, top-N equal-weight, monthly, vol-targeted
@@ -981,6 +1020,12 @@ function updateHUD(bt, i) {
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
       ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
+  } else if (_sk === "breakoutReplay" && window.BREAKOUT_TRADES && BREAKOUT_TRADES.stats) {   // the replay's HEADLINE is the STUDY's own numbers (the drawn curve is a close-basis approximation and must not be read as the result)
+    const st = BREAKOUT_TRADES.stats;
+    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth:</b> ` +
+      `<span style="color:${st.totalReturn >= 0 ? "#13c08a" : "#f0455a"}">${(st.totalReturn * 100).toFixed(1)}%</span> total · ` +
+      `${(st.CAGR * 100).toFixed(1)}% CAGR · maxDD ${(st.maxDD * 100).toFixed(1)}% · ${st.trades} trades · ${(st.winRate * 100).toFixed(1)}% win` +
+      `<div class="muted" style="font-size:10px">curve below = close-basis replay (approximate); trades &amp; dates are the study's exact fills</div></div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
@@ -2380,10 +2425,13 @@ function setupSignals(o, c, h, l, v, a, b) {       // breakout-SETUP detector v1
   const K = Math.max(12, Math.round((b - a + 1) / 6)), med = arr => { const s = arr.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
   const third = Math.max(4, Math.floor(K / 3)), mark = {}, capAt = {}, marks = [];
   for (let t = Math.max(a + K - 1, 2); t <= b; t++) {
-    const rngs = [], lowsF = [], lowsL = []; let hiCap = -Infinity, lo = Infinity, hi = -Infinity, vUp = 0, vAll = 0, bad = false;
+    const rngs = [], lowsF = [], lowsL = []; let hiCap = -Infinity, vUp = 0, vAll = 0, bad = false;
+    let hi1 = -Infinity, hi2 = -Infinity, lo1 = Infinity, lo2 = Infinity;   // top-2 / bottom-2 extremes -> TRIMMED base height (one outlier bar, e.g. an earnings spike inside the base, can't disqualify it)
     for (let k = t - K + 1; k <= t; k++) {
       if (c[k] == null || h[k] == null || l[k] == null || v[k] == null) { bad = true; break; }
-      rngs.push(h[k] - l[k]); if (h[k] > hi) { hi = h[k]; } if (l[k] < lo) { lo = l[k]; }
+      rngs.push(h[k] - l[k]);
+      if (h[k] > hi1) { hi2 = hi1; hi1 = h[k]; } else if (h[k] > hi2) { hi2 = h[k]; }
+      if (l[k] < lo1) { lo2 = lo1; lo1 = l[k]; } else if (l[k] < lo2) { lo2 = l[k]; }
       if (k <= t - 2 && h[k] > hiCap) { hiCap = h[k]; }             // the ceiling must PRE-EXIST (exclude the last 2 bars)
       if (k <= t - K + third) { lowsF.push(l[k]); }
       else if (k > t - third) { lowsL.push(l[k]); vAll += v[k]; if (o[k] != null && c[k] >= o[k]) { vUp += v[k]; } }
@@ -2391,11 +2439,11 @@ function setupSignals(o, c, h, l, v, a, b) {       // breakout-SETUP detector v1
     if (bad || !isFinite(hiCap) || !rngs.length) { continue; }
     const rmed = med(rngs);
     if (!(rmed > 0)) { continue; }
-    const contained = (hi - lo) <= 1.2 * rmed * Math.sqrt(K);       // a BASE, not a trend leg (random-walk-sized box)
-    const pressing = c[t] >= hiCap - rmed;                          // closing within one typical bar of the ceiling
-    const higherLows = med(lowsL) >= med(lowsF) + 0.3 * rmed;       // the floor is rising into it
-    const buyers = vAll > 0 && vUp / vAll >= 0.55;                  // buyers own the recent tape
-    if (contained && pressing && higherLows && buyers) { mark[t] = true; capAt[t] = hiCap; }
+    const contained = (Math.min(hi2, hi1) - Math.max(lo2, lo1)) <= 1.2 * rmed * Math.sqrt(K);   // trimmed height: a BASE, not a trend leg
+    const pressing = c[t] >= hiCap - 1.2 * rmed && c[t] <= hiCap + 0.3 * rmed;   // near the ceiling AND not already through it — a name that broke days ago and ran is NOT a live setup (it's gone; the arrow had its day)
+    const notWorseLows = med(lowsL) >= med(lowsF) - 0.15 * rmed;    // the floor holds or rises (flat rectangle bases qualify too, not just ascending ones)
+    const buyers = vAll > 0 && vUp / vAll >= 0.52;                  // buyers own the recent tape (majority, not supermajority)
+    if (contained && pressing && notWorseLows && buyers) { mark[t] = true; capAt[t] = hiCap; }
   }
   for (let t = a + 1; t <= b; t++) {               // breakout arrow: the bar that CLOSES through a live setup's ceiling on expanded volume
     if (!mark[t - 1] || c[t] == null || v[t] == null) { continue; }
@@ -2415,6 +2463,11 @@ function setupSignals(o, c, h, l, v, a, b) {       // breakout-SETUP detector v1
   }
   const wl = []; for (let k = Math.max(0, b - 20); k < b; k++) { if (v[k] != null) { wl.push(v[k]); } }   // live-edge state, for the List screen: press = setup active on the last bar (actionable NOW); broke = the last bar closed through a live setup's ceiling on volume (act at the NEXT open)
   const live = { press: !!mark[b], broke: !!(mark[b - 1] && c[b] != null && capAt[b - 1] != null && c[b] > capAt[b - 1] && wl.length >= 8 && v[b] >= 1.5 * med(wl)) };
+  if (live.press) {                                // imminence: how many typical bars below the ceiling the close sits (0 = at the ceiling; negative = already peeking through)
+    const rl = []; for (let k = Math.max(a, b - K + 1); k <= b; k++) { if (h[k] != null && l[k] != null) { rl.push(h[k] - l[k]); } }
+    const rm = rl.length ? med(rl) : null;
+    live.dist = rm > 0 ? (capAt[b] - c[b]) / rm : null;
+  }
   return { spans, marks, live };
 }
 
@@ -3152,7 +3205,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
                 : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
   const vw2 = metric === "setup" ? 190 : 82;        // the setup tag needs room
   $("rankBody").innerHTML = rows.map(r =>
-    `<div class="rrow" data-tk="${r.t}" title="${r.name || r.t}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart">` +
+    `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.t}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
     `<span style="color:#6b7480;width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
     `<b style="width:56px;display:inline-block;margin-left:8px;color:${_permWatch.has(r.t) ? "#c8b6ff" : "#e6e6e6"}">${r.t}</b>` +
     `<span style="width:${vw2}px;display:inline-block;text-align:right${metric === "setup" && r.pr === 0 ? ";color:#22d3ee" : ""}">${fmtV(r)}</span>` +
@@ -3175,14 +3228,17 @@ function renderRankPanel(i, W) {
         const a0 = Math.max(0, i - span + 1);
         if (i - a0 < 40) { break; }                                   // not enough history
         const r = setupSignals(s.o, s.px, s.h, s.l, s.vol, a0, i);
-        if (r.live.broke) { hit = { tag: "BROKE · " + lbl + " · buy next open?", pr: 0 }; break; }
-        if (r.live.press && !hit) { hit = { tag: "press · " + lbl, pr: 1 }; }
+        if (r.live.broke) { hit = { tag: "BROKE · " + lbl + " · buy next open?", pr: 0, span }; break; }
+        if (r.live.press && !hit) {
+          const d = r.live.dist != null ? Math.max(-0.3, r.live.dist) : 1.2;
+          hit = { tag: "press · " + lbl + " · " + d.toFixed(1) + " bar to break", pr: 1 + Math.min(3, Math.max(0, d)) / 10, span };   // imminence-sorted: closest to the ceiling first
+        }
       }
       if (!hit) { continue; }
       const aW = Math.max(0, i - W);
       let dv = 0, nv = 0;
       for (let t = aW + 1; t <= i; t++) { const v = s.vol[t], c = s.px[t]; if (v != null && c != null) { dv += ((s.vw && s.vw[t] != null) ? s.vw[t] : c) * v; nv++; } }
-      res.push({ t: s.t, name: s.name || s.t, tag: hit.tag, pr: hit.pr, ret: s.px[aW] > 0 ? s.px[i] / s.px[aW] - 1 : 0, dvol: nv ? dv / nv : 0, extra: !!s.extra });
+      res.push({ t: s.t, name: s.name || s.t, tag: hit.tag, pr: hit.pr, span: hit.span, ret: s.px[aW] > 0 ? s.px[i] / s.px[aW] - 1 : 0, dvol: nv ? dv / nv : 0, extra: !!s.extra });
     }
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — the date slider is at " + dates[i] + ", not the latest session" : "";
     _rankShow(res, "setup", "bottom", "setups live on " + dates[i] + " · " + (univ === "watch" ? "watchlist" : "S&P 500") + " · " + res.filter(r => r.pr === 0).length + " broke / " + res.filter(r => r.pr === 1).length + " pressing" + warn);
@@ -3259,8 +3315,19 @@ function renderRankPanel(i, W) {
 }
 $("rankBody").addEventListener("click", e => {
   const r = e.target.closest(".rrow"); if (!r) { return; }
-  const tk = r.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { selectedTicker = tk; _dockOpen.chart = true; render(); }
+  const tk = r.dataset.tk, span = +r.dataset.span || 0;
+  if (INSTR[tk] && INSTR[tk].px) {
+    selectedTicker = tk; _dockOpen.chart = true;
+    if (span) {                                    // a setup row: open the chart AT THE SETUP'S OWN SCALE (the "press · 3M" window), with the setup lens on so the shading shows WHY it qualified
+      navPush();
+      $("stockInterval").value = "1D"; _intra = null; _intraDays = null; _intraEnd = null; _intraViewWant = null;
+      const iEnd = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
+      stockView = { a: Math.max(0, iEnd - span + 1), b: iEnd };
+      $("showSetup").checked = true;
+      _stockKey = "";
+    }
+    render(); queueSave();
+  }
   else { fetchTicker(tk); }                        // market-universe names aren't in data.js — fetch on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
@@ -3476,7 +3543,7 @@ function render() {
   $("dockStrat").disabled = !stratActive;
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
-  $("momRow").style.display = isBasket ? "" : "none";   // basket-size + vol-target controls only for the momentum basket
+  $("momRow").style.display = (isBasket && sk !== "breakoutReplay") ? "" : "none";   // basket-size + vol-target controls only for the LIVE basket strategies — the replay's trades are fixed by the study, no knobs apply
 
   // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
   let a = 0, bEnd = dates.length - 1;
@@ -3624,8 +3691,8 @@ function render() {
     }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
       updateHUD(bt, i);
-      if (bt.basket) { renderHoldings(bt, i); }                            // holdings depend on the cursor date, so re-render every frame
-      else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }
+      if (bt.basket && sk !== "breakoutReplay") { renderHoldings(bt, i); }   // holdings depend on the cursor date, so re-render every frame
+      else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }   // the breakout replay shows its TRADE LIST (the study's 921 trades), like scalar strategies
       drawChart(bt, i, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
