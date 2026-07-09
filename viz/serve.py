@@ -24,6 +24,69 @@ PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.ge
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _min_locks, _min_locks_guard = {}, Lock()   # per-ticker /minutes locks (see _minute_lock)
 _caps_lock = Lock()                         # /caps: one market-cap sweep at a time
+_ib_lock = Lock()                           # /portfolio: one TWS session at a time (clientId collision otherwise)
+
+
+def _ibkr_snapshot():
+    """Positions + open stop orders + account summary, LIVE from a locally-running
+    TWS / IB Gateway. Read-only API session (cannot place or modify orders), NO
+    credentials anywhere (you log into TWS yourself), NO caching (fresh per call,
+    nothing written to disk). Optional config: .local/ibkr.json
+    {"host": "127.0.0.1", "port": 7496, "clientId": 17} — gitignored."""
+    import asyncio
+    from ib_async import IB
+    cfgf = HERE.parent / ".local" / "ibkr.json"
+    cfg = {}
+    if cfgf.exists():
+        try:
+            cfg = json.loads(cfgf.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    host = cfg.get("host", "127.0.0.1")
+    ports = [int(cfg["port"])] if cfg.get("port") else [7496, 7497, 4001, 4002]   # TWS live/paper, Gateway live/paper
+    cid = int(cfg.get("clientId", 17))
+    asyncio.set_event_loop(asyncio.new_event_loop())   # handler threads have no event loop
+    ib = IB()
+    err = None
+    for p in ports:
+        try:
+            ib.connect(host, p, clientId=cid, timeout=4, readonly=True)
+            break
+        except Exception as e:
+            err = e
+    if not ib.isConnected():
+        return {"error": "TWS / IB Gateway not reachable on " + host + ":" + "/".join(map(str, ports)),
+                "hint": "Start TWS (or IB Gateway) and enable the API: Configure → API → Settings → Enable ActiveX and Socket Clients. Read-only here — this app can never place or change orders. (" + str(err)[:120] + ")"}
+    try:
+        UNSET = 1e300                                # IB uses UNSET_DOUBLE sentinels for absent numeric fields
+
+        def _num(v):
+            return v if (v is not None and v == v and abs(v) < UNSET) else None
+
+        positions = ib.positions()
+        trades = ib.reqAllOpenOrders()
+        acct = positions[0].account if positions else (ib.managedAccounts() or [""])[0]
+        summ = {}
+        try:
+            for row in ib.accountSummary():
+                if row.tag in ("NetLiquidation", "TotalCashValue"):
+                    summ[row.tag] = float(row.value)
+        except Exception:
+            pass
+        pos = [{"t": p.contract.symbol, "sec": p.contract.secType, "cur": p.contract.currency,
+                "qty": float(p.position), "avgCost": round(float(p.avgCost), 4)}
+               for p in positions if p.position]
+        stops = []
+        for tr in trades:
+            o = tr.order
+            if o.orderType in ("STP", "STP LMT", "TRAIL", "TRAIL LIMIT"):
+                lvl = _num(o.auxPrice) or _num(getattr(o, "trailStopPrice", None))   # STP: auxPrice = the stop; TRAIL: trailStopPrice = the current trigger
+                stops.append({"t": tr.contract.symbol, "action": o.action, "type": o.orderType,
+                              "qty": float(o.totalQuantity), "stop": lvl, "status": tr.orderStatus.status})
+        return {"account": acct, "netLiq": summ.get("NetLiquidation"), "cash": summ.get("TotalCashValue"),
+                "positions": pos, "stops": stops}
+    finally:
+        ib.disconnect()
 
 
 def _minute_lock(tk):
@@ -270,6 +333,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
         # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
+        # Live IBKR portfolio snapshot (positions + stop orders) from a locally-running
+        # TWS / IB Gateway. Fresh on every call — deliberately NO caching of account data.
+        if self.path.startswith("/portfolio"):
+            with _ib_lock:
+                try:
+                    data = _ibkr_snapshot()
+                except Exception as e:
+                    data = {"error": "portfolio fetch failed: " + str(e)[:200]}
+            body = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith("/events"):
             import datetime as _dt
             import polygon_fetch as pf
