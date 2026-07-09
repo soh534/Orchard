@@ -3349,6 +3349,10 @@ function renderEventsPanel() {
   for (const [k, col, lbl] of [["fomc", "#e0a52e", "FOMC decision (14:00 ET)"], ["cpi", "#7ad1ff", "CPI release (08:30 ET)"], ["jobs", "#7ad1ff", "jobs report (08:30 ET)"]]) {
     for (const d of (M[k] || [])) { if (d >= today && d <= end) { ev.push({ date: d, badge: k.toUpperCase(), color: col, label: lbl }); } }
   }
+  for (const d of (M.fomc || [])) {                 // FOMC MINUTES: released three weeks after each decision (14:00 ET) — computed from the decision dates, no extra data needed
+    const md = new Date(Date.parse(d + "T12:00:00Z") + 21 * 86400e3).toISOString().slice(0, 10);
+    if (md >= today && md <= end) { ev.push({ date: md, badge: "MIN", color: "#c9a227", label: "FOMC minutes (14:00 ET) — from the " + d + " meeting" }); }
+  }
   const nowD = new Date();
   for (let mo = 0; mo < 3; mo++) {                  // OpEx: 3rd Friday, pure calendar math
     const m0 = new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth() + mo, 1));
