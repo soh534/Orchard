@@ -78,7 +78,13 @@ def _grouped(date, key):
 def _append_bar(ticker, bar, key=None):
     f = CACHE / f"{ticker}.json"
     rows = json.loads(f.read_text()) if f.exists() else []
-    if any(r["t"] == bar["t"] for r in rows[-6:]):     # dedup the recent tail
+    # Dedup by SESSION DATE, not raw ms: the aggs endpoint stamps a day at midnight ET
+    # (04:00/05:00 UTC), the grouped-daily endpoint at 4pm ET (20:00 UTC) — ms-equality
+    # called those different bars and doubled 2026-06-26 across the cache (the MRNA/KO
+    # duplicate-candle incident).
+    day = lambda ms: pd.to_datetime(ms, unit="ms").strftime("%Y-%m-%d")
+    bd = day(bar["t"])
+    if any(day(r["t"]) == bd for r in rows[-6:]):      # dedup the recent tail
         return
     prev, cur = (rows[-1].get("c") if rows else None), bar.get("c")
     if key and prev and cur and prev > 0 and cur > 0 and max(prev / cur, cur / prev) >= 1.9:
