@@ -24,69 +24,71 @@ PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.ge
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _min_locks, _min_locks_guard = {}, Lock()   # per-ticker /minutes locks (see _minute_lock)
 _caps_lock = Lock()                         # /caps: one market-cap sweep at a time
-_ib_lock = Lock()                           # /portfolio: one TWS session at a time (clientId collision otherwise)
+_ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
+_snap_lock = Lock()                         # /snapshot: one whole-market snapshot fetch at a time
+_snap_cache = {"t": 0.0, "body": None}      # 55s in-memory cache for the today-LIVE treemap
 
 
-def _ibkr_snapshot():
-    """Positions + open stop orders + account summary, LIVE from a locally-running
-    TWS / IB Gateway. Read-only API session (cannot place or modify orders), NO
-    credentials anywhere (you log into TWS yourself), NO caching (fresh per call,
-    nothing written to disk). Optional config: .local/ibkr.json
-    {"host": "127.0.0.1", "port": 7496, "clientId": 17} — gitignored."""
-    import asyncio
-    from ib_async import IB
-    cfgf = HERE.parent / ".local" / "ibkr.json"
-    cfg = {}
-    if cfgf.exists():
-        try:
-            cfg = json.loads(cfgf.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    host = cfg.get("host", "127.0.0.1")
-    ports = [int(cfg["port"])] if cfg.get("port") else [7496, 7497, 4001, 4002]   # TWS live/paper, Gateway live/paper
-    cid = int(cfg.get("clientId", 17))
-    asyncio.set_event_loop(asyncio.new_event_loop())   # handler threads have no event loop
-    ib = IB()
-    err = None
-    for p in ports:
-        try:
-            ib.connect(host, p, clientId=cid, timeout=4, readonly=True)
-            break
-        except Exception as e:
-            err = e
-    if not ib.isConnected():
-        return {"error": "TWS / IB Gateway not reachable on " + host + ":" + "/".join(map(str, ports)),
-                "hint": "Start TWS (or IB Gateway) and enable the API: Configure → API → Settings → Enable ActiveX and Socket Clients. Read-only here — this app can never place or change orders. (" + str(err)[:120] + ")"}
+def _oauth_ready():
+    """The Self-Service OAuth config is complete when the three portal values are filled
+    (keys were generated locally into .local/ibkr/ — gitignored, never leave the machine)."""
+    d = HERE.parent / ".local" / "ibkr"
+    cf = d / "config.json"
+    if not cf.exists():
+        return None
     try:
-        UNSET = 1e300                                # IB uses UNSET_DOUBLE sentinels for absent numeric fields
+        cfg = json.loads(cf.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret"):
+        return cfg
+    return None
 
-        def _num(v):
-            return v if (v is not None and v == v and abs(v) < UNSET) else None
 
-        positions = ib.positions()
-        trades = ib.reqAllOpenOrders()
-        acct = positions[0].account if positions else (ib.managedAccounts() or [""])[0]
-        summ = {}
-        try:
-            for row in ib.accountSummary():
-                if row.tag in ("NetLiquidation", "TotalCashValue"):
-                    summ[row.tag] = float(row.value)
-        except Exception:
-            pass
-        pos = [{"t": p.contract.symbol, "sec": p.contract.secType, "cur": p.contract.currency,
-                "qty": float(p.position), "avgCost": round(float(p.avgCost), 4)}
-               for p in positions if p.position]
-        stops = []
-        for tr in trades:
-            o = tr.order
-            if o.orderType in ("STP", "STP LMT", "TRAIL", "TRAIL LIMIT"):
-                lvl = _num(o.auxPrice) or _num(getattr(o, "trailStopPrice", None))   # STP: auxPrice = the stop; TRAIL: trailStopPrice = the current trigger
-                stops.append({"t": tr.contract.symbol, "action": o.action, "type": o.orderType,
-                              "qty": float(o.totalQuantity), "stop": lvl, "status": tr.orderStatus.status})
-        return {"account": acct, "netLiq": summ.get("NetLiquidation"), "cash": summ.get("TotalCashValue"),
-                "positions": pos, "stops": stops}
-    finally:
-        ib.disconnect()
+def _ibkr_oauth_snapshot(cfg):
+    """Positions + open stop orders + account summary via IBKR's Web API using
+    Self-Service OAuth 1.0a (no TWS needed — headless, like the Claude connector).
+    Read-only usage: this code only ever GETs account state; nothing cached."""
+    from ibind import IbkrClient
+    from ibind.oauth.oauth1a import OAuth1aConfig
+    d = HERE.parent / ".local" / "ibkr"
+    oc = OAuth1aConfig(
+        access_token=cfg["access_token"],
+        access_token_secret=cfg["access_token_secret"],
+        consumer_key=cfg["consumer_key"],
+        dh_prime=(d / "dh_prime.txt").read_text().strip(),
+        encryption_key_fp=str(d / "private_encryption.pem"),
+        signature_key_fp=str(d / "private_signature.pem"),
+        realm=cfg.get("realm", "limited_poa"),
+    )
+    c = IbkrClient(use_oauth=True, oauth_config=oc)
+    accts = c.portfolio_accounts().data or []
+    if not accts:
+        return {"error": "OAuth connected but no accounts returned"}
+    aid = accts[0].get("accountId") or accts[0].get("id")
+    pos_raw = c.positions(aid).data or []
+    pos = [{"t": p.get("contractDesc") or p.get("ticker") or "?", "sec": p.get("assetClass"),
+            "cur": p.get("currency"), "qty": float(p.get("position") or 0),
+            "avgCost": round(float(p.get("avgCost") or p.get("avgPrice") or 0), 4)}
+           for p in pos_raw if p.get("position")]
+    stops = []
+    try:
+        for o in (c.live_orders().data or {}).get("orders", []):
+            if (o.get("orderType") or "").upper().startswith(("STP", "STOP", "TRAIL")):
+                stops.append({"t": o.get("ticker") or o.get("contractDesc") or "?", "action": o.get("side"),
+                              "type": o.get("orderType"), "qty": float(o.get("totalSize") or 0),
+                              "stop": float(o.get("stop_price") or o.get("auxPrice") or 0) or None,
+                              "status": o.get("status")})
+    except Exception:
+        pass
+    netliq = cash = None
+    try:
+        s = c.account_summary(aid).data or {}
+        netliq = float(((s.get("netliquidation") or {}).get("amount")) or 0) or None
+        cash = float(((s.get("totalcashvalue") or {}).get("amount")) or 0) or None
+    except Exception:
+        pass
+    return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops, "transport": "oauth"}
 
 
 def _minute_lock(tk):
@@ -189,10 +191,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1
 
     def do_POST(self):
-        # Persist a searched ticker to the permanent watchlist (researchv2/watchlist.txt) so it
-        # survives across sessions; a later data.js rebuild picks it up (its bars are already cached
-        # from the /daily search). Appended, deduped, one per line.
-        if self.path.startswith("/watchlist"):
+        # Persist a ticker to one of the saved lists: /watchlist -> researchv2/watchlist.txt (every
+        # watched name), /monitor -> researchv2/monitor.txt (names being stalked for an entry).
+        # Same store rules for both: appended, deduped, one per line, git-synced, server-authoritative
+        # — a failure is loud in the viz, never a silent local-only save.
+        if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
             import re
             from urllib.parse import urlparse, parse_qs
             with _hb_lock:                                    # active user action -> keep the watchdog off
@@ -200,13 +203,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("add") or [""])[0].strip().upper()
             rm = (q.get("remove") or [""])[0].strip().upper()
-            wf = HERE.parent / "researchv2" / "watchlist.txt"
+            fn = "watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt"
+            wf = HERE.parent / "researchv2" / fn
             if rm and re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", rm):     # remove: rewrite without that name (comments kept)
                 lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
                 kept = [l for l in lines if l.split("#", 1)[0].strip().upper() != rm]
                 wf.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
                 have = {l.split("#", 1)[0].strip().upper() for l in kept if l.split("#", 1)[0].strip()}
-                body = json.dumps({"ok": True, "removed": rm, "watchlist": sorted(have)}).encode()
+                body = json.dumps({"ok": True, "removed": rm, "names": sorted(have)}).encode()
                 self.send_response(200)
             elif not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", tk):
                 body = json.dumps({"error": "bad ticker"}).encode()
@@ -218,7 +222,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     with wf.open("a", encoding="utf-8") as f:
                         f.write(tk + "\n")
                     have.add(tk)
-                body = json.dumps({"ok": True, "added": tk, "watchlist": sorted(have)}).encode()
+                body = json.dumps({"ok": True, "added": tk, "names": sorted(have)}).encode()
                 self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -237,17 +241,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
-        # The live watchlist (researchv2/watchlist.txt) — the ONE store for every watched
-        # name. The viz syncs from this at load so a just-added name shows without a rebuild.
-        if self.path.startswith("/watchlist"):
-            wf = HERE.parent / "researchv2" / "watchlist.txt"
+        # The live saved lists — watchlist.txt (every watched name) / monitor.txt (stalking an
+        # entry). The viz syncs from these at load so a just-added name shows without a rebuild.
+        if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
+            wf = HERE.parent / "researchv2" / ("watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt")
             names = []
             if wf.exists():
                 for l in wf.read_text(encoding="utf-8").splitlines():
                     s = l.split("#", 1)[0].strip().upper()
                     if s:
                         names.append(s)
-            body = json.dumps({"watchlist": sorted(set(names))}).encode()
+            body = json.dumps({"names": sorted(set(names))}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -333,15 +337,55 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
         # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
-        # Live IBKR portfolio snapshot (positions + stop orders) from a locally-running
-        # TWS / IB Gateway. Fresh on every call — deliberately NO caching of account data.
+        # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
+        # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/portfolio"):
             with _ib_lock:
                 try:
-                    data = _ibkr_snapshot()
+                    ocfg = _oauth_ready()
+                    if ocfg:
+                        data = _ibkr_oauth_snapshot(ocfg)
+                    else:
+                        data = {"error": "IBKR OAuth not configured yet",
+                                "hint": "Fill consumer_key / access_token / access_token_secret in .local/ibkr/config.json (the key files are already generated in that folder). The three values come from the IBKR Self-Service OAuth page — register under the read-only user. This app is read-only by design: it never places or changes orders."}
                 except Exception as e:
                     data = {"error": "portfolio fetch failed: " + str(e)[:200]}
             body = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # Whole-market live snapshot (15-min delayed on Starter): ONE Polygon call for all
+        # ~13k names -> slim rows for the treemap's "today · LIVE" window. In-memory cache
+        # 55s so the browser can poll every minute without burning API calls.
+        if self.path.startswith("/snapshot"):
+            import polygon_fetch as pf
+            with _snap_lock:
+                if time.time() - _snap_cache["t"] > 55 or not _snap_cache["body"]:
+                    try:
+                        key = pf._key()
+                        d = pf._get("https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers", key)
+                        rows = {}
+                        for r in d.get("tickers", []) or []:
+                            lt = r.get("lastTrade") or {}
+                            pv = r.get("prevDay") or {}
+                            dy = r.get("day") or {}
+                            mn = r.get("min") or {}
+                            p, pc = lt.get("p"), pv.get("c")
+                            if not p or not pc:
+                                continue
+                            # [last, prevClose, dayVolShares, dayO, dayH, dayL, dayC, dayVWAP] — day OHLC zeroed outside RTH on delayed plans -> None
+                            rows[r["ticker"]] = [p, pc, mn.get("av") or dy.get("v") or 0,
+                                                 dy.get("o") or None, dy.get("h") or None, dy.get("l") or None,
+                                                 dy.get("c") or None, dy.get("vw") or None]
+                        _snap_cache["body"] = json.dumps({"asof": int(time.time() * 1000), "rows": rows}).encode()
+                        _snap_cache["t"] = time.time()
+                    except Exception as e:
+                        _snap_cache["body"] = _snap_cache["body"] or json.dumps({"error": str(e)[:200], "rows": {}}).encode()
+            body = _snap_cache["body"]
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
@@ -358,13 +402,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cached = json.loads(cf.read_text()) if cf.exists() else None
                 if not cached or cached.get("date") != today:
                     key = pf._key()
-                    ipos = []
-                    d = pf._get("https://api.polygon.io/vX/reference/ipos?limit=250", key)
-                    for r in d.get("results", []) or []:
-                        ld, stat = r.get("listing_date"), (r.get("ipo_status") or "").lower()
-                        if (ld and ld >= today) or stat in ("pending", "rumor"):
-                            ipos.append({"t": r.get("ticker"), "name": (r.get("issuer_name") or "")[:48], "date": ld,
-                                         "status": stat, "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
+
+                    def _ipo_pages(url, cap=4):      # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings)
+                        rows = []
+                        for _ in range(cap):
+                            if not url:
+                                break
+                            d = pf._get(url, key)
+                            rows.extend(d.get("results", []) or [])
+                            url = d.get("next_url")
+                        return rows
+                    dated = _ipo_pages(f"https://api.polygon.io/vX/reference/ipos?listing_date.gte={today}&order=asc&sort=listing_date&limit=250")
+                    tba = [r for r in _ipo_pages("https://api.polygon.io/vX/reference/ipos?ipo_status=pending&limit=250")
+                           + _ipo_pages("https://api.polygon.io/vX/reference/ipos?ipo_status=rumor&limit=250")
+                           if not r.get("listing_date")]
+                    tba.sort(key=lambda r: -(r.get("total_offer_size") or 0))   # undated pipeline: biggest offers first — the viz caps the TBA tail, so the SK-hynix-sized ones must lead
+                    ipos, seen_ipo = [], set()
+                    for r in dated + tba:
+                        tk = (r.get("ticker") or "").split(" ")[0]              # "SKHY V" -> SKHY (when-issued suffix)
+                        if not tk or tk in seen_ipo:
+                            continue
+                        seen_ipo.add(tk)
+                        ipos.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"),
+                                     "status": (r.get("ipo_status") or "").lower(), "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
                     wf = HERE.parent / "researchv2" / "watchlist.txt"
                     names = sorted({l.split("#", 1)[0].strip().upper() for l in wf.read_text(encoding="utf-8").splitlines()
                                     if l.split("#", 1)[0].strip()}) if wf.exists() else []
@@ -552,6 +612,59 @@ def _open_browser(url):
     webbrowser.open(url)
 
 
+def _reloader():
+    """Self-restart when the server's own code changes on disk (a git pull, an edit) —
+    'refresh the browser' must be the ONLY ritual, and a running Python process can't
+    pick up new code by itself (the monitor-list 'server unreachable' incident: the
+    frontend refreshed to code calling /monitor, the year-old process had never heard
+    of it). Watches serve.py plus every repo .py module imported; when a change has
+    sat STILL for a full tick (a half-written save must not relaunch) and nothing is
+    in flight, spawns a fresh copy of itself — the child's _free_port() takeover
+    kills this process, exactly like a manual relaunch (minus --open: no new window;
+    the open browser tab just reconnects on its next request)."""
+    import subprocess
+    me = Path(__file__).resolve()
+    root = str(me.parent.parent)
+
+    def snap():
+        d = {}
+        fs = {me}
+        for mod in list(sys.modules.values()):
+            f = getattr(mod, "__file__", None)
+            if f and f.endswith(".py") and f.startswith(root):
+                fs.add(Path(f))
+        for p in fs:
+            try:
+                d[p] = p.stat().st_mtime_ns
+            except OSError:
+                pass
+        return d
+
+    base = snap()
+    pending = None
+    while True:
+        time.sleep(2)
+        cur = snap()
+        changed = {p for p, t in cur.items() if p in base and base[p] != t}
+        for p, t in cur.items():
+            base.setdefault(p, t)                    # modules imported after start join the baseline quietly
+        if not changed:
+            pending = None
+            continue
+        if pending != cur:                           # first sighting (or still being written): wait one more tick
+            pending = cur
+            continue
+        with _hb_lock:
+            busy = _hb["active"] > 0 or _refresh_lock.locked()
+        if busy:
+            continue
+        print("code changed on disk (" + ", ".join(sorted(p.name for p in changed)) + ") - restarting with the new version.")
+        args = [sys.executable, str(me)] + [a for a in sys.argv[1:] if a != "--open"]
+        flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen(args, cwd=str(me.parent), creationflags=flags)
+        return                                       # the child's takeover kills this process
+
+
 def _watchdog(server):
     """Auto-exit when the browser is gone, so launch.bat leaves nothing dangling.
     Exit when the /bye fuse expires (tab closed) or on prolonged heartbeat silence
@@ -584,6 +697,8 @@ def main():
     server = http.server.ThreadingHTTPServer(("", PORT), handler)
     if "--watchdog" in sys.argv:   # OPT-IN only. Edge puts idle tabs to SLEEP (timers fully suspended -> heartbeat dies), so the --open auto-exit killed the server overnight and the morning refresh hit a dead server. _free_port already prevents stacking; the default is: stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
+    if "--no-reload" not in sys.argv:                # on by default: new server code on disk -> the server replaces itself; no relaunch ritual. --no-reload for externally managed runs (the preview tool restarts explicitly)
+        Thread(target=_reloader, daemon=True).start()
     # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
     # cached page without contacting the server (it caches "/" hard and won't even
     # ask). Every launch gets a fresh ?v=, guaranteeing current data.
