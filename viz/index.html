@@ -27,6 +27,8 @@
   .wchip:hover { background: #2e2842; color: #e0d4ff; }
   .wchip-tmp { border-style: dashed; border-color: #5a5470; color: #8f88a3; background: transparent; }   /* session-fetched, NOT saved — dies on refresh unless ☆'d */
   .wchip-tmp:hover { color: #b0a8c6; background: #241f33; }
+  .wchip-mon { color: #ffa94d; border-color: #6e4a1e; background: #2a1f12; }   /* monitor list — stalking an entry; orange, its own row under the watchlist */
+  .wchip-mon:hover { background: #3a2a16; color: #ffc98a; }
   .rrow, .erow { padding: 3px 8px; cursor: pointer; white-space: nowrap; }
   .rrow:hover, .erow[data-tk]:hover { background: #15181d; }
   .erow:not([data-tk]) { cursor: default; }
@@ -107,15 +109,23 @@
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
   #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  #secStack { display: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; }   /* SECTOR ROTATION stack: SPY + 11 sector ETFs, price+volume each, scrollable */
+  .secpane { border-bottom: 1px solid #262c35; }
+  .sechdr { font-size: 11px; color: #9aa3ad; padding: 3px 6px 1px; }
+  .sechdr b { color: #e6e6e6; }
+  .sechdr b:hover { color: #7ad1ff; }
+  .secvol { width: 100%; height: 38px; display: block; }
+  .secgrip { height: 5px; cursor: ns-resize; }
+  .secgrip:hover { background: #2a3140; }
   #spyChart { flex: 1.5 1 0; min-height: 0; width: 100%; display: none; }   /* SPY companion pane above the price chart (toggle: SPY checkbox) */
   #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: #1b1f25; }
   #stockPeriod, #stockStep { font-size: 11px; color: #9aa3ad; display: inline-flex; gap: 2px; align-items: center; }
-  #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn { background: #1b1f25; color: #9aa3ad; border: 1px solid #2a3038; border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
-  #stockPeriod button:hover, #stockStep button:hover, #yLockBtn:hover, #barLockBtn:hover { color: #e6e6e6; border-color: #3a4452; }
-  #stockPeriod button.on, #yLockBtn.on, #barLockBtn.on { color: #22d3ee; border-color: #22d3ee; }
+  #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn { background: #1b1f25; color: #9aa3ad; border: 1px solid #2a3038; border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
+  #stockPeriod button:hover, #stockStep button:hover, #yLockBtn:hover, #barLockBtn:hover, #sectorsBtn:hover { color: #e6e6e6; border-color: #3a4452; }
+  #stockPeriod button.on, #yLockBtn.on, #barLockBtn.on, #sectorsBtn.on { color: #22d3ee; border-color: #22d3ee; }
   #priceChart { cursor: grab; }
   #stockBody svg { user-select: none; -webkit-user-select: none; }   /* dragging to pan must not select the chart's text/elements */
   .hsplit:hover { background: #3a4452; }
@@ -172,7 +182,8 @@
   </div>
   <div class="grp">
     <label>window</label>
-    <select id="window">
+    <select id="window" title="the analysis window for treemap color, the List, and window-based metrics. 'today · LIVE' = the CURRENT session from a whole-market snapshot (15-min delayed), repolled every minute — return, CMF, $ volume, net flow and market cap color/size live; multi-day metrics (RS · red days) need completed sessions and say so.">
+      <option value="today">today · LIVE</option>
       <option value="1">1 day</option>
       <option value="5">1 week</option>
       <option value="21" selected>1 month</option>
@@ -212,6 +223,11 @@
     <span id="watchlist" title="watchlist — names outside the S&amp;P 500; click to chart"></span>
     <button id="quizBtn" title="chart-reading quiz — a random stock at a random moment in history, name hidden and the future fenced off. Read the chart with every tool, call higher or lower, then see what actually happened.">🎲 quiz</button>
   </div>
+  <span id="monBrk" style="flex-basis:100%;height:0;display:none"></span><!-- flex line-break: the monitor list gets its own row under the watchlist; both hidden while the list is empty -->
+  <div class="grp" id="monGrp" style="display:none">
+    <label style="color:#e8963a">monitor</label>
+    <span id="monitorlist" title="monitor — a SECOND saved list (researchv2/monitor.txt): names you're stalking for an entry, separate from the watchlist; click to chart. Add/remove with the chart header's 👁 button (chips have no delete — misclick-safe)."></span>
+  </div>
   <div class="grp muted" id="status"></div>
 </div>
 <div id="timeline"></div>
@@ -221,7 +237,7 @@
 <svg id="map"></svg>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
-    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="dvol">$ volume / day</option><option value="vol">volume / day</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
+    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name over the chosen window (grouped daily bars; ≥$2 price, ≥$2M/day). Cap tiers use a monthly-refreshed market-cap map (built once from Polygon, ~2–3 min the first time): nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
@@ -238,7 +254,7 @@
 </div>
 <div id="portpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
-    <span id="portInfo" style="color:#6b7480;font-size:10px" title="live from your locally-running TWS / IB Gateway over localhost. READ-ONLY API session — this app can never place or change orders. Nothing is cached or written to disk; every view is a fresh fetch. Optional config: .local/ibkr.json (gitignored).">live from TWS · read-only · nothing cached</span>
+    <span id="portInfo" style="color:#6b7480;font-size:10px" title="live from IBKR over Self-Service OAuth (headless — no TWS). READ-ONLY: registered under a read-only username, and this app contains no order code anyway. Nothing is cached or written to disk; every view is a fresh fetch. Config: .local/ibkr/ (gitignored, never syncs).">live via IBKR OAuth · read-only · nothing cached</span>
     <button id="portRefresh" style="margin-left:auto;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 6px;cursor:pointer">refresh</button>
   </div>
   <div id="portBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
@@ -261,9 +277,11 @@
    <div class="hrow">
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
+    <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
-    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Daily/weekly/monthly views; hidden intraday and during a masked quiz. SPY full OHLC fetches once per session."><input type="checkbox" id="showSpy"> SPY</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
+    <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <span class="hgrp"><span class="glbl">profile</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y."><input type="checkbox" id="showVP"> on</label>
@@ -287,8 +305,8 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="ema">EMA</option><option value="sma">SMA</option><option value="kama">KAMA</option><option value="hull">Hull MA</option><option value="kalman">Kalman</option><option value="vwap">VWAP</option><option value="poly">poly fit</option><option value="macd">MACD</option><option value="fmacd">flow-MACD</option><option value="frate">flow-MACD rate</option><option value="rsi">RSI</option><option value="impact">impact λ</option><option value="rspy">vs SPY</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="deriv">derivative</option></select>
-      <span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI: period in bars · Kalman: smoothness (behaves like an EMA of that length, but turns with minimal lag for that smoothness) · Hull takes no number — it is window-relative (~1/8 of the visible span, like consol/trend) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value) · poly: fit window">
+      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="sma">SMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspy">vs SPY</option><option value="vwap">VWAP</option></select>
+      <span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)">
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
       <button id="indAdd">+ add</button>
@@ -336,7 +354,9 @@
 const D = window.MARKET_DATA;
 const stocks = D.stocks, dates = D.dates, extras = D.extras || [];   // extras = chart-only watchlist names (NOT in the treemap or the strategy universe)
 const _permWatch = new Set(D.watch || extras.map(s => s.t));   // the ONE watchlist: researchv2/watchlist.txt (git-synced, machine- and port-independent). S&P members included — baked into data.js as D.watch, synced live from the server below. Session-fetched extras are NOT in here until "☆ watchlist" persists them.
-fetch("/watchlist").then(r => r.json()).then(d => { if (d.watchlist) { _permWatch.clear(); for (const t of d.watchlist) { _permWatch.add(t); } renderWatchlist(); } }).catch(() => {});   // the server file is AUTHORITATIVE — REPLACE the baked list (don't union), so an add AND a remove both survive a browser refresh without waiting for the nightly data.js rebuild
+fetch("/watchlist").then(r => r.json()).then(d => { if (d.names) { _permWatch.clear(); for (const t of d.names) { _permWatch.add(t); } renderWatchlist(); } }).catch(() => {});   // the server file is AUTHORITATIVE — REPLACE the baked list (don't union), so an add AND a remove both survive a browser refresh without waiting for the nightly data.js rebuild
+const _permMon = new Set();                        // the monitor list: researchv2/monitor.txt — names being stalked for an entry; server-only (never baked into data.js), the sync below is the sole source
+fetch("/monitor").then(r => r.json()).then(d => { if (d.names) { _permMon.clear(); for (const t of d.names) { _permMon.add(t); } renderWatchlist(); } }).catch(() => {});
 try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
 // benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
 const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};  // o = SPY open (open-to-open, like the strategies)
@@ -361,15 +381,20 @@ function nullBefore(s) {                          // s._nb[i] = index of the mos
   for (let i = 0; i < n; i++) { if (px[i] == null) { last = i; } nb[i] = last; }
   s._nb = nb; return nb;
 }
+// live: (s, row) variants power the "today · LIVE" window — row = /snapshot's
+// [last, prevClose, dayVolShares, dayO, dayH, dayL, dayC, dayVWAP] (day OHLC null outside RTH).
 const METRICS = {
   marketcap: { label: "Market cap", signed: false,
-               fn: (s, i, W) => s.px[i] != null ? s.shares * s.px[i] : null },
+               fn: (s, i, W) => s.px[i] != null ? s.shares * s.px[i] : null,
+               live: (s, r) => r && s.shares ? s.shares * r[0] : null },
   return:    { label: "Return (window)", signed: true,
                fn: (s, i, W) => (i - W >= 0 && s.px[i] != null && s.px[i-W] != null && s.px[i-W] > 0
                                  && nullBefore(s)[i] < i - W)   // no return across a data gap: a foreign/delisted leg must not splice onto the window
-                                ? s.px[i] / s.px[i-W] - 1 : null },
+                                ? s.px[i] / s.px[i-W] - 1 : null,
+               live: (s, r) => r && r[1] > 0 ? r[0] / r[1] - 1 : null },   // last trade vs yesterday's close — works pre/after-hours too
   price:     { label: "Price", signed: false,
-               fn: (s, i, W) => s.px[i] },
+               fn: (s, i, W) => s.px[i],
+               live: (s, r) => r && r[0] },
   dollarvol: { label: "Dollar volume (window)", signed: false,
                fn: (s, i, W) => {
                  if (!s.vol) return null;
@@ -378,7 +403,8 @@ const METRICS = {
                    if (s.vol[j] != null && s.px[j] != null) { sum += s.vol[j] * s.px[j]; any = true; }
                  }
                  return any ? sum : null;            // $millions traded over the window
-               } },
+               },
+               live: (s, r) => r && r[2] ? r[2] * (r[7] || r[0]) / 1e6 : null },   // today's accumulated shares × day VWAP -> $M
   cmf:       { label: "Money flow (CMF, window)", signed: true,
                fn: (s, i, W) => {                   // sum(MFM*vol)/sum(vol) over window, -1..+1
                  if (!s.mfm || !s.vol) return null;
@@ -387,7 +413,9 @@ const METRICS = {
                    if (s.mfm[j] != null && s.vol[j] != null) { mfv += s.mfm[j] * s.vol[j]; v += s.vol[j]; }
                  }
                  return v > 0 ? mfv / v : null;
-               } },
+               },
+               live: (s, r) => (r && r[4] != null && r[5] != null && r[6] != null && r[4] > r[5])
+                               ? ((r[6] - r[5]) - (r[4] - r[6])) / (r[4] - r[5]) : null },   // today = ONE bar, so CMF reduces to its money-flow multiplier (day OHLC needed -> RTH only)
   netflow:   { label: "Net flow ($, window)", signed: true,
                fn: (s, i, W) => {                   // sum(MFM*vol*price) over window = A/D in $millions
                  if (!s.mfm || !s.vol) return null;
@@ -398,7 +426,22 @@ const METRICS = {
                    }
                  }
                  return any ? sum : null;
-               } },
+               },
+               live: (s, r) => (r && r[2] && r[4] != null && r[5] != null && r[6] != null && r[4] > r[5])
+                               ? ((r[6] - r[5]) - (r[4] - r[6])) / (r[4] - r[5]) * r[2] * r[0] / 1e6 : null },
+  rsdown:    { label: "RS on red days (vs SPY)", signed: true,
+               fn: (s, i, W) => {                   // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction — check their up-day behavior before reading it as accumulation.
+                 const spy = D.spy; if (!spy || !s.px) return null;
+                 let sum = 0, n = 0;
+                 for (let j = Math.max(1, i - W + 1); j <= i; j++) {
+                   const sp0 = spy[j - 1], sp1 = spy[j], p0 = s.px[j - 1], p1 = s.px[j];
+                   if (sp0 == null || sp1 == null || p0 == null || p1 == null || sp0 <= 0 || p0 <= 0) continue;
+                   const sr = sp1 / sp0 - 1;
+                   if (sr <= -0.005) { sum += (p1 / p0 - 1) - sr; n++; }
+                 }
+                 return n >= 3 ? sum / n : null;     // needs ≥3 red days in the window
+               },
+               live: () => null },                   // needs ≥3 completed red days — meaningless inside one live session
 };
 for (const [k, m] of Object.entries(METRICS)) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
@@ -408,6 +451,16 @@ for (const [k, m] of Object.entries(METRICS)) {
 }
 document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
+let _snap = { rows: null, at: 0, busy: false };    // whole-market live snapshot for the "today · LIVE" window (server caches 55s; we poll every minute while the window is on)
+function snapTick(force) {
+  if ($("window").value !== "today") { return; }
+  if (_snap.busy || (!force && _snap.rows && Date.now() - _snap.at < 55000)) { return; }
+  _snap.busy = true;
+  fetch("/snapshot").then(r => r.json())
+    .then(d => { _snap = { rows: d.rows || {}, at: Date.now(), busy: false, err: d.error || null }; render(); })
+    .catch(() => { _snap.busy = false; _snap.err = "snapshot unreachable (needs the server)"; $("status").textContent = "today snapshot unreachable (needs the server)"; });
+}
+setInterval(() => snapTick(false), 15000);         // no-op unless the today window is selected and the data has gone stale
 
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
@@ -433,6 +486,7 @@ function fmt(metricKey, v) {
   if (metricKey === "dollarvol") return "$" + d3.format(".3~s")(v * 1e6).replace("G", "B");
   if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + d3.format(".3~s")(Math.abs(v) * 1e6).replace("G", "B");
   if (metricKey === "cmf") return d3.format("+.2f")(v);
+  if (metricKey === "rsdown") return (v * 100).toFixed(2) + "%/red day";   // unsigned positive — the legend adds its own +/- (same convention as return)
   return d3.format(".2f")(v);
 }
 
@@ -1225,10 +1279,50 @@ function navApply(s) {
 function navBack() { if (!_navBack.length) { return; } _navFwd.push(viewSnap()); navApply(_navBack.pop()); navBtns(); }
 function navFwd() { if (!_navFwd.length) { return; } _navBack.push(viewSnap()); navApply(_navFwd.pop()); navBtns(); }
 function navBtns() { $("navBackBtn").disabled = !_navBack.length; $("navFwdBtn").disabled = !_navFwd.length; }
+$("navBackBtn").addEventListener("click", () => { navBack(); });   // the buttons were rendered but never wired — Alt+arrows had a (broken) gate, clicks had nothing
+$("navFwdBtn").addEventListener("click", () => { navFwd(); });
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 let signalIndId = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, last-shown stock, chart benchmark label
 let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
 const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a"];
+function cmfSeries(inst, N) {
+  const n = inst.px.length, out = new Array(n).fill(null), C = inst.px, H = inst.h, L = inst.l, V = inst.vol;
+  let sm = 0, sv = 0; const q = [];
+  for (let i = 0; i < n; i++) {
+    const h = H && H[i], l = L && L[i], c = C[i], v = V && V[i];
+    if (h != null && l != null && c != null && v != null && v > 0 && h > l) {
+      const m = ((c - l) - (h - c)) / (h - l) * v;
+      q.push([i, m, v]); sm += m; sv += v;
+    }
+    while (q.length && q[0][0] <= i - N) { const o = q.shift(); sm -= o[1]; sv -= o[2]; }
+    if (sv > 0 && q.length >= Math.min(N, 5)) { out[i] = sm / sv; }
+  }
+  return out;
+}
+function atrNSeries(inst, N) {               // Wilder ATR(N) from H/L/C — same math as the Portfolio pane's ATR(14), any period
+  const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
+  let atr = null; const seed = [];
+  for (let i = 1; i < n; i++) {
+    const h = H && H[i], l = L && L[i], pc = px[i - 1];
+    if (h == null || l == null || pc == null) { out[i] = atr; continue; }
+    const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(pc - l));
+    if (atr == null) { seed.push(tr); if (seed.length === N) { atr = seed.reduce((x, y) => x + y) / N; } }
+    else { atr = (atr * (N - 1) + tr) / N; }
+    out[i] = atr;
+  }
+  return out;
+}
+function emaDisplay(arr, period) {           // CHART-OVERLAY EMA: seeded at the first value and drawn from bar 0 (TradingView-style) — a 200 EMA shows across the whole view even when fewer than 200 bars of history exist (weekly Max, intraday windows, newly-listed names); early values are still converging toward the true EMA. Strategies keep emaSeries below (frozen convention — their backtests must not shift).
+  const k = 2 / (period + 1), out = new Array(arr.length).fill(null);
+  let e = null;
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (v == null) { out[i] = e; continue; }
+    e = e == null ? v : v * k + e * (1 - k);
+    out[i] = e;
+  }
+  return out;
+}
 function emaSeries(arr, period) {            // EMA, classic convention: seeded with the SMA of the first `period` values, null during warm-up (StockCharts/TradingView style — the line starts once it's meaningful, never drawn while converging)
   const k = 2 / (period + 1), out = new Array(arr.length).fill(null);
   let e = null, run = 0, n = 0;
@@ -1452,6 +1546,14 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   if (gut) { svg.append("line").attr("x1", xrDiv).attr("x2", xrDiv).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#2a3038").attr("stroke-width", 1); }   // divider between the price region and the profile column
   if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", sp.color || "#7ad1ff").attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
+  if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
+    const [p0, p1] = opts.pinSpan, a2 = Math.max(a, p0), b2 = Math.min(b, p1);
+    if (a2 <= b2) {
+      const x0 = x(a2) - _slot / 2, x1 = x(b2) + _slot / 2;
+      svg.append("rect").attr("x", x0).attr("width", Math.max(1, x1 - x0)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", "#e6e6e6").attr("opacity", 0.07);
+      for (const xx of [x0, x1]) { svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", 0.28); }
+    }
+  }
   if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? "#13c08a" : "#f0455a").attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", vl.dash ? 1 : 1.2).attr("stroke-dasharray", vl.dash || null).attr("opacity", vl.dash ? 0.65 : 0.7); } }   // buy/sell day-lines (dash = earnings-style dotted)
@@ -1592,6 +1694,18 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       lg.on("click", () => { _impactLog = !_impactLog; _stockKey = ""; render(); });
       lx += (_impactLog ? 8 : 5) * 6.2 + 10;
     }
+  }
+  if (opts.onBarClick) {                           // click a bar to PIN its column (plain click only: a drag is panning, shift is area-zoom, the profile column is its own world)
+    let dn = null;
+    svg.on("mousedown.pin", e => { dn = [e.clientX, e.clientY]; });
+    svg.on("click.pin", function (e) {
+      if (!dn || Math.abs(e.clientX - dn[0]) > 3 || Math.abs(e.clientY - dn[1]) > 3) { return; }   // moved -> it was a pan, not a click
+      if (e.shiftKey) { return; }
+      const ptr = d3.pointer(e, this);
+      if (gut && ptr[0] > xrDiv) { return; }
+      const t = Math.round(x.invert(ptr[0]));
+      if (t >= a && t <= b) { opts.onBarClick(t); }
+    });
   }
   svg.append("line").attr("class", "scursor").attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", .5);
   svg.on("mousemove", function (e) {              // hover readout: exact date + each series value (to verify the math)
@@ -1802,7 +1916,7 @@ function indUsesW(d) {                            // does this indicator's timin
   return false;
 }
 function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense); poly is causal, so deriv chains off it are backtest-safe
-  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv"].includes(d.key));
+  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf"].includes(d.key));   // cmf is zero-centered, so a ">0" rule makes sense
   $("sigPick").innerHTML = '<option value="">off</option>' +
     cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
   $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
@@ -1884,13 +1998,16 @@ const _vpBusy = new Set();                        // keys of /minutes fetches in
 function ethOn() { return $("ethMode").value !== "off"; }   // extended-hours candles requested (bars or 1-candle collapse)
 // --- live intraday (15-min delayed feed): today's minute bars polled during the session and merged onto the cached history ---
 let _live = { tk: null, bars: null, newest: 0 }, _liveBusy = false, _liveOn = false;
-function _liveEligible() {                         // poll only when it can matter: intraday chart at the LIVE edge, tab visible, US session hours (9:45–16:35 ET — the feed trails 15 min)
-  if (!isIntraday() || _intraEnd != null || (_quiz && !_quiz.revealed) || document.hidden) { return false; }
-  if (!_shownStock) { return false; }
+function _liveHours() {                            // US session hours (9:45–16:35 ET — the feed trails 15 min), or the extended session when eth is on
   const dow = new Date(Date.now() - 5 * 3600e3).getUTCDay();          // approx-ET weekday (offset error can't cross midnight at midday)
   const mins = _etParts(Date.now()).mins;                             // exact ET minute-of-day (DST-correct)
   if (ethOn()) { return dow >= 1 && dow <= 5 && mins >= 255 && mins <= 1235; }   // extended hours: pre-market 4:00 + 15m delay -> 20:00 close + delay tail
   return dow >= 1 && dow <= 5 && mins >= 585 && mins <= 995;
+}
+function _liveEligible() {                         // poll only when it can matter: intraday chart at the LIVE edge, tab visible, session hours
+  if (!isIntraday() || _intraEnd != null || (_quiz && !_quiz.revealed) || document.hidden) { return false; }
+  if (!_shownStock) { return false; }
+  return _liveHours();
 }
 function _mergeLive(cached, live) {                // cached months end at the last COMPLETE session; live = today's RTH minutes. Cut any cached overlap of the live coverage, then append (idempotent: live always covers from today's open).
   const t0 = live.t[0];
@@ -1917,6 +2034,16 @@ function _applyLive() {                            // new live bars arrived whil
   _intra = { key: _intra.key, agg, min: merged, view };
   redrawStock();
 }
+function _liveFilter(d) {                          // match the cached months' session filter: RTH (9:30–16:00 ET), or the full extended session (4:00–20:00) when ext is on
+  if (d.error || !d.t || !d.t.length) { return null; }
+  const eth = ethOn(), keep = [];
+  for (let i = 0; i < d.t.length; i++) { const m = _etParts(d.t[i]).mins; if (eth ? (m >= 240 && m < 1200) : (m >= 570 && m < 960)) { keep.push(i); } }
+  if (!keep.length) { return null; }
+  const pick = a => keep.map(i => a[i]);
+  return { t: pick(d.t), o: pick(d.o), h: pick(d.h), l: pick(d.l), c: pick(d.c), v: pick(d.v), vw: pick(d.vw) };
+}
+let _liveSpy = null;                               // SPY's own live bars, for the intraday SPY companion pane
+let _spyHdr = null;                                // cached SPY intraday aggregation for the header's window-gain readout (rebuilt only when the window/live data changes)
 function liveTick() {                              // one poll: fetch today's delayed minutes, RTH-filter, merge if anything new
   if (_liveBusy || !_liveEligible()) { return; }
   const tk = _shownStock;
@@ -1925,21 +2052,26 @@ function liveTick() {                              // one poll: fetch today's de
     .then(r => r.json())
     .then(d => {
       _liveBusy = false;
-      if (d.error || !d.t || !d.t.length) { return; }
-      const eth = ethOn();
-      const keep = [];                             // match the cached months' session filter: RTH (9:30–16:00 ET), or the full extended session (4:00–20:00) when ext is on
-      for (let i = 0; i < d.t.length; i++) { const m = _etParts(d.t[i]).mins; if (eth ? (m >= 240 && m < 1200) : (m >= 570 && m < 960)) { keep.push(i); } }
-      if (!keep.length) { return; }
-      const pick = a => keep.map(i => a[i]);
-      const bars = { t: pick(d.t), o: pick(d.o), h: pick(d.h), l: pick(d.l), c: pick(d.c), v: pick(d.v), vw: pick(d.vw) };
+      const bars = _liveFilter(d);
+      if (!bars) { return; }
       const newest = bars.t[bars.t.length - 1];
       if (_live.tk === tk && _live.newest === newest) { return; }      // nothing new since last poll
       _live = { tk, bars, newest };
       _applyLive();
     })
     .catch(() => { _liveBusy = false; });
+  if ($("showSpy").checked || isIntraday()) {      // SPY's live bars feed the companion pane AND the header's SPY window gain — gating on the pane alone made the header's SPY gain silently vanish during live sessions
+    fetch("/live?ticker=SPY").then(r => r.json()).then(d => {
+      const bars = _liveFilter(d);
+      if (!bars) { return; }
+      const newest = bars.t[bars.t.length - 1];
+      if (_liveSpy && _liveSpy.newest === newest) { return; }
+      _liveSpy = { bars, newest };
+      redrawStock();
+    }).catch(() => {});
+  }
 }
-setInterval(liveTick, 60000);                      // 1 request/min, only while eligible
+setInterval(() => { liveTick(); _secLiveTick(); }, 60000);   // 1 request/min for the chart (+12 tiny ones for a live sector stack), only while eligible
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { liveTick(); } });
 function ensureVP(tk, aDate, bDate) {             // {bars} if ready, {err} if it failed, else {loading} — schedules a debounced /minutes fetch
   const eth = ethOn() ? 1 : 0;                     // extended hours: separate cache key — RTH and ETH views must not share bars
@@ -2045,12 +2177,15 @@ function _etParts(t) {                             // ET date + minute-of-day + 
   const mo = p2(d.getUTCMonth() + 1), dd = p2(d.getUTCDate()), hh = p2(d.getUTCHours()), mm = p2(d.getUTCMinutes());
   return { date: d.getUTCFullYear() + "-" + mo + "-" + dd, mins: d.getUTCHours() * 60 + d.getUTCMinutes(), label: mo + "-" + dd + " " + hh + ":" + mm };
 }
+function _ibucket(p, im) {                         // the ONE bucket-key definition (clock-aligned; ext 1-candle pools off-session minutes into PRE/POST) — aggIntraday and the SPY-pane alignment must agree exactly
+  const collapse = $("ethMode").value === "collapse";
+  return p.date + "#" + (collapse && p.mins < 570 ? "PRE" : collapse && p.mins >= 960 ? "POST" : Math.floor(p.mins / im));
+}
 function aggIntraday(bars, im) {                   // aggregate RTH minute bars into im-minute, session-aligned candles (mi = first minute index per bar, for slicing the profile)
-  const collapse = $("ethMode").value === "collapse";   // ext 1-candle: each pre-market / after-hours session becomes ONE bucket (its whole OHLCV), RTH keeps normal bars
   const O = [], H = [], L = [], C = [], V = [], LB = [], MI = [], WV = []; let key = null;   // WV = sum(vwap*vol) per bar -> volume-weighted aggregate VWAP
   for (let i = 0; i < bars.t.length; i++) {
     const p = _etParts(bars.t[i]);
-    const k = p.date + "#" + (collapse && p.mins < 570 ? "PRE" : collapse && p.mins >= 960 ? "POST" : Math.floor(p.mins / im));   // clock-aligned buckets (IBKR-style); in collapse mode the off-session minutes pool into one PRE / one POST bucket per day
+    const k = _ibucket(p, im);
     const vol = bars.v[i] || 0, vwi = (bars.vw && bars.vw[i] != null) ? bars.vw[i] : bars.c[i];
     if (k !== key) { O.push(bars.o[i]); H.push(bars.h[i]); L.push(bars.l[i]); C.push(bars.c[i]); V.push(vol); WV.push(vwi * vol); LB.push(p.label); MI.push(i); key = k; }
     else { const j = O.length - 1; if (bars.h[i] > H[j]) { H[j] = bars.h[i]; } if (bars.l[i] < L[j]) { L[j] = bars.l[i]; } C[j] = bars.c[i]; V[j] += vol; WV[j] += vwi * vol; }
@@ -2082,12 +2217,37 @@ function _aggInst(agg) {                           // wrap aggregated bars as an
   }
   return { px: agg.c, o: agg.o, h: agg.h, l: agg.l, vol: agg.v, vw: agg.vw, mfm };
 }
+let _pin = null;                                   // pinned bar column (click a bar in ANY pane): canonical DAY-SPACE span { d0, d1, ts } — survives ticker AND bar-size switches (it re-maps onto whatever chart is showing); clicking the same column clears
+const _dayIdx = new Map(dates.map((d, i) => [d, i]));
+function togglePin(cand) {
+  _pin = (_pin && _pin.d0 === cand.d0 && _pin.d1 === cand.d1 && _pin.ts === cand.ts) ? null : cand;
+  _stockKey = ""; redrawStock();
+}
+function _pinSpanDay() { return _pin ? [_pin.d0, _pin.d1] : null; }
+function _pinSpanAgg(agg) {                        // the weekly/monthly bars containing the pinned days
+  if (!_pin) { return null; }
+  let j0 = null, j1 = null;
+  for (let k = 0; k < agg.si.length; k++) { if (agg.si[k] <= _pin.d0) { j0 = k; } if (agg.si[k] <= _pin.d1) { j1 = k; } }
+  return j0 == null ? null : [j0, j1 == null ? j0 : j1];
+}
+function _pinSpanIntra(agg, min, im) {             // intraday: the exact bucket when pinned intraday (ts), else all bars of the pinned days
+  if (!_pin) { return null; }
+  if (_pin.ts != null) {
+    const key = _ibucket(_etParts(_pin.ts), im);
+    for (let k = 0; k < agg.n; k++) { if (_ibucket(_etParts(min.t[agg.mi[k]]), im) === key) { return [k, k]; } }
+    return null;
+  }
+  const dA = dates[_pin.d0], dB = dates[_pin.d1];
+  let j0 = null, j1 = null;
+  for (let k = 0; k < agg.n; k++) { const d = _etParts(min.t[agg.mi[k]]).date; if (d >= dA && d <= dB) { if (j0 == null) { j0 = k; } j1 = k; } }
+  return j0 == null ? null : [j0, j1];
+}
 let _impactInv = false, _impactLog = true;         // impact pane inverted (depth = 1/impact) instead of Amihud illiquidity; in depth mode, log (outlier-comparable) or linear (true proportions) heights — both toggled by clicking the pane legend, persisted
 function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/derivative subpanes for ANY bar series (daily inst, or an aggregated pseudo-inst via _aggInst)
   extra = extra || {};
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
   const px = inst.px;
-  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv")) {
+  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "atr")) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
     let opts;
@@ -2095,6 +2255,8 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
     else if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d), m = flowMacdSeries(inst, f, sl, sg); opts = { lines: [{ name: "fMACD " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
     else if (d.key === "frate") { const [f, sl, sg] = macdLens(d), m = flowMacdRateSeries(inst, f, sl, sg); opts = { lines: [{ name: "fRATE " + f + "/" + sl + "/" + sg, arr: m.line, color: d.color, w: 1.2 }, { name: "signal", arr: m.sig, color: "#8a93a0", w: 1 }], hist: m.hist }; }
     else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
+    else if (d.key === "cmf") { opts = { lines: [{ name: "CMF" + d.period, arr: cmfSeries(inst, d.period), color: d.color, w: 1.2 }], refs: [0] }; }   // Chaikin Money Flow: zero-centered buyer/seller pressure
+    else if (d.key === "atr") { opts = { lines: [{ name: "ATR" + d.period, arr: atrNSeries(inst, d.period), color: d.color, w: 1.2 }] }; }             // average true range: the stock's typical bar, in price units
     else if (d.key === "impact") {                 // magnitude bars colored to MATCH the active candle; click the legend to INVERT (illiquidity <-> depth)
       const raw = impactSeries(inst), C = inst.px, O = inst.o;
       let imp, hn, hs, invTrue = null, invBase = null;
@@ -2124,6 +2286,7 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
     if (d.id === signalIndId) { opts.lines[0].name += " · signal"; }   // THIS pane drives the Signal test buy/sell
     if ((d.auto || d.id === signalIndId) && extra.sigVlines) { opts.vlines = extra.sigVlines; }   // cyan/magenta day-lines at each entry/exit (daily view)
     opts.earn = extra.earn; opts.macro = extra.macro; opts.xlabels = extra.xlabels;   // event lines continue down through the indicator panes
+    opts.pinSpan = extra.pinSpan; opts.onBarClick = extra.onBarClick;   // pinned-bar column continues through (and is settable from) the indicator panes
     opts.rGutter = extra.rGutter;                 // reserve the same profile column as the price pane, so bars stay aligned under their candles
     _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
   }
@@ -2137,6 +2300,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const daysBack = baseBack + _intraExt.extra;
   const sa = Math.max(0, sb - daysBack + 1);
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // cleared for the loading/empty early-returns; rebuilt on the intraday bars at the end
+  $("spyChart").style.display = "none";            // SPY companion is daily/weekly-only (v1) — without this, the intraday path left the pane VISIBLE with a stale chart drawn for the previous view's dates
   const ikey = ekey + "|" + _intraExt.extra;
   if (!_intra || _intra.key !== ikey) {            // (re)fetch on ticker/interval/anchor change or a window extension — never on plain scroll
     const st = ensureVP(t, dates[sa], dates[sb]);
@@ -2179,7 +2343,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const va = Math.max(0, _intra.view.a), vb = Math.min(agg.n - 1, _intra.view.b);
   const ind = [];                                  // EMA/SMA/poly overlays on the aggregated intraday closes (EMA20 on a 2h chart = the last 20 two-hour bars)
   for (const d of activeInds) {
-    if (d.key === "ema") { ind.push({ name: "EMA" + d.period, arr: emaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
+    if (d.key === "ema") { ind.push({ name: "EMA" + d.period, arr: emaDisplay(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "sma") { ind.push({ name: "SMA" + d.period, arr: smaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "kama") { ind.push({ name: "KAMA" + d.period, arr: kamaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "hull") { const hn = Math.max(4, Math.round((vb - va + 1) / 8)); ind.push({ name: "Hull·" + hn, arr: hullSeries(agg.c, hn), color: d.color, w: 1.3 }); }   // window-relative
@@ -2223,6 +2387,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const rGutter = $("showVP").checked;             // split layout: profile in its own right column, all panes aligned
   opts.rGutter = rGutter;
   opts.yLock = yLock;
+  const pinCb = t => { const day = _dayIdx.get(_etParts(min.t[agg.mi[t]]).date), ts = min.t[agg.mi[t]]; togglePin({ d0: day != null ? day : 0, d1: day != null ? day : 0, ts }); };   // pin canonically: the bar's day + its exact bucket timestamp
+  const pinSpan = _pinSpanIntra(agg, min, im);
+  opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
   let shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, va, vb) : [];   // quiet stretches at THIS bar size
   if ($("showCoil").checked) { shades = shades.concat(coilSpansView(agg.c, agg.h, agg.l, agg.v, va, vb)); }   // volume+range contraction (VCP coil)
   if ($("showSetup").checked) { const ss = setupSignals(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb); shades = shades.concat(ss.spans); opts.markers = (opts.markers || []).concat(ss.marks); }   // breakout setups + break arrows
@@ -2243,8 +2410,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   if ($("showShelves").checked) { opts.shelves = shelfRays(agg.o, agg.c, agg.vw, agg.v, va, vb); }   // heavy-volume VWAP shelves (cohort cost-basis levels)
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, va, vb); }
   _spx = plotPane($("priceChart"), va, vb, opts);
-  _svx = plotPane($("volChart"), va, vb, { bars: { arr: volArr(agg.v.map(v => v / 1e6), agg.vw, agg.c), name: volName(), color: "#3a4452", oc: _vm !== "line" ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock() });
-  buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6), vw: agg.vw }), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently)
+  _svx = plotPane($("volChart"), va, vb, { bars: { arr: volArr(agg.v.map(v => v / 1e6), agg.vw, agg.c), name: volName(), color: "#3a4452", oc: _vm !== "line" ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb });
+  buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6), vw: agg.vw }), va, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently)
+  drawIntradaySpy(sa, sb, im, agg, min, va, vb, rGutter);   // SPY companion, aligned bar-for-bar at this bar size (after buildSubpanes — it resets _subxs)
 }
 function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
   const qb = quizMax();                            // during a quiz the future is fenced off at the cut
@@ -2566,19 +2734,276 @@ function ensureSpyInst() {
   }).catch(() => { _spyFetch = false; });
   return null;
 }
-function drawSpyPane(a, b, rGutter, sync) {        // SPY companion pane above the price chart: same [a,b] dates, its OWN price scale — the eyeball version of relative strength
+function drawIntradaySpy(sa, sb, im, agg, min, va, vb, rGutter) {   // SPY companion on INTRADAY charts: SPY's own minute bars, aggregated at the same bar size and aligned BAR-FOR-BAR to the stock's buckets (shared _ibucket keys), live-merged like the stock
+  const el = $("spyChart");
+  if (!$("showSpy").checked || (_quiz && !_quiz.revealed)) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  const st = ensureVP("SPY", dates[sa], dates[sb]);
+  if (!st.bars || !st.bars.t || !st.bars.t.length) {
+    const s = d3.select(el); s.attr("viewBox", null).selectAll("*").remove();
+    s.append("text").attr("x", 8).attr("y", 16).attr("fill", "#6b7480").attr("font-size", 11).text(st.err ? "SPY pane: " + st.err : "fetching SPY minutes…");
+    return;
+  }
+  let sbars = st.bars;
+  if (_intraEnd == null && _liveSpy && _liveSpy.bars && _liveSpy.bars.t.length) { sbars = _mergeLive(sbars, _liveSpy.bars); }
+  const sagg = aggIntraday(sbars, im);
+  const kmap = new Map();
+  for (let j = 0; j < sagg.n; j++) { kmap.set(_ibucket(_etParts(sbars.t[sagg.mi[j]]), im), j); }
+  const n = agg.n, O = new Array(n).fill(null), H = new Array(n).fill(null), L = new Array(n).fill(null), C = new Array(n).fill(null);
+  for (let k = Math.max(0, va); k <= Math.min(n - 1, vb); k++) {   // align by bucket key -> a stock bar with no matching SPY bar (halt etc.) stays null, never shifts
+    const j = kmap.get(_ibucket(_etParts(min.t[agg.mi[k]]), im));
+    if (j != null) { O[k] = sagg.o[j]; H[k] = sagg.h[j]; L[k] = sagg.l[j]; C[k] = sagg.c[j]; }
+  }
+  const vm = $("viewMode").value, candleFam = vm === "candles" || vm === "hollow" || vm === "gapless";
+  const opts = candleFam
+    ? { lines: [{ name: "SPY (own scale)", arr: [], color: "#7ad1ff", w: 1 }], candles: { o: O, h: H, l: L, c: C }, hollow: vm === "hollow", gapless: vm === "gapless" }
+    : { lines: [{ name: "SPY (own scale)", arr: C, color: "#7ad1ff", w: 1.2 }] };
+  opts.rGutter = rGutter; opts.xlabels = agg.label;
+  opts.pinSpan = _pinSpanIntra(agg, min, im);      // intraday SPY shares the stock's agg-bar space
+  opts.onBarClick = t => { const day = _dayIdx.get(_etParts(min.t[agg.mi[t]]).date), ts = min.t[agg.mi[t]]; togglePin({ d0: day != null ? day : 0, d1: day != null ? day : 0, ts }); };
+  const x = plotPane(el, va, vb, opts);
+  _subxs.push({ svg: el, x });                     // hover crosshair rides the shared bar indices
+}
+function _winGain(arr, a2, b2) {                   // first→last non-null value over the window (PIT nulls skipped)
+  let p0 = null, p1 = null;
+  for (let k = a2; k <= b2; k++) { if (arr[k] != null) { p0 = arr[k]; break; } }
+  for (let k = b2; k >= a2; k--) { if (arr[k] != null) { p1 = arr[k]; break; } }
+  return (p0 > 0 && p1 != null) ? p1 / p0 - 1 : null;
+}
+const _gainHtml = (lbl, g) => g == null ? "" : ` <span style="color:#6b7480">${lbl}</span> <span style="color:${g >= 0 ? "#13c08a" : "#f0455a"}">${g >= 0 ? "+" : ""}${(g * 100).toFixed(1)}%</span>`;
+
+// ===== SECTOR ROTATION view: SPY + the 11 SPDR sector ETFs, stacked (price + volume each) =====
+const SECTOR_ETFS = [["XLK", "technology"], ["XLV", "health care"], ["XLF", "financials"], ["XLY", "consumer discretionary"], ["XLC", "communication services"], ["XLI", "industrials"], ["XLP", "consumer staples"], ["XLE", "energy"], ["XLU", "utilities"], ["XLRE", "real estate"], ["XLB", "materials"]];
+let sectorsMode = false;                           // the chart area shows the sector stack instead of the single stock (persisted)
+let _secH = {}, _secHv = 0;                        // per-pane price heights (drag the grip under a pane) + an edit counter for the redraw memo
+let _secPan = null;                                // drag-pan state for the sector stack (any pane pans the SHARED window)
+const _secBusy = new Set(), _secInst = {};         // the sector view's OWN instrument store — INSTR["SPY"] is the strategies' PARTIAL benchmark (px+open, no OHLC), so sharing INSTR here would feed h-less candles
+function _quietLoad(tk) {                          // background instrument load for the sector panes: no selection, no watchlist chip, no INSTR writes
+  if ((_secInst[tk] && _secInst[tk].px) || _secBusy.has(tk)) { return; }
+  _secBusy.add(tk);
+  fetch("/daily?ticker=" + encodeURIComponent(tk))
+    .then(r => r.json())
+    .then(d => {
+      _secBusy.delete(tk);
+      if (d.error || !d.dates || !d.dates.length) { return; }
+      _secInst[d.t] = _instFromDaily(d);
+      _stockKey = ""; render();                    // the pane fills in the moment its bars land
+    })
+    .catch(() => { _secBusy.delete(tk); });
+}
+const _secLive = {}, _secLiveBusy = new Set();      // tk -> {bars, newest, at}: today's delayed minutes per sector pane
+function _secLiveTick() {                          // live cadence for the sector stack: only while it shows an intraday window at the live edge, in session hours
+  if (!sectorsMode || !INTRA_BARS.has($("stockInterval").value) || document.hidden || (_quiz && !_quiz.revealed)) { return; }
+  if (_ssb < dates.length - 1 || !_liveHours()) { return; }
+  for (const [tk] of [["SPY"], ...SECTOR_ETFS]) {
+    if (_secLiveBusy.has(tk) || (_secLive[tk] && Date.now() - _secLive[tk].at < 55000)) { continue; }
+    _secLiveBusy.add(tk);
+    fetch("/live?ticker=" + encodeURIComponent(tk))
+      .then(r => r.json())
+      .then(d => {
+        _secLiveBusy.delete(tk);
+        const bars = _liveFilter(d); if (!bars) { return; }
+        const newest = bars.t[bars.t.length - 1];
+        if (_secLive[tk] && _secLive[tk].newest === newest) { _secLive[tk].at = Date.now(); return; }
+        _secLive[tk] = { bars, newest, at: Date.now() };
+        _stockKey = ""; render();
+      })
+      .catch(() => { _secLiveBusy.delete(tk); });
+  }
+}
+function _secMinutes(tk, aDate, bDate) {           // sector stack: fetch minute windows in PARALLEL (ensureVP's single debounce slot would fill 12 panes one at a time); shares _vpBars/_vpErr/_vpBusy with the normal chart
+  const eth = ethOn() ? 1 : 0, key = tk + "|" + aDate + "|" + bDate + "|" + eth;
+  if (_vpBars[key] || _vpErr[key] || _vpBusy.has(key)) { return; }
+  _vpBusy.add(key);
+  fetch("/minutes?ticker=" + encodeURIComponent(tk) + "&start=" + aDate + "&end=" + bDate + "&eth=" + eth)
+    .then(r => r.json())
+    .then(d => {
+      _vpBusy.delete(key);
+      if (d.error) { _vpErr[key] = d.error; }
+      else if (d.h) { _vpBars[key] = { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v }; }
+      _stockKey = ""; render();                    // the pane fills in when its minutes land
+    })
+    .catch(() => { _vpBusy.delete(key); _stockKey = ""; render(); });
+}
+function drawSectorPanes(a, b) {
+  const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;
+  const interval = $("stockInterval").value, intra = INTRA_BARS.has(interval), im = intra ? INTRA_IM[interval] : 0;   // the period buttons pair bar sizes (1W→15m…): the sector panes honor them, same as the single-stock chart
+  $("stockTk").innerHTML = `SECTOR ROTATION <span style="color:#6b7480">· 11 SPDR ETFs vs SPY · best → worst</span>`;
+  $("stockTk").title = "";
+  $("watchAdd").style.display = "none"; $("monAdd").style.display = "none"; $("stockFollow").innerHTML = "";
+  $("spyChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
+  $("stockBody").querySelectorAll(".subpane").forEach(el => el.remove());
+  let stack = $("secStack");
+  if (!stack) {
+    stack = document.createElement("div"); stack.id = "secStack"; $("stockBody").appendChild(stack);
+    stack.addEventListener("click", e => {         // a pane's ticker opens that ETF as a normal chart
+      const tb = e.target.closest("b[data-tk]"); if (!tb) { return; }
+      sectorsMode = false; $("sectorsBtn").classList.remove("on");
+      fetchTicker(tb.dataset.tk); queueSave();
+    });
+    stack.addEventListener("mousedown", e => {     // drag on ANY pane scrubs the shared window (daily pans live; intraday applies on release — 12 panes must not refetch minutes per pixel)
+      if (e.button !== 0 || e.target.closest(".secgrip") || e.target.closest("b[data-tk]")) { return; }
+      const svg = e.target.closest("svg"); if (!svg) { return; }
+      e.preventDefault();
+      const w = svg.clientWidth || 800;
+      _secPan = { x0: e.clientX, a0: _ssa, b0: _ssb, ppb: Math.max(0.4, (w - 50) / Math.max(1, _ssb - _ssa + 1)), moved: false };
+      document.body.style.userSelect = "none";
+    });
+    document.addEventListener("mousemove", e => {
+      if (!_secPan) { return; }
+      const span = _secPan.b0 - _secPan.a0, dDays = Math.round(-(e.clientX - _secPan.x0) / _secPan.ppb);
+      if (dDays !== 0) { _secPan.moved = true; }
+      let na = Math.max(0, Math.min(dates.length - 1 - span, _secPan.a0 + dDays));
+      _secPan.want = { a: na, b: na + span };
+      if (!INTRA_BARS.has($("stockInterval").value)) { stockView = _secPan.want; _stockKey = ""; redrawStock(); }   // daily: live pan
+    });
+    document.addEventListener("mouseup", () => {
+      if (!_secPan) { return; }
+      if (_secPan.want && _secPan.moved && INTRA_BARS.has($("stockInterval").value)) { stockView = _secPan.want; _stockKey = ""; redrawStock(); }   // intraday: the new day-window fetches once, on release
+      _secPan = null; document.body.style.userSelect = "";
+    });
+    stack.addEventListener("wheel", e => {         // wheel-zoom the shared window around the cursor, same feel as the main chart (incl. the daily->intraday bar ladder)
+      e.preventDefault();
+      const svg = e.target.closest("svg");
+      const rect = svg ? svg.getBoundingClientRect() : stack.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 50)));
+      const factor = e.deltaY < 0 ? 0.82 : 1.22;
+      const N = dates.length, span = _ssb - _ssa + 1, anchor = _ssa + frac * span;
+      const iv = $("stockInterval").value, intraNow = INTRA_BARS.has(iv);
+      const ns = Math.max(intraNow ? 1 : 5, Math.min(N, Math.round(span * factor)));
+      let na = Math.round(anchor - frac * ns), nb = na + ns - 1;
+      if (na < 0) { na = 0; nb = ns - 1; } if (nb > N - 1) { nb = N - 1; na = Math.max(0, nb - ns + 1); }
+      stockView = { a: na, b: nb };
+      if (!barLock) {
+        if (!intraNow && ns < 35) {                // zooming IN past daily resolution -> intraday bars, same ladder as the main chart
+          const perDay = { "4h": 2, "2h": 4, "1h": 7, "15m": 26, "5m": 78, "1m": 390 };
+          $("stockInterval").value = IV_ORDER.slice().reverse().find(v => ns * perDay[v] >= 60) || "1m";
+        } else if (intraNow && ns > 35) { $("stockInterval").value = "1D"; autoDailyIv(ns); }   // zooming OUT of intraday -> back to the daily family
+        else if (!intraNow) { autoDailyIv(ns); }
+      }
+      _stockKey = ""; redrawStock();
+    }, { passive: false });
+  }
+  stack.style.display = "block";
+  const want = [["SPY", "S&P 500"], ...SECTOR_ETFS];
+  for (const [tk] of want) { _quietLoad(tk); }     // daily bars: names + the daily-mode panes
+  if (intra) { _secLiveTick(); }
+  // pass 1 — resolve each pane's bars + window gain (daily slice, or aggregated minutes incl. today's live)
+  const rows = want.map(([tk, name]) => {
+    const r = { tk, name, s: (_secInst[tk] && _secInst[tk].px) ? _secInst[tk] : null, g: null, agg: null, wait: null };
+    if (intra) {
+      const kk = tk + "|" + dates[sa] + "|" + dates[sb] + "|" + (ethOn() ? 1 : 0);
+      if (_vpErr[kk]) { r.wait = "minutes failed: " + _vpErr[kk]; }
+      else if (!_vpBars[kk]) { _secMinutes(tk, dates[sa], dates[sb]); r.wait = "fetching minute bars…"; }
+      else {
+        let bars = _vpBars[kk];
+        const lv = _secLive[tk];
+        if (sb >= dates.length - 1 && lv && lv.bars && lv.bars.t.length) { bars = _mergeLive(bars, lv.bars); }
+        const agg = aggIntraday(bars, im);
+        if (agg.n) { r.agg = agg; r.g = (agg.o[0] > 0 && agg.c[agg.n - 1] != null) ? agg.c[agg.n - 1] / agg.o[0] - 1 : null; }
+        else { r.wait = "no bars in this window"; }
+      }
+    } else if (r.s) { r.g = _winGain(r.s.px, sa, sb); }
+    else { r.wait = "fetching daily bars…"; }
+    return r;
+  });
+  const spyG = intra ? rows[0].g : (D.spy ? _winGain(D.spy, sa, sb) : null);
+  for (const r of rows) { r.ex = (r.g != null && spyG != null && r.tk !== "SPY") ? r.g - spyG : null; }
+  $("stockRange").innerHTML = dates[sa] + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + (intra ? " · " + interval + " bars" : "") + _gainHtml("SPY", spyG);
+  const ready = rows.filter(r => intra ? !!r.agg : !!r.s).length;
+  const liveStamp = intra ? [["SPY"], ...SECTOR_ETFS].map(([tk]) => (_secLive[tk] ? _secLive[tk].newest : 0)).join(".") : "";
+  const key = ["SEC", sa, sb, interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, ready, liveStamp, _secHv, _pin ? _pin.d0 + "." + _pin.d1 + "." + _pin.ts : ""].join("|");
+  if (key === _stockKey) { return; }
+  _stockKey = key;
+  stack.innerHTML = ""; _subxs = []; _spx = null; _svx = null;
+  const secRows = rows.slice(1).sort((x, y) => ((y.ex != null ? y.ex : -1e9) - (x.ex != null ? x.ex : -1e9)));   // rotation read: leaders first, laggards last
+  const vm = $("viewMode").value, candleFam = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
+  const macro = (!intra && $("showMacro").checked) ? macroLines() : null;
+  const pinCb = intra ? null : (t => togglePin({ d0: t, d1: t, ts: null }));   // intraday sector panes skip the pin (bucket sets can differ across ETFs — a misaligned highlight would lie)
+  for (const r of [rows[0], ...secRows]) {
+    const pane = document.createElement("div"); pane.className = "secpane"; stack.appendChild(pane);
+    const hdr = document.createElement("div"); hdr.className = "sechdr";
+    hdr.innerHTML = `<b data-tk="${r.tk}" title="open ${r.tk} as a normal chart">${r.tk}</b> <span style="color:#6b7480">${r.name}</span>`
+      + (r.wait ? ` <span style="color:#6b7480">${r.wait}</span>`
+                : _gainHtml(r.tk, r.g) + (r.tk === "SPY" ? "" : _gainHtml("vs SPY", r.ex)));
+    pane.appendChild(hdr);
+    const src = intra ? (r.agg && { o: r.agg.o, h: r.agg.h, l: r.agg.l, c: r.agg.c, vw: r.agg.vw, v: r.agg.v, a: 0, b: r.agg.n - 1, xlabels: r.agg.label })
+                      : (r.s && { o: r.s.o, h: r.s.h, l: r.s.l, c: r.s.px, vw: r.s.vw, v: r.s.vol, a: sa, b: sb, xlabels: null });
+    if (!src) { continue; }
+    const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.tk === "SPY" ? 150 : 110)));
+    const psvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    psvg.style.width = "100%"; psvg.style.height = hpx + "px"; psvg.style.display = "block";
+    pane.appendChild(psvg);
+    const opts = candleFam ? { lines: [], candles: { o: src.o, h: src.h, l: src.l, c: src.c, vw: src.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
+               : useCurves ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
+                           : { lines: [{ name: r.tk, arr: src.c, color: "#cfd6de", w: 1.2 }] };
+    if (src.xlabels) { opts.xlabels = src.xlabels; }
+    opts.macro = macro; opts.pinSpan = pinCb ? _pinSpanDay() : null; opts.onBarClick = pinCb;
+    const x = plotPane(psvg, src.a, src.b, opts);
+    if (!intra) { _subxs.push({ svg: psvg, x }); }   // day-space panes share the crosshair; intraday buckets can differ per ETF, so they keep their own hover only
+    if (src.v) {
+      const vsvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      vsvg.setAttribute("class", "secvol");
+      pane.appendChild(vsvg);
+      const vx = plotPane(vsvg, src.a, src.b, { bars: { arr: volArr(src.v, src.vw, src.c), name: "", color: "#3a4452", oc: candleFam ? { o: src.o, c: src.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: src.xlabels || undefined, macro, pinSpan: pinCb ? _pinSpanDay() : null, onBarClick: pinCb });
+      if (!intra) { _subxs.push({ svg: vsvg, x: vx }); }
+    }
+    const grip = document.createElement("div"); grip.className = "secgrip"; grip.title = "drag to resize " + r.tk;
+    pane.appendChild(grip);
+    grip.addEventListener("mousedown", e => {      // per-pane height, mouse-adjustable; persists with the view
+      e.preventDefault();
+      const y0 = e.clientY, h0 = psvg.getBoundingClientRect().height;
+      let raf = 0;
+      const mv = ev => {
+        _secH[r.tk] = Math.max(60, Math.min(420, h0 + ev.clientY - y0));
+        if (!raf) { raf = requestAnimationFrame(() => { raf = 0; psvg.style.height = _secH[r.tk] + "px"; plotPane(psvg, src.a, src.b, opts); }); }
+      };
+      const up = () => { document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); _secHv++; queueSave(); };
+      document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up);
+    });
+  }
+}
+function exitSectors() {                           // picking a SPECIFIC stock (List row, chip, tile, trade, quiz, search…) means "show me that stock" — the sector overview steps aside
+  if (sectorsMode) { sectorsMode = false; $("sectorsBtn").classList.remove("on"); _stockKey = ""; }
+}
+$("sectorsBtn").addEventListener("click", () => {
+  sectorsMode = !sectorsMode;
+  $("sectorsBtn").classList.toggle("on", sectorsMode);
+  if (sectorsMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
+  _stockKey = ""; render(); queueSave();
+});
+function drawSpyPane(a, b, rGutter, sync, onBarClick, agg, sbDay) {   // SPY companion pane above the price chart: same window, its OWN price scale — the eyeball version of relative strength. Daily view -> day bars; weekly/monthly view -> SPY bucketed into the SAME agg bars (candle widths match the stock's, crosshair syncs).
   const el = $("spyChart");
   if (!$("showSpy").checked || isIntraday() || (_quiz && !_quiz.revealed)) { el.style.display = "none"; return; }   // hidden during a masked quiz: the market's path is an extra hint the fence should not hand out
   el.style.display = "block";
   const spy = ensureSpyInst();
   if (!spy) { const s = d3.select(el); s.attr("viewBox", null).selectAll("*").remove(); s.append("text").attr("x", 8).attr("y", 16).attr("fill", "#6b7480").attr("font-size", 11).text("fetching SPY…"); return; }
+  let o = spy.o, h = spy.h, l = spy.l, c = spy.px, xlabels = null;
+  if (agg) {                                       // bucket SPY by the STOCK's agg day-boundaries -> identical bar-index space (a late-listing stock's week 0 is not SPY's week 0, so reusing agg.si is the only honest alignment)
+    const n = agg.n;
+    o = new Array(n).fill(null); h = new Array(n).fill(null); l = new Array(n).fill(null); c = new Array(n).fill(null);
+    for (let j = 0; j < n; j++) {
+      const d0 = agg.si[j], d1 = j + 1 < n ? agg.si[j + 1] - 1 : (sbDay != null ? sbDay : dates.length - 1);
+      for (let t = d0; t <= d1; t++) {
+        if (spy.px[t] == null) { continue; }
+        if (o[j] == null && spy.o[t] != null) { o[j] = spy.o[t]; }
+        if (spy.h[t] != null) { h[j] = h[j] == null ? spy.h[t] : Math.max(h[j], spy.h[t]); }
+        if (spy.l[t] != null) { l[j] = l[j] == null ? spy.l[t] : Math.min(l[j], spy.l[t]); }
+        c[j] = spy.px[t];
+      }
+    }
+    xlabels = agg.label;
+  }
   const vm = $("viewMode").value, candleFam = vm === "candles" || vm === "hollow" || vm === "gapless";
   const opts = candleFam
-    ? { lines: [{ name: "SPY (own scale)", arr: [], color: "#7ad1ff", w: 1 }], candles: { o: spy.o, h: spy.h, l: spy.l, c: spy.px }, hollow: vm === "hollow", gapless: vm === "gapless" }
-    : { lines: [{ name: "SPY (own scale)", arr: spy.px, color: "#7ad1ff", w: 1.2 }] };
+    ? { lines: [{ name: "SPY (own scale)", arr: [], color: "#7ad1ff", w: 1 }], candles: { o, h, l, c }, hollow: vm === "hollow", gapless: vm === "gapless" }
+    : { lines: [{ name: "SPY (own scale)", arr: c, color: "#7ad1ff", w: 1.2 }] };
   opts.rGutter = rGutter;                          // reserve the same profile column as the price pane, so bars stay time-aligned down the stack
+  if (xlabels) { opts.xlabels = xlabels; }
+  opts.pinSpan = agg ? _pinSpanAgg(agg) : _pinSpanDay();
+  opts.onBarClick = onBarClick;
   const x = plotPane(el, a, b, opts);
-  if (sync) { _subxs.push({ svg: el, x }); }       // daily view shares day-indices -> the crosshair cursor tracks; agg views are time-aligned but bar-spaced, so they skip the sync
+  if (sync) { _subxs.push({ svg: el, x }); }       // same bar space as the stock pane in both modes -> the crosshair cursor tracks
 }
 function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + EMA/SMA + volume + earnings + daily VP
   const agg = aggDaily(inst, 0, sb, unit);         // aggregate the FULL history up to the window end -> indicators computed on it are already warm at the visible left edge (pro-tool behavior)
@@ -2588,7 +3013,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   const b = agg.n - 1, vm = $("viewMode").value, useCandle = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
   const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }];
   for (const d of activeInds) {                    // EMA/SMA/poly computed on the aggregated closes (what's displayed)
-    if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
+    if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaDisplay(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "kama") { lines.push({ name: "KAMA" + d.period, arr: kamaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
     else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(agg.c, hn), color: d.color, w: 1.3 }); }   // window-relative
@@ -2610,6 +3035,9 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   const rGutter = $("showVP").checked && !!inst.h; // split layout: profile in its own right column, all panes aligned
   opts.rGutter = rGutter;
   opts.yLock = yLock;
+  const pinCb = t => togglePin({ d0: agg.si[t], d1: t + 1 < agg.n ? agg.si[t + 1] - 1 : sb, ts: null });   // pin the bar's whole day span
+  const pinSpan = _pinSpanAgg(agg);
+  opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
   let shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, a, b) : [];   // quiet stretches at THIS bar size (weeks/months)
   if ($("showCoil").checked) { shades = shades.concat(coilSpansView(agg.c, agg.h, agg.l, agg.v, a, b)); }   // volume+range contraction (VCP coil)
   if ($("showSetup").checked) { const ss = setupSignals(agg.o, agg.c, agg.h, agg.l, agg.v, a, b); shades = shades.concat(ss.spans); opts.markers = (opts.markers || []).concat(ss.marks); }   // breakout setups + break arrows
@@ -2622,11 +3050,14 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, a, b); }
   _selCtx = { a, b, si: agg.si, n: agg.n };        // selection-zoom mapping: weekly/monthly pane bar -> first daily index
   _spx = plotPane($("priceChart"), a, b, opts);
-  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock() });
-  buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label, rGutter });   // MACD/RSI/derivative subpanes on the weekly/monthly bars
-  drawSpyPane(sa, sb, rGutter, false);             // SPY companion in DAY-space over the same dates (time-aligned; bar-spaced panes skip the cursor sync)
+  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb });
+  buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb });   // MACD/RSI/derivative subpanes on the weekly/monthly bars
+  drawSpyPane(a, b, rGutter, true, pinCb, agg, sb);   // SPY companion bucketed into the SAME weekly/monthly bars — matching candle widths, shared bar space (clicks pin directly, crosshair syncs)
 }
 function drawStock(t, i, a, b, legs) {
+  if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
+  const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
+  $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
   const inst = INSTR[t]; if (!inst || !inst.px) { return; }
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
@@ -2643,6 +3074,14 @@ function drawStock(t, i, a, b, legs) {
     wa.title = _persisted ? ("remove " + t + " from the watchlist (researchv2/watchlist.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
                           : "add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, git-synced across machines. Failures are loud (NOT SAVED), never a silent local-only save.";
   }
+  $("monAdd").style.display = _canWatch ? "" : "none";
+  if (_canWatch) {                                   // the monitor list gets the same misclick-safe header toggle as the watchlist
+    const ma = $("monAdd"), _onMon = _permMon.has(t);
+    ma.dataset.tk = t; ma.dataset.mode = _onMon ? "remove" : "add";
+    ma.textContent = _onMon ? "👁 unmonitor" : "👁 monitor";
+    ma.title = _onMon ? ("remove " + t + " from the monitor list (researchv2/monitor.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
+                      : "add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures (NOT SAVED), never a silent local-only save.";
+  }
   const px = inst.px;
   const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && !!(inst.h && inst.l), useCurves = vm === "curves" && !!(inst.h && inst.l);   // candles/hollow/gapless/curves at EVERY zoom level; curves = one O→H→L→C stroke per bar
@@ -2657,7 +3096,7 @@ function drawStock(t, i, a, b, legs) {
     else {
     const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles/curves carry OHLC themselves, so drop the close line
     for (const d of activeInds) {
-      if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaSeries(px, d.period), color: d.color, w: 1.3 }); }
+      if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaDisplay(px, d.period), color: d.color, w: 1.3 }); }
       else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(px, d.period), color: d.color, w: 1.3 }); }
       else if (d.key === "kama") { lines.push({ name: "KAMA" + d.period, arr: kamaSeries(px, d.period), color: d.color, w: 1.3 }); }
       else if (d.key === "hull") { const hn = Math.max(4, Math.round((sb - sa + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(px, hn), color: d.color, w: 1.3 }); }   // window-relative: ~1/8 of the visible span, like consol/trend
@@ -2716,6 +3155,9 @@ function drawStock(t, i, a, b, legs) {
     priceOpts.macro = macro; priceOpts.macroLabel = true;
     priceOpts.vlines = sigVlines;                            // dotted buy/sell day-lines on the price pane (not just the signal subpane)
     priceOpts.yLock = yLock;
+    const pinCb = t => togglePin({ d0: t, d1: t, ts: null });   // pinned-bar column (daily: all panes share day indices)
+    const pinSpan = _pinSpanDay();
+    priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
     let shades = $("showConsol").checked ? consolSpansView(px, inst.h, inst.l, sa, sb) : [];   // scale-relative consolidation shading
     if ($("showCoil").checked && inst.vol) { shades = shades.concat(coilSpansView(px, inst.h, inst.l, inst.vol, sa, sb)); }   // volume+range contraction (VCP coil)
     if ($("showSetup").checked && inst.o && inst.vol) { const ss = setupSignals(inst.o, px, inst.h, inst.l, inst.vol, sa, sb); shades = shades.concat(ss.spans); for (const mk of ss.marks) { markers.push(mk); } }   // breakout setups + break arrows
@@ -2729,10 +3171,10 @@ function drawStock(t, i, a, b, legs) {
     const rGutter = $("showVP").checked && !!inst.h;         // profile on -> split layout: price left, profile in its own right column (every pane reserves it, so bars stay under their candles)
     priceOpts.rGutter = rGutter;
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
-    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock() }) : null;
+    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock(), pinSpan, onBarClick: pinCb }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
-    buildSubpanes(inst, sa, sb, { sigVlines, earn, macro, rGutter });   // MACD/RSI/derivative subpanes on the daily bars
-    drawSpyPane(sa, sb, rGutter, true);            // SPY companion above the price pane — daily view shares day-indices, so the crosshair syncs
+    buildSubpanes(inst, sa, sb, { sigVlines, earn, macro, rGutter, pinSpan, onBarClick: pinCb });   // MACD/RSI/derivative subpanes on the daily bars
+    drawSpyPane(sa, sb, rGutter, true, pinCb);    // SPY companion above the price pane — daily view shares day-indices, so the crosshair syncs
     layoutChartPanes();
     }
     _stockKey = key;
@@ -2740,11 +3182,36 @@ function drawStock(t, i, a, b, legs) {
   if (isIntraday()) {                            // the visible-window readout: always know exactly what you're looking at
     if (_intra) {
       const va = Math.max(0, _intra.view.a), vb = Math.min(_intra.agg.n - 1, _intra.view.b);
-      $("stockRange").textContent = _etParts(_intra.min.t[_intra.agg.mi[va]]).date + " → " + _intra.agg.label[vb] + " · " + (vb - va + 1) + " bars" + (_liveOn ? " · LIVE (15-min delayed feed)" : "");
+      const gI = (_intra.agg.o[va] > 0 && _intra.agg.c[vb] != null) ? _intra.agg.c[vb] / _intra.agg.o[va] - 1 : null;   // window's first open -> last close
+      let gSpyI = null;                           // SPY over the SAME intraday window, from SPY's own minute bars aligned bucket-for-bucket (fetched once, month-cached; header fills in when it lands)
+      const N2 = dates.length, sbI = _intraEnd == null ? N2 - 1 : Math.min(N2 - 1, _intraEnd);
+      const saI = Math.max(0, sbI - (INTRA_BASE[interval] + _intraExt.extra) + 1);
+      const stS = ensureVP("SPY", dates[saI], dates[sbI]);
+      if (stS.bars && stS.bars.t.length) {
+        const im2 = INTRA_IM[interval];
+        let sbars = stS.bars;
+        if (_intraEnd == null && _liveSpy && _liveSpy.bars && _liveSpy.bars.t.length) { sbars = _mergeLive(sbars, _liveSpy.bars); }
+        const hkey = _shownStock + "|" + dates[saI] + "|" + dates[sbI] + "|" + im2 + "|" + (_liveSpy ? _liveSpy.newest : 0) + "|" + $("ethMode").value;
+        if (!_spyHdr || _spyHdr.key !== hkey) {   // cache the SPY aggregation — this runs on every pan frame
+          const sagg = aggIntraday(sbars, im2), kmap = new Map();
+          for (let j = 0; j < sagg.n; j++) { kmap.set(_ibucket(_etParts(sbars.t[sagg.mi[j]]), im2), j); }
+          _spyHdr = { key: hkey, sagg, kmap };
+        }
+        const k0 = _spyHdr.kmap.get(_ibucket(_etParts(_intra.min.t[_intra.agg.mi[va]]), INTRA_IM[interval]));
+        let k1 = null;
+        for (let vk = vb; vk > Math.max(va, vb - 3) && k1 == null; vk--) {   // live edge: the stock can start a new bucket up to a poll ahead of SPY's bars — fall back to SPY's nearest filled bucket instead of blanking the gain
+          k1 = _spyHdr.kmap.get(_ibucket(_etParts(_intra.min.t[_intra.agg.mi[vk]]), INTRA_IM[interval]));
+        }
+        if (k0 != null && k1 != null && _spyHdr.sagg.o[k0] > 0 && _spyHdr.sagg.c[k1] != null) { gSpyI = _spyHdr.sagg.c[k1] / _spyHdr.sagg.o[k0] - 1; }
+      }
+      $("stockRange").innerHTML = _etParts(_intra.min.t[_intra.agg.mi[va]]).date + " → " + _intra.agg.label[vb] + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, gI) + _gainHtml("SPY", gSpyI) + (_liveOn ? " · LIVE (15-min delayed feed)" : "");
     } else { $("stockRange").textContent = "loading…"; }
     if (_liveEligible() && _live.tk !== _shownStock) { liveTick(); }   // entering an intraday chart mid-session -> pull today's bars right away (the 60s timer takes over after)
   } else {
-    $("stockRange").textContent = dates[sa] + " → " + dates[sb] + " · " + (sb - sa + 1) + "d";
+    const s0 = INSTR[_shownStock];
+    const gS = (s0 && s0.px) ? _winGain(s0.px, sa, sb) : null;
+    const gSpy = D.spy ? _winGain(D.spy, sa, sb) : null;               // same window, same first->last convention — the honest side-by-side
+    $("stockRange").innerHTML = dates[sa] + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, gS) + _gainHtml("SPY", gSpy);
   }
   const inWin = interval === "1D" && i >= sa && i <= sb, ci = Math.max(sa, Math.min(sb, i));   // hide the cursor outside the window (and always in intraday)
   const setCur = (el, xf) => { const c = d3.select(el).select(".scursor"); if (inWin) { c.attr("x1", xf(ci)).attr("x2", xf(ci)).attr("opacity", 0.5); } else { c.attr("opacity", 0); } };
@@ -2767,7 +3234,7 @@ $("indAdd").addEventListener("click", () => {
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-const IND_PARAM = { ema: "period", sma: "period", kama: "period", kalman: "smooth", rsi: "period", poly: "window" };   // which types have a free parameter, and what it MEANS for each (Hull is window-relative: ~span/8; bar VWAP is per-candle — no knob)
+const IND_PARAM = { ema: "period", sma: "period", kama: "period", rsi: "period", atr: "period", cmf: "period" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
   const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
   const p = IND_PARAM[v];                          // no parameter (MACD presets / derivative source / residuals) -> no number box at all
@@ -2926,7 +3393,7 @@ $("stepNow").addEventListener("click", e => { e.currentTarget.blur(); stepToNow(
 $("stepAmt").addEventListener("change", e => e.target.blur());   // picking an amount must not leave the select focused, or the arrows edit IT instead of stepping
 document.addEventListener("keydown", e => {      // ← / → step the chart when it's on screen and no control is focused
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") { return; }
-  const chartOpen = $("stockpane").classList.contains("on");
+  const chartOpen = $("stockpane").offsetParent != null;   // ask the DOM, not a state flag: parked panels sit in #dockPark (display:none) -> null offsetParent. The old .contains("on") check rotted silently when the dock replaced class-toggling.
   if (e.altKey) { if (!chartOpen) { return; } e.preventDefault(); (e.key === "ArrowLeft" ? navBack : navFwd)(); return; }   // Alt+arrows = view history
 
   const ae = document.activeElement;
@@ -3104,6 +3571,7 @@ let _preZoom = null;   // window + scrubber before a trade-zoom, so "↩ back" /
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
+  exitSectors();
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
   if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker, sv: stockView, iv: $("stockInterval").value }; }
   selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
@@ -3180,7 +3648,7 @@ const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "col
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog;
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.sliderAtEnd = +$("slider").value >= dates.length - 1;      // was the treemap cursor on the LIVE edge? -> follow new sessions on reload (the saved index would strand it on the old last day)
   v.chartView = viewSnap();                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
@@ -3213,6 +3681,8 @@ function loadView() {
   if (v.barLock === true) { barLock = true; $("barLockBtn").classList.add("on"); }
   if (typeof v._impactInv === "boolean") { _impactInv = v._impactInv; }
   if (typeof v._impactLog === "boolean") { _impactLog = v._impactLog; }
+  if (typeof v.sectorsMode === "boolean") { sectorsMode = v.sectorsMode; $("sectorsBtn").classList.toggle("on", sectorsMode); }
+  if (v._secH && typeof v._secH === "object") { _secH = v._secH; }
   if (v.chartView && typeof v.chartView === "object") {        // restore the exact chart window (period/zoom/anchor) across refreshes
     const s = v.chartView;
     stockView = (s.sv && typeof s.sv.a === "number") ? { a: s.sv.a, b: s.sv.b } : null;
@@ -3239,18 +3709,24 @@ window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); 
 // ===== Rank panel: leaderboard over the treemap's window — S&P + watchlist (data.js), or the WHOLE US market via grouped daily bars (fixed sessions, cached to disk) =====
 let _grpCache = {}, _grpBusy = new Set();
 function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep true ranks, apply the find filter, render
-  const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric;
+  const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric === "rsred" ? "rsd" : metric;
   rows = rows.filter(r => r[key] != null).sort((x, y) => (dir === "top" ? y[key] - x[key] : x[key] - y[key]) || y.dvol - x.dvol).map((r, k) => ({ ...r, rk: k + 1 }));   // dvol tiebreak: the liquid names first
   const q = $("rankFind").value.trim().toUpperCase();
   if (q) { rows = rows.filter(r => r.t.includes(q)); }   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
   rows = rows.slice(0, 30);
-  $("rankInfo").textContent = info;
+  $("rankInfo").textContent = info + ($("window").value === "today" ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "");
   const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
                 : metric === "dvol" ? "$" + fmtNum(r.dvol) + "M"
                 : metric === "vol" ? fmtNum(r.volD) + "M"
+                : metric === "vsurge" ? r.vsurge.toFixed(1) + "× · " + r.vsD + " · " + fmtNum(r.vsV) + "M"
+                : metric === "dsurge" ? r.dsurge.toFixed(1) + "× · " + r.dsD + " · $" + fmtNum(r.dsV) + "M"
+                : metric === "vshift" ? "p" + Math.floor(r.vshift) + (r.vshR != null ? " · " + r.vshR.toFixed(1) + "×" : "") + " · " + fmtNum(r.volD) + "M/d"
+                : metric === "dshift" ? "p" + Math.floor(r.dshift) + (r.dshR != null ? " · " + r.dshR.toFixed(1) + "×" : "") + " · $" + fmtNum(r.dvol) + "M/d"
+                : metric === "cmf" ? (r.cmf >= 0 ? "+" : "") + r.cmf.toFixed(2)
                 : metric === "setup" ? r.tag
+                : metric === "rsred" ? ((r.rsd >= 0 ? "+" : "") + (r.rsd * 100).toFixed(2) + "%/red · up " + (r.rsu == null ? "—" : (r.rsu >= 0 ? "+" : "") + (r.rsu * 100).toFixed(2) + "%"))
                 : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
-  const vw2 = metric === "setup" ? 190 : 82;        // the setup tag needs room
+  const vw2 = (metric === "setup" || metric === "rsred") ? 190 : ["vsurge", "dsurge", "vshift", "dshift"].includes(metric) ? 150 : 82;   // the setup tag / RS pair / spike & shift triples need room
   $("rankBody").innerHTML = rows.map(r =>
     `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.t}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
     `<span style="color:#6b7480;width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
@@ -3292,7 +3768,7 @@ function renderRankPanel(i, W) {
     return;
   }
   const tier = univ.startsWith("mkt-") ? univ.slice(4) : null;
-  if (univ === "market" || tier) {                  // whole US market (optionally one cap tier) over the chosen window: FIXED completed sessions from grouped daily bars (no live feed)
+  if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: FIXED completed sessions from grouped daily bars (no live feed). RS-red-days / spikes / shifts / CMF need each stock's own history -> they fall through to the S&P pool
     if (tier && !_capsData) {
       if (!_capsBusy) {
         _capsBusy = true;
@@ -3335,6 +3811,15 @@ function renderRankPanel(i, W) {
     return;
   }
   const a = Math.max(0, i - W), wOnly = univ === "watch";
+  if (metric === "rsred" && D.spy) {                // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly.
+    let red = 0;
+    for (let t = a + 1; t <= i; t++) { if (D.spy[t - 1] > 0 && D.spy[t] != null && D.spy[t] / D.spy[t - 1] - 1 <= -0.005) { red++; } }
+    if (red < 3) {
+      $("rankInfo").textContent = dates[a] + " → " + dates[i] + " · only " + red + " SPY-down day" + (red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red days needs ≥3";
+      $("rankBody").innerHTML = `<div style="padding:10px;color:#6b7480">widen the treemap window (top bar) — 1M+ usually has enough red days; this window has ${red}</div>`;
+      return;
+    }
+  }
   const seen = new Set(), cand = [];
   const pool = wOnly ? [..._permWatch].map(t => INSTR[t]).filter(Boolean) : stocks;   // "S&P 500" = point-in-time members only (watchlist extras have their own option)
   for (const s of pool) {
@@ -3354,15 +3839,66 @@ function renderRankPanel(i, W) {
     if (!nv) { continue; }
     imps.sort((x, y) => x - y);
     const impact = imps.length >= 3 ? imps[Math.floor(imps.length / 2)] * 1e6 : null;   // median Amihud, same scale as the impact pane
-    cand.push({ t: s.t, name: s.name || s.t, ret, dvol: dv / nv, volD: sv / nv, impact, depth: impact > 0 ? 1 / impact : null, extra: !!s.extra });
+    const spikeOf = dollar => {                    // vol spike: this window's avg/day scored against ALL same-length rolling windows in the prior 250 sessions — window-SHAPED (1d = unusual day, 1M = unusual month), so it means the same thing at every window size. Prefix sums -> flat cost at any length.
+      const x = dollar ? dv / nv : sv / nv;
+      const t0 = Math.max(0, a - 250 - W + 1), m = a - t0 + 1;
+      if (m < W + 30) { return null; }             // not enough history before the window for a pool
+      const cs = new Float64Array(m + 1), ck = new Int32Array(m + 1);
+      for (let t = t0; t <= a; t++) {
+        const v = s.vol && s.vol[t], c = s.px[t], good = v != null && v > 0 && c != null;
+        cs[t - t0 + 1] = cs[t - t0] + (good ? (dollar ? ((s.vw && s.vw[t] != null) ? s.vw[t] : c) * v : v) : 0);
+        ck[t - t0 + 1] = ck[t - t0] + (good ? 1 : 0);
+      }
+      const pool = [];
+      for (let e = W; e <= m; e++) { if (ck[e] - ck[e - W] === W) { pool.push((cs[e] - cs[e - W]) / W); } }   // only complete windows (every day traded)
+      if (pool.length < 30) { return null; }
+      pool.sort((p, q) => p - q);
+      const med = pool[pool.length >> 1];
+      let below = 0; for (const y of pool) { if (y <= x) { below++; } }
+      return { pct: below / pool.length * 100, ratio: med > 0 ? x / med : null };
+    };
+    const vsp = spikeOf(false), dsp = spikeOf(true);
+    const peakOf = arr => {                        // vol spike: the LOUDEST single day in the window on the chart's effort-tint scale (that day ÷ its own prior-20-day median) — the recent-regime lens; the shift metric above is the year lens. Date kept for the readout.
+      const eff = effortSeries(arr, a + 1, i);
+      let pk = null, pkT = null;
+      for (let t = a + 1; t <= i; t++) { if (eff[t] != null && (pk == null || eff[t] > pk)) { pk = eff[t]; pkT = t; } }
+      return pk == null ? null : { r: pk, d: dates[pkT].slice(5), v: arr[pkT] };
+    };
+    const vpk = peakOf(s.vol || []);
+    const dpk = peakOf((s.vol || []).map((x, k) => x == null ? null : x * ((s.vw && s.vw[k] != null) ? s.vw[k] : (s.px[k] != null ? s.px[k] : 0))));
+    let mfS = 0, mfV = 0;                          // CMF over the window: Σ(MFM·vol)/Σvol, −1…+1
+    if (s.h && s.l) {
+      for (let t = a + 1; t <= i; t++) {
+        const hh = s.h[t], ll = s.l[t], cc = s.px[t], v = s.vol[t];
+        if (hh == null || ll == null || cc == null || v == null || v <= 0 || hh <= ll) { continue; }
+        mfS += (((cc - ll) - (hh - cc)) / (hh - ll)) * v; mfV += v;
+      }
+    }
+    let dnS = 0, dnN = 0, upS = 0, upN = 0;        // red/green-day EXCESS vs SPY (closes): the defended-names / weak-names signal
+    if (D.spy) {
+      for (let t = a + 1; t <= i; t++) {
+        const sp0 = D.spy[t - 1], sp1 = D.spy[t], p0 = s.px[t - 1], p1 = s.px[t];
+        if (sp0 == null || sp1 == null || p0 == null || p1 == null || sp0 <= 0 || p0 <= 0) { continue; }
+        const sr = sp1 / sp0 - 1, ex = (p1 / p0 - 1) - sr;
+        if (sr <= -0.005) { dnS += ex; dnN++; } else if (sr >= 0.005) { upS += ex; upN++; }
+      }
+    }
+    cand.push({ t: s.t, name: s.name || s.t, ret, dvol: dv / nv, volD: sv / nv, impact, depth: impact > 0 ? 1 / impact : null,
+                rsd: dnN >= 3 ? dnS / dnN : null, rsu: upN >= 3 ? upS / upN : null,
+                vshift: vsp ? vsp.pct + Math.min(vsp.ratio || 0, 999) / 1e5 : null, vshR: vsp && vsp.ratio,   // sort: percentile first, ratio breaks the p100 ties (the tiebreak term stays below one percentile step)
+                dshift: dsp ? dsp.pct + Math.min(dsp.ratio || 0, 999) / 1e5 : null, dshR: dsp && dsp.ratio,
+                vsurge: vpk && vpk.r, vsD: vpk && vpk.d, vsV: vpk && vpk.v,
+                dsurge: dpk && dpk.r, dsD: dpk && dpk.d, dsV: dpk && dpk.v,
+                cmf: mfV > 0 ? mfS / mfV : null, extra: !!s.extra });
   }
   const rows = (metric === "impact" || metric === "depth") ? cand.filter(r => r.dvol >= MINDV) : cand;
   const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — the date slider is at " + dates[i] + ", not the latest session" : "";
-  _rankShow(rows, metric, dir, dates[a] + " → " + dates[i] + " · " + W + "d" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P + watchlist") + warn);
+  _rankShow(rows, metric, dir, dates[a] + " → " + dates[i] + " · " + W + "d" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
 }
 $("rankBody").addEventListener("click", e => {
   const r = e.target.closest(".rrow"); if (!r) { return; }
   const tk = r.dataset.tk, span = +r.dataset.span || 0;
+  exitSectors();
   if (INSTR[tk] && INSTR[tk].px) {
     selectedTicker = tk; _dockOpen.chart = true;
     if (span) {                                    // a setup row: open the chart AT THE SETUP'S OWN SCALE (the "press · 3M" window), with the setup lens on so the shading shows WHY it qualified
@@ -3453,13 +3989,13 @@ function renderEventsPanel() {
 $("eventsBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
+  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
 });
 $("evAllSp").addEventListener("change", () => { render(); queueSave(); });
 
-// ===== Portfolio panel: LIVE positions + stop orders from a locally-running TWS / IB Gateway =====
+// ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless, read-only) =====
 // Read-only API session (can never place/modify orders); no credentials in this repo (you log into
-// TWS yourself); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
+// the OAuth keys live in gitignored .local/ibkr/); NOTHING cached — every view is a fresh fetch, auto-polled while the tab is open.
 let _portData = null, _portBusy = false, _portAt = 0;
 function fetchPortfolio(force) {
   if (_portBusy || (!force && Date.now() - _portAt < 30000)) { return; }
@@ -3473,7 +4009,7 @@ function _atrLast(t) { const s = INSTR[t]; if (!s || !s.h || !s.l) { return null
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 function renderPortfolioPanel() {
   const el = $("portBody"), d = _portData;
-  if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">connecting to TWS / IB Gateway…</div>`; fetchPortfolio(true); return; }
+  if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">connecting to IBKR…</div>`; fetchPortfolio(true); return; }
   if (d.error) {
     $("portInfo").textContent = "not connected";
     el.innerHTML = `<div style="padding:10px;color:#f0455a">${d.error}</div>` +
@@ -3522,7 +4058,7 @@ $("portRefresh").addEventListener("click", () => fetchPortfolio(true));
 $("portBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // fetching an off-universe holding also fills its last/ATR on the next poll
+  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // fetching an off-universe holding also fills its last/ATR on the next poll
 });
 setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 
@@ -3534,7 +4070,7 @@ let _dockFocusPanel = null;                        // which left-stack tab to ac
 let _dockSizes = { mapChart: [0.5, 0.5], main: [0.76, 0.24] };   // remembered split proportions, reapplied when panels open/close
 let dockLayout = null, _dockKey = "";
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { const t = selectedTicker || _shownStock; return !!(t && INSTR[t] && INSTR[t].px); }
+  if (id === "chart") { if (sectorsMode) { return true; } const t = selectedTicker || _shownStock; return !!(t && INSTR[t] && INSTR[t].px); }
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockBuild(open) {                         // canonical tree from which panels are open (Phase 1; drag makes it free-form in Phase 2)
@@ -3636,7 +4172,9 @@ $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen
 $("dockStrat").addEventListener("click", () => { if ($("dockStrat").disabled) { return; } panelOpen = !panelOpen; render(); queueSave(); });
 
 function render() {
-  const colorW = +$("window").value, stratW = +$("stratWindow").value;
+  const liveWin = $("window").value === "today";   // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
+  if (liveWin) { snapTick(false); }
+  const colorW = liveWin ? 1 : +$("window").value, stratW = +$("stratWindow").value;
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
@@ -3704,14 +4242,20 @@ function render() {
   const _mk = document.getElementById("tlmarker");
   if (_mk) { _mk.style.left = (i / (dates.length - 1) * 100) + "%"; }
 
-  // compute raw metric values for every stock at this frame
+  // compute raw metric values for every stock at this frame (today · LIVE -> the snapshot's live variants)
   const rows = [];
   for (const s of stocks) {
-    const sz = sizeM.fn(s, i, colorW), cl = colorM.fn(s, i, colorW);
+    const snapRow = liveWin && _snap.rows ? _snap.rows[s.t] : null;
+    const sz = liveWin ? sizeM.live(s, snapRow) : sizeM.fn(s, i, colorW);
+    const cl = liveWin ? colorM.live(s, snapRow) : colorM.fn(s, i, colorW);
     if (sz == null || sz <= 0 || cl == null) continue;   // need a positive size + a color
     rows.push({ s, sz, cl });
   }
-  $("status").textContent = `${rows.length} stocks`;
+  $("status").textContent = liveWin
+    ? (!_snap.rows ? "fetching today's whole-market snapshot…"
+       : !rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / market cap / price work around the clock"
+       : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
+    : `${rows.length} stocks`;
 
   // --- SIZE normalization -> treemap area (min-max, optional log) ---
   let sv = rows.map(r => useLog ? Math.log(r.sz) : r.sz);
@@ -3738,6 +4282,8 @@ function render() {
 
   // --- group by sector -> hierarchy -> treemap ---
   if (dockPresent.map) {
+  if (!rows.length) { svg.selectAll("*").remove(); }   // zero rows (today·LIVE before the snapshot lands, or a metric with no live values): an EMPTY d3.hierarchy makes the root its own leaf -> a rect with no row behind it -> the whole boot script used to die right here
+  else {
   const bySector = d3.group(rows, r => r.s.sector);
   const hier = { children: [...bySector].map(([name, rs]) =>
                   ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
@@ -3773,7 +4319,7 @@ function render() {
         placeTip(e);
      })
      .on("mouseleave", () => tip.style.opacity = 0)
-     .on("click", (e, d) => { selectedTicker = d.data.row.s.t; render(); });
+     .on("click", (e, d) => { exitSectors(); selectedTicker = d.data.row.s.t; render(); });
   const labeled = leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
   const fs = d => Math.max(9, Math.min((d.x1 - d.x0) / 4.5, (d.y1 - d.y0) / 2.4, 22));
   const vfs = d => Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
@@ -3793,6 +4339,7 @@ function render() {
        .attr("fill", d => textColor(color(d.data.row.cl)))
        .text(d => d.data.row.s.px[i] != null ? "$" + d.data.row.s.px[i].toFixed(2) : "");
   }
+  }   // end else (rows present)
   }   // end if (dockPresent.map)
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
@@ -3824,7 +4371,7 @@ function render() {
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
   }
-  if (dockPresent.chart && showStock && $("priceChart").clientWidth > 0) { _lastStockArgs = { t: stockT, i, a, b: bEnd, legs: stockLegs }; drawStock(stockT, i, a, bEnd, stockLegs); }
+  if (dockPresent.chart && (showStock || sectorsMode) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
 }
 
@@ -3849,7 +4396,7 @@ function step(dir) {
 $("back").addEventListener("click", () => step(-1));
 $("fwd").addEventListener("click", () => step(1));
 window.addEventListener("keydown", e => {
-  if ($("stockpane").classList.contains("on")) return;   // a chart is open: the arrows belong to the chart's time stepper, not the date scrubber
+  if ($("stockpane").offsetParent) return;   // a chart is open: the arrows belong to the chart's time stepper, not the date scrubber
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;  // don't hijack typing
   if (e.key === "ArrowLeft")  { e.preventDefault(); step(-1); }
   if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
@@ -3859,15 +4406,18 @@ window.addEventListener("keydown", e => {
 function renderWatchlist() {
   const seen = new Set(), items = [];
   for (const t of _permWatch) { if (!seen.has(t)) { seen.add(t); const inst = INSTR[t]; items.push({ t, tip: (inst ? (inst.name || t) : t + " — data loads on click") + (inst && inst.extra ? " — not in the S&P 500" : ""), saved: true }); } }   // the saved watchlist (watchlist.txt): rendered even if the name isn't baked into data.js yet (added since the last rebuild) — clicking fetches it
-  for (const s of extras) { if (!seen.has(s.t) && s.session) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — SESSION ONLY, NOT SAVED: click the chart's ☆ to keep it", saved: false }); } }   // session-fetched chips only (s.session) — a baked extra that was REMOVED from the watchlist must not sneak back as a chip
+  for (const s of extras) { if (!seen.has(s.t) && s.session && !_permMon.has(s.t)) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — SESSION ONLY, NOT SAVED: click the chart's ☆ to keep it", saved: false }); } }   // session-fetched chips only (s.session) — a baked extra REMOVED from the watchlist, or a monitor-list name, must not sneak in as a dashed chip
   items.sort((a, b) => a.t.localeCompare(b.t));   // alphabetical
   $("watchlist").innerHTML = items.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${s.t}</span>`).join("");
+  const mon = [..._permMon].sort();                // the monitor list: its own orange row under the watchlist, hidden entirely while empty
+  $("monitorlist").innerHTML = mon.map(t => { const inst = INSTR[t]; return `<span class="wchip wchip-mon" data-tk="${t}" title="${(inst ? (inst.name || t) : t + " — data loads on click")} — monitoring for entry">${t}</span>`; }).join("");
+  $("monBrk").style.display = $("monGrp").style.display = mon.length ? "" : "none";
 }
 $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { selectedTicker = tk; render(); }
+  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; render(); }
   else { fetchTicker(tk); }                        // saved name not yet baked into data.js — fetch on demand
 });
 $("watchAdd").addEventListener("click", e => {
@@ -3891,6 +4441,26 @@ $("watchAdd").addEventListener("click", e => {
     })
     .catch(() => { $("status").textContent = tk + ": NOT SAVED — watchlist server unreachable"; });
 });
+$("monitorlist").addEventListener("click", e => {  // monitor chips chart the name, same as watchlist chips (no delete on chips — the chart header's 👁 is the only remove)
+  const c = e.target.closest(".wchip");
+  if (!c) { return; }
+  const tk = c.dataset.tk;
+  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; render(); }
+  else { fetchTicker(tk); }
+});
+$("monAdd").addEventListener("click", e => {       // same loud server-or-nothing pattern as watchAdd
+  const tk = e.currentTarget.dataset.tk, mode = e.currentTarget.dataset.mode; if (!tk || !INSTR[tk]) { return; }
+  if (mode !== "remove") { $("status").textContent = tk + ": adding to the monitor list…"; }
+  fetch("/monitor?" + (mode === "remove" ? "remove=" : "add=") + encodeURIComponent(tk), { method: "POST" })
+    .then(r => { if (r.status === 404) { throw new Error("the running server predates the monitor list — it now auto-restarts on code updates; relaunch launch.bat this once"); } return r.json(); })
+    .then(d => {
+      if (!d.ok) { $("status").textContent = tk + ": " + (mode === "remove" ? "NOT REMOVED" : "NOT SAVED") + " — " + (d.error || "failed"); return; }
+      if (mode === "remove") { _permMon.delete(tk); } else { _permMon.add(tk); }
+      renderWatchlist(); _stockKey = ""; render();
+      $("status").textContent = tk + (mode === "remove" ? " removed from the monitor list" : " saved to the monitor list (monitor.txt — permanent, syncs across machines)");
+    })
+    .catch(err => { $("status").textContent = tk + ": " + (mode === "remove" ? "NOT REMOVED" : "NOT SAVED") + " — " + (err && err.message && !/json/i.test(err.message) ? err.message : "monitor server unreachable"); });
+});
 renderWatchlist();
 
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut ---
@@ -3904,6 +4474,7 @@ function startQuiz() {
     navPush();                                                               // quiz is a jump -> ⟨ returns to the pre-quiz view
     const span = (_quiz && _quiz.span) || curSpanDays();   // keep the user's period; reuse it across successive rounds
     _quiz = { t: s.t, cut, hzn, revealed: false, span };
+    exitSectors();
     selectedTicker = s.t;
     stockView = { a: Math.max(0, cut - span + 1), b: cut };
     $("stockInterval").value = dailyFamilyIv(); _intra = null; _intraEnd = null; _intraDays = null; _intraViewWant = null;
@@ -3980,6 +4551,7 @@ function wallCaseJump() {
     _wallLast = key;
     if (_quiz) { _quiz = null; quizBar(); }                                  // a case jump is incompatible with an open quiz round
     navPush();
+    exitSectors();
     selectedTicker = s.t;
     const span = curSpanDays(), right = Math.min(dates.length - 1, cs.t + Math.round(span * 0.35));   // keep the user's period; place the absorption bar ~2/3 in, resolution to its right
     $("stockInterval").value = dailyFamilyIv(); _intra = null; _intraEnd = null; _intraDays = null;
@@ -3994,26 +4566,30 @@ $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJ
 
 // --- ticker search: flash the box on the map, pin any loaded name, or FETCH any US symbol on demand ---
 let _fetchWant = null, _fetchErr = null;           // in-flight /daily fetch: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
+function _instFromDaily(d) {                       // align a /daily payload onto our trading calendar -> an INSTR-shaped instrument
+  const N = dates.length, DI = new Map(dates.map((ds, i) => [ds, i]));
+  const px = new Array(N).fill(null), o = new Array(N).fill(null), h = new Array(N).fill(null), l = new Array(N).fill(null), vol = new Array(N).fill(null), vw = new Array(N).fill(null), mfm = new Array(N).fill(null);
+  for (let k = 0; k < d.dates.length; k++) {
+    const i = DI.get(d.dates[k]); if (i == null) { continue; }   // align by date string onto our trading calendar
+    px[i] = d.c[k]; o[i] = d.o[k]; h[i] = d.h[k]; l[i] = d.l[k];
+    vol[i] = d.v[k] != null ? d.v[k] / 1e6 : null;               // millions, matching data.js units
+    if (d.vw) { vw[i] = d.vw[k]; }                               // per-bar VWAP for exact dollar volume
+    if (d.h[k] != null && d.l[k] != null && d.c[k] != null && d.h[k] !== d.l[k]) { mfm[i] = ((d.c[k] - d.l[k]) - (d.h[k] - d.c[k])) / (d.h[k] - d.l[k]); }
+  }
+  const bis = ds => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };
+  const earn = (d.earnDates || []).map(ds => { const i = DI.has(ds) ? DI.get(ds) : bis(ds); return (i > 0 && i < N) ? i - 0.5 : null; }).filter(x => x != null);   // gap before the reaction session
+  return { t: d.t, name: d.name, sector: d.sector, shares: d.shares, mcap: d.mcap, px, o, h, l, vol, vw, mfm, earn, extra: true };
+}
 function fetchTicker(q) {                          // any-symbol search: daily bars + ref + earnings via the server (cache-first); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock
   _fetchWant = q; _fetchErr = null;
+  exitSectors();                                    // searching / fetching a specific name always lands on ITS chart
   selectedTicker = q; _stockKey = ""; render();     // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   $("status").textContent = q + ": fetching from Polygon…";
   fetch("/daily?ticker=" + encodeURIComponent(q))
     .then(r => r.json())
     .then(d => {
       if (d.error || !d.dates || !d.dates.length) { _fetchErr = q + ": " + (d.error || "no data"); $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
-      const N = dates.length, DI = new Map(dates.map((ds, i) => [ds, i]));
-      const px = new Array(N).fill(null), o = new Array(N).fill(null), h = new Array(N).fill(null), l = new Array(N).fill(null), vol = new Array(N).fill(null), vw = new Array(N).fill(null), mfm = new Array(N).fill(null);
-      for (let k = 0; k < d.dates.length; k++) {
-        const i = DI.get(d.dates[k]); if (i == null) { continue; }   // align by date string onto our trading calendar
-        px[i] = d.c[k]; o[i] = d.o[k]; h[i] = d.h[k]; l[i] = d.l[k];
-        vol[i] = d.v[k] != null ? d.v[k] / 1e6 : null;               // millions, matching data.js units
-        if (d.vw) { vw[i] = d.vw[k]; }                               // per-bar VWAP for exact dollar volume
-        if (d.h[k] != null && d.l[k] != null && d.c[k] != null && d.h[k] !== d.l[k]) { mfm[i] = ((d.c[k] - d.l[k]) - (d.h[k] - d.c[k])) / (d.h[k] - d.l[k]); }
-      }
-      const bis = ds => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };
-      const earn = (d.earnDates || []).map(ds => { const i = DI.has(ds) ? DI.get(ds) : bis(ds); return (i > 0 && i < N) ? i - 0.5 : null; }).filter(x => x != null);   // gap before the reaction session
-      const inst = { t: d.t, name: d.name, sector: d.sector, shares: d.shares, mcap: d.mcap, px, o, h, l, vol, vw, mfm, earn, extra: true };
+      const inst = _instFromDaily(d);
       INSTR[d.t] = inst;
       if (!extras.some(s => s.t === d.t)) { inst.session = true; extras.push(inst); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
       if (_fetchWant === d.t) {                     // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
@@ -4077,4 +4653,7 @@ tl.addEventListener("click", e => {
 window.addEventListener("resize", render);
 loadView();
 render();
+if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> the smoke suite drives the real UI and reports pass/fail (viz/selftest.js)
+  const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
+}
 </script>
