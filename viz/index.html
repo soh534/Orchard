@@ -445,7 +445,7 @@ const METRICS = {
                  return n >= 3 ? sum / n : null;     // needs ≥3 red days in the window
                },
                live: () => null },                   // needs ≥3 completed red days — meaningless inside one live session
-  pe:        { label: "P/E (ttm)", signed: false,
+  pe:        { label: "P/E (ttm)", signed: false, inv: true,   // inverted color: LOW P/E = green (cheap), HIGH = red (rich) — "high is green" misreads valuation
                // current-TTM EPS against each day's price: exact today, approximate on
                // historical slider days (EPS is not point-in-time). Loss-makers -> null.
                fn: (s, i, W) => (s.eps > 0 && s.px[i] != null) ? s.px[i] / s.eps : null,
@@ -4321,9 +4321,10 @@ function render() {
     $("legLo").textContent = "-" + fmt(colorKey, band);
     $("legHi").textContent = "+" + fmt(colorKey, band);
   } else {
-    color = d3.scaleSequential(PALETTE).domain([d3.min(cv), d3.max(cv)]);
-    $("legLo").textContent = fmt(colorKey, d3.min(cv));
-    $("legHi").textContent = fmt(colorKey, d3.max(cv));
+    const _lo = d3.min(cv), _hi = d3.max(cv), _dom = colorM.inv ? [_hi, _lo] : [_lo, _hi];   // inv metrics (P/E): green end = LOW (cheap), red end = HIGH
+    color = d3.scaleSequential(PALETTE).domain(_dom);
+    $("legLo").textContent = fmt(colorKey, _dom[0]);
+    $("legHi").textContent = fmt(colorKey, _dom[1]);
   }
 
   // --- group by sector -> hierarchy -> treemap ---

@@ -148,6 +148,10 @@
   await step("monitor 👁 add/remove round-trip", async () => {
     if (!visible($("stockpane")) || !$("monAdd").dataset.tk) { log(true, "monitor 👁 add/remove round-trip", "no chart open to test with"); return; }
     const tk = $("monAdd").dataset.tk, had = _permMon.has(tk);
+    if (had) {                                       // NEVER round-trip a REAL saved entry: remove->re-add races server-side and can leave it deleted (2026-07-11: the suite ate AAOI from monitor.txt this way)
+      log(true, "monitor 👁 add/remove round-trip", tk + " already monitored — mutation skipped to protect the saved list");
+      return;
+    }
     click($("monAdd"));
     const okAdd = await until(() => _permMon.has(tk) !== had && $("monitorlist").querySelectorAll(".wchip").length === _permMon.size, 8000);
     click($("monAdd"));                              // toggle straight back — the suite must leave monitor.txt as it found it
