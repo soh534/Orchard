@@ -137,8 +137,12 @@ def _daily_payload(tk):
                     rows = fresh
             except Exception:
                 pass                             # offline -> serve the cache
-    if not rows or len(rows) < 5:                # 0-1 bar shell records = not a real US listing (Polygon covers US symbols only)
+    if not rows:
         raise RuntimeError(f"no usable US daily history for {tk} (Polygon covers US-listed symbols)")
+    if len(rows) < 5:                            # sparse: a shell record — UNLESS it's a brand-new listing (bars end at the live edge, e.g. SKHYV one day after its IPO)
+        last = pd.to_datetime(max(r["t"] for r in rows), unit="ms").date()
+        if (pf.latest_expected_session() - last).days > 21:
+            raise RuntimeError(f"no usable US daily history for {tk} (Polygon covers US-listed symbols)")
 
     rf = REF / f"{tk}.json"
     if not rf.exists():
