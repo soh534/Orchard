@@ -378,7 +378,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             pv = r.get("prevDay") or {}
                             dy = r.get("day") or {}
                             mn = r.get("min") or {}
-                            p, pc = lt.get("p"), pv.get("c")
+                            # weekends/pre-open Polygon zeroes lastTrade (p=0) while prevDay stays filled —
+                            # fall back so the today view degrades to "prices at the last close, change 0"
+                            # instead of an EMPTY map (the Saturday-blank-treemap bug).
+                            p = lt.get("p") or mn.get("c") or dy.get("c") or pv.get("c")
+                            pc = pv.get("c")
                             if not p or not pc:
                                 continue
                             # [last, prevClose, dayVolShares, dayO, dayH, dayL, dayC, dayVWAP] — day OHLC zeroed outside RTH on delayed plans -> None
@@ -531,7 +535,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"ticker": tk, "start": a, "end": b, "n": len(bars),
                                    "t": [x["t"] for x in bars], "o": [x.get("o") for x in bars],
                                    "h": [x.get("h") for x in bars], "l": [x.get("l") for x in bars],
-                                   "c": [x.get("c") for x in bars], "v": [x.get("v") for x in bars]}).encode()
+                                   "c": [x.get("c") for x in bars], "v": [x.get("v") for x in bars],
+                                   "vw": [x.get("vw") for x in bars]}).encode()   # per-minute VWAP: the $-at-VWAP profile anchors each candle's dollars there
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

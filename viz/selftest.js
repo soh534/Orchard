@@ -133,6 +133,7 @@
       if (!rows && !text) { bad.push(opt); }
     }
     log(!bad.length, "list: all metrics render", bad.length ? "blank: " + bad.join(", ") : [...$("rankMetric").options].length + " metrics");
+    $("rankMetric").value = "ret"; $("rankMetric").dispatchEvent(new Event("change")); paint();   // don't leave the EXPENSIVE setup screen selected for every later step's paints
   });
 
   // 11 — watchlist chip click charts the name
