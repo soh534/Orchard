@@ -208,6 +208,7 @@
     <span id="legLo" class="muted">—</span>
     <span id="legbar"></span>
     <span id="legHi" class="muted">—</span>
+    <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
   </div>
   <div class="grp sep">
     <label>strategy</label>
@@ -286,8 +287,8 @@
     <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <span class="hgrp"><span class="glbl">profile</span>
-      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y."><input type="checkbox" id="showVP"> on</label>
-      <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), or impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open). Minute bars on intraday (close as the dollar-vol price), daily bars on daily/weekly/monthly."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option></select>
+      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y. FOLLOWS the volume pane's ☑ $vol toggle: in dollar mode each level holds turnover (shares × that level's price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded."><input type="checkbox" id="showVP"> on</label>
+      <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open; click the gold ⇄ label to flip to DEPTH = 1/λ, where long bars = WALLS), $ @ VWAP (turnover-at-VWAP: each candle's WHOLE dollar volume lands AT ITS OWN VWAP price — candle-anchored, no smearing across the range; where the money's average prints sit. Winner-colored per level; gold POC + 70% value area of dollars), $ ledger (all time) (the JUST-ADDS ledger: every daily candle since the FIRST BAR OF DATA deposits its dollar volume at its VWAP, green if it closed up, red if down — no absorption, no netting: cumulative buy/sell effort at each price. The chart window's RIGHT EDGE is the viewing date — pan/step the chart back to animate the ledger through history; zoom only changes what part of it you see), or $ ledger (net) (same ledger, but each candle FIRST spends its dollars consuming the OPPOSITE color along its path from the open — red candles eat green top-down, the stop-loss order: highest, freshest buyers flushed first; green candles eat red bottom-up — and only the RESIDUAL deposits at its VWAP. Green that SURVIVES sweeps = holders who didn't stop out; watch a trapped shelf get eaten across retests), or $ ledger (net·far) (same netting, MAX-PAIN order instead of path order: a candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit, no path restriction — deepest-underwater positions capitulate first; a short from $40 can cover at $70 without price revisiting $40). Dim bar = total effort at the level, colored overlay = net imbalance). Minute bars on intraday, daily bars on daily/weekly/monthly (any range, no fetch for impact / $ @ VWAP / $ ledger)."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option><option value="vwapd">$ @ VWAP</option><option value="flow">$ ledger (all time)</option><option value="flownet">$ ledger (net)</option><option value="flownetfar">$ ledger (net·far)</option></select>
       <input id="vpBars" type="number" min="0" placeholder="all" style="width:44px;font-size:11px" title="profile lookback — restrict the profile to the last N candles (of the current bar size), anchored at the right edge of the visible window. Blank or 0 = the whole visible window. Lets you profile just recent activity without re-zooming.">
     </span>
     <span class="hgrp"><span class="glbl">events</span>
@@ -445,12 +446,36 @@ const METRICS = {
                  return n >= 3 ? sum / n : null;     // needs ≥3 red days in the window
                },
                live: () => null },                   // needs ≥3 completed red days — meaningless inside one live session
-  pe:        { label: "P/E (ttm)", signed: false, inv: true,   // inverted color: LOW P/E = green (cheap), HIGH = red (rich) — "high is green" misreads valuation
-               // current-TTM EPS against each day's price: exact today, approximate on
-               // historical slider days (EPS is not point-in-time). Loss-makers -> null.
+  pe:        { label: "P/E (ttm)", signed: true, inv: true, winFree: true,
+               // ONE P/E entry, two faces: the VALUE everywhere (tile, hover, size) is the raw ttm
+               // P/E; the COLOR is log2(P/E ÷ that day's SECTOR-median P/E) — green = cheap FOR ITS
+               // SECTOR, red = rich, gray = at the norm (a 12× bank and a 35× software name can both
+               // sit neutral; an absolute color scale can't say that). Loss-makers null; sector norms
+               // need ≥5 positive-P/E members. Current-TTM EPS: exact today, approximate on
+               // historical slider days (EPS is not point-in-time).
                fn: (s, i, W) => (s.eps > 0 && s.px[i] != null) ? s.px[i] / s.eps : null,
-               live: (s, r) => (s.eps > 0 && r) ? r[0] / s.eps : null },
+               live: (s, r) => (s.eps > 0 && r) ? r[0] / s.eps : null,
+               colorFn: (s, i, W) => { if (!(s.eps > 0) || s.px[i] == null) { return null; } const m = _peSecMed("i" + i, t => t.px[i])[s.sector]; return m > 0 ? Math.log2((s.px[i] / s.eps) / m) : null; },
+               liveColor: (s, r) => { if (!(s.eps > 0) || !r || !_snap.rows) { return null; } const m = _peSecMed("live" + _snap.at, t => (_snap.rows[t.t] ? _snap.rows[t.t][0] : null))[s.sector]; return m > 0 ? Math.log2((r[0] / s.eps) / m) : null; } },
 };
+// winFree: point-in-time metrics — the window length has NO effect on them (the date slider still does)
+METRICS.marketcap.winFree = true; METRICS.price.winFree = true;
+const _winTitle = document.getElementById("window").title;   // base tooltip, restored when the selector matters again
+let _peSecCache = { key: "", med: {} };
+function _peSecMed(key, priceOf) {                 // sector -> median P/E for one frame (memoized: the metric fn runs per stock, the norms once)
+  if (_peSecCache.key === key) { return _peSecCache.med; }
+  const by = {};
+  for (const s of stocks) {
+    if (!(s.eps > 0)) { continue; }
+    const p = priceOf(s);
+    if (p == null || p <= 0) { continue; }
+    (by[s.sector] = by[s.sector] || []).push(p / s.eps);
+  }
+  const med = {};
+  for (const k in by) { const a = by[k].sort((x, y) => x - y); if (a.length >= 5) { med[k] = a[a.length >> 1]; } }
+  _peSecCache = { key, med };
+  return med;
+}
 for (const [k, m] of Object.entries(METRICS)) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
     const o = document.createElement("option"); o.value = k; o.textContent = m.label;
@@ -1450,6 +1475,7 @@ function rsiSeries(arr, p) {                 // Wilder's RSI
   return out;
 }
 const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(".2~s")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
+const fmtDollar = v => fmtNum(v).replace("G", "B");   // SI "G" reads wrong on money — billions are B
 function effortSeries(arr, a, b) {                 // volume vs the MEDIAN of the prior 20 bars of the same series — bar-space, so it adapts to any granularity (daily/weekly/5m...)
   const out = new Array(arr.length).fill(null), buf = [];
   for (let t = 0; t <= b; t++) {
@@ -1517,7 +1543,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); } } }   // fit the open-price markers too
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
   if (opts.curves) { const cv = opts.curves; for (let t = a; t <= b; t++) { if (cv.h[t] != null) { vals.push(cv.h[t]); } if (cv.l[t] != null) { vals.push(cv.l[t]); } } }   // so must the curvy strokes
-  if (opts.profile) { vals.push(opts.profile.lo, opts.profile.hi); }   // the volume profile must fit the price axis too
+  if (opts.profile && !opts.profile.peaks) { vals.push(opts.profile.lo, opts.profile.hi); }   // window-scoped profiles must fit the price axis; the all-history LEDGERS must NOT stretch it (their lo/hi span years — the axis would look y-locked to the all-time range), they clip to the visible window instead
   if (opts.profile2) { vals.push(opts.profile2.lo, opts.profile2.hi); }
   let lo = d3.min(vals), hi = d3.max(vals);
   if (lo == null) { lo = 0; hi = 1; } if (lo === hi) { hi = lo + 1; }
@@ -1651,33 +1677,96 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
     const delta = !!(opts.profileDelta && p.binsB);
+    const showPnl = !!(p.pnl && p.refPx > 0 && p.binsB);   // net ledgers: the gutter splits [mass | P&L] — each level's standing dollars beside what they're UP or DOWN at the viewing price
+    const pnlW = showPnl ? Math.min(90, maxW * 0.42) : 0, massW = maxW - pnlW - (showPnl ? 9 : 0), xA = xR - pnlW - (showPnl ? 9 : 0);
+    if (showPnl) {                                 // group the P&L sub-column visually: faint backdrop + a divider, so its left-pointing (losing) bars can't smear into the mass column
+      svg.append("rect").attr("x", xR - pnlW).attr("width", pnlW).attr("y", y(hi)).attr("height", Math.max(0, y(lo) - y(hi))).attr("fill", "#141922").attr("opacity", 0.55);
+      svg.append("line").attr("x1", xR - pnlW - 4.5).attr("x2", xR - pnlW - 4.5).attr("y1", y(hi)).attr("y2", y(lo)).attr("stroke", "#2a3038").attr("stroke-width", 1);
+    }
+    let pMax = p.maxV;
+    if (p.peaks) {                                 // all-history ledger: scale to the biggest value any VISIBLE bin ever reached — stable while scrubbing the viewing date (a consumed shelf shrinks; everything else stays put), adapts only when you zoom to a different price range
+      pMax = 0;
+      for (let bn = 0; bn < p.nbins; bn++) { const b0 = p.edges ? p.edges[bn] : p.lo + bn * p.step, b1 = p.edges ? p.edges[bn + 1] : p.lo + (bn + 1) * p.step; if (b1 >= lo && b0 <= hi && p.peaks[bn] > pMax) { pMax = p.peaks[bn]; } }
+      if (!(pMax > 0)) { pMax = p.maxV; }
+    } else if (p.rescaleVisible) {                 // (kept for any future window-scoped giant-range profile)
+      pMax = 0;
+      for (let bn = 0; bn < p.nbins; bn++) { const b0 = p.lo + bn * p.step, b1 = b0 + p.step; if (b1 >= lo && b0 <= hi && p.bins[bn] > pMax) { pMax = p.bins[bn]; } }
+      if (!(pMax > 0)) { pMax = p.maxV; }
+    }
+    const rowY = bn => {
+      const yTop = y(p.edges ? p.edges[bn + 1] : p.lo + (bn + 1) * p.step), yBot = y(p.edges ? p.edges[bn] : p.lo + bn * p.step);   // log-binned ledgers carry explicit edges
+      return { yy: Math.min(yTop, yBot), hh: Math.max(1, Math.abs(yBot - yTop)) };
+    };
+    const rowVis = bn => {                         // skip bins entirely OUTSIDE the pane's price range — appending clipped rects for years of off-screen levels was the render-cost hang
+      const e0 = p.edges ? p.edges[bn] : p.lo + bn * p.step, e1 = p.edges ? p.edges[bn + 1] : p.lo + (bn + 1) * p.step;
+      return e1 >= lo && e0 <= hi;
+    };
     for (let bn = 0; bn < p.nbins; bn++) {
-      const w = (p.bins[bn] / p.maxV) * maxW; if (w < 0.5) { continue; }
-      const yTop = y(p.lo + (bn + 1) * p.step), yBot = y(p.lo + bn * p.step);
-      const yy = Math.min(yTop, yBot), hh = Math.max(1, Math.abs(yBot - yTop));
+      if (!rowVis(bn)) { continue; }
+      const w = (p.bins[bn] / pMax) * massW; if (w < 0.5) { continue; }
+      const { yy, hh } = rowY(bn);
       if (delta) {                                 // per price level: WHO WON — net bar (buy−sell) in the winner's color, dim total volume behind it for context
-        svg.append("rect").attr("x", xR - w).attr("width", w).attr("y", yy).attr("height", hh).attr("fill", "#33414f").attr("opacity", gut ? 0.55 : 0.35);
-        const net = p.binsB[bn] - p.binsS[bn], wN = (Math.abs(net) / p.maxV) * maxW;
-        if (wN > 0.25) { svg.append("rect").attr("x", xR - wN).attr("width", wN).attr("y", yy).attr("height", hh).attr("fill", net >= 0 ? "#13c08a" : "#f0455a").attr("opacity", gut ? 0.9 : 0.8).attr("stroke", "#0b0d10").attr("stroke-width", 0.4); }
-      } else if (p.impact) {                        // Δp/vol: solid bar (length = impact), colored green if buy-side volume dominated the level, red if sell-side did — every bin colored, like the delta profile
-        svg.append("rect").attr("x", xR - w).attr("width", w).attr("y", yy).attr("height", hh)
+        svg.append("rect").attr("x", xA - w).attr("width", w).attr("y", yy).attr("height", hh).attr("fill", "#33414f").attr("opacity", gut ? 0.55 : 0.35);
+        const net = p.binsB[bn] - p.binsS[bn], wN = (Math.abs(net) / pMax) * massW;
+        if (wN > 0.25) { svg.append("rect").attr("x", xA - wN).attr("width", wN).attr("y", yy).attr("height", hh).attr("fill", net >= 0 ? "#13c08a" : "#f0455a").attr("opacity", gut ? 0.9 : 0.8).attr("stroke", "#0b0d10").attr("stroke-width", 0.4); }
+      } else if (p.impact || p.winner) {            // Δp/vol (or $-at-VWAP): solid bar, colored green if buy-side dominated the level, red if sell-side did — every bin colored, like the delta profile
+        svg.append("rect").attr("x", xA - w).attr("width", w).attr("y", yy).attr("height", hh)
            .attr("fill", p.binsB[bn] >= p.binsS[bn] ? "#13c08a" : "#f0455a").attr("opacity", gut ? 0.8 : 0.55);
       } else {
-        svg.append("rect").attr("x", xR - w).attr("width", w).attr("y", yy).attr("height", hh)
+        svg.append("rect").attr("x", xA - w).attr("width", w).attr("y", yy).attr("height", hh)
            .attr("fill", bn === p.poc ? "#e0a52e" : (bn >= p.vaLo && bn <= p.vaHi ? "#4a6b8a" : "#33414f")).attr("opacity", gut ? 0.75 : 0.5);
       }
     }
-    if (delta && (p.totB + p.totS) > 0) {          // headline: which side built this profile (net Δ = (buy−sell)/total)
+    if (showPnl) {                                 // the P&L sub-column: per level, up to TWO bars from a zero axis — color = whose money (green = the standing BUYS there, red = the standing SELLS), direction = gaining (→) / losing (←), length = DOLLARS (mass × distance-to-price)
+      const midOf = bn => p.edges ? Math.sqrt(p.edges[bn] * p.edges[bn + 1]) : p.lo + (bn + 0.5) * p.step;
+      const pnlAt = bn => { const m = midOf(bn); return [p.binsB[bn] * (p.refPx - m) / m, p.binsS[bn] * (m - p.refPx) / m]; };
+      let mA = 0, gainB = 0, lossB = 0, gainS = 0, lossS = 0;
+      for (let bn = 0; bn < p.nbins; bn++) {
+        const [gB, gS] = pnlAt(bn);
+        if (gB >= 0) { gainB += gB; } else { lossB += gB; }
+        if (gS >= 0) { gainS += gS; } else { lossS += gS; }
+        const e0 = p.edges ? p.edges[bn] : p.lo + bn * p.step, e1 = p.edges ? p.edges[bn + 1] : p.lo + (bn + 1) * p.step;
+        if (e1 >= lo && e0 <= hi) { mA = Math.max(mA, Math.abs(gB), Math.abs(gS)); }   // normalize to the biggest |P&L| visible
+      }
+      if (mA > 0) {
+        const x0 = xR - pnlW / 2, half = pnlW / 2 - 1;
+        svg.append("line").attr("x1", x0).attr("x2", x0).attr("y1", y(hi)).attr("y2", y(lo)).attr("stroke", "#3a4250").attr("stroke-width", 1);
+        for (let bn = 0; bn < p.nbins; bn++) {
+          if (!rowVis(bn)) { continue; }
+          const [gB, gS] = pnlAt(bn), { yy, hh } = rowY(bn);
+          for (const [g, col] of [[gB, "#13c08a"], [gS, "#f0455a"]]) {
+            const w2 = (Math.abs(g) / mA) * half; if (w2 < 0.4) { continue; }
+            svg.append("rect").attr("x", g >= 0 ? x0 : x0 - w2).attr("width", w2).attr("y", yy).attr("height", hh).attr("fill", col).attr("opacity", 0.85);
+          }
+        }
+        const netL = gainB + lossB, netS = gainS + lossS;   // ONE simple line: what the standing long money is up/down, and the standing short money — marked at the viewing price
+        const t = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 9).attr("text-anchor", "end").attr("font-size", 9);
+        t.append("tspan").attr("fill", netL >= 0 ? "#13c08a" : "#f0455a").text(`longs ${netL >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(netL))}`);
+        t.append("tspan").attr("fill", "#6b7480").text("  ·  ");
+        t.append("tspan").attr("fill", netS >= 0 ? "#13c08a" : "#f0455a").text(`shorts ${netS >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(netS))}`);
+        const bb = t.node().getBBox();
+        if (bb.width > 0) { svg.insert("rect", () => t.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.92); }   // opaque backdrop: bars can never swallow the readout
+      }
+    }
+    if (delta && !showPnl && (p.totB + p.totS) > 0) {   // headline: which side built this profile (net Δ = (buy−sell)/total) — the net ledgers replace this with the long/short P&L line
       const pb = p.totB / (p.totB + p.totS) * 100, net = 2 * pb - 100;
       svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end")
          .attr("fill", pb >= 50 ? "#13c08a" : "#f0455a").attr("font-size", 9)
+         .attr("stroke", "#0b0d10").attr("stroke-width", 3).attr("paint-order", "stroke")   // halo: stays readable over the top rows' bars
          .text("buy " + pb.toFixed(1) + "% · sell " + (100 - pb).toFixed(1) + "% (Δ " + (net >= 0 ? "+" : "") + net.toFixed(1) + "%)");
     }
     for (const pl_ of [[p.pocPrice, "#e0a52e", null], [p.vahPrice, "#7f93a6", "3,2"], [p.valPrice, "#7f93a6", "3,2"]]) {
       if (pl_[0] == null || pl_[0] < lo || pl_[0] > hi) { continue; }   // impact profile has no value-area lines — only the POC (max-λ) line
       svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(pl_[0])).attr("y2", y(pl_[0])).attr("stroke", pl_[1]).attr("stroke-dasharray", pl_[2]).attr("stroke-width", 1).attr("opacity", 0.85);
     }
-    svg.append("text").attr("x", W0 - pr - 2).attr("y", Math.max(pt + 8, y(p.pocPrice) - 2)).attr("text-anchor", "end").attr("fill", "#e0a52e").attr("font-size", 9).text((p.impact ? "max λ " : "POC ") + fmtNum(p.pocPrice) + (p.tag ? " (" + p.tag + ")" : ""));
+    if (p.pocPrice != null) {                      // the ledgers return no POC — a cumulative max isn't a level worth anchoring the eye to
+      const pocLbl = svg.append("text").attr("x", W0 - pr - 2).attr("y", Math.max(pt + 8, y(p.pocPrice) - 2)).attr("text-anchor", "end").attr("fill", "#e0a52e").attr("font-size", 9).text((p.impact ? (p.inv ? "⇄ max depth " : "⇄ max λ ") : "POC ") + fmtNum(p.pocPrice) + (p.tag ? " (" + p.tag + ")" : ""));
+      if (p.impact) {                              // the profile's own impact ↔ depth flip (same _impactInv as the impact pane's legend toggle)
+        pocLbl.style("cursor", "pointer");
+        pocLbl.append("title").text(p.inv ? "depth = $-volume per unit of |return|: LONG bar = WALL (absorption), short = vacuum. Click for impact (λ)." : "impact λ = |return| per dollar: LONG bar = vacuum, short = wall. Click for depth (1/λ — walls read as long bars).");
+        pocLbl.on("click", () => { _impactInv = !_impactInv; _stockKey = ""; render(); });
+      }
+    }
   }
   if (opts.profile2) {                             // overlay a SECOND profile's levels (POC/VAH/VAL) for comparison — lines only, contrasting colour
     const p = opts.profile2, col = "#c08cff";
@@ -1723,15 +1812,23 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       this.style.cursor = e.shiftKey ? "crosshair" : (gut ? (Math.abs(ptr[0] - xrDiv) < 6 ? "col-resize" : (ptr[0] > xrDiv ? "default" : "grab")) : "grab");
     }
     const lvl = () => {                            // per-price-level readout: volume at the hovered PRICE, and in delta mode the buy/sell split there
-      const p = opts.profile, bn = Math.floor((y.invert(ptr[1]) - p.lo) / p.step);
+      const p = opts.profile, yv = y.invert(ptr[1]);
+      const bn = p.edges ? Math.floor(Math.log(yv / p.lo) / p.lstep) : Math.floor((yv - p.lo) / p.step);   // log-binned ledgers locate the bin in log space
       if (!(bn >= 0 && bn < p.nbins) || !(p.bins[bn] > 0)) { return ""; }
-      if (p.impact) {                              // impact readout: |return| per dollar of volume (Amihud) at this level, plus which side's dollars dominated
+      const e0 = p.edges ? p.edges[bn] : p.lo + bn * p.step, e1 = p.edges ? p.edges[bn + 1] : p.lo + (bn + 1) * p.step;
+      if (p.impact) {                              // impact readout: |return| per dollar (λ) — or, inverted, depth = dollars absorbed per unit of |return| — plus which side's dollars dominated
         const B = p.binsB[bn], S = p.binsS[bn], T = B + S, fB = T > 0 ? B / T * 100 : 50;
-        return `level ${fmtNum(p.lo + bn * p.step)}–${fmtNum(p.lo + (bn + 1) * p.step)}: impact ${(p.bins[bn] * 1e6).toPrecision(2)} (|ret|/$M)`
+        const val = p.inv ? `depth $${fmtNum(p.bins[bn])} per unit |ret|` : `impact ${(p.bins[bn] * 1e6).toPrecision(2)} (|ret|/$M)`;
+        return `level ${fmtNum(e0)}–${fmtNum(e1)}: ${val}`
           + ` · <span style="color:${fB >= 50 ? "#13c08a" : "#f0455a"}">buy ${fB.toFixed(0)}% / sell ${(100 - fB).toFixed(0)}%</span>`;
       }
-      let s = `level ${fmtNum(p.lo + bn * p.step)}–${fmtNum(p.lo + (bn + 1) * p.step)}: vol ${fmtNum(p.bins[bn])}`;
-      if (opts.profileDelta && p.binsB) {
+      let s = `level ${fmtNum(e0)}–${fmtNum(e1)}: ${p.dollar ? "$vol $" + fmtDollar(p.bins[bn]) : "vol " + fmtNum(p.bins[bn])}`;
+      if (p.pnl && p.refPx > 0 && p.binsB) {       // ledgers: this level's standing money marked at the viewing price
+        const m = p.edges ? Math.sqrt(e0 * e1) : (e0 + e1) / 2;
+        const gB = p.binsB[bn] * (p.refPx - m) / m, gS = p.binsS[bn] * (m - p.refPx) / m;
+        s += ` · <span style="color:#13c08a">buys ${gB >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(gB))}</span> / <span style="color:#f0455a">sells ${gS >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(gS))}</span>`;
+      }
+      if ((opts.profileDelta || p.winner) && p.binsB) {
         const B = p.binsB[bn], S = p.binsS[bn], T = B + S;
         if (T > 0) { const fB = B / T * 100, net = 2 * fB - 100;
           s += ` · <span style="color:${net >= 0 ? "#13c08a" : "#f0455a"}">buy ${fB.toFixed(0)}% / sell ${(100 - fB).toFixed(0)}% (Δ ${net >= 0 ? "+" : ""}${net.toFixed(0)}%)</span>`; }
@@ -2108,13 +2205,13 @@ function ensureVP(tk, aDate, bDate) {             // {bars} if ready, {err} if i
     const ctrl = new AbortController(), to = setTimeout(() => ctrl.abort(), 300000);   // long enough for a first-time multi-month fetch — aborting early just orphans server work (it can't be cancelled) and the retry then competes with it
     fetch("/minutes?ticker=" + encodeURIComponent(w.tk) + "&start=" + w.a + "&end=" + w.b + "&eth=" + (w.eth || 0), { signal: ctrl.signal })
       .then(r => r.json())
-      .then(d => { clearTimeout(to); _vpBusy.delete(w.key); if (d.error) { _vpErr[w.key] = "volume profile: " + d.error; } else if (d.h) { _vpBars[w.key] = { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v }; } redrawStock(); })
+      .then(d => { clearTimeout(to); _vpBusy.delete(w.key); if (d.error) { _vpErr[w.key] = "volume profile: " + d.error; } else if (d.h) { _vpBars[w.key] = { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v, vw: d.vw }; } redrawStock(); })
       .catch(() => { clearTimeout(to); _vpBusy.delete(w.key); _vpErr[w.key] = "volume profile: first fetch is caching minute data — retrying…"; redrawStock();
         setTimeout(() => { delete _vpErr[w.key]; redrawStock(); }, 4000); });   // the server keeps caching month-by-month even after the abort, so a retry resumes from disk and converges — never a dead permanent "timed out"
   }, 250);
   return { loading: true };
 }
-function computeProfile(bars, nbins) {            // volume-at-price histogram + POC + 70% value area; with o/c arrays, also a buy/sell split per bin
+function computeProfile(bars, nbins, dollar) {    // volume-at-price histogram + POC + 70% value area; with o/c arrays, also a buy/sell split per bin. dollar: value each bin's shares AT ITS OWN PRICE (turnover-at-price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded, not where the most shares churned
   const H = bars.h, L = bars.l, V = bars.v, O = bars.o, C = bars.c, n = H.length;
   const split = !!(O && C);                       // sign each bar by its own direction (a bar-level tick rule: up bar = buy-initiated, down = sell-initiated)
   let lo = Infinity, hi = -Infinity;
@@ -2136,6 +2233,14 @@ function computeProfile(bars, nbins) {            // volume-at-price histogram +
     for (let b = b0; b <= b1; b++) { bins[b] += w; if (split) { binsB[b] += w * fB; binsS[b] += w * (1 - fB); } }
     tot += v;
   }
+  if (dollar) {                                    // scale every bin by its own price BEFORE POC/VA/max — the value area then holds 70% of the DOLLARS
+    tot = totB = totS = 0;
+    for (let b = 0; b < nbins; b++) {
+      const p = lo + (b + 0.5) * step;
+      bins[b] *= p; tot += bins[b];
+      if (split) { binsB[b] *= p; binsS[b] *= p; totB += binsB[b]; totS += binsS[b]; }
+    }
+  }
   let poc = 0; for (let b = 1; b < nbins; b++) { if (bins[b] > bins[poc]) { poc = b; } }
   let loI = poc, hiI = poc, acc = bins[poc]; const target = tot * 0.7;   // value area = 70% of volume around the POC
   while (acc < target && (loI > 0 || hiI < nbins - 1)) {
@@ -2144,12 +2249,12 @@ function computeProfile(bars, nbins) {            // volume-at-price histogram +
   }
   let mx = 0; for (let b = 0; b < nbins; b++) { if (bins[b] > mx) { mx = bins[b]; } }
   return { bins: Array.from(bins), binsB: binsB && Array.from(binsB), binsS: binsS && Array.from(binsS),
-           totB, totS,
+           totB, totS, dollar: !!dollar,
            lo, hi, step, nbins, poc, vaLo: loI, vaHi: hiI, maxV: mx,
            pocPrice: lo + (poc + 0.5) * step, vahPrice: lo + (hiI + 1) * step, valPrice: lo + loI * step };
 }
 function vpLookback() { const n = parseInt($("vpBars").value, 10); return (n > 0) ? n : 0; }   // profile lookback: restrict to the last N candles (0 = whole visible window)
-function computeImpactProfile(bars, nbins) {       // impact-at-OPEN profile: each candle deposits at its OPEN-price bin. Bar LENGTH = |return| per DOLLAR of volume (Amihud illiquidity — price-level INVARIANT, so it isn't amplified at higher prices); dollar vol = per-bar VWAP × shares (close as fallback). Colored like the delta profile (green = buy-side $ dominated, red = sell-side; up bar = buy).
+function computeImpactProfile(bars, nbins, inv) {  // impact-at-OPEN profile: each candle deposits at its OPEN-price bin. Bar LENGTH = |return| per DOLLAR of volume (Amihud illiquidity — price-level INVARIANT, so it isn't amplified at higher prices); dollar vol = per-bar VWAP × shares (close as fallback). inv follows the impact pane's ⇄ toggle: depth = 1/λ, long bar = WALL. Colored like the delta profile (green = buy-side $ dominated, red = sell-side; up bar = buy).
   const H = bars.h, L = bars.l, V = bars.v, O = bars.o, C = bars.c, VW = bars.vw, n = O.length;
   let lo = Infinity, hi = -Infinity;
   for (let i = 0; i < n; i++) { const h = H[i] != null ? H[i] : C[i], l = L[i] != null ? L[i] : C[i]; if (h != null && h > hi) { hi = h; } if (l != null && l < lo) { lo = l; } }
@@ -2167,11 +2272,114 @@ function computeImpactProfile(bars, nbins) {       // impact-at-OPEN profile: ea
   const bins = new Array(nbins).fill(0), binsB = new Array(nbins).fill(0), binsS = new Array(nbins).fill(0);
   let mx = 0, poc = 0;
   for (let b = 0; b < nbins; b++) {
-    if (dvB[b] > 0) { bins[b] = mvB[b] / dvB[b]; binsB[b] = buy[b]; binsS[b] = sell[b]; }   // |return| per dollar traded
+    if (dvB[b] > 0) {                              // λ = |return| per dollar traded; inv (depth) = dollars absorbed per unit of |return| — long bar flips meaning: vacuum <-> WALL
+      bins[b] = inv ? (mvB[b] > 0 ? dvB[b] / mvB[b] : 0) : mvB[b] / dvB[b];   // a bin whose every candle moved 0 has unmeasurable depth — shown empty, not infinite
+      binsB[b] = buy[b]; binsS[b] = sell[b];
+    }
     if (bins[b] > mx) { mx = bins[b]; poc = b; }
   }
   if (mx <= 0) { return null; }
-  return { bins, binsB, binsS, lo, hi, step, nbins, poc, maxV: mx, impact: true, pocPrice: lo + (poc + 0.5) * step };
+  return { bins, binsB, binsS, lo, hi, step, nbins, poc, maxV: mx, impact: true, inv: !!inv, pocPrice: lo + (poc + 0.5) * step };
+}
+function computeVwapDollarProfile(bars, nbins) {   // turnover-at-VWAP: each candle's WHOLE dollar volume (VWAP × shares) deposits AT ITS OWN VWAP price — candle-anchored, no range smearing: the map of where the money's average prints sit. Winner-colored per level (buy vs sell dollars, bar-direction tick rule); gold POC + 70% value area of DOLLARS. Scale = the full high-low range, so it overlays the chart 1:1.
+  const H = bars.h, L = bars.l, V = bars.v, O = bars.o, C = bars.c, VW = bars.vw, n = V.length;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) { const h = H[i] != null ? H[i] : C[i], l = L[i] != null ? L[i] : C[i]; if (h != null && h > hi) { hi = h; } if (l != null && l < lo) { lo = l; } }
+  if (!isFinite(lo) || hi <= lo) { return null; }
+  const step = (hi - lo) / nbins, bins = new Float64Array(nbins), binsB = new Float64Array(nbins), binsS = new Float64Array(nbins);
+  let tot = 0, totB = 0, totS = 0;
+  for (let i = 0; i < n; i++) {
+    const v = V[i]; if (v == null || v <= 0) { continue; }
+    const p = (VW && VW[i] != null && VW[i] > 0) ? VW[i] : C[i];   // the candle's VWAP; close fallback where a feed lacks vw
+    if (p == null || p <= 0) { continue; }
+    let b = Math.floor((p - lo) / step); if (b < 0) { b = 0; } if (b > nbins - 1) { b = nbins - 1; }
+    const dv = p * v;
+    const up = (O[i] != null && C[i] != null && C[i] !== O[i]) ? C[i] > O[i]
+             : (i > 0 && C[i] != null && C[i - 1] != null ? C[i] > C[i - 1] : true);
+    bins[b] += dv; if (up) { binsB[b] += dv; totB += dv; } else { binsS[b] += dv; totS += dv; }
+    tot += dv;
+  }
+  let poc = 0, mx = 0; for (let b = 0; b < nbins; b++) { if (bins[b] > mx) { mx = bins[b]; poc = b; } }
+  if (mx <= 0) { return null; }
+  let loI = poc, hiI = poc, acc = bins[poc]; const target = tot * 0.7;
+  while (acc < target && (loI > 0 || hiI < nbins - 1)) {
+    const dn = loI > 0 ? bins[loI - 1] : -1, up2 = hiI < nbins - 1 ? bins[hiI + 1] : -1;
+    if (up2 >= dn) { hiI++; acc += bins[hiI]; } else { loI--; acc += bins[loI]; }
+  }
+  return { bins: Array.from(bins), binsB: Array.from(binsB), binsS: Array.from(binsS), totB, totS, dollar: true, winner: true,
+           lo, hi, step, nbins, poc, vaLo: loI, vaHi: hiI, maxV: mx,
+           pocPrice: lo + (poc + 0.5) * step, vahPrice: lo + (hiI + 1) * step, valPrice: lo + loI * step };
+}
+function computeFlowLedger(inst, sb, nbins, net, dScale) { // the positioning-ledger family, cumulative from the FIRST BAR OF DATA through the window's right edge. Every daily candle deposits its dollar volume (VWAP × shares) at its VWAP level, green if it closed up, red if down. net=false ("$ ledger (all time)"): JUST-ADDS — cumulative buy/sell effort, nothing ever removed. net="path"/"far": before depositing, the candle SPENDS its dollar budget consuming the OPPOSITE color (stop-sweep path order, or max-pain farthest-first) — only the RESIDUAL deposits at its VWAP. dScale: volume-units multiplier (1e6 for daily data.js volumes-in-millions, 1 for raw intraday shares) so every $ readout is in true dollars.
+  const H = inst.h, L = inst.l, V = inst.vol, O = inst.o, C = inst.px, VW = inst.vw;
+  const last = C.length - 1;
+  let lo = Infinity, hi = -Infinity;                // GRID over the FULL history (not just through sb): bin boundaries and the horizontal scale stay put while scrubbing the viewing date
+  for (let i = 0; i <= last; i++) { const h = H && H[i] != null ? H[i] : C[i], l = L && L[i] != null ? L[i] : C[i]; if (h != null && h > hi) { hi = h; } if (l != null && l < lo) { lo = l; } }
+  if (!isFinite(lo) || !(lo > 0) || hi <= lo) { return null; }
+  // LOG-price bins, 0.25% each (capped at 2000): constant PERCENT resolution at every price era.
+  // A linear all-time grid was $6/bin on VOO — a 6-month window intersected ~12 bins and rendered
+  // as giant blocks, while 2010-era prices got absurdly fine bins. Log fixes both ends at once.
+  let lstep = Math.log(1.0025);
+  nbins = Math.ceil(Math.log(hi / lo) / lstep);
+  if (nbins > 600) { nbins = 600; lstep = Math.log(hi / lo) / nbins; }   // cap: a 2000-bin ledger made every render append thousands of rects (the AAOI slow-hang) — 600 keeps wide-range names under ~0.9%/bin
+  if (nbins < 8) { nbins = 8; lstep = Math.log(hi / lo) / nbins; }
+  const edges = new Float64Array(nbins + 1);
+  for (let b = 0; b <= nbins; b++) { edges[b] = lo * Math.exp(b * lstep); }
+  const bins = new Float64Array(nbins), binsB = new Float64Array(nbins), binsS = new Float64Array(nbins);
+  const peaks = new Float64Array(nbins);            // each bin's MAX value ever reached across ALL history — the stable normalization: a shelf being eaten LOOKS like shrinking instead of rescaling everything else
+  const clampB = b => Math.max(0, Math.min(nbins - 1, b));
+  const binOf = p2 => clampB(Math.floor(Math.log(p2 / lo) / lstep));
+  let totB = 0, totS = 0, snap = null;
+  for (let i = 0; i <= last; i++) {
+    const v = V && V[i], p = (VW && VW[i] != null && VW[i] > 0) ? VW[i] : C[i];
+    if (v != null && v > 0 && p != null && p > 0) {
+      const up = (O && O[i] != null && C[i] != null && C[i] !== O[i]) ? C[i] > O[i]
+               : (i > 0 && C[i] != null && C[i - 1] != null ? C[i] > C[i - 1] : true);
+      let budget = p * v * (dScale || 1);
+      if (net === "far") {                         // MAX-PAIN ordering: the candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit (no path restriction — a short from $40 can cover at $70 without price revisiting $40; the deepest-underwater capitulate first)
+        const oppo = up ? binsS : binsB, bb = binOf(p);
+        let loB = 0, hiB = nbins - 1;
+        while (budget > 0 && loB <= hiB) {
+          while (loB <= hiB && oppo[loB] <= 0) { loB++; }
+          while (hiB >= loB && oppo[hiB] <= 0) { hiB--; }
+          if (loB > hiB) { break; }
+          const b = (bb - loB >= hiB - bb) ? loB : hiB;   // whichever occupied end is farther from the candle's VWAP
+          const eat = Math.min(budget, oppo[b]);
+          oppo[b] -= eat; bins[b] -= eat; budget -= eat; if (up) { totS -= eat; } else { totB -= eat; }
+        }
+      } else if (net) {                            // PATH ordering: sweep from the OPEN toward the close-side extreme, eating the opposite color in stop-trigger order (far-side wick ignored: can't stop anyone out at prices the move never took)
+        const o = (O && O[i] != null) ? O[i] : p;
+        const ext = up ? ((H && H[i] != null) ? H[i] : Math.max(o, p)) : ((L && L[i] != null) ? L[i] : Math.min(o, p));
+        const b0 = binOf(o), b1 = binOf(ext);
+        const oppo = up ? binsS : binsB, dir = up ? 1 : -1;
+        for (let b = b0; (up ? b <= b1 : b >= b1) && budget > 0; b += dir) {
+          const eat = Math.min(budget, oppo[b]);
+          if (eat > 0) { oppo[b] -= eat; bins[b] -= eat; budget -= eat; if (up) { totS -= eat; } else { totB -= eat; } }
+        }
+      }
+      if (budget > 0) {
+        const bb = binOf(p);
+        bins[bb] += budget; if (up) { binsB[bb] += budget; totB += budget; } else { binsS[bb] += budget; totS += budget; }
+        if (bins[bb] > peaks[bb]) { peaks[bb] = bins[bb]; }
+      }
+    }
+    if (i === sb) { snap = { bins: Array.from(bins), binsB: Array.from(binsB), binsS: Array.from(binsS), totB, totS }; }   // the ledger's state AT the viewing date; the loop continues so peaks cover the whole timeline
+  }
+  if (!snap) { return null; }
+  let poc = 0, mx = 0; for (let b = 0; b < nbins; b++) { if (snap.bins[b] > mx) { mx = snap.bins[b]; poc = b; } }
+  if (mx <= 0) { return null; }
+  let refPx = null;                                  // the viewing-edge close: the mark price for the per-level P&L column (net ledgers only)
+  for (let k = sb; k >= 0 && refPx == null; k--) { if (C[k] != null) { refPx = C[k]; } }
+  return { bins: snap.bins, binsB: snap.binsB, binsS: snap.binsS, totB: snap.totB, totS: snap.totS, peaks: Array.from(peaks), edges: Array.from(edges), lstep, dollar: true, pnl: true, refPx, tag: (net === "far" ? "net·far · " : net ? "net · " : "") + "all history",   // pnl on ALL flavors: on the just-adds ledger the long/short P&L marks EVERY dollar ever deposited (nothing cancelled) — the gross version; the net flavors mark only what SURVIVED
+           lo, hi, step: (hi - lo) / nbins, nbins, poc, maxV: mx, pocPrice: null };   // pocPrice null: no gold POC line/label on the ledgers (a cumulative max isn't a level worth anchoring the eye to); edges = log-bin boundaries (the renderer uses them over lo+bn*step when present)
+}
+function _ledgerMode(src) { return src === "flownet" ? "path" : src === "flownetfar" ? "far" : false; }   // the three ledger flavors share one engine
+function _isLedger(src) { return src === "flow" || src === "flownet" || src === "flownetfar"; }
+function _profileOf(slice, nbins) {                // vpSrc dispatch: walls -> impact λ/depth (follows ⇄), $ @ VWAP -> turnover-at-VWAP, else volume-at-price (shares, or $ per the volume pane's toggle). "$ ledger" is dispatched at the call sites — it needs full history + the window END, not a slice.
+  const src = $("vpSrc").value;
+  return src === "walls" ? computeImpactProfile(slice, nbins, _impactInv)
+       : src === "vwapd" ? computeVwapDollarProfile(slice, nbins)
+                         : computeProfile(slice, nbins, $("volDollar").checked);
 }
 function _vpDayStart(bars) {                       // first minute index for each ET date (to slice a cached window to a daily sub-range)
   const m = {}; for (let i = 0; i < bars.t.length; i++) { const d = _etParts(bars.t[i]).date; if (m[d] === undefined) { m[d] = i; } } return m;
@@ -2179,7 +2387,7 @@ function _vpDayStart(bars) {                       // first minute index for eac
 function _vpProfileFor(sa, sb) {                   // profile for daily [sa,sb], sliced from the cached broad window (_vpStock) — no refetch
   const s = _vpStock, m0 = s.dayStart[dates[sa]] != null ? s.dayStart[dates[sa]] : 0;
   const m1 = (sb < s.wb && s.dayStart[dates[sb + 1]] != null) ? s.dayStart[dates[sb + 1]] : s.min.t.length;
-  return computeProfile({ h: s.min.h.slice(m0, m1), l: s.min.l.slice(m0, m1), v: s.min.v.slice(m0, m1), o: s.min.o.slice(m0, m1), c: s.min.c.slice(m0, m1) }, 64);
+  return computeProfile({ h: s.min.h.slice(m0, m1), l: s.min.l.slice(m0, m1), v: s.min.v.slice(m0, m1), o: s.min.o.slice(m0, m1), c: s.min.c.slice(m0, m1) }, 64, $("volDollar").checked);   // the profile follows the volume pane's share/$ convention
 }
 const _etFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 const _etOff = new Map();                          // UTC hour-bucket -> ET offset in minutes; DST flips on an hour boundary, so one Intl call covers the whole bucket
@@ -2403,8 +2611,10 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   if ($("showVP").checked) {                        // profile over the VISIBLE bars' minutes -> updates continuously as you scroll
     const lb = vpLookback(), pva = lb ? Math.max(va, vb - lb + 1) : va;   // lookback: last N candles anchored at the right edge
     const m0 = agg.mi[pva], m1 = vb + 1 < agg.n ? agg.mi[vb + 1] : min.t.length;
-    const p = ($("vpSrc").value === "walls" ? computeImpactProfile : computeProfile)({ h: min.h.slice(m0, m1), l: min.l.slice(m0, m1), v: min.v.slice(m0, m1), o: min.o.slice(m0, m1), c: min.c.slice(m0, m1) }, 64);
-    if (p) { opts.profile = p; opts.profileDelta = $("vpSrc").value === "delta"; }
+    const p = _isLedger($("vpSrc").value)
+            ? computeFlowLedger({ px: agg.c, o: agg.o, h: agg.h, l: agg.l, vol: agg.v, vw: agg.vw }, vb, 0, _ledgerMode($("vpSrc").value), 1)   // intraday: the ledger is built FROM THE CANDLES ON SCREEN — the chart's own bar size, accumulated from the start of the fetched window through the visible right edge (panning back animates it)
+            : _profileOf({ h: min.h.slice(m0, m1), l: min.l.slice(m0, m1), v: min.v.slice(m0, m1), o: min.o.slice(m0, m1), c: min.c.slice(m0, m1), vw: min.vw ? min.vw.slice(m0, m1) : null }, 64);
+    if (p) { opts.profile = p; opts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value); }
   }
   const rGutter = $("showVP").checked;             // split layout: profile in its own right column, all panes aligned
   opts.rGutter = rGutter;
@@ -2843,7 +3053,7 @@ function _secMinutes(tk, aDate, bDate) {           // sector stack: fetch minute
     .then(d => {
       _vpBusy.delete(key);
       if (d.error) { _vpErr[key] = d.error; }
-      else if (d.h) { _vpBars[key] = { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v }; }
+      else if (d.h) { _vpBars[key] = { t: d.t, o: d.o, h: d.h, l: d.l, c: d.c, v: d.v, vw: d.vw }; }
       _stockKey = ""; render();                    // the pane fills in when its minutes land
     })
     .catch(() => { _vpBusy.delete(key); _stockKey = ""; render(); });
@@ -3057,8 +3267,9 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   opts.earn = earn; opts.earnLabel = true; opts.macro = macro; opts.macroLabel = true;
   if ($("showVP").checked && inst.h) {             // volume profile from the daily bars over the same window (minute is impractical over months)
     const lb = vpLookback(), psa = lb ? Math.max(sa, agg.si[Math.max(0, b - lb + 1)]) : sa;   // lookback: last N aggregate candles -> their daily-start index
-    const p = ($("vpSrc").value === "walls" ? computeImpactProfile : computeProfile)({ h: inst.h.slice(psa, sb + 1), l: inst.l.slice(psa, sb + 1), v: inst.vol.slice(psa, sb + 1), o: inst.o.slice(psa, sb + 1), c: inst.px.slice(psa, sb + 1) }, 64);
-    if (p) { p.tag = "daily"; opts.profile = p; opts.profileDelta = $("vpSrc").value === "delta"; }   // delta here = signed per DAY (close vs open) — coarser than the minute version
+    const p = _isLedger($("vpSrc").value) ? computeFlowLedger(inst, sb, 0, _ledgerMode($("vpSrc").value), 1e6)
+            : _profileOf({ h: inst.h.slice(psa, sb + 1), l: inst.l.slice(psa, sb + 1), v: inst.vol.slice(psa, sb + 1), o: inst.o.slice(psa, sb + 1), c: inst.px.slice(psa, sb + 1), vw: inst.vw ? inst.vw.slice(psa, sb + 1) : null }, 64);
+    if (p) { if (!p.tag) { p.tag = "daily"; } opts.profile = p; opts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value); }   // delta here = signed per DAY (close vs open) — coarser than the minute version
   }
   const rGutter = $("showVP").checked && !!inst.h; // split layout: profile in its own right column, all panes aligned
   opts.rGutter = rGutter;
@@ -3155,9 +3366,11 @@ function drawStock(t, i, a, b, legs) {
     if ($("showVP").checked && inst.h) {
       const src = $("vpSrc").value;
       const lb = vpLookback(), psa = lb ? Math.max(sa, sb - lb + 1) : sa;   // lookback: last N daily candles anchored at the right edge
-      const dailyP = () => { const p = computeProfile({ h: inst.h.slice(psa, sb + 1), l: inst.l.slice(psa, sb + 1), v: inst.vol.slice(psa, sb + 1) }, 64); if (p) { p.tag = "daily"; } return p; };
-      if (src === "walls") {                         // impact-at-price (return / dollar-volume) from the daily bars: any range, no fetch
-        profile = computeImpactProfile({ h: inst.h.slice(psa, sb + 1), l: inst.l.slice(psa, sb + 1), v: inst.vol.slice(psa, sb + 1), o: inst.o.slice(psa, sb + 1), c: inst.px.slice(psa, sb + 1), vw: inst.vw ? inst.vw.slice(psa, sb + 1) : null }, 64);
+      const dailyP = () => { const p = computeProfile({ h: inst.h.slice(psa, sb + 1), l: inst.l.slice(psa, sb + 1), v: inst.vol.slice(psa, sb + 1) }, 64, $("volDollar").checked); if (p) { p.tag = "daily"; } return p; };
+      if (_isLedger(src)) {                          // $ ledger: full history through the window's right edge — the window only picks the viewing date
+        profile = computeFlowLedger(inst, sb, 0, _ledgerMode(src), 1e6);
+      } else if (src === "walls" || src === "vwapd") {   // impact-at-price / turnover-at-VWAP from the daily bars: any range, no fetch
+        profile = _profileOf({ h: inst.h.slice(psa, sb + 1), l: inst.l.slice(psa, sb + 1), v: inst.vol.slice(psa, sb + 1), o: inst.o.slice(psa, sb + 1), c: inst.px.slice(psa, sb + 1), vw: inst.vw ? inst.vw.slice(psa, sb + 1) : null }, 64);
       } else if (src === "daily") {
         profile = dailyP();                          // daily approximation: any range, no fetch
       } else if ((sb - psa + 1) <= 130) {             // minute (or both): the accurate profile, fetched once per name
@@ -3178,7 +3391,7 @@ function drawStock(t, i, a, b, legs) {
                     : useCurves ? { lines, markers, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } }
                                 : { lines, markers };
     priceOpts.profile = profile; priceOpts.profile2 = profile2; priceOpts.vpLoading = vpLoading;
-    priceOpts.profileDelta = $("vpSrc").value === "delta";   // split each profile bar into buy-initiated (green) / sell-initiated (red)
+    priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each profile bar into buy-initiated (green) / sell-initiated (red); the $ ledgers use the same dim-total + net-overlay reading
     priceOpts.earn = earn; priceOpts.earnLabel = true;
     priceOpts.macro = macro; priceOpts.macroLabel = true;
     priceOpts.vlines = sigVlines;                            // dotted buy/sell day-lines on the price pane (not just the signal subpane)
@@ -3767,8 +3980,14 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
 }
 let _capsData = null, _capsBusy = false;           // ticker -> market cap (server-built monthly map; powers the cap-tier universes)
 const _CAP_TIERS = { nano: [0, 50e6], micro: [50e6, 300e6], small: [300e6, 2e9], large: [2e9, Infinity] };
+let _rankKey = "";
 function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
+  // memo: the setup screen costs ~400ms (detector × 2 spans × 500 names) and rank re-renders on EVERY app render —
+  // recompute only when an input actually changed (fetch arrivals bump the cache counters, so loading states refresh)
+  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value].join("|");
+  if (_rk === _rankKey) { return; }
+  _rankKey = _rk;
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — "broke" (act at next open) above "press" (actionable now)
     const pool = univ === "watch" ? [..._permWatch].map(t => INSTR[t]).filter(Boolean) : stocks;   // needs full history: S&P (PIT) or the watchlist
@@ -4227,6 +4446,13 @@ function render() {
   // disable normalization toggles that don't apply
   $("sizeLog").disabled = sizeM.signed;          // log needs positive values
   $("colorZero").disabled = !colorM.signed;      // center-0 only for signed
+  // dim the window selector when NOTHING consumes the window length: point-in-time size AND color
+  // (P/E · market cap · price), List closed, and not in today-LIVE (that option is a mode pick).
+  // A control that silently does nothing is a lie — dim it and say why.
+  const winIdle = !liveWin && sizeM.winFree && colorM.winFree && !_dockOpen.rank;
+  $("window").style.opacity = winIdle ? ".45" : "";
+  $("window").title = winIdle ? "no effect right now — the selected size & color are point-in-time metrics (P/E · market cap · price) and the List is closed. The window matters again the moment a windowed metric or the List is in play."
+                              : _winTitle;
   const useLog = $("sizeLog").checked && !sizeM.signed;
   const center0 = $("colorZero").checked && colorM.signed;
   const showPrice = $("showPrice").checked;
@@ -4293,7 +4519,7 @@ function render() {
   for (const s of stocks) {
     const snapRow = liveWin && _snap.rows ? _snap.rows[s.t] : null;
     const sz = liveWin ? sizeM.live(s, snapRow) : sizeM.fn(s, i, colorW);
-    const cl = liveWin ? colorM.live(s, snapRow) : colorM.fn(s, i, colorW);
+    const cl = liveWin ? (colorM.liveColor || colorM.live)(s, snapRow) : (colorM.colorFn || colorM.fn)(s, i, colorW);   // a metric may color by a DIFFERENT face than its value (P/E: raw number, sector-relative color)
     if (sz == null || sz <= 0 || cl == null) continue;   // need a positive size + a color
     rows.push({ s, sz, cl });
   }
@@ -4316,15 +4542,31 @@ function render() {
     // (DELL -21.6% just clamps to full red instead of washing everyone out).
     // Band grows ~sqrt(window) since return magnitude scales with time.
     const band = colorKey === "return" ? DAILY_BAND * Math.sqrt(colorW)
+               : colorKey === "pe" ? Math.log2(3)                        // FIXED: full red = 3× the sector norm, full green = ⅓× — same meaning every frame
                                        : (d3.max(cv, Math.abs) || 1e-9);
-    color = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
-    $("legLo").textContent = "-" + fmt(colorKey, band);
-    $("legHi").textContent = "+" + fmt(colorKey, band);
+    color = d3.scaleDiverging(PALETTE).domain(colorM.inv ? [band, 0, -band] : [-band, 0, band]).clamp(true);   // inv signed metrics (P/E): green end = LOW
+    if (colorKey === "pe") {                       // the color is the SECTOR ratio, so its legend reads as one: "3.00× sector … 0.33× sector"
+      $("legLo").textContent = (2 ** band).toFixed(2) + "× sector";
+      $("legHi").textContent = (2 ** -band).toFixed(2) + "× sector";
+    } else {
+      $("legLo").textContent = "-" + fmt(colorKey, band);
+      $("legHi").textContent = "+" + fmt(colorKey, band);
+    }
   } else {
-    const _lo = d3.min(cv), _hi = d3.max(cv), _dom = colorM.inv ? [_hi, _lo] : [_lo, _hi];   // inv metrics (P/E): green end = LOW (cheap), red end = HIGH
+    const _lo = d3.min(cv), _hi = d3.max(cv), _dom = colorM.inv ? [_hi, _lo] : [_lo, _hi];   // inv metrics: green end = LOW (cheap), red end = HIGH
     color = d3.scaleSequential(PALETTE).domain(_dom);
-    $("legLo").textContent = fmt(colorKey, _dom[0]);
-    $("legHi").textContent = fmt(colorKey, _dom[1]);
+    const legTxt = v => colorKey === "pe" ? (2 ** v).toFixed(2) + "× sector" : fmt(colorKey, v);   // pe stores log-ratios in cl — never format them as a raw P/E
+    $("legLo").textContent = legTxt(_dom[0]);
+    $("legHi").textContent = legTxt(_dom[1]);
+  }
+  const spyRet = colorKey === "return"             // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market)
+    ? (liveWin ? (_snap.rows && _snap.rows.SPY && _snap.rows.SPY[1] > 0 ? _snap.rows.SPY[0] / _snap.rows.SPY[1] - 1 : null)
+               : (D.spy && i - colorW >= 0 && D.spy[i - colorW] > 0 && D.spy[i] != null ? D.spy[i] / D.spy[i - colorW] - 1 : null))
+    : null;
+  $("legSpy").style.display = spyRet == null ? "none" : "";
+  if (spyRet != null) {
+    $("legSpy").textContent = "SPY " + (spyRet >= 0 ? "+" : "") + (spyRet * 100).toFixed(1) + "%";
+    $("legSpy").style.color = spyRet >= 0 ? "#13c08a" : "#f0455a";
   }
 
   // --- group by sector -> hierarchy -> treemap ---
@@ -4350,7 +4592,8 @@ function render() {
   secG.append("tspan").text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
   secG.filter(d => (d.x1 - d.x0) > 115).append("tspan").attr("dx", 6)
      .style("fill", d => secColor(secMean(d)))
-     .text(d => fmt(colorKey, secMean(d)));
+     .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
+                                  : fmt(colorKey, secMean(d)));
 
   // leaves
   const leaf = svg.append("g").selectAll("g").data(root.leaves()).join("g")
@@ -4362,7 +4605,9 @@ function render() {
         const r = d.data.row;
         tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name}<br>` +
           `<span class="muted">${r.s.sector}</span><br>` +
-          `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${fmt(colorKey, r.cl)}`;
+          `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.s.eps > 0
+            ? (((liveWin && _snap.rows && _snap.rows[r.s.t]) ? _snap.rows[r.s.t][0] : r.s.px[i]) / r.s.eps).toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"
+            : fmt(colorKey, r.cl)}`;
         placeTip(e);
      })
      .on("mouseleave", () => tip.style.opacity = 0)
@@ -4378,7 +4623,14 @@ function render() {
      .attr("class", "val").attr("x", 4)
      .attr("y", d => fs(d) + vfs(d) + 2).attr("font-size", d => vfs(d))
      .attr("fill", d => textColor(color(d.data.row.cl)))
-     .text(d => fmt(colorKey, d.data.row.cl));
+     .text(d => {
+       const r0 = d.data.row;
+       if (colorKey === "pe" && r0.s.eps > 0) {   // sector-relative COLOR, but the raw P/E stays readable: "16.1x · 0.99×sec"
+         const p = liveWin && _snap.rows && _snap.rows[r0.s.t] ? _snap.rows[r0.s.t][0] : r0.s.px[i];
+         if (p != null) { return (p / r0.s.eps).toFixed(1) + "x · " + (2 ** r0.cl).toFixed(2) + "×sec"; }
+       }
+       return fmt(colorKey, r0.cl);
+     });
   if (showPrice) {
     labeled.filter(d => (d.y1 - d.y0) > fs(d) + 2 * vfs(d) + 8).append("text")
        .attr("class", "val").attr("x", 4)
