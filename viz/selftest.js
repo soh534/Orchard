@@ -45,11 +45,15 @@
     log(dates.length > 1000 && document.querySelectorAll("#map rect").length > 10, "boot: data + treemap tiles", dates.length + " dates, " + document.querySelectorAll("#map rect").length + " tiles");
   });
 
-  // 2 — open the chart THROUGH the UI: dock tab if parked, then a real tile click
+  // 2 — open the chart THROUGH the UI: dock tab if parked, then a real tile click.
+  // Pick a FULL-HISTORY tile deliberately: trailing periods clamp at the listing date (dataFloor),
+  // so a post-2018 listing makes "6M" correctly read <126d and the fixed-span asserts below misfire
+  // (a random middle tile once landed on a 28-day-old name and failed four checks).
   await step("open chart via tile click", async () => {
     if (!visible($("stockpane"))) { click($("dockChart")); paint(); }
     const tiles = [...document.querySelectorAll("#map rect")].filter(r => (+r.getAttribute("width") || 0) > 20);
-    click(tiles[Math.floor(tiles.length / 2)]); paint();
+    const fullHist = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.px && s.px[0] != null; });
+    click(fullHist || tiles[Math.floor(tiles.length / 2)]); paint();
     log(visible($("stockpane")) && $("stockTk").textContent.trim().length > 0, "open chart via tile click", $("stockTk").textContent.trim().split(" ")[0]);
   });
 
@@ -82,13 +86,105 @@
     log(moved && range().includes(dates[dates.length - 1].slice(5)), "step ‹ then now", range());
   });
 
+  // 6b — start jumps to the FIRST BAR OF DATA at the window's RIGHT edge (dataset-edge names, floor 0,
+  // fall back to the left-anchored [0, span-1] — there is no calendar to their left); End returns to the live edge
+  await step("start then End key", async () => {
+    click($("stepStart")); paint();
+    const cin = chartInst(selectedTicker), first = cin.px.findIndex(v => v != null);
+    const atStart = range().includes("→ " + dates[first]);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
+    key("End"); paint();
+    log(atStart && range().includes(dates[dates.length - 1].slice(5)), "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + dates[first] + ")");
+  });
+
+  // 6c — start must be a WALL: neither ◀ nor a real drag may scrub past the first bar of data
+  // (the shipped bug: pan/step clamped at calendar index 0, so post-2018 listings scrolled into
+  // pre-listing emptiness right after "start"). Prefer a saved chip with a MID-CALENDAR listing
+  // date — on a full-history name the wall coincides with index 0 and can't catch that bug.
+  await step("start is a wall: ◀ and drag can't pass it", async () => {
+    const ipoChip = [...document.querySelectorAll("#watchlist .wchip, #monitorlist .wchip")]
+      .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.px) ? s.px.findIndex(v => v != null) : -1 }; })
+      .filter(x => x.f > 0)
+      .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
+    if (ipoChip) { click(ipoChip.c); paint(); }
+    click($("stepStart")); paint();
+    const atWall = range();
+    const first = chartInst(selectedTicker).px.findIndex(v => v != null);
+    const rightAnchored = atWall.includes("→ " + dates[first]);   // the wall view = first candle at the RIGHT edge — no exceptions
+    click($("stepBack")); paint();
+    const stepHeld = range() === atWall;
+    const pc = $("priceChart"), r = pc.getBoundingClientRect();
+    pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: r.left + 200, clientY: r.top + 60 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + 500, clientY: r.top + 60 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
+    paint();
+    const dragHeld = range() === atWall;
+    key("End"); paint();                             // leave the chart at the live edge for the remaining checks
+    log(rightAnchored && stepHeld && dragHeld, "start is a wall: ◀ and drag can't pass it",
+        !rightAnchored ? "start not right-anchored: " + atWall.split(" ·")[0] + " (first bar " + dates[first] + ")"
+        : !stepHeld ? "◀ stepped past the first bar" : !dragHeld ? "drag scrubbed past the first bar" : atWall);
+  });
+
+  // 6d — on a short-history name, big presets clamp to "everything" and the highlight must say MAX,
+  // not relight the nearest small preset (the shipped bug: VCX at 78d lit 3M after a 6M click — the
+  // click looked dead because the window was already everything and the only feedback lied)
+  await step("short history: 6M click lights Max", async () => {
+    const inst = INSTR[selectedTicker], avail = dates.length - Math.max(0, inst.px.findIndex(v => v != null));
+    if (avail > 126) { log(true, "short history: 6M click lights Max", "no short-history name saved — skipped"); return; }
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.textContent === "6M")); paint();
+    const lit = [...document.querySelectorAll("#stockPeriod button")].find(b => b.classList.contains("on"));
+    log(!!lit && lit.textContent === "Max", "short history: 6M click lights Max", (lit ? lit.textContent : "nothing") + " lit on a " + avail + "d-old name");
+  });
+
+  // body, and every row is the same — log bins, coarse step ladders, and axis mismatches each
+  // broke this in a different way
+  await step("ledger rows == candle body width", async () => {
+    const vpWas = $("showVP").checked, srcWas = $("vpSrc").value;
+    $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
+    $("vpSrc").value = "flownet"; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const svg = $("priceChart");
+    const measure = () => {                          // rendered truth: candle body path width vs profile row rect height
+      const W = svg.clientWidth;
+      const bp = [...svg.querySelectorAll("path")].find(p => ["#13c08a", "#f0455a"].includes(p.getAttribute("fill")) && (p.getAttribute("d") || "").includes("Z"));
+      const seg = bp ? (bp.getAttribute("d") || "").match(/M([\d.]+),[\d.]+L([\d.]+),/) : null;
+      const rows = [...svg.querySelectorAll("rect")].filter(r => +r.getAttribute("x") > W * 0.7 && ["#13c08a", "#f0455a"].includes(r.getAttribute("fill")));
+      const heights = [...new Set(rows.map(r => (+r.getAttribute("height")).toFixed(1)))];
+      return { body: seg ? +seg[2] - +seg[1] : null, h: rows.length ? +rows[0].getAttribute("height") : null, heights, n: rows.length };
+    };
+    let m = measure();                               // layout shifts (the VP toggle moves pane heights) can leave one stale-height frame — poll to the STEADY state, fail only if it never settles (a user's next repaint sees the settled frame)
+    await until(() => { m = measure(); return m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1); }, 3000);
+    $("vpSrc").value = srcWas; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true }));
+    $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const inst2 = INSTR[selectedTicker]; let bLo = Infinity, bHi = -Infinity;
+    for (let k = _ssa; k <= _ssb; k++) { const hh = inst2.h[k] != null ? inst2.h[k] : inst2.px[k], ll = inst2.l[k] != null ? inst2.l[k] : inst2.px[k]; if (hh != null && hh > bHi) { bHi = hh; } if (ll != null && ll < bLo) { bLo = ll; } }
+    log(m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1),
+        "ledger rows == candle body width", "body " + m.body + "px vs rows " + m.heights.join("/") + "px (" + m.n + " rows) · ledger=" + JSON.stringify(window.__lastLedger) + " paneNow=" + svg.clientHeight + "x" + svg.clientWidth + " dom=" + (_lastPriceDom ? _lastPriceDom.lo.toFixed(1) + ".." + _lastPriceDom.hi.toFixed(1) : "?"));
+  });
+
   // 7 — intraday: 1D period pairs to 5m bars; bars must arrive and the header must carry both gains
   await step("intraday 1D→5m: bars + gains", async () => {
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();
     const okBars = await until(() => /bars/.test(range()), 30000);   // during market hours the cold minute fetch + live merge can take longer
     const okSpy = okBars && await until(() => /SPY/.test(range()), 10000);   // SPY minutes fetch fills in after the stock's
     log(okBars && okSpy, "intraday 1D→5m: bars + gains", okBars ? range() : "minute bars never arrived (server down?)");
-    click($("navBackBtn")); paint();                 // leave the chart daily for the remaining checks
+  });
+
+  // From an intraday view it anchors the SAME window at the stock's first bar — the IPO-day tape;
+  // eras older than the minute-data horizon show the honest "no intraday data" note instead of
+  // silently switching bars.
+  await step("start from intraday keeps bars + anchors at birth", async () => {
+    const inst = chartInst(selectedTicker), first = inst.px.findIndex(v => v != null);
+    const daysWas = _intraDays, widthWas = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
+    click($("stepStart")); paint();
+    await until(() => _intra && _intra.view.a < 0, 30000);            // the birth placement landed: pre-data emptiness left of bar 0 (the fetch edge _intraEnd moves forward with the pre-warm — assert the STRUCT's anchor instead)
+    const okIv = $("stockInterval").value === "5m";                   // candle size SURVIVES
+    const okAnchor = view.anchor === first;                           // anchored at the first bar of data (the view model's truth)
+    const okSpan = _intraDays === daysWas;                            // window span SURVIVES
+    const width = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
+    const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));
+    key("End"); paint();
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
+    log(okIv && okAnchor && okSpan && okWidth, "start from intraday keeps bars + anchors at birth",
+        (okIv ? "5m kept" : "bars changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: " + _intraEnd) + " · span " + (okSpan ? "kept" : "changed") + " · width " + (okWidth ? width + "≈" + widthWas + " slots kept" : "CHANGED " + widthWas + "→" + width));
   });
 
   // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
@@ -136,6 +232,38 @@
     $("rankMetric").value = "ret"; $("rankMetric").dispatchEvent(new Event("change")); paint();   // don't leave the EXPENSIVE setup screen selected for every later step's paints
   });
 
+  // 10b — treemap playback: with the date slider scrubbed BACK, a List-row click opens the chart AT
+  // that date (window right edge = cursor) — "check what happened" without manual re-scrubbing.
+  // The user's SCALE is respected: daily-family charts keep their span & bar size; an INTRADAY chart
+  // stays intraday, anchored at the cursor over the window-select's span (a forced 21d/1D landing
+  await step("scrubbed List click lands at the cursor date", async () => {
+    const iPast = dates.length - 200;
+    $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    const row = $("rankBody").querySelector(".rrow");
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+    const landed = range().includes("→ " + dates[iPast]);
+    $("slider").value = iPast - 21; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    const followed = range().includes("→ " + dates[iPast]) && !range().includes("→ " + dates[iPast - 21]);
+    $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();   // click the 1D PERIOD (5m bars), then click a row: the 1-day span the user JUST CHOSE must survive — only the anchor moves (the LUNR report)
+    const row2 = $("rankBody").querySelector(".rrow");
+    row2.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+    const ivAt = $("stockInterval").value, endAt = _intraEnd, daysAt = _intraDays;
+    const intraKept = ivAt === "5m" && endAt === iPast && daysAt === 1;   // span 1 day kept -> 5m pairing kept, anchored at the cursor
+    // Drag left = forward.
+    await until(() => _intra, 30000);                // the anchored era's minutes (cached after the first suite run)
+    const pc = $("priceChart"), rc = pc.getBoundingClientRect();
+    pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 500, clientY: rc.top + 60 }));
+    window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
+    paint();
+    const fwdOk = _intraEnd != null && _intraEnd <= iPast + 60;   // still anchored, at most one right-extension ahead — NOT live, NOT today
+    $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
+    log(landed && followed && intraKept && fwdOk, "scrubbed List click lands at the cursor date",
+        (landed ? "lands at " + dates[iPast] : "daily missed: " + range()) + (followed ? " · slider inert" : " · slider moved the chart (must not)") + (intraKept ? " · period survives" : " · intraday broke: iv=" + ivAt + " end=" + endAt + " days=" + daysAt) + (fwdOk ? " · forward scrub stays anchored" : " · FORWARD SCRUB TELEPORTED: end=" + _intraEnd));
+  });
+
   // 11 — watchlist chip click charts the name
   await step("watchlist chip click", async () => {
     const chip = $("watchlist").querySelector(".wchip");
@@ -177,6 +305,23 @@
     click($("sectorsBtn")); paint();
     const back = await until(() => $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 5000);
     log(okPanes && back, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart"));
+  });
+
+  // 14b — strategy slider drag must stay fluid: an input burst (what a drag is) may not run a
+  // synchronous ~100ms render per tick — it coalesces to ONE deferred render (the shipped jank:
+  // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
+  await step("strategy slider: drag coalesces renders", async () => {
+    $("strategy").value = "mom121"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    await until(() => !$("dockStrat").disabled, 10000);   // first strategy render (warm-up) must land before timing the burst
+    const s = $("bktStart"), t0 = performance.now();
+    for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }
+    const burstMs = performance.now() - t0;
+    const deferred = _bktT != null;                       // the one coalesced render is PENDING, not done inline
+    s.dispatchEvent(new Event("change", { bubbles: true }));   // release -> final render immediate
+    const settled = _bktT == null && $("bktStartDate").value === dates[+s.value];
+    $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    log(burstMs < 250 && deferred && settled, "strategy slider: drag coalesces renders",
+        `12-tick burst ${Math.round(burstMs)}ms` + (deferred ? ", render deferred" : " — renders ran inline") + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
   // 15 — no uncaught errors anywhere in the run
