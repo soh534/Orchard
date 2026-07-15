@@ -45,50 +45,139 @@ def _oauth_ready():
     return None
 
 
+_ib_client = None                                  # cached OAuth SESSION (not account data): the token handshake is the slow, 504-prone part — reuse it across fetches, rebuild on failure
+
+
+def _ibkr_client(cfg):
+    global _ib_client
+    if _ib_client is None:
+        from ibind import IbkrClient
+        from ibind.oauth.oauth1a import OAuth1aConfig
+        d = HERE.parent / ".local" / "ibkr"
+        oc = OAuth1aConfig(
+            access_token=cfg["access_token"],
+            access_token_secret=cfg["access_token_secret"],
+            consumer_key=cfg["consumer_key"],
+            dh_prime=(d / "dh_prime.txt").read_text().strip(),
+            encryption_key_fp=str(d / "private_encryption.pem"),
+            signature_key_fp=str(d / "private_signature.pem"),
+            realm=cfg.get("realm", "limited_poa"),
+        )
+        _ib_client = IbkrClient(use_oauth=True, oauth_config=oc)
+    return _ib_client
+
+
 def _ibkr_oauth_snapshot(cfg):
     """Positions + open stop orders + account summary via IBKR's Web API using
     Self-Service OAuth 1.0a (no TWS needed — headless, like the Claude connector).
-    Read-only usage: this code only ever GETs account state; nothing cached."""
-    from ibind import IbkrClient
-    from ibind.oauth.oauth1a import OAuth1aConfig
-    d = HERE.parent / ".local" / "ibkr"
-    oc = OAuth1aConfig(
-        access_token=cfg["access_token"],
-        access_token_secret=cfg["access_token_secret"],
-        consumer_key=cfg["consumer_key"],
-        dh_prime=(d / "dh_prime.txt").read_text().strip(),
-        encryption_key_fp=str(d / "private_encryption.pem"),
-        signature_key_fp=str(d / "private_signature.pem"),
-        realm=cfg.get("realm", "limited_poa"),
-    )
-    c = IbkrClient(use_oauth=True, oauth_config=oc)
+    Read-only usage: this code only ever GETs account state; nothing cached.
+    One retry with a FRESH handshake: an expired session token or an IBKR
+    gateway blip (5xx — common in their nightly reset window) must not need a
+    human to press refresh twice."""
+    global _ib_client
+    last_err = None
+    for attempt in (0, 1):
+        try:
+            snap = _ibkr_snapshot_via(_ibkr_client(cfg))
+            if attempt == 0 and snap.get("stopsError"):   # HALF-STALE session (nightly-maintenance aftermath): positions answer but the orders snapshot is dead/empty — only a FRESH brokerage session revives it, so rebuild and retry once before reporting
+                _ib_client = None
+                last_err = RuntimeError(snap["stopsError"])
+                continue
+            return snap
+        except Exception as e:
+            last_err = e
+            _ib_client = None                        # stale session or mid-handshake failure: rebuild from scratch on the retry
+    msg = str(last_err)
+    if any(code in msg for code in ("502", "503", "504")):
+        return {"error": "IBKR gateway timeout (their side, transient — usually the nightly reset window around 23:45–01:00 ET). Try again in a minute."}
+    raise last_err
+
+
+def _ibkr_snapshot_via(c):
     accts = c.portfolio_accounts().data or []
     if not accts:
         return {"error": "OAuth connected but no accounts returned"}
     aid = accts[0].get("accountId") or accts[0].get("id")
     pos_raw = c.positions(aid).data or []
+    def _f(x):
+        try:
+            return None if x is None else float(x)
+        except (TypeError, ValueError):
+            return None
     pos = [{"t": p.get("contractDesc") or p.get("ticker") or "?", "sec": p.get("assetClass"),
             "cur": p.get("currency"), "qty": float(p.get("position") or 0),
-            "avgCost": round(float(p.get("avgCost") or p.get("avgPrice") or 0), 4)}
+            "avgCost": round(float(p.get("avgCost") or p.get("avgPrice") or 0), 4),
+            "last": _f(p.get("mktPrice")),           # IBKR's own mark — includes pre/after-market and the overnight session (our daily bars only know the last close)
+            "uPnl": _f(p.get("unrealizedPnl"))}
            for p in pos_raw if p.get("position")]
-    stops = []
+    stops, open_orders, orders_err, orders_seen = [], [], None, 0
     try:
-        for o in (c.live_orders().data or {}).get("orders", []):
+        orders = []
+        for _ in range(3):                            # a FRESH brokerage session's first /orders snapshot is often empty — poll again briefly before believing "no orders"
+            orders = (c.live_orders().data or {}).get("orders", []) or []
+            if orders:
+                break
+            time.sleep(1.0)
+        orders_seen = len(orders)
+        for o in orders:
+            row = {"t": o.get("ticker") or o.get("contractDesc") or "?", "action": o.get("side"),
+                   "type": o.get("orderType"), "qty": float(o.get("totalSize") or 0),
+                   "px": float(o.get("price") or 0) or None,
+                   "stop": float(o.get("stop_price") or o.get("auxPrice") or 0) or None,
+                   "status": o.get("status")}
             if (o.get("orderType") or "").upper().startswith(("STP", "STOP", "TRAIL")):
-                stops.append({"t": o.get("ticker") or o.get("contractDesc") or "?", "action": o.get("side"),
-                              "type": o.get("orderType"), "qty": float(o.get("totalSize") or 0),
-                              "stop": float(o.get("stop_price") or o.get("auxPrice") or 0) or None,
-                              "status": o.get("status")})
+                stops.append(row)
+            st = (o.get("status") or "").lower().replace("_", "").replace(" ", "")
+            if st in ("presubmitted", "submitted", "pendingsubmit"):   # WORKING orders only — fills belong to the trades section; stops also feed the position table
+                open_orders.append(row)
+    except Exception as e:                            # NEVER swallow silently: an orders-feed failure must reach the UI as a failure, not render as "no stops" (a false all-unprotected read)
+        orders_err = f"{type(e).__name__}: {e}"
+    trades = []
+    try:                                              # executions, last ~7 days (the iserver window; deeper history = Portfolio Analyst / Flex, not wired).
+        agg = {}                                      # one order often prints as MANY partial executions — aggregate per (symbol, side, day): Σqty at fill-VWAP
+        for t_ in (c.trades(days="7").data or []):
+            sym = t_.get("symbol") or t_.get("ticker") or "?"
+            side = (t_.get("side") or "?")[:1].upper()
+            when = t_.get("trade_time_r") or t_.get("trade_time") or 0
+            try:
+                ms = float(when)
+            except (TypeError, ValueError):
+                ms = 0
+            day = time.strftime("%Y-%m-%d", time.gmtime(ms / 1000 - 4 * 3600)) if ms else "?"
+            qty, px = float(t_.get("size") or 0), float(t_.get("price") or 0)
+            k = (sym, side, day)
+            a = agg.setdefault(k, {"t": sym, "side": side, "qty": 0.0, "dollars": 0.0, "when": 0, "fills": 0})
+            a["qty"] += qty; a["dollars"] += qty * px; a["when"] = max(a["when"], ms); a["fills"] += 1
+        for a in agg.values():
+            trades.append({"t": a["t"], "side": a["side"], "qty": a["qty"],
+                           "px": (a["dollars"] / a["qty"]) if a["qty"] else None,
+                           "when": a["when"], "fills": a["fills"]})
     except Exception:
         pass
     netliq = cash = None
     try:
+        try:
+            c.receive_brokerage_accounts()           # /iserver/accounts must run once per session before the iserver summary ("Please query /accounts first")
+        except Exception:
+            pass
         s = c.account_summary(aid).data or {}
-        netliq = float(((s.get("netliquidation") or {}).get("amount")) or 0) or None
-        cash = float(((s.get("totalcashvalue") or {}).get("amount")) or 0) or None
+
+        def _amt(x):
+            if isinstance(x, dict):
+                x = x.get("amount")
+            if isinstance(x, str):
+                x = "".join(ch for ch in x if ch.isdigit() or ch in ".-")
+            try:
+                return float(x) or None
+            except (TypeError, ValueError):
+                return None
+        netliq = _amt(s.get("netLiquidationValue") or s.get("netliquidation"))   # the OAuth gateway returns flat camelCase keys, not the {amount} shape
+        cash = _amt(s.get("totalCashValue") or s.get("totalcashvalue"))
     except Exception:
         pass
-    return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops, "transport": "oauth"}
+    return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops,
+            "orders": open_orders, "trades": trades, "transport": "oauth",
+            "stopsError": orders_err if orders_err else ("orders snapshot EMPTY after 3 polls (gateway warm-up quirk?)" if (orders_seen == 0 and pos) else None)}
 
 
 def _minute_lock(tk):
