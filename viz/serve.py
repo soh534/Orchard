@@ -609,6 +609,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             return
+        # Quarterly diluted EPS rows for the earnings bars: FIN cache (8 quarters,
+        # newest first), fetch-on-miss like /daily. Delete a ticker's FIN json to
+        # force a refresh after new filings (the cache never expires on its own).
+        if self.path.startswith("/fin"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            try:
+                if not tk:
+                    raise RuntimeError("no ticker")
+                from paths import FIN
+                import polygon_eps as pe
+                import polygon_fetch as pf
+                f = FIN / f"{tk}.json"
+                if not f.exists():
+                    f.write_text(json.dumps(pe.fetch_one(tk, pf._key())))
+                body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
         # On-demand intraday: minute bars for a ticker+range, for the volume profile
         # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
         if self.path.startswith("/minutes"):
