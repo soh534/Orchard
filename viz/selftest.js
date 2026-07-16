@@ -325,36 +325,40 @@
   });
 
   // 14c — graph view: opened via the REAL dock button -> one circle per PIT universe member,
-  // AREA ∝ market cap asserted in the unit the user sees (r-ratio == √cap-ratio), node click = the
-  // same chart hand-off as a treemap tile; close restores the treemap tab
-  await step("graph view: nodes, area ∝ cap, click hand-off", async () => {
+  // AREA ∝ market cap asserted in the unit the user sees (r-ratio == √cap-ratio), node click
+  // link covers that); close restores the treemap tab
+  await step("graph view: nodes, area ∝ cap, click -> connections", async () => {
     const sl = $("slider"), slWas = sl.value;
     sl.value = Math.max(0, dates.length - 30); sl.dispatchEvent(new Event("input", { bubbles: true }));   // a fixed HISTORICAL date: caps come from px[i], not the live snapshot
     if (_dockOpen.graph) { click($("dockGraph")); paint(); }   // normalize: the restored view may already have the graph open — the toggle would otherwise CLOSE it
     click($("dockGraph")); paint();
     const okDraw = await until(() => $("graphmap").querySelectorAll("g.gnode").length > 300, 15000);
+    await until(() => _edgesState === "loaded", 8000); paint();   // the async /edges landing re-settles the layout and REBUILDS the svg — read the DOM only after it, or the refs measured below go stale mid-check
     const i0 = +sl.value;
-    const rs = {};
-    for (const nd of $("graphmap").querySelectorAll("g.gnode")) { const tx = nd.querySelector("text"), c = nd.querySelector("circle"); if (tx && c) { rs[tx.textContent] = +c.getAttribute("r"); } }
-    const tks = Object.keys(rs);
+    // area ∝ cap read from the RENDERED radii via each node's datum — labels are LOD-gated
+    // (network mode's fitted camera may show only one), so the check must not depend on them
+    const gn = [...$("graphmap").querySelectorAll("g.gnode")];
+    const recs = gn.map(el => { const d = d3.select(el).datum(); return { t: d.t, r: +el.querySelector("circle").getAttribute("r") }; }).sort((p, q) => q.r - p.r);
     let ratioOK = false, note = "";
-    if (tks.length >= 2) {
-      const [a, b] = [tks[0], tks[tks.length - 1]];
-      const sA = stocks.find(s => s.t === a), sB = stocks.find(s => s.t === b);
-      const want = Math.sqrt((sA.shares * sA.px[i0]) / (sB.shares * sB.px[i0])), got = rs[a] / rs[b];
+    if (recs.length >= 12) {
+      const [a, b] = [recs[0], recs[10]];
+      const sA = stocks.find(s => s.t === a.t), sB = stocks.find(s => s.t === b.t);
+      const want = Math.sqrt((sA.shares * sA.px[i0]) / (sB.shares * sB.px[i0])), got = a.r / b.r;
       ratioOK = Math.abs(got / want - 1) < 0.05;
-      note = `${$("graphmap").querySelectorAll("g.gnode").length} nodes · ${a}/${b} r-ratio ${got.toFixed(2)} vs √cap ${want.toFixed(2)}`;
+      note = `${gn.length} nodes · ${a.t}/${b.t} r-ratio ${got.toFixed(2)} vs √cap ${want.toFixed(2)}`;
     }
-    const nd0 = [...$("graphmap").querySelectorAll("g.gnode")].find(n => n.querySelector("text"));
-    if (!nd0) { throw new Error("no labeled graph nodes drawn (pane " + $("graphmap").clientWidth + "x" + $("graphmap").clientHeight + ")"); }
-    const tk0 = nd0.querySelector("text").textContent;
+    const nd0 = gn.find(n => n.querySelector("text")) || gn[0];
+    const tk0 = d3.select(nd0).datum().t;
+    const chartWas = _dockOpen.chart, selWas = selectedTicker;
     nd0.querySelector("circle").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
     paint();
-    const clicked = await until(() => selectedTicker === tk0 && _dockOpen.chart, 8000);
+    const clicked = await until(() => _dockOpen.conn && $("connpane").offsetParent && $("connHead").textContent.startsWith(tk0), 8000);
+    const chartUntouched = _dockOpen.chart === chartWas && selectedTicker === selWas;   // node click must NOT be a chart hand-off anymore
+    if (_dockOpen.conn) { click($("dockConn")); }         // close the panel this check opened
     click($("dockGraph")); paint();                       // close the graph tab again
     sl.value = slWas; sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
-    log(okDraw && ratioOK && clicked, "graph view: nodes, area ∝ cap, click hand-off",
-        note + (clicked ? ` · click -> ${tk0} charted` : " — node click did not open the chart"));
+    log(okDraw && ratioOK && clicked && chartUntouched, "graph view: nodes, area ∝ cap, click -> connections",
+        note + (clicked ? ` · click -> ${tk0} connections` : " — node click did not open the Connections sheet") + (chartUntouched ? "" : " — chart was touched"));
   });
 
   // 15 — no uncaught errors anywhere in the run
