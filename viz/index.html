@@ -44,6 +44,13 @@
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
   #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   #map, #graphmap { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
+  #connBody .eiq { color: #9aa3ad; border-left: 2px solid #3a4250; padding-left: 6px; margin: 3px 0 10px; line-height: 1.45; }
+  #connBody a { color: #7ad1ff; text-decoration: none; }
+  #connBody .eit, #connHead .eit { color: #e6e6e6; font-weight: bold; cursor: pointer; }
+  #connBody .eit:hover, #connHead .eit:hover { color: #7ad1ff; }
+  #connBody .eitag { background: #232a33; color: #9fb3c8; border-radius: 3px; padding: 0 4px; font-size: 10px; margin-left: 4px; }
+  .gfind { animation: gfindPulse 1.6s ease-in-out infinite; }
+  @keyframes gfindPulse { 0%, 100% { stroke-opacity: 0.95; } 50% { stroke-opacity: 0.25; } }
   #timeline { position: relative; width: 100%; height: 16px; flex: 0 0 16px; background: #15181d;
               border-bottom: 1px solid #262b33; cursor: pointer; }
   .ddband { position: absolute; top: 0; height: 100%;
@@ -217,7 +224,7 @@
   </div>
   <div class="grp sep">
     <label>view</label>
-    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockStrat" disabled>Strategy</button></span>
+    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockConn">Connections</button><button id="dockStrat" disabled>Strategy</button></span>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -238,6 +245,10 @@
 <div id="dockPark">
 <svg id="map"></svg>
 <svg id="graphmap"></svg>
+<div id="connpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
+  <div id="connHead" style="flex:0 0 auto;padding:5px 10px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad"></div>
+  <div id="connBody" style="flex:1 1 0;overflow-y:auto;font-size:11px;padding:6px 10px;color:#cfd6de"></div>
+</div>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
     <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
@@ -289,7 +300,7 @@
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <span class="hgrp"><span class="glbl">profile</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="volume profile — volume traded at each price over the visible range (industry-standard, from 1-minute bars); gold = POC, shaded = 70% value area. Zoom to ≤ ~1Y. FOLLOWS the volume pane's ☑ $vol toggle: in dollar mode each level holds turnover (shares × that level's price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded."><input type="checkbox" id="showVP"> on</label>
-      <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open; click the gold ⇄ label to flip to DEPTH = 1/λ, where long bars = WALLS), $ @ VWAP (turnover-at-VWAP: each candle's WHOLE dollar volume lands AT ITS OWN VWAP price — candle-anchored, no smearing across the range; where the money's average prints sit. Winner-colored per level; gold POC + 70% value area of dollars), $ ledger (all time) (the JUST-ADDS ledger: every daily candle since the FIRST BAR OF DATA deposits its dollar volume at its VWAP, green if it closed up, red if down — no absorption, no netting: cumulative buy/sell effort at each price. The chart window's RIGHT EDGE is the viewing date — pan/step the chart back to animate the ledger through history; zoom only changes what part of it you see), or $ ledger (net) (same ledger, but each candle FIRST spends its dollars consuming the OPPOSITE color along its path from the open — red candles eat green top-down, the stop-loss order: highest, freshest buyers flushed first; green candles eat red bottom-up — and only the RESIDUAL deposits at its VWAP. Green that SURVIVES sweeps = holders who didn't stop out; watch a trapped shelf get eaten across retests), or $ ledger (net·far) (same netting, MAX-PAIN order instead of path order: a candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit, no path restriction — deepest-underwater positions capitulate first; a short from $40 can cover at $70 without price revisiting $40), or $ ledger (2-sided) (every trade has BOTH a buyer and a seller: HALF of each candle's dollar volume deposits long and half short at its VWAP — no netting, no aggressor guess. The mass column is total turnover per level; the P&L column marks both cohorts against the viewing price — a symmetric who-is-underwater view). Dim bar = total effort at the level, colored overlay = net imbalance). Minute bars on intraday, daily bars on daily/weekly/monthly (any range, no fetch for impact / $ @ VWAP / $ ledger)."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option><option value="vwapd">$ @ VWAP</option><option value="flow">$ ledger (all time)</option><option value="flownet">$ ledger (net)</option><option value="flownetfar">$ ledger (net·far)</option><option value="flowboth">$ ledger (2-sided)</option></select>
+      <select id="vpSrc" style="font-size:11px" title="profile source — minute (accurate), daily (H/L approximation), both (overlay the daily POC/VA on the minute profile), delta (per price level: NET pressure — green = buying won there, red = selling won; dim gray = total), impact (impact-at-open: each candle registers at its OPEN price; bar LENGTH = |RETURN| per DOLLAR of volume — Amihud illiquidity, price-level INVARIANT so it is NOT amplified at higher prices; dollar volume = per-bar VWAP × shares. A long bar = strong impact (price slid far per dollar traded from that open); COLORED like the delta profile — green if buy-side dollars dominated, red if sell-side; gold = the strongest-impact open; click the gold ⇄ label to flip to DEPTH = 1/λ, where long bars = WALLS), $ @ VWAP (turnover-at-VWAP: each candle's WHOLE dollar volume lands AT ITS OWN VWAP price — candle-anchored, no smearing across the range; where the money's average prints sit. Winner-colored per level; gold POC + 70% value area of dollars), $ ledger (all time) (the JUST-ADDS ledger: every daily candle since the FIRST BAR OF DATA deposits its dollar volume at its VWAP, green if it closed up, red if down — no absorption, no netting: cumulative buy/sell effort at each price. The chart window's RIGHT EDGE is the viewing date — pan/step the chart back to animate the ledger through history; zoom only changes what part of it you see), or $ ledger (net) (same ledger, but each candle FIRST spends its dollars consuming the OPPOSITE color along its path from the open — red candles eat green top-down, the stop-loss order: highest, freshest buyers flushed first; green candles eat red bottom-up — and only the RESIDUAL deposits at its VWAP. Green that SURVIVES sweeps = holders who didn't stop out; watch a trapped shelf get eaten across retests), or $ ledger (net·far) (same netting, MAX-PAIN order instead of path order: a candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit, no path restriction — deepest-underwater positions capitulate first; a short from $40 can cover at $70 without price revisiting $40), or $ ledger (2-sided) (every trade has BOTH a buyer and a seller: HALF of each candle's dollar volume deposits long and half short at its VWAP — no netting, no aggressor guess. Displays ONLY THE LOSING SIDE: at each level the underwater cohort's mass — trapped longs above the viewing price in green, trapped shorts below in red; the P&L column shows only the losses; headline = total dollar volume underwater). Dim bar = total effort at the level, colored overlay = net imbalance). Minute bars on intraday, daily bars on daily/weekly/monthly (any range, no fetch for impact / $ @ VWAP / $ ledger)."><option value="minute">minute</option><option value="daily">daily</option><option value="both">both</option><option value="delta">delta</option><option value="walls">impact</option><option value="vwapd">$ @ VWAP</option><option value="flow">$ ledger (all time)</option><option value="flownet">$ ledger (net)</option><option value="flownetfar">$ ledger (net·far)</option><option value="flowboth">$ ledger (2-sided)</option></select>
       <input id="vpBars" type="number" min="0" placeholder="all" style="width:44px;font-size:11px" title="profile lookback — restrict the profile to the last N candles (of the current bar size), anchored at the right edge of the visible window. Blank or 0 = the whole visible window. Lets you profile just recent activity without re-zooming.">
     </span>
     <span class="hgrp"><span class="glbl">events</span>
@@ -1776,7 +1787,12 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (!rowVis(bn)) { continue; }
       const w = (p.bins[bn] / pMax) * massW; if (w < 0.5) { continue; }
       const { yy, hh } = rowY(bn);
-      if (delta) {                                 // per price level: WHO WON — net bar (buy−sell) in the winner's color, dim total volume behind it for context
+      if (delta && p.both) {                       // 2-sided, LOSERS ONLY: at each level draw just the underwater cohort's mass — longs above the viewing price (green: the standing BUYS trapped up there), shorts below it (red). Losing mass is exactly half the level's turnover, so scale by pMax/2: the bar widths match the old total-turnover shape, now split by who's underwater.
+        const mid = p.lo + (bn + 0.5) * p.step;
+        const lose = mid > p.refPx ? p.binsB[bn] : mid < p.refPx ? p.binsS[bn] : 0;
+        const wL = (lose / (pMax / 2)) * massW;
+        if (wL >= 0.5) { svg.append("rect").attr("x", xA - wL).attr("width", wL).attr("y", yy).attr("height", hh).attr("fill", mid > p.refPx ? "#13c08a" : "#f0455a").attr("opacity", gut ? 0.8 : 0.55); }
+      } else if (delta) {                          // per price level: WHO WON — net bar (buy−sell) in the winner's color, dim total volume behind it for context
         svg.append("rect").attr("x", xA - w).attr("width", w).attr("y", yy).attr("height", hh).attr("fill", "#33414f").attr("opacity", gut ? 0.55 : 0.35);
         const net = p.binsB[bn] - p.binsS[bn], wN = (Math.abs(net) / pMax) * massW;
         if (wN > 0.25) { svg.append("rect").attr("x", xA - wN).attr("width", wN).attr("y", yy).attr("height", hh).attr("fill", net >= 0 ? "#13c08a" : "#f0455a").attr("opacity", gut ? 0.9 : 0.8).attr("stroke", "#0b0d10").attr("stroke-width", 0.4); }
@@ -1806,15 +1822,26 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           if (!rowVis(bn)) { continue; }
           const [gB, gS] = pnlAt(bn), { yy, hh } = rowY(bn);
           for (const [g, col] of [[gB, "#13c08a"], [gS, "#f0455a"]]) {
+            if (p.both && g > 0) { continue; }     // losers-only display: the winners' mirror bar is the same number with the sign flipped — hide it
             const w2 = (Math.abs(g) / mA) * half; if (w2 < 0.4) { continue; }
             svg.append("rect").attr("x", g >= 0 ? x0 : x0 - w2).attr("width", w2).attr("y", yy).attr("height", hh).attr("fill", col).attr("opacity", 0.85);
           }
         }
         const netL = gainB + lossB, netS = gainS + lossS;   // ONE simple line: what the standing long money is up/down, and the standing short money — marked at the viewing price
         const t = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 9).attr("text-anchor", "end").attr("font-size", 9);
+        if (p.both) {
+          let uL = 0, uS = 0;
+          for (let bn = 0; bn < p.nbins; bn++) { const m = midOf(bn); if (m > p.refPx) { uL += p.binsB[bn]; } else if (m < p.refPx) { uS += p.binsS[bn]; } }
+          t.append("tspan").attr("fill", "#e0a52e").text(`underwater $${fmtDollar(uL + uS)}`);
+          t.append("tspan").attr("fill", "#6b7480").text("  ·  ");
+          t.append("tspan").attr("fill", "#13c08a").text(`longs $${fmtDollar(uL)} ↑`);
+          t.append("tspan").attr("fill", "#6b7480").text("  ·  ");
+          t.append("tspan").attr("fill", "#f0455a").text(`shorts $${fmtDollar(uS)} ↓`);
+        } else {
         t.append("tspan").attr("fill", netL >= 0 ? "#13c08a" : "#f0455a").text(`longs ${netL >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(netL))}`);
         t.append("tspan").attr("fill", "#6b7480").text("  ·  ");
         t.append("tspan").attr("fill", netS >= 0 ? "#13c08a" : "#f0455a").text(`shorts ${netS >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(netS))}`);
+        }
         const bb = t.node().getBBox();
         if (bb.width > 0) { svg.insert("rect", () => t.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.92); }   // opaque backdrop: bars can never swallow the readout
       }
@@ -2481,7 +2508,7 @@ function computeFlowLedger(inst, sb, nbins, net, dScale) { // the positioning-le
   if (mx <= 0) { return null; }
   let refPx = null;                                  // the viewing-edge close: the mark price for the per-level P&L column (net ledgers only)
   for (let k = sb; k >= 0 && refPx == null; k--) { if (C[k] != null) { refPx = C[k]; } }
-  return { bins: snap.bins, binsB: snap.binsB, binsS: snap.binsS, totB: snap.totB, totS: snap.totS, peaks: Array.from(peaks), dollar: true, pnl: true, refPx, tag: (net === "far" ? "net·far · " : net === "both" ? "2-sided · " : net ? "net · " : "") + "all history",   // pnl on ALL flavors: on the just-adds ledger the long/short P&L marks EVERY dollar ever deposited (nothing cancelled) — the gross version; the net flavors mark only what SURVIVED; 2-sided marks both cohorts of every trade
+  return { bins: snap.bins, binsB: snap.binsB, binsS: snap.binsS, totB: snap.totB, totS: snap.totS, peaks: Array.from(peaks), dollar: true, pnl: true, both: net === "both", refPx, tag: (net === "far" ? "net·far · " : net === "both" ? "2-sided losers · " : net ? "net · " : "") + "all history",
            lo, hi, step, nbins, poc, maxV: mx, pocPrice: null };   // pocPrice null: no gold POC line/label on the ledgers; LINEAR bins -> the renderer's plain lo+bn*step path applies, every bar the same pixel thickness
 }
 function _ledgerMode(src) { return src === "flownet" ? "path" : src === "flownetfar" ? "far" : src === "flowboth" ? "both" : false; }   // the four ledger flavors share one engine
@@ -4156,7 +4183,7 @@ function loadView() {
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
   if ("signalExec" in v) { signalExec = v.signalExec; }
-  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio }; }
+  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, conn: !!v._dockOpen.conn }; }
   if (v._dockSizes && typeof v._dockSizes === "object") {
     if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }
     if (Array.isArray(v._dockSizes.main) && v._dockSizes.main.length === 2) { _dockSizes.main = v._dockSizes.main.map(Number); }
@@ -4585,11 +4612,148 @@ setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "vis
 // forceLink springs that pull related companies together and draw as lines — the sector clustering
 // automatically weakens to a prior so TOPOLOGY, not geography, organizes the picture.
 let GRAPH_EDGES = [];
+let _edgesState = null;                            // null -> not asked yet; "pending"; "loaded"
+function _ensureEdges() {                          // lazy one-shot: the server keeps the store fresh (hourly EDGAR incremental) — the page just asks once per session
+  if (_edgesState) { return; }
+  _edgesState = "pending";
+  fetch("/edges").then(r => r.json()).then(o => {
+    _edgesState = "loaded";
+    if (!o || !o.edges) { return; }
+    GRAPH_EDGES = o.edges.map(e => ({ a: e.a, b: e.b, w: Math.min(1, e.n / 4), n: e.n, last: e.last, q: e.q, dir: e.dir, events: e.events || [] }));
+    if (_dockOpen.graph) { _graphSim.key = ""; _stockKey = ""; render(); }   // re-settle with springs once the edges land
+  }).catch(() => { _edgesState = "loaded"; });
+}
 let _graphSim = { key: "", pos: new Map() };       // settled positions per ticker — the layout re-runs ONLY when the node set / pane size / edges change; scrubbing just re-sizes circles in place (stability = readability)
 let _graphZoomB = null, _graphZoomT = null;        // zoom behavior + last transform, surviving redraws
+let _graphFit = false;                             // set when a layout changes shape: frame it with the CAMERA on the next draw (positions are never squeezed to fit)
+let _graphNodes = [], _graphLODr = null;           // node records with DOM refs for the LOD pass + its rAF coalescer
+let _graphSelE = null, _graphSelN = null;          // d3 selections of edge paths / node groups, for the hover-focus pass
+let _connView = null;
+let _graphFind = null;                             // ticker ringed by the search box while the Graph is fronted — survives redraws, replaced by the next find
+function graphFind(q) {
+  const n = _graphNodes.find(x => x.t === q);
+  const el = $("graphmap");
+  if (!n || !el.clientWidth) { return false; }
+  _graphFind = q;
+  const k = (_graphZoomT || d3.zoomIdentity).k;
+  d3.select(el).call(_graphZoomB.transform, d3.zoomIdentity.translate(el.clientWidth / 2 - k * n.x, el.clientHeight / 2 - k * n.y).scale(k));
+  _stockKey = ""; render();                        // redraw picks up the ring + forced label under the new camera
+  graphFocus(q);
+  const deg = GRAPH_EDGES.filter(e => e.a === q || e.b === q).length;
+  $("status").textContent = q + (deg ? ` — on the graph, ${deg} connection${deg > 1 ? "s" : ""}` : " — on the graph (no disclosed connections yet — parked in the strip below)");
+  return true;
+}
+const ITEM_LABEL = { "1.01": "material agreement", "1.02": "agreement terminated", "2.01": "acquisition completed", "2.02": "results", "2.03": "debt/obligation",
+                     "2.04": "obligation triggered", "3.01": "listing notice", "3.02": "unregistered sales", "4.01": "auditor change", "5.01": "control change",
+                     "5.02": "officers/directors", "5.03": "charter/bylaws", "5.07": "shareholder vote", "7.01": "Reg FD", "8.01": "other events" };
+function _itemTags(items) {
+  return String(items || "").split(/[,\s]+/).filter(c => c && c !== "9.01")   // 9.01 (exhibits) rides along on every filing — noise
+    .map(c => `<span class="eitag" title="8-K item ${c}">${ITEM_LABEL[c] || c}</span>`).join("");
+}
+function openConn(view) {                          // route every entry point (node/edge clicks, ticker clicks inside the panel) through one door
+  _connView = view;
+  if (!_dockOpen.conn) { _dockOpen.conn = true; _dockFocusPanel = "conn"; }
+  else if ($("connpane").offsetParent == null) { _dockFocusPanel = "conn"; _dockKey = ""; }   // open but BURIED behind another right-stack tab: force a rebuild that fronts it (the dockStrat lesson — updating a parked panel looks like a dead click)
+  render();
+  queueSave();
+}
+function _connEvRow(ev, showFiler) {
+  let url = ev.u || (ev.cik ? `https://www.sec.gov/Archives/edgar/data/${ev.cik}/${String(ev.acc).replace(/-/g, "")}/` : null);
+  if (ev.u && ev.q && /\.(htm|html)$/i.test(ev.u)) {   // land ON the sentence: a text fragment scrolls the browser to it and highlights it (HTML docs only — on raw .txt the fragment is dead weight in the URL)
+    const words = ev.q.replace(/^…|…$/g, "").trim().split(/\s+/).slice(0, 10).join(" ");
+    if (words.length > 12) { url += "#:~:text=" + encodeURIComponent(words); }
+  }
+  return `<div style="margin-top:5px"><b>${ev.d}</b> · ${ev.form} by ${showFiler ? ev.a : ev.a}${_itemTags(ev.items)}${url ? ` · <a href="${url}" target="_blank" rel="noopener">EDGAR ↗</a>` : ""}</div><div class="eiq">${ev.q || ""}</div>`;
+}
+function _connCompanyBlock(t) {
+  const s = INSTR[t] || {};
+  const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
+  const cap = s.shares && s.px && s.px[i] != null ? "$" + d3.format(".3~s")(s.shares * s.px[i]).replace("G", "B") : "—";
+  return `<div><span class="eit" data-conn="${t}">${t}</span> · ${s.name || t} <a href="#" data-chart="${t}" style="margin-left:6px">chart →</a><br><span style="color:#6b7480">${s.sector || ""} · cap ${cap}</span></div>`;
+}
+function renderConnPanel() {
+  const head = $("connHead"), body = $("connBody");
+  if (!_connView) {
+    head.innerHTML = "Connections";
+    body.innerHTML = `<div style="color:#6b7480;padding:8px 0">click an edge in the Graph — or a ticker here — to inspect the filings behind a relationship</div>`;
+    return;
+  }
+  if (_connView.type === "pair") {
+    const e = GRAPH_EDGES.find(x => (x.a === _connView.a && x.b === _connView.b) || (x.a === _connView.b && x.b === _connView.a));
+    if (!e) { head.innerHTML = "Connections"; body.innerHTML = `<div style="color:#6b7480">edge ${_connView.a} ↔ ${_connView.b} not in the current store</div>`; return; }
+    head.innerHTML = `<b style="color:#e6e6e6;font-size:12px">${e.a} ↔ ${e.b}</b> · ${e.n} filing${e.n > 1 ? "s" : ""} · latest ${e.last}`;
+    const evs = (e.events || []).slice().sort((p, q) => p.d < q.d ? -1 : 1);   // chronological: the relationship as a story
+    body.innerHTML = _connCompanyBlock(e.a) + `<div style="height:5px"></div>` + _connCompanyBlock(e.b) + `<div style="height:8px"></div>` + evs.map(ev => _connEvRow(ev, true)).join("");
+  } else {
+    const t = _connView.t;
+    const mine = GRAPH_EDGES.filter(x => x.a === t || x.b === t);
+    const groups = mine.map(e => ({ other: e.a === t ? e.b : e.a, e })).sort((p, q) => p.other < q.other ? -1 : 1);
+    head.innerHTML = `<b style="color:#e6e6e6;font-size:12px">${t}</b> · ${groups.length} related compan${groups.length === 1 ? "y" : "ies"} · ${mine.reduce((s2, e) => s2 + e.n, 0)} filings`;
+    body.innerHTML = _connCompanyBlock(t) + `<div style="height:8px"></div>` + (groups.length ? groups.map(g => {
+      const evs = (g.e.events || []).slice().sort((p, q) => p.d < q.d ? -1 : 1);
+      return `<div style="margin-top:9px;border-top:1px solid #20242b;padding-top:7px"><span class="eit" data-conn="${g.other}" style="font-size:12px">${g.other}</span> · ${(INSTR[g.other] || {}).name || ""} <span style="color:#6b7480">· ${evs.length} filing${evs.length > 1 ? "s" : ""}</span></div>` + evs.map(ev => _connEvRow(ev, true)).join("");
+    }).join("") : `<div style="color:#6b7480">no disclosed connections yet — it will appear here the day a filing links it</div>`);
+  }
+  for (const el of body.querySelectorAll(".eit[data-conn]")) { el.addEventListener("click", () => openConn({ type: "company", t: el.dataset.conn })); }
+  for (const el of body.querySelectorAll("a[data-chart]")) { el.addEventListener("click", ev => { ev.preventDefault(); chartAtCursor(el.dataset.chart); }); }
+}
+function graphFocus(f) {
+  if (!_graphSelE) { return; }
+  const base = () => _graphSelE.attr("opacity", e => e.isNew ? 0.62 : 0.26).attr("stroke", e => e.isNew ? "#c9963f" : "#45525f");
+  if (f == null) { base(); return; }
+  const isEdge = typeof f !== "string";
+  const hit = e => isEdge ? (e.a === f.a && e.b === f.b) : (e.a === f || e.b === f);
+  _graphSelE.attr("opacity", e => hit(e) ? 0.95 : (e.isNew ? 0.62 : 0.26))
+            .attr("stroke", e => hit(e) ? (e.isNew ? "#e0a52e" : "#9fb8d1") : (e.isNew ? "#c9963f" : "#45525f"));
+}
+function _graphLOD() {                             // SEMANTIC zoom: what a node shows depends on its APPARENT on-screen size (layout r × zoom k) — the treemap's size-gated labels, applied dynamically. Zoom changes the DETAIL LEVEL: bare circle -> ticker (≥18px) -> metric value (≥46px) -> cap (≥78px). Positions never move; labels counter-scale to stay readable; only nodes inside the visible rect are considered, so deep zoom is the CHEAPEST frame.
+  const el = $("graphmap");
+  if (!el.clientWidth || !_graphNodes.length) { return; }
+  const t = _graphZoomT || d3.zoomIdentity, k = t.k;
+  const x0 = -t.x / k, x1 = (el.clientWidth - t.x) / k, y0 = -t.y / k, y1 = (el.clientHeight - t.y) / k;
+  const NS = "http://www.w3.org/2000/svg";
+  const mk = (n, txt) => { const e = document.createElementNS(NS, "text"); e.setAttribute("text-anchor", "middle"); e.setAttribute("pointer-events", "none"); e.setAttribute("fill", n.lblFill); e.textContent = txt; n.el.appendChild(e); return e; };
+  for (const n of _graphNodes) {
+    const vis = n.x + n.r >= x0 && n.x - n.r <= x1 && n.y + n.r >= y0 && n.y - n.r <= y1;
+    const d = 2 * n.r * k;                         // apparent diameter in SCREEN px — the unit the user sees
+    const tickOn = vis && (d >= 18 || n.t === _graphFind), valOn = vis && d >= 46, capOn = vis && d >= 78;   // the found node always shows its name — a ring around an anonymous dot answers nothing
+    if (tickOn && !n.elT) { n.elT = mk(n, n.t); }  // labels are created LAZILY the first time zoom reveals them (500 hidden texts up front would be dead DOM at overview)
+    if (valOn && !n.elV) { n.elV = mk(n, n.valTxt); }
+    if (capOn && !n.elC) { n.elC = mk(n, n.capTxt); }
+    if (n.elT) {
+      if (!tickOn) { n.elT.style.display = "none"; }
+      else {
+        const fs = Math.min(15, Math.max(8, d * 0.28)) / k;   // clamped in screen px, expressed in layout units -> constant readability instead of billboard text
+        n.elT.style.display = "";
+        n.elT.setAttribute("font-size", fs);
+        n.elT.setAttribute("y", valOn ? -fs * 0.35 : 0);
+        n.elT.setAttribute("dy", valOn ? "0" : "0.35em");
+      }
+    }
+    if (n.elV) {
+      if (!valOn) { n.elV.style.display = "none"; }
+      else {
+        const fs2 = Math.min(11, Math.max(7, d * 0.15)) / k;
+        n.elV.style.display = "";
+        n.elV.setAttribute("font-size", fs2);
+        n.elV.setAttribute("y", fs2 * 0.95);
+      }
+    }
+    if (n.elC) {
+      if (!capOn) { n.elC.style.display = "none"; }
+      else {
+        const fs3 = Math.min(10, Math.max(7, d * 0.12)) / k;
+        n.elC.style.display = "";
+        n.elC.setAttribute("font-size", fs3);
+        n.elC.setAttribute("y", fs3 * 2.15);
+      }
+    }
+  }
+}
 function drawGraphView(i, env) {
   const el = $("graphmap"), W = el.clientWidth, H = el.clientHeight;
   if (!W || !H) { return; }                        // parked behind another tab -> nothing to draw (fronting the tab re-renders)
+  _ensureEdges();
   const gsvg = d3.select(el);
   const snap = env.liveWin && _snap.rows ? _snap.rows : null;
   const nodes = [];
@@ -4604,27 +4768,125 @@ function drawGraphView(i, env) {
   const totCap = d3.sum(nodes, n => n.cap);
   const kr = Math.sqrt(0.24 * W * H / (Math.PI * totCap));   // AREA ∝ cap (radius ∝ √cap), total ink ≈ 24% of the pane no matter how many nodes — the invariant that keeps 500 or 5000 readable
   for (const n of nodes) { n.r = Math.max(1.6, kr * Math.sqrt(n.cap)); }
+  const idx = new Map(nodes.map(n => [n.t, n]));
+  const pairs = GRAPH_EDGES.filter(e => idx.has(e.a) && idx.has(e.b));
+  const connSet = new Set();
+  for (const e of pairs) { connSet.add(e.a); connSet.add(e.b); }
+  for (const n of nodes) { n.baseOp = (pairs.length && !connSet.has(n.t)) ? 0.45 : 1; }   // the not-yet-connected inventory stays dimmed
   const key = W + "x" + H + "|" + GRAPH_EDGES.length + "|" + nodes.map(n => n.t).join(",");
   if (_graphSim.key !== key) {
-    if (_graphSim.w && (_graphSim.w !== W || _graphSim.h !== H)) {   // pane resized: RESCALE the cached positions into the new geometry first — a warm start across a doubled pane otherwise leaves the old blob stranded (weak cluster forces can't drag it far in a finite settle)
+    if (_graphSim.w && (_graphSim.w !== W || _graphSim.h !== H)) {   // pane resized: RESCALE the cached positions into the new geometry first — a warm start across a doubled pane otherwise leaves the old blob stranded (weak forces can't drag it far in a finite settle)
       const fx = W / _graphSim.w, fy = H / _graphSim.h;
       for (const p of _graphSim.pos.values()) { p.x *= fx; p.y *= fy; }
     }
-    const secs = [...new Set(nodes.map(n => n.s.sector))].sort();
-    const cx = {}, cy = {}, Rx = W / 3.4, Ry = H / 3.1;
-    secs.forEach((sec, k) => { const a = 2 * Math.PI * k / secs.length - Math.PI / 2; cx[sec] = W / 2 + Rx * Math.cos(a); cy[sec] = H / 2 + Ry * Math.sin(a); });   // sector centroids on an ellipse matched to the PANE's aspect — a wide pane spreads the clusters wide instead of packing a round blob in the middle
-    for (const n of nodes) { const p = _graphSim.pos.get(n.t); n.x = p ? p.x : cx[n.s.sector] + (Math.random() - 0.5) * 50; n.y = p ? p.y : cy[n.s.sector] + (Math.random() - 0.5) * 50; }   // warm start: survivors keep their place, newcomers appear at their sector
-    const sim = d3.forceSimulation(nodes)
-      .force("x", d3.forceX(n => cx[n.s.sector]).strength(GRAPH_EDGES.length ? 0.02 : 0.05))
-      .force("y", d3.forceY(n => cy[n.s.sector]).strength(GRAPH_EDGES.length ? 0.03 : 0.08))
-      .force("col", d3.forceCollide(n => n.r + 1.4).iterations(2));
-    if (GRAPH_EDGES.length) {
-      const idx = new Map(nodes.map(n => [n.t, n]));
-      const links = GRAPH_EDGES.filter(e => idx.has(e.a) && idx.has(e.b)).map(e => ({ source: e.a, target: e.b, w: e.w == null ? 1 : e.w }));
-      sim.force("link", d3.forceLink(links).id(n => n.t).distance(l => l.source.r + l.target.r + 14).strength(l => 0.25 * l.w));
+    if (pairs.length) {
+      const conn = nodes.filter(n => connSet.has(n.t)), iso = nodes.filter(n => !connSet.has(n.t));
+      const deg = {};
+      for (const e of pairs) { deg[e.a] = (deg[e.a] || 0) + 1; deg[e.b] = (deg[e.b] || 0) + 1; }
+      const links = pairs.map(e => ({ source: e.a, target: e.b, leaf: deg[e.a] === 1 || deg[e.b] === 1, d: idx.get(e.a).r + idx.get(e.b).r + ((deg[e.a] === 1 || deg[e.b] === 1) ? 20 : 70) }));   // LEAF edges stay SHORT: a degree-1 satellite hugging its hub's rim can barely cross anything — 55% of all crossings involved a leaf edge before this
+      const mkLink = () => d3.forceLink(links.map(l => ({ ...l }))).id(n => n.t).distance(l => l.d)
+        .strength(l => l.leaf ? 0.5 : 0.7 / Math.max(1, Math.sqrt(Math.min(deg[l.source.t] || 1, deg[l.target.t] || 1))));
+      for (const n of conn) { const p = _graphSim.pos.get(n.t); n.x = p ? p.x : W / 2 + (Math.random() - 0.5) * 300; n.y = p ? p.y : H / 2 + (Math.random() - 0.5) * 300; }
+      const chargeF = () => d3.forceManyBody().strength(n => n.phantom ? 0 : (deg[n.t] === 1 ? -5 : -(26 + n.r * 5))).distanceMax(260);   // leaves barely repel: charge was blasting seated satellites back OUT of their hub's rim (the crossing gains kept evaporating) — collide alone protects them, and they claim no whitespace of their own
+      const axisF = sim2 => sim2.force("x", d3.forceX(W / 2).strength(0.05)).force("y", d3.forceY(H / 2).strength(0.05 * Math.max(1, W / H)));   // aspect-corrected pull: wide panes want a wide network, not a vertical rope
+      // PHASE 1 — pure topology: springs + charge find the network's shape (charge stretches hub
+      // edges well past their spring length; that's fine and necessary — fans need room)
+      const sim1 = axisF(d3.forceSimulation(conn).force("link", mkLink()).force("charge", chargeF()).force("col", d3.forceCollide(n => n.r + 3).iterations(2))).stop();
+      for (let k = 0; k < 150; k++) { sim1.tick(); }
+      // LEAF HUGGING — the crossing killer the measurement pointed at: each degree-1 satellite is
+      // re-seated tightly on its hub's rim, fanned across the arc FACING AWAY from the hub's other
+      // neighbors (the free side). Short edges on the quiet side cross ~nothing; the short springs
+      // above keep them seated through the corridor phases.
+      {
+        const byHub = new Map();
+        for (const e of pairs) {
+          const la = deg[e.a] === 1, lb = deg[e.b] === 1;
+          if (la === lb) { continue; }             // hub-hub or leaf-leaf pair: not a hugging case
+          const hub = idx.get(la ? e.b : e.a), leaf = idx.get(la ? e.a : e.b);
+          if (!byHub.has(hub)) { byHub.set(hub, []); }
+          byHub.get(hub).push(leaf);
+        }
+        for (const [hub, leaves] of byHub) {
+          let cx2 = 0, cy2 = 0, m2 = 0;            // centroid of the hub's NON-leaf neighborhood = the busy side
+          for (const e of pairs) {
+            if (e.a !== hub.t && e.b !== hub.t) { continue; }
+            const o = idx.get(e.a === hub.t ? e.b : e.a);
+            if (deg[o.t] === 1) { continue; }
+            cx2 += o.x; cy2 += o.y; m2++;
+          }
+          const away = m2 ? Math.atan2(hub.y - cy2 / m2, hub.x - cx2 / m2) : Math.atan2(hub.y - H / 2, hub.x - W / 2);
+          leaves.sort((p, q) => q.r - p.r);
+          const arc = leaves.reduce((s2, lf) => s2 + 2 * lf.r + 6, 0);
+          const rr = Math.max(hub.r + 12, arc / Math.PI);   // fan the leaves over at most a half-circle on the free side
+          let a = away - (arc / rr) / 2;
+          for (const lf of leaves) {
+            const half = (2 * lf.r + 6) / rr / 2;
+            a += half;
+            lf.x = hub.x + (rr + lf.r) * Math.cos(a);
+            lf.y = hub.y + (rr + lf.r) * Math.sin(a);
+            a += half;
+          }
+        }
+      }
+      // PHASE 2 — corridor enforcement: obstacle points sampled every ~13px along each edge's
+      // ACTUAL rim-to-rim span (sampling the TARGET length left ~60px naked gaps on stretched
+      // edges — the 83-overlap lesson), PINNED and re-projected onto the live segment each tick,
+      // so collide pushes every circle off the straight line that will actually be drawn
+      const buildPhantoms = () => {
+        const out = [];
+        pairs.forEach((e, k) => {
+          const A = idx.get(e.a), B = idx.get(e.b), L = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+          const f0 = Math.min(0.45, (A.r + 4) / L), f1 = Math.max(0.55, 1 - (B.r + 4) / L);
+          const m = Math.max(2, Math.ceil((f1 - f0) * L / 13));
+          for (let j = 0; j < m; j++) { out.push({ t: "~" + k + "_" + j, f: f0 + (f1 - f0) * (j + 0.5) / m, ea: A, eb: B, r: 12, phantom: true, x: A.x, y: A.y }); }
+        });
+        return out;
+      };
+      const projF = phs => () => { for (const ph of phs) { ph.fx = ph.ea.x + ph.f * (ph.eb.x - ph.ea.x); ph.fy = ph.ea.y + ph.f * (ph.eb.y - ph.ea.y); } };
+      let phantoms = buildPhantoms();
+      let proj = projF(phantoms);
+      proj();
+      const sim = axisF(d3.forceSimulation(conn.concat(phantoms))
+        .force("proj", proj)                       // registered FIRST: collide must see the phantoms already sitting on the current segment
+        .force("link", mkLink())
+        .force("charge", chargeF())
+        .force("col", d3.forceCollide(n => n.phantom ? n.r : n.r + 3).iterations(2))).stop();
+      for (let k = 0; k < 150; k++) { sim.tick(); }
+      // PHASE 3 — constraint-only polish: springs and charge keep nudging endpoints after every
+      // collide pass, dragging corridors onto fresh circles with no correction following (the
+      // 77-overlap lesson). Rebuild the guards on the near-final geometry, then run projection +
+      // collision ALONE — pure constraint satisfaction, nothing left to fight it.
+      phantoms = buildPhantoms();
+      proj = projF(phantoms);
+      proj();
+      const sim3 = d3.forceSimulation(conn.concat(phantoms))
+        .force("proj", proj)
+        .force("col", d3.forceCollide(n => n.phantom ? n.r : n.r + 2.5).iterations(3)).stop();
+      for (let k = 0; k < 60; k++) { sim3.tick(); }  // residual over-constrained pockets (a giant circle with nowhere to stand) are handled at DRAW time: those edges detour around the offender
+      let x0 = Infinity, x1 = -Infinity, y1 = -Infinity;   // strip rows sit just below the settled network's bounding box, matching its width — the camera then frames the whole ensemble
+      for (const n of conn) { x0 = Math.min(x0, n.x - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); }
+      iso.sort((p, q) => p.s.sector === q.s.sector ? q.cap - p.cap : (p.s.sector < q.s.sector ? -1 : 1));
+      const sw = Math.max(600, x1 - x0);
+      let sx = x0, rowY = y1 + 40, rowH = 0;
+      for (const n of iso) {
+        if (sx + 2 * n.r > x0 + sw && sx > x0) { rowY += rowH + 3; rowH = 0; sx = x0; }
+        n.x = sx + n.r; n.y = rowY + n.r;
+        sx += 2 * n.r + 3; rowH = Math.max(rowH, 2 * n.r);
+      }
+      _graphFit = true;                            // layout changed shape -> frame it with the camera on this draw
+    } else {                                       // ---- no edges yet (first paint while /edges is in flight): a plain sector-packed placeholder so the pane isn't blank; the network layout takes over the moment the edges land
+      const secs = [...new Set(nodes.map(n => n.s.sector))].sort();
+      const cx = {}, cy = {}, Rx = W / 3.4, Ry = H / 3.1;
+      secs.forEach((sec, k) => { const a = 2 * Math.PI * k / secs.length - Math.PI / 2; cx[sec] = W / 2 + Rx * Math.cos(a); cy[sec] = H / 2 + Ry * Math.sin(a); });
+      for (const n of nodes) { const p = _graphSim.pos.get(n.t); n.x = p ? p.x : cx[n.s.sector] + (Math.random() - 0.5) * 50; n.y = p ? p.y : cy[n.s.sector] + (Math.random() - 0.5) * 50; }
+      const sim = d3.forceSimulation(nodes)
+        .force("x", d3.forceX(n => cx[n.s.sector]).strength(0.05))
+        .force("y", d3.forceY(n => cy[n.s.sector]).strength(0.08))
+        .force("col", d3.forceCollide(n => n.r + 1.4).iterations(2));
+      sim.stop();
+      for (let k = 0; k < 220; k++) { sim.tick(); }
+      _graphFit = true;
     }
-    sim.stop();
-    for (let k = 0; k < 220; k++) { sim.tick(); }  // settle SYNCHRONOUSLY: no rAF dependence (headless-safe), no per-frame churn
     _graphSim.pos = new Map(nodes.map(n => [n.t, { x: n.x, y: n.y }]));
     _graphSim.key = key; _graphSim.w = W; _graphSim.h = H;
   } else {
@@ -4632,33 +4894,111 @@ function drawGraphView(i, env) {
   }
   gsvg.selectAll("*").remove();
   const root = gsvg.append("g").attr("class", "groot");
-  if (!_graphZoomB) { _graphZoomB = d3.zoom().scaleExtent([0.4, 12]).on("zoom", e => { _graphZoomT = e.transform; gsvg.select("g.groot").attr("transform", e.transform); }); }
+  if (!_graphZoomB) { _graphZoomB = d3.zoom().scaleExtent([0.4, 24]).on("zoom", e => { _graphZoomT = e.transform; gsvg.select("g.groot").attr("transform", e.transform); if (!_graphLODr) { _graphLODr = requestAnimationFrame(() => { _graphLODr = null; _graphLOD(); }); } }); }   // LOD tracks the gesture live, rAF-coalesced — labels appear/retire WHILE zooming, no settle-then-pop
   gsvg.call(_graphZoomB);
   if (_graphZoomT) { root.attr("transform", _graphZoomT); gsvg.call(_graphZoomB.transform, _graphZoomT); }   // keep behavior state and DOM in sync across redraws, or the first wheel after a redraw snaps to identity
-  if (GRAPH_EDGES.length) {                        // edges under the nodes
+  _graphSelE = null; _graphSelN = null;
+  if (GRAPH_EDGES.length) {                        // edges under the nodes; NEW disclosures announce themselves — gold for ~7 calendar days, then they grey into the fabric ("what connections appeared this week?" answered at a glance)
     const pos = _graphSim.pos;
-    root.append("g").selectAll("line").data(GRAPH_EDGES.filter(e => pos.has(e.a) && pos.has(e.b))).join("line")
-      .attr("x1", e => pos.get(e.a).x).attr("y1", e => pos.get(e.a).y)
-      .attr("x2", e => pos.get(e.b).x).attr("y2", e => pos.get(e.b).y)
-      .attr("stroke", "#5c6672").attr("stroke-width", e => 0.6 + 1.6 * (e.w == null ? 1 : e.w)).attr("opacity", 0.45);
+    const nr = new Map(nodes.map(n => [n.t, n.r]));
+    const cut = (d => { d.setDate(d.getDate() - 7); return d.toISOString().slice(0, 10); })(new Date(dates[dates.length - 1] + "T00:00:00"));
+    for (const e of GRAPH_EDGES) { e.isNew = e.last >= cut; }
+    // ARC paths, rim-to-rim: a straight center-to-center line vanishing under an unrelated node
+    // center never mimics a terminating chord, and trimming to the circles' rims makes every
+    // endpoint unambiguous — an edge visibly ENDS at a node or visibly passes it.
+    const arc = e => {
+      const A = pos.get(e.a), B = pos.get(e.b), ra = (nr.get(e.a) || 2) + 2.5, rb = (nr.get(e.b) || 2) + 2.5;
+      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy);
+      if (L < ra + rb + 4) { return null; }        // touching circles: nothing worth drawing
+      const ux = dx / L, uy = dy / L;
+      const ax = A.x + ux * ra, ay = A.y + uy * ra, bx = B.x - ux * rb, by = B.y - uy * rb;
+      {                                            // straight lines, earned by the layout; a residual offender (an over-constrained pocket the solver couldn't clear) gets a DETOUR curve — candidates on both sides at three lifts, scored against every nearby circle, best one wins. Never an ambiguous pass-under.
+        const near = _graphNodes.filter(n => {     // circles anywhere near this edge's corridor
+          if (n.t === e.a || n.t === e.b || n.baseOp < 1) { return false; }
+          const tt = Math.max(0, Math.min(1, ((n.x - A.x) * dx + (n.y - A.y) * dy) / (L * L)));
+          return Math.hypot(A.x + tt * dx - n.x, A.y + tt * dy - n.y) < n.r + 46;
+        });
+        const overlapsOf = (px2, py2) => {         // sample a quad (or line when control==null) analytically, count circle intrusions
+          let c = 0;
+          for (const n of near) {
+            for (let s2 = 1; s2 < 24; s2++) {
+              const t2 = s2 / 24, o2 = 1 - t2;
+              const X = px2 == null ? ax + t2 * (bx - ax) : o2 * o2 * ax + 2 * o2 * t2 * px2 + t2 * t2 * bx;
+              const Y = px2 == null ? ay + t2 * (by - ay) : o2 * o2 * ay + 2 * o2 * t2 * py2 + t2 * t2 * by;
+              if (Math.hypot(X - n.x, Y - n.y) < n.r + 1.5) { c++; break; }
+            }
+          }
+          return c;
+        };
+        if (!near.length || overlapsOf(null) === 0) { return `M${ax.toFixed(1)},${ay.toFixed(1)}L${bx.toFixed(1)},${by.toFixed(1)}`; }
+        let worst = null, wPen = -Infinity, wT = 0.5;
+        for (const n of near) {
+          const tt = Math.max(0.05, Math.min(0.95, ((n.x - A.x) * dx + (n.y - A.y) * dy) / (L * L)));
+          const pen = n.r + 3 - Math.hypot(A.x + tt * dx - n.x, A.y + tt * dy - n.y);
+          if (pen > wPen) { wPen = pen; worst = n; wT = tt; }
+        }
+        const qx = A.x + wT * dx, qy = A.y + wT * dy;
+        let vx2 = qx - worst.x, vy2 = qy - worst.y;
+        const vl = Math.hypot(vx2, vy2);
+        if (vl < 0.5) { vx2 = -uy; vy2 = ux; } else { vx2 /= vl; vy2 /= vl; }
+        const lift = k2 => (Math.max(2, wPen) + 7) * k2 / Math.max(0.3, 4 * wT * (1 - wT));   // quad offset at t scales by 4t(1-t): off-center offenders need a taller control point for the same clearance
+        let best = null, bestC = Infinity;
+        for (const [sgn, k2] of [[1, 1], [-1, 1], [1, 1.7], [-1, 1.7], [1, 2.6], [-1, 2.6]]) {
+          const h = lift(k2), cX = qx + sgn * vx2 * 2 * h, cY = qy + sgn * vy2 * 2 * h;
+          const c = overlapsOf(cX, cY);
+          if (c < bestC) { bestC = c; best = [cX, cY]; }
+          if (c === 0) { break; }
+        }
+        return `M${ax.toFixed(1)},${ay.toFixed(1)}Q${best[0].toFixed(1)},${best[1].toFixed(1)} ${bx.toFixed(1)},${by.toFixed(1)}`;
+      }
+    };
+    const drawn = GRAPH_EDGES.filter(e => pos.has(e.a) && pos.has(e.b)).map(e => ({ ...e, path: arc(e) })).filter(e => e.path);
+    const eg = root.append("g").selectAll("g").data(drawn).join("g");
+    _graphSelE = eg.append("path").attr("d", e => e.path).attr("fill", "none")   // stroke SCALES with the camera (no non-scaling here): zoomed out the mesh goes gossamer instead of yarn-ball; the hit twin stays constant-width so hovering works at any zoom
+      .attr("stroke", e => e.isNew ? "#c9963f" : "#45525f")
+      .attr("stroke-width", e => (e.isNew ? 1.0 : 0.7) + 0.9 * (e.w == null ? 1 : e.w))
+      .attr("stroke-linecap", "round")
+      .attr("opacity", e => e.isNew ? 0.62 : 0.26);
+    eg.append("path").attr("d", e => e.path).attr("fill", "none")   // invisible fat twin: a 1px arc is unhoverable — the hit target for the edge tooltip + focus
+      .attr("stroke", "#000").attr("opacity", 0).attr("stroke-width", 8).attr("vector-effect", "non-scaling-stroke").style("cursor", "pointer")
+      .on("mousemove", (ev, e) => { graphFocus(e); tip.innerHTML = `<b>${e.a} ↔ ${e.b}</b> &middot; ${e.n} filing${e.n > 1 ? "s" : ""} &middot; last ${e.last}${e.isNew ? ' <span style="color:#e0a52e">NEW</span>' : ""}<br><span class="muted">filed by ${e.dir} · click for details</span><br>${e.q || ""}`; placeTip(ev); })
+      .on("mouseleave", () => { graphFocus(null); tip.style.opacity = 0; })
+      .on("click", (ev, e) => { tip.style.opacity = 0; openConn({ type: "pair", a: e.a, b: e.b }); });
   }
   const fmtCl = n => n.cl == null ? "—" : (env.colorKey === "pe" ? (2 ** n.cl).toFixed(2) + "× sector" : fmt(env.colorKey, n.cl));
-  const g = root.append("g").selectAll("g").data(nodes).join("g").attr("class", "gnode").attr("transform", n => `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`);
+  const g = root.append("g").selectAll("g").data(nodes).join("g").attr("class", "gnode").attr("transform", n => `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`).attr("opacity", n => n.baseOp);
+  _graphSelN = g;
   g.append("circle").attr("r", n => n.r.toFixed(1))
     .attr("fill", n => n.cl == null ? "#39424e" : env.color(n.cl))
-    .attr("stroke", "#0d1117").attr("stroke-width", 0.6).style("cursor", "pointer")
-    .on("mousemove", (e, n) => { tip.innerHTML = `<b>${n.t}</b> &middot; ${n.s.name}<br><span class="muted">${n.s.sector}</span><br>cap $${d3.format(".3~s")(n.cap).replace("G", "B")}<br>${env.colorM.label}: ${fmtCl(n)}`; placeTip(e); })
-    .on("mouseleave", () => tip.style.opacity = 0)
-    .on("click", (e, n) => { chartAtCursor(n.t); });   // same single hand-off as a treemap tile: chart's concerned date/ticker only, never its period
-  g.filter(n => n.r > 9).append("text").attr("text-anchor", "middle").attr("dy", "0.35em")
-    .attr("font-size", n => Math.max(8, Math.min(n.r * 0.7, 15))).attr("pointer-events", "none")
-    .attr("fill", n => textColor(n.cl == null ? "#39424e" : env.color(n.cl)))
-    .text(n => n.t);
+    .attr("stroke", "#0d1117").attr("stroke-width", 0.6).attr("vector-effect", "non-scaling-stroke").style("cursor", "pointer")   // hairline stays a hairline at 24× instead of becoming a fat ring
+    .on("mousemove", (e, n) => { graphFocus(n.t); tip.innerHTML = `<b>${n.t}</b> &middot; ${n.s.name}<br><span class="muted">${n.s.sector}</span><br>cap $${d3.format(".3~s")(n.cap).replace("G", "B")}<br>${env.colorM.label}: ${fmtCl(n)}`; placeTip(e); })
+    .on("mouseleave", () => { graphFocus(null); tip.style.opacity = 0; })
+    .on("click", (e, n) => { tip.style.opacity = 0; openConn({ type: "company", t: n.t }); });
+  _graphNodes = [];
+  g.each(function(n) {                             // node records for the LOD pass: DOM ref + precomputed label texts/fill (labels themselves are made lazily as zoom reveals them)
+    n.el = this;
+    n.lblFill = textColor(n.cl == null ? "#39424e" : env.color(n.cl));
+    n.valTxt = fmtCl(n);
+    n.capTxt = "$" + d3.format(".3~s")(n.cap).replace("G", "B");
+    _graphNodes.push(n);
+  });
+  if (_graphFit) {                                 // frame the fresh layout: fit by CAMERA, never by squeezing positions
+    _graphFit = false;
+    let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+    for (const n of _graphNodes) { bx0 = Math.min(bx0, n.x - n.r); bx1 = Math.max(bx1, n.x + n.r); by0 = Math.min(by0, n.y - n.r); by1 = Math.max(by1, n.y + n.r); }
+    const kf = Math.min((W - 24) / Math.max(1, bx1 - bx0), (H - 24) / Math.max(1, by1 - by0), 1.4);
+    gsvg.call(_graphZoomB.transform, d3.zoomIdentity.translate(W / 2 - kf * (bx0 + bx1) / 2, H / 2 - kf * (by0 + by1) / 2).scale(kf));
+  }
+  if (_graphFind) {                                // the search ring survives redraws until the next find
+    const fn = _graphNodes.find(n2 => n2.t === _graphFind);
+    if (fn) { root.append("circle").attr("class", "gfind").attr("cx", fn.x.toFixed(1)).attr("cy", fn.y.toFixed(1)).attr("r", (fn.r + 5).toFixed(1)).attr("fill", "none").attr("stroke", "#e0a52e").attr("stroke-width", 2).attr("vector-effect", "non-scaling-stroke").attr("pointer-events", "none"); }
+  }
+  _graphLOD();                                     // initial detail level for the current zoom, synchronously (headless-safe)
 }
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, graph: { title: "Graph", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
-                      rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" } };
-const DOCK_EL = { map: () => $("map"), graph: () => $("graphmap"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane") };
-let _dockOpen = { map: true, graph: false, chart: false, rank: false, events: false, portfolio: false };     // presence of the dockable panels (strategy presence = showSide); persisted
+                      rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, conn: { title: "Connections", empty: "" } };
+const DOCK_EL = { map: () => $("map"), graph: () => $("graphmap"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), conn: () => $("connpane") };
+let _dockOpen = { map: true, graph: false, chart: false, rank: false, events: false, portfolio: false, conn: false };     // presence of the dockable panels (strategy presence = showSide); persisted
 let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
 let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
 let _dockActiveLeft = null;                        // same memory for the LEFT stack (Treemap/Graph): clicking a graph node opens the chart -> rebuild — without this the stack snapped back to Treemap and the graph vanished mid-use
@@ -4682,7 +5022,7 @@ function dockBuild(open) {                         // canonical tree from which 
   const leftNode = left.length === 2 ? { t: "col", slot: "mapChart", sizes: _dockSizes.mapChart.slice(), kids: left } : (left[0] || null);
   const kids = [];
   if (leftNode) { kids.push(leftNode); }
-  const rightTabs = ["rank", "events", "portfolio", "strategy"].filter(k => open[k]);   // List / Events / Portfolio / Strategy share the RIGHT column as tabs — narrow list content, no wasted width
+  const rightTabs = ["rank", "events", "portfolio", "conn", "strategy"].filter(k => open[k]);   // List / Events / Portfolio / Connections / Strategy share the RIGHT column as tabs — narrow list content, no wasted width
   if (rightTabs.length) {
     let ix = _dockFocusPanel ? rightTabs.indexOf(_dockFocusPanel) : -1;
     if (ix < 0 && _dockActiveRight) { ix = rightTabs.indexOf(_dockActiveRight); }   // rebuilds keep the tab you were on
@@ -4696,7 +5036,7 @@ function dockBuild(open) {                         // canonical tree from which 
   return { t: "row", slot: "main", sizes: _dockSizes.main.slice(), kids };
 }
 function dockSync(open) {                          // rebuild the DOM tree when the set of open panels changes OR the chart gains/loses content (placeholder <-> live)
-  const key = [open.map, open.graph, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live
+  const key = [open.map, open.graph, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.conn, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live
   if (key === _dockKey && dockLayout) { return; }
   _dockKey = key; dockLayout = dockBuild(open); renderDock();
 }
@@ -4774,6 +5114,7 @@ function closePanel(id) {
   else if (id === "rank") { _dockOpen.rank = false; }
   else if (id === "events") { _dockOpen.events = false; }
   else if (id === "portfolio") { _dockOpen.portfolio = false; }
+  else if (id === "conn") { _dockOpen.conn = false; }
   render(); queueSave();
 }
 $("dockMap").addEventListener("click", () => { _dockOpen.map = !_dockOpen.map; if (_dockOpen.map) { _dockFocusPanel = "map"; } render(); queueSave(); });
@@ -4782,6 +5123,7 @@ $("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.ch
 $("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } render(); queueSave(); });
 $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } render(); queueSave(); });
 $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } render(); queueSave(); });
+$("dockConn").addEventListener("click", () => { _dockOpen.conn = !_dockOpen.conn; if (_dockOpen.conn) { _dockFocusPanel = "conn"; } render(); queueSave(); });
 $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but-buried -> front it (blind-toggling here CLOSED a buried panel); front -> close
   if ($("dockStrat").disabled) { return; }
   if (!panelOpen) { panelOpen = true; _dockFocusPanel = "strategy"; }
@@ -4821,9 +5163,10 @@ function render() {
   $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
   if (selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
-  const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio };
+  const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, conn: _dockOpen.conn };
   $("dockMap").classList.toggle("on", dockPresent.map);
   $("dockGraph").classList.toggle("on", dockPresent.graph);
+  $("dockConn").classList.toggle("on", dockPresent.conn);
   $("dockChart").classList.toggle("on", dockPresent.chart);
   $("dockRank").classList.toggle("on", dockPresent.rank);
   $("dockEvents").classList.toggle("on", dockPresent.events);
@@ -4866,6 +5209,7 @@ function render() {
   if (dockPresent.rank) { renderRankPanel(i, colorW); }       // leaderboard over the same window the treemap colors by
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
+  if (dockPresent.conn) { renderConnPanel(); }                // the Graph's edge/company inspector
   const _mk = document.getElementById("tlmarker");
   if (_mk) { _mk.style.left = (i / (dates.length - 1) * 100) + "%"; }
 
@@ -5259,6 +5603,7 @@ function fetchTicker(q) {                          // any-symbol search: daily b
 function highlight() {
   const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");
   if (!q) return;
+  if ($("graphmap").clientWidth > 0 && graphFind(q)) { return; }
   const match = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === q);
   if (match.empty()) {
     if (INSTR[q] && INSTR[q].px && INSTR[q].h && INSTR[q].l) { selectedTicker = q; render();   // not on the map but fully loaded (watchlist extra / off-date member) -> pin its chart

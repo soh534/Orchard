@@ -638,6 +638,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             return
+        # Company-relationship edges (EDGAR 8-K co-mentions, researchv2/edges.py) for the
+        # Graph view: pair-level rollup {a, b, n, last, q, dir}. The store refreshes itself
+        # (background thread, hourly incremental) — "the app already knows" is the contract.
+        if self.path.startswith("/edges"):
+            try:
+                import edges as ed
+                body = json.dumps({"edges": ed.aggregate(), "at": _edges_last[0]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
         # On-demand intraday: minute bars for a ticker+range, for the volume profile
         # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
         if self.path.startswith("/minutes"):
@@ -818,6 +837,27 @@ def _watchdog(server):
             return
 
 
+def _edges_refresher():
+    """Hourly incremental pull of new 8-K co-mention edges (researchv2/edges.py) — the
+    'app already knows' contract: a relationship disclosed in an official filing shows up
+    on the graph without anyone asking. Cursor-based, so each cycle only touches filings
+    newer than the last run (seconds of work on a quiet day). Failures are logged and the
+    next cycle retries — the server must never die for the edges' sake."""
+    while True:
+        try:
+            import edges as ed
+            n = ed.refresh(log=lambda *a: None)
+            _edges_last[0] = time.strftime("%Y-%m-%d %H:%M")
+            if n:
+                print(f"edges: +{n} new co-mention events (through {_edges_last[0]})")
+        except Exception as e:
+            print(f"edges refresh failed (will retry next cycle): {str(e)[:100]}")
+        time.sleep(3600)
+
+
+_edges_last = [None]                                 # last successful refresh stamp, served by /edges
+
+
 def main():
     _free_port(PORT)        # take over cleanly: kill any stale predecessor first
     handler = partial(Handler, directory=str(HERE))
@@ -826,6 +866,8 @@ def main():
         Thread(target=_watchdog, args=(server,), daemon=True).start()
     if "--no-reload" not in sys.argv:                # on by default: new server code on disk -> the server replaces itself; no relaunch ritual. --no-reload for externally managed runs (the preview tool restarts explicitly)
         Thread(target=_reloader, daemon=True).start()
+    if "--no-edges" not in sys.argv:                 # on by default: the graph's edges keep themselves fresh
+        Thread(target=_edges_refresher, daemon=True).start()
     # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
     # cached page without contacting the server (it caches "/" hard and won't even
     # ask). Every launch gets a fresh ?v=, guaranteeing current data.
