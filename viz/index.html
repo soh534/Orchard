@@ -43,7 +43,7 @@
   #slider { width: 360px; }
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
   #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  #map { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
+  #map, #graphmap { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
   #timeline { position: relative; width: 100%; height: 16px; flex: 0 0 16px; background: #15181d;
               border-bottom: 1px solid #262b33; cursor: pointer; }
   .ddband { position: absolute; top: 0; height: 100%;
@@ -217,7 +217,7 @@
   </div>
   <div class="grp sep">
     <label>view</label>
-    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockStrat" disabled>Strategy</button></span>
+    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockStrat" disabled>Strategy</button></span>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -237,6 +237,7 @@
 <div id="dock"></div>
 <div id="dockPark">
 <svg id="map"></svg>
+<svg id="graphmap"></svg>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
     <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
@@ -1654,6 +1655,15 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", vl.dash ? 1 : 1.2).attr("stroke-dasharray", vl.dash || null).attr("opacity", vl.dash ? 0.65 : 0.7); } }   // buy/sell day-lines (dash = earnings-style dotted)
   if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.6); if (opts.earnLabel) { svg.append("text").attr("x", ex).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#9b8cff").attr("font-size", 9).text("E"); } } }   // earnings-announcement dates (EDGAR 8-K item 2.02)
+  if (opts.earnBars && opts.earnBars.length) {     // the DIGESTED report at each earnings line: a bar of that quarter's diluted EPS (FIN cache), green profit / red loss, height vs the stock's own max |EPS| — sits just above the "E"
+    const mxE = Math.max(...opts.earnBars.map(e => Math.abs(e.eps))) || 1, hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12;
+    for (const e of opts.earnBars) {
+      if (e.t < a || e.t > b) { continue; }
+      const bx = x(e.t), bw = Math.max(3, Math.min(9, _slot * 0.6)), bh = Math.max(1.5, Math.abs(e.eps) / mxE * hMax), col = e.eps >= 0 ? "#13c08a" : "#f0455a";
+      svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.8);
+      svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps));
+    }
+  }
   if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx — letters at the top, earnings "E" stays at the bottom
   const _eff = bars ? effortSeries(bars.arr, a, b) : null;   // unusual-volume tint: >=2x prior-20-bar median brightens, >=3x gets a gold rim (works at every granularity)
   if (bars) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw)), oc = bars.oc;   // same integer width + edges as the candle bodies, so volume bars line up under their candles; oc = {o,c} -> color by candle direction
@@ -2729,7 +2739,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
     for (let j = 0; j < agg.n; j++) { const p = _etParts(min.t[agg.mi[j]]); barDay.push(p.date); barMin.push(p.mins); if (dayFirst[p.date] === undefined) { dayFirst[p.date] = j; } }
     if ($("showEarn").checked && inst.earn) {
       earnX = [];
-      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); } }   // overnight release -> the gap before the reaction day's first bar
+      const jn = earnBarsFor(inst, t), byG = jn ? new Map(jn.map(e => [e.t, e.eps])) : null;   // EPS joined in calendar space, landed on the same intraday gap as the marker
+      var earnBarsX = [];
+      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); if (byG && byG.has(g)) { earnBarsX.push({ t: j - 0.5, eps: byG.get(g) }); } } }   // overnight release -> the gap before the reaction day's first bar
     }
     if ($("showMacro").checked) {
       macroX = [];
@@ -2749,6 +2761,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
              : _vm === "curves" ? { lines: ind, curves: { o: agg.o, h: agg.h, l: agg.l, c: agg.c }, xlabels: agg.label }
                                 : { lines: [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }].concat(ind), xlabels: agg.label };
   opts.earn = earnX; opts.earnLabel = true; opts.macro = macroX; opts.macroLabel = true;
+  if (typeof earnBarsX !== "undefined" && earnBarsX.length) { opts.earnBars = earnBarsX; }   // EPS bars on the price pane at the same gaps
   if (_intraExt.pending) { opts.noteTL = _intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)"; }   // extension in flight: keep the chart, show a VISIBLE hint (top-left — the top-right slot is the ledger headline's)
   if ($("showVP").checked) {                        // profile over the VISIBLE bars' minutes -> updates continuously as you scroll
     const lb = vpLookback(), pva = lb ? Math.max(va, vb - lb + 1) : va;   // lookback: last N candles anchored at the right edge
@@ -3412,6 +3425,10 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
              : useCurves ? { lines, curves: { o: agg.o, h: agg.h, l: agg.l, c: agg.c }, xlabels: agg.label }
                          : { lines, xlabels: agg.label };
   opts.earn = earn; opts.earnLabel = true; opts.macro = macro; opts.macroLabel = true;
+  if (earn) {                                      // EPS bars in BUCKET space: join in calendar space, then land each on the bucket that contains its reaction day
+    const jn = earnBarsFor(inst, _shownStock);
+    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ t: j, eps: e.eps }); } } opts.earnBars = eb; }
+  }
   if ($("showVP").checked && inst.h) {             // volume profile from the daily bars over the same window (minute is impractical over months)
     const lb = vpLookback(), psa = Math.max(0, lb ? Math.max(sa, agg.si[Math.max(0, b - lb + 1)]) : sa);   // lookback: last N aggregate candles -> their daily-start index; clamped ≥0 — a negative window start must not wrap Array.slice
     const p = _isLedger($("vpSrc").value) ? computeFlowLedger(inst, sb, _ledgerBinStep(inst, sa, sb, b - a + 1), _ledgerMode($("vpSrc").value), 1e6)
@@ -3543,6 +3560,7 @@ function drawStock(t, i, a, b, legs) {
     priceOpts.profile = profile; priceOpts.profile2 = profile2; priceOpts.vpLoading = vpLoading;
     priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each profile bar into buy-initiated (green) / sell-initiated (red); the $ ledgers use the same dim-total + net-overlay reading
     priceOpts.earn = earn; priceOpts.earnLabel = true;
+    priceOpts.earnBars = earn ? earnBarsFor(inst, t) : null;   // EPS bars at the markers (price pane only)
     priceOpts.macro = macro; priceOpts.macroLabel = true;
     priceOpts.vlines = sigVlines;                            // dotted buy/sell day-lines on the price pane (not just the signal subpane)
     priceOpts.yLock = yLock;
@@ -3768,6 +3786,30 @@ function _ensureFullInst(t) {                      // kick a background full-his
     if (_startPending === t) { _startPending = null; stepToStart(); }   // "start" pressed while the full history was still fetching -> land it NOW, at the TRUE first bar (not the membership artifact)
     else { _stockKey = ""; redrawStock(); }        // the chart upgrades in place: same calendar indices, more history
   }).catch(() => { _fullBusy.delete(t); if (_startPending === t) { _startPending = null; stepToStart(); } });
+}
+const _finQ = {};                                // ticker -> {q:[{end,eps},...]} | "pending": quarterly diluted EPS (FIN cache via /fin), lazy like the full-history overlay — feeds the EPS bars at the earnings markers
+function _ensureFin(t) {
+  if (_finQ[t]) { return; }
+  _finQ[t] = "pending";
+  fetch("/fin?ticker=" + encodeURIComponent(t)).then(r => r.json()).then(o => {
+    _finQ[t] = (o && o.q) ? o : { q: [] };
+    if (_shownStock === t) { _stockKey = ""; render(); }   // bars appear in place once the quarters land
+  }).catch(() => { _finQ[t] = { q: [] }; });
+}
+function earnBarsFor(inst, t) {                  // join each earnings marker to the quarter it ANNOUNCED: the latest fiscal end BEFORE the announcement session -> [{t: markerX, eps}]; null while loading / no data (FIN keeps ~8 quarters, so old markers legitimately have no bar)
+  if (!inst.earn || !inst.earn.length) { return null; }
+  _ensureFin(t);
+  const f = _finQ[t];
+  if (!f || f === "pending" || !f.q || !f.q.length) { return null; }
+  const out = [];
+  for (const g of inst.earn) {
+    const d = dates[Math.ceil(g)];
+    if (!d) { continue; }
+    let best = null;
+    for (const r of f.q) { if (r.end && r.end < d && r.eps != null && (!best || r.end > best.end)) { best = r; } }
+    if (best) { out.push({ t: g, eps: best.eps }); }
+  }
+  return out.length ? out : null;
 }
 function dataFloor() {                           // the shown stock's first bar of data — from the CHART's instrument (full-history overlay), not the membership-masked one (sectors mode: SPY & the ETFs are full-history, floor = 0)
   if (typeof sectorsMode !== "undefined" && sectorsMode) { return 0; }
@@ -4114,7 +4156,7 @@ function loadView() {
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
   if ("signalExec" in v) { signalExec = v.signalExec; }
-  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio }; }
+  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio }; }
   if (v._dockSizes && typeof v._dockSizes === "object") {
     if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }
     if (Array.isArray(v._dockSizes.main) && v._dockSizes.main.length === 2) { _dockSizes.main = v._dockSizes.main.map(Number); }
@@ -4535,12 +4577,91 @@ $("portBody").addEventListener("click", e => {
 });
 setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 
-const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
+// ---------- Graph view: the loaded universe as force-packed circles, area ∝ market cap ----------
+// A sibling of the treemap, not a replacement: same PIT universe (no index hardcoding — the view is
+// "whatever data.js ships", so it scales when the universe outgrows the S&P), same slider date, same
+// color metric, same click hand-off. EDGE-READY BY DESIGN: GRAPH_EDGES = [{a, b, w}] (tickers,
+// weight 0..1). Today it is empty; when relationship extraction lands (filings scraping), edges become
+// forceLink springs that pull related companies together and draw as lines — the sector clustering
+// automatically weakens to a prior so TOPOLOGY, not geography, organizes the picture.
+let GRAPH_EDGES = [];
+let _graphSim = { key: "", pos: new Map() };       // settled positions per ticker — the layout re-runs ONLY when the node set / pane size / edges change; scrubbing just re-sizes circles in place (stability = readability)
+let _graphZoomB = null, _graphZoomT = null;        // zoom behavior + last transform, surviving redraws
+function drawGraphView(i, env) {
+  const el = $("graphmap"), W = el.clientWidth, H = el.clientHeight;
+  if (!W || !H) { return; }                        // parked behind another tab -> nothing to draw (fronting the tab re-renders)
+  const gsvg = d3.select(el);
+  const snap = env.liveWin && _snap.rows ? _snap.rows : null;
+  const nodes = [];
+  for (const s of stocks) {                        // the loaded universe, whatever it is
+    const cap = env.liveWin ? (snap && snap[s.t] && s.shares ? s.shares * snap[s.t][0] : null)
+                            : (s.px[i] != null && s.shares ? s.shares * s.px[i] : null);
+    if (cap == null || cap <= 0) { continue; }     // PIT membership: no price at the cursor date -> no node (same rule as the treemap)
+    const cl = env.liveWin ? (env.colorM.liveColor || env.colorM.live)(s, snap ? snap[s.t] : null) : (env.colorM.colorFn || env.colorM.fn)(s, i, env.colorW);
+    nodes.push({ t: s.t, s, cap, cl });
+  }
+  if (!nodes.length) { gsvg.selectAll("*").remove(); return; }
+  const totCap = d3.sum(nodes, n => n.cap);
+  const kr = Math.sqrt(0.24 * W * H / (Math.PI * totCap));   // AREA ∝ cap (radius ∝ √cap), total ink ≈ 24% of the pane no matter how many nodes — the invariant that keeps 500 or 5000 readable
+  for (const n of nodes) { n.r = Math.max(1.6, kr * Math.sqrt(n.cap)); }
+  const key = W + "x" + H + "|" + GRAPH_EDGES.length + "|" + nodes.map(n => n.t).join(",");
+  if (_graphSim.key !== key) {
+    if (_graphSim.w && (_graphSim.w !== W || _graphSim.h !== H)) {   // pane resized: RESCALE the cached positions into the new geometry first — a warm start across a doubled pane otherwise leaves the old blob stranded (weak cluster forces can't drag it far in a finite settle)
+      const fx = W / _graphSim.w, fy = H / _graphSim.h;
+      for (const p of _graphSim.pos.values()) { p.x *= fx; p.y *= fy; }
+    }
+    const secs = [...new Set(nodes.map(n => n.s.sector))].sort();
+    const cx = {}, cy = {}, Rx = W / 3.4, Ry = H / 3.1;
+    secs.forEach((sec, k) => { const a = 2 * Math.PI * k / secs.length - Math.PI / 2; cx[sec] = W / 2 + Rx * Math.cos(a); cy[sec] = H / 2 + Ry * Math.sin(a); });   // sector centroids on an ellipse matched to the PANE's aspect — a wide pane spreads the clusters wide instead of packing a round blob in the middle
+    for (const n of nodes) { const p = _graphSim.pos.get(n.t); n.x = p ? p.x : cx[n.s.sector] + (Math.random() - 0.5) * 50; n.y = p ? p.y : cy[n.s.sector] + (Math.random() - 0.5) * 50; }   // warm start: survivors keep their place, newcomers appear at their sector
+    const sim = d3.forceSimulation(nodes)
+      .force("x", d3.forceX(n => cx[n.s.sector]).strength(GRAPH_EDGES.length ? 0.02 : 0.05))
+      .force("y", d3.forceY(n => cy[n.s.sector]).strength(GRAPH_EDGES.length ? 0.03 : 0.08))
+      .force("col", d3.forceCollide(n => n.r + 1.4).iterations(2));
+    if (GRAPH_EDGES.length) {
+      const idx = new Map(nodes.map(n => [n.t, n]));
+      const links = GRAPH_EDGES.filter(e => idx.has(e.a) && idx.has(e.b)).map(e => ({ source: e.a, target: e.b, w: e.w == null ? 1 : e.w }));
+      sim.force("link", d3.forceLink(links).id(n => n.t).distance(l => l.source.r + l.target.r + 14).strength(l => 0.25 * l.w));
+    }
+    sim.stop();
+    for (let k = 0; k < 220; k++) { sim.tick(); }  // settle SYNCHRONOUSLY: no rAF dependence (headless-safe), no per-frame churn
+    _graphSim.pos = new Map(nodes.map(n => [n.t, { x: n.x, y: n.y }]));
+    _graphSim.key = key; _graphSim.w = W; _graphSim.h = H;
+  } else {
+    for (const n of nodes) { const p = _graphSim.pos.get(n.t); if (p) { n.x = p.x; n.y = p.y; } }
+  }
+  gsvg.selectAll("*").remove();
+  const root = gsvg.append("g").attr("class", "groot");
+  if (!_graphZoomB) { _graphZoomB = d3.zoom().scaleExtent([0.4, 12]).on("zoom", e => { _graphZoomT = e.transform; gsvg.select("g.groot").attr("transform", e.transform); }); }
+  gsvg.call(_graphZoomB);
+  if (_graphZoomT) { root.attr("transform", _graphZoomT); gsvg.call(_graphZoomB.transform, _graphZoomT); }   // keep behavior state and DOM in sync across redraws, or the first wheel after a redraw snaps to identity
+  if (GRAPH_EDGES.length) {                        // edges under the nodes
+    const pos = _graphSim.pos;
+    root.append("g").selectAll("line").data(GRAPH_EDGES.filter(e => pos.has(e.a) && pos.has(e.b))).join("line")
+      .attr("x1", e => pos.get(e.a).x).attr("y1", e => pos.get(e.a).y)
+      .attr("x2", e => pos.get(e.b).x).attr("y2", e => pos.get(e.b).y)
+      .attr("stroke", "#5c6672").attr("stroke-width", e => 0.6 + 1.6 * (e.w == null ? 1 : e.w)).attr("opacity", 0.45);
+  }
+  const fmtCl = n => n.cl == null ? "—" : (env.colorKey === "pe" ? (2 ** n.cl).toFixed(2) + "× sector" : fmt(env.colorKey, n.cl));
+  const g = root.append("g").selectAll("g").data(nodes).join("g").attr("class", "gnode").attr("transform", n => `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`);
+  g.append("circle").attr("r", n => n.r.toFixed(1))
+    .attr("fill", n => n.cl == null ? "#39424e" : env.color(n.cl))
+    .attr("stroke", "#0d1117").attr("stroke-width", 0.6).style("cursor", "pointer")
+    .on("mousemove", (e, n) => { tip.innerHTML = `<b>${n.t}</b> &middot; ${n.s.name}<br><span class="muted">${n.s.sector}</span><br>cap $${d3.format(".3~s")(n.cap).replace("G", "B")}<br>${env.colorM.label}: ${fmtCl(n)}`; placeTip(e); })
+    .on("mouseleave", () => tip.style.opacity = 0)
+    .on("click", (e, n) => { chartAtCursor(n.t); });   // same single hand-off as a treemap tile: chart's concerned date/ticker only, never its period
+  g.filter(n => n.r > 9).append("text").attr("text-anchor", "middle").attr("dy", "0.35em")
+    .attr("font-size", n => Math.max(8, Math.min(n.r * 0.7, 15))).attr("pointer-events", "none")
+    .attr("fill", n => textColor(n.cl == null ? "#39424e" : env.color(n.cl)))
+    .text(n => n.t);
+}
+const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, graph: { title: "Graph", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" } };
-const DOCK_EL = { map: () => $("map"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane") };
-let _dockOpen = { map: true, chart: false, rank: false, events: false, portfolio: false };     // presence of the dockable panels (strategy presence = showSide); persisted
+const DOCK_EL = { map: () => $("map"), graph: () => $("graphmap"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane") };
+let _dockOpen = { map: true, graph: false, chart: false, rank: false, events: false, portfolio: false };     // presence of the dockable panels (strategy presence = showSide); persisted
 let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
 let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
+let _dockActiveLeft = null;                        // same memory for the LEFT stack (Treemap/Graph): clicking a graph node opens the chart -> rebuild — without this the stack snapped back to Treemap and the graph vanished mid-use
 let _dockSizes = { mapChart: [0.5, 0.5], main: [0.76, 0.24] };   // remembered split proportions, reapplied when panels open/close
 let dockLayout = null, _dockKey = "";
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
@@ -4549,9 +4670,14 @@ function panelHasContent(id) {                    // false -> show a placeholder
 }
 function dockBuild(open) {                         // canonical tree from which panels are open (Phase 1; drag makes it free-form in Phase 2)
   const left = [];
-  const act = tabs => { const ix = _dockFocusPanel ? tabs.indexOf(_dockFocusPanel) : -1; return ix >= 0 ? ix : 0; };
-  const leftTabs = ["map"].filter(k => open[k]);
-  if (leftTabs.length) { left.push({ t: "stack", active: act(leftTabs), panels: leftTabs }); }
+  const leftTabs = ["map", "graph"].filter(k => open[k]);   // Treemap + Graph share the left stack as sibling views of the universe
+  if (leftTabs.length) {
+    let lx = _dockFocusPanel ? leftTabs.indexOf(_dockFocusPanel) : -1;
+    if (lx < 0 && _dockActiveLeft) { lx = leftTabs.indexOf(_dockActiveLeft); }   // rebuilds keep the view you were on
+    if (lx < 0) { lx = 0; }
+    _dockActiveLeft = leftTabs[lx];
+    left.push({ t: "stack", active: lx, panels: leftTabs });
+  }
   if (open.chart) { left.push({ t: "stack", active: 0, panels: ["chart"] }); }
   const leftNode = left.length === 2 ? { t: "col", slot: "mapChart", sizes: _dockSizes.mapChart.slice(), kids: left } : (left[0] || null);
   const kids = [];
@@ -4570,7 +4696,7 @@ function dockBuild(open) {                         // canonical tree from which 
   return { t: "row", slot: "main", sizes: _dockSizes.main.slice(), kids };
 }
 function dockSync(open) {                          // rebuild the DOM tree when the set of open panels changes OR the chart gains/loses content (placeholder <-> live)
-  const key = [open.map, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live
+  const key = [open.map, open.graph, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live
   if (key === _dockKey && dockLayout) { return; }
   _dockKey = key; dockLayout = dockBuild(open); renderDock();
 }
@@ -4597,7 +4723,8 @@ function dockStack(node) {
     tab.addEventListener("mousedown", () => { if (node.active !== k) {
       node.active = k;
       const pid = node.panels[k];
-      if (pid !== "map" && pid !== "chart") { _dockActiveRight = pid; }   // remember the right-stack choice across rebuilds
+      if (pid === "map" || pid === "graph") { _dockActiveLeft = pid; }    // remember each stack's choice across rebuilds
+      else if (pid !== "chart") { _dockActiveRight = pid; }
       renderDock(); render(); } });
     const x = document.createElement("span"); x.className = "dx"; x.textContent = "✕";
     x.addEventListener("mousedown", e => { e.stopPropagation(); closePanel(pid); });
@@ -4641,6 +4768,7 @@ function dockSplit(node, idx, box) {               // draggable splitter between
 }
 function closePanel(id) {
   if (id === "map") { _dockOpen.map = false; }
+  else if (id === "graph") { _dockOpen.graph = false; }
   else if (id === "chart") { _dockOpen.chart = false; selectedTicker = null; if (_quiz) { _quiz = null; quizBar(); } }
   else if (id === "strategy") { panelOpen = false; }
   else if (id === "rank") { _dockOpen.rank = false; }
@@ -4649,6 +4777,7 @@ function closePanel(id) {
   render(); queueSave();
 }
 $("dockMap").addEventListener("click", () => { _dockOpen.map = !_dockOpen.map; if (_dockOpen.map) { _dockFocusPanel = "map"; } render(); queueSave(); });
+$("dockGraph").addEventListener("click", () => { _dockOpen.graph = !_dockOpen.graph; if (_dockOpen.graph) { _dockFocusPanel = "graph"; } render(); queueSave(); });
 $("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.chart; if (!_dockOpen.chart) { selectedTicker = null; } render(); queueSave(); });
 $("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } render(); queueSave(); });
 $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } render(); queueSave(); });
@@ -4692,8 +4821,9 @@ function render() {
   $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
   if (selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
-  const dockPresent = { map: _dockOpen.map, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio };
+  const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio };
   $("dockMap").classList.toggle("on", dockPresent.map);
+  $("dockGraph").classList.toggle("on", dockPresent.graph);
   $("dockChart").classList.toggle("on", dockPresent.chart);
   $("dockRank").classList.toggle("on", dockPresent.rank);
   $("dockEvents").classList.toggle("on", dockPresent.events);
@@ -4865,6 +4995,8 @@ function render() {
   }
   }   // end else (rows present)
   }   // end if (dockPresent.map)
+
+  if (dockPresent.graph) { drawGraphView(i, { liveWin, colorW, colorM, colorKey, color }); }   // the graph view rides the same cursor date + color metric as the treemap
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   let stockLegs = [];

@@ -324,6 +324,39 @@
         `12-tick burst ${Math.round(burstMs)}ms` + (deferred ? ", render deferred" : " — renders ran inline") + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
+  // 14c — graph view: opened via the REAL dock button -> one circle per PIT universe member,
+  // AREA ∝ market cap asserted in the unit the user sees (r-ratio == √cap-ratio), node click = the
+  // same chart hand-off as a treemap tile; close restores the treemap tab
+  await step("graph view: nodes, area ∝ cap, click hand-off", async () => {
+    const sl = $("slider"), slWas = sl.value;
+    sl.value = Math.max(0, dates.length - 30); sl.dispatchEvent(new Event("input", { bubbles: true }));   // a fixed HISTORICAL date: caps come from px[i], not the live snapshot
+    if (_dockOpen.graph) { click($("dockGraph")); paint(); }   // normalize: the restored view may already have the graph open — the toggle would otherwise CLOSE it
+    click($("dockGraph")); paint();
+    const okDraw = await until(() => $("graphmap").querySelectorAll("g.gnode").length > 300, 15000);
+    const i0 = +sl.value;
+    const rs = {};
+    for (const nd of $("graphmap").querySelectorAll("g.gnode")) { const tx = nd.querySelector("text"), c = nd.querySelector("circle"); if (tx && c) { rs[tx.textContent] = +c.getAttribute("r"); } }
+    const tks = Object.keys(rs);
+    let ratioOK = false, note = "";
+    if (tks.length >= 2) {
+      const [a, b] = [tks[0], tks[tks.length - 1]];
+      const sA = stocks.find(s => s.t === a), sB = stocks.find(s => s.t === b);
+      const want = Math.sqrt((sA.shares * sA.px[i0]) / (sB.shares * sB.px[i0])), got = rs[a] / rs[b];
+      ratioOK = Math.abs(got / want - 1) < 0.05;
+      note = `${$("graphmap").querySelectorAll("g.gnode").length} nodes · ${a}/${b} r-ratio ${got.toFixed(2)} vs √cap ${want.toFixed(2)}`;
+    }
+    const nd0 = [...$("graphmap").querySelectorAll("g.gnode")].find(n => n.querySelector("text"));
+    if (!nd0) { throw new Error("no labeled graph nodes drawn (pane " + $("graphmap").clientWidth + "x" + $("graphmap").clientHeight + ")"); }
+    const tk0 = nd0.querySelector("text").textContent;
+    nd0.querySelector("circle").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+    paint();
+    const clicked = await until(() => selectedTicker === tk0 && _dockOpen.chart, 8000);
+    click($("dockGraph")); paint();                       // close the graph tab again
+    sl.value = slWas; sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
+    log(okDraw && ratioOK && clicked, "graph view: nodes, area ∝ cap, click hand-off",
+        note + (clicked ? ` · click -> ${tk0} charted` : " — node click did not open the chart"));
+  });
+
   // 15 — no uncaught errors anywhere in the run
   log(!errs.length, "no uncaught JS errors", errs.join(" · "));
 
