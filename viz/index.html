@@ -5,6 +5,7 @@
 <script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <script>document.write('<scr' + 'ipt src="breakout_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the breakout study's replay trades; 404 is fine (strategy just sits flat) -->
+<script>document.write('<scr' + 'ipt src="dvolspike_green_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the GREEN $vol-spike study's replay trades (researchv2/dvolspike_green_study.py --emit-trades); 404 is fine -->
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
@@ -731,40 +732,16 @@ const STRATEGIES = {
   breakoutReplay: {                          // EXACT replay of the breakout study's winning variant (E1 hold60): the 921 trades simulated in researchv2/breakout_sim.py, loaded from viz/breakout_trades.js (regenerate with the sim if missing). Close-basis replay — entry/exit days settle at the close instead of the study's opens/stops, so the equity curve is a near-exact approximation; the TRADES are the study's own.
     label: "breakout study · replay",
     basket: true,
+    replay: () => window.BREAKOUT_TRADES,    // study-replay: fixed trades, no knobs; the TRADE LIST (not holdings) is its natural view
     warmup: () => 0,
-    prep: () => {
-      const BT = window.BREAKOUT_TRADES;
-      if (!BT || !BT.trades || !BT.trades.length) { return () => CASH; }   // trades file not generated on this machine -> flat (run researchv2/breakout_sim.py, then the emit step)
-      const DI = new Map(dates.map((d, i) => [d, i]));
-      const N = dates.length, wts = new Array(N).fill(null);
-      const entriesAt = {}, exitsAt = {};            // exact SHARES-AND-CASH accounting with the study's own fill prices — static weight fractions would compound differently than the study's buy-and-hold dollars
-      for (const tr of BT.trades) {
-        const e = DI.get(tr.entryDate); if (e == null) { continue; }
-        const x = tr.exitDate != null ? DI.get(tr.exitDate) : null;
-        (entriesAt[e] = entriesAt[e] || []).push(tr);
-        (exitsAt[x == null ? N - 1 : x] = exitsAt[x == null ? N - 1 : x] || []).push(tr);
-      }
-      let cash = 1, eq = 1; const pos = new Map();   // ticker+entryDate key -> { tk, shares }
-      for (let j = 0; j < N; j++) {
-        for (const tr of (exitsAt[j] || [])) {       // exits first, at the study's exit fill
-          const key = tr.ticker + "|" + tr.entryDate, p = pos.get(key);
-          if (p) { cash += p.shares * tr.exitPx; pos.delete(key); }
-        }
-        for (const tr of (entriesAt[j] || [])) {     // entries at the study's entry fill, sized as its fraction of CURRENT equity
-          const dollars = tr.weight * eq;
-          pos.set(tr.ticker + "|" + tr.entryDate, { tk: tr.ticker, shares: dollars / tr.entryPx });
-          cash -= dollars;
-        }
-        let mv = 0; const w = {};
-        for (const p of pos.values()) {
-          const inst = INSTR[p.tk], px = inst && inst.px ? inst.px[j] : null;
-          if (px != null) { const v = p.shares * px; mv += v; w[p.tk] = (w[p.tk] || 0) + v; }
-        }
-        eq = cash + mv;
-        if (mv > 0 && eq > 0) { for (const tk in w) { w[tk] /= eq; } wts[j] = w; }   // true daily fractions of equity -> the engine's compounding now matches the study's
-      }
-      return (i) => wts[i] || CASH;
-    },
+    prep: () => replayWeights(window.BREAKOUT_TRADES),
+  },
+  dvolGreenReplay: {                         // EXACT replay of the GREEN $vol-spike study (researchv2/dvolspike_green_study.py --emit-trades -> viz/dvolspike_green_trades.js). Entry = the study's own open fill; exit = the study's own CLOSE fill 3 sessions later — and because that close IS the daily bar the engine marks at, this replay's fills need no approximation. The study FAILED out-of-sample; the curve rises only because the market did.
+    label: "green $vol spike · replay",
+    basket: true,
+    replay: () => window.DVOL_GREEN_TRADES,
+    warmup: () => 0,
+    prep: () => replayWeights(window.DVOL_GREEN_TRADES),
   },
   mom121: {                                  // long-only 12-1 cross-sectional momentum, top-N equal-weight, monthly, vol-targeted
     label: "12-1 momentum basket",
@@ -1100,7 +1077,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? basketLegs(held, a, b, PF) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
+  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
   _btKey = key;
   return _bt;
 }
@@ -1121,7 +1098,7 @@ function updateHUD(bt, i) {
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades} ${_basket ? "rebalances · " + (STRATEGIES[$("strategy").value].reb || "monthly") + (document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "rebalances · " + (STRATEGIES[$("strategy").value].reb || "monthly") + (document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -1130,6 +1107,11 @@ function updateHUD(bt, i) {
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
       ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
+  } else if (_sk === "dvolGreenReplay" && window.DVOL_GREEN_TRADES) {   // headline = the STUDY's own verdict per window, read from the published reports; the curve is not the result
+    const _B = window.DVOL_GREEN_TRADES;
+    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth</b> (judge ${_B.judge}, ${_B.hold}d hold): ` +
+      _B.windows.map(w => `<span title="${w.from} .. ${w.to} &middot; ${w.n} days &middot; ${w.report}">${w.label}: <b>${w.m >= 0 ? "+" : ""}${w.m.toFixed(2)}pp</b> t=${w.t >= 0 ? "+" : ""}${w.t.toFixed(2)} <b style="color:${w.pass ? "#13c08a" : "#ff6b6b"}">${w.pass ? "PASS" : "FAIL"}</b></span>`).join(" &nbsp;&middot;&nbsp; ") +
+      `<div class="muted" style="font-size:10px">${_B.trades.length} trades &middot; ${_B.sizing}.<br>Active ${_B.trades[0].entryDate} &rarr; ${_B.trades[_B.trades.length - 1].entryDate} &mdash; <b>flat cash outside that span</b>, so a full-history SPY line is not a comparison; zoom to the span to read it. The curve is NOT the result: it rises because the market rose. The edge is curve&nbsp;&minus;&nbsp;SPY, and out-of-sample it is zero.</div></div>`;
   } else if (_sk === "breakoutReplay" && window.BREAKOUT_TRADES && BREAKOUT_TRADES.stats) {   // the replay's HEADLINE is the STUDY's own numbers (the drawn curve is a close-basis approximation and must not be read as the result)
     const st = BREAKOUT_TRADES.stats;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth:</b> ` +
@@ -1188,6 +1170,173 @@ function tradeLegs(held, a, b, PF, fills) {     // holding legs within [a,b] (pr
     }
   }
   return legs;
+}
+// ---- study replays: the trades are FIXED by the study; the app must not re-derive them ----
+// Shared by every strategy with a replay() hook. Exact SHARES-AND-CASH accounting using the
+// study's own fill prices — static weight fractions would compound differently than the
+// study's dollars. Returns a day -> weights schedule for the engine.
+function replayWeights(BT) {
+  if (!BT || !BT.trades || !BT.trades.length) { return () => CASH; }   // blob not generated on this machine -> flat (run the study with --emit-trades)
+  const DI = new Map(dates.map((d, i) => [d, i]));
+  const N = dates.length, wts = new Array(N).fill(null);
+  const entriesAt = {}, exitsAt = {};
+  for (const tr of BT.trades) {
+    const e = DI.get(tr.entryDate); if (e == null) { continue; }
+    const x = tr.exitDate != null ? DI.get(tr.exitDate) : null;
+    (entriesAt[e] = entriesAt[e] || []).push(tr);
+    (exitsAt[x == null ? N - 1 : x] = exitsAt[x == null ? N - 1 : x] || []).push(tr);
+  }
+  let cash = 1, eq = 1; const pos = new Map();   // ticker+entryDate key -> { tk, shares }
+  for (let j = 0; j < N; j++) {
+    for (const tr of (exitsAt[j] || [])) {       // exits first, at the study's exit fill
+      const key = tr.ticker + "|" + tr.entryDate, p = pos.get(key);
+      if (p) { cash += p.shares * tr.exitPx; pos.delete(key); }
+    }
+    for (const tr of (entriesAt[j] || [])) {     // entries at the study's entry fill, sized as its fraction of CURRENT equity
+      const dollars = tr.weight * eq;
+      pos.set(tr.ticker + "|" + tr.entryDate, { tk: tr.ticker, shares: dollars / tr.entryPx });
+      cash -= dollars;
+    }
+    let mv = 0; const w = {};
+    for (const p of pos.values()) {
+      const inst = INSTR[p.tk], px = inst && inst.px ? inst.px[j] : null;
+      if (px != null) { const v = p.shares * px; mv += v; w[p.tk] = (w[p.tk] || 0) + v; }
+    }
+    eq = cash + mv;
+    if (mv > 0 && eq > 0) { for (const tk in w) { w[tk] /= eq; } wts[j] = w; }   // true daily fractions of equity -> the engine's compounding matches the study's
+  }
+  return (i) => wts[i] || CASH;
+}
+// The study's OWN trades, verbatim — NOT reconstructed from the weight schedule. basketLegs()
+// would re-price the exit at the open of the day the name drops OUT of the weights; the study
+// sold at the CLOSE of the day before. Reconstructing would print a different price and return
+// than the report does (SMCI 2025-07-29: study 59.73 -> 56.64 = -5.17%; reconstructed would say
+// 58.16 = -2.63%). The report is the truth; these legs ARE the report's rows.
+function replayLegs(BT, a, b) {
+  if (!BT || !BT.trades) { return []; }
+  const DI = new Map(dates.map((d, i) => [d, i])), legs = [];
+  for (const tr of BT.trades) {
+    const e = DI.get(tr.entryDate); if (e == null || e < a || e > b) { continue; }
+    const xi = tr.exitDate != null ? DI.get(tr.exitDate) : null;
+    const isOpen = xi == null || xi > b;         // still held at the window edge -> mark to latest, tagged ·open
+    const outIdx = isOpen ? b : xi;
+    const s = INSTR[tr.ticker];
+    const outPrice = isOpen ? (s && s.px ? s.px[b] : null) : tr.exitPx;
+    legs.push({ ticker: tr.ticker, inIdx: e, inDate: tr.entryDate, inPrice: tr.entryPx,
+                outIdx, outDate: dates[outIdx], outPrice,
+                ret: isOpen ? ((tr.entryPx > 0 && outPrice != null) ? outPrice / tr.entryPx - 1 : null) : tr.ret,
+                open: isOpen });
+  }
+  return legs.sort((x, y) => x.inIdx - y.inIdx);
+}
+// A benchmark's minute bars, aggregated at the stock's OWN bar size and aligned bar-for-bar
+// via the shared _ibucket keys (the same contract drawIntradayBench uses).
+// "bars" comes from the caller: ensureVP for a single name, _vpBars for the parallel sector fetch.
+function _alignedIntraCloses(bars, agg, min, im) {
+  const bagg = aggIntraday(bars, im), byKey = new Map();
+  for (let k = 0; k < bagg.n; k++) { byKey.set(_ibucket(_etParts(bars.t[bagg.mi[k]]), im), bagg.c[k]); }   // aggIntraday returns no t -- mi indexes back into the source minutes
+  const out = new Array(agg.n).fill(null);
+  for (let j = 0; j < agg.n; j++) {
+    const v = byKey.get(_ibucket(_etParts(min.t[agg.mi[j]]), im));
+    out[j] = v == null ? null : v;
+  }
+  return out;
+}
+let _secColsCache = { k: null, v: null }, _spyColCache = { k: null, v: null };   // one slot: the chart shows one stock at one bar size
+function _vpKey(tk, aDate, bDate) { return tk + "|" + aDate + "|" + bDate + "|" + (ethOn() ? 1 : 0); }
+// The sector composite needs ~100 names' minutes. Keying that fetch on the exact visible window
+// would refetch ALL of them on every pan/zoom (the window is part of the cache key) -- an API
+// storm per gesture. Snap the window OUTWARD to month bounds so panning inside a month is a
+// cache hit. A wider bench window is harmless: bars align by _ibucket KEY, so surplus buckets
+// simply match no stock bar.
+function _secSpan(sa, sb) {
+  const a = dates[sa].slice(0, 8) + "01";
+  const d = new Date(dates[sb].slice(0, 4) + "-" + dates[sb].slice(5, 7) + "-01T00:00:00Z");
+  d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0);          // last day of sb's month
+  const last = dates[dates.length - 1];
+  const b = d.toISOString().slice(0, 10);
+  return [a, b > last ? last : b];
+}
+// Intraday residual benchmark, at the chart's own bar size. rspy/rbeta -> SPY's own minutes.
+// rsec -> the equal-weight sector composite, which needs minute bars for EVERY name in the
+// sector: fetched in PARALLEL via _secMinutes (ensureVP's single debounce slot would serialize
+// them) and reported as loading until they land -- the same progressive contract as the sector stack.
+function _intraBenchRet(kind, inst, agg, min, im, sa, sb) {
+  const [wa, wb] = _secSpan(sa, sb);              // month-snapped for BOTH benchmarks: stable across pans
+  if (kind !== "rsec") {
+    // _secMinutes, not ensureVP: ensureVP is a SINGLE debounce slot, so the stock's own
+    // volume-profile request displaces SPY's and the line never resolves.
+    const kk = _vpKey("SPY", wa, wb);
+    if (_vpErr[kk]) { return { err: "SPY minutes: " + _vpErr[kk] }; }
+    if (!_vpBars[kk]) { _secMinutes("SPY", wa, wb); return { wait: "fetching SPY minutes…" }; }
+    const bk = "SPY|" + im + "|" + wa + "|" + wb + "|" + agg.n + "|" + (agg.n ? min.t[agg.mi[0]] : 0);
+    if (_spyColCache.k !== bk) { _spyColCache = { k: bk, v: _alignedIntraCloses(_vpBars[kk], agg, min, im) }; }   // memoised: re-aggregating SPY per frame is the same trap as the sector
+    const c = _spyColCache.v;
+    return { fn: (i) => _dRet(c, i) };
+  }
+  const names = stocks.filter(x => x.sector === inst.sector).map(x => x.t);
+  // MEMOISE the aligned columns. Rebuilding them per draw meant ~100 aggIntraday passes over
+  // full minute arrays on EVERY frame -- enough to wedge the tab during a pan. The result
+  // depends only on (sector, bar size, fetch window, the stock's own bucket layout).
+  const ck = inst.sector + "|" + im + "|" + wa + "|" + wb + "|" + agg.n + "|" + (agg.n ? min.t[agg.mi[0]] : 0);
+  if (_secColsCache.k === ck) { return _secColsCache.v; }
+  // PASS 1 -- resolve availability ONLY. Aligning the already-loaded names here would redo that
+  // work on every redraw and throw it away (each landing fetch triggers a redraw, so 109 arrivals
+  // meant ~6000 aggregation passes and a wedged tab). Do no work until every name is in.
+  const have = []; let pending = 0;
+  for (const tk of names) {
+    const kk = _vpKey(tk, wa, wb);
+    if (_vpErr[kk]) { continue; }                  // a name whose minutes failed just drops out of the composite
+    if (!_vpBars[kk]) { _secMinutes(tk, wa, wb); pending++; continue; }   // one ticker per call -- _secMinutes fires them in parallel
+    have.push(kk);
+  }
+  if (pending) { return { wait: "fetching sector minutes " + have.length + "/" + names.length + "…" }; }   // NOT cached: must re-evaluate as fetches land
+  // PASS 2 -- everything is in: align once, then cache.
+  const cols = have.map(kk => _alignedIntraCloses(_vpBars[kk], agg, min, im));
+  const res = (cols.length < 3) ? { err: "sector minutes unavailable" }
+            : { fn: (i) => {                       // equal-weight sector bar return (PIT: only names with both bars), mirroring sectorRets' >=3 rule
+                let sum = 0, n = 0;
+                for (const c of cols) { const r = _dRet(c, i); if (r != null) { sum += r; n++; } }
+                return n >= 3 ? sum / n : null;
+              } };
+  _secColsCache = { k: ck, v: res };
+  return res;
+}
+// ---- THE overlay list. ONE copy, every bar size. ------------------------------------------
+// There used to be three near-identical copies of this loop (daily / weekly-monthly / intraday).
+// Every new indicator had to be added to all three, and forgetting one failed SILENTLY -- which
+// is exactly how vs-SPY / vs-sector / vs-market ended up invisible on every non-daily chart
+// while still appearing in the indicator list. Add an indicator here and it works everywhere.
+//
+// ctx supplies only what genuinely differs per path:
+//   bars   - the displayed closes (daily px, or the aggregated candles' closes)
+//   a, b   - visible bar range, in BAR space
+//   vwap() - each candle's own volume-weighted average price, in bar space
+//   rvwap()/nvwap() - single-level lines (computed on daily bars for exactness where needed)
+//   resid(kind) - {arr} in BAR space | {wait:"..."} while data loads | null if unavailable
+function buildOverlays(ctx) {
+  const lines = [], bars = ctx.bars, a = ctx.a, b = ctx.b;
+  for (const d of activeInds) {
+    if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaDisplay(bars, d.period), color: d.color, w: 1.3 }); }
+    else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(bars, d.period), color: d.color, w: 1.3 }); }
+    else if (d.key === "kama") { lines.push({ name: "KAMA" + d.period, arr: kamaSeries(bars, d.period), color: d.color, w: 1.3 }); }
+    else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(bars, hn), color: d.color, w: 1.3 }); }   // window-relative
+    else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(bars, d.period), color: d.color, w: 1.3 }); }
+    else if (d.key === "vwap") { lines.push({ name: "bar VWAP", arr: ctx.vwap(), color: d.color, w: 1.3 }); }
+    else if (d.key === "rvwap") { const rv = ctx.rvwap(); if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, rv), color: d.color, w: 1.3, dash: "6,3" }); } }
+    else if (d.key === "nvwap") { const nv = ctx.nvwap(); if (nv != null) { lines.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, nv), color: d.color, w: 1.3, dash: "2,3" }); } }
+    else if (d.key === "poly") { pushPoly(lines, bars, d.period, d.color); }
+    else if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec") {   // residual price: rebased to the view's left edge -> "what price would be on its own moves"
+      const r = ctx.resid(d.key);
+      if (r && r.wait) { lines.push({ name: indLabel(d) + " · " + r.wait, arr: new Array(bars.length).fill(null), color: d.color, w: 1.2, dash: "4,3" }); continue; }   // never silent: say it is loading
+      if (!r || !r.arr) { continue; }
+      const idx = r.arr;
+      let base = null;
+      for (let t = Math.max(0, a); t <= b; t++) { if (idx[t] != null && bars[t] != null) { base = bars[t] / idx[t]; break; } }
+      if (base != null) { lines.push({ name: indLabel(d), arr: idx.map(v => v != null ? v * base : null), color: d.color, w: 1.2, dash: "4,3" }); }
+    }
+  }
+  return lines;
 }
 function basketLegs(held, a, b, PF) {           // per-NAME holding legs inside a basket: a leg opens when the name enters the weights, closes when it drops out
   PF = PF || "o";
@@ -1988,14 +2137,16 @@ function sectorRets(sec) {                        // equal-weight daily return o
   for (let i = 1; i < N; i++) { if (cnt[i] >= 3) { out[i] = sum[i] / cnt[i]; } }
   _secRetCache[sec] = out; return out;
 }
-function residSeries(inst, kind) {                // cumulative residual-return index for one stock
-  const ck = kind + "|" + inst.t, hit = _residCache[ck]; if (hit) { return hit; }
-  const N = dates.length, out = new Array(N).fill(null), spy = BENCH.SPY && BENCH.SPY.px;
-  const bench = kind === "rsec" ? sectorRets(inst.sector) : null;
+// Residual index over ANY bar series. bars = the displayed closes; benchRet(i) = the
+// benchmark's return INTO bar i, aligned BAR-FOR-BAR. Nothing here knows about days: the same
+// code runs on daily, weekly/monthly and intraday candles. β's 60/252 are SAMPLE sizes (bars),
+// not calendar spans — the estimator only cares how many observations it has.
+function residBars(bars, benchRet, kind) {
+  const N = bars.length, out = new Array(N).fill(null);
   let idx = null, win = [], sI = 0, sM = 0, sIM = 0, sMM = 0;   // rolling-β running sums (rbeta)
   for (let i = 1; i < N; i++) {
-    const ri = _dRet(inst.px, i);
-    const rm = kind === "rsec" ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null);
+    const ri = _dRet(bars, i);
+    const rm = benchRet(i);
     if (ri == null || rm == null) { out[i] = idx; continue; }
     let beta = 1;
     if (kind === "rbeta") {
@@ -2009,7 +2160,24 @@ function residSeries(inst, kind) {                // cumulative residual-return 
     idx = (idx == null ? 1 : idx) * (1 + (ri - beta * rm));
     out[i] = idx;
   }
+  return out;
+}
+// The DAILY residual (the original meaning), cached per stock+kind.
+function residSeries(inst, kind) {
+  const ck = kind + "|" + inst.t, hit = _residCache[ck]; if (hit) { return hit; }
+  const spy = BENCH.SPY && BENCH.SPY.px, bench = kind === "rsec" ? sectorRets(inst.sector) : null;
+  const out = residBars(inst.px, (i) => kind === "rsec" ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null), kind);
   _residCache[ck] = out; return out;
+}
+// Weekly/monthly: the residual is a CUMULATIVE INDEX, so aggregating it is just SAMPLING it at
+// each bucket's last day — exact, no recomputation, no benchmark re-aggregation.
+function residAggDaily(inst, kind, agg, sb) {
+  const d = residSeries(inst, kind), out = new Array(agg.n).fill(null);
+  for (let j = 0; j < agg.n; j++) {
+    const last = (j + 1 < agg.n ? agg.si[j + 1] - 1 : Math.min(sb, d.length - 1));
+    out[j] = (last >= 0 && last < d.length) ? d[last] : null;
+  }
+  return out;
 }
 function wmaSeries(arr, period) {                  // linearly-weighted MA (newest weighs most); null during warm-up, carries through data gaps
   const out = new Array(arr.length).fill(null); let last = null;
@@ -2742,24 +2910,22 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const agg = _intra.agg, min = _intra.min;
   const rawVa = _intra.view.a;                     // may be NEGATIVE: the birth view keeps its span by showing pre-data emptiness to the left — the PANES' x-domain starts there, data lookups clamp to 0
   const va = Math.max(0, rawVa), vb = Math.min(agg.n - 1, _intra.view.b);
-  const ind = [];                                  // EMA/SMA/poly overlays on the aggregated intraday closes (EMA20 on a 2h chart = the last 20 two-hour bars)
-  for (const d of activeInds) {
-    if (d.key === "ema") { ind.push({ name: "EMA" + d.period, arr: emaDisplay(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "sma") { ind.push({ name: "SMA" + d.period, arr: smaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "kama") { ind.push({ name: "KAMA" + d.period, arr: kamaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "hull") { const hn = Math.max(4, Math.round((vb - va + 1) / 8)); ind.push({ name: "Hull·" + hn, arr: hullSeries(agg.c, hn), color: d.color, w: 1.3 }); }   // window-relative
-    else if (d.key === "kalman") { ind.push({ name: "Kalman" + d.period, arr: kalmanSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "vwap") { ind.push({ name: "bar VWAP", arr: agg.vw, color: d.color, w: 1.3 }); }   // each candle's OWN volume-weighted average price (exact: volume-weighted across the bucket's minutes) — where the bar's business was actually done
-    else if (d.key === "rvwap") { const rv = rangeVwapValue(agg.v, agg.vw, agg.c, va, vb); if (rv != null) { ind.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(agg.c.length, va, vb, rv), color: d.color, w: 1.3, dash: "6,3" }); } }   // ONE line: the VWAP of everything traded in the visible window
-    else if (d.key === "nvwap") {                  // net $VWAP as of the visible right edge: all full days BEFORE the edge's day + that day's buckets up to the edge — no lookahead into its afternoon
+  const ind = buildOverlays({                     // ONE list, shared with the daily + weekly/monthly paths
+    bars: agg.c, a: va, b: vb,
+    vwap: () => agg.vw,                            // each candle's OWN VWAP (volume-weighted across the bucket's minutes)
+    rvwap: () => rangeVwapValue(agg.v, agg.vw, agg.c, va, vb),
+    nvwap: () => {                                 // all full days BEFORE the edge's day + that day's buckets up to the edge -- no lookahead
       const eDay = _etParts(min.t[agg.mi[vb]]).date;
       let j0 = vb; while (j0 > 0 && _etParts(min.t[agg.mi[j0 - 1]]).date === eDay) { j0--; }
       const dAcc = dollarVwapAcc(inst.vol, inst.vw, inst.px, 0, dateIdx(eDay) - 1), mAcc = dollarVwapAcc(agg.v, agg.vw, agg.c, j0, vb);
-      const nv = (dAcc.sw + mAcc.sw / 1e6) > 0 ? (dAcc.sd + mAcc.sd / 1e6) / (dAcc.sw + mAcc.sw / 1e6) : null;   // minute vols are raw shares, daily vols are MILLIONS (data.js unit) — blend in one unit or the prefix drowns
-      if (nv != null) { ind.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(agg.c.length, va, vb, nv), color: d.color, w: 1.3, dash: "2,3" }); }
-    }
-    else if (d.key === "poly") { pushPoly(ind, agg.c, d.period, d.color); }
-  }
+      return (dAcc.sw + mAcc.sw / 1e6) > 0 ? (dAcc.sd + mAcc.sd / 1e6) / (dAcc.sw + mAcc.sw / 1e6) : null;   // minute vols are raw shares, daily vols are MILLIONS
+    },
+    resid: (kind) => {
+      const b = _intraBenchRet(kind, inst, agg, min, im, sa, sb);
+      if (b.wait || b.err) { return { wait: b.wait || b.err }; }
+      return { arr: residBars(agg.c, b.fn, kind) };
+    },
+  });
   let earnX = null, macroX = null;                 // earnings + macro events mapped onto the intraday bars
   if (($("showEarn").checked && inst.earn && inst.earn.length) || $("showMacro").checked) {
     const dayFirst = {}, barDay = [], barMin = [];
@@ -3435,17 +3601,13 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if (a === 0 && sa < agg.si[0]) { a = -Math.ceil((agg.si[0] - sa) / _unitDays); }   // the window starts BEFORE the first bucket (a birth view on 1Y+/Max): keep the full period width as NEGATIVE empty slots — the first weekly/monthly candle stays at the very right instead of the frame collapsing to the data
   const b = agg.n - 1, vm = $("viewMode").value, useCandle = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
   const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }];
-  for (const d of activeInds) {                    // EMA/SMA/poly computed on the aggregated closes (what's displayed)
-    if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaDisplay(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "kama") { lines.push({ name: "KAMA" + d.period, arr: kamaSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(agg.c, hn), color: d.color, w: 1.3 }); }   // window-relative
-    else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(agg.c, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "vwap") { lines.push({ name: "bar VWAP", arr: agg.vw, color: d.color, w: 1.3 }); }   // each candle's OWN volume-weighted average price (volume-weighted across the days in the bucket)
-    else if (d.key === "rvwap") { const rv = rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb); if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(agg.c.length, Math.max(0, a), b, rv), color: d.color, w: 1.3, dash: "6,3" }); } }   // ONE line: the VWAP of everything traded in the visible window (computed on the DAILY bars for exactness, drawn across the buckets)
-    else if (d.key === "nvwap") { const nv = netDollarVwapValue(inst, sb); if (nv != null) { lines.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(agg.c.length, Math.max(0, a), b, nv), color: d.color, w: 1.3, dash: "2,3" }); } }   // ONE line: dollar-weighted VWAP of ALL trading through the right edge
-    else if (d.key === "poly") { pushPoly(lines, agg.c, d.period, d.color); }
-  }
+  lines.push(...buildOverlays({                   // ONE list, shared with the daily + intraday paths
+    bars: agg.c, a: Math.max(0, a), b,
+    vwap: () => agg.vw,                            // each candle's own VWAP (volume-weighted across the bucket's days)
+    rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),   // on DAILY bars for exactness, drawn across the buckets
+    nvwap: () => netDollarVwapValue(inst, sb),
+    resid: (kind) => ({ arr: residAggDaily(inst, kind, agg, sb) }),   // exact: the daily residual index sampled at each bucket's last day
+  }));
   const earn = ($("showEarn").checked && inst.earn) ? earnToAgg(inst.earn, agg) : null;
   const macro = $("showMacro").checked ? macroToAgg(agg) : null;
   const opts = useCandle ? { lines, candles: { o: agg.o, h: agg.h, l: agg.l, c: agg.c, vw: agg.vw }, hollow: vm === "hollow", gapless: vm === "gapless", xlabels: agg.label }
@@ -3525,23 +3687,13 @@ function drawStock(t, i, a, b, legs) {
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
     else {
     const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles/curves carry OHLC themselves, so drop the close line
-    for (const d of activeInds) {
-      if (d.key === "ema") { lines.push({ name: "EMA" + d.period, arr: emaDisplay(px, d.period), color: d.color, w: 1.3 }); }
-      else if (d.key === "sma") { lines.push({ name: "SMA" + d.period, arr: smaSeries(px, d.period), color: d.color, w: 1.3 }); }
-      else if (d.key === "kama") { lines.push({ name: "KAMA" + d.period, arr: kamaSeries(px, d.period), color: d.color, w: 1.3 }); }
-      else if (d.key === "hull") { const hn = Math.max(4, Math.round((sb - sa + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(px, hn), color: d.color, w: 1.3 }); }   // window-relative: ~1/8 of the visible span, like consol/trend
-      else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(px, d.period), color: d.color, w: 1.3 }); }
-      else if (d.key === "vwap") { lines.push({ name: "bar VWAP", arr: barVwap(inst), color: d.color, w: 1.3 }); }   // each candle's OWN volume-weighted average price
-      else if (d.key === "rvwap") { const rv = rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb); if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(inst.px.length, Math.max(0, sa), sb, rv), color: d.color, w: 1.3, dash: "6,3" }); } }   // ONE line: the VWAP of everything traded in the visible window — the range's average cost basis
-      else if (d.key === "nvwap") { const nv = netDollarVwapValue(inst, sb); if (nv != null) { lines.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(inst.px.length, Math.max(0, sa), sb, nv), color: d.color, w: 1.3, dash: "2,3" }); } }   // ONE line: dollar-weighted VWAP of ALL trading from the first bar through the right edge — moves only when the right edge moves
-      else if (d.key === "poly") { pushPoly(lines, px, d.period, d.color); }   // trailing causal fit (chain derivatives off it for slope/acceleration)
-      else if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec") {   // residual price: rebased to the view's left edge -> "what price would be on its own moves"
-        const idx = residSeries(inst, d.key);
-        let base = null;
-        for (let t = sa; t <= sb; t++) { if (idx[t] != null && px[t] != null) { base = px[t] / idx[t]; break; } }
-        if (base != null) { lines.push({ name: indLabel(d), arr: idx.map(v => v != null ? v * base : null), color: d.color, w: 1.2, dash: "4,3" }); }
-      }
-    }
+    lines.push(...buildOverlays({                 // ONE list, shared with the weekly/monthly + intraday paths
+      bars: px, a: Math.max(0, sa), b: sb,
+      vwap: () => barVwap(inst),
+      rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),
+      nvwap: () => netDollarVwapValue(inst, sb),
+      resid: (kind) => ({ arr: residSeries(inst, kind) }),
+    }));
     if ($("showOpen").checked && inst.o && !useCandle) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // open overlay is redundant once candles show the open
     if ($("strategy").value === "emaTrend" || $("strategy").value === "xover") {    // self-audit: the STRATEGY'S own EMAs (chips may show other periods — these two are what it actually trades on)
       const Wst = +$("stratWindow").value, fN = Math.max(3, Math.round(Wst / 3));
@@ -5175,7 +5327,7 @@ function render() {
   $("dockStrat").disabled = !stratActive;
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
-  $("momRow").style.display = (isBasket && sk !== "breakoutReplay") ? "" : "none";   // basket-size + vol-target controls only for the LIVE basket strategies — the replay's trades are fixed by the study, no knobs apply
+  $("momRow").style.display = (isBasket && !STRATEGIES[sk].replay) ? "" : "none";   // basket-size + vol-target controls only for the LIVE basket strategies — a replay's trades are fixed by the study, no knobs apply
 
   // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
   let a = 0, bEnd = dates.length - 1;
@@ -5363,8 +5515,8 @@ function render() {
     }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
       updateHUD(bt, i);
-      if (bt.basket && sk !== "breakoutReplay") { renderHoldings(bt, i); }   // holdings depend on the cursor date, so re-render every frame
-      else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }   // the breakout replay shows its TRADE LIST (the study's 921 trades), like scalar strategies
+      if (bt.basket && !STRATEGIES[sk].replay) { renderHoldings(bt, i); }   // holdings depend on the cursor date, so re-render every frame
+      else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }   // a study replay shows its TRADE LIST — every trade the study took, with the study's own fills
       drawChart(bt, i, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line

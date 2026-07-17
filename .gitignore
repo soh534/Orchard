@@ -38,3 +38,5 @@ viz/.last_refresh
 .claude/
 viz/.events_cache.json
 viz/breakout_trades.js
+# replay blob: regenerate with researchv2/dvolspike_green_study.py --emit-trades
+viz/dvolspike_green_trades.js
