@@ -334,6 +334,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
+        # Data freshness, surfaced so the browser can SHOW it (data through X, checked Y, state).
+        # refresh.main() writes .data_status.json on every page load; this just serves it back.
+        if self.path.startswith("/datastatus"):
+            f = HERE / ".data_status.json"
+            body = f.read_bytes() if f.exists() else json.dumps({"state": "unknown"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         # The live saved lists — watchlist.txt (every watched name) / monitor.txt (stalking an
         # entry). The viz syncs from these at load so a just-added name shows without a rebuild.
         if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
@@ -645,6 +656,32 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 import edges as ed
                 body = json.dumps({"edges": ed.aggregate(), "at": _edges_last[0]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
+        # Per-SESSION 1-minute money-flow sums for CMF (fine) on daily/weekly/monthly charts:
+        # (date, Σ MFM_min·vol, Σ vol) — the browser rolls the window over these, so the fine CMF
+        # is exact 1-minute attribution WITHOUT shipping raw minutes (a Max view is ~4KB, not ~120MB).
+        if self.path.startswith("/cmfflow"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper()
+            a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
+            eth = (q.get("eth") or ["0"])[0] == "1"
+            try:
+                import polygon_minute
+                with _minute_lock(tk):
+                    rows = polygon_minute.session_flow(tk, a, b, rth=not eth)
+                body = json.dumps({"ticker": tk, "flow": rows}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

@@ -114,6 +114,35 @@ def bars_range(ticker, start, end, key=None, rth=True):
     return res
 
 
+_FLOW_CACHE = {}   # (ticker, start, end, rth) -> per-session sums; computed from the immutable minute cache
+
+
+def session_flow(ticker, start, end, key=None, rth=True):
+    """Per-SESSION 1-minute money-flow sums for CMF (fine). For each RTH date in [start, end]:
+    mfv = Σ(MFM_min · vol_min), vol = Σ vol_min, where MFM = ((c-l)-(h-c))/(h-l). Collapses the
+    minutes to two floats per session so the browser gets EXACT 1-minute-attributed CMF on a
+    daily/weekly/monthly chart without shipping the raw minutes (a Max view is ~4KB, not ~120MB).
+    The window rolls over these on the client, so daily/weekly/monthly all share one minute basis."""
+    ck = (ticker, start, end, rth)
+    if ck in _FLOW_CACHE:
+        return _FLOW_CACHE[ck]
+    bars = bars_range(ticker, start, end, key, rth=rth)
+    by = {}
+    for r in bars:
+        h, l, c, v = r.get("h"), r.get("l"), r.get("c"), r.get("v")
+        if h is None or l is None or c is None or v is None or v <= 0 or h <= l:
+            continue
+        d = _et(r["t"]).date().isoformat()
+        s = by.get(d)
+        if s is None:
+            s = by[d] = [0.0, 0.0]
+        s[0] += ((c - l) - (h - c)) / (h - l) * v
+        s[1] += v
+    rows = [{"d": d, "mfv": by[d][0], "vol": by[d][1]} for d in sorted(by)]
+    _FLOW_CACHE[ck] = rows
+    return rows
+
+
 if __name__ == "__main__":
     import sys
     r = bars_range(sys.argv[1], sys.argv[2], sys.argv[3])

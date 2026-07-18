@@ -15,6 +15,8 @@ Behavior:
     is genuinely available.
 """
 
+import datetime as _dt
+import json as _json
 import sys
 from pathlib import Path
 
@@ -22,6 +24,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BUILDER = ROOT / "researchv2" / "polygon_build.py"
 MARKER = HERE / ".last_refresh"
+STATUS = HERE / ".data_status.json"            # last refresh outcome, surfaced to the browser (/datastatus)
+RETRY_COOLDOWN = _dt.timedelta(minutes=2)      # after a just-closed session isn't posted YET, re-attempt after this -- not "once per day"
 sys.path.insert(0, str(ROOT / "researchv2"))   # so `import polygon_build / polygon_fetch` works
 
 
@@ -42,29 +46,71 @@ def datajs_stale():
     return spy.exists() and spy.stat().st_mtime > djm
 
 
+def _load_marker():
+    """(target_iso, last_attempt_dt). Tolerates the legacy bare-date marker (-> retry allowed)."""
+    if not MARKER.exists():
+        return None, None
+    txt = MARKER.read_text().strip()
+    if "|" in txt:
+        t, ts = txt.split("|", 1)
+        try:
+            return t, _dt.datetime.fromisoformat(ts)
+        except ValueError:
+            return t, None
+    return txt, None
+
+
+def _save_marker(target, when):
+    MARKER.write_text(f"{target.isoformat()}|{when.isoformat(timespec='seconds')}")
+
+
+def _write_status(through, target, checked, state, note=""):
+    """Surfaced to the browser (/datastatus) so the data's freshness is VISIBLE, not guessed."""
+    try:
+        STATUS.write_text(_json.dumps({"through": str(through), "target": target.isoformat(),
+                                       "checked": checked.isoformat(timespec="seconds"),
+                                       "state": state, "note": note}))
+    except OSError:
+        pass
+
+
 def main():
     import polygon_fetch as pf
     target = pf.latest_expected_session()
     last = pf.cache_last_date()
-    marker = MARKER.read_text().strip() if MARKER.exists() else ""
+    now = _dt.datetime.now()
+    mtarget, mtime = _load_marker()
+    # Skip the network pull ONLY when we just tried this exact target within the cooldown. The old
+    # code wrote the target and never retried it that day, so a refresh AFTER Polygon finally posted
+    # the session did nothing. Time-throttling means a refresh keeps retrying until the data lands.
+    cooling = (mtarget == target.isoformat() and mtime is not None and now - mtime < RETRY_COOLDOWN)
 
-    if last is not None and last < target and marker != target.isoformat():
+    err = None
+    if last is not None and last < target and not cooling:
         print(f"cache behind ({last} < {target}); pulling new sessions from Polygon...", flush=True)
         try:
             new_last = pf.update_to(target)
-            if new_last is None or new_last < target:   # holiday / not posted yet -> don't retry same target
-                MARKER.write_text(target.isoformat())
+            if new_last is None or new_last < target:   # not posted yet -> record the TIME, retry after the cooldown
+                _save_marker(target, now)
             rebuild_datajs()
             print(f"refreshed from Polygon (now through {new_last}); opening.")
-            return
         except Exception as e:
+            err = str(e)[:200]
+            _save_marker(target, now)                   # throttle hard errors too, but still retry after the cooldown
             print(f"Polygon refresh failed ({e}); serving cached data.", flush=True)
-
-    if datajs_stale():
+    elif datajs_stale():
         print("rebuilding data.js from the Polygon cache (no refetch)...", flush=True)
         rebuild_datajs()
     else:
         print("data ready (Polygon); opening.")
+
+    through = pf.cache_last_date()
+    if err is not None:
+        _write_status(through, target, now, "error", err)
+    elif through is not None and through >= target:
+        _write_status(through, target, now, "current")
+    else:
+        _write_status(through, target, now, "waiting", f"{target} not posted by Polygon yet")
 
 
 if __name__ == "__main__":
