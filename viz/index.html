@@ -307,7 +307,7 @@
     </span>
     <span class="hgrp"><span class="glbl">events</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="mark earnings-announcement dates (EDGAR 8-K item 2.02) with a dashed vertical line through every pane — daily view only"><input type="checkbox" id="showEarn"> earnings</label>
-      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines (daily view): F = FOMC decision (2pm, on the candle), X = monthly options expiration, C/J = CPI & jobs report (once their dates are filled in macro.js)"><input type="checkbox" id="showMacro"> macro</label>
+      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines: F = FOMC decision (2pm, on the candle), X = monthly options expiration, W = quad witching + S&P quarterly rebalance (Mar/Jun/Sep/Dec), R = Russell reconstitution (last Fri of June — the year's biggest volume day), C/J = CPI & jobs report (from macro.js). Hover any line for its name."><input type="checkbox" id="showMacro"> macro</label>
     </span>
     <span class="hgrp"><span class="glbl">tape</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="shade the quietest stretches OF THE CURRENT VIEW, at the current bar size — scale-relative: window = ~1/8 of the visible span; a stretch qualifies when its range is in the bottom third of the view's ranges AND price ends within half that range of where it started. Zoom out for big bases, zoom in for the lulls inside them."><input type="checkbox" id="showConsol"> consol</label>
@@ -1619,6 +1619,22 @@ function ensureCmfFlow(tk, aDate, bDate) {          // async, cached; re-renders
     .catch(e => { _cmfFlow[key] = { err: String(e).slice(0, 80) }; });
   return _cmfFlow[key];
 }
+let _offexFlow = {}, _offexFlowSeq = 0;   // ticker|start|end -> { rows: [{d, lit, daily}] } | { loading } | { err }; for the cap-tier off-exchange scan, whose names live OUTSIDE data.js (so the daily denominator comes from /offexflow, not INSTR)
+function ensureOffexFlow(tk, aDate, bDate) {         // async, cached; re-renders the List as each tier name's flow lands
+  const key = tk + "|" + aDate + "|" + bDate;
+  const hit = _offexFlow[key];
+  if (hit) { return hit; }
+  _offexFlow[key] = { loading: true };
+  fetch("/offexflow?ticker=" + encodeURIComponent(tk) + "&start=" + aDate + "&end=" + bDate + "&eth=0")
+    .then(r => r.json())
+    .then(d => {
+      _offexFlow[key] = d.error ? { err: d.error } : { rows: d.flow };
+      _offexFlowSeq++;
+      if (_dockOpen && _dockOpen.rank && $("rankMetric").value === "offex") { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); }
+    })
+    .catch(e => { _offexFlow[key] = { err: String(e).slice(0, 80) }; });
+  return _offexFlow[key];
+}
 function cmfFineFromFlow(map, barDays, N) {          // barDays[j] = [d0, d1) global-date indices covered by displayed bar j
   const n = barDays.length, bMfv = new Float64Array(n), bVol = new Float64Array(n);
   for (let j = 0; j < n; j++) {
@@ -1906,8 +1922,20 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps));
     }
   }
-  if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx — letters at the top, earnings "E" stays at the bottom
+  if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { const mt = svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); if (ev.label) { mt.style("cursor", "help").append("title").text(ev.label); } } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx, W=quad witching+rebalance, R=Russell recon — letters at the top (hover for the name), earnings "E" stays at the bottom
   const _eff = bars ? effortSeries(bars.arr, a, b) : null;   // unusual-volume tint: >=2x prior-20-bar median brightens, >=3x gets a gold rim (works at every granularity)
+  let _offexPct = null, _offexHot = null;           // volume pane: off-exchange share per bar + whether it's ELEVATED vs the name's own baseline (self-normalized so structurally-dark names don't false-trigger; rebalance days excluded)
+  if (bars && bars.onExch) {
+    _offexPct = bars.arr.map((v, t) => (v != null && bars.onExch[t] != null && v > 0) ? Math.max(0, (v - bars.onExch[t]) / v) : null);
+    const macroDay = new Set((opts.macro || []).map(ev => Math.ceil(ev.t)));   // Russell/witching/OpEx off-exchange is the mechanical closing auction, not accumulation
+    _offexHot = _offexPct.map((p, t) => {
+      if (p == null || macroDay.has(t)) { return false; }
+      const prior = []; for (let k = t - 1; k >= 0 && prior.length < 20; k--) { if (_offexPct[k] != null) { prior.push(_offexPct[k]); } }
+      if (prior.length < 8) { return false; }
+      prior.sort((x, y) => x - y); const med = prior[prior.length >> 1];
+      return p >= med * 1.4 && p - med >= 0.08;      // >=40% above its own median AND >=+8pp absolute: "trading darker than usual for this name"
+    });
+  }
   if (bars) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw)), oc = bars.oc;   // same integer width + edges as the candle bodies, so volume bars line up under their candles; oc = {o,c} -> color by candle direction
     for (let t = a; t <= b; t++) { const vv = bars.arr[t]; if (vv == null) { continue; }
       let col = bars.color, op = 1;
@@ -1924,7 +1952,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const r = svg.append("rect").attr("x", xL).attr("width", bwW).attr("y", y(base)).attr("height", y(0) - y(base)).attr("fill", col).attr("opacity", op);
       if (bars.onExch && bars.onExch[t] != null && vv > base + 1e-9) {   // AMBER CAP = off-exchange: consolidated volume the lit tape didn't carry (dark pools, block crosses, retail internalization). A tall cap = heavy trading away from the open market.
         const yv = y(vv), yb = y(base);            // robust to any pane height (min-y + abs-height never emits an invalid rect)
-        svg.append("rect").attr("x", xL).attr("width", bwW).attr("y", Math.min(yv, yb)).attr("height", Math.abs(yb - yv)).attr("fill", "#e0a52e").attr("opacity", 0.85);
+        const hot = _offexHot && _offexHot[t];     // elevated off-exchange for this name -> brighter cap so the day pops
+        svg.append("rect").attr("x", xL).attr("width", bwW).attr("y", Math.min(yv, yb)).attr("height", Math.abs(yb - yv)).attr("fill", hot ? "#ffd24a" : "#e0a52e").attr("opacity", hot ? 1 : 0.85);
       }
       if (e != null && e >= 3) { r.attr("stroke", "#ffd24a").attr("stroke-width", 1); }        // record effort: gold rim
     } }
@@ -2112,6 +2141,13 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     svg.append("text").attr("x", W0 - pr - 2).attr("y", Math.max(pt + 18, y(p.pocPrice) + 11)).attr("text-anchor", "end").attr("fill", col).attr("font-size", 9).text("daily POC " + fmtNum(p.pocPrice));
   }
   if (opts.vpLoading) { svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(opts.vpLoading); }
+  if (opts.offexNote) {                             // volume pane: don't leave a scrub-back silently plain — say the off-exchange (amber) cap is still fetching per-minute volume, or that it failed
+    const load = opts.offexNote === "loading";
+    const nt = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 10).attr("text-anchor", "end").attr("fill", load ? "#e0a52e" : "#6b7480").attr("font-size", 9).text(load ? "⟳ loading off-exchange volume…" : "off-exchange volume unavailable");
+    const nb = nt.node().getBBox();
+    if (nb.width > 0) { svg.insert("rect", () => nt.node()).attr("x", nb.x - 3).attr("y", nb.y - 2).attr("width", nb.width + 6).attr("height", nb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85); }
+    if (load) { nt.append("animate").attr("attributeName", "opacity").attr("values", "1;0.4;1").attr("dur", "1.1s").attr("repeatCount", "indefinite"); nt.append("title").text("fetching per-minute volume to split off-exchange (dark pool / block cross / retail internalization) from the lit tape"); }
+  }
   if (opts.noteTL) {                               // in-flight notice, top-LEFT: the top-right slot belongs to the profile headline (the extension hint used to overprint the ledger's P&L line there — read as flicker)
     const nt = svg.append("text").attr("x", pl + 6).attr("y", pt + 10).attr("fill", "#e0a52e").attr("font-size", 10).text(opts.noteTL);
     const nb = nt.node().getBBox();
@@ -2182,11 +2218,16 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     } else {
       const t = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0]))));
       html = `<b>${opts.xlabels ? opts.xlabels[t] : dates[t]}</b>`;
+      if (opts.macro) { const mev = opts.macro.find(ev => Math.ceil(ev.t) === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
       if (hist && hist[t] != null) { html += `<br>${opts.histShort || "hist"}: ${fmtNum((opts.histSigned ? opts.histSigned[t] : hist[t]))}`; }
       if (bars && bars.arr[t] != null) {
         html += `<br>${bars.name}: ${yfmt(bars.arr[t])}`;
+        if (bars.onExch && bars.onExch[t] != null && bars.arr[t] > 0) {   // split the bar: how much printed away from the lit tape (dark / block / internalized), and whether that's unusual for this name
+          const off = Math.max(0, bars.arr[t] - bars.onExch[t]), pct = off / bars.arr[t] * 100, hot = _offexHot && _offexHot[t];
+          html += ` · <span style="color:${hot ? "#ffd24a" : "#e0a52e"}">off-exch ${yfmt(off)} (${pct.toFixed(0)}%)${hot ? " ↑ elevated" : ""}</span>`;
+        }
         const e = _eff ? _eff[t] : null;
         if (e != null) {                             // effort readout: size vs the prior-20-bar median + rarity vs the prior year of bars
           const pctl = effortPct(bars.arr, t);
@@ -3056,9 +3097,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
         if (j0 === undefined) { continue; }
         if (ev.letter === "F") {                   // FOMC statement 14:00 ET -> the exact bar containing 2pm
           let j = j0; while (j + 1 < agg.n && barDay[j + 1] === d && barMin[j + 1] <= 840) { j++; }
-          macroX.push({ t: j, color: ev.color, letter: ev.letter });
-        } else if (ev.t % 1 !== 0) { macroX.push({ t: j0 - 0.5, color: ev.color, letter: ev.letter }); }   // pre-open release (CPI/jobs 8:30) -> gap before the day's first bar
-        else { macroX.push({ t: j0, color: ev.color, letter: ev.letter }); }                                // OpEx -> marked on the day's first bar
+          macroX.push({ t: j, color: ev.color, letter: ev.letter, label: ev.label });
+        } else if (ev.t % 1 !== 0) { macroX.push({ t: j0 - 0.5, color: ev.color, letter: ev.letter, label: ev.label }); }   // pre-open release (CPI/jobs 8:30) -> gap before the day's first bar
+        else { macroX.push({ t: j0, color: ev.color, letter: ev.letter, label: ev.label }); }                                // OpEx -> marked on the day's first bar
       }
     }
   }
@@ -3361,25 +3402,34 @@ function macroLines() {
   const out = [], DI = new Map(dates.map((d, i) => [d, i]));
   const bis = ds => { let lo = 0, hi = dates.length; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };   // first trading day >= ds
   const M = window.MACRO_EVENTS || {};
-  const add = (list, color, letter, midSession) => {   // midSession (FOMC 2pm): line ON the candle; pre-open releases: line in the gap before it
+  const add = (list, color, letter, midSession, label) => {   // midSession (FOMC 2pm): line ON the candle; pre-open releases: line in the gap before it
     for (const ds of (list || [])) {
       const k = DI.get(ds);
-      if (k != null) { out.push({ t: midSession ? k : k - 0.5, color, letter }); }
-      else { const r = bis(ds); if (r > 0 && r < dates.length) { out.push({ t: r - 0.5, color, letter }); } }   // weekend/holiday (e.g. FOMC 2020-03-15, a Sunday) -> gap before the next session
+      if (k != null) { out.push({ t: midSession ? k : k - 0.5, color, letter, label }); }
+      else { const r = bis(ds); if (r > 0 && r < dates.length) { out.push({ t: r - 0.5, color, letter, label }); } }   // weekend/holiday (e.g. FOMC 2020-03-15, a Sunday) -> gap before the next session
     }
   };
-  add(M.fomc, "#ffb454", "F", true);
-  add(M.cpi, "#7ad1ff", "C", false);
-  add(M.jobs, "#ff7ac8", "J", false);
+  add(M.fomc, "#ffb454", "F", true, "FOMC decision");
+  add(M.cpi, "#7ad1ff", "C", false, "CPI release");
+  add(M.jobs, "#ff7ac8", "J", false, "jobs report");
   const y0 = +dates[0].slice(0, 4), y1 = +dates[dates.length - 1].slice(0, 4);
-  for (let y = y0; y <= y1; y++) {                 // OpEx: 3rd Friday each month; if that Friday is a market holiday (e.g. Good Friday 2025-04-18), the prior trading day
-    for (let m = 0; m < 12; m++) {
+  const sessionOnOrBefore = (y, m, day) => {      // that calendar day, or the prior trading day if it's a weekend/market holiday (e.g. Good Friday 2025-04-18)
+    let k = DI.get(y + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0")), tries = 0;
+    while (k == null && tries++ < 3) { const d2 = new Date(Date.UTC(y, m, day - tries)); k = DI.get(d2.toISOString().slice(0, 10)); }
+    return k;
+  };
+  for (let y = y0; y <= y1; y++) {
+    for (let m = 0; m < 12; m++) {                 // 3rd Friday each month = options expiration; Mar/Jun/Sep/Dec = quad witching + S&P quarterly rebalance (far heavier volume) -> its own "W"
       const wd1 = new Date(Date.UTC(y, m, 1)).getUTCDay();
-      let day = 15 + ((5 - wd1 + 7) % 7);
-      let k = DI.get(y + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0")), tries = 0;
-      while (k == null && tries++ < 3) { const d2 = new Date(Date.UTC(y, m, day - tries)); k = DI.get(d2.toISOString().slice(0, 10)); }
-      if (k != null) { out.push({ t: k, color: "#8a93a0", letter: "X" }); }
+      const k = sessionOnOrBefore(y, m, 15 + ((5 - wd1 + 7) % 7));
+      if (k == null) { continue; }
+      const q = (m === 2 || m === 5 || m === 8 || m === 11);
+      out.push(q ? { t: k, color: "#c08cff", letter: "W", label: "quad witching + S&P quarterly rebalance" }
+                 : { t: k, color: "#8a93a0", letter: "X", label: "monthly options expiration" });
     }
+    const jun30dow = new Date(Date.UTC(y, 5, 30)).getUTCDay();   // Russell reconstitution = last Friday of June: the whole Russell index family rebalances at the close -> typically the single biggest volume day of the year -> "R"
+    const rk = sessionOnOrBefore(y, 5, 30 - ((jun30dow - 5 + 7) % 7));
+    if (rk != null) { out.push({ t: rk, color: "#22d3ee", letter: "R", label: "Russell reconstitution" }); }
   }
   _macroCache = out.sort((p, q) => p.t - q.t);
   return _macroCache;
@@ -3417,7 +3467,7 @@ function earnToAgg(earn, agg) {                    // map earnings reaction days
 }
 function macroToAgg(agg) {                         // map macro events -> aggregated bars (line on the bar containing the event day)
   const out = [];
-  for (const ev of macroLines()) { const j = _aggBarOf(agg, Math.ceil(ev.t)); if (j >= 0) { out.push({ t: j, color: ev.color, letter: ev.letter }); } }
+  for (const ev of macroLines()) { const j = _aggBarOf(agg, Math.ceil(ev.t)); if (j >= 0) { out.push({ t: j, color: ev.color, letter: ev.letter, label: ev.label }); } }
   return out;
 }
 let _benchInst = {}, _benchFetch = {};             // full-OHLCV index instruments (SPY/QQQ) for the companion panes (data.js carries only SPY close/open) — each fetched once per session via /daily (server cache-first)
@@ -3764,9 +3814,10 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, a, b); }
   _selCtx = { a, b, si: agg.si, n: agg.n };        // selection-zoom mapping: weekly/monthly pane bar -> first daily index
   _spx = plotPane($("priceChart"), a, b, opts);
-  let _onExchW = null;                             // weekly/monthly: on-exchange portion = the minute volume summed within each bucket, vs the bucket's consolidated total
+  let _onExchW = null, _offexNoteW = null;         // weekly/monthly: on-exchange portion = the minute volume summed within each bucket, vs the bucket's consolidated total
   { const _wa = dates[Math.max(0, agg.si[Math.max(0, a)] || 0)], _wb = dates[Math.min(dates.length - 1, (b + 1 < agg.n ? agg.si[b + 1] - 1 : dates.length - 1))];
     const _vf = ensureCmfFlow(inst.t, _wa, _wb), _va = volArr(agg.v, agg.vw, agg.c);
+    _offexNoteW = _vf.loading ? "loading" : (_vf.err ? "err" : null);
     if (_vf.map) {
       _onExchW = _va.map((val, j) => {
         if (val == null) { return null; }
@@ -3777,7 +3828,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
       });
     }
   }
-  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), onExch: _onExchW, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb });
+  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), onExch: _onExchW, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNoteW });
   const _wBarDays = []; for (let j = 0; j < agg.n; j++) { _wBarDays.push([agg.si[j], j + 1 < agg.n ? agg.si[j + 1] : dates.length]); }   // each weekly/monthly bucket -> its span of daily-date indices
   const _wA = Math.max(0, agg.si[Math.max(0, a - 25)] || 0), _wB = Math.min(dates.length - 1, (b + 1 < agg.n ? agg.si[b + 1] - 1 : dates.length - 1));
   buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb,
@@ -3898,9 +3949,10 @@ function drawStock(t, i, a, b, legs) {
     const rGutter = $("showVP").checked && !!inst.h;         // profile on -> split layout: price left, profile in its own right column (every pane reserves it, so bars stay under their candles)
     priceOpts.rGutter = rGutter;
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
-    let _onExch = null;                            // split each daily bar into on-exchange (what the minutes captured) + an off-exchange cap (daily consolidated total minus that) — the block/dark/internalized volume made visible
+    let _onExch = null, _offexNote = null;         // split each daily bar into on-exchange (what the minutes captured) + an off-exchange cap (daily consolidated total minus that) — the block/dark/internalized volume made visible
     if (inst.vol) {
       const _va = volArr(inst.vol, inst.vw, px), _vf = ensureCmfFlow(t, dates[Math.max(0, sa)], dates[sb]);   // per-SESSION minute volume from the same accessor CMF-fine uses
+      _offexNote = _vf.loading ? "loading" : (_vf.err ? "err" : null);   // the off-exchange cap needs this flow — surface the wait/failure instead of a silently plain bar
       if (_vf.map) {
         _onExch = _va.map((val, i) => {
           if (val == null || i < sa || i > sb) { return null; }
@@ -3910,7 +3962,7 @@ function drawStock(t, i, a, b, legs) {
         });
       }
     }
-    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch: _onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock(), pinSpan, onBarClick: pinCb }) : null;
+    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch: _onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNote }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     buildSubpanes(inst, sa, sb, { sigVlines, earn, macro, rGutter, pinSpan, onBarClick: pinCb,
       fineFlow: { tk: t, aDate: dates[Math.max(0, sa - 30)], bDate: dates[sb], barDays: dates.map((_, i) => [i, i + 1]) } });   // CMF (fine): per-session 1-min sums, one session per daily bar
@@ -4563,12 +4615,13 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
 }
 let _capsData = null, _capsBusy = false;           // ticker -> market cap (server-built monthly map; powers the cap-tier universes)
 const _CAP_TIERS = { nano: [0, 50e6], micro: [50e6, 300e6], small: [300e6, 2e9], large: [2e9, Infinity] };
+const OFFEX_TIER_N = 150;   // off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
 let _rankKey = "";
 function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: the setup screen costs ~400ms (detector × 2 spans × 500 names) and rank re-renders on EVERY app render —
   // recompute only when an input actually changed (fetch arrivals bump the cache counters, so loading states refresh)
-  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowSeq].join("|");
+  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowSeq, _offexFlowSeq].join("|");
   if (_rk === _rankKey) { return; }
   _rankKey = _rk;
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
@@ -4599,7 +4652,7 @@ function renderRankPanel(i, W) {
     return;
   }
   const tier = univ.startsWith("mkt-") ? univ.slice(4) : null;
-  if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: FIXED completed sessions from grouped daily bars (no live feed). RS-red-days / spikes / shifts / CMF need each stock's own history -> they fall through to the S&P pool
+  if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: FIXED completed sessions from grouped daily bars (no live feed). RS-red-days / spikes / shifts / CMF / off-exchange need each stock's own minute history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
     if (tier && !_capsData) {
       if (!_capsBusy) {
         _capsBusy = true;
@@ -4642,8 +4695,60 @@ function renderRankPanel(i, W) {
     return;
   }
   const a = Math.max(0, i - W), wOnly = univ === "watch";
-  if (metric === "offex") {
-    const wpool = [..._permWatch].map(t => INSTR[t]).filter(Boolean);
+  if (metric === "offex" && tier) {                  // OFF-EXCHANGE % within a CAP TIER: the tier's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). These names aren't in data.js, so the daily denominator comes from /offexflow (fresh, settled) rather than INSTR.
+    if (!_capsData) {                                // same cap-map gate as the whole-market branch
+      if (!_capsBusy) {
+        _capsBusy = true;
+        fetch("/caps").then(r => r.json()).then(d => { _capsBusy = false; if (d.caps) { _capsData = d; render(); } })
+          .catch(() => { _capsBusy = false; $("rankInfo").textContent = "market-cap map unreachable (needs the server)"; });
+      }
+      $("rankInfo").textContent = "building the market-cap map (one-time, ~2–3 min; monthly after)…";
+      $("rankBody").innerHTML = "";
+      return;
+    }
+    const da = dates[a], db = dates[i], need = [da, db].filter(ds => !_grpCache[ds]);
+    if (need.length) {                               // need the window's grouped day-bars to pick the tier + rank by liquidity
+      for (const ds of need) {
+        if (!_grpBusy.has(ds)) {
+          _grpBusy.add(ds);
+          fetch("/grouped?date=" + ds).then(r => r.json()).then(d => { _grpBusy.delete(ds); _grpCache[ds] = d.rows || []; render(); })
+            .catch(() => { _grpBusy.delete(ds); $("rankInfo").textContent = "market day bars unreachable (needs the server)"; });
+        }
+      }
+      $("rankInfo").textContent = "loading whole-market day bars (" + need.join(" · ") + ")…";
+      $("rankBody").innerHTML = "";
+      return;
+    }
+    const [capLo, capHi] = _CAP_TIERS[tier], base = new Map(_grpCache[da].map(r => [r.t, r.c]));
+    const cands = [];
+    for (const r of _grpCache[db]) {                 // build the tier: ≥$2 price, ≥$2M/day, market cap in the tier band
+      if (!r.c || r.c < 2 || !r.v || !r.vw) { continue; }
+      const dv = r.v * r.vw / 1e6; if (dv < 2) { continue; }
+      const mc = _capsData.caps[r.t]; if (mc == null || mc < capLo || mc >= capHi) { continue; }
+      cands.push({ t: r.t, dvol: dv, c: r.c, c0: base.get(r.t) });
+    }
+    cands.sort((x, y) => y.dvol - x.dvol);
+    const top = cands.slice(0, OFFEX_TIER_N);        // top-N most liquid: bounds the per-name minute backfill
+    const res = []; let ready = 0, pending = 0, failed = 0;
+    for (const c of top) {
+      const st = ensureOffexFlow(c.t, da, db);       // per-session { lit, daily } over the window (fires in parallel, cached)
+      if (st.err) { failed++; continue; }
+      if (!st.rows) { pending++; continue; }
+      let offEx = 0, tot = 0;
+      for (const row of st.rows) { const dsh = row.daily; if (dsh > 0) { tot += dsh; offEx += Math.max(0, dsh - row.lit); } }
+      if (tot <= 0) { continue; }
+      ready++;
+      res.push({ t: c.t, name: c.t, offex: offEx / tot, dvol: c.dvol, ret: (c.c0 && c.c0 > 0) ? c.c / c.c0 - 1 : 0 });
+    }
+    const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + db + ", not the latest session" : "";
+    const prog = pending ? " · computing 1-min flow " + ready + "/" + top.length + "…" : "";
+    const fail = failed ? " · " + failed + " unavailable" : "";
+    _rankShow(res, "offex", dir, da + " → " + db + " · " + W + "d · off-exchange ÷ total volume · " + tier + " cap · top " + top.length + " by $vol" + prog + fail + warn);
+    return;
+  }
+  if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT) or the watchlist, fetched per-name (progressive, cached); a cold whole-S&P scan is a real minute backfill, filling as the counter climbs.
+    if (univ === "market") { $("rankInfo").textContent = "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)"; $("rankBody").innerHTML = ""; return; }
+    const wpool = (univ === "watch") ? [..._permWatch].map(t => INSTR[t]).filter(Boolean) : stocks;
     const res = []; let ready = 0, pending = 0;
     for (const s of wpool) {
       if (!s || !s.px || !s.vol || s.px[i] == null || s.px[a] == null || s.px[a] <= 0) { continue; }
@@ -4661,7 +4766,7 @@ function renderRankPanel(i, W) {
       res.push({ t: s.t, name: s.name || s.t, offex: offEx / tot, dvol: dv / nv, ret: s.px[i] / s.px[a] - 1, extra: !!s.extra });
     }
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + dates[i] + ", not the latest session" : "";
-    _rankShow(res, "offex", dir, dates[a] + " → " + dates[i] + " · " + W + "d · off-exchange ÷ total volume · watchlist" + (pending ? " · computing 1-min flow " + ready + "/" + (ready + pending) + "…" : "") + warn);
+    _rankShow(res, "offex", dir, dates[a] + " → " + dates[i] + " · " + W + "d · off-exchange ÷ total volume · " + (univ === "watch" ? "watchlist" : "S&P 500") + (pending ? " · computing 1-min flow " + ready + "/" + (ready + pending) + "…" : "") + warn);
     return;
   }
   if (metric === "rsred" && D.spy) {                // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly.
