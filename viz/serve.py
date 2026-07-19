@@ -694,6 +694,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
             return
+        # Off-exchange scan for names OUTSIDE data.js (cap-tier List): per session, the LIT minute
+        # volume (session_flow) AND the CONSOLIDATED daily total (daily_volume). The browser sums
+        # them into off-exchange% = Σ max(0, daily - lit) / Σ daily -- same math as the S&P path,
+        # but the daily denominator comes from here since these tickers aren't in data.js.
+        if self.path.startswith("/offexflow"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper()
+            a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
+            eth = (q.get("eth") or ["0"])[0] == "1"
+            try:
+                import polygon_minute
+                with _minute_lock(tk):
+                    lit = polygon_minute.session_flow(tk, a, b, rth=not eth)   # [{d, mfv, vol}]
+                    daily = polygon_minute.daily_volume(tk, a, b)              # {d: consolidated shares}
+                rows = [{"d": r["d"], "lit": r["vol"], "daily": daily.get(r["d"], 0)} for r in lit]
+                body = json.dumps({"ticker": tk, "flow": rows}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
         # On-demand intraday: minute bars for a ticker+range, for the volume profile
         # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
         if self.path.startswith("/minutes"):

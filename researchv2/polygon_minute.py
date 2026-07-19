@@ -143,6 +143,30 @@ def session_flow(ticker, start, end, key=None, rth=True):
     return rows
 
 
+_DAILY_CACHE = {}   # (ticker, start, end) -> {date: consolidated_daily_shares}
+
+
+def daily_volume(ticker, start, end, key=None):
+    """Per-session CONSOLIDATED daily volume {date: shares} from Polygon's daily aggregate
+    (adjusted). This is the full tape total (lit + off-exchange) -- the denominator for
+    off-exchange% on names OUTSIDE data.js (the cap-tier scan), where the browser has no stored
+    daily. One call covers the whole window (window-independent). Settled for days >=1-2 old."""
+    ck = (ticker, start, end)
+    if ck in _DAILY_CACHE:
+        return _DAILY_CACHE[ck]
+    poly = ticker.replace("-", ".")
+    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/day/{start}/{end}"
+           f"?adjusted=true&sort=asc&limit=50000")
+    out = {}
+    while url:
+        d = _get(url, key or _key())
+        for r in d.get("results", []):
+            out[_et(r["t"]).date().isoformat()] = r.get("v", 0)
+        url = d.get("next_url")
+    _DAILY_CACHE[ck] = out
+    return out
+
+
 if __name__ == "__main__":
     import sys
     r = bars_range(sys.argv[1], sys.argv[2], sys.argv[3])
