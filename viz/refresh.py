@@ -26,6 +26,9 @@ BUILDER = ROOT / "researchv2" / "polygon_build.py"
 MARKER = HERE / ".last_refresh"
 STATUS = HERE / ".data_status.json"            # last refresh outcome, surfaced to the browser (/datastatus)
 RETRY_COOLDOWN = _dt.timedelta(minutes=2)      # after a just-closed session isn't posted YET, re-attempt after this -- not "once per day"
+RESETTLE_MARKER = HERE / ".last_resettle"      # throttle for the recent-tail re-settle (main() runs on every F5)
+RESETTLE_COOLDOWN = _dt.timedelta(hours=1)     # late off-exchange volume finalizes within ~1-2 days; an hourly re-check catches it without re-hitting Polygon every page load
+RESETTLE_WINDOW = 7                            # sessions of tail to re-pull & overwrite (settles within ~1-2; 7 is safe margin)
 sys.path.insert(0, str(ROOT / "researchv2"))   # so `import polygon_build / polygon_fetch` works
 
 
@@ -74,6 +77,22 @@ def _write_status(through, target, checked, state, note=""):
         pass
 
 
+def _resettle_due(now):
+    if not RESETTLE_MARKER.exists():
+        return True
+    try:
+        return now - _dt.datetime.fromisoformat(RESETTLE_MARKER.read_text().strip()) >= RESETTLE_COOLDOWN
+    except ValueError:
+        return True
+
+
+def _save_resettle(now):
+    try:
+        RESETTLE_MARKER.write_text(now.isoformat(timespec="seconds"))
+    except OSError:
+        pass
+
+
 def main():
     import polygon_fetch as pf
     target = pf.latest_expected_session()
@@ -103,6 +122,19 @@ def main():
         rebuild_datajs()
     else:
         print("data ready (Polygon); opening.")
+
+    # Re-settle the recent tail: late off-exchange volume finalizes AFTER the close, so a freshly
+    # captured daily bar is a preliminary undercount until re-pulled (see resettle_recent). Throttled
+    # so an F5-heavy session doesn't re-hit grouped-daily every load; rebuilds only if a bar changed.
+    if err is None and _resettle_due(now):
+        try:
+            n = pf.resettle_recent(RESETTLE_WINDOW)
+            _save_resettle(now)
+            if n:
+                print(f"re-settled {n} recent daily bars (late off-exchange volume); rebuilding.", flush=True)
+                rebuild_datajs()
+        except Exception as e:
+            print(f"re-settle skipped ({str(e)[:120]})", flush=True)
 
     through = pf.cache_last_date()
     if err is not None:

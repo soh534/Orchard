@@ -152,6 +152,51 @@ def update_to(target):
     return cache_last_date()
 
 
+def resettle_recent(n_sessions=7, key=None):
+    """Re-pull the last n sessions from grouped-daily and OVERWRITE the cache.
+
+    Off-exchange (dark-pool / block / internalized) trades report to the tape with a delay --
+    a chunk lands AFTER the 4pm close. So a daily bar first captured the evening of its session
+    is a preliminary UNDERCOUNT (~lit-only volume); Polygon revises it upward as late prints
+    settle (within ~1-2 days). The append-only pipeline froze those preliminary values forever
+    (_append_bar's date-dedup blocks any re-write), which made stored recent volumes ~30% low.
+    This re-fetches the settled bars and overwrites them. Returns the count of bars changed."""
+    key = key or _key()
+    spy_f = CACHE / "SPY.json"
+    if not spy_f.exists():
+        return 0
+    spy = json.loads(spy_f.read_text())
+    day = lambda ms: pd.to_datetime(ms, unit="ms").strftime("%Y-%m-%d")   # session date, same rule as _append_bar
+    recent = sorted({day(r["t"]) for r in spy})[-n_sessions:]
+    p2o = {t.replace("-", "."): t for t in universe()}   # Polygon symbol -> cache symbol (BRK.B -> BRK-B)
+    for t in _watchlist():
+        p2o.setdefault(t.replace("-", "."), t)
+    settled = {}
+    for d in recent:
+        for b in _grouped(d, key):                       # one grouped call gets the whole market for a day
+            if b.get("T") in p2o:
+                settled[(p2o[b["T"]], d)] = b
+    changed = 0
+    for sym in {s for (s, _d) in settled}:
+        f = CACHE / f"{sym}.json"
+        if not f.exists():
+            continue
+        rows = json.loads(f.read_text())
+        idx = {day(r["t"]): i for i, r in enumerate(rows)}
+        dirty = False
+        for d in recent:
+            b = settled.get((sym, d))
+            if b is None or d not in idx:                # only re-settle days already in the cache -- appending new days is update_to's job
+                continue
+            if rows[idx[d]].get("v") != b.get("v"):      # volume grew as late off-exchange settled -> overwrite the frozen bar
+                rows[idx[d]] = b
+                dirty = True
+                changed += 1
+        if dirty:
+            f.write_text(json.dumps(rows))
+    return changed
+
+
 def fetch_one_range(poly_ticker, fr, to, key):
     url = (f"https://api.polygon.io/v2/aggs/ticker/{poly_ticker}/range/1/day/{fr}/{to}"
            f"?adjusted=true&limit=50000")
