@@ -23,9 +23,16 @@ UA = {"User-Agent": "Orchard Research owner2@example.invalid"}
 _CONCEPTS = {   # metric -> taxonomy/tag candidates, first hit wins per fact-period (issuers split across these)
     "eps": [("us-gaap", "EarningsPerShareDiluted"), ("us-gaap", "EarningsPerShareBasicAndDiluted"),
             ("ifrs-full", "DilutedEarningsLossPerShare"), ("ifrs-full", "BasicAndDilutedEarningsLossPerShare")],
-    "ni":  [("us-gaap", "NetIncomeLoss"), ("ifrs-full", "ProfitLoss")],
+    "ni":  [("us-gaap", "NetIncomeLoss"), ("us-gaap", "NetIncomeLossAvailableToCommonStockholdersBasic"),
+            ("us-gaap", "ProfitLoss"), ("ifrs-full", "ProfitLoss")],   # fallbacks: issuers drift tags (BE's recent quarters carry no clean NetIncomeLoss spans)
+    "nix": [("us-gaap", "NetIncomeLossAvailableToCommonStockholdersDiluted"),          # VALIDATION-ONLY numerator for the EPS cross-check — closest to the EPS definition
+            ("us-gaap", "NetIncomeLossAvailableToCommonStockholdersBasic"),
+            ("us-gaap", "NetIncomeLoss"), ("us-gaap", "ProfitLoss"), ("ifrs-full", "ProfitLoss")],
     "rev": [("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "Revenues"),
             ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")],
+    "sh":  [("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding"),            # diluted share count — used ONLY to VALIDATE eps facts, never emitted
+            ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"),
+            ("ifrs-full", "WeightedAverageShares"), ("ifrs-full", "AdjustedWeightedAverageShares")],
 }
 
 _CIKS = None
@@ -98,13 +105,57 @@ def _quarterly(facts):
     return out
 
 
+def _sanitize_eps(ticker, eps_facts, ni_facts, sh_facts):
+    """Validate every EPS SPAN-fact before any quarterly derivation — filer-entered XBRL
+    scale errors are a known EDGAR defect and one bad YTD fact poisons TWO quarters via
+    differencing (the BE 2025-10-28 10-Q tagged Q3 as -100 and YTD as -380 for a real
+    -0.10/-0.38; the derived Q4 then read +379.63). The cross-check is pure filed
+    arithmetic: implied = NI / diluted shares for the SAME span.
+      - off by ~10/100/1000x -> a decimals-attribute error: REPAIR by dividing (decoding
+        the filer's intended value; BE -100 -> -0.10, matching the human-readable filing)
+      - inconsistent any other way (>5x), or |eps| absurd with no cross-check -> DROP
+        (honest gap over plausible-wrong; the no-estimates doctrine)
+    Every repair/drop prints — artifacts must be LOUD, never silent."""
+    out = {}
+    for k, v in eps_facts.items():
+        ni, sh = ni_facts.get(k), sh_facts.get(k)
+        # The cross-check has THREE unknowns — eps, ni, or the SHARE COUNT can each be mis-scaled
+        # (old XRAY/BCRX filings tag shares in THOUSANDS; trusting that denominator "repaired" a
+        # correct 0.96 into 960 on 2026-07-21). The decider: only cross-check when the shares fact
+        # itself is a plausible outstanding count; a repair must also land in EPS-plausible range.
+        implied = (ni / sh) if (ni is not None and sh and 1e6 <= abs(sh) <= 5e10) else None
+        if implied is not None and abs(implied) > 0.01 and v:
+            ratio = abs(v / implied)
+            if ratio >= 5 or ratio <= 0.2:
+                fixed = None
+                for p in (10, 100, 1000, 10000):     # decimals-scale error: tagged value is implied x 10^n (or /10^n)
+                    if 0.75 <= ratio / p <= 1.33:
+                        fixed = v / p
+                    elif 0.75 <= (1 / ratio) / p <= 1.33:
+                        fixed = v * p
+                if fixed is not None and abs(fixed) <= 400:
+                    print(f"  !! {ticker} {k[0]}..{k[1]}: EPS fact {v} is a ~{ratio:.0f}x scale error vs NI/shares "
+                          f"{implied:.2f} — repaired to {fixed:.2f}")
+                    out[k] = round(fixed, 4)
+                else:
+                    print(f"  !! {ticker} {k[0]}..{k[1]}: EPS fact {v} inconsistent with NI/shares {implied:.2f} — DROPPED")
+                continue
+        elif implied is None and v is not None and abs(v) > 400:   # no cross-check possible: generous absolute bound (BKNG FY ~ $200)
+            print(f"  !! {ticker} {k[0]}..{k[1]}: EPS fact {v} beyond plausibility with no NI/shares cross-check — DROPPED")
+            continue
+        out[k] = v
+    return out
+
+
 def fetch_one(ticker):
     """{"q": [{end, eps, ni, rev}, ...]} newest-first — same shape as polygon_eps.fetch_one."""
     cik = cik_for(ticker)
     if cik is None:
         return {"q": []}
     fx = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")).get("facts") or {}
-    per = {m: _quarterly(_facts_for(fx, m)) for m in _CONCEPTS}
+    span = {m: _facts_for(fx, m) for m in _CONCEPTS}
+    span["eps"] = _sanitize_eps(ticker, span["eps"], span["nix"], span["sh"])   # nix = EPS-definition numerator (validation only)
+    per = {m: _quarterly(span[m]) for m in ("eps", "ni", "rev")}
     ends = sorted(set(per["eps"]) | set(per["ni"]) | set(per["rev"]), reverse=True)[:12]
     return {"q": [{"end": e, "eps": per["eps"].get(e), "ni": per["ni"].get(e), "rev": per["rev"].get(e)} for e in ends]}
 

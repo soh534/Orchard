@@ -35,6 +35,12 @@ sys.path.insert(0, str(ROOT / "researchv2"))   # so `import polygon_build / poly
 def rebuild_datajs():
     import polygon_build
     polygon_build.main()
+    try:                                           # data audit after EVERY rebuild — the selftest of data: every past
+        import audit_data                          # incident (splices, collapse, BE eps, split-mix, vendor lag) is a
+        fails, warns, _ = audit_data.run()         # permanent check; verdict lands in .data_audit.json for /datastatus
+        print(f"data audit: {fails} FAIL, {warns} WARN")
+    except Exception as e:
+        print(f"data audit skipped ({str(e)[:120]})", flush=True)
 
 
 def datajs_stale():
