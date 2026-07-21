@@ -1,0 +1,185 @@
+"""Data audit — the selftest of DATA. Runs after every rebuild; every past incident is a
+permanent check here, the same way viz/selftest.js grew one check per shipped UI bug.
+
+Philosophy (no oracle exists for market data, so): internal consistency, cross-field
+agreement, physical invariants, temporal continuity — and when a value fails, it must be
+ABSENT AND LOUD in the app, never silently wrong.
+
+Incident registry -> check:
+  BNY/META/GEN/WTW/CTRA/IR ticker-reuse splices (2026-07)   -> continuity
+  half-synced 97-stock data.js (2026-07-21)                 -> collapse
+  frozen preliminary volumes, 26-47% undercount (2026-07)   -> freshness (settling is fixed in refresh; staleness shows here)
+  BE filer XBRL scale error, EPS -100/379.63 (2026-07-21)   -> eps_plausible
+  BKNG split-mixed ttm (pre/post-split quarters summed)     -> eps_splitmix
+  GOOG vendor-lag EPS (same number two quarters)            -> fin_freshness
+
+Exit code 1 on any FAIL. Writes viz/.data_audit.json for /datastatus surfacing.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+DATAJS = ROOT / "viz" / "data.js"
+OUT = ROOT / "viz" / ".data_audit.json"
+
+
+def _load_datajs():
+    txt = DATAJS.read_text(encoding="utf-8")
+    return json.loads(txt[txt.index("{"):txt.rindex("}") + 1])
+
+
+# Adjudicated continuity events: every splice-signature jump the audit flags must be judged ONCE —
+# either it is bad data (goes to SPLICE_REPAIRS in polygon_build) or a REAL market event recorded
+# here with its reason. A jump in neither registry FAILS the audit until a human adjudicates it.
+CONTINUITY_KNOWN = {
+    ("FRC", "2023-03-13"): "First Republic collapse -62% (real crash, SVB contagion)",
+    ("RVI", "2021-10-29"): "liquidation special distribution (price series is split-adjusted, NOT dividend-adjusted)",
+    ("RVI", "2026-03-06"): "post-liquidation shell repricing on residual payout",
+    ("LUNR", "2023-02-16"): "de-SPAC low-float squeeze +251% (real)",
+    ("LUNR", "2023-02-23"): "squeeze unwind -75% (real)",
+    ("TVRD", "2025-10-13"): "single-name crash -84% (presumed real from chart context; re-adjudicate if TVRD ever looks wrong)",
+}
+
+
+def run():
+    """Returns (fails, warns, lines). Fast (~10s) — safe after every rebuild."""
+    from paths import FIN
+    from sp500_universe import universe
+    import polygon_fetch as pf
+
+    lines, fails, warns = [], 0, 0
+
+    def rec(level, name, msg):
+        nonlocal fails, warns
+        if level == "FAIL":
+            fails += 1
+        elif level == "WARN":
+            warns += 1
+        lines.append((level, name, msg))
+        print(f"  [{level}] {name}: {msg}")
+
+    d = _load_datajs()
+    dates, stocks, extras = d["dates"], d["stocks"], d.get("extras", [])
+    N = len(dates)
+
+    # -- structure: arrays aligned, calendar strictly increasing (a misalignment shifts every candle)
+    bad = sum(1 for i in range(1, N) if dates[i] <= dates[i - 1])
+    rec("FAIL" if bad else "OK", "structure.calendar", f"{N} dates, {bad} ordering violations")
+    mis = [s["t"] for s in stocks + extras for arr in ("px", "o", "h", "l", "vol") if len(s.get(arr) or []) != N]
+    rec("FAIL" if mis else "OK", "structure.arrays", f"{len(set(mis))} names misaligned" + (f": {sorted(set(mis))[:6]}" if mis else ""))
+
+    # -- collapse: the artifact itself must carry (nearly) the whole universe (the half-synced data incident)
+    uni = len(universe())
+    frac = len(stocks) / max(1, uni)
+    rec("FAIL" if frac < 0.75 else "OK", "collapse", f"{len(stocks)}/{uni} universe names in data.js ({frac:.0%})")
+
+    # -- freshness: the newest bar is the latest expected completed session
+    target = str(pf.latest_expected_session())
+    rec("OK" if dates[-1] >= target else "WARN", "freshness", f"data through {dates[-1]} (expected {target})")
+
+    # -- ohlc coherence: l <= o,c <= h within rounding tolerance (0.5%)
+    viol = names = 0
+    for s in stocks + extras:
+        px, o, h, l = s["px"], s["o"], s["h"], s["l"]
+        n = 0
+        for i in range(N):
+            if px[i] is None or o[i] is None or h[i] is None or l[i] is None:
+                continue
+            tol = 0.005 * max(abs(h[i]), 1e-9)
+            if l[i] > min(o[i], px[i]) + tol or max(o[i], px[i]) > h[i] + tol:
+                n += 1
+        if n:
+            names += 1
+            viol += n
+    rec("FAIL" if viol > 50 else ("WARN" if viol else "OK"), "ohlc", f"{viol} bar(s) violate l<=o,c<=h across {names} name(s)")
+
+    # -- continuity: overnight jumps that mean two ENTITIES under one symbol (the BNY class).
+    #    Adjudicated real events (crashes, squeezes, liquidation payouts) pass via CONTINUITY_KNOWN;
+    #    anything NEW fails until judged (bad data -> SPLICE_REPAIRS; real -> the registry).
+    splices, known = [], 0
+    for s in stocks + extras:
+        px, prev = s["px"], None
+        for i in range(N):
+            v = px[i]
+            if v is None:
+                continue
+            if prev is not None and prev > 0:
+                r = v / prev
+                if r > 2.5 or r < 0.4:
+                    if (s["t"], dates[i]) in CONTINUITY_KNOWN:
+                        known += 1
+                    else:
+                        splices.append(f"{s['t']}@{dates[i]} x{r:.1f}")
+            prev = v
+    rec("FAIL" if splices else "OK", "continuity",
+        f"{len(splices)} UNADJUDICATED jump(s), {known} known real event(s)" + (f": {splices[:5]}" if splices else ""))
+
+    # -- eps plausibility: filed eps must imply a sane share count (BE filer scale-error class)
+    bad_eps = []
+    fin_files = list(FIN.glob("*.json"))
+    for f in fin_files:
+        try:
+            rows = json.loads(f.read_text()).get("q", [])
+        except Exception:
+            bad_eps.append(f"{f.stem}:unreadable")
+            continue
+        for x in rows:
+            eps, ni = x.get("eps"), x.get("ni")
+            if eps is None:
+                continue
+            if abs(eps) > 400 or (ni is not None and abs(eps) >= 0.02 and not (1e6 <= abs(ni / eps) <= 5e10)):
+                bad_eps.append(f"{f.stem}@{x.get('end')}={eps}")
+            elif ni is not None and abs(eps) >= 0.05 and abs(ni) >= 2e7 and (eps > 0) != (ni > 0):
+                bad_eps.append(f"{f.stem}@{x.get('end')} SIGN eps={eps} vs ni={ni:,.0f}")   # YTD differencing across a SPLIT flips signs (NFLX -17.14 on +$2.4B)
+    rec("FAIL" if bad_eps else "OK", "eps_plausible", f"{len(bad_eps)} implausible eps quarter(s) in {len(fin_files)} FIN files" + (f": {bad_eps[:5]}" if bad_eps else ""))
+
+    # -- eps split-mix: implied share count must be CONTINUOUS across a ttm window (BKNG class —
+    #    summing pre- and post-split as-reported quarters fabricates the ttm)
+    mixed = []
+    for f in fin_files:
+        try:
+            rows = json.loads(f.read_text()).get("q", [])[:4]
+        except Exception:
+            continue
+        imp = [abs(x["ni"] / x["eps"]) for x in rows
+               if x.get("eps") is not None and x.get("ni") is not None and abs(x["eps"]) >= 0.02]
+        if len(imp) >= 2 and max(imp) / min(imp) > 3:
+            mixed.append(f"{f.stem} (implied shares x{max(imp) / min(imp):.0f})")
+    rec("WARN" if mixed else "OK", "eps_splitmix", f"{len(mixed)} name(s) with a share-count break inside the ttm" + (f": {mixed[:5]}" if mixed else ""))
+
+    # -- fin freshness: an eps shown in the app must come from a recent quarter (GOOG vendor-lag class)
+    stale = []
+    eps_names = {s["t"] for s in stocks + extras if s.get("eps") is not None}
+    import datetime as dt
+    today = dt.date.today()
+    for f in fin_files:
+        if f.stem not in eps_names:
+            continue
+        try:
+            newest = max((x.get("end") or "" for x in json.loads(f.read_text()).get("q", [])), default="")
+        except Exception:
+            continue
+        if newest and (today - dt.date.fromisoformat(newest)).days > 140:
+            stale.append(f"{f.stem}({newest})")
+    rec("WARN" if stale else "OK", "fin_freshness", f"{len(stale)} name(s) pricing P/E off a >140-day-old quarter" + (f": {stale[:5]}" if stale else ""))
+
+    try:
+        OUT.write_text(json.dumps({"fails": fails, "warns": warns,
+                                   "checks": [{"level": lv, "name": nm, "msg": m} for lv, nm, m in lines]}))
+    except OSError:
+        pass
+    return fails, warns, lines
+
+
+def main():
+    print("data audit:")
+    fails, warns, _ = run()
+    print(f"audit: {fails} FAIL, {warns} WARN")
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()
