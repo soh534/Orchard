@@ -2019,18 +2019,20 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (ubH) { svg.append("path").attr("d", ubH).attr("fill", bg).attr("stroke", up).attr("stroke-width", 1); }   // hollow up-session body: empty (bg) with a colored border
     if (dbH) { svg.append("path").attr("d", dbH).attr("fill", bg).attr("stroke", dn).attr("stroke-width", 1); }
   }
-  if (opts.earn && opts.earnLabel) {                 // earnings TOP LAYER: drawn AFTER the candles so they can never hide the "E" or its EPS bar. Each carries a dark halo (stays crisp over any candle) + a hover tooltip (date · diluted EPS · reaction).
+  const _earnInfo = {};                              // reaction-day -> one-line earnings summary, folded into the DEFAULT crosshair hover (the old per-marker <title> popup FOUGHT the readout box — two hovers at once)
+  if (opts.earn && opts.earnLabel) {                 // earnings TOP LAYER: drawn AFTER the candles so they can never hide the "E" or its EPS bar
     const eb = opts.earnBars || [], mxE = eb.length ? (Math.max(...eb.map(e => Math.abs(e.eps))) || 1) : 1;
-    const hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12, lbl = tt => opts.xlabels ? opts.xlabels[tt] : dates[tt];
+    const hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12;
     const reactAt = tt => { const cc = opts.candles; if (!cc || cc.c[tt] == null) { return null; } let pc = null; for (let k = tt - 1; k >= 0; k--) { if (cc.c[k] != null) { pc = cc.c[k]; break; } } return pc ? cc.c[tt] / pc - 1 : null; };
     const ebFor = tt => eb.find(e => Math.ceil(e.t) === Math.ceil(tt)) || null;   // earnBars.t is fractional (i-0.5) on daily, integer on agg — match on the reaction day either way
     const halo = el => el.attr("stroke", "#0b0d10").attr("stroke-width", 3).attr("paint-order", "stroke");
     const fmtNI = ni => (Math.abs(ni) >= 1e9 ? (ni / 1e9).toFixed(1) + "B" : (ni / 1e6).toFixed(0) + "M");
-    const tip = (el, day, rec) => { const r = reactAt(day), rs = r != null ? " · reaction " + (r >= 0 ? "+" : "") + (r * 100).toFixed(1) + "%" : ""; el.style("cursor", "help").append("title").text("Earnings " + lbl(day) + (rec && rec.eps != null ? " · diluted EPS " + fmtNum(rec.eps) : "") + (rec && rec.ni != null ? " · net income $" + fmtNI(rec.ni) : "") + (rec && rec.pe != null ? " · P/E " + rec.pe.toFixed(1) + " (TTM)" : "") + rs); };
-    for (const t of opts.earn) { if (t < a || t > b) { continue; } const et = svg.append("text").attr("x", x(t)).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#b9a6ff").attr("font-size", 9).text("E"); halo(et); tip(et, Math.ceil(t), ebFor(t)); }
+    const note = (day, rec) => { const r = reactAt(day), rs = r != null ? " · reaction " + (r >= 0 ? "+" : "") + (r * 100).toFixed(1) + "%" : ""; _earnInfo[day] = "Earnings" + (rec && rec.eps != null ? " · diluted EPS " + fmtNum(rec.eps) : "") + (rec && rec.ni != null ? " · net income $" + fmtNI(rec.ni) : "") + (rec && rec.pe != null ? " · P/E " + rec.pe.toFixed(1) + " (TTM)" : rec && rec.ttm != null && rec.ttm <= 0 ? " · P/E — (loss-making: ttm EPS " + fmtNum(rec.ttm) + ")" : "") + rs; };   // no P/E is EXPLAINED, never silently omitted (undefined on a negative ttm ≠ missing data)
+    for (const t of opts.earn) { if (t < a || t > b) { continue; } const et = svg.append("text").attr("x", x(t)).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#b9a6ff").attr("font-size", 9).text("E"); halo(et); note(Math.ceil(t), ebFor(t)); }
     for (const e of eb) { if (e.t < a || e.t > b) { continue; }
       const bx = x(e.t), bw = Math.max(3, Math.min(9, _slot * 0.6)), bh = Math.max(1.5, Math.abs(e.eps) / mxE * hMax), col = e.eps >= 0 ? "#13c08a" : "#f0455a";
-      tip(svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.95).attr("stroke", "#0b0d10").attr("stroke-width", 0.75), Math.ceil(e.t), e);
+      svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.95).attr("stroke", "#0b0d10").attr("stroke-width", 0.75);
+      note(Math.ceil(e.t), e);
       halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
     }
   }
@@ -2255,7 +2257,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const t = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0]))));
       html = `<b>${opts.xlabels ? opts.xlabels[t] : dates[t]}</b>`;
       if (opts.macro) { const mev = opts.macro.find(ev => Math.ceil(ev.t) === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
-      if (opts.earn && opts.earn.some(m => Math.ceil(m) === t)) { const be = (opts.earnBars || []).find(e => Math.ceil(e.t) === t); html += ` <span style="color:#b9a6ff">· earnings${be ? " · EPS " + fmtNum(be.eps) + (be.ni != null ? " · NI $" + (Math.abs(be.ni) >= 1e9 ? (be.ni / 1e9).toFixed(1) + "B" : (be.ni / 1e6).toFixed(0) + "M") : "") + (be.pe != null ? " · P/E " + be.pe.toFixed(1) : "") : ""}</span>`; }   // earnings reaction bar: always name it (no longer gated on unusual volume). earn/earnBars t is fractional on daily, integer on agg — ceil matches either.
+      if (_earnInfo[t]) { html += ` <span style="color:#b9a6ff">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
       if (hist && hist[t] != null) { html += `<br>${opts.histShort || "hist"}: ${fmtNum((opts.histSigned ? opts.histSigned[t] : hist[t]))}`; }
@@ -3850,7 +3852,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   opts.earn = earn; opts.earnLabel = true; opts.macro = macro; opts.macroLabel = true;
   if (earn) {                                      // EPS bars in BUCKET space: join in calendar space, then land each on the bucket that contains its reaction day
     const jn = earnBarsFor(inst, _shownStock);
-    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ t: j, eps: e.eps, ni: e.ni, pe: e.pe }); } } opts.earnBars = eb; }
+    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ t: j, eps: e.eps, ni: e.ni, pe: e.pe, ttm: e.ttm }); } } opts.earnBars = eb; }
   }
   if ($("showVP").checked && inst.h) {             // volume profile from the daily bars over the same window (minute is impractical over months)
     const lb = vpLookback(), psa = Math.max(0, lb ? Math.max(sa, agg.si[Math.max(0, b - lb + 1)]) : sa);   // lookback: last N aggregate candles -> their daily-start index; clamped ≥0 — a negative window start must not wrap Array.slice
@@ -4260,13 +4262,14 @@ function earnBarsFor(inst, t) {                  // join each earnings marker to
     for (const r of f.q) { if (r.end && r.end < d && r.eps != null && !claimed.has(r.end) && (!best || r.end > best.end)) { best = r; } }
     if (best && Date.parse(d) - Date.parse(best.end) <= MAXLAG) {
       claimed.add(best.end);
-      let pe = null;                                 // TTM P/E at the reaction-day close: the multiple the market paid once it digested THIS report. Needs 4 real consecutive quarters (no annualizing a single quarter) and positive TTM — else no P/E, never a guess.
+      let pe = null, ttm = null;                     // TTM P/E at the reaction-day close: the multiple the market paid once it digested THIS report. Needs 4 real consecutive quarters (no annualizing a single quarter) and positive TTM — else no P/E, never a guess. ttm is kept even when <= 0 so the hover can SAY WHY there is no P/E (a silent omission reads as a bug — the BE case).
       const four = f.q.filter(r => r.end && r.end <= best.end && r.eps != null).sort((x, y) => y.end.localeCompare(x.end)).slice(0, 4);
       if (four.length === 4 && Date.parse(four[0].end) - Date.parse(four[3].end) < 300 * 86400e3) {   // the 4 ends span ~9 months when consecutive; a wider span means missing quarters -> no TTM
-        const ttm = four.reduce((s, r) => s + r.eps, 0), px = inst.px[Math.ceil(g)];
+        ttm = four.reduce((s, r) => s + r.eps, 0);
+        const px = inst.px[Math.ceil(g)];
         if (ttm > 0 && px > 0) { pe = px / ttm; }
       }
-      out.push({ t: g, eps: best.eps, ni: best.ni != null ? best.ni : null, pe });   // ni = the quarter's net income (dollars)
+      out.push({ t: g, eps: best.eps, ni: best.ni != null ? best.ni : null, pe, ttm });   // ni = the quarter's net income (dollars)
     }
   }
   return out.length ? out : null;
