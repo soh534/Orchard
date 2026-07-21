@@ -45,6 +45,37 @@ def _collect(rec, out):
             out.append({"d": dates[i], "acc": accs[i] if i < len(accs) else None})
 
 
+_REV_CONCEPTS = [("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "Revenues"),
+                 ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")]
+
+
+def _accmap(rec, m):
+    """accessionNumber -> {d: filingDate, acc: acceptanceDateTime} for every filing in this block, so the
+    XBRL-facts path can recover the RELEASE timing (companyconcept gives accn + date, not the acceptance time)."""
+    nums, dates = rec.get("accessionNumber", []), rec.get("filingDate", [])
+    accs = rec.get("acceptanceDateTime", [])
+    for i in range(len(nums)):
+        m[nums[i]] = {"d": dates[i], "acc": accs[i] if i < len(accs) else None}
+
+
+def _collect_xbrl(cik, accmap, out):
+    """Foreign private issuers (6-K / 20-F) report earnings with NO 8-K item 2.02 -- but they DO tag revenue
+    in XBRL. Every 6-K/20-F that reports a fiscal period's revenue IS an earnings release; its release timing
+    comes from accmap. Union across revenue concepts (issuers split between the us-gaap and ifrs-full taxonomies)."""
+    seen = set()
+    for tax, con in _REV_CONCEPTS:
+        try:
+            d = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/{tax}/{con}.json"))
+        except Exception:
+            continue
+        time.sleep(0.12)
+        for facts in d.get("units", {}).values():
+            for f in facts:
+                accn = f.get("accn")
+                if f.get("form") in ("6-K", "20-F") and accn and accn not in seen and accn in accmap:
+                    seen.add(accn); out.append(accmap[accn])
+
+
 def _is_current(ticker):
     p = EARN / f"{ticker}.json"
     if not p.exists():
@@ -58,16 +89,19 @@ def _is_current(ticker):
 
 def fetch(ticker, cik):
     """Earnings 8-K events (>= START) for one ticker: {"events": [{d, acc}, ...]}, cached to EARN/{ticker}.json."""
-    events = []
+    events, accmap = [], {}
     sub = json.loads(_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"))
-    _collect(sub["filings"]["recent"], events)
+    _collect(sub["filings"]["recent"], events); _accmap(sub["filings"]["recent"], accmap)
     recent_dates = sub["filings"]["recent"].get("filingDate", [])
     oldest = min(recent_dates) if recent_dates else "9999"
     if oldest > START:                                       # recent block didn't reach back far enough -> pull older archives
         for ff in sub["filings"].get("files", []):
             if ff.get("filingTo", "") >= START:
                 time.sleep(0.12)
-                _collect(json.loads(_get(f"https://data.sec.gov/submissions/{ff['name']}")), events)
+                blk = json.loads(_get(f"https://data.sec.gov/submissions/{ff['name']}"))
+                _collect(blk, events); _accmap(blk, accmap)
+    if not events:                                           # no 8-K item 2.02 -> foreign private issuer; recover dates from the XBRL revenue filings (6-K / 20-F)
+        _collect_xbrl(cik, accmap, events)
     seen, uniq = set(), []                                   # dedup by filing date, keep >= START, oldest first
     for ev in sorted(events, key=lambda e: e["d"]):
         if ev["d"] >= START and ev["d"] not in seen:
