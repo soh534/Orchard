@@ -253,18 +253,19 @@
 </div>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
-    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
+    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option><option value="k200m">kohtaro 200 month</option><option value="k200w">kohtaro 200 week</option><option value="k100w">kohtaro 100 week</option><option value="k200m0">kohtaro 200 month · MA only</option><option value="k200w0">kohtaro 200 week · MA only</option><option value="k100w0">kohtaro 100 week · MA only</option></select>
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name over the chosen window (grouped daily bars; ≥$2 price, ≥$2M/day). Cap tiers use a monthly-refreshed market-cap map (built once from Polygon, ~2–3 min the first time): nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
     <span id="rankInfo" style="color:#6b7480;font-size:10px"></span>
   </div>
+  <div id="rankProg" style="flex:0 0 auto;height:3px;background:#20242b;display:none"><div id="rankProgFill" style="height:100%;width:0%;background:#e0a52e;transition:width .15s"></div></div>
   <div id="rankBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
 </div>
 <div id="eventspane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
-    <label style="display:flex;align-items:center;gap:3px" title="include earnings estimates for the WHOLE point-in-time S&P universe, not just your watchlist"><input type="checkbox" id="evAllSp"> all S&P earnings</label>
-    <span id="evInfo" style="color:#6b7480;font-size:10px">next 45 days · earnings marked ~ are ESTIMATES from each name's own filing cadence</span>
+    <label style="display:flex;align-items:center;gap:3px" title="which names' upcoming earnings to show — swappable like the List's universe. Macro, IPOs & dividends are always market-wide.">earnings: <select id="evUniv" style="font-size:11px"><option value="watch">watchlist</option><option value="sp">S&P 500</option><option value="both">watchlist + S&P 500</option><option value="market">whole market</option></select></label>
+    <span id="evInfo" style="color:#6b7480;font-size:10px">next 45 days · confirmed dates (Nasdaq calendar)</span>
   </div>
   <div id="eventsBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
 </div>
@@ -307,7 +308,7 @@
     </span>
     <span class="hgrp"><span class="glbl">events</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="mark earnings-announcement dates (EDGAR 8-K item 2.02) with a dashed vertical line through every pane — daily view only"><input type="checkbox" id="showEarn"> earnings</label>
-      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines: F = FOMC decision (2pm, on the candle), X = monthly options expiration, W = quad witching + S&P quarterly rebalance (Mar/Jun/Sep/Dec), R = Russell reconstitution (last Fri of June — the year's biggest volume day), C/J = CPI & jobs report (from macro.js). Hover any line for its name."><input type="checkbox" id="showMacro"> macro</label>
+      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines: F = FOMC decision (2pm, on the candle), X = monthly options expiration, W = quad witching + S&P quarterly rebalance (Mar/Jun/Sep/Dec), R = Russell reconstitution (last Fri of June — the year's biggest volume day), M = month-end rebalance (last business day; May/Nov add MSCI semi-annual, Feb/Aug MSCI quarterly, Mar/Jun/Sep quarter-end, Dec year-end), C/J = CPI & jobs report (from macro.js). Hover any line for its name."><input type="checkbox" id="showMacro"> macro</label>
     </span>
     <span class="hgrp"><span class="glbl">tape</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="shade the quietest stretches OF THE CURRENT VIEW, at the current bar size — scale-relative: window = ~1/8 of the visible span; a stretch qualifies when its range is in the bottom third of the view's ranges AND price ends within half that range of where it started. Zoom out for big bases, zoom in for the lulls inside them."><input type="checkbox" id="showConsol"> consol</label>
@@ -1635,6 +1636,29 @@ function ensureOffexFlow(tk, aDate, bDate) {         // async, cached; re-render
     .catch(e => { _offexFlow[key] = { err: String(e).slice(0, 80) }; });
   return _offexFlow[key];
 }
+let _monthly = {}, _monthlySeq = 0;   // ticker -> { m: [{d:"YYYY-MM", c}] } | { loading } | { err }; ~30y completed monthly closes for the kohtaro 200-month screen
+function ensureMonthly(tk) {
+  const hit = _monthly[tk];
+  if (hit) { return hit; }
+  _monthly[tk] = { loading: true };
+  fetch("/monthly?ticker=" + encodeURIComponent(tk))
+    .then(r => r.json())
+    .then(d => {
+      _monthly[tk] = d.error ? { err: d.error } : { m: d.m || [] };
+      _monthlySeq++;
+      if (_dockOpen && _dockOpen.rank && $("rankMetric").value.startsWith("k200m")) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); }
+    })
+    .catch(e => { _monthly[tk] = { err: String(e).slice(0, 80) }; });
+  return _monthly[tk];
+}
+function wilderRSI(cl, n) {                          // standard Wilder RSI over a chronological close series -> the LAST value (null if too short)
+  if (cl.length < n + 1) { return null; }
+  let g = 0, l = 0;
+  for (let k = 1; k <= n; k++) { const d = cl[k] - cl[k - 1]; if (d >= 0) { g += d; } else { l -= d; } }
+  g /= n; l /= n;
+  for (let k = n + 1; k < cl.length; k++) { const d = cl[k] - cl[k - 1]; g = (g * (n - 1) + Math.max(0, d)) / n; l = (l * (n - 1) + Math.max(0, -d)) / n; }
+  return l === 0 ? 100 : 100 - 100 / (1 + g / l);
+}
 function cmfFineFromFlow(map, barDays, N) {          // barDays[j] = [d0, d1) global-date indices covered by displayed bar j
   const n = barDays.length, bMfv = new Float64Array(n), bVol = new Float64Array(n);
   for (let j = 0; j < n; j++) {
@@ -1912,16 +1936,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? "#13c08a" : "#f0455a").attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", vl.dash ? 1 : 1.2).attr("stroke-dasharray", vl.dash || null).attr("opacity", vl.dash ? 0.65 : 0.7); } }   // buy/sell day-lines (dash = earnings-style dotted)
-  if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.6); if (opts.earnLabel) { svg.append("text").attr("x", ex).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#9b8cff").attr("font-size", 9).text("E"); } } }   // earnings-announcement dates (EDGAR 8-K item 2.02)
-  if (opts.earnBars && opts.earnBars.length) {     // the DIGESTED report at each earnings line: a bar of that quarter's diluted EPS (FIN cache), green profit / red loss, height vs the stock's own max |EPS| — sits just above the "E"
-    const mxE = Math.max(...opts.earnBars.map(e => Math.abs(e.eps))) || 1, hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12;
-    for (const e of opts.earnBars) {
-      if (e.t < a || e.t > b) { continue; }
-      const bx = x(e.t), bw = Math.max(3, Math.min(9, _slot * 0.6)), bh = Math.max(1.5, Math.abs(e.eps) / mxE * hMax), col = e.eps >= 0 ? "#13c08a" : "#f0455a";
-      svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.8);
-      svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps));
-    }
-  }
+  if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.4); } }   // earnings day-line: subtle, UNDER the candles (orientation only) — the "E" + EPS bar are drawn on a TOP layer (after the candles) so candles can't hide them
   if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { const mt = svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); if (ev.label) { mt.style("cursor", "help").append("title").text(ev.label); } } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx, W=quad witching+rebalance, R=Russell recon — letters at the top (hover for the name), earnings "E" stays at the bottom
   const _eff = bars ? effortSeries(bars.arr, a, b) : null;   // unusual-volume tint: >=2x prior-20-bar median brightens, >=3x gets a gold rim (works at every granularity)
   let _offexPct = null, _offexHot = null;           // volume pane: off-exchange share per bar + whether it's ELEVATED vs the name's own baseline (self-normalized so structurally-dark names don't false-trigger; rebalance days excluded)
@@ -2003,6 +2018,21 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (dbF) { svg.append("path").attr("d", dbF).attr("fill", dn); }
     if (ubH) { svg.append("path").attr("d", ubH).attr("fill", bg).attr("stroke", up).attr("stroke-width", 1); }   // hollow up-session body: empty (bg) with a colored border
     if (dbH) { svg.append("path").attr("d", dbH).attr("fill", bg).attr("stroke", dn).attr("stroke-width", 1); }
+  }
+  if (opts.earn && opts.earnLabel) {                 // earnings TOP LAYER: drawn AFTER the candles so they can never hide the "E" or its EPS bar. Each carries a dark halo (stays crisp over any candle) + a hover tooltip (date · diluted EPS · reaction).
+    const eb = opts.earnBars || [], mxE = eb.length ? (Math.max(...eb.map(e => Math.abs(e.eps))) || 1) : 1;
+    const hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12, lbl = tt => opts.xlabels ? opts.xlabels[tt] : dates[tt];
+    const reactAt = tt => { const cc = opts.candles; if (!cc || cc.c[tt] == null) { return null; } let pc = null; for (let k = tt - 1; k >= 0; k--) { if (cc.c[k] != null) { pc = cc.c[k]; break; } } return pc ? cc.c[tt] / pc - 1 : null; };
+    const ebFor = tt => eb.find(e => Math.ceil(e.t) === Math.ceil(tt)) || null;   // earnBars.t is fractional (i-0.5) on daily, integer on agg — match on the reaction day either way
+    const halo = el => el.attr("stroke", "#0b0d10").attr("stroke-width", 3).attr("paint-order", "stroke");
+    const fmtNI = ni => (Math.abs(ni) >= 1e9 ? (ni / 1e9).toFixed(1) + "B" : (ni / 1e6).toFixed(0) + "M");
+    const tip = (el, day, rec) => { const r = reactAt(day), rs = r != null ? " · reaction " + (r >= 0 ? "+" : "") + (r * 100).toFixed(1) + "%" : ""; el.style("cursor", "help").append("title").text("Earnings " + lbl(day) + (rec && rec.eps != null ? " · diluted EPS " + fmtNum(rec.eps) : "") + (rec && rec.ni != null ? " · net income $" + fmtNI(rec.ni) : "") + (rec && rec.pe != null ? " · P/E " + rec.pe.toFixed(1) + " (TTM)" : "") + rs); };
+    for (const t of opts.earn) { if (t < a || t > b) { continue; } const et = svg.append("text").attr("x", x(t)).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#b9a6ff").attr("font-size", 9).text("E"); halo(et); tip(et, Math.ceil(t), ebFor(t)); }
+    for (const e of eb) { if (e.t < a || e.t > b) { continue; }
+      const bx = x(e.t), bw = Math.max(3, Math.min(9, _slot * 0.6)), bh = Math.max(1.5, Math.abs(e.eps) / mxE * hMax), col = e.eps >= 0 ? "#13c08a" : "#f0455a";
+      tip(svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.95).attr("stroke", "#0b0d10").attr("stroke-width", 0.75), Math.ceil(e.t), e);
+      halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
+    }
   }
   for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
@@ -2146,7 +2176,13 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const nt = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 10).attr("text-anchor", "end").attr("fill", load ? "#e0a52e" : "#6b7480").attr("font-size", 9).text(load ? "⟳ loading off-exchange volume…" : "off-exchange volume unavailable");
     const nb = nt.node().getBBox();
     if (nb.width > 0) { svg.insert("rect", () => nt.node()).attr("x", nb.x - 3).attr("y", nb.y - 2).attr("width", nb.width + 6).attr("height", nb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85); }
-    if (load) { nt.append("animate").attr("attributeName", "opacity").attr("values", "1;0.4;1").attr("dur", "1.1s").attr("repeatCount", "indefinite"); nt.append("title").text("fetching per-minute volume to split off-exchange (dark pool / block cross / retail internalization) from the lit tape"); }
+    if (load) {
+      nt.append("title").text("fetching per-minute volume to split off-exchange (dark pool / block cross / retail internalization) from the lit tape");
+      const bw = 120, fw = 38, bx = W0 - pr - 2 - bw, by = pt + 16;
+      svg.append("rect").attr("x", bx).attr("y", by).attr("width", bw).attr("height", 3).attr("rx", 1.5).attr("fill", "#20242b");   // track
+      svg.append("rect").attr("x", bx).attr("y", by).attr("width", fw).attr("height", 3).attr("rx", 1.5).attr("fill", "#e0a52e")    // indeterminate sweep: one fetch, no true % — shows activity
+         .append("animate").attr("attributeName", "x").attr("values", bx + ";" + (bx + bw - fw) + ";" + bx).attr("dur", "1.3s").attr("repeatCount", "indefinite");
+    }
   }
   if (opts.noteTL) {                               // in-flight notice, top-LEFT: the top-right slot belongs to the profile headline (the extension hint used to overprint the ledger's P&L line there — read as flicker)
     const nt = svg.append("text").attr("x", pl + 6).attr("y", pt + 10).attr("fill", "#e0a52e").attr("font-size", 10).text(opts.noteTL);
@@ -2219,6 +2255,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const t = Math.max(a, Math.min(b, Math.round(x.invert(ptr[0]))));
       html = `<b>${opts.xlabels ? opts.xlabels[t] : dates[t]}</b>`;
       if (opts.macro) { const mev = opts.macro.find(ev => Math.ceil(ev.t) === t && ev.label); if (mev) { html += ` <span style="color:${mev.color}">· ${mev.label}</span>`; } }   // name the market-wide event on this bar (Russell recon, witching, OpEx…) so a volume/off-exchange spike explains itself
+      if (opts.earn && opts.earn.some(m => Math.ceil(m) === t)) { const be = (opts.earnBars || []).find(e => Math.ceil(e.t) === t); html += ` <span style="color:#b9a6ff">· earnings${be ? " · EPS " + fmtNum(be.eps) + (be.ni != null ? " · NI $" + (Math.abs(be.ni) >= 1e9 ? (be.ni / 1e9).toFixed(1) + "B" : (be.ni / 1e6).toFixed(0) + "M") : "") + (be.pe != null ? " · P/E " + be.pe.toFixed(1) : "") : ""}</span>`; }   // earnings reaction bar: always name it (no longer gated on unusual volume). earn/earnBars t is fractional on daily, integer on agg — ceil matches either.
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
       if (hist && hist[t] != null) { html += `<br>${opts.histShort || "hist"}: ${fmtNum((opts.histSigned ? opts.histSigned[t] : hist[t]))}`; }
@@ -2233,7 +2270,6 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           const pctl = effortPct(bars.arr, t);
           const hot = e >= 2;
           html += ` · <span style="color:${e >= 3 ? "#ffd24a" : hot ? "#e6e6e6" : "#9aa3ad"}">${e.toFixed(1)}× usual${pctl != null ? ` (${pctl}th pctile)` : ""}</span>`;
-          if (hot && opts.earn && opts.earn.includes(t - 0.5)) { html += ` <span style="color:#9b8cff">· earnings</span>`; }   // scheduled -> big volume expected, not a mystery
         }
       }
       if (opts.profile) { const s = lvl(); if (s) { html += `<br>${s}`; } }
@@ -2901,6 +2937,20 @@ function _aggInst(agg) {                           // wrap aggregated bars as an
   }
   return { px: agg.c, o: agg.o, h: agg.h, l: agg.l, vol: agg.v, vw: agg.vw, mfm };
 }
+function barsView(kind, src, min) {                 // ONE normalized shape over daily / weekly-monthly / intraday. Data consumers read c (close), v (volume in MILLIONS), o/h/l/vw/mfm, n, labelAt(i), dateIndexOf(i) -> global-date index -- never the raw px-vs-c / shares-vs-millions / dates-vs-label / si-vs-mi differences. isIntraday lives in the SOURCE selection above this, NEVER in a consumer.
+  if (kind === "daily") {                           // inst is already canonical: close is `px`, vol already millions, the global `dates` array IS the index space
+    return { kind, n: src.px.length, o: src.o, h: src.h, l: src.l, c: src.px, v: src.vol, vw: src.vw, mfm: src.mfm,
+             labelAt: i => dates[i], dateIndexOf: i => i, inst: src };
+  }
+  const n = src.c.length, mfm = new Array(n).fill(null);   // agg + intra share the aggregate shape; mfm derived exactly like _aggInst
+  for (let i = 0; i < n; i++) { const h = src.h[i], l = src.l[i], c = src.c[i]; if (h != null && l != null && c != null && h !== l) { mfm[i] = ((c - l) - (h - c)) / (h - l); } }
+  if (kind === "agg") {                             // weekly/monthly: vol already millions; si[j] = global `dates` index of the bucket's first day
+    return { kind, n, o: src.o, h: src.h, l: src.l, c: src.c, v: src.v, vw: src.vw, mfm,
+             labelAt: i => src.label[i], dateIndexOf: i => src.si[i], inst: null };
+  }
+  return { kind, n, o: src.o, h: src.h, l: src.l, c: src.c, v: src.v.map(x => x == null ? null : x / 1e6), vw: src.vw, mfm,   // intraday: RAW SHARES -> millions; index via mi -> raw-minute timestamp -> ET date -> global index (same as the ledger/readout paths)
+           labelAt: i => src.label[i], dateIndexOf: i => dateIdx(_etParts(min.t[src.mi[i]]).date), inst: null };
+}
 let _pin = null;                                   // pinned bar column (click a bar in ANY pane): canonical DAY-SPACE span { d0, d1, ts } — survives ticker AND bar-size switches (it re-maps onto whatever chart is showing); clicking the same column clears
 const _dayIdx = new Map(dates.map((d, i) => [d, i]));
 function togglePin(cand) {
@@ -3086,9 +3136,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
     for (let j = 0; j < agg.n; j++) { const p = _etParts(min.t[agg.mi[j]]); barDay.push(p.date); barMin.push(p.mins); if (dayFirst[p.date] === undefined) { dayFirst[p.date] = j; } }
     if ($("showEarn").checked && inst.earn) {
       earnX = [];
-      const jn = earnBarsFor(inst, t), byG = jn ? new Map(jn.map(e => [e.t, e.eps])) : null;   // EPS joined in calendar space, landed on the same intraday gap as the marker
+      const jn = earnBarsFor(inst, t), byG = jn ? new Map(jn.map(e => [e.t, e])) : null;   // EPS+NI joined in calendar space, landed on the same intraday gap as the marker
       var earnBarsX = [];
-      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); if (byG && byG.has(g)) { earnBarsX.push({ t: j - 0.5, eps: byG.get(g) }); } } }   // overnight release -> the gap before the reaction day's first bar
+      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); if (byG && byG.has(g)) { const r = byG.get(g); earnBarsX.push({ t: j - 0.5, eps: r.eps, ni: r.ni, pe: r.pe }); } } }   // overnight release -> the gap before the reaction day's first bar
     }
     if ($("showMacro").checked) {
       macroX = [];
@@ -3176,6 +3226,12 @@ const INTRA_BARS = new Set(["1m", "5m", "15m", "1h", "2h", "4h"]);   // minute-s
 const INTRA_IM = { "4h": 240, "2h": 120, "1h": 60, "15m": 15, "5m": 5, "1m": 1 };            // minutes per bar
 const INTRA_BASE = { "4h": 66, "2h": 60, "1h": 45, "15m": 10, "5m": 4, "1m": 3 };            // initial trading days of minute bars fetched per size
 const IV_ORDER = ["1m", "5m", "15m", "1h", "2h", "4h"];                                       // fine -> coarse, for auto-granularity on zoom
+// INVARIANT: isIntraday() gates MODE only — data FETCH (windowed live minutes vs in-memory
+// history), the view coordinate space (_intra.view vs stockView), live polling, and render
+// dispatch. It must NEVER fork a computed bar value: close, volume, an indicator, an overlay.
+// Truth is resolution-agnostic — every bar shape normalizes through _aggInst (indicator path)
+// or barsView (the full accessor: c / v-in-millions / labelAt / dateIndexOf). A consumer that
+// reaches for isIntraday() to READ a bar is a bug: use the accessor instead.
 function isIntraday() { return INTRA_BARS.has($("stockInterval").value); }
 
 function trendRibbonView(c, a, b) {                // trend-state ribbon, window-RELATIVE and Hull-driven: green = the ~span/8 Hull MA is RISING, red = FALLING, blank = flat (slope inside the deadband). Hull turns with ~1 bar of lag at this scale, so flips arrive early — the cost is an occasional head-fake at sharp V-turns.
@@ -3415,7 +3471,7 @@ function macroLines() {
   const y0 = +dates[0].slice(0, 4), y1 = +dates[dates.length - 1].slice(0, 4);
   const sessionOnOrBefore = (y, m, day) => {      // that calendar day, or the prior trading day if it's a weekend/market holiday (e.g. Good Friday 2025-04-18)
     let k = DI.get(y + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0")), tries = 0;
-    while (k == null && tries++ < 3) { const d2 = new Date(Date.UTC(y, m, day - tries)); k = DI.get(d2.toISOString().slice(0, 10)); }
+    while (k == null && tries++ < 5) { const d2 = new Date(Date.UTC(y, m, day - tries)); k = DI.get(d2.toISOString().slice(0, 10)); }
     return k;
   };
   for (let y = y0; y <= y1; y++) {
@@ -3426,6 +3482,12 @@ function macroLines() {
       const q = (m === 2 || m === 5 || m === 8 || m === 11);
       out.push(q ? { t: k, color: "#c08cff", letter: "W", label: "quad witching + S&P quarterly rebalance" }
                  : { t: k, color: "#8a93a0", letter: "X", label: "monthly options expiration" });
+    }
+    for (let m = 0; m < 12; m++) {                 // last business day of each month = MONTH-END rebalance (funds reset to month-end weights, worked through the day via dark pools/blocks -> off-exchange, session-wide not auction). May & Nov add the MSCI semi-annual review; Feb & Aug the MSCI quarterly; Mar/Jun/Sep the quarter-end; Dec the year-end.
+      const mk = sessionOnOrBefore(y, m, new Date(Date.UTC(y, m + 1, 0)).getUTCDate());   // last calendar day of month m -> nearest trading day on/before
+      if (mk == null) { continue; }
+      const lb = m === 11 ? "year-end rebalance" : (m === 4 || m === 10) ? "month-end + MSCI semi-annual rebalance" : (m === 2 || m === 5 || m === 8) ? "quarter-end rebalance" : (m === 1 || m === 7) ? "month-end + MSCI quarterly rebalance" : "month-end rebalance";
+      out.push({ t: mk, color: "#56b6c2", letter: "M", label: lb });
     }
     const jun30dow = new Date(Date.UTC(y, 5, 30)).getUTCDay();   // Russell reconstitution = last Friday of June: the whole Russell index family rebalances at the close -> typically the single biggest volume day of the year -> "R"
     const rk = sessionOnOrBefore(y, 5, 30 - ((jun30dow - 5 + 7) % 7));
@@ -3788,7 +3850,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   opts.earn = earn; opts.earnLabel = true; opts.macro = macro; opts.macroLabel = true;
   if (earn) {                                      // EPS bars in BUCKET space: join in calendar space, then land each on the bucket that contains its reaction day
     const jn = earnBarsFor(inst, _shownStock);
-    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ t: j, eps: e.eps }); } } opts.earnBars = eb; }
+    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ t: j, eps: e.eps, ni: e.ni, pe: e.pe }); } } opts.earnBars = eb; }
   }
   if ($("showVP").checked && inst.h) {             // volume profile from the daily bars over the same window (minute is impractical over months)
     const lb = vpLookback(), psa = Math.max(0, lb ? Math.max(sa, agg.si[Math.max(0, b - lb + 1)]) : sa);   // lookback: last N aggregate candles -> their daily-start index; clamped ≥0 — a negative window start must not wrap Array.slice
@@ -4185,18 +4247,27 @@ function _ensureFin(t) {
     if (_shownStock === t) { _stockKey = ""; render(); }   // bars appear in place once the quarters land
   }).catch(() => { _finQ[t] = { q: [] }; });
 }
-function earnBarsFor(inst, t) {                  // join each earnings marker to the quarter it ANNOUNCED: the latest fiscal end BEFORE the announcement session -> [{t: markerX, eps}]; null while loading / no data (FIN keeps ~8 quarters, so old markers legitimately have no bar)
+function earnBarsFor(inst, t) {                  // join each earnings marker to the quarter it ANNOUNCED: the latest UNCLAIMED fiscal end before the announcement -> [{t: markerX, eps, ni}]; null while loading / no data. TWO GUARDS make a silently-wrong bar impossible (the GOOG incident: FIN lacked Q1-2026, so the April marker re-showed Q4's EPS): (1) a quarter can be announced ONCE — chronological markers claim quarters, no reuse; (2) a real announcement follows its quarter within ~5-8 weeks (10-Q) / up to ~120d (foreign 20-F annuals) — past 140d the quarter on file is the WRONG one, so show NO bar (an honest gap), never a duplicate.
   if (!inst.earn || !inst.earn.length) { return null; }
   _ensureFin(t);
   const f = _finQ[t];
   if (!f || f === "pending" || !f.q || !f.q.length) { return null; }
-  const out = [];
-  for (const g of inst.earn) {
+  const out = [], claimed = new Set(), MAXLAG = 140 * 86400e3;
+  for (const g of [...inst.earn].sort((x, y) => x - y)) {
     const d = dates[Math.ceil(g)];
     if (!d) { continue; }
     let best = null;
-    for (const r of f.q) { if (r.end && r.end < d && r.eps != null && (!best || r.end > best.end)) { best = r; } }
-    if (best) { out.push({ t: g, eps: best.eps }); }
+    for (const r of f.q) { if (r.end && r.end < d && r.eps != null && !claimed.has(r.end) && (!best || r.end > best.end)) { best = r; } }
+    if (best && Date.parse(d) - Date.parse(best.end) <= MAXLAG) {
+      claimed.add(best.end);
+      let pe = null;                                 // TTM P/E at the reaction-day close: the multiple the market paid once it digested THIS report. Needs 4 real consecutive quarters (no annualizing a single quarter) and positive TTM — else no P/E, never a guess.
+      const four = f.q.filter(r => r.end && r.end <= best.end && r.eps != null).sort((x, y) => y.end.localeCompare(x.end)).slice(0, 4);
+      if (four.length === 4 && Date.parse(four[0].end) - Date.parse(four[3].end) < 300 * 86400e3) {   // the 4 ends span ~9 months when consecutive; a wider span means missing quarters -> no TTM
+        const ttm = four.reduce((s, r) => s + r.eps, 0), px = inst.px[Math.ceil(g)];
+        if (ttm > 0 && px > 0) { pe = px / ttm; }
+      }
+      out.push({ t: g, eps: best.eps, ni: best.ni != null ? best.ni : null, pe });   // ni = the quarter's net income (dollars)
+    }
   }
   return out.length ? out : null;
 }
@@ -4518,7 +4589,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evAllSp"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -4600,10 +4671,11 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
                 : metric === "dshift" ? "p" + Math.floor(r.dshift) + (r.dshR != null ? " · " + r.dshR.toFixed(1) + "×" : "") + " · $" + fmtNum(r.dvol) + "M/d"
                 : metric === "cmf" ? (r.cmf >= 0 ? "+" : "") + r.cmf.toFixed(2)
                 : metric === "offex" ? (r.offex * 100).toFixed(1) + "% off-exch"
+                : metric[0] === "k" ? ((r.dist >= 0 ? "+" : "") + (r.dist * 100).toFixed(1) + "% vs EMA · RSI " + (r.rsi != null ? r.rsi.toFixed(0) : "—"))
                 : metric === "setup" ? r.tag
                 : metric === "rsred" ? ((r.rsd >= 0 ? "+" : "") + (r.rsd * 100).toFixed(2) + "%/red · up " + (r.rsu == null ? "—" : (r.rsu >= 0 ? "+" : "") + (r.rsu * 100).toFixed(2) + "%"))
                 : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
-  const vw2 = (metric === "setup" || metric === "rsred") ? 190 : ["vsurge", "dsurge", "vshift", "dshift"].includes(metric) ? 150 : metric === "offex" ? 100 : 82;   // the setup tag / RS pair / spike & shift triples need room; off-exchange shows "42.3% off-exch"
+  const vw2 = (metric === "setup" || metric === "rsred") ? 190 : (["vsurge", "dsurge", "vshift", "dshift"].includes(metric) || metric[0] === "k") ? 150 : metric === "offex" ? 100 : 82;   // the setup tag / RS pair / spike & shift triples / kohtaro dist+RSI need room; off-exchange shows "42.3% off-exch"
   $("rankBody").innerHTML = rows.map(r =>
     `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.t}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
     `<span style="color:#6b7480;width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
@@ -4611,19 +4683,25 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
     `<span style="width:${vw2}px;display:inline-block;text-align:right${metric === "setup" && r.pr === 0 ? ";color:#22d3ee" : ""}">${fmtV(r)}</span>` +
     `<span style="width:66px;display:inline-block;text-align:right;color:${r.ret >= 0 ? "#13c08a" : "#f0455a"}">${(r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1)}%</span>` +
     `<span style="width:84px;display:inline-block;text-align:right;color:#6b7480">$${fmtNum(r.dvol)}M</span></div>`).join("")
-    || `<div style="padding:10px;color:#6b7480">${q ? "no match for " + q : "no names qualify"}</div>`;
+    || `<div style="padding:10px;color:#6b7480">${q ? "no match for " + q : (metric === "k200m" || metric === "k200w" || metric === "k100w") ? "no names qualify — nothing is sitting within ±5% of its long-term EMA AND daily-oversold (RSI&lt;30). Normal when the market is near highs; this screen lights up in selloffs." : "no names qualify"}</div>`;
 }
 let _capsData = null, _capsBusy = false;           // ticker -> market cap (server-built monthly map; powers the cap-tier universes)
 const _CAP_TIERS = { nano: [0, 50e6], micro: [50e6, 300e6], small: [300e6, 2e9], large: [2e9, Infinity] };
 const OFFEX_TIER_N = 150;   // off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
 let _rankKey = "";
+function _setRankProg(done, total) {               // the off-exchange scan's determinate bar (ready/total names); hidden when idle or complete
+  const bar = $("rankProg");
+  if (!total || done >= total) { bar.style.display = "none"; return; }
+  bar.style.display = "block"; $("rankProgFill").style.width = (100 * done / total).toFixed(1) + "%";
+}
 function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: the setup screen costs ~400ms (detector × 2 spans × 500 names) and rank re-renders on EVERY app render —
   // recompute only when an input actually changed (fetch arrivals bump the cache counters, so loading states refresh)
-  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowSeq, _offexFlowSeq].join("|");
+  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowSeq, _offexFlowSeq, _monthlySeq].join("|");
   if (_rk === _rankKey) { return; }
   _rankKey = _rk;
+  _setRankProg(0, 0);                              // default hidden; the off-exchange scan turns it on below
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — "broke" (act at next open) above "press" (actionable now)
     const pool = univ === "watch" ? [..._permWatch].map(t => INSTR[t]).filter(Boolean) : stocks;   // needs full history: S&P (PIT) or the watchlist
@@ -4652,7 +4730,7 @@ function renderRankPanel(i, W) {
     return;
   }
   const tier = univ.startsWith("mkt-") ? univ.slice(4) : null;
-  if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: FIXED completed sessions from grouped daily bars (no live feed). RS-red-days / spikes / shifts / CMF / off-exchange need each stock's own minute history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
+  if ((univ === "market" || tier) && metric[0] !== "k" && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: FIXED completed sessions from grouped daily bars (no live feed). RS-red-days / spikes / shifts / CMF / off-exchange / kohtaro need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
     if (tier && !_capsData) {
       if (!_capsBusy) {
         _capsBusy = true;
@@ -4695,6 +4773,48 @@ function renderRankPanel(i, W) {
     return;
   }
   const a = Math.max(0, i - W), wOnly = univ === "watch";
+  if (metric[0] === "k") {   // KOHTARO screens (no other List metric starts with 'k'): price within ±5% of the N-MONTH / N-WEEK EXPONENTIAL moving average (EMA, α=2/(N+1)). The RSI variants ALSO require daily RSI(14) < 30 ("fallen TO a long support line, short-term oversold"); the "· MA only" variants (metric ends in "0") DROP the RSI filter and surface every name sitting on the line regardless of momentum. Daily RSI deliberately: the same-timeframe reading is DEGENERATE (verified: at the Oct-2022 generational low, 28 names had weekly RSI<30 and 89 sat near their 200w MA — overlap ZERO, because weekly-capitulated names are 30-50% BELOW the long MA). Windows: 200-month & 200-week (the ultra-long lines, rarely touched in a bull market) and 100-week (~2y — a line pullbacks actually reach inside an uptrend, so it fires more). Point-in-time at the slider date: the in-progress month/week's close IS the slider date's price (zero lookahead); monthly history via /monthly (Yahoo 30y — Polygon caps at 10y), weekly from our own daily series.
+    const noRSI = metric.endsWith("0"), base = noRSI ? metric.slice(0, -1) : metric;   // base "k200m"/"k200w"/"k100w"; the "0" suffix = MA proximity only, no oversold filter
+    const MAN = base === "k100w" ? 100 : 200, kWeek = base !== "k200m";   // MA window length; weekly for k200w/k100w, monthly for k200m
+    const wpool = (univ === "watch") ? [..._permWatch].map(t => INSTR[t]).filter(Boolean) : stocks;
+    const res = []; let scanned = 0, pending = 0, failed = 0, short = 0;
+    const curMonth = dates[i].slice(0, 7), seenK = new Set();
+    for (const s of wpool) {
+      if (!s || !s.px || s.px[i] == null || s.px[i] <= 0 || seenK.has(s.t)) { continue; } seenK.add(s.t);
+      scanned++;
+      let closes = null;
+      if (kWeek) {                                  // weekly closes from the daily series up to the slider date (Monday-aligned weeks, same formula as aggDaily; the current week's value = px[i])
+        const wkC = [], wkId = [];
+        for (let k = 0; k <= i; k++) { if (s.px[k] == null) { continue; } const w = Math.floor((Date.parse(dates[k]) / 86400e3 + 3) / 7); if (wkId[wkId.length - 1] === w) { wkC[wkC.length - 1] = s.px[k]; } else { wkId.push(w); wkC.push(s.px[k]); } }
+        if (wkC.length < MAN) { short++; continue; }
+        closes = wkC;
+      } else {
+        const st = ensureMonthly(s.t);              // fires in parallel across the pool, disk-cached server-side
+        if (st.err) { failed++; continue; }
+        if (!st.m) { pending++; continue; }
+        const hist = st.m.filter(r => r.d < curMonth).map(r => r.c);
+        if (hist.length < MAN - 1) { short++; continue; }
+        closes = hist.concat([s.px[i]]);            // current month = the slider date's own price
+      }
+      const alpha = 2 / (MAN + 1);                                 // EMA (α = 2/(N+1)): seed with the SMA of the first MAN closes, then run the exponential recursion forward to the slider date. Long EMAs need lots of history to fully shed the seed; the SMA seed keeps borderline (~MAN-length) names sensible.
+      let ma = 0; for (let k = 0; k < MAN; k++) { ma += closes[k]; } ma /= MAN;
+      for (let k = MAN; k < closes.length; k++) { ma = alpha * closes[k] + (1 - alpha) * ma; }
+      const dcl = []; for (let k = Math.max(0, i - 400); k <= i; k++) { if (s.px[k] != null) { dcl.push(s.px[k]); } }
+      const rsi = dcl.length > 15 ? wilderRSI(dcl, 14) : null;
+      const dist = s.px[i] / ma - 1;
+      if (Math.abs(dist) > 0.05) { continue; }                     // core kohtaro condition: within ±5% of the long MA
+      if (!noRSI && (rsi == null || rsi >= 30)) { continue; }      // RSI variants also require daily-oversold; the "MA only" variants drop this
+      let dv = 0, nv = 0;
+      for (let t2 = Math.max(1, i - 20); t2 <= i; t2++) { const v = s.vol && s.vol[t2], c = s.px[t2]; if (v != null && c != null) { dv += ((s.vw && s.vw[t2] != null) ? s.vw[t2] : c) * v; nv++; } }
+      res.push({ t: s.t, name: s.name || s.t, [metric]: noRSI ? dist : rsi, dist, rsi, dvol: nv ? dv / nv : 0, ret: s.px[a] > 0 ? s.px[i] / s.px[a] - 1 : 0, extra: !!s.extra });   // RSI variants rank by oversold-ness; MA-only variants rank by distance from the line
+    }
+    const tf = base === "k200m" ? "month" : "week";
+    if (base === "k200m") { _setRankProg(scanned - pending, scanned); }
+    const warnK = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + dates[i] + ", not the latest session" : "";
+    _rankShow(res, metric, dir, dates[i] + " · within ±5% of the " + MAN + "-" + tf + " EMA" + (noRSI ? "" : " · daily RSI(14) < 30") + " · " + (univ === "watch" ? "watchlist" : univ === "sp" ? "S&P 500" : "S&P 500 (whole-market / cap-tier N/A — kohtaro needs each name's own history)") + " · " + res.length + " match / " + scanned
+      + (pending ? " · loading monthly history " + (scanned - pending) + "/" + scanned + "…" : "") + (failed ? " · " + failed + " unavailable" : "") + (short ? " · " + short + " too young (<" + MAN + " " + tf + "s)" : "") + warnK);
+    return;
+  }
   if (metric === "offex" && tier) {                  // OFF-EXCHANGE % within a CAP TIER: the tier's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). These names aren't in data.js, so the daily denominator comes from /offexflow (fresh, settled) rather than INSTR.
     if (!_capsData) {                                // same cap-map gate as the whole-market branch
       if (!_capsBusy) {
@@ -4743,6 +4863,7 @@ function renderRankPanel(i, W) {
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + db + ", not the latest session" : "";
     const prog = pending ? " · computing 1-min flow " + ready + "/" + top.length + "…" : "";
     const fail = failed ? " · " + failed + " unavailable" : "";
+    _setRankProg(ready, top.length);
     _rankShow(res, "offex", dir, da + " → " + db + " · " + W + "d · off-exchange ÷ total volume · " + tier + " cap · top " + top.length + " by $vol" + prog + fail + warn);
     return;
   }
@@ -4766,6 +4887,7 @@ function renderRankPanel(i, W) {
       res.push({ t: s.t, name: s.name || s.t, offex: offEx / tot, dvol: dv / nv, ret: s.px[i] / s.px[a] - 1, extra: !!s.extra });
     }
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + dates[i] + ", not the latest session" : "";
+    _setRankProg(ready, ready + pending);
     _rankShow(res, "offex", dir, dates[a] + " → " + dates[i] + " · " + W + "d · off-exchange ÷ total volume · " + (univ === "watch" ? "watchlist" : "S&P 500") + (pending ? " · computing 1-min flow " + ready + "/" + (ready + pending) + "…" : "") + warn);
     return;
   }
@@ -4874,7 +4996,7 @@ $("rankBody").addEventListener("click", e => {
 for (const id of ["rankMetric", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
 $("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); } });   // find filters the table live without a full app re-render
 
-// ===== Events panel: upcoming schedule — macro (from macro.js) + earnings ESTIMATES (each name's own 8-K cadence) + IPOs & dividends (Polygon, day-cached server-side) =====
+// ===== Events panel: upcoming schedule — macro (from macro.js) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
 function renderEventsPanel() {
   if (!_evData && !_evBusy) {
@@ -4901,20 +5023,17 @@ function renderEventsPanel() {
     const ds = new Date(Date.UTC(m0.getUTCFullYear(), m0.getUTCMonth(), 1 + ((5 - m0.getUTCDay() + 7) % 7) + 14)).toISOString().slice(0, 10);
     if (ds >= today && ds <= end) { ev.push({ date: ds, badge: "OPEX", color: "#8a93a0", label: "monthly options expiration" }); }
   }
-  const uni = $("evAllSp").checked ? stocks.concat(extras) : [..._permWatch].map(t => INSTR[t]).filter(Boolean);
+  const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
+  for (const r of ((_evData && _evData.earnings) || [])) { if (r.t && r.date && (!cal[r.t] || r.date < cal[r.t].date)) { cal[r.t] = r; } }
+  const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector
+  const wl = () => [..._permWatch].map(t => INSTR[t]).filter(Boolean);
+  const uni = evU === "watch" ? wl() : evU === "sp" ? stocks : evU === "both" ? stocks.concat(wl()) : null;   // null = whole market (every confirmed name)
   const seenE = new Set();
-  for (const s of uni) {
-    if (!s || !s.earn || !s.earn.length || seenE.has(s.t)) { continue; } seenE.add(s.t);
-    const eds = s.earn.map(ix => dates[Math.min(dates.length - 1, Math.ceil(ix))]).filter(Boolean);   // earn indices are HALF-indices (the announcement sits in the overnight gap) — ceil = the reaction session
-    if (!eds.length) { continue; }
-    let gap = 91;
-    if (eds.length >= 3) {                          // this name's own median inter-report gap (quarterly cadence, company-specific)
-      const gaps = []; for (let k = 1; k < eds.length; k++) { gaps.push((Date.parse(eds[k]) - Date.parse(eds[k - 1])) / 86400e3); }
-      gaps.sort((x, y) => x - y); const g = gaps[Math.floor(gaps.length / 2)];
-      if (g > 60 && g < 130) { gap = Math.round(g); }
-    }
-    const est = new Date(Date.parse(eds[eds.length - 1]) + gap * 86400e3).toISOString().slice(0, 10);
-    if (est >= past10 && est <= end) { ev.push({ date: est, badge: "E~", color: "#9b8cff", tk: s.t, label: (s.name || s.t) + " earnings — ESTIMATE from its filing cadence (~" + gap + "d)" + (est < today ? " · overdue" : "") }); }
+  const pushE = (tk, name, c) => { const when = c.time === "amc" ? " · after close" : c.time === "bmo" ? " · before open" : ""; ev.push({ date: c.date, badge: "E", color: "#9b8cff", tk, label: (name || tk) + " earnings" + when }); };
+  if (uni) {
+    for (const s of uni) { if (!s || seenE.has(s.t)) { continue; } seenE.add(s.t); const c = cal[s.t]; if (!c || c.date < today || c.date > end) { continue; } pushE(s.t, s.name, c); }
+  } else {                                           // whole market: every confirmed name in the window (tracked -> click-to-chart, untracked -> plain text)
+    for (const t in cal) { const c = cal[t]; if (c.date < today || c.date > end) { continue; } const inst = INSTR[t]; pushE(inst ? t : null, (inst && inst.name) || t, c); }
   }
   if (_evData) {
     let tba = 0;
@@ -4949,7 +5068,7 @@ $("eventsBody").addEventListener("click", e => {
   const tk = r.dataset.tk;
   if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
 });
-$("evAllSp").addEventListener("change", () => { render(); queueSave(); });
+$("evUniv").addEventListener("change", () => { render(); queueSave(); });
 
 // ===== Portfolio panel: LIVE positions + stop orders via IBKR Self-Service OAuth (headless, read-only) =====
 // Read-only API session (can never place/modify orders); no credentials in this repo (you log into
@@ -5815,7 +5934,8 @@ function render() {
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
   }
-  if (dockPresent.chart && (showStock || sectorsMode) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
+  const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
+  if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
 }
 

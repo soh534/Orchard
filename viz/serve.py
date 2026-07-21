@@ -508,7 +508,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
             try:
                 cached = json.loads(cf.read_text()) if cf.exists() else None
-                if not cached or cached.get("date") != today:
+                if not cached or cached.get("date") != today or "earnings" not in cached:
                     key = pf._key()
 
                     def _ipo_pages(url, cap=4):      # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings)
@@ -545,7 +545,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                 divs.append({"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")})
                         except Exception:
                             pass
-                    cached = {"date": today, "ipos": ipos, "divs": divs}
+                    import time as _time, urllib.request as _ur   # CONFIRMED upcoming earnings from Nasdaq's public calendar (no key). One call per weekday over the panel's 45-day window, day-cached like the rest. Real announced dates only — no estimation.
+                    _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept": "application/json"}
+                    earnings, d0 = [], _dt.date.fromisoformat(today)
+                    for _k in range(45):
+                        _d = d0 + _dt.timedelta(days=_k)
+                        if _d.weekday() >= 5:                     # skip weekends — the market's closed, no reports
+                            continue
+                        try:
+                            _rows = (json.loads(_ur.urlopen(_ur.Request(
+                                f"https://api.nasdaq.com/api/calendar/earnings?date={_d.isoformat()}", headers=_UA), timeout=20).read()).get("data") or {}).get("rows") or []
+                            for _r in _rows:
+                                _sym = (_r.get("symbol") or "").upper().replace(".", "-").replace("/", "-")   # BRK.B -> BRK-B to match our universe
+                                _t = _r.get("time") or ""
+                                if _sym:
+                                    earnings.append({"t": _sym, "date": _d.isoformat(),
+                                                     "time": "bmo" if "pre-market" in _t else ("amc" if "after-hours" in _t else "")})
+                            _time.sleep(0.25)
+                        except Exception:
+                            pass
+                    cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
                     cf.write_text(json.dumps(cached))
                 body = json.dumps(cached).encode()
                 self.send_response(200)
@@ -633,9 +652,69 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 from paths import FIN
                 import polygon_eps as pe
                 import polygon_fetch as pf
+                import datetime as _dt
+                import time as _time
                 f = FIN / f"{tk}.json"
-                if not f.exists():
-                    f.write_text(json.dumps(pe.fetch_one(tk, pf._key())))
+                cur = json.loads(f.read_text()) if f.exists() else None
+                stale = cur is None
+                if not stale and not cur.get("q"):
+                    stale = _time.time() - f.stat().st_mtime > 86400             # EMPTY cache = Polygon has no financials for this name (e.g. foreign 6-K filers like ARM): re-check daily, NOT on every render
+                if not stale and cur.get("q") and "ni" not in cur["q"][0]:
+                    stale = True                                                 # schema upgrade: old caches carry only eps — re-fetch once to add net income + revenue
+                if not stale:
+                    # SELF-HEALING freshness (the GOOG incident: the cache froze at Q4 while Q1 was announced, and the
+                    # marker join silently re-showed Q4's EPS). When a newer quarter is DUE — the newest cached quarter
+                    # ended >100 days ago (next quarter-end + reporting lag has passed) — re-check Polygon, throttled to
+                    # once a day (file mtime), until the new quarter lands. Current caches cost nothing.
+                    newest = max((r.get("end") or "" for r in cur["q"]), default="")
+                    if newest and (_dt.date.today() - _dt.date.fromisoformat(newest)).days > 100 \
+                       and _time.time() - f.stat().st_mtime > 86400:
+                        stale = True
+                if stale:
+                    f.write_text(json.dumps(pe.fetch_merged(tk, pf._key())))   # Polygon base + EDGAR XBRL fill — real filed numbers the day they exist, laggy vendor or not
+                body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as e:
+                body = json.dumps({"error": str(e)}).encode()
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+            return
+        # ~30y of COMPLETED monthly closes for the ultra-long MAs (kohtaro 200-month screen).
+        # Yahoo chart api (split-adjusted quote.close — the same adjustment convention as Polygon;
+        # NOT adjclose, whose dividend adjustment would deflate a 16-year MA on any yielder).
+        # Polygon's plan caps at 10y so it cannot serve this. Disk-cached; refetch after ~3 days.
+        if self.path.startswith("/monthly"):
+            from urllib.parse import urlparse, parse_qs
+            import datetime as _dt
+            import time as _time
+            import urllib.request as _ur
+            tk = (parse_qs(urlparse(self.path).query).get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            try:
+                if not tk:
+                    raise RuntimeError("no ticker")
+                from paths import MONTHLY
+                f = MONTHLY / f"{tk}.json"
+                if not f.exists() or _time.time() - f.stat().st_mtime > 3 * 86400:
+                    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{tk}?interval=1mo&range=30y"
+                    d = json.loads(_ur.urlopen(_ur.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30).read())
+                    res = (d.get("chart", {}).get("result") or [{}])[0]
+                    ts, cl = res.get("timestamp") or [], ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+                    cm = _dt.date.today().strftime("%Y-%m")
+                    rows = []
+                    for i in range(min(len(ts), len(cl))):
+                        if cl[i] is None:
+                            continue
+                        ds = _dt.datetime.fromtimestamp(ts[i], _dt.timezone.utc).strftime("%Y-%m")
+                        if ds >= cm:
+                            continue                     # drop the CURRENT partial month — the screen substitutes the app's own live price
+                        rows.append({"d": ds, "c": cl[i]})
+                    f.write_text(json.dumps({"m": rows}))
                 body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

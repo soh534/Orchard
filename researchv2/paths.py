@@ -17,5 +17,6 @@ FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV per ticker-month (volume profile / intraday candles)
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 FIN = CACHE_ROOT / "fin"       # quarterly diluted EPS per ticker, from Polygon financials (-> P/E)
-for _d in (AGGS, REF, FLOW, MINUTE, EARN, FIN):
+MONTHLY = CACHE_ROOT / "monthly"  # ~30y of monthly closes per ticker (Yahoo chart api; split-adjusted) — ONLY for ultra-long MAs (the kohtaro screens); Polygon's plan caps at 10y so it can't serve a 200-month MA
+for _d in (AGGS, REF, FLOW, MINUTE, EARN, FIN, MONTHLY):
     _d.mkdir(parents=True, exist_ok=True)
