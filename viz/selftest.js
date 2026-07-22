@@ -361,7 +361,23 @@
         note + (clicked ? ` · click -> ${tk0} connections` : " — node click did not open the Connections sheet") + (chartUntouched ? "" : " — chart was touched"));
   });
 
-  // 15 — no uncaught errors anywhere in the run
+  // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
+  // These are the exact failure modes that shipped as real incidents: a naked marker reading as
+  // "earnings missing" (NOW), a silent P/E gap on a loss-maker (BE), a split-mixed TTM (NOW/BKNG).
+  await step("earnLine explains every absence", async () => {
+    const gap = earnLine({ eps: null, ni: 401e6, gap: "no commensurable filed EPS — filings straddle a split", pe: null, ttm: null, mix: false }, 0.031);
+    const loss = earnLine({ eps: -0.5, ni: -2e8, pe: null, ttm: -1.2, mix: false }, null);
+    const mix = earnLine({ eps: 0.38, ni: 4e8, pe: null, ttm: null, mix: true }, null);
+    const guid = earnLine({ eps: 1.86, ni: 5e8, pe: 20, ttm: 4, mix: false, fq: "Q2 FY2025", guid: { action: "raise", guidance_year: "2025", fcf: "$3.0-$3.5 billion", prior_fcf: "$2.0-$2.5 billion", revenue: "$36-$37 billion" } }, null);
+    const none = earnLine({ eps: 2.0, ni: 1e9, pe: 20, ttm: 4, mix: false, guid: { none: true } }, null);
+    const ok = gap.includes("EPS — (no commensurable") && gap.includes("net income $401M") && gap.includes("reaction +3.1%")
+      && loss.includes("P/E — (loss-making") && mix.includes("P/E — (quarters on mixed share bases")
+      && guid.includes("Q2 FY2025") && guid.includes("guidance FY2025 raise — FCF $3.0-$3.5 billion (was $2.0-$2.5 billion)")
+      && none.includes("guidance — none stated");
+    log(ok, "earnLine: gap/loss/mix/guidance/none all explained", ok ? "5 rigged records exact" : ("gap=" + gap.slice(0, 60) + " | loss=" + loss.slice(0, 40) + " | mix=" + mix.slice(0, 40) + " | guid=" + guid.slice(0, 80) + " | none=" + none.slice(0, 40)));
+  });
+
+  // 16 — no uncaught errors anywhere in the run
   log(!errs.length, "no uncaught JS errors", errs.join(" · "));
 
   await new Promise(r => setTimeout(r, 700));       // let any pending queueSave debounce (500ms) flush BEFORE restoring, or it would overwrite the restore

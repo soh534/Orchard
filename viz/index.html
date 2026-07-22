@@ -1602,55 +1602,48 @@ function cmfFineSeries(min, agg, N) {        // CMF over N DISPLAYED candles, bu
 // candle is just its sessions' minutes aggregated — so the indicator is seamless across every
 // resolution, no "needs intraday" seam. barDays[j] = the [d0,d1) global-date-index range of
 // displayed bar j (daily: one day; weekly/monthly: the bucket's days).
-let _cmfFlow = {}, _cmfFlowSeq = 0;   // ticker|start|end -> { map: Map(date -> [mfv, vol]) } | { loading } | { err }; seq bumps on every arrival so the List's off-exchange metric refreshes progressively
-function ensureCmfFlow(tk, aDate, bDate) {          // async, cached; re-renders when the per-session sums land
-  const key = tk + "|" + aDate + "|" + bDate;
-  const hit = _cmfFlow[key];
-  if (hit) { return hit; }
-  _cmfFlow[key] = { loading: true };
-  fetch("/cmfflow?ticker=" + encodeURIComponent(tk) + "&start=" + aDate + "&end=" + bDate + "&eth=0")
-    .then(r => r.json())
-    .then(d => {
-      if (d.error) { _cmfFlow[key] = { err: d.error }; }
-      else { const m = new Map(); for (const row of d.flow) { m.set(row.d, [row.mfv, row.vol]); } _cmfFlow[key] = { map: m }; }
-      _cmfFlowSeq++;
-      redrawStock();
-      if (_dockOpen && _dockOpen.rank && $("rankMetric").value === "offex") { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); }   // off-exchange List: fill in as each name's flow lands
-    })
-    .catch(e => { _cmfFlow[key] = { err: String(e).slice(0, 80) }; });
-  return _cmfFlow[key];
+// ===== THE lazy-store factory. Five hand-rolled copies of "{} | {loading} | {err} | value, fetch
+// once, bump a seq, re-render on land" used to live in this file (fin / guidance / monthly /
+// cmf-flow / offex-flow), and the subtle parts kept drifting apart — the kohtaro re-render key,
+// the _monthlySeq memo wiring, and a cmf-flow catch that never bumped its seq (an errored name
+// silently never triggered the final List re-render) were all real bugs from that drift.
+// One contract: store.map[key] = {loading:true} | {err:"..."} | land(payload); store.seq bumps on
+// EVERY arrival (success or error — progress must never stick on a failed name); onLand runs after
+// either. Consumers keep reading the map synchronously; ensure() is idempotent per key.
+function lazyStore(urlOf, land, onLand) {
+  const st = { map: {}, seq: 0 };
+  const settle = (key, val, args) => { st.map[key] = val; st.seq++; if (onLand) { onLand(...args); } };
+  st.ensure = (...args) => {
+    const key = args.join("|");
+    const hit = st.map[key];
+    if (hit) { return hit; }
+    st.map[key] = { loading: true };
+    fetch(urlOf(...args)).then(r => r.json())
+      .then(d => settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args))
+      .catch(e => settle(key, { err: String(e).slice(0, 80) }, args));
+    return st.map[key];
+  };
+  return st;
 }
-let _offexFlow = {}, _offexFlowSeq = 0;   // ticker|start|end -> { rows: [{d, lit, daily}] } | { loading } | { err }; for the cap-tier off-exchange scan, whose names live OUTSIDE data.js (so the daily denominator comes from /offexflow, not INSTR)
-function ensureOffexFlow(tk, aDate, bDate) {         // async, cached; re-renders the List as each tier name's flow lands
-  const key = tk + "|" + aDate + "|" + bDate;
-  const hit = _offexFlow[key];
-  if (hit) { return hit; }
-  _offexFlow[key] = { loading: true };
-  fetch("/offexflow?ticker=" + encodeURIComponent(tk) + "&start=" + aDate + "&end=" + bDate + "&eth=0")
-    .then(r => r.json())
-    .then(d => {
-      _offexFlow[key] = d.error ? { err: d.error } : { rows: d.flow };
-      _offexFlowSeq++;
-      if (_dockOpen && _dockOpen.rank && $("rankMetric").value === "offex") { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); }
-    })
-    .catch(e => { _offexFlow[key] = { err: String(e).slice(0, 80) }; });
-  return _offexFlow[key];
-}
-let _monthly = {}, _monthlySeq = 0;   // ticker -> { m: [{d:"YYYY-MM", c}] } | { loading } | { err }; ~30y completed monthly closes for the kohtaro 200-month screen
-function ensureMonthly(tk) {
-  const hit = _monthly[tk];
-  if (hit) { return hit; }
-  _monthly[tk] = { loading: true };
-  fetch("/monthly?ticker=" + encodeURIComponent(tk))
-    .then(r => r.json())
-    .then(d => {
-      _monthly[tk] = d.error ? { err: d.error } : { m: d.m || [] };
-      _monthlySeq++;
-      if (_dockOpen && _dockOpen.rank && $("rankMetric").value.startsWith("k200m")) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); }
-    })
-    .catch(e => { _monthly[tk] = { err: String(e).slice(0, 80) }; });
-  return _monthly[tk];
-}
+const _rankRerender = pfx => { if (_dockOpen && _dockOpen.rank && $("rankMetric").value.startsWith(pfx)) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); } };
+const _cmfFlowS = lazyStore(   // ticker|start|end -> { map: Map(date -> [mfv, vol]) }; per-session minute sums
+  (tk, a, b) => "/cmfflow?ticker=" + encodeURIComponent(tk) + "&start=" + a + "&end=" + b + "&eth=0",
+  d => { const m = new Map(); for (const row of d.flow) { m.set(row.d, [row.mfv, row.vol]); } return { map: m }; },
+  () => { redrawStock(); _rankRerender("offex"); });   // off-exchange List: fill in as each name's flow lands
+const _cmfFlow = _cmfFlowS.map;
+const ensureCmfFlow = (tk, aDate, bDate) => _cmfFlowS.ensure(tk, aDate, bDate);
+const _offexFlowS = lazyStore( // ticker|start|end -> { rows: [{d, lit, daily}] }; cap-tier off-exchange scan (names OUTSIDE data.js -> daily denominator from /offexflow, not INSTR)
+  (tk, a, b) => "/offexflow?ticker=" + encodeURIComponent(tk) + "&start=" + a + "&end=" + b + "&eth=0",
+  d => ({ rows: d.flow }),
+  () => _rankRerender("offex"));
+const _offexFlow = _offexFlowS.map;
+const ensureOffexFlow = (tk, aDate, bDate) => _offexFlowS.ensure(tk, aDate, bDate);
+const _monthlyS = lazyStore(   // ticker -> { m: [{d:"YYYY-MM", c}] }; ~30y completed monthly closes (kohtaro 200-month)
+  tk => "/monthly?ticker=" + encodeURIComponent(tk),
+  d => ({ m: d.m || [] }),
+  () => _rankRerender("k200m"));
+const _monthly = _monthlyS.map;
+const ensureMonthly = tk => _monthlyS.ensure(tk);
 function wilderRSI(cl, n) {                          // standard Wilder RSI over a chronological close series -> the LAST value (null if too short)
   if (cl.length < n + 1) { return null; }
   let g = 0, l = 0;
@@ -2021,18 +2014,18 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   const _earnInfo = {};                              // reaction-day -> one-line earnings summary, folded into the DEFAULT crosshair hover (the old per-marker <title> popup FOUGHT the readout box — two hovers at once)
   if (opts.earn && opts.earnLabel) {                 // earnings TOP LAYER: drawn AFTER the candles so they can never hide the "E" or its EPS bar
-    const eb = opts.earnBars || [], mxE = eb.length ? (Math.max(...eb.map(e => Math.abs(e.eps))) || 1) : 1;
+    const eb = opts.earnBars || [], mxE = eb.length ? (Math.max(...eb.map(e => Math.abs(e.eps))) || 1) : 1;   // Math.abs(null) is 0 — gap rows (eps null) don't perturb the scale
     const hMax = Math.max(10, (H0 - pt - pb) * 0.16), yBase = H0 - pb - 12;
     const reactAt = tt => { const cc = opts.candles; if (!cc || cc.c[tt] == null) { return null; } let pc = null; for (let k = tt - 1; k >= 0; k--) { if (cc.c[k] != null) { pc = cc.c[k]; break; } } return pc ? cc.c[tt] / pc - 1 : null; };
     const ebFor = tt => eb.find(e => Math.ceil(e.t) === Math.ceil(tt)) || null;   // earnBars.t is fractional (i-0.5) on daily, integer on agg — match on the reaction day either way
     const halo = el => el.attr("stroke", "#0b0d10").attr("stroke-width", 3).attr("paint-order", "stroke");
-    const fmtNI = ni => (Math.abs(ni) >= 1e9 ? (ni / 1e9).toFixed(1) + "B" : (ni / 1e6).toFixed(0) + "M");
-    const note = (day, rec) => { const r = reactAt(day), rs = r != null ? " · reaction " + (r >= 0 ? "+" : "") + (r * 100).toFixed(1) + "%" : ""; _earnInfo[day] = "Earnings" + (rec && rec.eps != null ? " · diluted EPS " + fmtNum(rec.eps) : "") + (rec && rec.ni != null ? " · net income $" + fmtNI(rec.ni) : "") + (rec && rec.pe != null ? " · P/E " + rec.pe.toFixed(1) + " (TTM)" : rec && rec.ttm != null && rec.ttm <= 0 ? " · P/E — (loss-making: ttm EPS " + fmtNum(rec.ttm) + ")" : "") + rs; };   // no P/E is EXPLAINED, never silently omitted (undefined on a negative ttm ≠ missing data)
+    const note = (day, rec) => { _earnInfo[day] = earnLine(rec, reactAt(day)); };
     for (const t of opts.earn) { if (t < a || t > b) { continue; } const et = svg.append("text").attr("x", x(t)).attr("y", H0 - pb - 3).attr("text-anchor", "middle").attr("fill", "#b9a6ff").attr("font-size", 9).text("E"); halo(et); note(Math.ceil(t), ebFor(t)); }
     for (const e of eb) { if (e.t < a || e.t > b) { continue; }
+      note(Math.ceil(e.t), e);
+      if (e.eps == null) { continue; }               // gap row: quarter claimed (NI/explanation in the hover) but no EPS -> no bar, no label
       const bx = x(e.t), bw = Math.max(3, Math.min(9, _slot * 0.6)), bh = Math.max(1.5, Math.abs(e.eps) / mxE * hMax), col = e.eps >= 0 ? "#13c08a" : "#f0455a";
       svg.append("rect").attr("x", bx - bw / 2).attr("width", bw).attr("y", yBase - bh).attr("height", bh).attr("fill", col).attr("opacity", 0.95).attr("stroke", "#0b0d10").attr("stroke-width", 0.75);
-      note(Math.ceil(e.t), e);
       halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
     }
   }
@@ -3140,7 +3133,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
       earnX = [];
       const jn = earnBarsFor(inst, t), byG = jn ? new Map(jn.map(e => [e.t, e])) : null;   // EPS+NI joined in calendar space, landed on the same intraday gap as the marker
       var earnBarsX = [];
-      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); if (byG && byG.has(g)) { const r = byG.get(g); earnBarsX.push({ t: j - 0.5, eps: r.eps, ni: r.ni, pe: r.pe }); } } }   // overnight release -> the gap before the reaction day's first bar
+      for (const g of inst.earn) { const j = dayFirst[dates[Math.ceil(g)]]; if (j !== undefined) { earnX.push(j - 0.5); if (byG && byG.has(g)) { const r = byG.get(g); earnBarsX.push({ ...r, t: j - 0.5 }); } } }   // overnight release -> the gap before the reaction day's first bar; spread keeps gap/mix/ttm explanations
     }
     if ($("showMacro").checked) {
       macroX = [];
@@ -3852,7 +3845,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   opts.earn = earn; opts.earnLabel = true; opts.macro = macro; opts.macroLabel = true;
   if (earn) {                                      // EPS bars in BUCKET space: join in calendar space, then land each on the bucket that contains its reaction day
     const jn = earnBarsFor(inst, _shownStock);
-    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ t: j, eps: e.eps, ni: e.ni, pe: e.pe, ttm: e.ttm }); } } opts.earnBars = eb; }
+    if (jn) { const eb = []; for (const e of jn) { const j = _aggBarOf(agg, Math.ceil(e.t)); if (j >= 0) { eb.push({ ...e, t: j }); } } opts.earnBars = eb; }   // spread: gap/mix/ttm explanations survive the bucket remap
   }
   if ($("showVP").checked && inst.h) {             // volume profile from the daily bars over the same window (minute is impractical over months)
     const lb = vpLookback(), psa = Math.max(0, lb ? Math.max(sa, agg.si[Math.max(0, b - lb + 1)]) : sa);   // lookback: last N aggregate candles -> their daily-start index; clamped ≥0 — a negative window start must not wrap Array.slice
@@ -4240,36 +4233,84 @@ function _ensureFullInst(t) {                      // kick a background full-his
     else { _stockKey = ""; redrawStock(); }        // the chart upgrades in place: same calendar indices, more history
   }).catch(() => { _fullBusy.delete(t); if (_startPending === t) { _startPending = null; stepToStart(); } });
 }
-const _finQ = {};                                // ticker -> {q:[{end,eps},...]} | "pending": quarterly diluted EPS (FIN cache via /fin), lazy like the full-history overlay — feeds the EPS bars at the earnings markers
-function _ensureFin(t) {
-  if (_finQ[t]) { return; }
-  _finQ[t] = "pending";
-  fetch("/fin?ticker=" + encodeURIComponent(t)).then(r => r.json()).then(o => {
-    _finQ[t] = (o && o.q) ? o : { q: [] };
-    if (_shownStock === t) { _stockKey = ""; render(); }   // bars appear in place once the quarters land
-  }).catch(() => { _finQ[t] = { q: [] }; });
+const _finS = lazyStore(                         // ticker -> {q:[{end,eps},...]}: quarterly diluted EPS (FIN cache via /fin), lazy like the full-history overlay — feeds the EPS bars at the earnings markers
+  t => "/fin?ticker=" + encodeURIComponent(t),
+  o => (o && o.q) ? o : { q: [] },
+  t => { if (_shownStock === t) { _stockKey = ""; render(); } });   // bars appear in place once the quarters land
+const _finQ = _finS.map;
+const _ensureFin = t => { _finS.ensure(t); };
+const _guidS = lazyStore(                        // ticker -> {filed_date: {action, revenue, ...}}: LLM-extracted per-release guidance (read-only /guidance cache; populated offline by researchv2/guidance.py). Empty {} = never extracted -> the hover simply has no guidance line.
+  t => "/guidance?ticker=" + encodeURIComponent(t),
+  o => (o && o.g) ? o.g : {},
+  t => { const g = _guidS.map[t]; if (_shownStock === t && g && !g.err && Object.keys(g).length) { _stockKey = ""; render(); } });
+const _guidQ = _guidS.map;
+const _ensureGuid = t => { _guidS.ensure(t); };
+function _guidFor(t, reactDate) {                // the guidance stated at THIS announcement: filed the reaction day or up to 4 days before it (overnight release -> next-session reaction; weekends)
+  const g = _guidQ[t];
+  if (!g || g.loading || g.err) { return null; }
+  let best = null;
+  for (const k in g) {
+    const dd = (Date.parse(reactDate) - Date.parse(k)) / 86400e3;
+    if (dd >= 0 && dd <= 4 && g[k] && (!best || k > best.k)) { best = { k, ...g[k] }; }   // action==null records COUNT: "extracted, company stated none" ≠ "never extracted" (unknown ≠ zero)
+  }
+  if (best && !best.action) { return { none: true }; }   // the release was read and contains no company-level guidance (GOOG/AAPL famously guide nothing) — say so, don't stay silent
+  return best;
+}
+function earnLine(rec, react) {                  // PURE formatter: one earnings record (an earnBarsFor row, or null) -> the crosshair hover line. Extracted from the render closure so rigged records are selftest-able. THE DOCTRINE LIVES HERE: every absence is EXPLAINED, never silently omitted (no EPS -> why; no P/E -> loss-making / split-mix / TTM incomplete) — the NOW report proved a naked marker reads as "earnings missing".
+  const fmtNI = v => (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "B" : (v / 1e6).toFixed(0) + "M");
+  const rs = react != null ? " · reaction " + (react >= 0 ? "+" : "") + (react * 100).toFixed(1) + "%" : "";
+  if (!rec) { return "Earnings" + rs; }
+  const eps = rec.eps != null ? " · diluted EPS " + fmtNum(rec.eps) : rec.gap ? " · EPS — (" + rec.gap + ")" : "";
+  const rev = rec.rev != null ? " · rev $" + fmtNI(rec.rev) : "";
+  const ni = rec.ni != null ? " · net income $" + fmtNI(rec.ni) : "";
+  const pe = rec.pe != null ? " · P/E " + rec.pe.toFixed(1) + " (TTM)"
+    : rec.mix ? " · P/E — (quarters on mixed share bases: split)"
+    : rec.ttm != null && rec.ttm <= 0 ? " · P/E — (loss-making: ttm EPS " + fmtNum(rec.ttm) + ")"
+    : rec.eps != null && rec.ttm == null ? " · P/E — (TTM incomplete)" : "";
+  let guid = "";
+  if (rec.guid && rec.guid.none) { guid = " · guidance — none stated in this release"; }   // extracted and honestly empty (GOOG/AAPL guide nothing) — distinct from "never extracted", which shows no line at all
+  else if (rec.guid) {                             // lead with the field that CHANGED (its prior_ is stated) — a "raise" beside an unchanged revenue range read as a repeat
+    const g = rec.guid;
+    const yr = g.guidance_year ? " " + (/^(fy|fiscal|full)/i.test(String(g.guidance_year)) ? g.guidance_year : "FY" + g.guidance_year) : "";
+    const what = g.prior_revenue && g.revenue ? " — rev " + g.revenue + " (was " + g.prior_revenue + ")"
+      : g.prior_fcf && g.fcf ? " — FCF " + g.fcf + " (was " + g.prior_fcf + ")"
+      : g.prior_ebitda_margin && g.ebitda_margin ? " — EBITDA margin " + g.ebitda_margin + " (was " + g.prior_ebitda_margin + ")"
+      : g.revenue ? " — rev " + g.revenue : g.ebitda_margin ? " — EBITDA margin " + g.ebitda_margin
+      : g.fcf ? " — FCF " + g.fcf : g.other ? " — " + String(g.other).slice(0, 70) : "";
+    guid = " · guidance" + yr + " " + g.action + what;
+  }
+  return "Earnings" + (rec.fq ? " " + rec.fq : "") + eps + rev + ni + pe + guid + rs;
 }
 function earnBarsFor(inst, t) {                  // join each earnings marker to the quarter it ANNOUNCED: the latest UNCLAIMED fiscal end before the announcement -> [{t: markerX, eps, ni}]; null while loading / no data. TWO GUARDS make a silently-wrong bar impossible (the GOOG incident: FIN lacked Q1-2026, so the April marker re-showed Q4's EPS): (1) a quarter can be announced ONCE — chronological markers claim quarters, no reuse; (2) a real announcement follows its quarter within ~5-8 weeks (10-Q) / up to ~120d (foreign 20-F annuals) — past 140d the quarter on file is the WRONG one, so show NO bar (an honest gap), never a duplicate.
   if (!inst.earn || !inst.earn.length) { return null; }
-  _ensureFin(t);
+  _ensureFin(t); _ensureGuid(t);
   const f = _finQ[t];
-  if (!f || f === "pending" || !f.q || !f.q.length) { return null; }
+  if (!f || f.loading || !f.q || !f.q.length) { return null; }
   const out = [], claimed = new Set(), MAXLAG = 140 * 86400e3;
   for (const g of [...inst.earn].sort((x, y) => x - y)) {
     const d = dates[Math.ceil(g)];
     if (!d) { continue; }
-    let best = null;
-    for (const r of f.q) { if (r.end && r.end < d && r.eps != null && !claimed.has(r.end) && (!best || r.end > best.end)) { best = r; } }
+    let best = null;                                 // claim by PERIOD (any real field), not eps-only: a quarter whose EPS is unknowable (the NOW split-mix -> nulled at origin) still carries real NI/revenue, and the hover must EXPLAIN the EPS gap rather than leave a naked marker that reads as "missing earnings"
+    for (const r of f.q) { if (r.end && r.end < d && (r.eps != null || r.ni != null) && !claimed.has(r.end) && (!best || r.end > best.end)) { best = r; } }
     if (best && Date.parse(d) - Date.parse(best.end) <= MAXLAG) {
       claimed.add(best.end);
-      let pe = null, ttm = null;                     // TTM P/E at the reaction-day close: the multiple the market paid once it digested THIS report. Needs 4 real consecutive quarters (no annualizing a single quarter) and positive TTM — else no P/E, never a guess. ttm is kept even when <= 0 so the hover can SAY WHY there is no P/E (a silent omission reads as a bug — the BE case).
-      const four = f.q.filter(r => r.end && r.end <= best.end && r.eps != null).sort((x, y) => y.end.localeCompare(x.end)).slice(0, 4);
+      let pe = null, ttm = null, mix = false;        // TTM P/E at the reaction-day close: the multiple the market paid once it digested THIS report. Needs 4 real consecutive quarters (no annualizing a single quarter) and positive TTM — else no P/E, never a guess. ttm is kept even when <= 0 so the hover can SAY WHY there is no P/E (a silent omission reads as a bug — the BE case).
+      const four = best.eps == null ? [] : f.q.filter(r => r.end && r.end <= best.end && r.eps != null).sort((x, y) => y.end.localeCompare(x.end)).slice(0, 4);   // anchor quarter's EPS unknowable -> TTM unknowable (without this gate the filter silently skips it and sums the PRIOR four — a stale TTM presented as current)
       if (four.length === 4 && Date.parse(four[0].end) - Date.parse(four[3].end) < 300 * 86400e3) {   // the 4 ends span ~9 months when consecutive; a wider span means missing quarters -> no TTM
-        ttm = four.reduce((s, r) => s + r.eps, 0);
-        const px = inst.px[Math.ceil(g)];
-        if (ttm > 0 && px > 0) { pe = px / ttm; }
+        const sh = four.filter(r => r.ni != null && Math.abs(r.eps) > 0.02).map(r => r.ni / r.eps);   // implied diluted shares per quarter (NI/EPS)
+        mix = sh.length >= 2 && (Math.max(...sh) / Math.min(...sh) > 2 || Math.min(...sh) <= 0);      // quarters on DIFFERENT share bases (mid-year split): their sum is meaningless — no TTM, and the hover says why
+        if (!mix) {
+          ttm = four.reduce((s, r) => s + r.eps, 0);
+          const px = inst.px[Math.ceil(g)];
+          if (ttm > 0 && px > 0) { pe = px / ttm; }
+        }
       }
-      out.push({ t: g, eps: best.eps, ni: best.ni != null ? best.ni : null, pe, ttm });   // ni = the quarter's net income (dollars)
+      const gd = _guidFor(t, d);                     // the guidance stated in THIS release (LLM-extracted, source-verified; null when never extracted or when a number failed verification — absent over doubtful)
+      out.push({ t: g, eps: best.eps, ni: best.ni != null ? best.ni : null, rev: best.rev != null ? best.rev : null,
+                 fq: best.fp ? best.fp + (best.fy ? " FY" + best.fy : "") : null,   // the COMPANY'S fiscal label as filed (ARM's March quarter = their Q4 FY2026) — absent when the filings don't say, never derived from the calendar month
+                 pe, ttm, mix,
+                 guid: gd && gd.verified !== false ? gd : null,
+                 gap: best.eps == null ? "no commensurable filed EPS — filings straddle a split" : null });   // ni / rev = the quarter's net income / revenue (dollars); gap = why there is no EPS bar
     }
   }
   return out.length ? out : null;
@@ -4701,7 +4742,7 @@ function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: the setup screen costs ~400ms (detector × 2 spans × 500 names) and rank re-renders on EVERY app render —
   // recompute only when an input actually changed (fetch arrivals bump the cache counters, so loading states refresh)
-  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowSeq, _offexFlowSeq, _monthlySeq].join("|");
+  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowS.seq, _offexFlowS.seq, _monthlyS.seq].join("|");
   if (_rk === _rankKey) { return; }
   _rankKey = _rk;
   _setRankProg(0, 0);                              // default hidden; the off-exchange scan turns it on below
