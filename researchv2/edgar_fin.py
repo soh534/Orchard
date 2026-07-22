@@ -82,9 +82,18 @@ def _facts_for(fx, metric):
     return out
 
 
-def _quarterly(facts):
+def _quarterly(facts, sharesfrom=None):
     """{quarter_end: value} from period facts: direct ~13-week spans, plus differencing of
-    consecutive YTD spans sharing a fiscal-year start (fills Q2-Q4 for YTD-only taggers)."""
+    consecutive YTD spans sharing a fiscal-year start (fills Q2-Q4 for YTD-only taggers).
+
+    sharesfrom (NI period facts, passed for EPS only): COMMENSURABILITY guard on differencing.
+    Per-share YTD values from different filings can sit on different share bases — the NOW
+    incident: the FY2025 10-K tagged post-split EPS 1.67, the 10-Qs pre-split 2.2/1.84/2.4,
+    and differencing produced Q4 EPS = 1.67 − 6.44 = −4.76 for a quarter with +$401M net
+    income. Arithmetic was right, the bases weren't. So a differenced EPS is accepted only if
+    the share count it implies (ΔNI / ΔEPS) is positive and within 2× of the share count the
+    enclosing span implies (NI/EPS of the later YTD, one filing = one basis). NI/revenue are
+    dollars — split-immune — and never need this."""
     out = {}
     for (s, e), v in facts.items():
         if 80 <= _days(s, e) <= 100:                  # a single fiscal quarter, tagged directly
@@ -100,9 +109,28 @@ def _quarterly(facts):
             if prev_end is None:
                 pass                                  # the first YTD span's own quarter came from the direct pass (Q1 == first YTD when durations overlap)
             elif e not in out and 80 <= _days(prev_end, e) <= 100:
-                out[e] = v - prev_val                 # Q(n) = YTD(n) − YTD(n−1): exact for NI/revenue, standard approximation for EPS
+                q = v - prev_val                      # Q(n) = YTD(n) − YTD(n−1): exact for NI/revenue, standard approximation for EPS
+                if sharesfrom is not None and not _commensurate(q, v, sharesfrom.get((s, prev_end)), sharesfrom.get((s, e))):
+                    q = None                          # mixed share bases -> the value is unknowable from these filings: absent and loud, never a lookalike
+                if q is not None:
+                    out[e] = q
             prev_end, prev_val = e, v
     return out
+
+
+def _commensurate(eps_q, eps_span, ni_prev, ni_span):
+    """True iff a differenced quarterly EPS sits on the same share basis as its enclosing YTD span.
+    Without both NI spans there is no evidence either way -> accept (foreign YTD-only filers do
+    carry ProfitLoss, so validation runs where the risk is)."""
+    if ni_prev is None or ni_span is None:
+        return True
+    ni_q = ni_span - ni_prev
+    if abs(eps_q) < 0.02 or abs(ni_q) < 5e6 or abs(eps_span) < 0.02 or abs(ni_span) < 5e6:
+        return True                                   # near-breakeven: implied shares are noise, and the EPS is ~0 anyway
+    shares_q, shares_span = ni_q / eps_q, ni_span / eps_span
+    if shares_q <= 0 or shares_span <= 0:
+        return False                                  # sign disagreement (the NOW case: +$401M NI, −4.76 "EPS")
+    return 0.5 <= shares_q / shares_span <= 2.0
 
 
 def _sanitize_eps(ticker, eps_facts, ni_facts, sh_facts):
@@ -147,17 +175,40 @@ def _sanitize_eps(ticker, eps_facts, ni_facts, sh_facts):
     return out
 
 
+def _fiscal_for(fx):
+    """{quarter_end: (fp, fy)} from the facts' own fiscal metadata — the company's label, never the
+    calendar's. A 10-K's facts all carry fp="FY", so a ~13-week span (or a YTD-differenced final
+    quarter) labeled FY IS the fiscal Q4; YTD spans keep their own fp (9-month YTD -> Q3 for the
+    quarter that closes it). Earliest-filed wins, as everywhere."""
+    per = {}
+    for tax, tag in _CONCEPTS["ni"]:
+        node = (fx.get(tax) or {}).get(tag)
+        if not node:
+            continue
+        for facts in (node.get("units") or {}).values():
+            for f in facts:
+                s, e, fd, fp, fy = f.get("start"), f.get("end"), f.get("filed"), f.get("fp"), f.get("fy")
+                if not (s and e and fd and fp):
+                    continue
+                lbl = "Q4" if fp == "FY" else fp
+                if e not in per or fd < per[e][2]:
+                    per[e] = (lbl, fy, fd)
+    return {e: (lbl, fy) for e, (lbl, fy, _fd) in per.items()}
+
+
 def fetch_one(ticker):
-    """{"q": [{end, eps, ni, rev}, ...]} newest-first — same shape as polygon_eps.fetch_one."""
+    """{"q": [{end, eps, ni, rev, fp, fy}, ...]} newest-first — same shape as polygon_eps.fetch_one."""
     cik = cik_for(ticker)
     if cik is None:
         return {"q": []}
     fx = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")).get("facts") or {}
     span = {m: _facts_for(fx, m) for m in _CONCEPTS}
     span["eps"] = _sanitize_eps(ticker, span["eps"], span["nix"], span["sh"])   # nix = EPS-definition numerator (validation only)
-    per = {m: _quarterly(span[m]) for m in ("eps", "ni", "rev")}
+    per = {m: _quarterly(span[m], sharesfrom=span["nix"] if m == "eps" else None) for m in ("eps", "ni", "rev")}   # nix spans validate DIFFERENCED eps (the NOW split-mix)
+    fisc = _fiscal_for(fx)
     ends = sorted(set(per["eps"]) | set(per["ni"]) | set(per["rev"]), reverse=True)[:12]
-    return {"q": [{"end": e, "eps": per["eps"].get(e), "ni": per["ni"].get(e), "rev": per["rev"].get(e)} for e in ends]}
+    return {"q": [{"end": e, "eps": per["eps"].get(e), "ni": per["ni"].get(e), "rev": per["rev"].get(e),
+                   "fp": fisc.get(e, (None, None))[0], "fy": fisc.get(e, (None, None))[1]} for e in ends]}
 
 
 if __name__ == "__main__":
