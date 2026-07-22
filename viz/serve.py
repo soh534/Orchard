@@ -267,6 +267,16 @@ def _daily_payload(tk):
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def _reply(self, body, code=200):
+        """THE json reply path. Every endpoint used to hand-roll send_response / Content-Type /
+        Content-Length / end_headers / write, and they drifted (several 500 replies never sent
+        Content-Length). One path now; body is the already-encoded json bytes."""
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         # Any request means the browser is alive: refresh the heartbeat, cancel a
         # pending /bye fuse, and track in-flight work so the watchdog never exits
@@ -316,11 +326,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         f.write(tk + "\n")
                     have.add(tk)
                 body = json.dumps({"ok": True, "added": tk, "names": sorted(have)}).encode()
-                self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+                self._reply(body, code=200)
             return
         # pagehide beacon: the (last) tab is closing -> arm a short exit fuse.
         # A reload or a surviving tab cancels it with its next request/heartbeat.
@@ -339,11 +345,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/datastatus"):
             f = HERE / ".data_status.json"
             body = f.read_bytes() if f.exists() else json.dumps({"state": "unknown"}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._reply(body, code=200)
             return
         # The live saved lists — watchlist.txt (every watched name) / monitor.txt (stalking an
         # entry). The viz syncs from these at load so a just-added name shows without a rebuild.
@@ -356,11 +358,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if s:
                         names.append(s)
             body = json.dumps({"names": sorted(set(names))}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._reply(body, code=200)
             return
         # Market-cap map for the whole market (ticker -> market_cap). Polygon only exposes
         # market_cap on the PER-TICKER detail endpoint, so this sweeps ~13k names on 16
@@ -389,17 +387,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             caps = {tk: mc for tk, mc in ex.map(one, names) if mc}
                         f.write_text(json.dumps({"n": len(caps), "caps": caps}))
                 body = f.read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Whole-market daily bars for ONE session (grouped aggregates, ~12k names) — powers
         # the Rank panel's market universe over the CHOSEN window: fixed completed sessions,
@@ -427,17 +418,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
                     if ds < today:                   # a completed session never changes -> permanent cache
                         f.write_bytes(body)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
         # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
@@ -567,17 +551,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
                     cf.write_text(json.dumps(cached))
                 body = json.dumps(cached).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # TODAY's minute bars, straight from Polygon on every call (NO cache — today is
         # a moving target). The Starter plan delays intraday 15 min, so the newest bar
@@ -605,17 +582,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                    "h": [r.get("h") for r in rows], "l": [r.get("l") for r in rows],
                                    "c": [r.get("c") for r in rows], "v": [r.get("v") for r in rows],
                                    "vw": [r.get("vw") for r in rows]}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
         # viz doesn't have loaded (search box beyond the S&P universe).
@@ -627,17 +597,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not tk:
                     raise RuntimeError("no ticker")
                 body = json.dumps(_daily_payload(tk)).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Quarterly diluted EPS rows for the earnings bars: FIN cache (8 quarters,
         # newest first), fetch-on-miss like /daily. Delete a ticker's FIN json to
@@ -659,8 +622,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 stale = cur is None
                 if not stale and not cur.get("q"):
                     stale = _time.time() - f.stat().st_mtime > 86400             # EMPTY cache = Polygon has no financials for this name (e.g. foreign 6-K filers like ARM): re-check daily, NOT on every render
-                if not stale and cur.get("q") and "ni" not in cur["q"][0]:
-                    stale = True                                                 # schema upgrade: old caches carry only eps — re-fetch once to add net income + revenue
+                if not stale and cur.get("q") and ("ni" not in cur["q"][0] or "fp" not in cur["q"][0]):
+                    stale = True                                                 # schema upgrade: old caches lack net income/revenue or the fiscal label (fp/fy) — re-fetch once
                 if not stale:
                     # SELF-HEALING freshness (the GOOG incident: the cache froze at Q4 while Q1 was announced, and the
                     # marker join silently re-showed Q4's EPS). When a newer quarter is DUE — the newest cached quarter
@@ -673,17 +636,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if stale:
                     f.write_text(json.dumps(pe.fetch_merged(tk, pf._key())))   # Polygon base + EDGAR XBRL fill — real filed numbers the day they exist, laggy vendor or not
                 body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
+            return
+        # Company guidance per earnings release (action + guided ranges), extracted by the local
+        # LLM and source-verified — READ-ONLY cache view. Populating is a deliberate offline step
+        # (python researchv2/guidance.py TICKER — ~2 min/release on CPU); an empty {} here simply
+        # means nobody has run it for this name, and the viz shows no guidance line. No pretense.
+        if self.path.startswith("/guidance"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            from paths import CACHE_ROOT
+            gf = CACHE_ROOT / "guid" / f"{tk}.json"
+            body = json.dumps({"t": tk, "g": json.loads(gf.read_text()) if tk and gf.exists() else {}}).encode()
+            self._reply(body, code=200)
             return
         # ~30y of COMPLETED monthly closes for the ultra-long MAs (kohtaro 200-month screen).
         # Yahoo chart api (split-adjusted quote.close — the same adjustment convention as Polygon;
@@ -716,17 +685,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         rows.append({"d": ds, "c": cl[i]})
                     f.write_text(json.dumps({"m": rows}))
                 body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Company-relationship edges (EDGAR 8-K co-mentions, researchv2/edges.py) for the
         # Graph view: pair-level rollup {a, b, n, last, q, dir}. The store refreshes itself
@@ -735,17 +697,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 import edges as ed
                 body = json.dumps({"edges": ed.aggregate(), "at": _edges_last[0]}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Per-SESSION 1-minute money-flow sums for CMF (fine) on daily/weekly/monthly charts:
         # (date, Σ MFM_min·vol, Σ vol) — the browser rolls the window over these, so the fine CMF
@@ -761,17 +716,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with _minute_lock(tk):
                     rows = polygon_minute.session_flow(tk, a, b, rth=not eth)
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Off-exchange scan for names OUTSIDE data.js (cap-tier List): per session, the LIT minute
         # volume (session_flow) AND the CONSOLIDATED daily total (daily_volume). The browser sums
@@ -790,17 +738,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     daily = polygon_minute.daily_volume(tk, a, b)              # {d: consolidated shares}
                 rows = [{"d": r["d"], "lit": r["vol"], "daily": daily.get(r["d"], 0)} for r in lit]
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # On-demand intraday: minute bars for a ticker+range, for the volume profile
         # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
@@ -819,17 +760,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                    "h": [x.get("h") for x in bars], "l": [x.get("l") for x in bars],
                                    "c": [x.get("c") for x in bars], "v": [x.get("v") for x in bars],
                                    "vw": [x.get("vw") for x in bars]}).encode()   # per-minute VWAP: the $-at-VWAP profile anchors each candle's dollars there
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(body)
+                self._reply(body, code=500)
             return
         # Redirect the bare entry URL to a uniquely-versioned one so the browser can
         # NEVER serve a cached index.html (earlier preview-server loads cached it
