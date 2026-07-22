@@ -45,6 +45,49 @@ def _collect(rec, out):
             out.append({"d": dates[i], "acc": accs[i] if i < len(accs) else None})
 
 
+def _collect8k(rec, out):
+    """Every NON-2.02 8-K (date, acceptance, bare accession) — the candidate pool for gap recovery."""
+    forms, dates = rec.get("form", []), rec.get("filingDate", [])
+    items, accs, nums = rec.get("items", []), rec.get("acceptanceDateTime", []), rec.get("accessionNumber", [])
+    for i in range(len(forms)):
+        if forms[i] == "8-K" and "2.02" not in ((items[i] if i < len(items) else "") or ""):
+            out.append({"d": dates[i], "acc": accs[i] if i < len(accs) else None,
+                        "accn": (nums[i] if i < len(nums) else "").replace("-", "")})
+
+
+def _recover_gaps(cik, all8k, events):
+    """Announcements hiding in MIS-CODED 8-Ks (the GEV 2Q25 trap: results + an acquisition closing rode
+    one item-2.01 filing, so the strict 2.02 filter silently lost the quarter — no marker, no reaction
+    anchor). A quarterly reporter leaves a >150-day hole in its 2.02 cadence when that happens; for each
+    hole (and the trailing edge), sniff the window's non-2.02 8-Ks: the one whose EX-99 exhibit TEXT
+    announces quarterly results IS the missing event. Text is the discriminator — item codes and exhibit
+    filenames are both per-company whim."""
+    import re as _re
+    import datetime as _dt
+    from pr_eps import press_exhibit, _strip
+    PAT = _re.compile(r"reports?\s+(?:record\s+)?(?:first|second|third|fourth)[-\s]quarter"
+                      r"|quarterly\s+(?:financial\s+)?results|reports?\s+q[1-4]\b", _re.I)
+    day = lambda s: _dt.date.fromisoformat(s)
+    edges = [e["d"] for e in events] + [_dt.date.today().isoformat()]
+    added = []
+    for i in range(len(edges) - 1):
+        if (day(edges[i + 1]) - day(edges[i])).days <= 150:
+            continue
+        for c in sorted((c for c in all8k if edges[i] < c["d"] < edges[i + 1]), key=lambda c: c["d"]):
+            try:
+                time.sleep(0.12)
+                name = press_exhibit(cik, c["accn"])
+                if not name:
+                    continue
+                head = _strip(_get(f"https://www.sec.gov/Archives/edgar/data/{cik}/{c['accn']}/{name}").decode("utf-8", "ignore"))[:3000]
+                if PAT.search(head):
+                    added.append({"d": c["d"], "acc": c["acc"]})
+                    break                                    # one recovery per hole
+            except Exception:
+                continue
+    return added
+
+
 _REV_CONCEPTS = [("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "Revenues"),
                  ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")]
 
@@ -89,9 +132,9 @@ def _is_current(ticker):
 
 def fetch(ticker, cik):
     """Earnings 8-K events (>= START) for one ticker: {"events": [{d, acc}, ...]}, cached to EARN/{ticker}.json."""
-    events, accmap = [], {}
+    events, accmap, all8k = [], {}, []
     sub = json.loads(_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"))
-    _collect(sub["filings"]["recent"], events); _accmap(sub["filings"]["recent"], accmap)
+    _collect(sub["filings"]["recent"], events); _accmap(sub["filings"]["recent"], accmap); _collect8k(sub["filings"]["recent"], all8k)
     recent_dates = sub["filings"]["recent"].get("filingDate", [])
     oldest = min(recent_dates) if recent_dates else "9999"
     if oldest > START:                                       # recent block didn't reach back far enough -> pull older archives
@@ -99,9 +142,11 @@ def fetch(ticker, cik):
             if ff.get("filingTo", "") >= START:
                 time.sleep(0.12)
                 blk = json.loads(_get(f"https://data.sec.gov/submissions/{ff['name']}"))
-                _collect(blk, events); _accmap(blk, accmap)
+                _collect(blk, events); _accmap(blk, accmap); _collect8k(blk, all8k)
     if not events:                                           # no 8-K item 2.02 -> foreign private issuer; recover dates from the XBRL revenue filings (6-K / 20-F)
         _collect_xbrl(cik, accmap, events)
+    elif all8k:                                              # quarterly reporter: fill mis-coded-item holes in the 2.02 cadence (GEV 2Q25)
+        events += _recover_gaps(cik, all8k, sorted((e for e in events if e["d"] >= START), key=lambda e: e["d"]))
     seen, uniq = set(), []                                   # dedup by filing date, keep >= START, oldest first
     for ev in sorted(events, key=lambda e: e["d"]):
         if ev["d"] >= START and ev["d"] not in seen:
