@@ -314,10 +314,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 wf.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
                 have = {l.split("#", 1)[0].strip().upper() for l in kept if l.split("#", 1)[0].strip()}
                 body = json.dumps({"ok": True, "removed": rm, "names": sorted(have)}).encode()
-                self.send_response(200)
+                self._reply(body, code=200)
             elif not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", tk):
                 body = json.dumps({"error": "bad ticker"}).encode()
-                self.send_response(400)
+                self._reply(body, code=400)
             else:
                 lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
                 have = {l.strip().upper() for l in lines if l.strip() and not l.strip().startswith("#")}
