@@ -278,7 +278,7 @@
     if (!visible($("stockpane")) || !$("monAdd").dataset.tk) { log(true, "monitor 👁 add/remove round-trip", "no chart open to test with"); return; }
     const tk = $("monAdd").dataset.tk, had = _permMon.has(tk);
     if (had) {                                       // NEVER round-trip a REAL saved entry: remove->re-add races server-side and can leave it deleted (2026-07-11: the suite ate AAOI from monitor.txt this way)
-      log(true, "monitor 👁 add/remove round-trip", tk + " already monitored — mutation skipped to protect the saved list");
+      log(true, "monitor 👁 add/remove round-trip", tk + " already monitored — mutation SKIPPED, this check covered nothing (the POST plumbing is covered by the next check)");
       return;
     }
     click($("monAdd"));
@@ -286,6 +286,27 @@
     click($("monAdd"));                              // toggle straight back — the suite must leave monitor.txt as it found it
     const okBack = await until(() => _permMon.has(tk) === had && ($("monGrp").style.display === "none") === (_permMon.size === 0), 8000);
     log(okAdd && okBack, "monitor 👁 add/remove round-trip", tk + (okAdd && okBack ? " added → removed, row " + (_permMon.size ? "kept" : "hidden") : " round-trip failed — check the server"));
+  });
+
+  // 12b — POST reply plumbing. Non-mutating BY CONSTRUCTION: the bad-ticker branch never writes, so
+  // unlike the round-trip above this can never touch monitor.txt — and it covers the branch that the
+  // round-trip skips whenever the charted name is already saved (i.e. always, in practice: the suite
+  // opens AAOI and AAOI is always monitored, so that check has been green-but-empty since 2026-07-11).
+  // 2026-07-22: the serve.py _reply refactor left REMOVE and BAD-TICKER calling send_response() with
+  // no end_headers/write, so every save-list reply died mid-flight — watchlist.txt was rewritten on
+  // disk while the UI said "NOT REMOVED — server unreachable". A 13-endpoint byte-diff could not see
+  // it: all 13 were GETs, and do_POST is the only handler whose reply tail is shared across branches.
+  await step("save-list POST replies are well-formed", async () => {
+    let code = 0, body = null, err = "";
+    try {
+      const r = await fetch("/watchlist?add=" + encodeURIComponent("@@@"), { method: "POST" });
+      code = r.status;
+      body = await r.json();
+    } catch (e) { err = String(e.message || e).slice(0, 60); }
+    const ok = code === 400 && body && typeof body.error === "string";
+    log(ok, "save-list POST replies are well-formed",
+        ok ? "bad ticker -> 400 " + JSON.stringify(body)
+           : "status " + code + (err ? " · " + err : "") + " — a reply branch is not flushing (send_response without end_headers?)");
   });
 
   // 13 — today · LIVE window: the whole-market snapshot arrives and the map recolors from it
