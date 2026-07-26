@@ -105,6 +105,10 @@ def _quarterly(facts, sharesfrom=None):
     for s, rows in ytd.items():
         rows.sort()
         prev_end, prev_val = None, None
+        for (s2, e2), v2 in facts.items():            # SEED the chain with the direct ~13-week span sharing this fiscal-year start: cash-flow statements tag ONLY YTD spans beyond Q1 (no discrete quarters), so without this seed Q2 = H1 − Q1 was never derivable (the GEV D&A gap)
+            if s2 == s and 80 <= _days(s2, e2) <= 100:
+                prev_end, prev_val = e2, v2
+                break
         for e, v in rows:
             if prev_end is None:
                 pass                                  # the first YTD span's own quarter came from the direct pass (Q1 == first YTD when durations overlap)
