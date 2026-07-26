@@ -625,13 +625,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not stale and cur.get("q") and ("ni" not in cur["q"][0] or "fp" not in cur["q"][0]):
                     stale = True                                                 # schema upgrade: old caches lack net income/revenue or the fiscal label (fp/fy) — re-fetch once
                 if not stale:
-                    # SELF-HEALING freshness (the GOOG incident: the cache froze at Q4 while Q1 was announced, and the
-                    # marker join silently re-showed Q4's EPS). When a newer quarter is DUE — the newest cached quarter
-                    # ended >100 days ago (next quarter-end + reporting lag has passed) — re-check Polygon, throttled to
-                    # once a day (file mtime), until the new quarter lands. Current caches cost nothing.
+                    # SELF-HEALING freshness, ANNOUNCEMENT-DRIVEN (the GOOG incident, structurally): the EARN cache
+                    # knows when this company last announced. A newest cached quarter that predates the newest
+                    # announcement by more than a reporting lag = a new quarter EXISTS -> re-check daily until it
+                    # lands. The old >100-days-since-quarter-end heuristic stays only as the fallback for names
+                    # with no EARN coverage.
                     newest = max((r.get("end") or "" for r in cur["q"]), default="")
-                    if newest and (_dt.date.today() - _dt.date.fromisoformat(newest)).days > 100 \
-                       and _time.time() - f.stat().st_mtime > 86400:
+                    ann = _latest_announcement(tk)
+                    due = (ann and newest and (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days > 20) \
+                       or (newest and (_dt.date.today() - _dt.date.fromisoformat(newest)).days > 100)
+                    if due and _time.time() - f.stat().st_mtime > 86400:
                         stale = True
                 if stale:
                     f.write_text(json.dumps(pe.fetch_merged(tk, pf._key())))   # Polygon base + EDGAR XBRL fill — real filed numbers the day they exist, laggy vendor or not
@@ -653,6 +656,77 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             gf = CACHE_ROOT / "guid" / f"{tk}.json"
             body = json.dumps({"t": tk, "g": json.loads(gf.read_text()) if tk and gf.exists() else {}}).encode()
             self._reply(body, code=200)
+            return
+        # RICH anatomy (the Fundamentals panel's preferred source): per-quarter SEGMENT profit +
+        # the NI-reconciliation lines (D&A, taxes, one-times, interest/pension/restructuring),
+        # extracted from the company's own earnings releases and stored only when every quarter
+        # SUMS to its filed net income. Read-only cache; populate per ticker with
+        # researchv2/anatomy.py (LLM, source-verified — the guidance pattern). Empty {} = not
+        # extracted -> the panel falls back to the universal XBRL decomposition below.
+        if self.path.startswith("/anatomy"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            from paths import CACHE_ROOT
+            af = CACHE_ROOT / "anat" / f"{tk}.json"
+            if tk and af.exists():
+                cur = json.loads(af.read_text())
+                ann = _latest_announcement(tk)
+                newest_filed = max((r.get("filed") or "" for r in cur.get("q", [])), default=cur.get("checked", "")[:10])
+                if ann and newest_filed and ann > newest_filed:   # a NEW announcement since the last extraction: re-queue (fill skips already-extracted releases, so this costs one release's model time per quarter — the rich view keeps itself current like everything else)
+                    with _anat_lock:
+                        if tk not in _anat_queue and _anat_busy[0] != tk:
+                            _anat_queue.append(tk)
+                        if _anat_thread[0] is None or not _anat_thread[0].is_alive():
+                            _anat_thread[0] = Thread(target=_anat_worker, daemon=True)
+                            _anat_thread[0].start()
+                self._reply(json.dumps({"t": tk, **cur}).encode())
+                return
+            # not extracted yet -> AUTO-QUEUE it (clicking a company must be enough — no CLI ritual)
+            # and report live progress so the panel can draw a real bar over the XBRL fallback.
+            import anatomy
+            with _anat_lock:
+                if tk and tk not in _anat_queue and _anat_busy[0] != tk:
+                    _anat_queue.append(tk)
+                if _anat_thread[0] is None or not _anat_thread[0].is_alive():
+                    _anat_thread[0] = Thread(target=_anat_worker, daemon=True)
+                    _anat_thread[0].start()
+                pos = _anat_queue.index(tk) + 1 if tk in _anat_queue else 0
+            self._reply(json.dumps({"t": tk, "building": True, "busy": _anat_busy[0],
+                                    "queue": pos, "progress": anatomy.PROGRESS.get(tk)}).encode())
+            return
+        # Quarterly NET-INCOME ANATOMY (the Fund panel): operating income / interest / taxes /
+        # "other" residual per quarter from EDGAR XBRL — other = NI − (OI − int − tax), so every
+        # quarter SUMS to net income by construction; big |other| = one-times/non-operating (the
+        # GEV Prolec gain, GOOG's investment gains). Cache-first, refetch after 7 days.
+        if self.path.startswith("/fundamentals"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            try:
+                if not tk:
+                    raise RuntimeError("no ticker")
+                from paths import FUNDA
+                ff = FUNDA / f"{tk}.json"
+                cur = json.loads(ff.read_text()) if ff.exists() else None
+                schema_old = bool(cur and cur.get("q") and "da" not in cur["q"][0])   # schema upgrade: rows gained D&A — refetch once
+                newest = max((r.get("end") or "" for r in (cur or {}).get("q", [])), default="")
+                ann = _latest_announcement(tk)
+                import datetime as _dt
+                gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
+                stale_by_ann = (not newest and ann) or gap > 20   # an announcement postdating the newest stored quarter by ~a reporting lag means a NEW quarter exists somewhere (8-K now, XBRL when the 10-Q lands) — recheck hourly until it arrives, never a blind timer
+                if schema_old or not ff.exists() or (stale_by_ann and time.time() - ff.stat().st_mtime > 3600):
+                    import fundamentals as fu
+                    ff.write_text(json.dumps(fu.fetch_one(tk)))
+                    cur = json.loads(ff.read_text())
+                    newest = max((r.get("end") or "" for r in cur.get("q", [])), default="")
+                    gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
+                body = json.dumps({"t": tk, "announced": ann or None,
+                                   "awaitingXbrl": bool(gap > 50),   # announced quarter (ends ~2-6 weeks before its announcement) still missing from companyfacts: the numbers exist only in the 8-K until the 10-Q files — SAY so, don't end a quarter short silently
+                                   **json.loads(ff.read_text())}).encode()
+                self._reply(body)
+            except Exception as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=500)
             return
         # ~30y of COMPLETED monthly closes for the ultra-long MAs (kohtaro 200-month screen).
         # Yahoo chart api (split-adjusted quote.close — the same adjustment convention as Polygon;
@@ -936,6 +1010,68 @@ def _edges_refresher():
 
 _edges_last = [None]                                 # last successful refresh stamp, served by /edges
 
+_anat_lock = Lock()                                  # the anatomy build queue: clicking a name in the Fundamentals panel queues its LLM
+_anat_queue = []                                     # extraction server-side (one at a time — Ollama is serial anyway); /anatomy serves
+_anat_busy = [None]                                  # {building, progress} until the cache file lands, then the extracted quarters
+_anat_thread = [None]
+
+
+def _latest_announcement(tk):
+    """Newest earnings-announcement date from the EARN cache (itself announcement-cadence
+    self-healing). THE single freshness event for every per-ticker store: a store whose newest
+    quarter predates the newest announcement is stale BY DEFINITION — no more per-store timers
+    guessing with mtimes (the recurring staleness bug class: sessions, markers, FIN, volumes,
+    then fundamentals all reinvented it separately)."""
+    from paths import EARN
+    try:
+        return max((e.get("d") or "" for e in json.loads((EARN / f"{tk}.json").read_text()).get("events", [])), default="")
+    except Exception:
+        return ""
+
+
+def _anat_worker():
+    import anatomy
+    while True:
+        with _anat_lock:
+            if not _anat_queue:
+                return
+            tk = _anat_queue.pop(0)
+            _anat_busy[0] = tk
+        try:
+            anatomy.fill(tk, 6)
+        except Exception as e:
+            print(f"anatomy {tk} failed: {str(e)[:120]}")
+        finally:
+            _anat_busy[0] = None
+
+
+def _data_refresher():
+    """Self-refreshing market data — the GEV July-22 lesson: the −8% session of the year's biggest
+    earnings story sat posted at Polygon for hours while data.js ended a day earlier, because the
+    staleness check only ran on PAGE LOAD (and the already-open page needed a SECOND reload after
+    that). Every 5 minutes: the same refresh.main() a page load runs — a no-op on local files when
+    current, a pull+rebuild the moment a new session posts (refresh.py's own 2-min cooldown paces
+    the retries while Polygon hasn't posted yet), with the hourly volume re-settle riding along.
+    Completed sessions now land minutes after the close with no human in the loop; the browser's
+    /datastatus poll picks them up (auto-reload at the live edge, a loud chip otherwise)."""
+    cycle = 0
+    while True:
+        time.sleep(300)
+        cycle += 1
+        try:
+            with _refresh_lock:
+                refresh.main()
+        except Exception as e:
+            print(f"auto-refresh failed (retrying next cycle): {str(e)[:100]}")
+        if cycle % 12 == 0:                          # HOURLY: sweep for names DUE a new earnings announcement (EARN caches used to never expire — the missing GEV July-22 marker). Only due names hit EDGAR (~a handful/day); any refetch -> rebuild so the markers land in data.js without a human.
+            try:
+                import earnings as _ea
+                if _ea.main():
+                    with _refresh_lock:
+                        refresh.rebuild_datajs()
+            except Exception as e:
+                print(f"earnings sweep failed (next hour): {str(e)[:100]}")
+
 
 def main():
     _free_port(PORT)        # take over cleanly: kill any stale predecessor first
@@ -947,6 +1083,8 @@ def main():
         Thread(target=_reloader, daemon=True).start()
     if "--no-edges" not in sys.argv:                 # on by default: the graph's edges keep themselves fresh
         Thread(target=_edges_refresher, daemon=True).start()
+    if "--no-autorefresh" not in sys.argv:           # on by default: completed sessions land minutes after the close, no page load needed
+        Thread(target=_data_refresher, daemon=True).start()
     # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
     # cached page without contacting the server (it caches "/" hard and won't even
     # ask). Every launch gets a fresh ?v=, guaranteeing current data.
