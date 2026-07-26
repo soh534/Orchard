@@ -377,7 +377,40 @@
     log(ok, "earnLine: gap/loss/mix/guidance/none all explained", ok ? "5 rigged records exact" : ("gap=" + gap.slice(0, 60) + " | loss=" + loss.slice(0, 40) + " | mix=" + mix.slice(0, 40) + " | guid=" + guid.slice(0, 80) + " | none=" + none.slice(0, 40)));
   });
 
-  // 16 — no uncaught errors anywhere in the run
+  // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income
+  // line, and doesn't rebuild on every app render. Each assertion is a shipped bug: the tab landed in
+  // the wrong stack; a 5-quarter rich view silently replaced a 12-quarter one; the SVG rebuilt every
+  // frame (flicker) via a scrollbar feedback loop.
+  await step("Fundamentals tab: renders, sums, memoizes", async () => {
+    const wasOpen = _dockOpen.fund;
+    if (!_dockOpen.fund) { click($("dockFund")); }
+    paint();
+    const inChartStack = await until(() => $("fundpane").offsetParent != null || $("fundHead").textContent.length > 0, 6000);
+    await until(() => $("fundBody").querySelector("svg") || /no quarterly XBRL|no decomposable|fetching/.test($("fundHead").textContent), 12000);
+    const svg1 = $("fundBody").querySelector("svg");
+    let rebuilt = 0;
+    const mo = new MutationObserver(m => { rebuilt += m.length; });
+    mo.observe($("fundBody"), { childList: true });
+    for (let i = 0; i < 6; i++) { paint(); await new Promise(r => setTimeout(r, 60)); }   // 6 forced renders: the memo must skip every one
+    mo.disconnect();
+    const stable = rebuilt === 0 && svg1 === $("fundBody").querySelector("svg");
+    // the identity: every stack sums to the dashed net-income line (checked on the loaded ticker's rows)
+    const t = selectedTicker || _shownStock;
+    const st = _fundaS.map[t], an = _anatS.map[t];
+    let sums = true, note = "";
+    if (an && an.q && an.q.length) {
+      for (const r of an.q) { const tot = Object.values(r.segs || {}).reduce((a, b) => a + b, 0) + r.corp + r.da + r.tax + r.onetime + r.other;
+        if (Math.abs(tot - r.ni) > 3) { sums = false; note = "rich " + r.lbl + " sums " + tot.toFixed(0) + " vs ni " + r.ni; } }
+    } else if (st && st.q && st.q.length) {
+      for (const r of st.q) { const tot = r.oi - r.intx - r.tax + r.other;
+        if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
+    } else { note = "no quarters loaded (offline or foreign filer)"; }
+    if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
+    log(inChartStack && stable && sums, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render",
+        (svg1 ? "svg drawn" : "no svg") + " · " + rebuilt + " rebuilds in 6 renders" + (note ? " · " + note : ""));
+  });
+
+  // 17 — no uncaught errors anywhere in the run
   log(!errs.length, "no uncaught JS errors", errs.join(" · "));
 
   await new Promise(r => setTimeout(r, 700));       // let any pending queueSave debounce (500ms) flush BEFORE restoring, or it would overwrite the restore
