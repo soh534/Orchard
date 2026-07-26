@@ -120,12 +120,26 @@ def _collect_xbrl(cik, accmap, out):
 
 
 def _is_current(ticker):
+    """Cache exists in the new format AND isn't DUE for a new announcement. The GEV July-22 hole:
+    'exists' was treated as 'current', so a cache built in April never learned July's 8-K — the
+    marker for the year's biggest earnings reaction simply wasn't there. A quarterly reporter
+    announces every ~91 days; once the newest cached event is >80 days old, a new one may exist —
+    re-check EDGAR, throttled to once a day (file mtime) until it lands. Steady state: a handful
+    of names come due each day, ~one fetch each."""
     p = EARN / f"{ticker}.json"
     if not p.exists():
         return False
     try:
         o = json.loads(p.read_text())
-        return isinstance(o, dict) and "events" in o        # new format (dict with events), not the old date-list
+        if not (isinstance(o, dict) and "events" in o):     # old date-list format -> refetch
+            return False
+        newest = max((e["d"] for e in o.get("events", []) if e.get("d")), default=None)
+        if newest is not None:
+            import datetime as _d2
+            age = (_d2.date.today() - _d2.date.fromisoformat(newest)).days
+            if age > 80 and time.time() - p.stat().st_mtime > 86400:
+                return False
+        return True
     except Exception:
         return False
 
@@ -157,22 +171,25 @@ def fetch(ticker, cik):
 
 
 def main():
+    """Sweep the universe; refetch only names whose cache is DUE (see _is_current). Returns the
+    number actually refetched, so serve.py's hourly sweep knows whether data.js needs a rebuild."""
     cm = cik_map()
-    done, err = 0, 0
+    done, err, fetched = 0, 0, 0
     for n, (t, cik) in enumerate(sorted(cm.items()), 1):
         if _is_current(t):
             done += 1
             continue
         try:
             fetch(t, cik)
-            done += 1
+            done += 1; fetched += 1
             time.sleep(0.12)                                 # stay well under SEC's 10 req/s
         except Exception as e:
             err += 1
             print(f"  {t} (CIK {cik}) failed: {e}")
         if n % 100 == 0:
             print(f"  {n}/{len(cm)} ...", flush=True)
-    print(f"done: {done}/{len(cm)} tickers cached to {EARN} ({err} errors)")
+    print(f"done: {done}/{len(cm)} tickers cached to {EARN} ({fetched} refetched, {err} errors)")
+    return fetched
 
 
 if __name__ == "__main__":

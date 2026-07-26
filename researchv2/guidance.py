@@ -48,12 +48,13 @@ def _window(txt):
 def _releases(cik, limit):
     """[(filing_date, accession, exhibit_name)] for the newest `limit` earnings releases. Matched by an
     EX-99 exhibit being present (by SGML TYPE, per-company filenames are whim) — NOT by item 2.02
-    alone (GEV's 2Q25 rode an item-2.01 8-K)."""
+    alone (GEV's 2Q25 rode an item-2.01 8-K). FOREIGN private issuers file their releases as 6-K
+    exhibits, never 8-Ks (the NBIS gap: scanning 8-Ks only made every foreign name invisible)."""
     sub = json.loads(_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"))
     rec = sub["filings"]["recent"]
     out = []
     for i in range(len(rec["form"])):
-        if not rec["form"][i].startswith("8-K") or len(out) >= limit:
+        if not (rec["form"][i].startswith("8-K") or rec["form"][i].startswith("6-K")) or len(out) >= limit:
             continue
         accn = rec["accessionNumber"][i].replace("-", "")
         try:
