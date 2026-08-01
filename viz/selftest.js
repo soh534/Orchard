@@ -298,11 +298,13 @@
   // it: all 13 were GETs, and do_POST is the only handler whose reply tail is shared across branches.
   await step("save-list POST replies are well-formed", async () => {
     let code = 0, body = null, err = "";
-    try {
-      const r = await fetch("/watchlist?add=" + encodeURIComponent("@@@"), { method: "POST" });
+    const ctrl = new AbortController();               // BOUNDED: an unbounded await here hung the whole suite once
+    const kill = setTimeout(() => ctrl.abort(), 8000); // (the browser queues this POST behind the suite's other
+    try {                                              //  in-flight fetches) — a check that hangs is worse than one that fails
+      const r = await fetch("/watchlist?add=" + encodeURIComponent("@@@"), { method: "POST", signal: ctrl.signal });
       code = r.status;
       body = await r.json();
-    } catch (e) { err = String(e.message || e).slice(0, 60); }
+    } catch (e) { err = String(e.message || e).slice(0, 60); } finally { clearTimeout(kill); }
     const ok = code === 400 && body && typeof body.error === "string";
     log(ok, "save-list POST replies are well-formed",
         ok ? "bad ticker -> 400 " + JSON.stringify(body)
@@ -429,6 +431,29 @@
     if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
     log(inChartStack && stable && sums, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render",
         (svg1 ? "svg drawn" : "no svg") + " · " + rebuilt + " rebuilds in 6 renders" + (note ? " · " + note : ""));
+  });
+
+  // 16b — freshness is judged by the PAGE'S OWN clock, and an unknown says so out loud.
+  // 2026-08-01: the app sat on 5 stale sessions (data through 07-24, 07-31 long closed) and said
+  // NOTHING — opened from disk, so /datastatus never answered, an empty .catch ate that, and the
+  // frozen status file still read "current" from six days earlier. Rigged cases below: the gap
+  // arithmetic is known BY CONSTRUCTION (07-24 -> 07-31 is Mon..Fri = 5), so this check can't rot
+  // with the calendar, and the server-down branch is forced rather than waited for.
+  await step("freshness: the page judges staleness by its own clock", async () => {
+    const gap = _sessionsBetween("2026-07-24", "2026-07-31");   // Mon,Tue,Wed,Thu,Fri = 5
+    const same = _sessionsBetween("2026-07-31", "2026-07-31");  // no gap = 0
+    const wknd = _sessionsBetween("2026-07-31", "2026-08-01");  // Saturday is not a session = 0
+    const exp = _expectedSession();
+    const expDay = new Date(exp + "T00:00:00Z").getUTCDay();
+    const rigged = _localFreshness("1990-01-01");               // ancient data MUST read as behind
+    const okMath = gap === 5 && same === 0 && wknd === 0 && expDay >= 1 && expDay <= 5 && rigged.behind > 0;
+    const saved = _dsSeen;                                      // force the server-down branch: it must be VISIBLE
+    _dsSeen = false; renderDataStatus();
+    const down = $("dataStatus").textContent;
+    _dsSeen = saved; renderDataStatus();                        // put the real chip back
+    const okLoud = /no server|BEHIND|unverified/.test(down) && !/^\s*$/.test(down);
+    log(okMath && okLoud, "freshness: the page judges staleness by its own clock",
+        "gap(07-24→07-31)=" + gap + " · expected=" + exp + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
   });
 
   // 17 — no uncaught errors anywhere in the run
