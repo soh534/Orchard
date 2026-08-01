@@ -383,28 +383,82 @@ fetch("/monitor").then(r => r.json()).then(d => { if (d.names) { _permMon.clear(
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
 // not posted by Polygon yet (a refresh keeps retrying), red = the last Polygon check errored.
-function renderDataStatus(d) {
+// Freshness judged by the PAGE'S OWN CLOCK, which outranks any server claim. 2026-08-01: the app
+// sat on 5-session-stale data (through 07-24) saying NOTHING — index.html had been opened from disk,
+// so /datastatus never answered, the empty .catch swallowed that, and the frozen .data_status.json
+// still read "current" from six days earlier. Freshness was purely a file the server writes, so no
+// server meant no verdict and therefore no complaint. But the page holds dates[last] and knows what
+// day it is: that comparison needs no network and now runs FIRST. ("Exists" != "current" — the same
+// rule the announcement bus applies to every per-ticker store, finally applied to the chip itself.)
+function _expectedSession() {                        // newest weekday whose ~4pm ET close has passed
+  const et = new Date(Date.now() - 4 * 3600e3);      // ET ~= UTC-4, same approximation as polygon_fetch.latest_expected_session
+  const d = new Date(Date.UTC(et.getUTCFullYear(), et.getUTCMonth(), et.getUTCDate()));
+  if (et.getUTCHours() < 16) { d.setUTCDate(d.getUTCDate() - 1); }
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) { d.setUTCDate(d.getUTCDate() - 1); }
+  return d.toISOString().slice(0, 10);
+}
+function _sessionsBetween(a, b) {                    // weekdays strictly after `a`, through `b` (holiday-blind, like the server)
+  let n = 0;
+  const d = new Date(a + "T00:00:00Z"), e = new Date(b + "T00:00:00Z");
+  while (d < e && n < 99) { d.setUTCDate(d.getUTCDate() + 1); if (d.getUTCDay() % 6) { n++; } }
+  return n;
+}
+function _localFreshness(lastOverride) {             // lastOverride: rigged cases in the suite
+  const last = lastOverride || ((typeof dates !== "undefined" && dates.length) ? dates[dates.length - 1] : null);
+  if (!last) { return null; }
+  const exp = _expectedSession();
+  return { last: last, exp: exp, behind: last >= exp ? 0 : _sessionsBetween(last, exp) };
+}
+let _dsSeen = null;                                  // null = not asked yet · false = server did NOT answer · object = payload
+function renderDataStatus() {
   const el = document.getElementById("dataStatus");
   if (!el) { return; }
+  const loc = _localFreshness(), d = (_dsSeen && typeof _dsSeen === "object") ? _dsSeen : null;
+  const age = (d && d.checked) ? (Date.now() - new Date(d.checked).getTime()) / 6e4 : null;
+  const ageTxt = age == null ? "" : age > 1440 ? Math.round(age / 1440) + "d ago"
+               : age > 60 ? Math.round(age / 60) + "h ago" : Math.round(age) + "m ago";
+  const srv = _dsSeen === false ? " · no server" : age != null ? " · checked " + ageTxt : "";
+  if (loc && loc.behind > 0) {                       // RED and loud — beats any "current" a stale status file claims
+    el.innerHTML = '<span style="color:#f0455a">●</span> data → ' + loc.last + " · " + loc.behind
+      + " session" + (loc.behind > 1 ? "s" : "") + " BEHIND · latest " + loc.exp + srv;
+    el.title = "data.js ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
+      + " completed session(s) missing." + (_dsSeen === false
+        ? (location.protocol === "file:"
+           ? " index.html was opened directly from disk (file://), so no server is involved and nothing can refresh — launch it with launch.bat."
+           : " No server is answering /datastatus — launch it with launch.bat.")
+        : " The server refreshes every 5 min; click to reload.");
+    el.style.cursor = "pointer"; el.onclick = () => location.reload();
+    return;
+  }
+  if (_dsSeen === false) {                           // unknown is NOT fine (this was a silent empty .catch)
+    el.innerHTML = '<span style="color:#ffb454">●</span> data → ' + (loc ? loc.last : "?") + " · freshness unverified (no server)";
+    el.title = location.protocol === "file:"
+      ? "Opened from disk (file://) — no server, so nothing refreshes. Launch with launch.bat."
+      : "The server is not answering /datastatus. Launch with launch.bat.";
+    return;
+  }
+  if (!d) {                                          // not asked yet: say what we have, claim nothing about freshness
+    el.innerHTML = '<span style="color:#6b7480">●</span> data ' + (loc ? "→ " + loc.last : "—");
+    return;
+  }
   const dot = ({ current: "#13c08a", waiting: "#ffb454", error: "#f0455a" })[d.state] || "#6b7480";
-  const chk = (d.checked || "").slice(11, 16);       // HH:MM of the last server-side check
   let msg = "data —";
   if (d.through && d.through !== "None") {
     msg = "data → " + d.through;
     if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
     if (d.state === "error") { msg += " · fetch error"; }
-    if (chk) { msg += " · " + chk; }
+    msg += " · checked " + ageTxt;                   // an AGE, never a bare HH:MM — "22:43" read identically six days later
   }
   el.innerHTML = '<span style="color:' + dot + '">●</span> ' + msg;
   el.title = "market data through " + (d.through || "?") + (d.target ? " (latest expected " + d.target + ")" : "")
-    + " — server last checked Polygon at " + (d.checked || "?").replace("T", " ")
+    + " — server last checked Polygon at " + (d.checked || "?").replace("T", " ") + " (" + ageTxt + ")"
     + (d.note ? " — " + d.note : "") + ". Refresh the page to re-check.";
 }
 let _lastInputTs = Date.now();                       // for the auto-pickup below: reload out from under the user only when idle
 for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = Date.now(); }, { passive: true, capture: true }); }
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices data.js moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   fetch("/datastatus").then(r => r.json()).then(d => {
-    renderDataStatus(d);
+    _dsSeen = d; renderDataStatus();
     const loadedEnd = (typeof dates !== "undefined" && dates.length) ? dates[dates.length - 1] : null;
     if (loadedEnd && d.through && d.through !== "None" && String(d.through) > loadedEnd) {
       const atEdge = +$("slider").value >= dates.length - 1, idle = Date.now() - _lastInputTs > 90e3;
@@ -412,8 +466,9 @@ function _checkDataStatus() {                        // the GEV July-22 lesson: 
       const el = document.getElementById("dataStatus");
       if (el) { el.innerHTML = '<span style="color:#ffd24a">●</span> new session ' + d.through + ' — click to load'; el.style.cursor = "pointer"; el.onclick = () => location.reload(); }
     }
-  }).catch(() => {});
+  }).catch(() => { _dsSeen = false; renderDataStatus(); });   // server-down must be VISIBLE — the empty catch here is exactly why 5 stale sessions showed no signal at all
 }
+renderDataStatus();                                  // paint the page's OWN verdict before the network answers (works from file:// too)
 _checkDataStatus(); setInterval(_checkDataStatus, 180000);
 try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
 // benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
