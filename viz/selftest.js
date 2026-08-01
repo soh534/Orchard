@@ -32,6 +32,24 @@
   const range = () => $("stockRange").textContent;
   const step = async (name, fn) => { try { await fn(); } catch (e) { log(false, name, e.message || e); } };
 
+  // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
+  // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
+  // competed with minute-bar / fundamentals / anatomy fetches and aborted, failing for a reason that
+  // had nothing to do with what it tests. WHEN a probe runs and WHERE it is reported are separate
+  // concerns — coupling them made a real guard unreliable, which is how guards get ignored.
+  const postProbe = (async () => {
+    const attempt = async ms => {
+      const ctrl = new AbortController(), kill = setTimeout(() => ctrl.abort(), ms);
+      try {
+        const r = await fetch("/watchlist?add=" + encodeURIComponent("@@@"), { method: "POST", signal: ctrl.signal });
+        return { code: r.status, body: await r.json() };
+      } catch (e) { return { code: 0, err: String(e.message || e).slice(0, 60) }; } finally { clearTimeout(kill); }
+    };
+    let r = await attempt(8000);
+    if (r.code === 0) { await new Promise(s => setTimeout(s, 1500)); r = await attempt(20000); }
+    return r;
+  })();
+
   // 0 — deterministic baseline: a restored "today · LIVE" window boots to an EMPTY map until the
   // snapshot lands, and a restored SECTORS view makes every chart step assert against the wrong
   // pane. Start from 1M, sectors off; the saved view (whatever it was) is restored at the end.
@@ -297,18 +315,12 @@
   // disk while the UI said "NOT REMOVED — server unreachable". A 13-endpoint byte-diff could not see
   // it: all 13 were GETs, and do_POST is the only handler whose reply tail is shared across branches.
   await step("save-list POST replies are well-formed", async () => {
-    let code = 0, body = null, err = "";
-    const ctrl = new AbortController();               // BOUNDED: an unbounded await here hung the whole suite once
-    const kill = setTimeout(() => ctrl.abort(), 8000); // (the browser queues this POST behind the suite's other
-    try {                                              //  in-flight fetches) — a check that hangs is worse than one that fails
-      const r = await fetch("/watchlist?add=" + encodeURIComponent("@@@"), { method: "POST", signal: ctrl.signal });
-      code = r.status;
-      body = await r.json();
-    } catch (e) { err = String(e.message || e).slice(0, 60); } finally { clearTimeout(kill); }
-    const ok = code === 400 && body && typeof body.error === "string";
+    const r = await postProbe;                        // fired at suite start, before the connection pool filled
+    const ok = r.code === 400 && r.body && typeof r.body.error === "string";
     log(ok, "save-list POST replies are well-formed",
-        ok ? "bad ticker -> 400 " + JSON.stringify(body)
-           : "status " + code + (err ? " · " + err : "") + " — a reply branch is not flushing (send_response without end_headers?)");
+        ok ? "bad ticker -> 400 " + JSON.stringify(r.body)
+           : r.code === 0 ? "request never completed (" + r.err + ") — connection queue, NOT a server verdict; probe /watchlist directly to judge"
+           : "status " + r.code + " — a reply branch is not flushing (send_response without end_headers?)");
   });
 
   // 13 — today · LIVE window: the whole-market snapshot arrives and the map recolors from it

@@ -52,24 +52,33 @@ def _fetch_month(ticker, y, m, key):
 
 
 def month_bars(ticker, y, m, key=None):
-    """Cached minute bars for (ticker, year, month). Past months permanent. The CURRENT
-    month is fresh only if its cache was written AFTER the latest 20:00 ET extended-session
-    close — an ET-anchored rule. (The old local-date rule broke from Japan: a cache written
-    mid-US-session is already the NEXT local day, so it looked fresh while missing the rest
-    of the session and all of after-hours.)"""
+    """Cached minute bars for (ticker, year, month), complete-by-WRITE-TIME rather than by
+    calendar position: a file is trusted only if it was written AFTER the last close it is
+    supposed to contain. ET-anchored, because a local-date rule breaks from Japan (a cache
+    written mid-US-session is already the NEXT local day, so it looks fresh while missing the
+    rest of the session and all of after-hours).
+
+    2026-08-01: the old rule tested the MONTH ("is it the current one?"), not the FILE. A July
+    cache written on the 26th covered only the 1st-24th; at midnight on Aug 1 July became a
+    "past month" and froze PERMANENTLY incomplete — every intraday chart of Jul 27-31 drew
+    nothing, silently, and would have done the same for the tail of every month thereafter.
+    "Exists" != "complete" — the same rule the announcement bus applies to the per-ticker
+    stores and the freshness chip applies to itself."""
     cache = CACHE / f"{ticker}_{y:04d}-{m:02d}.json"
     now_utc = dt.datetime.now(dt.timezone.utc)
     off = _et_offset(now_utc.date())
     et_now = (now_utc + dt.timedelta(hours=off)).replace(tzinfo=None)
     current = (y == et_now.year and m == et_now.month)
     if cache.exists():
-        if not current:
-            return json.loads(cache.read_text())
-        last_close = et_now.replace(hour=20, minute=0, second=0, microsecond=0)
-        if et_now.hour < 20:
-            last_close -= dt.timedelta(days=1)
+        if current:                                  # the latest 20:00 ET extended close that has already happened
+            need_through = et_now.replace(hour=20, minute=0, second=0, microsecond=0)
+            if et_now.hour < 20:
+                need_through -= dt.timedelta(days=1)
+        else:                                        # a PAST month is complete only once its OWN final day has closed
+            nxt = dt.datetime(y + (m == 12), 1 if m == 12 else m + 1, 1)
+            need_through = (nxt - dt.timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
         mtime_et = (dt.datetime.fromtimestamp(cache.stat().st_mtime, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
-        if mtime_et >= last_close:                   # written since the latest full close -> complete through then (intra-session growth comes from /live)
+        if mtime_et >= need_through:                 # written after everything it should hold (intra-session growth comes from /live)
             return json.loads(cache.read_text())
     rows = _fetch_month(ticker, y, m, key or _key())
     cache.write_text(json.dumps(rows))
