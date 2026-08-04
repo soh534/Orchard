@@ -327,7 +327,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="sma">SMA</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspy">vs SPY</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
+      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="sma">SMA</option><option value="swbreak">swing break</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspy">vs SPY</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
       <span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indUnit" style="font-size:11px;display:none" title="what the period counts. BARS = candles of the current chart (an EMA 500 on weekly candles = 500 WEEKS — the DUK lesson). DAYS = trading sessions, converted to the chart's bar size at draw time (500 days on weekly = 100 bars; the line label shows the conversion) — the same line whatever bar size you view"><option value="b">bars</option><option value="d">days</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -1410,6 +1410,42 @@ function _intraBenchRet(kind, inst, agg, min, im, sa, sb) {
 //   vwap() - each candle's own volume-weighted average price, in bar space
 //   rvwap()/nvwap() - single-level lines (computed on daily bars for exactness where needed)
 //   resid(kind) - {arr} in BAR space | {wait:"..."} while data loads | null if unavailable
+function swingPivots(highs, los, thrPct) {          // backward-looking ZigZag on the WICKS: a swing high is the highest wick TOP, a swing low the
+  const N = highs.length, piv = [], thr = thrPct / 100;    // lowest wick BOTTOM (closes understate every extreme that ended with a reversal bar), and a
+  let dir = 0, hiI = -1, hiP = null, loI = -1, loP = null;   // turn only COUNTS once the opposite wick reverses > thr% from the running extreme. Each
+  for (let i = 0; i < N; i++) {                   // pivot carries conf = the bar where it became KNOWABLE — drawn-from-conf = lookahead-free.
+    const h = highs[i], l = los[i]; if (h == null || l == null) { continue; }
+    if (hiP == null) { hiI = loI = i; hiP = h; loP = l; continue; }   // bootstrap tracks BOTH running extremes until the first confirmation picks a direction
+    if (dir >= 0 && h >= hiP) { hiI = i; hiP = h; }
+    if (dir <= 0 && l <= loP) { loI = i; loP = l; }
+    if (dir >= 0 && hiI < i && l <= hiP * (1 - thr)) { piv.push({ i: hiI, px: hiP, hi: true, conf: i }); dir = -1; loI = i; loP = l; }        // hiI < i: a bar that SET the extreme can't also confirm it — intrabar high/low ordering is
+    else if (dir <= 0 && loI < i && h >= loP * (1 + thr)) { piv.push({ i: loI, px: loP, hi: false, conf: i }); dir = 1; hiI = i; hiP = h; }   // unknowable, and one wide-range bar was cascading phantom pivots off its own wicks
+  }
+  return piv;
+}
+function swingLines(highs, los, thrPct) {           // the three drawable series: the zigzag polyline (HINDSIGHT — its kinks are only known after the
+  const piv = swingPivots(highs, los, thrPct);      // fact), and the prior-high / prior-low LEVELS, each held from its pivot's confirmation bar onward
+  const N = highs.length, zig = new Array(N).fill(null), ph = new Array(N).fill(null), pl = new Array(N).fill(null);   // — those two are the knowable-at-the-time objects a break rule may honestly read against.
+  for (let k = 1; k < piv.length; k++) {
+    const A = piv[k - 1], B = piv[k];
+    for (let i = A.i; i <= B.i; i++) { zig[i] = A.px + (B.px - A.px) * (i - A.i) / (B.i - A.i || 1); }
+  }
+  for (const v of piv) { for (let i = v.conf; i < N; i++) { (v.hi ? ph : pl)[i] = v.px; } }   // chronological: each newer pivot overwrites -> "most recent" semantics
+  return { piv, zig, ph, pl };
+}
+function swingBreakSeries(highs, los, closes, thrPct) {
+  const sw = swingLines(highs || closes, los || closes, thrPct);   // high, -1 once it drops below the latest confirmed swing low, held in between. Levels are the
+  const N = closes.length, out = new Array(N).fill(null);        // conf-side hold lines, so the whole thing is lookahead-free by construction; the sell check
+  let s = -1;                                                    // runs FIRST so "below the latest low" always means out, even when raised lows sit above an old
+  for (let i = 0; i < N; i++) {                                  // high. Takes plain arrays, NOT an inst — it must run identically on daily bars and on the
+    const p = closes[i];                                         // intraday/weekly aggregates (the one-time-state discipline: no path gets its own dialect).
+    if (p == null) { out[i] = s; continue; }
+    if (sw.pl[i] != null && p < sw.pl[i]) { s = -1; }
+    else if (sw.ph[i] != null && p > sw.ph[i]) { s = 1; }
+    out[i] = s;
+  }
+  return out;
+}
 function buildOverlays(ctx) {
   const lines = [], bars = ctx.bars, a = ctx.a, b = ctx.b;
   const rp = d => d.unit === "d" ? Math.max(2, Math.round(d.period / (ctx.daysPerBar || 1))) : d.period;   // period in TRADING DAYS -> this chart's bars (500d on weekly = 100 bars). The DUK lesson: a period that silently changes meaning with bar size reads as a broken line.
@@ -1421,6 +1457,21 @@ function buildOverlays(ctx) {
     else if (d.key === "kama") { lines.push({ name: "KAMA" + pn(d), arr: kamaSeries(bars, rp(d)), color: d.color, w: 1.3 }); }
     else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(bars, hn), color: d.color, w: 1.3 }); }   // window-relative
     else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(bars, d.period), color: d.color, w: 1.3 }); }
+    else if (d.key === "swbreak" && ctx.marks) {  // the chip's ▲/▼ + dotted day-lines, emitted HERE so every path (daily, intraday, weekly/monthly)
+      const sig = swingBreakSeries(ctx.highs, ctx.los, bars, d.period);   // gets them from the same code — the daily-only version of this was exactly the per-path
+      for (let t = 1; t < bars.length; t++) {                           // divergence the one-time-state refactor exists to prevent
+        if (bars[t] == null || sig[t] === sig[t - 1]) { continue; }
+        const up = sig[t] === 1;
+        ctx.marks.push({ t, v: bars[t], dir: up ? "up" : "down", color: up ? "#22d3ee" : "#ff4dd2", ind: d.id });
+        ctx.vmarks.push({ t, color: up ? "#22d3ee" : "#ff4dd2", dash: "4,3", ind: d.id });
+      }
+    }
+    else if (d.key === "swings") {
+      const sw = swingLines(ctx.highs || bars, ctx.los || bars, d.period);   // period IS the threshold % for this type; wick arrays when the path supplies them
+      lines.push({ name: "swings " + d.period + "%", arr: sw.zig, color: d.color, w: 1.2 });
+      lines.push({ name: "prior high", arr: sw.ph, color: "#13c08a", w: 1, dash: "5,4" });   // the most recent CONFIRMED local max, held until superseded — green = the level a breakOUT crosses
+      lines.push({ name: "prior low", arr: sw.pl, color: "#f0455a", w: 1, dash: "5,4" });
+    }
     else if (d.key === "vwap") { lines.push({ name: "bar VWAP", arr: ctx.vwap(), color: d.color, w: 1.3 }); }
     else if (d.key === "rvwap") { const rv = ctx.rvwap(); if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, rv), color: d.color, w: 1.3, dash: "6,3" }); } }
     else if (d.key === "nvwap") { const nv = ctx.nvwap(); if (nv != null) { lines.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, nv), color: d.color, w: 1.3, dash: "2,3" }); } }
@@ -2521,6 +2572,8 @@ function streakSeries(inst, n, tol) {            // CANDLE-STREAK state machine 
 function indSeries(d, inst) {                    // the numeric output series of ANY indicator (recursive for derivatives)
   const px = inst.px;
   if (d.key === "streak") { return streakSeries(inst, d.period, d.tol == null ? 1 : d.tol); }
+  if (d.key === "swings") { return swingLines(inst.h || px, inst.l || px, d.period).zig; }   // the zigzag polyline on the wicks (hindsight labeling — not signal-listed)
+  if (d.key === "swbreak") { return swingBreakSeries(inst.h, inst.l, px, d.period); }
   if (d.key === "ema") { return emaSeries(px, d.period); }
   if (d.key === "sma") { return smaSeries(px, d.period); }
   if (d.key === "kama") { return kamaSeries(px, d.period); }
@@ -2584,6 +2637,8 @@ function indLabel(d) {                            // chip + pane label
     return (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : ""));
   }
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
+  if (d.key === "swings") { return "swings " + d.period + "%"; }   // the period box holds the reversal threshold for this type
+  if (d.key === "swbreak") { return "swing break " + d.period + "%"; }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
 }
 function srcLabel(src) {
@@ -2606,7 +2661,7 @@ function indUsesW(d) {                            // does this indicator's timin
   return false;
 }
 function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense); poly is causal, so deriv chains off it are backtest-safe
-  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak"].includes(d.key));   // cmf is zero-centered, so a ">0" rule makes sense; streak is already +1/-1 state
+  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak"].includes(d.key));   // cmf is zero-centered, so a ">0" rule makes sense; streak and swbreak are already +1/-1 state
   $("sigPick").innerHTML = '<option value="">off</option>' +
     cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
   $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
@@ -3101,7 +3156,7 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
   const px = inst.px;
   const cmfDrawn = new Set();   // conventional + fine CMF SHARE one pane (direct sign-flip comparison) — the pane is drawn once, on the first variant seen; the sibling is folded in and skipped
-  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "cmffine" || d.key === "atr" || d.key === "streak")) {
+  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "cmffine" || d.key === "atr" || d.key === "streak")) {   // swbreak deliberately absent: its ±1 wave earned "i don't really need the bottom binary looking wave" — the chip marks the price pane directly instead
     if (cmfDrawn.has(d)) { continue; }   // this cmf variant was already folded into its sibling's pane
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
@@ -3233,8 +3288,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const agg = _intra.agg, min = _intra.min;
   const rawVa = _intra.view.a;                     // may be NEGATIVE: the birth view keeps its span by showing pre-data emptiness to the left — the PANES' x-domain starts there, data lookups clamp to 0
   const va = Math.max(0, rawVa), vb = Math.min(agg.n - 1, _intra.view.b);
+  const swMarks = [], swVlines = [];              // swing-break chip marks, emitted by the SHARED overlay builder in this path's own bar space
   const ind = buildOverlays({                     // ONE list, shared with the daily + weekly/monthly paths
-    bars: agg.c, a: va, b: vb,
+    bars: agg.c, a: va, b: vb, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines,
     vols: agg.v, daysPerBar: _daysPerBar($("stockInterval").value),   // bucket volumes + this res's fraction of a session (5m = 5/390) — VWEMA weights and the days-unit conversion
     vwap: () => agg.vw,                            // each candle's OWN VWAP (volume-weighted across the bucket's minutes)
     rvwap: () => rangeVwapValue(agg.v, agg.vw, agg.c, va, vb),
@@ -3307,6 +3363,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   let shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, va, vb) : [];   // quiet stretches at THIS bar size
   if ($("showCoil").checked) { shades = shades.concat(coilSpansView(agg.c, agg.h, agg.l, agg.v, va, vb)); }   // volume+range contraction (VCP coil)
   if ($("showSetup").checked) { const ss = setupSignals(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb); shades = shades.concat(ss.spans); opts.markers = (opts.markers || []).concat(ss.marks); }   // breakout setups + break arrows
+  if (swMarks.length) { opts.markers = (opts.markers || []).concat(swMarks); opts.vlines = (opts.vlines || []).concat(swVlines); }   // swing-break chip marks (shared builder)
   if ($("showAbsorb").checked) { shades = shades.concat(absorbSpansView(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb)); }   // absorption bars at THIS bar size
   if (ethOn()) {                                    // extended-hours bars get a light backdrop so pre/post-market reads apart from the regular session
     const sp = []; let s0 = -1;
@@ -3957,8 +4014,9 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if (a === 0 && sa < agg.si[0]) { a = -Math.ceil((agg.si[0] - sa) / _unitDays); }   // the window starts BEFORE the first bucket (a birth view on 1Y+/Max): keep the full period width as NEGATIVE empty slots — the first weekly/monthly candle stays at the very right instead of the frame collapsing to the data
   const b = agg.n - 1, vm = $("viewMode").value, useCandle = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
   const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }];
+  const swMarks = [], swVlines = [];              // swing-break chip marks, emitted by the SHARED overlay builder in this path's own bar space
   lines.push(...buildOverlays({                   // ONE list, shared with the daily + intraday paths
-    bars: agg.c, a: Math.max(0, a), b,
+    bars: agg.c, a: Math.max(0, a), b, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines,
     vols: agg.v, daysPerBar: unit === "W" ? 5 : 21,   // sessions per bucket — VWEMA weights and the days-unit conversion (500d on weekly = 100 bars)
     vwap: () => agg.vw,                            // each candle's own VWAP (volume-weighted across the bucket's days)
     rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),   // on DAILY bars for exactness, drawn across the buckets
@@ -3990,6 +4048,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   let shades = $("showConsol").checked ? consolSpansView(agg.c, agg.h, agg.l, a, b) : [];   // quiet stretches at THIS bar size (weeks/months)
   if ($("showCoil").checked) { shades = shades.concat(coilSpansView(agg.c, agg.h, agg.l, agg.v, a, b)); }   // volume+range contraction (VCP coil)
   if ($("showSetup").checked) { const ss = setupSignals(agg.o, agg.c, agg.h, agg.l, agg.v, a, b); shades = shades.concat(ss.spans); opts.markers = (opts.markers || []).concat(ss.marks); }   // breakout setups + break arrows
+  if (swMarks.length) { opts.markers = (opts.markers || []).concat(swMarks); opts.vlines = (opts.vlines || []).concat(swVlines); }   // swing-break chip marks (shared builder)
   if ($("showAbsorb").checked) { shades = shades.concat(absorbSpansView(agg.o, agg.c, agg.h, agg.l, agg.v, a, b)); }
   if (!shades.length) { shades = null; }
   opts.shades = shades;
@@ -4061,9 +4120,10 @@ function drawStock(t, i, a, b, legs) {
     if (isIntraday()) { drawIntradayPanes(inst, t, interval); layoutChartPanes(); }
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
     else {
+    const _swMarks = [], _swVlines = [];          // swing-break chip marks, emitted by the SHARED overlay builder (same code as intraday + weekly/monthly)
     const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles/curves carry OHLC themselves, so drop the close line
     lines.push(...buildOverlays({                 // ONE list, shared with the weekly/monthly + intraday paths
-      bars: px, a: Math.max(0, sa), b: sb,
+      bars: px, a: Math.max(0, sa), b: sb, highs: inst.h, los: inst.l, marks: _swMarks, vmarks: _swVlines,
       vols: inst.vol, daysPerBar: 1,               // daily bars: one session each
       vwap: () => barVwap(inst),
       rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),
@@ -4083,6 +4143,9 @@ function drawStock(t, i, a, b, legs) {
       if (!L.open && L.outPrice != null) { markers.push({ t: L.outIdx, v: L.outPrice, dir: "down", color: "#ff4dd2" }); }
       sigVlines.push({ t: L.inIdx, color: "#22d3ee", dash: "4,3" }); if (!L.open) { sigVlines.push({ t: L.outIdx, color: "#ff4dd2", dash: "4,3" }); }
     }
+    const _sigOn = $("strategy").value === "signal";   // the Signal test draws the ACTIVE chip's trades as fills (legs) — suppress only that chip's own marks, only here (legs exist on the daily path alone)
+    markers.push(..._swMarks.filter(m => !(_sigOn && m.ind === signalIndId)));
+    sigVlines.push(..._swVlines.filter(m => !(_sigOn && m.ind === signalIndId)));
     let profile = null, profile2 = null, vpLoading = "";   // minute / daily-approximation / both (overlay), for comparison
     if ($("showVP").checked && inst.h) {
       const src = $("vpSrc").value;
@@ -4220,7 +4283,7 @@ $("indAdd").addEventListener("click", () => {
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-const IND_PARAM = { ema: "period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
+const IND_PARAM = { ema: "period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
   const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
   const p = IND_PARAM[v];                          // no parameter (MACD presets / derivative source / residuals) -> no number box at all
@@ -4230,6 +4293,7 @@ $("indType").addEventListener("change", () => {
   $("indUnit").style.display = ["ema", "sma", "kama", "vwema"].includes(v) ? "" : "none";   // bars/days unit: overlay MAs only — subpane indicators (RSI/ATR/CMF) stay bar-native
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
+  if ((v === "swings" || v === "swbreak") && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 5; }   // the box now means a reversal %, not an MA length (a deliberate >10% threshold can still be TYPED after selecting)
   $("indPreset").style.display = macd ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
