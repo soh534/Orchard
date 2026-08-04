@@ -412,6 +412,25 @@
     log(ok, "earnLine: gap/loss/mix/guidance/none all explained", ok ? "5 rigged records exact" : ("gap=" + gap.slice(0, 60) + " | loss=" + loss.slice(0, 40) + " | mix=" + mix.slice(0, 40) + " | guid=" + guid.slice(0, 80) + " | none=" + none.slice(0, 40)));
   });
 
+  // 15b — swings + swing-break state machines: rigged candle paths with answers known BY CONSTRUCTION.
+  // Guards the three shipped-or-caught bugs: a dir=0 bootstrap whose extreme just followed the price
+  // (zero pivots on ANY path), a wide-range bar confirming its own extreme off its own wicks (phantom
+  // pivot cascades), and close-based levels understating every wick-topped peak (the 129.9-vs-130 case).
+  await step("swings/swing-break rigged cases", async () => {
+    const highs=[101,102,103,130,104,103,102,102,103,104,113,131,132, 95];
+    const los=[ 99,100,101,105, 96, 95, 94, 90, 95, 96, 99,100,120, 80];
+    const px =[100,101,102,112,100, 99, 98,101,100,102,110,131,125, 85];
+    const piv = swingPivots(highs, los, 10).map(p => `${p.hi?"HI":"LO"}@${p.i}=${p.px}(c${p.conf})`).join(" · ");
+    const pivOk = piv === "LO@0=99(c3) · HI@3=130(c4) · LO@7=90(c8) · HI@12=132(c13)";
+    const sig = swingBreakSeries(highs, los, px, 10).join(",");
+    const sigOk = sig === "-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,1,1,-1";   // long only when close 131 clears the WICK level 130; out when 85 breaks low 90
+    const wick = swingBreakSeries(highs, los, px.map((v,i)=>i===11?129.9:v), 10)[11] === -1;   // above every prior CLOSE but below the wick top -> must NOT buy
+    const lvl = swingLines(highs, los, 10);
+    const lvlOk = lvl.ph[3] === null && lvl.ph[4] === 130 && lvl.pl[7] === 99 && lvl.pl[8] === 90;   // levels exist only FROM confirmation, at wick prices
+    log(pivOk && sigOk && wick && lvlOk, "swings/swing-break rigged cases",
+        (pivOk&&sigOk&&wick&&lvlOk) ? "pivots+states+wick-fidelity+conf-gating exact" : ("piv=" + piv.slice(0,60) + " | sig=" + sig.slice(0,40) + " | wickGuard=" + wick + " | lvl=" + lvlOk));
+  });
+
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income
   // line, and doesn't rebuild on every app render. Each assertion is a shipped bug: the tab landed in
   // the wrong stack; a 5-quarter rich view silently replaced a 12-quarter one; the SVG rebuilt every
