@@ -431,6 +431,23 @@
         (pivOk&&sigOk&&wick&&lvlOk) ? "pivots+states+wick-fidelity+conf-gating exact" : ("piv=" + piv.slice(0,60) + " | sig=" + sig.slice(0,40) + " | wickGuard=" + wick + " | lvl=" + lvlOk));
   });
 
+  // 15c — trade-outcome rectangles: buy->sell pairing pinned on the SAME rigged path (one closed
+  // losing trade known by construction), plus an open-trade rig (still long at the data edge -> a
+  // dashed mark-to-market rect) and a null-tail rig (the edge walks back to the last real close).
+  await step("swing-break trade rectangles rigged", async () => {
+    const highs=[101,102,103,130,104,103,102,102,103,104,113,131,132, 95];
+    const los=[ 99,100,101,105, 96, 95, 94, 90, 95, 96, 99,100,120, 80];
+    const px =[100,101,102,112,100, 99, 98,101,100,102,110,131,125, 85];
+    const tr = swingTradeRects(swingBreakSeries(highs, los, px, 10), px);
+    const closedOk = tr.length === 1 && tr[0].a === 11 && tr[0].b === 13 && tr[0].p0 === 131 && tr[0].p1 === 85 && !tr[0].open;   // bought at the 131 break-close, sold at the 85 breakdown-close: -35.1%
+    const tr2 = swingTradeRects([-1,-1,1,1,1], [10,11,12,13,14]);
+    const openOk = tr2.length === 1 && tr2[0].a === 2 && tr2[0].b === 4 && tr2[0].p0 === 12 && tr2[0].p1 === 14 && tr2[0].open === true;   // still long -> spans to the edge, mark-to-market
+    const tr3 = swingTradeRects([-1,1,1,1,1], [10,12,13,null,null]);
+    const tailOk = tr3.length === 1 && tr3[0].b === 2 && tr3[0].p1 === 13 && tr3[0].open === true;   // null tail: the open edge sits on the last REAL close, never a null
+    log(closedOk && openOk && tailOk, "swing-break trade rectangles rigged",
+        (closedOk && openOk && tailOk) ? "closed 131->85 · open-to-edge · null-tail exact" : ("closed=" + closedOk + " open=" + openOk + " tail=" + tailOk + " tr=" + JSON.stringify(tr).slice(0, 80)));
+  });
+
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income
   // line, and doesn't rebuild on every app render. Each assertion is a shipped bug: the tab landed in
   // the wrong stack; a 5-quarter rich view silently replaced a 12-quarter one; the SVG rebuilt every
