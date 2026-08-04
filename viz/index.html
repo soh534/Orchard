@@ -1446,6 +1446,20 @@ function swingBreakSeries(highs, los, closes, thrPct) {
   }
   return out;
 }
+function swingTradeRects(sig, closes) {           // buy-flip -> sell-flip spans for the trade rectangles: PURE (sig + closes -> rects) so
+  const out = []; let buy = null;                 // rigged sequences can pin it. p0/p1 are the FLIP closes — the same prices the ▲/▼ marks sit
+  for (let t = 1; t < closes.length; t++) {       // on — so the rectangle IS the outcome of the marked trade, not a re-derivation that could drift.
+    if (closes[t] == null || sig[t] === sig[t - 1]) { continue; }
+    if (sig[t] === 1) { buy = { t, p: closes[t] }; }
+    else if (buy != null) { out.push({ a: buy.t, b: t, p0: buy.p, p1: closes[t], open: false }); buy = null; }
+  }
+  if (buy != null) {                              // still long: the span runs to the last bar, mark-to-market (drawn with a dashed edge)
+    let e = closes.length - 1;
+    while (e > buy.t && closes[e] == null) { e--; }
+    out.push({ a: buy.t, b: e, p0: buy.p, p1: closes[e], open: true });
+  }
+  return out;
+}
 function buildOverlays(ctx) {
   const lines = [], bars = ctx.bars, a = ctx.a, b = ctx.b;
   const rp = d => d.unit === "d" ? Math.max(2, Math.round(d.period / (ctx.daysPerBar || 1))) : d.period;   // period in TRADING DAYS -> this chart's bars (500d on weekly = 100 bars). The DUK lesson: a period that silently changes meaning with bar size reads as a broken line.
@@ -1465,6 +1479,7 @@ function buildOverlays(ctx) {
         ctx.marks.push({ t, v: bars[t], dir: up ? "up" : "down", color: up ? "#22d3ee" : "#ff4dd2", ind: d.id });
         ctx.vmarks.push({ t, color: up ? "#22d3ee" : "#ff4dd2", dash: "4,3", ind: d.id });
       }
+      if (ctx.trects) { for (const tr of swingTradeRects(sig, bars)) { ctx.trects.push({ ...tr, ind: d.id }); } }   // buy->sell outcome rectangles, same shared-builder guarantee as the marks
     }
     else if (d.key === "swings") {
       const sw = swingLines(ctx.highs || bars, ctx.los || bars, d.period);   // period IS the threshold % for this type; wick arrays when the path supplies them
@@ -2067,6 +2082,16 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }
   if (gut) { svg.append("line").attr("x1", xrDiv).attr("x2", xrDiv).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#2a3038").attr("stroke-width", 1); }   // divider between the price region and the profile column
   if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", sp.color || "#7ad1ff").attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
+  if (opts.trades) { for (const tr of opts.trades) {   // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
+    const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);   // flip closes — the rect IS the P&L as a shape. Fill UNDER the candles (they stay readable);
+    if (a2 > b2 || tr.p0 == null || tr.p1 == null) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
+    const gain = tr.p1 >= tr.p0, tc = gain ? "#13c08a" : "#f0455a";
+    const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
+    const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
+    svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
+      .attr("fill", tc).attr("opacity", 0.13)
+      .attr("stroke", tc).attr("stroke-width", 1).attr("stroke-opacity", 0.4).attr("stroke-dasharray", tr.open ? "4,3" : null);
+  } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
     const [p0, p1] = opts.pinSpan, a2 = Math.max(a, p0), b2 = Math.min(b, p1);
     if (a2 <= b2) {
@@ -2195,6 +2220,17 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const dd = mk.dir === "up" ? `M${mx},${(my - r).toFixed(1)} L${(mx - r).toFixed(1)},${(my + r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my + r * 0.8).toFixed(1)} Z`
                                : `M${mx},${(my + r).toFixed(1)} L${(mx - r).toFixed(1)},${(my - r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my - r * 0.8).toFixed(1)} Z`;
     svg.append("path").attr("d", dd).attr("fill", mk.hollow ? "none" : mk.color).attr("stroke", mk.hollow ? mk.color : (mk.outline || "#0b0d10")).attr("stroke-width", mk.hollow ? 1.4 : (mk.outline ? 1 : 0.6)).attr("opacity", mk.op || 1);   // hollow = breakout-flavor wall signal; dimmed = graded weak
+  } }
+  if (opts.trades) { for (const tr of opts.trades) {   // the trade's % — TOP layer so candles can never hide the outcome; the rect itself was drawn under them
+    const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
+    if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
+    if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
+    const gain = tr.p1 >= tr.p0, pct = (tr.p1 / tr.p0 - 1) * 100;
+    const ly = Math.min(Math.max((y(Math.max(tr.p0, tr.p1)) + y(Math.min(tr.p0, tr.p1))) / 2, pt + 9), H0 - pb - 5);   // centered in the rect, clamped into the pane
+    svg.append("text").attr("x", (x(a2) + x(b2)) / 2).attr("y", ly).attr("text-anchor", "middle").attr("dominant-baseline", "middle")
+      .attr("fill", gain ? "#13c08a" : "#f0455a").attr("font-size", 10).attr("font-weight", 600)
+      .attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
+      .text((pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.open ? " · open" : ""));
   } }
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
@@ -3288,9 +3324,9 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   const agg = _intra.agg, min = _intra.min;
   const rawVa = _intra.view.a;                     // may be NEGATIVE: the birth view keeps its span by showing pre-data emptiness to the left — the PANES' x-domain starts there, data lookups clamp to 0
   const va = Math.max(0, rawVa), vb = Math.min(agg.n - 1, _intra.view.b);
-  const swMarks = [], swVlines = [];              // swing-break chip marks, emitted by the SHARED overlay builder in this path's own bar space
+  const swMarks = [], swVlines = [], swRects = [];   // swing-break chip marks + trade rectangles, emitted by the SHARED overlay builder in this path's own bar space
   const ind = buildOverlays({                     // ONE list, shared with the daily + weekly/monthly paths
-    bars: agg.c, a: va, b: vb, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines,
+    bars: agg.c, a: va, b: vb, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines, trects: swRects,
     vols: agg.v, daysPerBar: _daysPerBar($("stockInterval").value),   // bucket volumes + this res's fraction of a session (5m = 5/390) — VWEMA weights and the days-unit conversion
     vwap: () => agg.vw,                            // each candle's OWN VWAP (volume-weighted across the bucket's minutes)
     rvwap: () => rangeVwapValue(agg.v, agg.vw, agg.c, va, vb),
@@ -3364,6 +3400,7 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   if ($("showCoil").checked) { shades = shades.concat(coilSpansView(agg.c, agg.h, agg.l, agg.v, va, vb)); }   // volume+range contraction (VCP coil)
   if ($("showSetup").checked) { const ss = setupSignals(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb); shades = shades.concat(ss.spans); opts.markers = (opts.markers || []).concat(ss.marks); }   // breakout setups + break arrows
   if (swMarks.length) { opts.markers = (opts.markers || []).concat(swMarks); opts.vlines = (opts.vlines || []).concat(swVlines); }   // swing-break chip marks (shared builder)
+  if (swRects.length) { opts.trades = (opts.trades || []).concat(swRects); }   // buy->sell outcome rectangles (shared builder)
   if ($("showAbsorb").checked) { shades = shades.concat(absorbSpansView(agg.o, agg.c, agg.h, agg.l, agg.v, va, vb)); }   // absorption bars at THIS bar size
   if (ethOn()) {                                    // extended-hours bars get a light backdrop so pre/post-market reads apart from the regular session
     const sp = []; let s0 = -1;
@@ -4014,9 +4051,9 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if (a === 0 && sa < agg.si[0]) { a = -Math.ceil((agg.si[0] - sa) / _unitDays); }   // the window starts BEFORE the first bucket (a birth view on 1Y+/Max): keep the full period width as NEGATIVE empty slots — the first weekly/monthly candle stays at the very right instead of the frame collapsing to the data
   const b = agg.n - 1, vm = $("viewMode").value, useCandle = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
   const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }];
-  const swMarks = [], swVlines = [];              // swing-break chip marks, emitted by the SHARED overlay builder in this path's own bar space
+  const swMarks = [], swVlines = [], swRects = [];   // swing-break chip marks + trade rectangles, emitted by the SHARED overlay builder in this path's own bar space
   lines.push(...buildOverlays({                   // ONE list, shared with the daily + intraday paths
-    bars: agg.c, a: Math.max(0, a), b, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines,
+    bars: agg.c, a: Math.max(0, a), b, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines, trects: swRects,
     vols: agg.v, daysPerBar: unit === "W" ? 5 : 21,   // sessions per bucket — VWEMA weights and the days-unit conversion (500d on weekly = 100 bars)
     vwap: () => agg.vw,                            // each candle's own VWAP (volume-weighted across the bucket's days)
     rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),   // on DAILY bars for exactness, drawn across the buckets
@@ -4049,6 +4086,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if ($("showCoil").checked) { shades = shades.concat(coilSpansView(agg.c, agg.h, agg.l, agg.v, a, b)); }   // volume+range contraction (VCP coil)
   if ($("showSetup").checked) { const ss = setupSignals(agg.o, agg.c, agg.h, agg.l, agg.v, a, b); shades = shades.concat(ss.spans); opts.markers = (opts.markers || []).concat(ss.marks); }   // breakout setups + break arrows
   if (swMarks.length) { opts.markers = (opts.markers || []).concat(swMarks); opts.vlines = (opts.vlines || []).concat(swVlines); }   // swing-break chip marks (shared builder)
+  if (swRects.length) { opts.trades = (opts.trades || []).concat(swRects); }   // buy->sell outcome rectangles (shared builder)
   if ($("showAbsorb").checked) { shades = shades.concat(absorbSpansView(agg.o, agg.c, agg.h, agg.l, agg.v, a, b)); }
   if (!shades.length) { shades = null; }
   opts.shades = shades;
@@ -4120,10 +4158,10 @@ function drawStock(t, i, a, b, legs) {
     if (isIntraday()) { drawIntradayPanes(inst, t, interval); layoutChartPanes(); }
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
     else {
-    const _swMarks = [], _swVlines = [];          // swing-break chip marks, emitted by the SHARED overlay builder (same code as intraday + weekly/monthly)
+    const _swMarks = [], _swVlines = [], _swRects = [];   // swing-break chip marks + trade rectangles, emitted by the SHARED overlay builder (same code as intraday + weekly/monthly)
     const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles/curves carry OHLC themselves, so drop the close line
     lines.push(...buildOverlays({                 // ONE list, shared with the weekly/monthly + intraday paths
-      bars: px, a: Math.max(0, sa), b: sb, highs: inst.h, los: inst.l, marks: _swMarks, vmarks: _swVlines,
+      bars: px, a: Math.max(0, sa), b: sb, highs: inst.h, los: inst.l, marks: _swMarks, vmarks: _swVlines, trects: _swRects,
       vols: inst.vol, daysPerBar: 1,               // daily bars: one session each
       vwap: () => barVwap(inst),
       rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),
@@ -4175,6 +4213,7 @@ function drawStock(t, i, a, b, legs) {
     const priceOpts = useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                     : useCurves ? { lines, markers, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } }
                                 : { lines, markers };
+    if (_swRects.length) { priceOpts.trades = _swRects; }   // buy->sell outcome rectangles (shared builder). NOT filtered when the Signal test is on: it has no rectangle counterpart, so nothing doubles — its fills sit @next-open, the chip's rect edges at flip closes, and both being visible is the honest picture of that gap
     priceOpts.profile = profile; priceOpts.profile2 = profile2; priceOpts.vpLoading = vpLoading;
     priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each profile bar into buy-initiated (green) / sell-initiated (red); the $ ledgers use the same dim-total + net-overlay reading
     priceOpts.earn = earn; priceOpts.earnLabel = true;
@@ -4864,7 +4903,7 @@ function loadView() {
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
   if ("signalExec" in v) { signalExec = v.signalExec; }
-  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, conn: !!v._dockOpen.conn }; }
+  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, conn: !!v._dockOpen.conn, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
   if (v._dockSizes && typeof v._dockSizes === "object") {
     if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }
     if (Array.isArray(v._dockSizes.main) && v._dockSizes.main.length === 2) { _dockSizes.main = v._dockSizes.main.map(Number); }
@@ -6073,6 +6112,18 @@ $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.
 $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } render(); queueSave(); });
 $("dockConn").addEventListener("click", () => { _dockOpen.conn = !_dockOpen.conn; if (_dockOpen.conn) { _dockFocusPanel = "conn"; } render(); queueSave(); });
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } render(); queueSave(); });
+if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire for the 2026-08-04 report: "clicking a period sometimes flashes the Fundamentals button cyan".
+  // Four hypotheses died in the harness (dock rebuild on key change, layout-shift hover, fetch-state key
+  // Open /?flickertrap=1, use the app normally; the moment either cyan state changes, the console logs a
+  // stack trace NAMING the code path. Mutation records only fire on REAL class changes (toggle to the
+  // same value writes nothing), so a quiet console means the state never changed and the flash is visual.
+  new MutationObserver(() => { console.trace("[flickertrap] dockFund class -> \"" + $("dockFund").className + "\" @" + (performance.now() / 1000).toFixed(1) + "s"); })
+    .observe($("dockFund"), { attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(muts => { for (const m of muts) {
+    if (m.type === "attributes" && m.target.classList && m.target.classList.contains("dtab") && /Fundamentals/.test(m.target.textContent)) { console.trace("[flickertrap] fund TAB class -> \"" + m.target.className + "\""); }
+    if (m.type === "childList" && (m.target.id === "dock" || (m.target.classList && m.target.classList.contains("dtabs")))) { console.trace("[flickertrap] dock DOM rebuilt (tabs recreated) @" + (performance.now() / 1000).toFixed(1) + "s"); }
+  } }).observe($("dock"), { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+}
 $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but-buried -> front it (blind-toggling here CLOSED a buried panel); front -> close
   if ($("dockStrat").disabled) { return; }
   if (!panelOpen) { panelOpen = true; _dockFocusPanel = "strategy"; }
