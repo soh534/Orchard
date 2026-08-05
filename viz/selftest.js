@@ -448,6 +448,30 @@
         (closedOk && openOk && tailOk) ? "closed 131->85 · open-to-edge · null-tail exact" : ("closed=" + closedOk + " open=" + openOk + " tail=" + tailOk + " tr=" + JSON.stringify(tr).slice(0, 80)));
   });
 
+  // 15d — ratio mode of the vs family: the geometric compound must TELESCOPE to the true ratio
+  // (that exactness is the whole reason it exists — the arithmetic form is a first-order
+  // approximation that drifts compounded), and the percentile rank must place a value honestly.
+  await step("vs-ratio: geometric exactness + percentile", async () => {
+    const px = [100, 105, 120, 90], bench = [50, 55, 50, 45];
+    const geo = residBars(px, (i) => _dRet(bench, i), "rspy", true);
+    const want = (px[3] / px[0]) / (bench[3] / bench[0]);            // telescoped truth: (90/100)/(45/50) = 1.0
+    const exact = Math.abs(geo[3] - want) < 1e-12;
+    const big = residBars([100, 200], (i) => _dRet([100, 50], i), "rspy", true);   // stock 2x, bench halves
+    const arith = residBars([100, 200], (i) => _dRet([100, 50], i), "rspy", false);
+    const diverge = Math.abs(big[1] - 4) < 1e-12 && Math.abs(arith[1] - 2.5) < 1e-12;   // geometric 4.0 EXACT; arithmetic 2.5 — the drift the mode refuses
+    const pc = residPct(Array.from({ length: 100 }, (_, i) => i + 1));   // 1..100, current=100 -> above 99 of 100
+    const pctOk = pc && pc.pct === 99 && pc.n === 100;
+    const thin = residPct([1, 2, 3]) === null;                           // tiny sample -> NO rank (a percentile of 3 points reads as meaning it doesn't have)
+    const pA = [100, 110, 121], pB = [100, 100, 110];                    // cascade rungs (ratioOfRets, composites have no price levels): must equal the
+    const rr = ratioOfRets(i => _dRet(pA, i), i => _dRet(pB, i), 3);     // ratio of the two compounded paths exactly — (121/100)/(110/100) = 1.1
+    const chainOk = Math.abs(rr[2] - (1.21 / 1.10)) < 1e-12;
+    const gap = ratioOfRets(i => [null, 0.1, null, 0.1][i], i => [null, 0, null, 0][i], 4);   // a null bar carries the last value, then compounding resumes
+    const gapOk = Math.abs(gap[1] - 1.1) < 1e-12 && gap[2] === gap[1] && Math.abs(gap[3] - 1.21) < 1e-12;
+    log(exact && diverge && pctOk && thin && chainOk && gapOk, "vs-ratio: geometric exactness + percentile",
+        (exact && diverge && pctOk && thin && chainOk && gapOk) ? "telescopes exact · 2x-vs-half: geo 4.0, arith 2.5 · pct 99/100 · thin-sample refused · cascade rung exact + gap-carry"
+        : ("exact=" + exact + " diverge=" + diverge + " pct=" + JSON.stringify(pc) + " thin=" + thin + " chain=" + chainOk + " gap=" + gapOk));
+  });
+
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income
   // line, and doesn't rebuild on every app render. Each assertion is a shipped bug: the tab landed in
   // the wrong stack; a 5-quarter rich view silently replaced a 12-quarter one; the SVG rebuilt every
@@ -502,6 +526,26 @@
     const okLoud = /no server|BEHIND|unverified/.test(down) && !/^\s*$/.test(down);
     log(okMath && okLoud, "freshness: the page judges staleness by its own clock",
         "gap(07-24→07-31)=" + gap + " · expected=" + exp + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
+  });
+
+  // report: the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
+  // gained — not on class names alone; and the flag must reach the save payload (the fund lesson:
+  // a persisted key that doesn't round-trip silently undoes itself on every refresh).
+  await step("compact header: collapses, charts gain height, persists", async () => {
+    const wasOn = document.body.classList.contains("hdrc");
+    if (wasOn) { click($("hdrClps")); paint(); }                 // start expanded whatever the saved state
+    const dockH0 = $("dock").getBoundingClientRect().height;
+    click($("hdrClps")); paint();
+    const hidden = $("slider").offsetParent == null && $("watchlist").offsetParent == null;
+    const tabsStay = visible($("dockChart")) && visible($("search"));
+    const gained = $("dock").getBoundingClientRect().height - dockH0;
+    await new Promise(r => setTimeout(r, 700));                  // let queueSave's 500ms debounce flush
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY)).hdrCompact; } catch (e) {}
+    click($("hdrClps")); paint();                                // back to expanded
+    const restored = $("slider").offsetParent != null;
+    if (wasOn) { click($("hdrClps")); paint(); }                 // leave it as found
+    log(hidden && tabsStay && gained > 40 && saved === true && restored, "compact header: collapses, charts gain height, persists",
+        "controls hidden=" + hidden + " · tabs stay=" + tabsStay + " · dock +" + Math.round(gained) + "px · saved=" + saved + " · restores=" + restored);
   });
 
   // 17 — no uncaught errors anywhere in the run
