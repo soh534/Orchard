@@ -4,6 +4,8 @@
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
+<script>document.write('<scr' + 'ipt src="subsectors.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- curated peer groups (the GICS depth data.js lacks) -->
+
 <script>document.write('<scr' + 'ipt src="breakout_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the breakout study's replay trades; 404 is fine (strategy just sits flat) -->
 <script>document.write('<scr' + 'ipt src="dvolspike_green_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the GREEN $vol-spike study's replay trades (researchv2/dvolspike_green_study.py --emit-trades); 404 is fine -->
 <style>
@@ -327,7 +329,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="sma">SMA</option><option value="swbreak">swing break</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspy">vs SPY</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
+      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="sma">SMA</option><option value="subavg">subsector avg</option><option value="swbreak">swing break</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
       <span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indUnit" style="font-size:11px;display:none" title="what the period counts. BARS = candles of the current chart (an EMA 500 on weekly candles = 500 WEEKS — the DUK lesson). DAYS = trading sessions, converted to the chart's bar size at draw time (500 days on weekly = 100 bars; the line label shows the conversion) — the same line whatever bar size you view"><option value="b">bars</option><option value="d">days</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -1359,7 +1361,7 @@ function _secSpan(sa, sb) {
 // them) and reported as loading until they land -- the same progressive contract as the sector stack.
 function _intraBenchRet(kind, inst, agg, min, im, sa, sb) {
   const [wa, wb] = _secSpan(sa, sb);              // month-snapped for BOTH benchmarks: stable across pans
-  if (kind !== "rsec") {
+  if (kind !== "rsec" && kind !== "rsub") {
     // _secMinutes, not ensureVP: ensureVP is a SINGLE debounce slot, so the stock's own
     // volume-profile request displaces SPY's and the line never resolves.
     const kk = _vpKey("SPY", wa, wb);
@@ -1370,11 +1372,14 @@ function _intraBenchRet(kind, inst, agg, min, im, sa, sb) {
     const c = _spyColCache.v;
     return { fn: (i) => _dRet(c, i) };
   }
-  const names = stocks.filter(x => x.sector === inst.sector).map(x => x.t);
+  const grp = kind === "rsub" ? SUBSEC_OF[inst.t] : null;
+  if (kind === "rsub" && !grp) { return { err: inst.t + ": no curated subsector (viz/subsectors.js)" }; }
+  const names = kind === "rsub" ? (SUBSECTORS[grp] || []).filter(t => stocks.some(s => s.t === t))
+                                : stocks.filter(x => x.sector === inst.sector).map(x => x.t);
   // MEMOISE the aligned columns. Rebuilding them per draw meant ~100 aggIntraday passes over
   // full minute arrays on EVERY frame -- enough to wedge the tab during a pan. The result
-  // depends only on (sector, bar size, fetch window, the stock's own bucket layout).
-  const ck = inst.sector + "|" + im + "|" + wa + "|" + wb + "|" + agg.n + "|" + (agg.n ? min.t[agg.mi[0]] : 0);
+  // depends only on (member set, bar size, fetch window, the stock's own bucket layout).
+  const ck = (grp || inst.sector) + "|" + im + "|" + wa + "|" + wb + "|" + agg.n + "|" + (agg.n ? min.t[agg.mi[0]] : 0);
   if (_secColsCache.k === ck) { return _secColsCache.v; }
   // PASS 1 -- resolve availability ONLY. Aligning the already-loaded names here would redo that
   // work on every redraw and throw it away (each landing fetch triggers a redraw, so 109 arrivals
@@ -1386,7 +1391,7 @@ function _intraBenchRet(kind, inst, agg, min, im, sa, sb) {
     if (!_vpBars[kk]) { _secMinutes(tk, wa, wb); pending++; continue; }   // one ticker per call -- _secMinutes fires them in parallel
     have.push(kk);
   }
-  if (pending) { return { wait: "fetching sector minutes " + have.length + "/" + names.length + "…" }; }   // NOT cached: must re-evaluate as fetches land
+  if (pending) { return { wait: "fetching " + (grp ? "subsector" : "sector") + " minutes " + have.length + "/" + names.length + "…" }; }   // NOT cached: must re-evaluate as fetches land
   // PASS 2 -- everything is in: align once, then cache.
   const cols = have.map(kk => _alignedIntraCloses(_vpBars[kk], agg, min, im));
   const res = (cols.length < 3) ? { err: "sector minutes unavailable" }
@@ -1491,15 +1496,9 @@ function buildOverlays(ctx) {
     else if (d.key === "rvwap") { const rv = ctx.rvwap(); if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, rv), color: d.color, w: 1.3, dash: "6,3" }); } }
     else if (d.key === "nvwap") { const nv = ctx.nvwap(); if (nv != null) { lines.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, nv), color: d.color, w: 1.3, dash: "2,3" }); } }
     else if (d.key === "poly") { pushPoly(lines, bars, d.period, d.color); }
-    else if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec") {   // residual price: rebased to the view's left edge -> "what price would be on its own moves"
-      const r = ctx.resid(d.key);
-      if (r && r.wait) { lines.push({ name: indLabel(d) + " · " + r.wait, arr: new Array(bars.length).fill(null), color: d.color, w: 1.2, dash: "4,3" }); continue; }   // never silent: say it is loading
-      if (!r || !r.arr) { continue; }
-      const idx = r.arr;
-      let base = null;
-      for (let t = Math.max(0, a); t <= b; t++) { if (idx[t] != null && bars[t] != null) { base = bars[t] / idx[t]; break; } }
-      if (base != null) { lines.push({ name: indLabel(d), arr: idx.map(v => v != null ? v * base : null), color: d.color, w: 1.2, dash: "4,3" }); }
-    }
+    // rspy/rbeta/rsec moved OFF the price pane: the overlay was rebased to the view's left edge, so its
+    // level and every price-crossing changed as you panned — "starts at the same y at beginning doesn't
+    // provide me any meaning". They render as a SUBPANE now (rolling %, zero-anchored) in buildSubpanes.
   }
   return lines;
 }
@@ -1703,7 +1702,12 @@ $("navFwdBtn").addEventListener("click", () => { navFwd(); });
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 let signalIndId = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, last-shown stock, chart benchmark label
 let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
-const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a"];
+const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a", "#2dd4bf", "#ff6b6b", "#a3e635", "#93a7ff"];   // 10 hues, spaced for a dark background
+function pickIndColor() {                          // first color NOT worn by an active chip — the old blind ++ cycle handed the 7th chip the 1st chip's color, and removals never freed one
+  const used = new Set(activeInds.map(d => d.color));
+  for (const c of IND_COLORS) { if (!used.has(c)) { return c; } }
+  return IND_COLORS[_indColorI++ % IND_COLORS.length];   // >10 live chips: palette exhausted, cycling is the only option left
+}
 function cmfSeries(inst, N) {
   const n = inst.px.length, out = new Array(n).fill(null), C = inst.px, H = inst.h, L = inst.l, V = inst.vol;
   let sm = 0, sv = 0; const q = [];
@@ -2057,10 +2061,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const x = d3.scaleLinear().domain([a, b]).range([pl, xr]);
   const y = d3.scaleLinear().domain([lo, hi]).range([H0 - pb, pt]);
   const nyt = Math.max(3, Math.min(10, Math.round((H0 - pt - pb) / 45)));   // height-adaptive y-gridlines (~1 per 45px): tall price panes get fine steps (85/90/95...), small subpanes stay at 3
-  for (const v of y.ticks(nyt)) {                  // y gridlines + value labels
+  if (!opts.heat) { for (const v of y.ticks(nyt)) {   // y gridlines + value labels (a heat pane's y-axis is its ROW LABELS — numeric ticks would be noise)
     svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(v)).attr("y2", y(v)).attr("stroke", "#20242b");
     svg.append("text").attr("x", pl - 4).attr("y", y(v) + 3).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(yfmt(v));
-  }
+  } }
   const _slot = (xr - pl) / Math.max(1, b - a + 1);    // px per bar (price region only — excludes the profile gutter)
   if (_slot >= 9) {                                // a faint gridline per bar -> each bar its own column; ONLY when bars are wide (dense views got 150 vertical lines of noise behind the candles — the sparse separators above replace them)
     for (let t = a; t <= b; t++) { const xx = x(t); svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#181c22"); }
@@ -2081,7 +2085,25 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     svg.append("text").attr("x", Math.min(Math.max(x(t), pl), xr)).attr("y", H0 - 3).attr("text-anchor", anc).attr("fill", "#6b7480").attr("font-size", 9).text(lbl);
   }
   if (gut) { svg.append("line").attr("x1", xrDiv).attr("x2", xrDiv).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#2a3038").attr("stroke-width", 1); }   // divider between the price region and the profile column
-  if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", sp.color || "#7ad1ff").attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
+  if (opts.heat) {                                 // HEAT-STRIP pane: rows = horizons, x = time, color = the value — the spectrum view. Each row is
+    const rows = opts.heat.rows, nR = rows.length, bandH = Math.max(4, (H0 - pt - 5) / nR);   // pb reclaimed: heat has no x-labels of its own to protect, and on a small pane the standard padding left 3px cells. Floor: a squashed pane must stay upright and legible, never render negative-height inverted slivers · rows scaled by their OWN visible 95th-percentile magnitude (a ±100% yearly row would otherwise wash
+    for (let r = 0; r < nR; r++) {                 // out a ±5% weekly row — the pane shows PATTERN; hover a cell for the exact %).
+      const R = rows[r], yTop = pt + r * bandH, mags = [];
+      for (let t = Math.max(0, a); t <= b; t++) { const v = R.arr[t]; if (v != null) { mags.push(Math.abs(v)); } }
+      mags.sort((p, q) => p - q);
+      const sc = mags.length ? (mags[Math.floor(mags.length * 0.95)] || 1e-9) : 1;
+      for (let t = Math.max(0, a); t <= b; t++) {
+        const v = R.arr[t]; if (v == null) { continue; }
+        const m = Math.max(-1, Math.min(1, v / sc));
+        const cell = svg.append("rect").attr("x", x(t) - _slot / 2).attr("y", yTop).attr("width", Math.max(1, _slot)).attr("height", Math.max(1, bandH - 1))
+          .attr("fill", m >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.10 + 0.80 * Math.abs(m));
+        cell.append("title").text(R.label + ": " + (v >= 0 ? "+" : "") + v.toFixed(1) + "%");
+      }
+      svg.append("text").attr("x", pl - 4).attr("y", yTop + bandH / 2 + 3).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(R.label);
+    }
+    if (opts.heat.name) { svg.append("text").attr("x", pl + 4).attr("y", pt - 3).attr("fill", "#9aa3ad").attr("font-size", 10).text(opts.heat.name); }
+  }
+  if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", Math.max(0, H0 - pt - pb)).attr("fill", sp.color || "#7ad1ff").attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
   if (opts.trades) { for (const tr of opts.trades) {   // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);   // flip closes — the rect IS the P&L as a shape. Fill UNDER the candles (they stay readable);
     if (a2 > b2 || tr.p0 == null || tr.p1 == null) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
@@ -2096,7 +2118,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const [p0, p1] = opts.pinSpan, a2 = Math.max(a, p0), b2 = Math.min(b, p1);
     if (a2 <= b2) {
       const x0 = x(a2) - _slot / 2, x1 = x(b2) + _slot / 2;
-      svg.append("rect").attr("x", x0).attr("width", Math.max(1, x1 - x0)).attr("y", pt).attr("height", H0 - pt - pb).attr("fill", "#e6e6e6").attr("opacity", 0.07);
+      svg.append("rect").attr("x", x0).attr("width", Math.max(1, x1 - x0)).attr("y", pt).attr("height", Math.max(0, H0 - pt - pb)).attr("fill", "#e6e6e6").attr("opacity", 0.07);
       for (const xx of [x0, x1]) { svg.append("line").attr("x1", xx).attr("x2", xx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#e6e6e6").attr("stroke-width", 1).attr("opacity", 0.28); }
     }
   }
@@ -2510,12 +2532,49 @@ function residBars(bars, benchRet, kind) {
 // The DAILY residual (the original meaning), cached per stock+kind.
 function residSeries(inst, kind) {
   const ck = kind + "|" + inst.t, hit = _residCache[ck]; if (hit) { return hit; }
-  const spy = BENCH.SPY && BENCH.SPY.px, bench = kind === "rsec" ? sectorRets(inst.sector) : null;
-  const out = residBars(inst.px, (i) => kind === "rsec" ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null), kind);
+  const spy = BENCH.SPY && BENCH.SPY.px;
+  const bench = kind === "rsec" ? sectorRets(inst.sector) : kind === "rsub" ? (SUBSEC_OF[inst.t] ? groupRets(SUBSEC_OF[inst.t]) : null) : null;
+  const out = residBars(inst.px, (i) => (kind === "rsec" || kind === "rsub") ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null), kind);
   _residCache[ck] = out; return out;
 }
 // Weekly/monthly: the residual is a CUMULATIVE INDEX, so aggregating it is just SAMPLING it at
 // each bucket's last day — exact, no recomputation, no benchmark re-aggregation.
+const _grpRetCache = {}, _grpIdxCache = {};
+function groupRets(g) {                            // equal-weight daily return of a CURATED subsector (viz/subsectors.js) — sectorRets for a hand-picked member list
+  if (_grpRetCache[g]) { return _grpRetCache[g]; }
+  const want = new Set(SUBSECTORS[g] || []), N = dates.length, sum = new Float64Array(N), cnt = new Int32Array(N);
+  for (const s of stocks) {
+    if (!want.has(s.t)) { continue; }
+    for (let i = 1; i < N; i++) { const r = _dRet(s.px, i); if (r != null) { sum[i] += r; cnt[i]++; } }
+  }
+  const out = new Array(N).fill(null);
+  for (let i = 1; i < N; i++) { if (cnt[i] >= 2) { out[i] = sum[i] / cnt[i]; } }   // >=2: a "composite" of one name is just that name
+  _grpRetCache[g] = out; return out;
+}
+function groupIndex(g) {                           // the subsector composite compounded — sectorIndex's twin
+  if (_grpIdxCache[g]) { return _grpIdxCache[g]; }
+  const r = groupRets(g), out = new Array(r.length).fill(null);
+  let v = null;
+  for (let i = 0; i < r.length; i++) { if (r[i] != null) { v = (v == null ? 1 : v) * (1 + r[i]); out[i] = v; } else { out[i] = v; } }
+  _grpIdxCache[g] = out; return out;
+}
+const _secIdxCache = {};
+function sectorIndex(sec) {                        // the equal-weight sector composite COMPOUNDED into an index: 1.0 at the dataset start, so the
+  if (_secIdxCache[sec]) { return _secIdxCache[sec]; }   // level reads "×since 2018-01" — a FIXED anchor (never moves when you pan), viewable directly
+  const r = sectorRets(sec), out = new Array(r.length).fill(null);
+  let v = null;
+  for (let i = 0; i < r.length; i++) { if (r[i] != null) { v = (v == null ? 1 : v) * (1 + r[i]); out[i] = v; } else { out[i] = v; } }
+  _secIdxCache[sec] = out; return out;
+}
+function residRoll(idx, n) {                       // cumulative residual index -> ROLLING n-bar out/underperformance in % — anchor-free, so its
+  const out = new Array(idx.length).fill(null);    // value never depends on where the window happens to start ("starts at the same y at beginning
+  for (let i = 0; i < idx.length; i++) {           // doesn't provide me any meaning"); zero durably means "keeping pace with the benchmark"
+    const a0 = i - n >= 0 ? idx[i - n] : null;
+    if (idx[i] != null && a0 != null && a0 !== 0) { out[i] = (idx[i] / a0 - 1) * 100; }
+  }
+  return out;
+}
+function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
 function residAggDaily(inst, kind, agg, sb) {
   const d = residSeries(inst, kind), out = new Array(agg.n).fill(null);
   for (let j = 0; j < agg.n; j++) {
@@ -2623,7 +2682,7 @@ function indSeries(d, inst) {                    // the numeric output series of
   if (d.key === "macd") { const [f, sl, sg] = macdLens(d); return macdSeries(px, f, sl, sg).hist; }
   if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d); return flowMacdSeries(inst, f, sl, sg).hist; }
   if (d.key === "frate") { const [f, sl, sg] = macdLens(d); return flowMacdRateSeries(inst, f, sl, sg).hist; }
-  if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec") { return residSeries(inst, d.key); }
+  if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec" || d.key === "rsub") { return residRoll(residSeries(inst, d.key), residRollN(d)); }   // the ROLLING % — same series the subpane draws (a signal must read what the user sees)
   if (d.key === "impact") { return impactSeries(inst); }
   if (d.key === "deriv") { return diffSeries(srcSeries(d.src, inst)); }
   return px;
@@ -2664,6 +2723,10 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "nvwap") { return "net $VWAP"; }
   if (d.key === "vwap") { return "bar VWAP"; }
   if (d.key === "impact") { return "Δp/vol"; }
+  if (d.key === "rspec") { return ({ rspy: "vs SPY", rbeta: "vs mkt β", rsec: "vs sector" })[d.bench || "rsec"] + " spectrum"; }
+  if (d.key === "secavg") { return "sector avg"; }
+  if (d.key === "subavg") { return "subsector avg"; }
+  if (d.key === "rsub") { return "vs subsector"; }
   if (d.key === "rspy") { return "vs SPY"; }
   if (d.key === "rbeta") { return "vs mkt β"; }
   if (d.key === "rsec") { return "vs sector"; }
@@ -3192,7 +3255,7 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
   const px = inst.px;
   const cmfDrawn = new Set();   // conventional + fine CMF SHARE one pane (direct sign-flip comparison) — the pane is drawn once, on the first variant seen; the sibling is folded in and skipped
-  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "cmffine" || d.key === "atr" || d.key === "streak")) {   // swbreak deliberately absent: its ±1 wave earned "i don't really need the bottom binary looking wave" — the chip marks the price pane directly instead
+  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "cmffine" || d.key === "atr" || d.key === "streak" || d.key === "rspy" || d.key === "rbeta" || d.key === "rsec" || d.key === "rsub" || d.key === "rspec" || d.key === "secavg" || d.key === "subavg")) {   // swbreak deliberately absent: its ±1 wave earned "i don't really need the bottom binary looking wave" — the chip marks the price pane directly instead
     if (cmfDrawn.has(d)) { continue; }   // this cmf variant was already folded into its sibling's pane
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
@@ -3217,6 +3280,38 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
         return { name: "CMF" + x.period + "·1m" + note, arr: f || new Array(px.length).fill(null), color: x.color, w: 1.2 };
       });
       opts = { lines, refs: [0] };
+    }
+    else if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec" || d.key === "rsub") {   // ROLLING out/underperformance in % — anchor-free (the overlay's rebase-to-left-edge level meant nothing); zero = keeping pace with the benchmark, crossings = leadership changes
+      const n = residRollN(d);
+      const grp = d.key === "rsub" ? SUBSEC_OF[inst.t || selectedTicker] : null;
+      const lbl = grp ? "vs " + grp : indLabel(d);   // the pane names the ACTUAL peer group ("vs memory & storage"), not the abstract chip label
+      if (d.key === "rsub" && !grp) { opts = { lines: [{ name: (inst.t || selectedTicker) + ": no curated subsector (viz/subsectors.js)", arr: new Array(px.length).fill(null), color: d.color, w: 1.2 }], refs: [0] }; }   // honesty over guessing: no group -> say so, never fall back silently to the sector
+      else {
+        const src = extra.residArr ? extra.residArr(d.key) : { arr: residSeries(inst, d.key) };
+        if (src && (src.wait || src.err)) { opts = { lines: [{ name: lbl + " · " + (src.wait || src.err), arr: new Array(px.length).fill(null), color: d.color, w: 1.2 }], refs: [0] }; }   // never silent: say it is loading
+        else { opts = { lines: [{ name: lbl + " · roll " + n + " bars, %", arr: residRoll(src.arr, n), color: d.color, w: 1.2 }], refs: [0] }; }
+      }
+    }
+    else if (d.key === "rspec") {                  // the SPECTRUM: relative strength at EVERY horizon at once — a single-window number destroys exactly
+      const kind = d.bench || "rsec";              // the structure this shows (MU: green at 126b, red at 5-21b — leading long-term, cracking short-term)
+      if (!(paneWeights["ind" + d.id] >= 1.6)) { paneWeights["ind" + d.id] = 2.4; }   // 7 rows need real height: a FLOOR, not a default — a line-pane weight restored from a saved layout kept rendering the sliver (drag it bigger any time; below 1.6 it heals)
+      const sgrp = kind === "rsub" ? SUBSEC_OF[inst.t || selectedTicker] : null;
+      const src = (kind === "rsub" && !sgrp) ? { err: (inst.t || selectedTicker) + ": no curated subsector (viz/subsectors.js)" }
+                : (extra.residArr ? extra.residArr(kind) : { arr: residSeries(inst, kind) });
+      const bn = sgrp ? "vs " + sgrp : kind === "rsub" ? "vs subsector" : { rspy: "vs SPY", rbeta: "vs mkt β", rsec: "vs sector" }[kind];
+      if (src && (src.wait || src.err)) { opts = { lines: [{ name: bn + " spectrum · " + (src.wait || src.err), arr: new Array(px.length).fill(null), color: d.color, w: 1.2 }] }; }   // never silent
+      else {
+        const HS = [5, 10, 21, 42, 63, 126, 252];  // a week to a year, log-spaced, in bars of THIS view
+        opts = { heat: { name: bn + " spectrum — rolling ± vs benchmark by horizon (bars) · green = leading", rows: HS.map(h => ({ label: h + "b", arr: residRoll(src.arr, h) })) } };
+      }
+    }
+    else if (d.key === "secavg" || d.key === "subavg") {   // the composite ITSELF ("can i just look at the average gain/loss of the sector itself?")
+      const sub = d.key === "subavg", agrp = sub ? SUBSEC_OF[inst.t || selectedTicker] : null;   // — an index anchored 1.0 at the DATASET start, so the level is pan-stable
+      const albl = sub ? (agrp ? agrp + " eq-w avg" : "subsector avg") : "sector eq-w avg";
+      const src = (sub && !agrp) ? { err: (inst.t || selectedTicker) + ": no curated subsector (viz/subsectors.js)" }
+                : (extra.benchAvg ? extra.benchAvg(sub ? "sub" : "sec") : { arr: sub ? groupIndex(agrp) : sectorIndex(inst.sector) });
+      if (src && (src.wait || src.err)) { opts = { lines: [{ name: albl + " · " + (src.wait || src.err), arr: new Array(px.length).fill(null), color: d.color, w: 1.2 }] }; }   // never silent
+      else { opts = { lines: [{ name: albl + " · " + (src.name || "×since dataset start"), arr: src.arr, color: d.color, w: 1.2 }], refs: [1] }; }   // the 1.0 line = the anchor, NAMED per path (minutes can't reach 2018)
     }
     else if (d.key === "atr") { opts = { lines: [{ name: "ATR" + d.period, arr: atrNSeries(inst, d.period), color: d.color, w: 1.2 }] }; }             // average true range: the stock's typical bar, in price units
     else if (d.key === "impact") {                 // magnitude bars colored to MATCH the active candle; click the legend to INVERT (illiquidity <-> depth)
@@ -3336,12 +3431,12 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
       const dAcc = dollarVwapAcc(inst.vol, inst.vw, inst.px, 0, dateIdx(eDay) - 1), mAcc = dollarVwapAcc(agg.v, agg.vw, agg.c, j0, vb);
       return (dAcc.sw + mAcc.sw / 1e6) > 0 ? (dAcc.sd + mAcc.sd / 1e6) / (dAcc.sw + mAcc.sw / 1e6) : null;   // minute vols are raw shares, daily vols are MILLIONS
     },
-    resid: (kind) => {
-      const b = _intraBenchRet(kind, inst, agg, min, im, sa, sb);
-      if (b.wait || b.err) { return { wait: b.wait || b.err }; }
-      return { arr: residBars(agg.c, b.fn, kind) };
-    },
   });
+  const _residArr = (kind) => {                    // residual at THIS bar size (subpane): SPY's own minutes / the sector minute-composite
+    const bch = _intraBenchRet(kind, inst, agg, min, im, sa, sb);
+    if (bch.wait || bch.err) { return { wait: bch.wait || bch.err }; }
+    return { arr: residBars(agg.c, bch.fn, kind) };
+  };
   let earnX = null, macroX = null;                 // earnings + macro events mapped onto the intraday bars
   if (($("showEarn").checked && inst.earn && inst.earn.length) || $("showMacro").checked) {
     const dayFirst = {}, barDay = [], barMin = [];
@@ -3419,7 +3514,14 @@ function drawIntradayPanes(inst, t, interval) {    // intraday candles + volume 
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, va, vb); }
   _spx = plotPane($("priceChart"), rawVa, vb, opts);
   _svx = plotPane($("volChart"), rawVa, vb, { bars: { arr: volArr(agg.v.map(v => v / 1e6), agg.vw, agg.c), name: volName(), color: "#3a4452", oc: _vm !== "line" ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn: earnX, macro: macroX, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb });
-  buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6), vw: agg.vw }), rawVa, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb, fine: { min, agg } });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently); fine = the RAW minutes for CMF (fine)'s 1-minute attribution (agg.mi indexes into min)
+  buildSubpanes(_aggInst({ o: agg.o, h: agg.h, l: agg.l, c: agg.c, v: agg.v.map(x => x == null ? null : x / 1e6), vw: agg.vw }), rawVa, vb, { earn: earnX, macro: macroX, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb, fine: { min, agg }, residArr: _residArr,
+    benchAvg: (k) => {                             // the sector/subsector minute-composite compounded across THIS view's bars — anchored at the window start (minutes can't reach 2018)
+      const bch = _intraBenchRet(k === "sub" ? "rsub" : "rsec", inst, agg, min, im, sa, sb);
+      if (bch.wait || bch.err) { return { wait: bch.wait || bch.err }; }
+      const out = new Array(agg.n).fill(null); let v = null;
+      for (let i = 0; i < agg.n; i++) { const r = bch.fn(i); if (r != null) { v = (v == null ? 1 : v) * (1 + r); } out[i] = v; }
+      return { arr: out, name: "×since window start (minutes)" };
+    } });   // intraday vol -> millions, same units as daily (Δp/vol and flow indicators read consistently); fine = the RAW minutes for CMF (fine)'s 1-minute attribution (agg.mi indexes into min)
   for (const p of BENCH_PANES) { drawIntradayBench(p, sa, sb, im, agg, min, rawVa, vb, rGutter); }   // index companions, aligned bar-for-bar at this bar size (after buildSubpanes — it resets _subxs); their data loops clamp ≥0 themselves
 }
 function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
@@ -4058,7 +4160,6 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
     vwap: () => agg.vw,                            // each candle's own VWAP (volume-weighted across the bucket's days)
     rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),   // on DAILY bars for exactness, drawn across the buckets
     nvwap: () => netDollarVwapValue(inst, sb),
-    resid: (kind) => ({ arr: residAggDaily(inst, kind, agg, sb) }),   // exact: the daily residual index sampled at each bucket's last day
   }));
   const earn = ($("showEarn").checked && inst.earn) ? earnToAgg(inst.earn, agg) : null;
   const macro = $("showMacro").checked ? macroToAgg(agg) : null;
@@ -4114,6 +4215,10 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   const _wBarDays = []; for (let j = 0; j < agg.n; j++) { _wBarDays.push([agg.si[j], j + 1 < agg.n ? agg.si[j + 1] : dates.length]); }   // each weekly/monthly bucket -> its span of daily-date indices
   const _wA = Math.max(0, agg.si[Math.max(0, a - 25)] || 0), _wB = Math.min(dates.length - 1, (b + 1 < agg.n ? agg.si[b + 1] - 1 : dates.length - 1));
   buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb,
+    residArr: (kind) => ({ arr: residAggDaily(inst, kind, agg, sb) }),   // exact: the daily residual index sampled at each bucket's last day
+    benchAvg: (k) => { const di = k === "sub" ? groupIndex(SUBSEC_OF[inst.t]) : sectorIndex(inst.sector), out = new Array(agg.n).fill(null);   // the composite, sampled the same way
+      for (let j = 0; j < agg.n; j++) { const last = (j + 1 < agg.n ? agg.si[j + 1] - 1 : Math.min(sb, di.length - 1)); out[j] = (last >= 0 && last < di.length) ? di[last] : null; }
+      return { arr: out }; },
     fineFlow: { tk: inst.t, aDate: dates[_wA], bDate: dates[_wB], barDays: _wBarDays } });   // CMF (fine): per-session 1-min sums summed within each bucket
 
   drawBenchPanes(a, b, rGutter, true, pinCb, agg, sb);   // index companions bucketed into the SAME weekly/monthly bars — matching candle widths, shared bar space (clicks pin directly, crosshair syncs)
@@ -4166,7 +4271,6 @@ function drawStock(t, i, a, b, legs) {
       vwap: () => barVwap(inst),
       rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),
       nvwap: () => netDollarVwapValue(inst, sb),
-      resid: (kind) => ({ arr: residSeries(inst, kind) }),
     }));
     if ($("showOpen").checked && inst.o && !useCandle) { lines.push({ name: "open", arr: inst.o, color: "#8a93a0", w: 1, dash: "3,2" }); }   // open overlay is redundant once candles show the open
     if ($("strategy").value === "emaTrend" || $("strategy").value === "xover") {    // self-audit: the STRATEGY'S own EMAs (chips may show other periods — these two are what it actually trades on)
@@ -4253,6 +4357,8 @@ function drawStock(t, i, a, b, legs) {
     _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch: _onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNote }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     buildSubpanes(inst, sa, sb, { sigVlines, earn, macro, rGutter, pinSpan, onBarClick: pinCb,
+      residArr: (kind) => ({ arr: residSeries(inst, kind) }),
+      benchAvg: (k) => ({ arr: k === "sub" ? groupIndex(SUBSEC_OF[inst.t]) : sectorIndex(inst.sector) }),
       fineFlow: { tk: t, aDate: dates[Math.max(0, sa - 30)], bDate: dates[sb], barDays: dates.map((_, i) => [i, i + 1]) } });   // CMF (fine): per-session 1-min sums, one session per daily bar
 
     drawBenchPanes(sa, sb, rGutter, true, pinCb);    // index companions above the price pane — daily view shares day-indices, so the crosshair syncs
@@ -4312,17 +4418,18 @@ function renderChips() {
   populateSigPick();                             // keep the signal picker's options + selection current
 }
 $("indAdd").addEventListener("click", () => {
-  const key = $("indType").value, d = { key, id: _indSeq++, color: IND_COLORS[_indColorI++ % IND_COLORS.length] };
+  const key = $("indType").value, d = { key, id: _indSeq++, color: pickIndColor() };
   if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
-  else if (key === "rspy" || key === "rbeta" || key === "rsec" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* residual overlays, impact, window-relative Hull + range/net VWAP take no parameters */ }
+  else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
+  else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "sma", "kama", "vwema"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // period counts trading DAYS, converted to the chart's bar size at draw time (overlay MAs only — subpane indicators stay in bars)
   if (key === "streak") { d.tol = +$("indTol").value; }
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-const IND_PARAM = { ema: "period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
+const IND_PARAM = { ema: "period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
   const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
   const p = IND_PARAM[v];                          // no parameter (MACD presets / derivative source / residuals) -> no number box at all
@@ -4333,7 +4440,11 @@ $("indType").addEventListener("change", () => {
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
   if ((v === "swings" || v === "swbreak") && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 5; }   // the box now means a reversal %, not an MA length (a deliberate >10% threshold can still be TYPED after selecting)
-  $("indPreset").style.display = macd ? "" : "none";
+  if ((v === "rspy" || v === "rbeta" || v === "rsec" || v === "rsub") && (+$("indPeriod").value < 2 || +$("indPeriod").value > 252)) { $("indPeriod").value = 21; }   // rolling window in bars — a month by default
+  const spec = v === "rspec";                      // the preset select is SHARED: MACD lengths, or the spectrum's benchmark — repopulated per type
+  if (spec) { $("indPreset").innerHTML = '<option value="rsec">vs sector</option><option value="rsub">vs subsector</option><option value="rspy">vs SPY</option><option value="rbeta">vs mkt β</option>'; }
+  else if (macd) { $("indPreset").innerHTML = '<option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option>'; }
+  $("indPreset").style.display = (macd || spec) ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
 });
@@ -4436,14 +4547,17 @@ function highlightPeriod() {                      // light exactly ONE preset �
   }
   btns.forEach(bn => bn.classList.toggle("on", bn === best));
 }
-let _rafStock = 0;
+let _rafStock = 0, _rafStockTo = 0;
 function redrawStock() {                           // repaint ONLY the stock chart (pan/zoom), coalesced to one paint per animation frame -> smooth, no flicker
-  if (_rafStock || !_lastStockArgs) { return; }
-  _rafStock = requestAnimationFrame(() => {
-    _rafStock = 0;
-    const A = _lastStockArgs; if (!A) { return; }
+  if (_rafStock || _rafStockTo || !_lastStockArgs) { return; }
+  const go = () => {
+    if (_rafStock) { cancelAnimationFrame(_rafStock); _rafStock = 0; }        // "loading intraday bars…" pane up FOREVER (_rafStock stayed pending, so every later nudge was
+    if (_rafStockTo) { clearTimeout(_rafStockTo); _rafStockTo = 0; }          // swallowed as "already scheduled"). Timers still run hidden (~1s clamp), so a timer backstop
+    const A = _lastStockArgs; if (!A) { return; }                             // makes "data arrived but the pane never repainted" impossible; whichever fires first draws.
     _stockKey = ""; drawStock(A.t, A.i, A.a, A.b, A.legs); queueSave();
-  });
+  };
+  _rafStock = requestAnimationFrame(go);
+  _rafStockTo = setTimeout(go, 700);
 }
 $("stockPeriod").addEventListener("click", e => {                            // preset spans: trailing period ending at the latest session, bar size auto-paired from the span
   const btn = e.target.closest("button"); if (!btn) { return; }
@@ -4899,7 +5013,14 @@ function loadView() {
     $("bktEnd").value = dates.length - 1;
     if (delta > 0 && $("fixPeriod").checked) { $("bktStart").value = Math.max(0, (+$("bktStart").value) + delta); }   // fixed-width window: slide the START forward too so the width is preserved
   }
-  if (Array.isArray(v.activeInds)) { activeInds = v.activeInds; _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq); }   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
+  if (Array.isArray(v.activeInds)) {
+    activeInds = v.activeInds; _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq);   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
+    const seen = new Set();                        // HEAL restored collisions: saved layouts carry colors assigned by the old blind cycle, so pickIndColor
+    for (const d of activeInds) {                  // alone couldn't fix a refresh ("i just did a browser refresh and i still have two indicators of same
+      if (!d.color || seen.has(d.color)) { const free = IND_COLORS.find(c => !seen.has(c)); if (free) { d.color = free; } }   // color"). First wearer keeps its color; later duplicates take the first unused hue.
+      seen.add(d.color);
+    }
+  }
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
   if ("signalExec" in v) { signalExec = v.signalExec; }
