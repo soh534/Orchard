@@ -52,7 +52,7 @@
   #slider { width: 360px; }
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
   #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  #map, #graphmap { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
+  #map, #graphmap, #comovemap { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
   #connBody .eiq { color: #9aa3ad; border-left: 2px solid #3a4250; padding-left: 6px; margin: 3px 0 10px; line-height: 1.45; }
   #connBody a { color: #7ad1ff; text-decoration: none; }
   #connBody .eit, #connHead .eit { color: #e6e6e6; font-weight: bold; cursor: pointer; }
@@ -234,7 +234,7 @@
   </div>
   <div class="grp sep">
     <label>view</label>
-    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockConn">Connections</button><button id="dockFund">Fundamentals</button><button id="dockStrat" disabled>Strategy</button></span>
+    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockComove">Co-move</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockConn">Connections</button><button id="dockFund">Fundamentals</button><button id="dockStrat" disabled>Strategy</button></span>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -256,6 +256,7 @@
 <div id="dockPark">
 <svg id="map"></svg>
 <svg id="graphmap"></svg>
+<svg id="comovemap"></svg>
 <div id="connpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div id="connHead" style="flex:0 0 auto;padding:5px 10px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad"></div>
   <div id="connBody" style="flex:1 1 0;overflow-y:auto;font-size:11px;padding:6px 10px;color:#cfd6de"></div>
@@ -308,6 +309,7 @@
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
+    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — divide every bar (O/H/L/C/VWAP) by the benchmark's cumulative return index, anchored at the stock's FIRST bar: the price path with the tide removed. What remains is the stock's own movement — every indicator (swings, swing break, EMA, Signal test) operates on the tide-free candles. Daily/weekly/monthly views; intraday stays raw. Volume stays raw; P/E readouts use the REAL price."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rsub">÷ subsector</option><option value="rsec">÷ sector</option><option value="rspy">÷ SPY</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
@@ -1034,7 +1036,7 @@ const STRATEGIES = {
   signal: {                                  // single-stock scratch test: long while a chosen indicator is positive
     label: "Signal test",
     prep: () => {                            // reads the pinned stock + chosen signal (globals); cache keyed by sigTag()
-      const tk = selectedTicker, inst = tk && INSTR[tk];
+      const tk = selectedTicker, inst = tk && chartInst(tk);   // the signal reads what the CHART shows — in own-moves mode that is the tide-free series
       const sd = activeInds.find(d => d.id === signalIndId);
       if (!inst || !sd) { return () => CASH; }    // no stock pinned or no signal chosen -> empty test
       const sig = indSeries(sd, inst);            // the signal series on THIS stock (respects W if the signal is W-scaled)
@@ -1491,7 +1493,13 @@ function buildOverlays(ctx) {
         ctx.marks.push({ t, v: bars[t], dir: up ? "up" : "down", color: up ? "#22d3ee" : "#ff4dd2", ind: d.id });
         ctx.vmarks.push({ t, color: up ? "#22d3ee" : "#ff4dd2", dash: "4,3", ind: d.id });
       }
-      if (ctx.trects) { for (const tr of swingTradeRects(sig, bars)) { ctx.trects.push({ ...tr, ind: d.id }); } }   // buy->sell outcome rectangles, same shared-builder guarantee as the marks
+      if (ctx.trects) { for (const tr of swingTradeRects(sig, bars)) {   // buy->sell outcome rectangles, same shared-builder guarantee as the marks.
+        const R = ctx.rawBars || bars;
+        const pr = (ctx.rawBars && R[tr.a] > 0 && R[tr.b] > 0) ? (R[tr.b] / R[tr.a] - 1) * 100 : null;   // in ÷benchmark dollars is a hedged-pair return, not what buying the stock books
+        let pk = 0, dd = 0;                        // max drawdown INSIDE the trade, on the same real closes — the pain endured on the way to the outcome
+        for (let t2 = tr.a; t2 <= tr.b; t2++) { const v = R[t2]; if (v == null) { continue; } if (v > pk) { pk = v; } else if (pk > 0) { dd = Math.max(dd, 1 - v / pk); } }
+        ctx.trects.push({ ...tr, ind: d.id, pct: pr, dd: dd * 100 });
+      } }
     }
     else if (d.key === "swings") {
       const sw = swingLines(ctx.highs || bars, ctx.los || bars, d.period);   // period IS the threshold % for this type; wick arrays when the path supplies them
@@ -2114,7 +2122,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.trades) { for (const tr of opts.trades) {   // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);   // flip closes — the rect IS the P&L as a shape. Fill UNDER the candles (they stay readable);
     if (a2 > b2 || tr.p0 == null || tr.p1 == null) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
-    const gain = tr.p1 >= tr.p0, tc = gain ? "#13c08a" : "#f0455a";
+    const gain = (tr.pct != null ? tr.pct >= 0 : tr.p1 >= tr.p0), tc = gain ? "#13c08a" : "#f0455a";   // fill color follows the REAL outcome too
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
@@ -2254,12 +2262,12 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
-    const gain = tr.p1 >= tr.p0, pct = (tr.p1 / tr.p0 - 1) * 100;
+    const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, gain = pct >= 0;   // real-price % when the path supplied it (own-moves charts)
     const ly = Math.min(Math.max((y(Math.max(tr.p0, tr.p1)) + y(Math.min(tr.p0, tr.p1))) / 2, pt + 9), H0 - pb - 5);   // centered in the rect, clamped into the pane
     svg.append("text").attr("x", (x(a2) + x(b2)) / 2).attr("y", ly).attr("text-anchor", "middle").attr("dominant-baseline", "middle")
       .attr("fill", gain ? "#13c08a" : "#f0455a").attr("font-size", 10).attr("font-weight", 600)
       .attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
-      .text((pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.open ? " · open" : ""));
+      .text((pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.dd != null && tr.dd >= 0.05 && x(b2) - x(a2) >= 74 ? " · dd −" + tr.dd.toFixed(1) + "%" : "") + (tr.open ? " · open" : ""));   // the drawdown waits for a rect wide enough to carry it
   } }
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
@@ -4260,6 +4268,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   const swMarks = [], swVlines = [], swRects = [];   // swing-break chip marks + trade rectangles, emitted by the SHARED overlay builder in this path's own bar space
   lines.push(...buildOverlays({                   // ONE list, shared with the daily + intraday paths
     bars: agg.c, a: Math.max(0, a), b, highs: agg.h, los: agg.l, marks: swMarks, vmarks: swVlines, trects: swRects,
+    rawBars: inst._raw ? (() => { const R = new Array(agg.n).fill(null); for (let j = 0; j < agg.n; j++) { const last = (j + 1 < agg.n ? agg.si[j + 1] - 1 : Math.min(sb, inst._raw.px.length - 1)); R[j] = inst._raw.px[last]; } return R; })() : null,
     vols: agg.v, daysPerBar: unit === "W" ? 5 : 21,   // sessions per bucket — VWEMA weights and the days-unit conversion (500d on weekly = 100 bars)
     vwap: () => agg.vw,                            // each candle's own VWAP (volume-weighted across the bucket's days)
     rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),   // on DAILY bars for exactness, drawn across the buckets
@@ -4337,7 +4346,8 @@ function drawStock(t, i, a, b, legs) {
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
-    : t + (inst.name ? "  " + inst.name : "") + (inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "");
+    : t + (inst.name ? "  " + inst.name : "") + (inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+      + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : ({rsub:(SUBSEC_OF[t]||"subsector"),rsec:(inst.sector||"sector"),rspy:"SPY"})[inst.own]} · own moves</span>` : "");
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed);     // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove)
@@ -4363,7 +4373,7 @@ function drawStock(t, i, a, b, legs) {
   const interval = $("stockInterval").value;    // "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, !!_benchInst.SPY, !!_benchInst.QQQ, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, !!_benchInst.SPY, !!_benchInst.QQQ, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     if (isIntraday()) { drawIntradayPanes(inst, t, interval); layoutChartPanes(); }
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
@@ -4371,7 +4381,7 @@ function drawStock(t, i, a, b, legs) {
     const _swMarks = [], _swVlines = [], _swRects = [];   // swing-break chip marks + trade rectangles, emitted by the SHARED overlay builder (same code as intraday + weekly/monthly)
     const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];   // candles/curves carry OHLC themselves, so drop the close line
     lines.push(...buildOverlays({                 // ONE list, shared with the weekly/monthly + intraday paths
-      bars: px, a: Math.max(0, sa), b: sb, highs: inst.h, los: inst.l, marks: _swMarks, vmarks: _swVlines, trects: _swRects,
+      bars: px, a: Math.max(0, sa), b: sb, highs: inst.h, los: inst.l, marks: _swMarks, vmarks: _swVlines, trects: _swRects, rawBars: inst._raw ? inst._raw.px : null,
       vols: inst.vol, daysPerBar: 1,               // daily bars: one session each
       vwap: () => barVwap(inst),
       rvwap: () => rangeVwapValue(inst.vol, inst.vw, inst.px, Math.max(0, sa), sb),
@@ -4601,6 +4611,7 @@ $("indChips").addEventListener("click", e => {
 $("showOpen").addEventListener("change", () => { _stockKey = ""; render(); });   // overlay/hide the open-to-open price line
 $("volDollar").addEventListener("change", () => { _stockKey = ""; render(); });   // volume pane: shares <-> dollar volume (turnover)
 $("ethMode").addEventListener("change", () => { _intra = null; _live = { tk: null, bars: null, newest: 0 }; _stockKey = ""; render(); });   // extended hours: rebuild from the other bar set; live cache refilters on the next tick
+$("ownMode").addEventListener("change", () => { _stockKey = ""; _viewSig = ""; render(); queueSave(); $("status").textContent = ownModeKind() ? "own-moves chart: price ÷ " + $("ownMode").selectedOptions[0].textContent.replace("÷ ", "") + " · anchored at the stock's first bar · P/E & $ readouts use the real price" : "raw price chart"; });
 $("viewMode").addEventListener("change", e => { e.target.blur(); _stockKey = ""; render(); });   // candles <-> line <-> curves
 $("yLockBtn").addEventListener("click", () => {   // freeze / release the vertical price range (scrub without rescaling)
   if (yLock) { yLock = null; }
@@ -4678,7 +4689,94 @@ $("stockPeriod").addEventListener("click", e => {                            // 
 });
 const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "1Y": 252 };       // time-machine stride in trading days ("page" = one full visible span)
 let _fullInst = {}, _fullBusy = new Set(), _startPending = null;   // CHART-ONLY full-history overlay: data.js NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that), but the chart shows the STOCK, not the index seat (the TSLA report: "start" landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle). The full /daily series overlays for chart use only; everything universe-facing keeps reading INSTR.
-function chartInst(t) { return _fullInst[t] || INSTR[t]; }
+const _ownCache = {};
+function _benchRets(kind, inst) {                  // the benchmark's DAILY return stream for the own-moves division
+  if (kind === "rsub") { const g = SUBSEC_OF[inst.t]; return g ? groupRets(g) : null; }
+  if (kind === "rsec") { return inst.sector ? sectorRets(inst.sector) : null; }
+  if (kind === "rspy") { const spy = BENCH.SPY && BENCH.SPY.px; return spy ? dates.map((_, i) => _dRet(spy, i)) : null; }
+  return null;
+}
+function _ownAllFactors(base) {                    // the HIERARCHICAL factor stack:
+  const N = base.px.length;                        // f1 = market, f2 = sector beyond market, f3 = subsector beyond sector, each removed at the stock's
+  const spy = BENCH.SPY && BENCH.SPY.px;           // own FITTED beta (÷subsector assumes beta=1 and measurably under-removes: PLTR kept 0.27 to SPY)
+  if (!spy) { return null; }
+  const rs = new Array(N).fill(null), f1 = new Array(N).fill(null), f2 = new Array(N).fill(null), f3 = new Array(N).fill(null);
+  const sec = base.sector ? sectorRets(base.sector) : null;
+  const grp = SUBSEC_OF[base.t] ? groupRets(SUBSEC_OF[base.t]) : null;
+  for (let i = 1; i < N; i++) {
+    const a = base.px[i - 1], b = base.px[i];
+    rs[i] = (a > 0 && b > 0) ? b / a - 1 : null;
+    const m = _dRet(spy, i);
+    f1[i] = m;
+    f2[i] = (sec && sec[i] != null && m != null) ? sec[i] - m : null;
+    f3[i] = (grp && grp[i] != null && sec && sec[i] != null) ? grp[i] - sec[i] : null;
+  }
+  // OLS betas via 3x3 normal equations over days where everything is finite (f3 absent -> 2 factors)
+  const use3 = f3.some(v => v != null);
+  const F = use3 ? [f1, f2, f3] : [f1, f2], K = F.length;
+  const A = Array.from({ length: K }, () => new Float64Array(K)), Y = new Float64Array(K);
+  let n = 0;
+  for (let i = 1; i < N; i++) {
+    if (rs[i] == null || F.some(f => f[i] == null)) { continue; }
+    n++;
+    for (let a2 = 0; a2 < K; a2++) { Y[a2] += F[a2][i] * rs[i]; for (let b2 = 0; b2 < K; b2++) { A[a2][b2] += F[a2][i] * F[b2][i]; } }
+  }
+  if (n < 60) { return null; }                     // too little overlap to fit honestly
+  const M2 = A.map((row, i2) => [...row, Y[i2]]);  // gaussian elimination, K<=3
+  for (let c = 0; c < K; c++) {
+    let piv = c; for (let r2 = c + 1; r2 < K; r2++) { if (Math.abs(M2[r2][c]) > Math.abs(M2[piv][c])) { piv = r2; } }
+    [M2[c], M2[piv]] = [M2[piv], M2[c]];
+    if (Math.abs(M2[c][c]) < 1e-12) { return null; }
+    for (let r2 = 0; r2 < K; r2++) { if (r2 === c) { continue; } const f = M2[r2][c] / M2[c][c]; for (let c2 = c; c2 <= K; c2++) { M2[r2][c2] -= f * M2[c][c2]; } }
+  }
+  const beta = M2.map((row, i2) => row[K] / row[i2]);
+  const resid = new Array(N).fill(null);
+  for (let i = 1; i < N; i++) {
+    if (rs[i] == null) { continue; }
+    let v = rs[i];
+    for (let a2 = 0; a2 < K; a2++) { if (F[a2][i] != null) { v -= beta[a2] * F[a2][i]; } }
+    resid[i] = v;
+  }
+  return { resid, beta, use3 };
+}
+function ownInst(base, kind) {                     // every bar divided by the benchmark's
+  const ck = base.t + "|" + kind;                  // cumulative index, ANCHORED at the stock's first bar (fixed — never the viewport). What remains
+  if (_ownCache[ck]) { return _ownCache[ck]; }     // is the path the stock walked ON ITS OWN; the common tide never happened.
+  if (!base.px) { return null; }
+  const N = base.px.length, first = base.px.findIndex(v => v != null);
+  if (first < 0) { return null; }
+  let scale;
+  if (kind === "rall") {                           // fitted multi-factor: the own path compounds the residual returns directly
+    const fa = _ownAllFactors(base);
+    if (!fa) { return null; }
+    const P = new Float64Array(N);
+    let v = 1;
+    for (let i = 0; i < N; i++) { if (i > first && fa.resid[i] != null) { v *= (1 + fa.resid[i]); } P[i] = v; }
+    scale = i => (base.px[i] > 0 ? base.px[first] * P[i] / base.px[i] : 1);
+    var _betas = fa.beta.map(x => +x.toFixed(2));
+  } else {
+    const br = _benchRets(kind, base);
+    if (!br) { return null; }
+    const B = new Float64Array(N);
+    let b = 1;
+    for (let i = 0; i < N; i++) { const r = br[i]; if (r != null) { b *= (1 + r); } B[i] = b; }
+    scale = i => B[first] / B[i];
+  }
+  const map = arr => arr ? arr.map((v, i) => v == null ? null : v * scale(i)) : arr;
+  const o = { ...base, px: map(base.px), o: map(base.o), h: map(base.h), l: map(base.l), vw: map(base.vw), own: kind, _raw: base };
+  if (typeof _betas !== "undefined") { o.betas = _betas; }
+  _ownCache[ck] = o; return o;
+}
+function ownModeKind() { const el = $("ownMode"); return el && el.value !== "raw" ? el.value : null; }
+function chartInst(t) {
+  const base = _fullInst[t] || INSTR[t];
+  const kind = ownModeKind();
+  if (base && kind && !isIntraday()) {             // intraday stays raw: dividing daily benchmarks into minute bars would fake precision
+    const own = ownInst(base, kind);
+    if (own) { return own; }
+  }
+  return base;
+}
 function _ensureFullInst(t) {                      // kick a background full-history fetch for a MASKED member (leading nulls, not an extra) — calendar-aligned, so the upgrade lands without any index shift; the ledger simply deepens to the stock's real life (within the dataset's 2018+ calendar)
   const base = INSTR[t];
   if (!base || !base.px || base.extra || base.px[0] != null || _fullInst[t] || _fullBusy.has(t)) { return; }
@@ -4761,7 +4859,7 @@ function earnBarsFor(inst, t) {                  // join each earnings marker to
         mix = sh.length >= 2 && (Math.max(...sh) / Math.min(...sh) > 2 || Math.min(...sh) <= 0);      // quarters on DIFFERENT share bases (mid-year split): their sum is meaningless — no TTM, and the hover says why
         if (!mix) {
           ttm = four.reduce((s, r) => s + r.eps, 0);
-          const px = inst.px[Math.ceil(g)];
+          const px = (inst._raw || inst).px[Math.ceil(g)];   // the REAL price: own-moves dollars are synthetic, and synthetic-$ / real-EPS would print a fake multiple
           if (ttm > 0 && px > 0) { pe = px / ttm; }
         }
       }
@@ -5093,7 +5191,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -5134,10 +5232,12 @@ function loadView() {
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
   if ("signalExec" in v) { signalExec = v.signalExec; }
-  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, conn: !!v._dockOpen.conn, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
+  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, graph: !!v._dockOpen.graph, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, conn: !!v._dockOpen.conn, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
   if (v._dockSizes && typeof v._dockSizes === "object") {
     if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }
     if (Array.isArray(v._dockSizes.main) && v._dockSizes.main.length === 2) { _dockSizes.main = v._dockSizes.main.map(Number); }
+    if (Array.isArray(v._dockSizes.mainCm2) && v._dockSizes.mainCm2.length === 2) { _dockSizes.mainCm2 = v._dockSizes.mainCm2.map(Number); }
+    if (Array.isArray(v._dockSizes.mainCm3) && v._dockSizes.mainCm3.length === 3) { _dockSizes.mainCm3 = v._dockSizes.mainCm3.map(Number); }
   }
   if (typeof v.vpGutW === "number") { vpGutW = v.vpGutW; }
   if (v.yLock && typeof v.yLock.lo === "number" && v.yLock.tk) { yLock = v.yLock; $("yLockBtn").classList.add("on"); }
@@ -5831,7 +5931,327 @@ function _ensureEdges() {                          // lazy one-shot: the server 
     if (_dockOpen.graph) { _graphSim.key = ""; _stockKey = ""; render(); }   // re-settle with springs once the edges land
   }).catch(() => { _edgesState = "loaded"; });
 }
-let _graphSim = { key: "", pos: new Map() };       // settled positions per ticker — the layout re-runs ONLY when the node set / pane size / edges change; scrubbing just re-sizes circles in place (stability = readability)
+let _graphSim = { key: "", pos: new Map() };
+
+// --- CO-MOVEMENT MAP: the residual-correlation clustering as a dock tab ---------------------------
+// Structure over the last ~2 years: daily log
+// returns, the MARKET FACTOR removed (each day's equal-weight mean subtracted), pairwise residual
+// correlation, clusters by weighted label propagation, positions by an anchored force layout with a
+// per-step displacement cap (uncapped, the layout oscillated into a hairball — measured, not assumed).
+// Static by design: it does NOT ride the cursor — it answers "who moves with whom", not "when".
+// Compute is lazy (first open), chunked so the app never freezes, cached per session.
+let _cmv = { key: "", state: "idle", nodes: null, C: null, M: 0, iter: 0, hover: -1 };
+const CMV_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];   // validated (CVD-safe on the dark surface) — fixed order, never cycled
+function _cmvCompute() {                           // heavy part 1: residual correlation matrix (typed arrays, ~1-2s once)
+  const WD = 504, N = dates.length, T = WD - 1;
+  const keep = [], rows = [];
+  const uni = [...stocks];
+  for (const t in INSTR) { const x = INSTR[t]; if (x && x.extra && x.px && x.shares) { uni.push(x); } }   // watchlist extras join too (TE, NBIS, ...) — they have prices and caps like anyone else
+  for (const s of uni) {
+    if (!s.px || !s.shares) { continue; }
+    const r = new Float64Array(T); let fin = 0;
+    for (let i = 1; i < WD; i++) {
+      const a = s.px[N - WD + i - 1], b = s.px[N - WD + i];
+      if (a > 0 && b > 0) { r[i - 1] = Math.log(b / a); fin++; } else { r[i - 1] = NaN; }
+    }
+    if (fin >= 126) { keep.push(s); rows.push(r); }   // HALF A YEAR suffices: the pairwise 40-day floor guards each correlation — the old 90%-of-2y gate silently dropped SNDK while the treemap showed it
+  }
+  const M = keep.length;
+  const mkt = new Float64Array(T);
+  for (let t = 0; t < T; t++) { let sm = 0, c = 0; for (let k = 0; k < M; k++) { const v = rows[k][t]; if (isFinite(v)) { sm += v; c++; } } mkt[t] = c ? sm / c : 0; }
+  const Z = [], NF = [];
+  for (let k = 0; k < M; k++) {
+    const r = rows[k], o = new Float64Array(T), m = new Uint8Array(T);
+    let mu = 0, c = 0;
+    for (let t = 0; t < T; t++) { if (isFinite(r[t])) { o[t] = r[t] - mkt[t]; m[t] = 1; mu += o[t]; c++; } }
+    mu /= c; let sd = 0;
+    for (let t = 0; t < T; t++) { if (m[t]) { sd += (o[t] - mu) * (o[t] - mu); } }
+    sd = Math.sqrt(sd / c) || 1;
+    for (let t = 0; t < T; t++) { o[t] = m[t] ? (o[t] - mu) / sd : 0; }
+    Z.push(o); NF.push(m);
+  }
+  const C = new Float32Array(M * M);
+  for (let a = 0; a < M; a++) {
+    C[a * M + a] = 1;
+    const za = Z[a], ma = NF[a];
+    for (let b = a + 1; b < M; b++) {
+      const zb = Z[b], mb = NF[b];
+      let dot = 0, n2 = 0;
+      for (let t = 0; t < T; t++) { dot += za[t] * zb[t]; n2 += ma[t] & mb[t]; }
+      const cc = n2 >= 40 ? Math.max(-1, Math.min(1, dot / n2)) : 0;   // thin overlap refuses to vote (and the divisor is a NUMBER — the boolean-matmul lesson)
+      C[a * M + b] = cc; C[b * M + a] = cc;
+    }
+  }
+  // clusters: TRUE average-linkage hierarchical clustering (Lance-Williams), cut at 1-corr = 0.80 —
+  // the label-propagation stand-in smeared travel/pharma/defense into mega-blobs ("looks much better
+  // than the one in the app"); this is the same algorithm the offline scipy pass ran, ported.
+  const DM = new Float32Array(M * M);
+  for (let a = 0; a < M; a++) { for (let b = 0; b < M; b++) { DM[a * M + b] = 1 - C[a * M + b]; } }
+  const alive = new Uint8Array(M).fill(1), size = new Int32Array(M).fill(1);
+  const members = Array.from({ length: M }, (_, k) => [k]);
+  for (let step = 0; step < M - 1; step++) {
+    let ba = -1, bb = -1, bd = 0.80;               // never merge past the cut — stopping early IS the cut
+    for (let a = 0; a < M; a++) {
+      if (!alive[a]) { continue; }
+      for (let b = a + 1; b < M; b++) { if (alive[b] && DM[a * M + b] < bd) { bd = DM[a * M + b]; ba = a; bb = b; } }
+    }
+    if (ba < 0) { break; }
+    const na = size[ba], nb2 = size[bb];
+    for (let k = 0; k < M; k++) {                  // Lance-Williams average-linkage update into slot ba
+      if (!alive[k] || k === ba || k === bb) { continue; }
+      const d = (na * DM[ba * M + k] + nb2 * DM[bb * M + k]) / (na + nb2);
+      DM[ba * M + k] = d; DM[k * M + ba] = d;
+    }
+    members[ba] = members[ba].concat(members[bb]); members[bb] = null;
+    size[ba] = na + nb2; alive[bb] = 0;
+  }
+  const clusters = [];
+  for (let k = 0; k < M; k++) { if (alive[k] && members[k].length >= 3) { clusters.push(members[k]); } }
+  clusters.sort((x, y) => y.length - x.length);
+  // the mega-blob rule from the offline map: if the biggest cluster holds >18% of names it is the
+  // rate-sensitive defensive mass — gray it as "other", color the NEXT eight (travel, pharma, defense
+  // and friends become visible territories instead of footnotes)
+  let colorable = clusters;
+  let blobNote = null;
+  if (clusters.length && clusters[0].length > M * 0.18) { blobNote = clusters[0]; colorable = clusters.slice(1); }
+  const cId = new Int16Array(M).fill(-1), cName = [];
+  colorable.slice(0, CMV_COLORS.length).forEach((g, gi) => {
+    const top = g.slice().sort((x, y) => (keep[y].mcap || 0) - (keep[x].mcap || 0))[0];
+    const sc = {};
+    for (const k of g) { sc[keep[k].sector] = (sc[keep[k].sector] || 0) + 1; }
+    const dom = Object.entries(sc).sort((x, y) => y[1] - x[1])[0][0];
+    cName.push(keep[top].t + " group \u00b7 " + dom + " (" + g.length + ")");
+    for (const k of g) { cId[k] = gi; }
+  });
+  // edges for DRAWING: strong pairs + every node top-2 (nobody floats unexplained)
+  const eSet = new Set();
+  for (let a = 0; a < M; a++) { for (let b = a + 1; b < M; b++) { if (C[a * M + b] >= 0.38) { eSet.add(a * M + b); } } }
+  for (let k = 0; k < M; k++) {
+    const ord = [];
+    for (let j = 0; j < M; j++) { if (j !== k) { ord.push(j); } }
+    ord.sort((x, y) => C[k * M + y] - C[k * M + x]);
+    for (const j of ord.slice(0, 2)) { eSet.add(Math.min(k, j) * M + Math.max(k, j)); }
+  }
+  const edges = [...eSet].map(x => ({ a: Math.floor(x / M), b: x % M, w: C[x] }));
+  // anchored init: colored clusters on a circle, gray near the middle
+  const nodes = keep.map((s, k) => {
+    const gi = cId[k];
+    const th = gi >= 0 ? 2 * Math.PI * gi / Math.max(1, Math.min(colorable.length, CMV_COLORS.length)) : Math.random() * 2 * Math.PI;
+    const rr = gi >= 0 ? 430 : 60;
+    return { t: s.t, s, k, gi, ax: Math.cos(th) * rr, ay: Math.sin(th) * rr,
+             x: Math.cos(th) * rr + (Math.random() - 0.5) * 110, y: Math.sin(th) * rr + (Math.random() - 0.5) * 110 };
+  });
+  return { nodes, edges, C, M, cName };
+}
+function _cmvTick(st) {                            // heavy part 2: the layout, a few capped iterations per frame — the pane draws itself settling
+  const n = st.nodes, M = n.length;
+  for (let rep = 0; rep < 24; rep++) {             // 24 physics steps per redraw: the redraw is the expensive part, not the physics
+    for (let k = 0; k < M; k++) { n[k].fx = (n[k].ax - n[k].x) * 0.03; n[k].fy = (n[k].ay - n[k].y) * 0.03; }
+    for (let a = 0; a < M; a++) {                  // pairwise repulsion
+      for (let b = a + 1; b < M; b++) {
+        let dx = n[a].x - n[b].x, dy = n[a].y - n[b].y;
+        const d2 = dx * dx + dy * dy + 40, f = 500 / d2;
+        dx *= f; dy *= f;
+        n[a].fx += dx; n[a].fy += dy; n[b].fx -= dx; n[b].fy -= dy;
+      }
+    }
+    for (const e of st.edges) {                    // springs (cross-cluster pulls far more weakly — regions must stay regions)
+      const A = n[e.a], B = n[e.b];
+      const dx = B.x - A.x, dy = B.y - A.y, L = Math.sqrt(dx * dx + dy * dy) + 1e-6;
+      const kk = (A.gi === B.gi ? 0.04 : 0.004) * (0.3 + e.w) * (L - 24) / L;
+      A.fx += dx * kk; A.fy += dy * kk; B.fx -= dx * kk; B.fy -= dy * kk;
+    }
+    for (const q of n) {
+      const fn = Math.sqrt(q.fx * q.fx + q.fy * q.fy) + 1e-9, cap = Math.min(1, 10 / fn);   // the displacement cap that kills the oscillation blow-up
+      q.x += q.fx * cap; q.y += q.fy * cap;
+    }
+    st.iter++;
+  }
+}
+function comoveFind(q) {                           // find on the co-move map: center the camera on the node and ring it gold — runs ALONGSIDE the treemap highlight (side-split: both views answer)
+  if (!_cmv.nodes || !_cmv.screen) { return false; }
+  const k = _cmv.nodes.findIndex(x => x.t === q);
+  const el = $("comovemap");
+  if (k < 0 || !el.clientWidth) { return false; }
+  _cmv.find = k;
+  const z = _cmv.z || (_cmv.z = { k: 1, tx: 0, ty: 0 });
+  z.k = Math.max(z.k, 2.2);
+  z.tx = el.clientWidth / 2 - z.k * _cmv.screen.sx[k];
+  z.ty = el.clientHeight / 2 - z.k * _cmv.screen.sy[k];
+  drawComoveView();
+  const p = _cmv.nodes[k];
+  $("status").textContent = q + " — on the co-move map" + (p.gi >= 0 ? " · " + _cmv.cName[p.gi] : " · unclustered (gray)");
+  return true;
+}
+function drawComoveView() {
+  const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
+  if (!W || !H) { return; }                        // parked behind another tab
+  const key = "v3|" + dates.length + "|" + stocks.length;   // version bump = recompute on upgrade
+  if (_cmv.key !== key) { _cmv = { key, state: "computing", nodes: null, iter: 0, hover: -1 }; }
+  const svg = d3.select(el);
+  if (_cmv.state === "computing") {
+    svg.selectAll("*").remove();
+    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", "#9aa3ad").attr("font-size", 12)
+       .text("computing residual correlations (~2s)\u2026");
+    _cmv.state = "queued";
+    setTimeout(() => { const r = _cmvCompute(); Object.assign(_cmv, r, { state: "settling" }); drawComoveView(); }, 30);
+    return;
+  }
+  if (_cmv.state === "queued") { return; }
+  if (_cmv.nodes && !_cmv.shaped) {                // reshape the layout to THIS pane's aspect, once: anchors become an ellipse filling the pane instead of a square crushed into it
+    const asp = Math.max(0.35, Math.min(1, (H - 44) / W));
+    for (const q of _cmv.nodes) { q.ay *= asp; q.y *= asp; }
+    _cmv.shaped = true;
+  }
+  if (_cmv.state === "settling") {
+    _cmvTick(_cmv);
+    if (_cmv.iter >= 360) { _cmv.state = "done"; }
+    else { setTimeout(() => { if (_dockOpen.comove) { drawComoveView(); } }, 16); }   // repaint THIS pane only — a global render() per tick rebuilt the whole app 15x per refresh
+  }
+
+  const n = _cmv.nodes, M = n.length;
+  const pad = 18, top = (W < 1050 && (_cmv.cName || []).length > 5) ? 58 : 44;   // legend wraps to two rows on narrow panes — the plot starts below it either way
+  const pScale = Math.max(0.55, Math.min(1, Math.sqrt(W * H) / 1150));   // the standalone's dot sizes, eased down for small panes — the treemap ink rule made megacaps fuse into mush here
+  const skey = W + "x" + H + "|" + _cmv.state + "|" + _cmv.iter;
+  if (!_cmv.screen || _cmv.screen.key !== skey) {  // SCREEN layout, cached: percentile fit, then collision relaxation IN PIXELS ("systematically make
+    const xs = n.map(p => p.x).sort((a, b) => a - b), ys = n.map(p => p.y).sort((a, b) => a - b);   // the node circles not overlap") — resolving in layout space left px-scale residuals
+    const q = (arr, f) => arr[Math.max(0, Math.min(arr.length - 1, Math.round(f * (arr.length - 1))))];
+    const xlo = q(xs, 0.02), xhi = q(xs, 0.98), ylo = q(ys, 0.02), yhi = q(ys, 0.98);   // fit the MASS, not the outliers
+    const sc = Math.min((W - 2 * pad) / (xhi - xlo + 1), (H - top - pad) / (yhi - ylo + 1));
+    const ox = pad + (W - 2 * pad - (xhi - xlo) * sc) / 2, oy = top + (H - top - pad - (yhi - ylo) * sc) / 2;
+    const sx = new Float64Array(M), sy = new Float64Array(M), sr = new Float64Array(M);
+    for (let k = 0; k < M; k++) {
+      sx[k] = Math.max(8, Math.min(W - 8, ox + (n[k].x - xlo) * sc));
+      sy[k] = Math.max(top + 4, Math.min(H - 8, oy + (n[k].y - ylo) * sc));
+      sr[k] = Math.max(1.8, Math.min(11, 2.6 + 1.35 * Math.log10((n[k].s.mcap || 1e9) / 1e9)) * pScale);
+    }
+    const done = _cmv.state === "done";
+    for (let pass = 0; pass < (done ? 40 : 4); pass++) {   // full relaxation once settled; a light touch while it is still moving
+      let moved = 0;
+      for (let a = 0; a < M; a++) {
+        for (let b = a + 1; b < M; b++) {
+          const dx = sx[b] - sx[a], dy = sy[b] - sy[a];
+          const d = Math.sqrt(dx * dx + dy * dy) || 1e-6, need = sr[a] + sr[b] + 1.2;
+          if (d < need) {
+            const push = (need - d) / 2 / d;
+            sx[a] -= dx * push; sy[a] -= dy * push; sx[b] += dx * push; sy[b] += dy * push;
+            moved++;
+          }
+        }
+      }
+      for (let k = 0; k < M; k++) {                // bounds are part of the relaxation, not an afterthought — clamping AFTER collision re-created overlaps at the edges
+        sx[k] = Math.max(8, Math.min(W - 8, sx[k])); sy[k] = Math.max(top + 4, Math.min(H - 8, sy[k]));
+      }
+      if (!moved) { break; }
+    }
+    _cmv.screen = { key: skey, sx, sy, sr };
+  }
+  const SCR = _cmv.screen;
+  if (!_cmv.z) { _cmv.z = { k: 1, tx: 0, ty: 0 }; }   // the map view: zoom factor + pan offset (google-maps semantics)
+  const X = p => SCR.sx[p.k], Y = p => SCR.sy[p.k];
+  svg.selectAll("*").remove();
+  _cmv.hit = n.map(p => ({ k: p.k, t: p.t, x: X(p), y: Y(p), r: SCR.sr[p.k] }));
+  if (!el._cmvBound) {                             // bound ONCE on the persistent svg — per-circle enter/leave died on rebuild-under-pointer and the highlight stuck ("make the selection response disappear when cursor gets off the node")
+    el._cmvBound = true;
+    const pick = ev => {                           // pointer -> WORLD coords through the current zoom/pan; slop stays 3 SCREEN px
+      const z = _cmv.z, wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;
+      let best = -1, bd = 1e9;
+      for (const q of (_cmv.hit || [])) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
+      return best;
+    };
+    const worldEl = () => el.querySelector(".cmvworld");
+    const applyZ = () => { const w = worldEl(); if (w) { w.setAttribute("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")"); } };
+    let drag = null;                               // {x0,y0,tx0,ty0,moved} — google maps: press+MOVE pans (even from on top of a node); press+RELEASE selects
+    el.addEventListener("mousedown", ev => { drag = { x0: ev.offsetX, y0: ev.offsetY, tx0: _cmv.z.tx, ty0: _cmv.z.ty, moved: false }; ev.preventDefault(); });
+    window.addEventListener("mouseup", ev => {
+      if (!drag) { return; }
+      const wasDrag = drag.moved;
+      drag = null;
+      if (!wasDrag && ev.target && el.contains(ev.target)) {
+        const k = pick(ev);
+        if (k >= 0) { fetchTicker(_cmv.nodes[k].t); }   // a still click on a node = select
+        else if (_cmv.find != null && _cmv.find >= 0) { _cmv.find = -1; drawComoveView(); }   // on empty map = clear the find ring
+      }
+    });
+    el.addEventListener("mousemove", ev => {
+      if (drag) {
+        if (!drag.moved && Math.hypot(ev.offsetX - drag.x0, ev.offsetY - drag.y0) < 4) { return; }   // 4px threshold separates a shaky click from a pan
+        drag.moved = true;
+        _cmv.z.tx = drag.tx0 + (ev.offsetX - drag.x0); _cmv.z.ty = drag.ty0 + (ev.offsetY - drag.y0);
+        if (_cmv.hover !== -1) { _cmv.hover = -1; }
+        applyZ();                                  // pan = transform only, no rebuild — smooth like a map tile
+        return;
+      }
+      const k = pick(ev);
+      if (k !== _cmv.hover) { _cmv.hover = k; drawComoveView(); }
+    });
+    el.addEventListener("mouseleave", () => { if (!drag && _cmv.hover !== -1) { _cmv.hover = -1; drawComoveView(); } });
+    el.addEventListener("wheel", ev => {           // zoom toward the cursor; labels re-evaluate at the new scale (semantic reveal)
+      ev.preventDefault();
+      const z = _cmv.z, k2 = Math.max(0.6, Math.min(9, z.k * Math.pow(1.0015, -ev.deltaY)));
+      z.tx = ev.offsetX - (ev.offsetX - z.tx) * (k2 / z.k);
+      z.ty = ev.offsetY - (ev.offsetY - z.ty) * (k2 / z.k);
+      z.k = k2;
+      applyZ();
+      clearTimeout(el._cmvZt);
+      el._cmvZt = setTimeout(() => { drawComoveView(); }, 140);   // debounced rebuild: more names appear as nodes cross the label threshold
+    }, { passive: false });
+  }
+  const world = svg.append("g").attr("class", "cmvworld").attr("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")");
+  const eg = world.append("g"), ng = world.append("g"), lg = world.append("g"), hg = svg.append("g");   // hg = tooltip, SCREEN space
+  const hov = _cmv.hover;
+  const nb = new Set();
+  if (hov >= 0) { for (const e of _cmv.edges) { if (e.a === hov) { nb.add(e.b); } if (e.b === hov) { nb.add(e.a); } } }
+  for (const e of _cmv.edges) {
+    const on = hov >= 0 && (e.a === hov || e.b === hov);
+    eg.append("line").attr("x1", X(n[e.a])).attr("y1", Y(n[e.a])).attr("x2", X(n[e.b])).attr("y2", Y(n[e.b]))
+      .attr("stroke", on ? (n[hov].gi >= 0 ? CMV_COLORS[n[hov].gi] : "#c3c2b7") : "#2a3038")
+      .attr("stroke-width", on ? 1.5 : (e.w >= 0.6 ? 1.0 : 0.5))
+      .attr("stroke-opacity", hov >= 0 ? (on ? 0.95 : 0.06) : (e.w >= 0.6 ? 0.5 : 0.25));
+  }
+  for (const p of n) {
+    const r = SCR.sr[p.k];                        // log-mcap, from the cached screen layout
+    const dim = hov >= 0 && p.k !== hov && !nb.has(p.k);
+    ng.append("circle").attr("cx", X(p)).attr("cy", Y(p)).attr("r", r)
+      .attr("fill", p.gi >= 0 ? CMV_COLORS[p.gi] : "#565550")
+      .attr("opacity", dim ? 0.18 : 1)
+      .attr("stroke", p.k === hov ? "#fff" : "#0d0f12").attr("stroke-width", p.k === hov ? 2 : 1)
+      .style("cursor", "pointer");
+    if (p.k === _cmv.find) {                       // the found node wears the app's gold ring, treemap-style
+      ng.append("circle").attr("cx", X(p)).attr("cy", Y(p)).attr("r", r + 3.5 / _cmv.z.k).attr("fill", "none").attr("stroke", "#ffd24a").attr("stroke-width", 2 / _cmv.z.k);
+    }
+    if (r * _cmv.z.k >= 6.4 * pScale || p.k === hov || p.k === _cmv.find || (hov >= 0 && nb.has(p.k))) {   // semantic zoom: zoom in and smaller names surface, like a map revealing towns
+      lg.append("text").attr("x", X(p)).attr("y", Y(p) - r - 3 / _cmv.z.k).attr("text-anchor", "middle")
+        .attr("fill", p.k === hov ? "#fff" : "#9aa3ad").attr("font-size", 9.5 / _cmv.z.k).style("pointer-events", "none").text(p.t);
+    }
+  }
+  if (hov >= 0) {                                  // tooltip: the hovered stock's five closest co-movers, exact values
+    const p = n[hov], ord = [];
+    for (let j = 0; j < M; j++) { if (j !== hov) { ord.push(j); } }
+    ord.sort((x, y) => _cmv.C[hov * M + y] - _cmv.C[hov * M + x]);
+    const tops = ord.slice(0, 5).map(j => n[j].t + " " + _cmv.C[hov * M + j].toFixed(2)).join("   ");
+    const tx = Math.min(_cmv.z.tx + _cmv.z.k * X(p) + 14, W - 330), ty = Math.max(26, Math.min(H - 26, _cmv.z.ty + _cmv.z.k * Y(p) - 10));
+    const g2 = hg.append("g");
+    g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", 326).attr("height", 36).attr("fill", "#0d0f12").attr("stroke", "#3a4250").attr("rx", 5);
+    g2.append("text").attr("x", tx).attr("y", ty).attr("fill", "#e6e6e6").attr("font-size", 11)
+      .text(p.t + " \u00b7 " + (p.gi >= 0 ? _cmv.cName[p.gi] : "unclustered"));
+    g2.append("text").attr("x", tx).attr("y", ty + 15).attr("fill", "#9aa3ad").attr("font-size", 10.5).text("co-moves: " + tops);
+  }
+  svg.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", (W < 1050 && (_cmv.cName || []).length > 5) ? 54 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);   // header band: zoomed world content slid under the legend text and cluttered it
+  svg.append("text").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
+     .text("residual co-movement \u00b7 last 2y, market factor removed \u00b7 " + (_cmv.state === "settling" ? "settling\u2026 " + _cmv.iter + "/360" : M + " names") + " \u00b7 hover = neighborhood \u00b7 click = chart");
+  let lx = 10, lyy = 30;                           // horizontal legend (the standalone's), short labels, WRAPPING — the cut-off "other" chip was visible in the raster
+  const chip = (label, color, muted) => {
+    const wpx = 12 + label.length * 5.6 + 14;
+    if (lx + wpx > W - 6) { lx = 10; lyy += 14; }
+    svg.append("circle").attr("cx", lx + 4).attr("cy", lyy - 3).attr("r", 4).attr("fill", color);
+    svg.append("text").attr("x", lx + 12).attr("y", lyy).attr("fill", muted ? "#898781" : "#9aa3ad").attr("font-size", 10).text(label);
+    lx += wpx;
+  };
+  (_cmv.cName || []).forEach((nm, gi) => { chip(nm.split(" \u00b7 ")[0] + " (" + (nm.match(/\((\d+)\)/) || [0, "?"])[1] + ")", CMV_COLORS[gi], false); });
+  chip("other / defensives", "#565550", true);
+}
+       // settled positions per ticker — the layout re-runs ONLY when the node set / pane size / edges change; scrubbing just re-sizes circles in place (stability = readability)
 let _graphZoomB = null, _graphZoomT = null;        // zoom behavior + last transform, surviving redraws
 let _graphFit = false;                             // set when a layout changes shape: frame it with the CAMERA on the next draw (positions are never squeezed to fit)
 let _graphNodes = [], _graphLODr = null;           // node records with DOM refs for the LOD pass + its rAF coalescer
@@ -6203,16 +6623,16 @@ function drawGraphView(i, env) {
   }
   _graphLOD();                                     // initial detail level for the current zoom, synchronously (headless-safe)
 }
-const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, graph: { title: "Graph", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
+const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, graph: { title: "Graph", empty: "" }, comove: { title: "Co-move", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, conn: { title: "Connections", empty: "" },
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
-const DOCK_EL = { map: () => $("map"), graph: () => $("graphmap"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), conn: () => $("connpane"), fund: () => $("fundpane") };
-let _dockOpen = { map: true, graph: false, chart: false, rank: false, events: false, portfolio: false, conn: false, fund: false };     // presence of the dockable panels (strategy presence = showSide); persisted
+const DOCK_EL = { map: () => $("map"), graph: () => $("graphmap"), comove: () => $("comovemap"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), conn: () => $("connpane"), fund: () => $("fundpane") };
+let _dockOpen = { map: true, graph: false, comove: false, chart: false, rank: false, events: false, portfolio: false, conn: false, fund: false };     // presence of the dockable panels (strategy presence = showSide); persisted
 let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
 let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
 let _dockActiveLeft = null;                        // same memory for the LEFT stack (Treemap/Graph): clicking a graph node opens the chart -> rebuild — without this the stack snapped back to Treemap and the graph vanished mid-use
 let _dockActiveChart = null;                       // same memory for the CHART stack (chart/fundamentals tabs)
-let _dockSizes = { mapChart: [0.5, 0.5], main: [0.76, 0.24] };   // remembered split proportions, reapplied when panels open/close
+let _dockSizes = { mapChart: [0.5, 0.5], main: [0.76, 0.24], mainCm2: [0.34, 0.66], mainCm3: [0.28, 0.5, 0.22] };   // remembered split proportions, reapplied when panels open/close
 let dockLayout = null, _dockKey = "";
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
   if (id === "chart") { if (sectorsMode) { return true; } const t = selectedTicker || _shownStock; return !!(t && INSTR[t] && INSTR[t].px); }
@@ -6221,13 +6641,15 @@ function panelHasContent(id) {                    // false -> show a placeholder
 function dockBuild(open) {                         // canonical tree from which panels are open (Phase 1; drag makes it free-form in Phase 2)
   const left = [];
   const leftTabs = ["map", "graph"].filter(k => open[k]);   // Treemap + Graph share the left stack as sibling views of the universe
+  let viewsNode = null;
   if (leftTabs.length) {
     let lx = _dockFocusPanel ? leftTabs.indexOf(_dockFocusPanel) : -1;
     if (lx < 0 && _dockActiveLeft) { lx = leftTabs.indexOf(_dockActiveLeft); }   // rebuilds keep the view you were on
     if (lx < 0) { lx = 0; }
     _dockActiveLeft = leftTabs[lx];
-    left.push({ t: "stack", active: lx, panels: leftTabs });
+    viewsNode = { t: "stack", active: lx, panels: leftTabs };
   }
+  if (viewsNode) { left.push(viewsNode); }
   const chartTabs = ["chart", "fund"].filter(k => open[k]);
   if (chartTabs.length) {
     let cx = _dockFocusPanel ? chartTabs.indexOf(_dockFocusPanel) : -1;
@@ -6238,6 +6660,7 @@ function dockBuild(open) {                         // canonical tree from which 
   }
   const leftNode = left.length === 2 ? { t: "col", slot: "mapChart", sizes: _dockSizes.mapChart.slice(), kids: left } : (left[0] || null);
   const kids = [];
+  if (open.comove) { kids.push({ t: "stack", active: 0, panels: ["comove"] }); }   // co-move = a full-height COLUMN at the far left — a vertical slice of the monitor, never cut short by the chart below
   if (leftNode) { kids.push(leftNode); }
   const rightTabs = ["rank", "events", "portfolio", "conn", "strategy"].filter(k => open[k]);   // List / Events / Portfolio / Connections / Strategy share the RIGHT column as tabs — narrow list content, no wasted width (Fundamentals lives in the CHART stack, not here)
   if (rightTabs.length) {
@@ -6250,10 +6673,13 @@ function dockBuild(open) {                         // canonical tree from which 
   _dockFocusPanel = null;
   if (kids.length === 0) { return { t: "row", sizes: [1], kids: [{ t: "stack", active: 0, panels: [], empty: "all panels closed — reopen with the view buttons" }] }; }
   if (kids.length === 1) { return { t: "row", sizes: [1], kids: [kids[0]] }; }
-  return { t: "row", slot: "main", sizes: _dockSizes.main.slice(), kids };
+  const slot = open.comove ? "mainCm" + kids.length : "main";   // the split ratios are remembered PER LAYOUT SHAPE — a 3-way row's saved sizes must not be forced onto a 2-way one
+  const sizes = (Array.isArray(_dockSizes[slot]) && _dockSizes[slot].length === kids.length) ? _dockSizes[slot].slice()
+              : kids.length === 3 ? [0.28, 0.5, 0.22] : [0.34, 0.66];
+  return { t: "row", slot, sizes, kids };
 }
 function dockSync(open) {                          // rebuild the DOM tree when the set of open panels changes OR the chart gains/loses content (placeholder <-> live)
-  const key = [open.map, open.graph, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.conn, open.fund, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live
+  const key = [open.map, open.graph, open.comove, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.conn, open.fund, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live. EVERY new panel joins this key — comove was invisible until keyed (the fund lesson, third occurrence)
   if (key === _dockKey && dockLayout) { return; }
   _dockKey = key; dockLayout = dockBuild(open); renderDock();
 }
@@ -6280,7 +6706,7 @@ function dockStack(node) {
     tab.addEventListener("mousedown", () => { if (node.active !== k) {
       node.active = k;
       const pid = node.panels[k];
-      if (pid === "map" || pid === "graph") { _dockActiveLeft = pid; }    // remember each stack's choice across rebuilds
+      if (pid === "map" || pid === "graph") { _dockActiveLeft = pid; }    // remember each stack's choice across rebuilds (comove is its own side-split pane, not a member here)
       else if (pid === "chart" || pid === "fund") { _dockActiveChart = pid; }
       else { _dockActiveRight = pid; }
       renderDock(); render(); } });
@@ -6327,6 +6753,7 @@ function dockSplit(node, idx, box) {               // draggable splitter between
 function closePanel(id) {
   if (id === "map") { _dockOpen.map = false; }
   else if (id === "graph") { _dockOpen.graph = false; }
+  else if (id === "comove") { _dockOpen.comove = false; }
   else if (id === "chart") { _dockOpen.chart = false; selectedTicker = null; if (_quiz) { _quiz = null; quizBar(); } }
   else if (id === "strategy") { panelOpen = false; }
   else if (id === "rank") { _dockOpen.rank = false; }
@@ -6338,6 +6765,7 @@ function closePanel(id) {
 }
 $("dockMap").addEventListener("click", () => { _dockOpen.map = !_dockOpen.map; if (_dockOpen.map) { _dockFocusPanel = "map"; } render(); queueSave(); });
 $("dockGraph").addEventListener("click", () => { _dockOpen.graph = !_dockOpen.graph; if (_dockOpen.graph) { _dockFocusPanel = "graph"; } render(); queueSave(); });
+$("dockComove").addEventListener("click", () => { _dockOpen.comove = !_dockOpen.comove; if (_dockOpen.comove) { _dockFocusPanel = "comove"; } render(); queueSave(); });
 $("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.chart; if (!_dockOpen.chart) { selectedTicker = null; } render(); queueSave(); });
 $("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } render(); queueSave(); });
 $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } render(); queueSave(); });
@@ -6401,9 +6829,10 @@ function render() {
   $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
   if (selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
-  const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, conn: _dockOpen.conn, fund: _dockOpen.fund };
+  const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, conn: _dockOpen.conn, fund: _dockOpen.fund };
   $("dockMap").classList.toggle("on", dockPresent.map);
   $("dockGraph").classList.toggle("on", dockPresent.graph);
+  $("dockComove").classList.toggle("on", dockPresent.comove);
   $("dockConn").classList.toggle("on", dockPresent.conn);
   $("dockFund").classList.toggle("on", dockPresent.fund);
   $("dockChart").classList.toggle("on", dockPresent.chart);
@@ -6581,6 +7010,7 @@ function render() {
   }   // end if (dockPresent.map)
 
   if (dockPresent.graph) { drawGraphView(i, { liveWin, colorW, colorM, colorKey, color }); }   // the graph view rides the same cursor date + color metric as the treemap
+  if (dockPresent.comove) { drawComoveView(); }   // the co-movement map is STRUCTURE over the last ~2y — it does not ride the cursor
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   let stockLegs = [];
@@ -6844,6 +7274,7 @@ function fetchTicker(q) {                          // any-symbol search: daily b
 function highlight() {
   const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");
   if (!q) return;
+  if ($("comovemap").clientWidth > 0) { comoveFind(q); }           // co-move is a side-split: it answers the find IN ADDITION to whatever view owns the chain
   if ($("graphmap").clientWidth > 0 && graphFind(q)) { return; }
   const match = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === q);
   if (match.empty()) {

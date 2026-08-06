@@ -56,6 +56,7 @@
   $("window").value = "21"; $("window").dispatchEvent(new Event("change"));
   if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
+  if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
   paint();
 
   // 1 — boot: data arrived, the treemap drew tiles
@@ -470,6 +471,55 @@
     log(exact && diverge && pctOk && thin && chainOk && gapOk, "vs-ratio: geometric exactness + percentile",
         (exact && diverge && pctOk && thin && chainOk && gapOk) ? "telescopes exact · 2x-vs-half: geo 4.0, arith 2.5 · pct 99/100 · thin-sample refused · cascade rung exact + gap-carry"
         : ("exact=" + exact + " diverge=" + diverge + " pct=" + JSON.stringify(pc) + " thin=" + thin + " chain=" + chainOk + " gap=" + gapOk));
+  });
+
+  // 15e — own-moves chart, rigged: a FLAT benchmark must leave the price EXACTLY untouched (identity
+  // by construction), and the trade rectangles must judge %/drawdown on the RAW closes while the
+  // denoised series picks the flips ("swing break on the noiseless should determine buy and sell
+  // points, but gains should be based on the actual prices").
+  await step("own-moves + real-price rects rigged", async () => {
+    const N = dates.length;
+    const saveSpy = BENCH.SPY;
+    BENCH.SPY = { px: new Array(N).fill(100) };
+    const rig = ownInst({ ...INSTR[stocks[0].t] || stocks[0], t: "__RIGOWN" }, "rspy");
+    BENCH.SPY = saveSpy;
+    const base = INSTR[stocks[0].t] || stocks[0];
+    let maxDiff = 0;
+    for (let i = 0; i < N; i++) { if (base.px[i] != null && rig && rig.px[i] != null) { maxDiff = Math.max(maxDiff, Math.abs(base.px[i] - rig.px[i])); } }
+    // rigged rects THROUGH the shared builder: own closes flip the trade, raw closes judge it.
+    // Hand-traced under swbreak(5%, wicks ±0.5): HI@12.5 confirms at i2 -> close 13 buys at i3;
+    // LO@12.5 confirms at i7 -> close 12 sells at i8. (The first fixture never completed a trade —
+    // the check failed with "pct ?%", which is a fixture bug, not a code bug: trace before you rig.)
+    const own = [10, 12, 11.5, 13, 14, 15, 13, 13.2, 12, 11];
+    const raw = [100, 105, 102, 110, 140, 160, 120, 125, 90, 80];   // mid-trade peak 160 -> exit 90: real dd ~44% inside a losing trade
+    const fake = { key: "swbreak", period: 5, id: 99991, color: "#fff" };
+    activeInds.push(fake);
+    const tr = [];
+    buildOverlays({ bars: own, highs: own.map(v => v + 0.5), los: own.map(v => v - 0.5), a: 0, b: 9, marks: [], vmarks: [], trects: tr, rawBars: raw });
+    activeInds.pop();
+    const r0 = tr[0];
+    const rectOk = tr.length >= 1 && r0 && r0.a === 3 && r0.b === 8 && r0.pct != null
+      && Math.abs(r0.pct - (raw[8] / raw[3] - 1) * 100) < 1e-9   // -18.2% in REAL dollars (own-space says -7.7% — the decoupling under test)
+      && r0.dd != null && Math.abs(r0.dd - (1 - 90 / 160) * 100) < 1e-9;   // dd 43.75%: peak 160 (i5) -> trough 90 (i8), known by construction
+    log(maxDiff === 0 && rectOk, "own-moves + real-price rects rigged",
+        "flat-benchmark maxDiff " + maxDiff + " · rect pct " + (r0 && r0.pct != null ? r0.pct.toFixed(1) : "?") + "% dd " + (r0 && r0.dd != null ? r0.dd.toFixed(1) : "?") + "%");
+  });
+
+  // 15f — Co-move: open via the REAL dock button; the pane must front, compute, and start drawing.
+  // Bounded and tolerant of slow machines: settling with nodes on screen already proves the pipeline
+  // (compute -> cluster -> layout -> draw); full settle is not awaited.
+  await step("co-move pane computes and draws", async () => {
+    const was = _dockOpen.comove;
+    if (!was) { click($("dockComove")); paint(); }
+    let ok = false;                                // PASSIVE poll — until()'s paint() re-renders the whole app every 250ms, which SLOWS the compute
+    const t0c = Date.now();                        // it waits for (the check raced its own timeout: the note showed the condition satisfied moments late)
+    while (Date.now() - t0c < 120000) {
+      if (_cmv && _cmv.state !== "idle" && _cmv.state !== "queued" && $("comovemap").querySelectorAll("circle").length > 300) { ok = true; break; }
+      await new Promise(r => setTimeout(r, 400));
+    }
+    const note = "state " + (_cmv ? _cmv.state : "?") + " · " + $("comovemap").querySelectorAll("circle").length + " nodes · M=" + (_cmv ? _cmv.M : "?") + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
+    if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
+    log(ok, "co-move pane computes and draws", note);
   });
 
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income
