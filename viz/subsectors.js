@@ -13,12 +13,13 @@ const SUBSECTORS = {
   "semiconductors": ["NVDA", "AMD", "INTC", "AVGO", "QCOM", "TXN", "ADI", "MCHP", "NXPI", "MPWR", "ON", "SWKS", "QRVO", "MRVL"],
   "semi equipment": ["AMAT", "LRCX", "KLAC", "TER", "ENTG"],
   "software (apps)": ["CRM", "ADBE", "INTU", "NOW", "TYL", "PTC", "ANSS", "ADSK", "WDAY", "HUBS"],
-  "software (infra & sec)": ["MSFT", "ORCL", "PANW", "FTNT", "CRWD", "DDOG", "GEN", "VRSN", "AKAM"],
+  "software (infra & sec)": ["MSFT", "ORCL", "PANW", "FTNT", "CRWD", "DDOG", "GEN", "VRSN", "AKAM", "PLTR"],   // PLTR by CO-MOVEMENT (0.49, tied with platforms; defense composite scored 0.19 — the defense-tech framing is narrative, not correlation)
   "internet platforms": ["GOOGL", "GOOG", "META", "NFLX", "UBER", "ABNB", "EBAY", "BKNG", "DASH"],
   "AI hardware & datacenter": ["SMCI", "DELL", "HPE", "ANET", "GLW", "CSCO", "NTAP", "JNPR"],
   "AI power & grid": ["GEV", "VST", "CEG", "NRG", "ETN", "PWR", "HUBB", "VRT"],
   "payments & fintech": ["V", "MA", "PYPL", "FIS", "FI", "GPN", "AXP", "COIN"],
   "pharma & biotech": ["LLY", "MRK", "PFE", "ABBV", "BMY", "AMGN", "GILD", "VRTX", "REGN", "BIIB", "MRNA"],
+  "solar & clean-tech mfg": ["TE", "FSLR", "ENPH", "SEDG"],   // TE by CO-MOVEMENT (0.448 vs this composite, ahead of semi equipment 0.403) — GICS/SIC file solar cell makers under semiconductors, and the tape agrees it's chip-complex-adjacent, but its truest peers are the other solar makers
 };
 const SUBSEC_OF = {};
 for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
