@@ -451,6 +451,46 @@
         (closedOk && openOk && tailOk) ? "closed 131->85 · open-to-edge · null-tail exact" : ("closed=" + closedOk + " open=" + openOk + " tail=" + tailOk + " tr=" + JSON.stringify(tr).slice(0, 80)));
   });
 
+  // 15i — trailing (k x ATR) swings: the adaptive threshold must be (a) IDENTICAL to the fixed-% detector
+  // when volatility is constant (the identity that proves the plumbing adds nothing of its own), (b) causal —
+  // truncating the series never changes already-confirmed pivots, and (c) actually adaptive — a calm->wild
+  // vol shift gets turns detected in BOTH regimes where any single fixed % goes blind in one of them.
+  await step("trailing swings: identity + causality + adaptivity", async () => {
+    const mk = (legs, w) => {                       // zigzag closes; wick band CONTAINS prev close -> TR is exactly 2*w of close (no gap term)
+      const c = []; let p = 100;
+      for (const [n, g] of legs) { for (let i = 0; i < n; i++) { p *= g; c.push(p); } }
+      const h = [], l = [];
+      for (let i = 0; i < c.length; i++) { const cv = c[i], pv = i ? c[i-1] : cv, mid = (cv + pv) / 2, hf = cv * (typeof w === "function" ? w(i) : w);
+        h.push(Math.max(mid + hf, cv, pv)); l.push(Math.min(mid - hf, cv, pv)); }
+      return { c, h, l };
+    };
+    const A = mk([[30, 1.004], [12, 0.988], [25, 1.005], [10, 0.985], [28, 1.006]], 0.01);
+    const atr = trailAtrPct(A.h, A.l, A.c), k = 5;
+    const thrArr = atr.map(v => v == null ? null : v * k);
+    const pT = swingPivots(A.h, A.l, thrArr), pF = swingPivots(A.h, A.l, atr[atr.length - 1] * k * 100);
+    const post = q => q.filter(p => p.i >= 5);      // ATR warmup: the first ~5 bars can't track extremes — divergence is confined THERE by design
+    const ident = post(pT).length === post(pF).length && post(pT).every((p, i) => p.i === post(pF)[i].i && p.hi === post(pF)[i].hi && p.conf === post(pF)[i].conf);
+    let repaint = false;                            // causality: every pivot knowable at bar t must survive, unchanged, seeing the future
+    for (let t = 20; t < A.c.length; t += 7) {
+      const a2 = trailAtrPct(A.h.slice(0, t), A.l.slice(0, t), A.c.slice(0, t)).map(v => v == null ? null : v * k);
+      for (const p of swingPivots(A.h.slice(0, t), A.l.slice(0, t), a2)) {
+        if (!pT.find(q => q.i === p.i && q.hi === p.hi && q.conf === p.conf && Math.abs(q.px - p.px) < 1e-9)) { repaint = true; }
+      }
+    }
+    const legs2 = [];                               // calm half: +-2% waves at 0.5% daily range; wild half: +-18% waves at 4% range
+    for (let r = 0; r < 5; r++) { legs2.push([12, 1.0018], [12, 0.9985]); }
+    for (let r = 0; r < 5; r++) { legs2.push([12, 1.017], [12, 0.985]); }
+    const B = mk(legs2, i => i < 120 ? 0.0025 : 0.02);
+    const a3 = trailAtrPct(B.h, B.l, B.c).map(v => v == null ? null : v * 2);
+    const p3 = swingPivots(B.h, B.l, a3);
+    const calm = p3.filter(p => p.conf < 120).length, wild = p3.filter(p => p.conf >= 120).length;
+    const fixedBlind = swingPivots(B.h, B.l, 8).filter(p => p.conf < 120).length === 0;   // 8% (sized for the wild half) confirms NOTHING inside the calm regime
+    const ok = ident && !repaint && calm >= 5 && wild >= 5 && fixedBlind;
+    log(ok, "trailing swings: identity + causality + adaptivity",
+        ok ? "const-vol identity exact · 0 repaints · calm " + calm + " + wild " + wild + " turns vs fixed-8% blind calm"
+           : ("ident=" + ident + " repaint=" + repaint + " calm=" + calm + " wild=" + wild + " fixedBlind=" + fixedBlind));
+  });
+
   // 15d — ratio mode of the vs family: the geometric compound must TELESCOPE to the true ratio
   // (that exactness is the whole reason it exists — the arithmetic form is a first-order
   // approximation that drifts compounded), and the percentile rank must place a value honestly.
@@ -505,9 +545,10 @@
     const r0 = tr[0];
     const rectOk = tr.length >= 1 && r0 && r0.a === 3 && r0.b === 8 && r0.pct != null
       && Math.abs(r0.pct - (raw[8] / raw[3] - 1) * 100) < 1e-9   // -18.2% in REAL dollars (own-space says -7.7% — the decoupling under test)
-      && r0.dd != null && Math.abs(r0.dd - (1 - 90 / 160) * 100) < 1e-9;   // dd 43.75%: peak 160 (i5) -> trough 90 (i8), known by construction
+      && r0.dd != null && Math.abs(r0.dd - (1 - 90 / 160) * 100) < 1e-9   // dd 43.75%: peak 160 (i5) -> trough 90 (i8), known by construction
+      && r0.cl != null && Math.abs(r0.cl - (1 - 90 / 110) * 100) < 1e-9;  // cost loss 18.2%: entry 110 (i3) -> worst close 90 (i8, the exit bar; i9's 80 is OUTSIDE the trade) — below-cost, distinct from dd's 43.75%
     log(maxDiff === 0 && rectOk, "own-moves + real-price rects rigged",
-        "flat-benchmark maxDiff " + maxDiff + " · rect pct " + (r0 && r0.pct != null ? r0.pct.toFixed(1) : "?") + "% dd " + (r0 && r0.dd != null ? r0.dd.toFixed(1) : "?") + "%");
+        "flat-benchmark maxDiff " + maxDiff + " · rect pct " + (r0 && r0.pct != null ? r0.pct.toFixed(1) : "?") + "% dd " + (r0 && r0.dd != null ? r0.dd.toFixed(1) : "?") + "% cost " + (r0 && r0.cl != null ? r0.cl.toFixed(1) : "?") + "%");
   });
 
   // 15f — Co-move: open via the REAL dock button; the pane must front, compute, and start drawing.
