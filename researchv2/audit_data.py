@@ -36,8 +36,11 @@ def _load_datajs():
 # here with its reason. A jump in neither registry FAILS the audit until a human adjudicates it.
 CONTINUITY_KNOWN = {
     ("FRC", "2023-03-13"): "First Republic collapse -62% (real crash, SVB contagion)",
-    ("RVI", "2021-10-29"): "liquidation special distribution (price series is split-adjusted, NOT dividend-adjusted)",
-    ("RVI", "2026-03-06"): "post-liquidation shell repricing on residual payout",
+    # RVI's two entries were RE-ADJUDICATED 2026-08-05: the "2026-03-06 post-liquidation shell
+    # repricing" judgment was WRONG — that jump was Robinhood Ventures Fund I's IPO on the reused
+    # ticker (SPLICE_REPAIRS "last-block" now nulls the shell era, so neither jump can occur).
+    # A misjudgment stays visible here rather than vanishing: the registry is the record of
+    # judgments, including the corrected ones.
     ("LUNR", "2023-02-16"): "de-SPAC low-float squeeze +251% (real)",
     ("LUNR", "2023-02-23"): "squeeze unwind -75% (real)",
     ("TVRD", "2025-10-13"): "single-name crash -84% (presumed real from chart context; re-adjudicate if TVRD ever looks wrong)",
