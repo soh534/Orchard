@@ -57,6 +57,8 @@
   if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
+  $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
+  if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
   paint();
 
   // 1 — boot: data arrived, the treemap drew tiles
@@ -466,11 +468,14 @@
     const pA = [100, 110, 121], pB = [100, 100, 110];                    // cascade rungs (ratioOfRets, composites have no price levels): must equal the
     const rr = ratioOfRets(i => _dRet(pA, i), i => _dRet(pB, i), 3);     // ratio of the two compounded paths exactly — (121/100)/(110/100) = 1.1
     const chainOk = Math.abs(rr[2] - (1.21 / 1.10)) < 1e-12;
+    const mC = new Float32Array([1, 0.9, 0.5, 0.9, 1, 0.1, 0.5, 0.1, 1]);   // medoid: node0 avg (0.9+0.5)/2=0.70 beats node1 0.50 and node2 0.30 — the matrix votes,
+    const md = cmvMedoid([0, 1, 2], mC, 3);                                  // nothing else ("don't depend on pre-information like msft as biggest market cap")
+    const medOk = md.med === 0 && Math.abs(md.avg - 0.7) < 1e-6;
     const gap = ratioOfRets(i => [null, 0.1, null, 0.1][i], i => [null, 0, null, 0][i], 4);   // a null bar carries the last value, then compounding resumes
     const gapOk = Math.abs(gap[1] - 1.1) < 1e-12 && gap[2] === gap[1] && Math.abs(gap[3] - 1.21) < 1e-12;
-    log(exact && diverge && pctOk && thin && chainOk && gapOk, "vs-ratio: geometric exactness + percentile",
-        (exact && diverge && pctOk && thin && chainOk && gapOk) ? "telescopes exact · 2x-vs-half: geo 4.0, arith 2.5 · pct 99/100 · thin-sample refused · cascade rung exact + gap-carry"
-        : ("exact=" + exact + " diverge=" + diverge + " pct=" + JSON.stringify(pc) + " thin=" + thin + " chain=" + chainOk + " gap=" + gapOk));
+    log(exact && diverge && pctOk && thin && chainOk && gapOk && medOk, "vs-ratio: geometric exactness + percentile",
+        (exact && diverge && pctOk && thin && chainOk && gapOk && medOk) ? "telescopes exact · 2x-vs-half: geo 4.0, arith 2.5 · pct 99/100 · thin-sample refused · cascade rung exact + gap-carry · medoid by matrix"
+        : ("exact=" + exact + " diverge=" + diverge + " pct=" + JSON.stringify(pc) + " thin=" + thin + " chain=" + chainOk + " gap=" + gapOk + " med=" + JSON.stringify(md)));
   });
 
   // 15e — own-moves chart, rigged: a FLAT benchmark must leave the price EXACTLY untouched (identity
@@ -520,6 +525,47 @@
     const note = "state " + (_cmv ? _cmv.state : "?") + " · " + $("comovemap").querySelectorAll("circle").length + " nodes · M=" + (_cmv ? _cmv.M : "?") + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
     log(ok, "co-move pane computes and draws", note);
+  });
+
+  // 15g — empirical-subsector treemap: the REAL chip toggles cluster dividers inside the GICS
+  // sectors. Asserts the nesting exists (depth-2 "group" headers), that no tile was lost to the
+  // regrouping (leaf count identical — a partition must conserve its members), and that the flag
+  // reaches the save payload (the fund lesson). Waits passively for the async clustering (15f lesson).
+  await step("treemap: co-move subsector dividers", async () => {
+    const leaves0 = document.querySelectorAll("#map .leaf").length;
+    $("mapGroup").value = "cluster"; $("mapGroup").dispatchEvent(new Event("input")); paint();   // the REAL control: the labeled `group` select in the top bar (the corner-chip v1 "disqualified as a ui" — invisible on busy tiles)
+    const headCount = () => [...$("map").querySelectorAll("text")].map(t => t.querySelector("tspan"))   // read the label TSPAN: the header <text> also carries a <title>, so textContent never ends with "group"
+      .filter(s => s && (/ group$/.test(s.textContent.trim()) || /^other$/.test(s.textContent.trim()))).length;
+    let heads = 0;
+    const t0g = Date.now();
+    while (Date.now() - t0g < 120000) {            // PASSIVE: the compute repaints via its own callback; paint() here would slow the thing it waits for
+      heads = headCount();
+      if (heads > 3) { break; }
+      await new Promise(r => setTimeout(r, 500));
+    }
+    const leaves1 = document.querySelectorAll("#map .leaf").length;
+    saveView();                                    // the VIEW_IDS mechanism must carry the select's value
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY)).mapGroup; } catch (e) {}
+    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    const off = document.querySelectorAll("#map .leaf").length === leaves0 && headCount() === 0;
+    log(heads > 3 && leaves1 === leaves0 && saved === "cluster" && off, "treemap: co-move subsector dividers",
+        heads + " group headers · leaves " + leaves0 + "→" + leaves1 + " (conserved=" + (leaves1 === leaves0) + ") · saved=" + saved + " · off restores=" + off);
+  });
+
+  // 15h — sync windows: the REAL checkbox makes the chart the master. Asserts the dependent
+  // controls disable VISIBLY (never silently overridden), the map cursor lands on the chart's
+  // right edge (write-through: every slider reader inherits it), and unchecking restores.
+  await step("sync windows: chart is the master, controls disable", async () => {
+    const swWas = $("syncWin").checked;
+    if (!swWas) { click($("syncWin")); } paint();
+    const dis = ["slider", "window", "step", "cmPeriod"].every(id => $(id).disabled);
+    const cursorOk = stockView ? +$("slider").value === Math.max(0, Math.min(dates.length - 1, stockView.b)) : true;
+    const lbl = comoveWindow().wlbl;
+    click($("syncWin")); paint();
+    const undis = ["slider", "window", "step", "cmPeriod"].every(id => !$(id).disabled);
+    if (swWas) { click($("syncWin")); paint(); }   // leave as found
+    log(dis && cursorOk && /synced to chart/.test(lbl) && undis, "sync windows: chart is the master, controls disable",
+        "disabled=" + dis + " · cursor@chartEdge=" + cursorOk + " · comove: \"" + lbl.slice(0, 44) + "\" · restore=" + undis);
   });
 
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income
@@ -586,7 +632,8 @@
     if (wasOn) { click($("hdrClps")); paint(); }                 // start expanded whatever the saved state
     const dockH0 = $("dock").getBoundingClientRect().height;
     click($("hdrClps")); paint();
-    const hidden = $("slider").offsetParent == null && $("watchlist").offsetParent == null;
+    const hidden = $("strategy").offsetParent == null && $("watchlist").offsetParent == null   // the header's own rows hide...
+                && $("slider").offsetParent != null;   // ...but the slider does NOT — it lives on the TREEMAP PANE now (2026-08-07 restructure), and a collapse that reached into panes would be a regression
     const tabsStay = visible($("dockChart")) && visible($("search"));
     const gained = $("dock").getBoundingClientRect().height - dockH0;
     await new Promise(r => setTimeout(r, 700));                  // let queueSave's 500ms debounce flush
