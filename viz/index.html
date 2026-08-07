@@ -53,6 +53,11 @@
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
   #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   #map, #graphmap, #comovemap { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
+  #mappane, #comovepane { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; }
+  #mapBar, #cmBar { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+                    padding: 4px 8px; background: #12151a; border-bottom: 1px solid #262b33; font-size: 11px; }
+  #mapBar .grp, #cmBar .grp { gap: 5px; }
+  #mapBar #slider { width: 180px; }
   #connBody .eiq { color: #9aa3ad; border-left: 2px solid #3a4250; padding-left: 6px; margin: 3px 0 10px; line-height: 1.45; }
   #connBody a { color: #7ad1ff; text-decoration: none; }
   #connBody .eit, #connHead .eit { color: #e6e6e6; font-weight: bold; cursor: pointer; }
@@ -179,53 +184,9 @@
 </style>
 
 <div id="bar">
-  <button id="hdrClps" title="compact header — collapse the map/strategy controls and the chip rows so the charts get the height (2026-08-05: the header ate a third of the screen). The view tabs, find box and data-freshness chip stay. Saved with the layout.">⌃</button>
-  <div class="grp transport clps">
-    <button id="back" title="step back (←)">◁</button>
-    <button id="play" title="play / pause">▶</button>
-    <button id="fwd" title="step forward (→)">▷</button>
-    <input id="slider" type="range" min="0" value="0">
-    <span id="date">—</span>
-  </div>
-  <div class="grp clps">
-    <label>step</label>
-    <select id="step">
-      <option value="1" selected>1 day</option>
-      <option value="5">1 week</option>
-      <option value="21">1 month</option>
-      <option value="63">3 months</option>
-      <option value="126">6 months</option>
-      <option value="252">1 year</option>
-    </select>
-  </div>
-  <div class="grp clps">
-    <label>window</label>
-    <select id="window" title="the analysis window for treemap color, the List, and window-based metrics. 'today · LIVE' = the CURRENT session from a whole-market snapshot (15-min delayed), repolled every minute — return, CMF, $ volume, net flow and market cap color/size live; multi-day metrics (RS · red days) need completed sessions and say so.">
-      <option value="today">today · LIVE</option>
-      <option value="1">1 day</option>
-      <option value="5">1 week</option>
-      <option value="21" selected>1 month</option>
-      <option value="63">3 months</option>
-      <option value="126">6 months</option>
-      <option value="252">1 year</option>
-    </select>
-  </div>
-  <div class="grp sep clps">
-    <label>size</label>
-    <select id="sizeMetric"></select>
-    <label><input type="checkbox" id="sizeLog"> log</label>
-  </div>
-  <div class="grp clps">
-    <label>color</label>
-    <select id="colorMetric"></select>
-    <label><input type="checkbox" id="colorZero" checked> center 0</label>
-    <label><input type="checkbox" id="showPrice"> price</label>
-  </div>
-  <div class="grp clps" id="legend">
-    <span id="legLo" class="muted">—</span>
-    <span id="legbar"></span>
-    <span id="legHi" class="muted">—</span>
-    <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
+  <button id="hdrClps" title="compact header — collapse the strategy row, the chip rows and the timeline so the panes get the height (the treemap's own controls live on its tab now). The view tabs, find box, sync checkbox and data-freshness chip stay. Saved with the layout.">⌃</button>
+  <div class="grp">
+    <label title="synchronize the time-windows: the treemap's window+cursor and the co-move period all follow the PRICE CHART's visible range (the chart is the master — nothing ever moves the chart). Their own controls disable while synced. Unchecked: each view's window is independent."><input type="checkbox" id="syncWin"> sync windows</label>
   </div>
   <div class="grp sep clps">
     <label>strategy</label>
@@ -254,9 +215,84 @@
 <div id="stage">
 <div id="dock"></div>
 <div id="dockPark">
+<div id="mappane"><!-- the treemap's controls live ON the treemap tab ("treemap-related ui should go into the treemap tab") -->
+<div id="mapBar">
+  <div class="grp transport">
+    <button id="back" title="step back (←)">◁</button>
+    <button id="play" title="play / pause">▶</button>
+    <button id="fwd" title="step forward (→)">▷</button>
+    <input id="slider" type="range" min="0" value="0">
+    <span id="date">—</span>
+  </div>
+  <div class="grp">
+    <label>step</label>
+    <select id="step">
+      <option value="1" selected>1 day</option>
+      <option value="5">1 week</option>
+      <option value="21">1 month</option>
+      <option value="63">3 months</option>
+      <option value="126">6 months</option>
+      <option value="252">1 year</option>
+    </select>
+  </div>
+  <div class="grp">
+    <label>window</label>
+    <select id="window" title="the analysis window for treemap color, the List, and window-based metrics. 'today · LIVE' = the CURRENT session from a whole-market snapshot (15-min delayed), repolled every minute — return, CMF, $ volume, net flow and market cap color/size live; multi-day metrics (RS · red days) need completed sessions and say so. Disabled while 'sync windows' derives it from the chart.">
+      <option value="today">today · LIVE</option>
+      <option value="1">1 day</option>
+      <option value="5">1 week</option>
+      <option value="21" selected>1 month</option>
+      <option value="63">3 months</option>
+      <option value="126">6 months</option>
+      <option value="252">1 year</option>
+    </select>
+  </div>
+  <div class="grp sep">
+    <label>size</label>
+    <select id="sizeMetric"></select>
+    <label><input type="checkbox" id="sizeLog"> log</label>
+  </div>
+  <div class="grp">
+    <label>group</label>
+    <select id="mapGroup" title="how the treemap territories divide. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). No market cap, no GICS in any grouping or naming decision.">
+      <option value="sector">sectors</option>
+      <option value="cluster">sectors + subsectors</option>
+      <option value="comove">co-move (broad)</option>
+      <option value="comovet">co-move (tight)</option>
+      <option value="comoven">co-move (nested)</option>
+    </select>
+  </div>
+  <div class="grp">
+    <label>color</label>
+    <select id="colorMetric"></select>
+    <label><input type="checkbox" id="colorZero" checked> center 0</label>
+    <label><input type="checkbox" id="showPrice"> price</label>
+  </div>
+  <div class="grp" id="legend">
+    <span id="legLo" class="muted">—</span>
+    <span id="legbar"></span>
+    <span id="legHi" class="muted">—</span>
+    <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
+  </div>
+</div>
 <svg id="map"></svg>
+</div>
 <svg id="graphmap"></svg>
+<div id="comovepane"><!-- co-move owns its OWN period ("co-move tab should get its own period selector") -->
+<div id="cmBar">
+  <div class="grp">
+    <label>period</label>
+    <select id="cmPeriod" title="the window the residual correlations (and the clusters everywhere — the map's subsector dividers, the group names) are measured over, ending at the latest session. Disabled while 'sync windows' derives it from the chart.">
+      <option value="21">1 month</option>
+      <option value="63">3 months</option>
+      <option value="126" selected>6 months</option>
+      <option value="252">1 year</option>
+      <option value="504">2 years</option>
+    </select>
+  </div>
+</div>
 <svg id="comovemap"></svg>
+</div>
 <div id="connpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div id="connHead" style="flex:0 0 auto;padding:5px 10px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad"></div>
   <div id="connBody" style="flex:1 1 0;overflow-y:auto;font-size:11px;padding:6px 10px;color:#cfd6de"></div>
@@ -606,7 +642,7 @@ document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
 let _snap = { rows: null, at: 0, busy: false };    // whole-market live snapshot for the "today · LIVE" window (server caches 55s; we poll every minute while the window is on)
 function snapTick(force) {
-  if ($("window").value !== "today") { return; }
+  if (!mapLive()) { return; }                      // syncOn forces completed-session reads even if the select still holds "today"
   if (_snap.busy || (!force && _snap.rows && Date.now() - _snap.at < 55000)) { return; }
   _snap.busy = true;
   fetch("/snapshot").then(r => r.json())
@@ -1786,7 +1822,7 @@ function lazyStore(urlOf, land, onLand) {
   };
   return st;
 }
-const _rankRerender = pfx => { if (_dockOpen && _dockOpen.rank && $("rankMetric").value.startsWith(pfx)) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); } };
+const _rankRerender = pfx => { if (_dockOpen && _dockOpen.rank && $("rankMetric").value.startsWith(pfx)) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), mapWinDays()); } };   // mapWinDays: the window may be SYNCED to the chart
 const _cmfFlowS = lazyStore(   // ticker|start|end -> { map: Map(date -> [mfv, vol]) }; per-session minute sums
   (tk, a, b) => "/cmfflow?ticker=" + encodeURIComponent(tk) + "&start=" + a + "&end=" + b + "&eth=0",
   d => { const m = new Map(); for (const row of d.flow) { m.set(row.d, [row.mfv, row.vol]); } return { map: m }; },
@@ -4337,7 +4373,17 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
 
   drawBenchPanes(a, b, rGutter, true, pinCb, agg, sb);   // index companions bucketed into the SAME weekly/monthly bars — matching candle widths, shared bar space (clicks pin directly, crosshair syncs)
 }
+let _syncFollowT = null, _syncFollowKey = "";
+function _syncFollow() {                           // "if sync windows is checked, then it should update" — chart DRAGS use the cheap chart-only
+  if (!$("syncWin").checked || !stockView) { return; }   // redraw (per-frame full renders would make panning janky), so the followers (map window/
+  const k = stockView.a + "|" + stockView.b;       // cursor, co-move, List) hear nothing. This fires from the chart draw itself: keyed on the
+  if (k === _syncFollowKey) { return; }            // DERIVED window so identical repaints no-op (else render->draw->follow would loop), debounced
+  _syncFollowKey = k;                              // so one full render lands ~350ms after the drag settles.
+  clearTimeout(_syncFollowT);
+  _syncFollowT = setTimeout(() => { if (syncOn()) { render(); } }, 350);
+}
 function drawStock(t, i, a, b, legs) {
+  _syncFollow();
   if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
@@ -5298,7 +5344,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -5381,7 +5427,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
   const q = $("rankFind").value.trim().toUpperCase();
   if (q) { rows = rows.filter(r => r.t.includes(q)); }   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
   rows = rows.slice(0, 30);
-  $("rankInfo").textContent = info + ($("window").value === "today" ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "");
+  $("rankInfo").textContent = info + (mapLive() ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "") + (syncOn() ? " · window synced to the chart" : "");
   const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
                 : metric === "dvol" ? "$" + fmtNum(r.dvol) + "M"
                 : metric === "vol" ? fmtNum(r.volD) + "M"
@@ -5418,7 +5464,7 @@ function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: the setup screen costs ~400ms (detector × 2 spans × 500 names) and rank re-renders on EVERY app render —
   // recompute only when an input actually changed (fetch arrivals bump the cache counters, so loading states refresh)
-  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, $("window").value, _cmfFlowS.seq, _offexFlowS.seq, _monthlyS.seq].join("|");
+  const _rk = [metric, dir, univ, i, W, $("rankFind").value, dates.length, Object.keys(_grpCache).length, _capsData ? 1 : 0, _permWatch.size, extras.length, (mapLive() ? "today" : "hist"), _cmfFlowS.seq, _offexFlowS.seq, _monthlyS.seq].join("|");
   if (_rk === _rankKey) { return; }
   _rankKey = _rk;
   _setRankProg(0, 0);                              // default hidden; the off-exchange scan turns it on below
@@ -5714,7 +5760,7 @@ $("rankBody").addEventListener("click", e => {
   else { exitSectors(); fetchTicker(tk); }         // market-universe names aren't in data.js — fetch on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
-$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), +$("window").value); } });   // find filters the table live without a full app re-render
+$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), mapWinDays()); } });   // find filters the table live without a full app re-render (mapWinDays: window may be synced)
 
 // ===== Events panel: upcoming schedule — macro (from macro.js) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
@@ -6048,7 +6094,18 @@ let _graphSim = { key: "", pos: new Map() };
 // Static by design: it does NOT ride the cursor — it answers "who moves with whom", not "when".
 // Compute is lazy (first open), chunked so the app never freezes, cached per session.
 let _cmv = { key: "", state: "idle", nodes: null, C: null, M: 0, iter: 0, hover: -1 };
+let _mapSub = false;                               // treemap empirical subsectors: divide each GICS sector by the co-move clusters (the Finviz industry level, but measured from the tape; persisted)
 const CMV_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];   // validated (CVD-safe on the dark surface) — fixed order, never cycled
+function cmvMedoid(g, C, M) {                      // PURE: the member with the highest mean correlation to its groupmates — the group's measured
+  let med = g[0], avg = -2;
+  for (const k of g) {
+    let s = 0;
+    for (const j of g) { if (j !== k) { s += C[k * M + j]; } }
+    const a = g.length > 1 ? s / (g.length - 1) : 0;
+    if (a > avg) { avg = a; med = k; }
+  }
+  return { med, avg };
+}
 function _cmvCompute(wa, wb) {                     // heavy part 1: residual correlation matrix over [wa..wb] (typed arrays, ~1-2s once)
   const T = wb - wa;
   const keep = [], rows = [];
@@ -6096,12 +6153,14 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
   for (let a = 0; a < M; a++) { for (let b = 0; b < M; b++) { DM[a * M + b] = 1 - C[a * M + b]; } }
   const alive = new Uint8Array(M).fill(1), size = new Int32Array(M).fill(1);
   const members = Array.from({ length: M }, (_, k) => [k]);
-  for (let step = 0; step < M - 1; step++) {
+  let tightM = null;                               // the TIGHT partition: a second cut of the SAME dendrogram at avg-corr 0.50. Average-linkage
+  for (let step = 0; step < M - 1; step++) {       // min-distance is monotone non-decreasing, so the FIRST merge past 0.50 marks the cut exactly.
     let ba = -1, bb = -1, bd = 0.80;               // never merge past the cut — stopping early IS the cut
     for (let a = 0; a < M; a++) {
       if (!alive[a]) { continue; }
       for (let b = a + 1; b < M; b++) { if (alive[b] && DM[a * M + b] < bd) { bd = DM[a * M + b]; ba = a; bb = b; } }
     }
+    if (tightM == null && (ba < 0 || bd > 0.50)) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
     if (ba < 0) { break; }
     const na = size[ba], nb2 = size[bb];
     for (let k = 0; k < M; k++) {                  // Lance-Williams average-linkage update into slot ba
@@ -6112,6 +6171,7 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
     members[ba] = members[ba].concat(members[bb]); members[bb] = null;
     size[ba] = na + nb2; alive[bb] = 0;
   }
+  if (tightM == null) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
   const clusters = [];
   for (let k = 0; k < M; k++) { if (alive[k] && members[k].length >= 3) { clusters.push(members[k]); } }
   clusters.sort((x, y) => y.length - x.length);
@@ -6121,14 +6181,23 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
   let colorable = clusters;
   let blobNote = null;
   if (clusters.length && clusters[0].length > M * 0.18) { blobNote = clusters[0]; colorable = clusters.slice(1); }
+  // Naming: the group's representative is EARNED FROM THE MATRIX \u2014 the medoid, the member with the
+  // highest mean correlation to its groupmates. It was the biggest MARKET CAP until 2026-08-07
+  // ("don't depend on pre-information like msft as biggest market cap... the one which has highest
+  // correlation with the group"): 'IBM group' meant IBM-was-the-biggest, not IBM-was-the-center.
+  // The label carries its own evidence: "CRM group \u00b7 0.71 (9)" = 9 names averaging 0.71 to CRM.
   const cId = new Int16Array(M).fill(-1), cName = [];
   colorable.slice(0, CMV_COLORS.length).forEach((g, gi) => {
-    const top = g.slice().sort((x, y) => (keep[y].mcap || 0) - (keep[x].mcap || 0))[0];
-    const sc = {};
-    for (const k of g) { sc[keep[k].sector] = (sc[keep[k].sector] || 0) + 1; }
-    const dom = Object.entries(sc).sort((x, y) => y[1] - x[1])[0][0];
-    cName.push(keep[top].t + " group \u00b7 " + dom + " (" + g.length + ")");
+    const { med, avg } = cmvMedoid(g, C, M);
+    cName.push(keep[med].t + " group \u00b7 " + avg.toFixed(2) + " (" + g.length + ")");
     for (const k of g) { cId[k] = gi; }
+  });
+  const tId = new Int16Array(M).fill(-1), tName = [];   // tight cores (avg-corr \u2265 0.50), medoid-named the same way; pairs count (a 2-name core is real)
+  tightM.filter(g => g.length >= 2).sort((x, y) => y.length - x.length).forEach(g => {
+    const { med, avg } = cmvMedoid(g, C, M);
+    tName.push(keep[med].t + " group \u00b7 " + avg.toFixed(2) + " (" + g.length + ")");
+    const ti = tName.length - 1;
+    for (const k of g) { tId[k] = ti; }
   });
   // edges for DRAWING: strong pairs + every node top-2 (nobody floats unexplained)
   const eSet = new Set();
@@ -6145,10 +6214,10 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
     const gi = cId[k];
     const th = gi >= 0 ? 2 * Math.PI * gi / Math.max(1, Math.min(colorable.length, CMV_COLORS.length)) : Math.random() * 2 * Math.PI;
     const rr = gi >= 0 ? 430 : 60;
-    return { t: s.t, s, k, gi, ax: Math.cos(th) * rr, ay: Math.sin(th) * rr,
+    return { t: s.t, s, k, gi, ti: tId[k], ax: Math.cos(th) * rr, ay: Math.sin(th) * rr,
              x: Math.cos(th) * rr + (Math.random() - 0.5) * 110, y: Math.sin(th) * rr + (Math.random() - 0.5) * 110 };
   });
-  return { nodes, edges, C, M, cName };
+  return { nodes, edges, C, M, cName, tName };
 }
 function _cmvTick(st) {                            // heavy part 2: the layout, a few capped iterations per frame — the pane draws itself settling
   const n = st.nodes, M = n.length;
@@ -6190,36 +6259,45 @@ function comoveFind(q) {                           // find on the co-move map: c
   $("status").textContent = q + " — on the co-move map" + (p.gi >= 0 ? " · " + _cmv.cName[p.gi] : " · unclustered (gray)");
   return true;
 }
+function comoveWindow() {                          // ONE window rule for every consumer of the clustering (the co-move pane AND the treemap's
+  let wa, wb, wlbl;
+  if (syncOn()) {                                  // global `sync windows` checkbox derives them all from the chart instead — a chosen, visible state.
+    wb = Math.min(dates.length - 1, stockView.b); wa = Math.max(0, stockView.a);   // stockView is the daily SHADOW, so intraday views follow
+    if (wb - wa < 40) { wa = Math.max(0, wb - 63); }   // too; scrubbed-back views cluster AS OF that era. Under ~40 sessions widens to ~3 months (pairwise floor).
+    wlbl = dates[wa] + " → " + dates[wb] + " (synced to chart)";   // consumers PRINT the window — never implicit
+  } else {
+    const nDays = +$("cmPeriod").value || 126;
+    wb = dates.length - 1; wa = Math.max(0, wb - (nDays - 1));
+    wlbl = dates[wa] + " → " + dates[wb] + " (" + ($("cmPeriod").selectedOptions[0] || { textContent: nDays + "d" }).textContent + ")";
+  }
+  return { wa, wb, wlbl, key: "v4|" + wa + "|" + wb + "|" + dates.length + "|" + stocks.length };   // version bump = recompute on upgrade (v4: members-only universe)
+}
+function comoveEnsure() {                          // membership for the current window: compute if stale (async, pan-debounced). Returns "ready"
+  const w = comoveWindow();                        // (nodes match the window) / "stale" (old nodes drawable, new window pending settle) / "computing".
+  if (_cmv.key === w.key) { _cmv.pendKey = null; return _cmv.nodes ? "ready" : "computing"; }
+  const repaint = () => { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } };   // render() reaches both panes; the pane alone repaints itself
+  if (!_cmv.nodes || (_cmv.pendKey === w.key && Date.now() - _cmv.pendAt >= 600)) {   // first ever, or the new window has been stable ~0.6s
+    _cmv = { key: w.key, state: "queued", wa: w.wa, wb: w.wb, wlbl: w.wlbl, nodes: null, iter: 0, hover: -1 };
+    setTimeout(() => { const r = _cmvCompute(_cmv.wa, _cmv.wb); Object.assign(_cmv, r, { state: "settling" }); repaint(); }, 30);
+    return "computing";
+  }
+  if (_cmv.pendKey !== w.key) {                    // a PAN mid-flight: keep the old result on screen, settle-check shortly — recomputing per pan frame would thrash
+    _cmv.pendKey = w.key; _cmv.pendAt = Date.now();
+    setTimeout(repaint, 700);
+  }
+  return "stale";
+}
 function drawComoveView() {
   const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
   if (!W || !H) { return; }                        // parked behind another tab
-  let wa, wb, wlbl;
-  if (ownModeKind() === "rclu" && stockView) {
-    wb = Math.min(dates.length - 1, stockView.b); wa = Math.max(0, stockView.a);
-    if (wb - wa < 40) { wa = Math.max(0, wb - 63); }
-    wlbl = dates[wa] + " \u2192 " + dates[wb] + " (chart window)";
-  } else {
-    wb = dates.length - 1; wa = Math.max(0, wb - 503); wlbl = "last 2y";
-  }
-  const key = "v4|" + wa + "|" + wb + "|" + dates.length + "|" + stocks.length;   // version bump = recompute on upgrade (v4: members-only universe)
-  if (_cmv.key !== key) {
-    if (!_cmv.nodes || (_cmv.pendKey === key && Date.now() - _cmv.pendAt >= 600)) {   // first ever, or the new window has been stable ~0.6s
-      _cmv = { key, state: "computing", wa, wb, wlbl, nodes: null, iter: 0, hover: -1 };
-    } else if (_cmv.pendKey !== key) {             // a PAN mid-flight: keep showing the old map, schedule a settle-check — recomputing per pan frame would thrash
-      _cmv.pendKey = key; _cmv.pendAt = Date.now();
-      setTimeout(() => { if (_dockOpen.comove) { drawComoveView(); } }, 700);
-    }
-  } else { _cmv.pendKey = null; }
+  comoveEnsure();
   const svg = d3.select(el);
-  if (_cmv.state === "computing") {
+  if (!_cmv.nodes) {                               // queued/computing and nothing drawable yet (compute + repaint are comoveEnsure's job now)
     svg.selectAll("*").remove();
     svg.append("text").attr("x", 16).attr("y", 24).attr("fill", "#9aa3ad").attr("font-size", 12)
        .text("computing residual correlations (~2s)\u2026");
-    _cmv.state = "queued";
-    setTimeout(() => { const r = _cmvCompute(_cmv.wa, _cmv.wb); Object.assign(_cmv, r, { state: "settling" }); drawComoveView(); }, 30);
     return;
   }
-  if (_cmv.state === "queued") { return; }
   if (_cmv.nodes && !_cmv.shaped) {                // reshape the layout to THIS pane's aspect, once: anchors become an ellipse filling the pane instead of a square crushed into it
     const asp = Math.max(0.35, Math.min(1, (H - 44) / W));
     for (const q of _cmv.nodes) { q.ay *= asp; q.y *= asp; }
@@ -6322,10 +6400,13 @@ function drawComoveView() {
   const world = svg.append("g").attr("class", "cmvworld").attr("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")");
   const eg = world.append("g"), ng = world.append("g"), lg = world.append("g"), hg = svg.append("g");   // hg = tooltip, SCREEN space
   const hov = _cmv.hover;
-  let rp = null;                                   // the ÷cluster division's ACTUAL peer set,
+  let rp = null, rpNote = null;                    // the ÷cluster division's ACTUAL peer set,
   if (ownModeKind() === "rclu" && selectedTicker) {   // gold-outlined on the map (and listed in the header badge's tooltip)
     const ci = chartInst(selectedTicker);
-    if (ci && ci.own === "rclu" && ci.clu) { rp = { t: selectedTicker, set: new Set(ci.clu.members), n: ci.clu.members.length }; }
+    if (ci && ci.own === "rclu" && ci.clu) {
+      if (ci.clu.wa === _cmv.wa && ci.clu.wb === _cmv.wb) { rp = { t: selectedTicker, set: new Set(ci.clu.members), n: ci.clu.members.length }; }
+      else { rpNote = "÷cluster peers fitted over " + dates[ci.clu.wa].slice(2) + "→" + dates[ci.clu.wb].slice(2) + " — a different window than this map; sync windows to see them"; }   // rings on a mismatched map would silently lie
+    }
   }
   const nb = new Set();
   if (hov >= 0) { for (const e of _cmv.edges) { if (e.a === hov) { nb.add(e.b); } if (e.b === hov) { nb.add(e.a); } } }
@@ -6379,6 +6460,7 @@ function drawComoveView() {
   (_cmv.cName || []).forEach((nm, gi) => { chip(nm.split(" \u00b7 ")[0] + " (" + (nm.match(/\((\d+)\)/) || [0, "?"])[1] + ")", CMV_COLORS[gi], false); });
   chip("other / defensives", "#565550", true);
   if (rp) { chip("\u00f7cluster peers of " + rp.t + " (" + rp.n + ")", "#ffd24a", false); }
+  else if (rpNote) { chip(rpNote, "#8a93a0", false); }
 }
        // settled positions per ticker — the layout re-runs ONLY when the node set / pane size / edges change; scrubbing just re-sizes circles in place (stability = readability)
 let _graphZoomB = null, _graphZoomT = null;        // zoom behavior + last transform, surviving redraws
@@ -6755,7 +6837,7 @@ function drawGraphView(i, env) {
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, graph: { title: "Graph", empty: "" }, comove: { title: "Co-move", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
                       rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, conn: { title: "Connections", empty: "" },
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
-const DOCK_EL = { map: () => $("map"), graph: () => $("graphmap"), comove: () => $("comovemap"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), conn: () => $("connpane"), fund: () => $("fundpane") };
+const DOCK_EL = { map: () => $("mappane"), graph: () => $("graphmap"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), conn: () => $("connpane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
 let _dockOpen = { map: true, graph: false, comove: false, chart: false, rank: false, events: false, portfolio: false, conn: false, fund: false };     // presence of the dockable panels (strategy presence = showSide); persisted
 let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
 let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
@@ -6927,10 +7009,16 @@ $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but
   render(); queueSave();
 });
 
+function syncOn() { return $("syncWin").checked && !!stockView; }   // "a global checkbox... synchronizing the time-window for all of them": the CHART is the master
+function mapWinDays() { return syncOn() ? Math.max(1, Math.min(dates.length, stockView.b - Math.max(0, stockView.a) + 1)) : ($("window").value === "today" ? 1 : +$("window").value); }
+function mapLive() { return !syncOn() && $("window").value === "today"; }   // sync reads COMPLETED sessions — the chart window is history, not the live tape
 function render() {
-  const liveWin = $("window").value === "today";   // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
+  const _sw = syncOn();                            // synced: the map's cursor + window and the co-move period DERIVE from the chart; their controls
+  for (const cid of ["slider", "back", "play", "fwd", "step", "window", "cmPeriod"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
+  if (_sw) { $("slider").value = Math.max(0, Math.min(dates.length - 1, stockView.b)); }   // write-through: every slider reader (List, quiz, timeline, chartAtCursor) inherits the synced cursor
+  const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   if (liveWin) { snapTick(false); }
-  const colorW = liveWin ? 1 : +$("window").value, stratW = +$("stratWindow").value;
+  const colorW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
@@ -7071,11 +7159,35 @@ function render() {
   if (!rows.length) { svg.selectAll("*").remove(); }   // zero rows (today·LIVE before the snapshot lands, or a metric with no live values): an EMPTY d3.hierarchy makes the root its own leaf -> a rect with no row behind it -> the whole boot script used to die right here
   else {
   const bySector = d3.group(rows, r => r.s.sector);
-  const hier = { children: [...bySector].map(([name, rs]) =>
-                  ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
+  // Empirical subsectors ("what if we use the clustering result to define subsectors"): each GICS
+  // sector subdivides by the co-move clusters — the Finviz industry level, but MEASURED over the
+  // chart's window rather than declared. A cluster crossing sectors appears as its intersection
+  // with each. Same _cmv the co-move pane uses: one clustering in the app, one window rule.
+  const gmode = $("mapGroup").value;               // the labeled pane select is the ONE source of truth (persisted via VIEW_IDS)
+  _mapSub = gmode !== "sector";                    // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing)
+  let giOf = null, tiOf = null;
+  if (_mapSub) {
+    comoveEnsure();
+    if (_cmv.nodes) { giOf = new Map(_cmv.nodes.map(p => [p.t, p.gi])); tiOf = new Map(_cmv.nodes.map(p => [p.t, p.ti])); }
+  }
+  const gname = (arr, i) => i >= 0 && arr && arr[i] ? arr[i].split(" · ")[0] : "other";   // "CRM group · 0.71 (9)" -> "CRM group"; unclustered/uncovered -> "other"
+  const gOf = r => gname(_cmv.cName, giOf.has(r.s.t) ? giOf.get(r.s.t) : -1);   // broad cluster (cut at avg-corr 0.20)
+  const tOf = r => gname(_cmv.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
+  const hier = { children:
+    (gmode === "comove" || gmode === "comovet") && giOf   // flat co-move: broad clusters or tight cores ARE the territories, no GICS anywhere
+      ? [...d3.group(rows, gmode === "comovet" ? tOf : gOf)].map(([name, rs]) =>
+          ({ name, children: rs.map(r => ({ value: r.area, row: r })) }))
+    : gmode === "comoven" && giOf                  // nested co-move: broad territories, tight cores as blocks inside — both cuts of ONE dendrogram
+      ? [...d3.group(rows, gOf)].map(([name, rs]) =>
+          ({ name, children: [...d3.group(rs, tOf)].map(([sn, srs]) =>
+                ({ name: sn, sub: true, children: srs.map(r => ({ value: r.area, row: r })) })) }))
+      : [...bySector].map(([name, rs]) => (gmode === "cluster" && giOf)
+          ? ({ name, children: [...d3.group(rs, gOf)].map(([sn, srs]) =>
+                ({ name: sn, sub: true, children: srs.map(r => ({ value: r.area, row: r })) })) })
+          : ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
   const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => b.value - a.value);
-  d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(15).round(true)(root);
+  d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.sub ? 11 : 15).round(true)(root);
 
   svg.selectAll("*").remove();
 
@@ -7091,6 +7203,24 @@ function render() {
      .style("fill", d => secColor(secMean(d)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
                                   : fmt(colorKey, secMean(d)));
+  if (giOf) {                                      // empirical-subsector headers (depth 2): the cluster's hub name, dimmer + smaller than sector headers
+    const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub)).join("text")
+       .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0");
+    subG.append("tspan").text(d => (d.x1 - d.x0) > 52 ? d.data.name : "");
+    subG.filter(d => (d.x1 - d.x0) > 110).append("tspan").attr("dx", 5)
+       .style("fill", d => secColor(secMean(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, secMean(d)));   // the group's own aggregate, same reading as the sector's
+    subG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window (or below the coverage floor)"
+       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (_cmv.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap)");
+  }
+  if (_mapSub && !giOf) {                          // STATUS only (the control is the labeled `group` select on the pane bar — "when you write a ui
+    const tg = svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 10).attr("fill", "#ffb454")
+       .text("co-move grouping: clustering…");     // it should be human-friendly": a tiny overlay on busy tiles disqualified as a control)
+    const bb = tg.node().getBBox();
+    svg.insert("rect", () => tg.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85);
+  } else if (_mapSub && giOf) {                    // the window the clusters were measured over — stated, never implicit
+    svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 9).attr("fill", "#6b7480")
+       .text(({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", cluster: "co-move subsectors · " })[gmode] + (_cmv.wlbl || ""));
+  }
 
   // leaves
   const leaf = svg.append("g").selectAll("g").data(root.leaves()).join("g")
@@ -7101,7 +7231,7 @@ function render() {
      .on("mousemove", (e, d) => {
         const r = d.data.row;
         tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name}<br>` +
-          `<span class="muted">${r.s.sector}</span><br>` +
+          `<span class="muted">${r.s.sector}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? _cmv.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? _cmv.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.s.eps > 0
             ? (((liveWin && _snap.rows && _snap.rows[r.s.t]) ? _snap.rows[r.s.t][0] : r.s.px[i]) / r.s.eps).toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"
             : fmt(colorKey, r.cl)}`;
@@ -7177,7 +7307,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "window", "sizeMetric", "colorMetric", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "window", "sizeMetric", "colorMetric", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("play").addEventListener("click", () => {
   if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
