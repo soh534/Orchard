@@ -127,7 +127,8 @@
   #stockHead input { width: 46px; }
   #stockHead input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
   #stockHead .addind { display: flex; gap: 4px; align-items: center; }
-  #stockHead .chip { border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; }
+  #stockHead .chip { border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }
+  #stockHead .chip.off { opacity: .38; }   /* hidden indicator: chip stays (click to unhide), its drawings are off the panes */
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
   #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -1460,11 +1461,36 @@ function _intraBenchRet(kind, inst, agg, min, im, sa, sb) {
 //   vwap() - each candle's own volume-weighted average price, in bar space
 //   rvwap()/nvwap() - single-level lines (computed on daily bars for exactness where needed)
 //   resid(kind) - {arr} in BAR space | {wait:"..."} while data loads | null if unavailable
+function trailAtrPct(highs, los, closes, win) {      // trailing ATR as a FRACTION of price, per bar — strictly causal (bars <= i only), the
+  win = win || 63;                                 // engine of the trailing threshold: "it will choose the threshold based on the past"
+  const N = closes.length, out = new Array(N).fill(null);
+  const tr = new Array(N).fill(null);
+  let prevC = null;
+  for (let i = 0; i < N; i++) {
+    const h = highs ? highs[i] : closes[i], l = los ? los[i] : closes[i], c = closes[i];
+    if (c == null || h == null || l == null) { continue; }
+    tr[i] = (prevC != null) ? Math.max(h, prevC) - Math.min(l, prevC) : h - l;
+    prevC = c;
+  }
+  let sum = 0, cnt = 0;
+  const q = [];
+  for (let i = 0; i < N; i++) {
+    if (tr[i] != null && closes[i] > 0) { q.push(tr[i] / closes[i]); sum += tr[i] / closes[i]; cnt++; }
+    while (q.length > win) { sum -= q.shift(); cnt--; }
+    if (cnt >= 5) { out[i] = sum / cnt; }          // warmup: no threshold before ~a week of bars -> no pivots can confirm there (honest, not zero)
+  }
+  return out;
+}
+function _swingThr(thr) {                          // number (percent) -> constant fraction; array -> per-bar fractions (trailing mode)
+  if (Array.isArray(thr) || ArrayBuffer.isView(thr)) { return i => thr[i]; }
+  const f = thr / 100; return () => f;
+}
 function swingPivots(highs, los, thrPct) {          // backward-looking ZigZag on the WICKS: a swing high is the highest wick TOP, a swing low the
-  const N = highs.length, piv = [], thr = thrPct / 100;    // lowest wick BOTTOM (closes understate every extreme that ended with a reversal bar), and a
-  let dir = 0, hiI = -1, hiP = null, loI = -1, loP = null;   // turn only COUNTS once the opposite wick reverses > thr% from the running extreme. Each
+  const N = highs.length, piv = [], th = _swingThr(thrPct);   // th(i) = the threshold IN FORCE at bar i — constant (old % mode) or trailing (k x ATR):
+  let dir = 0, hiI = -1, hiP = null, loI = -1, loP = null;   // a pivot confirmed in March was judged by a threshold March already knew. Each
   for (let i = 0; i < N; i++) {                   // pivot carries conf = the bar where it became KNOWABLE — drawn-from-conf = lookahead-free.
     const h = highs[i], l = los[i]; if (h == null || l == null) { continue; }
+    const thr = th(i); if (thr == null) { continue; }   // ATR warmup: no threshold yet -> nothing can confirm (honest)
     if (hiP == null) { hiI = loI = i; hiP = h; loP = l; continue; }   // bootstrap tracks BOTH running extremes until the first confirmation picks a direction
     if (dir >= 0 && h >= hiP) { hiI = i; hiP = h; }
     if (dir <= 0 && l <= loP) { loI = i; loP = l; }
@@ -1510,19 +1536,35 @@ function swingTradeRects(sig, closes) {           // buy-flip -> sell-flip spans
   }
   return out;
 }
+function _chipThr(d, highs, los, closes) {           // a swings/swbreak chip's threshold in the CALLER's bar space: "atr" unit = k x trailing ATR
+  if (d.unit === "atr") {                          // (per-bar, causal); default/legacy = the fixed percent the chip has always meant
+    const atr = trailAtrPct(highs || closes, los || closes, closes);
+    const k = d.period || 2;
+    return atr.map(v => v == null ? null : v * k);
+  }
+  return d.period;
+}
+function _chipThrLabel(d, thrParam) {              // the DUK law: an adaptive threshold SHOWS its current resolved % ("2xATR -> 6.8%")
+  if (d.unit !== "atr") { return d.period + "%"; }
+  let last = null;
+  if (Array.isArray(thrParam)) { for (let i = thrParam.length - 1; i >= 0; i--) { if (thrParam[i] != null) { last = thrParam[i]; break; } } }
+  return d.period + "\u00d7ATR" + (last != null ? " \u2192 " + (last * 100).toFixed(1) + "%" : "");
+}
 function buildOverlays(ctx) {
   const lines = [], bars = ctx.bars, a = ctx.a, b = ctx.b;
   const rp = d => d.unit === "d" ? Math.max(2, Math.round(d.period / (ctx.daysPerBar || 1))) : d.period;   // period in TRADING DAYS -> this chart's bars (500d on weekly = 100 bars). The DUK lesson: a period that silently changes meaning with bar size reads as a broken line.
   const pn = d => d.unit === "d" ? d.period + "d→" + rp(d) : d.period;                                     // the label SHOWS the conversion — never invisible
   for (const d of activeInds) {
+    if (d.hide) { continue; }                      // hidden chip: nothing drawn on any pane, the faded chip itself is the toggle back
     if (d.key === "ema") { lines.push({ name: "EMA" + pn(d), arr: emaDisplay(bars, rp(d)), color: d.color, w: 1.3 }); }
     else if (d.key === "sma") { lines.push({ name: "SMA" + pn(d), arr: smaSeries(bars, rp(d)), color: d.color, w: 1.3 }); }
     else if (d.key === "vwema") { lines.push({ name: "VWEMA" + pn(d), arr: vwemaDisplay(bars, ctx.vols, ctx.vwap ? ctx.vwap() : null, rp(d)), color: d.color, w: 1.3 }); }
     else if (d.key === "kama") { lines.push({ name: "KAMA" + pn(d), arr: kamaSeries(bars, rp(d)), color: d.color, w: 1.3 }); }
     else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(bars, hn), color: d.color, w: 1.3 }); }   // window-relative
     else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(bars, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "swbreak" && ctx.marks) {  // the chip's ▲/▼ + dotted day-lines, emitted HERE so every path (daily, intraday, weekly/monthly)
-      const sig = swingBreakSeries(ctx.highs, ctx.los, bars, d.period);   // gets them from the same code — the daily-only version of this was exactly the per-path
+    else if (d.key === "swbreak" && ctx.marks) {   // (threshold resolution shared with the swings branch below via _chipThr)  // the chip's ▲/▼ + dotted day-lines, emitted HERE so every path (daily, intraday, weekly/monthly)
+      const thrP = _chipThr(d, ctx.highs, ctx.los, bars);
+      const sig = swingBreakSeries(ctx.highs, ctx.los, bars, thrP);   // gets them from the same code — the daily-only version of this was exactly the per-path
       for (let t = 1; t < bars.length; t++) {                           // divergence the one-time-state refactor exists to prevent
         if (bars[t] == null || sig[t] === sig[t - 1]) { continue; }
         const up = sig[t] === 1;
@@ -1532,14 +1574,16 @@ function buildOverlays(ctx) {
       if (ctx.trects) { for (const tr of swingTradeRects(sig, bars)) {   // buy->sell outcome rectangles, same shared-builder guarantee as the marks.
         const R = ctx.rawBars || bars;
         const pr = (ctx.rawBars && R[tr.a] > 0 && R[tr.b] > 0) ? (R[tr.b] / R[tr.a] - 1) * 100 : null;   // in ÷benchmark dollars is a hedged-pair return, not what buying the stock books
-        let pk = 0, dd = 0;                        // max drawdown INSIDE the trade, on the same real closes — the pain endured on the way to the outcome
-        for (let t2 = tr.a; t2 <= tr.b; t2++) { const v = R[t2]; if (v == null) { continue; } if (v > pk) { pk = v; } else if (pk > 0) { dd = Math.max(dd, 1 - v / pk); } }
-        ctx.trects.push({ ...tr, ind: d.id, pct: pr, dd: dd * 100 });
+        let pk = 0, dd = 0, cl = 0;                // dd = max drawdown INSIDE the trade (peak-to-trough); cl = max loss below the PURCHASE price
+        const ep = R[tr.a];                        // (cost basis) — the overhang flavor: how far underwater the position itself went
+        for (let t2 = tr.a; t2 <= tr.b; t2++) { const v = R[t2]; if (v == null) { continue; } if (v > pk) { pk = v; } else if (pk > 0) { dd = Math.max(dd, 1 - v / pk); } if (ep > 0) { cl = Math.max(cl, 1 - v / ep); } }
+        ctx.trects.push({ ...tr, ind: d.id, pct: pr, dd: dd * 100, cl: cl * 100 });
       } }
     }
     else if (d.key === "swings") {
-      const sw = swingLines(ctx.highs || bars, ctx.los || bars, d.period);   // period IS the threshold % for this type; wick arrays when the path supplies them
-      lines.push({ name: "swings " + d.period + "%", arr: sw.zig, color: d.color, w: 1.2 });
+      const thrP = _chipThr(d, ctx.highs || bars, ctx.los || bars, bars);
+      const sw = swingLines(ctx.highs || bars, ctx.los || bars, thrP);   // wick arrays when the path supplies them; threshold fixed-% or trailing k x ATR
+      lines.push({ name: "swings " + _chipThrLabel(d, thrP), arr: sw.zig, color: d.color, w: 1.2 });
       lines.push({ name: "prior high", arr: sw.ph, color: "#13c08a", w: 1, dash: "5,4" });   // the most recent CONFIRMED local max, held until superseded — green = the level a breakOUT crosses
       lines.push({ name: "prior low", arr: sw.pl, color: "#f0455a", w: 1, dash: "5,4" });
     }
@@ -2299,11 +2343,20 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
     const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, gain = pct >= 0;   // real-price % when the path supplied it (own-moves charts)
+    const parts = [(pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.open ? " · open" : "")];   // dd/cost only when real; cost hidden when the trade never went underwater
+    if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
+    if (tr.cl != null && tr.cl >= 0.05) { parts.push("cost −" + tr.cl.toFixed(1) + "%"); }
+    const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
+    const rows = est(one) <= rw ? [one]              // one line when it fits; otherwise STACK — the rects are tall, so narrow boxes carry the numbers
+      : [parts[0], ...parts.slice(1).filter(s2 => est(s2) <= rw)];   // vertically instead of dropping them ("when the boxes are narrow, it sometimes doesn't show")
     const ly = Math.min(Math.max((y(Math.max(tr.p0, tr.p1)) + y(Math.min(tr.p0, tr.p1))) / 2, pt + 9), H0 - pb - 5);   // centered in the rect, clamped into the pane
-    svg.append("text").attr("x", (x(a2) + x(b2)) / 2).attr("y", ly).attr("text-anchor", "middle").attr("dominant-baseline", "middle")
-      .attr("fill", gain ? "#13c08a" : "#f0455a").attr("font-size", 10).attr("font-weight", 600)
-      .attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
-      .text((pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.dd != null && tr.dd >= 0.05 && x(b2) - x(a2) >= 74 ? " · dd −" + tr.dd.toFixed(1) + "%" : "") + (tr.open ? " · open" : ""));   // the drawdown waits for a rect wide enough to carry it
+    rows.forEach((txt, ri) => {
+      const yi = Math.min(Math.max(ly + (ri - (rows.length - 1) / 2) * 11, pt + 9), H0 - pb - 5);
+      svg.append("text").attr("x", (x(a2) + x(b2)) / 2).attr("y", yi).attr("text-anchor", "middle").attr("dominant-baseline", "middle")
+        .attr("fill", gain ? "#13c08a" : "#f0455a").attr("font-size", 10).attr("font-weight", 600)
+        .attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
+        .text(txt);
+    });
   } }
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
@@ -2512,6 +2565,14 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (_earnInfo[t]) { html += ` <span style="color:#b9a6ff">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
+      if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
+        if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null) { continue; }
+        const tp = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100;
+        html += `<br><span style="color:${tp >= 0 ? "#13c08a" : "#f0455a"}">trade ${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
+          + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
+          + (tr.cl != null && tr.cl >= 0.05 ? ` · cost −${tr.cl.toFixed(1)}%` : "")
+          + (tr.open ? " · open" : "") + `</span>`;
+      } }
       if (hist && hist[t] != null) { html += `<br>${opts.histShort || "hist"}: ${fmtNum((opts.histSigned ? opts.histSigned[t] : hist[t]))}`; }
       if (bars && bars.arr[t] != null) {
         html += `<br>${bars.name}: ${yfmt(bars.arr[t])}`;
@@ -2780,8 +2841,8 @@ function streakSeries(inst, n, tol) {            // CANDLE-STREAK state machine 
 function indSeries(d, inst) {                    // the numeric output series of ANY indicator (recursive for derivatives)
   const px = inst.px;
   if (d.key === "streak") { return streakSeries(inst, d.period, d.tol == null ? 1 : d.tol); }
-  if (d.key === "swings") { return swingLines(inst.h || px, inst.l || px, d.period).zig; }   // the zigzag polyline on the wicks (hindsight labeling — not signal-listed)
-  if (d.key === "swbreak") { return swingBreakSeries(inst.h, inst.l, px, d.period); }
+  if (d.key === "swings") { return swingLines(inst.h || px, inst.l || px, _chipThr(d, inst.h, inst.l, px)).zig; }   // the zigzag polyline on the wicks (hindsight labeling — not signal-listed)
+  if (d.key === "swbreak") { return swingBreakSeries(inst.h, inst.l, px, _chipThr(d, inst.h, inst.l, px)); }
   if (d.key === "ema") { return emaSeries(px, d.period); }
   if (d.key === "sma") { return smaSeries(px, d.period); }
   if (d.key === "kama") { return kamaSeries(px, d.period); }
@@ -2854,8 +2915,8 @@ function indLabel(d) {                            // chip + pane label
     return (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : ""));
   }
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
-  if (d.key === "swings") { return "swings " + d.period + "%"; }   // the period box holds the reversal threshold for this type
-  if (d.key === "swbreak") { return "swing break " + d.period + "%"; }
+  if (d.key === "swings") { return "swings " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }   // the period box holds k (xATR mode) or the reversal % (legacy)
+  if (d.key === "swbreak") { return "swing break " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
 }
 function srcLabel(src) {
@@ -3373,7 +3434,7 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
   const px = inst.px;
   const cmfDrawn = new Set();   // conventional + fine CMF SHARE one pane (direct sign-flip comparison) — the pane is drawn once, on the first variant seen; the sibling is folded in and skipped
-  for (const d of activeInds.filter(d => d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "cmffine" || d.key === "atr" || d.key === "streak" || d.key === "rspy" || d.key === "rbeta" || d.key === "rsec" || d.key === "rsub" || d.key === "rspec" || d.key === "secavg" || d.key === "subavg" || d.key === "secspy" || d.key === "subsec")) {   // swbreak deliberately absent: its ±1 wave earned "i don't really need the bottom binary looking wave" — the chip marks the price pane directly instead
+  for (const d of activeInds.filter(d => !d.hide && (d.key === "macd" || d.key === "fmacd" || d.key === "frate" || d.key === "rsi" || d.key === "impact" || d.key === "deriv" || d.key === "cmf" || d.key === "cmffine" || d.key === "atr" || d.key === "streak" || d.key === "rspy" || d.key === "rbeta" || d.key === "rsec" || d.key === "rsub" || d.key === "rspec" || d.key === "secavg" || d.key === "subavg" || d.key === "secspy" || d.key === "subsec"))) {   // swbreak deliberately absent: its ±1 wave earned "i don't really need the bottom binary looking wave" — the chip marks the price pane directly instead
     if (cmfDrawn.has(d)) { continue; }   // this cmf variant was already folded into its sibling's pane
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + d.id; body.appendChild(svg);
@@ -3384,7 +3445,7 @@ function buildSubpanes(inst, a, b, extra) {        // MACD/fMACD/fRATE/RSI/deriv
     else if (d.key === "rsi") { opts = { lines: [{ name: "RSI" + d.period, arr: rsiSeries(px, d.period), color: d.color, w: 1.2 }], refs: [30, 70] }; }
     else if (d.key === "cmf" || d.key === "cmffine") {   // Chaikin Money Flow — conventional (chart-bar attribution) + fine (1-minute attribution) OVERLAID in one pane so the sign-flips are visible directly
       _normCmfColors();                                  // fixed high-contrast pair so the two lines are always distinguishable
-      const vars = activeInds.filter(x => x.key === "cmf" || x.key === "cmffine");
+      const vars = activeInds.filter(x => !x.hide && (x.key === "cmf" || x.key === "cmffine"));   // a hidden variant stays out of the shared pane too
       vars.forEach(x => cmfDrawn.add(x));
       const lines = vars.map(x => {
         if (x.key === "cmf") { return { name: "CMF" + x.period, arr: cmfSeries(inst, x.period), color: x.color, w: 1.2 }; }
@@ -4575,7 +4636,7 @@ function _normCmfColors() {
 function renderChips() {
   _normCmfColors();
   $("indChips").innerHTML = activeInds.map((d, idx) =>
-    `<span class="chip" style="border-color:${d.color};color:${d.color}">${indLabel(d)}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
+    `<span class="chip${d.hide ? " off" : ""}" data-idx="${idx}" title="${d.hide ? "hidden — click to show" : "click to hide (keeps the chip; ✕ removes)"}" style="border-color:${d.color};color:${d.color}">${indLabel(d)}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
   populateSigPick();                             // keep the signal picker's options + selection current
 }
 $("indAdd").addEventListener("click", () => {
@@ -4586,6 +4647,7 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "sma", "kama", "vwema"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // period counts trading DAYS, converted to the chart's bar size at draw time (overlay MAs only — subpane indicators stay in bars)
+  if ((key === "swings" || key === "swbreak") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
   activeInds.push(d); renderChips(); _stockKey = ""; render();
@@ -4599,11 +4661,14 @@ $("indType").addEventListener("change", () => {
   $("indPeriod").style.display = p ? "" : "none";
   $("indPeriodLbl").style.display = p ? "" : "none";
   $("indPeriodLbl").textContent = p || "";
-  $("indUnit").style.display = ["ema", "sma", "kama", "vwema"].includes(v) ? "" : "none";   // bars/days unit: overlay MAs only — subpane indicators (RSI/ATR/CMF) stay bar-native
+  const swType = v === "swings" || v === "swbreak";
+  if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
+  else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
+  $("indUnit").style.display = (["ema", "sma", "kama", "vwema"].includes(v) || swType) ? "" : "none";   // bars/days unit: overlay MAs; xATR/% for swings — subpane indicators (RSI/CMF) stay bar-native
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   $("indMode").style.display = vsK ? "" : "none";   // ratio-vs-roll mode belongs to the vs family alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
-  if ((v === "swings" || v === "swbreak") && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 5; }   // the box now means a reversal %, not an MA length (a deliberate >10% threshold can still be TYPED after selecting)
+  if ((v === "swings" || v === "swbreak") && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 2; }   // the box means k (typical days of reversal) in xATR mode, or a percent in % mode — 2 is the sane k default
   if ((v === "rspy" || v === "rbeta" || v === "rsec" || v === "rsub") && (+$("indPeriod").value < 2 || +$("indPeriod").value > 252)) { $("indPeriod").value = 21; }   // rolling window in bars — a month by default
   const spec = v === "rspec";                      // the preset select is SHARED: MACD lengths, or the spectrum's benchmark — repopulated per type
   if (spec) { $("indPreset").innerHTML = '<option value="rsec">vs sector</option><option value="rsub">vs subsector</option><option value="rspy">vs SPY</option><option value="rbeta">vs mkt β</option>'; }
@@ -4643,7 +4708,14 @@ $("sigExec").addEventListener("change", () => {                              // 
   _stockKey = ""; render();
 });
 $("indChips").addEventListener("click", e => {
-  const cx = e.target.closest(".cx"); if (!cx) { return; }
+  const cx = e.target.closest(".cx");
+  if (!cx) {                                       // chip BODY click = visibility toggle
+    const ch = e.target.closest(".chip"); if (!ch) { return; }
+    const d = activeInds[+ch.dataset.idx]; if (!d) { return; }
+    d.hide = !d.hide;
+    renderChips(); _stockKey = ""; render(); queueSave();
+    return;
+  }
   const idx = +cx.dataset.idx, removed = activeInds[idx];
   activeInds.splice(idx, 1);
   if ($("indType").value === "deriv") { populateIndSource(); }               // keep the source list in sync after a removal too
