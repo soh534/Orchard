@@ -74,7 +74,7 @@
               background: #e6e6e6; pointer-events: none; }
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: #cfd6de; font-weight: 600;
-                  text-transform: uppercase; letter-spacing: .04em; pointer-events: none; }
+                  text-transform: uppercase; letter-spacing: .04em; }   /* glyphs are hit-testable: header text is the ⌀-average click target (pointer-events:none here silently ate every human click while synthetic-dispatch checks passed) */
   #tip { position: fixed; pointer-events: none; background: #20242b; color: #e6e6e6;
          border: 1px solid #3a424d; border-radius: 6px; padding: 6px 9px; font-size: 12px;
          opacity: 0; transition: opacity .08s; z-index: 9; }
@@ -375,7 +375,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="swbreak">swing break</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
+      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="swbreak">swing break</option><option value="swtrail">swing break+trail</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
       <span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indUnit" style="font-size:11px;display:none" title="what the period counts. BARS = candles of the current chart (an EMA 500 on weekly candles = 500 WEEKS — the DUK lesson). DAYS = trading sessions, converted to the chart's bar size at draw time (500 days on weekly = 100 bars; the line label shows the conversion) — the same line whatever bar size you view"><option value="b">bars</option><option value="d">days</option></select><select id="indMode" style="font-size:11px;display:none" title="RATIO = the relationship itself (stock ÷ benchmark), parameter-free — its level is arbitrary, its shape and trailing percentile are the content (the gold/silver reading). ROLL % = its N-bar rate of change (the 'roll bars' box), zero = keeping pace."><option value="ratio">ratio</option><option value="roll">roll %</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -1522,6 +1522,42 @@ function swingBreakSeries(highs, los, closes, thrPct) {
   }
   return out;
 }
+function swingTrailSeries(highs, los, closes, thrPct) {
+  // swing break WITH a peak-anchored trailing stop — a SEPARATE indicator ("i want to keep the swing
+  // break with atr"), so both can sit on one chart and disagree visibly. Entries identical to
+  // swingBreakSeries (close > latest confirmed swing high). The exit floor is the RATCHETED max of
+  // (a) the structure floor (latest confirmed swing low) and (b) peak-close-since-entry × (1 − θ(i)) —
+  // it can only ever RISE within a trade, which also removes swing break's widen-on-lower-low quirk.
+  // Targets the measured defect (TTD rode +60% and settled −2.3%: dd −39.6% of give-back); the known
+  // cost is cutting monsters early (MU's +91.8% lived through −39.1%). Returns {sig, stop} — the stop
+  // is drawn as a line, because a stop you can't see is a stop you can't reason about.
+  const sw = swingLines(highs || closes, los || closes, thrPct);
+  const N = closes.length, out = new Array(N).fill(null), stopA = new Array(N).fill(null);
+  const thrAt = i => Array.isArray(thrPct) ? thrPct[i] : (thrPct != null ? thrPct / 100 : null);
+  let s = -1, peak = null, stop = null;
+  for (let i = 0; i < N; i++) {
+    const p = closes[i];
+    if (p == null) { out[i] = s; stopA[i] = s === 1 ? stop : null; continue; }
+    if (s === 1) {                                 // long: raise the floor, then test it (exit first, like swingBreakSeries's sell-first rule)
+      if (p > peak) { peak = p; }
+      const th = thrAt(i), trail = th != null ? peak * (1 - th) : null;
+      let f = stop != null ? stop : -Infinity;
+      if (sw.pl[i] != null && sw.pl[i] > f) { f = sw.pl[i]; }
+      if (trail != null && trail > f) { f = trail; }
+      stop = f === -Infinity ? null : f;
+      if (stop != null && p < stop) { s = -1; peak = null; stop = null; }
+    } else if (sw.ph[i] != null && p > sw.ph[i]) { // flat: same entry as swing break (an exit bar never re-buys the same bar)
+      s = 1; peak = p;
+      const th = thrAt(i);
+      let f = -Infinity;
+      if (sw.pl[i] != null && sw.pl[i] > f) { f = sw.pl[i]; }
+      if (th != null && p * (1 - th) > f) { f = p * (1 - th); }
+      stop = f === -Infinity ? null : f;
+    }
+    out[i] = s; stopA[i] = s === 1 ? stop : null;
+  }
+  return { sig: out, stop: stopA };
+}
 function swingTradeRects(sig, closes) {           // buy-flip -> sell-flip spans for the trade rectangles: PURE (sig + closes -> rects) so
   const out = []; let buy = null;                 // rigged sequences can pin it. p0/p1 are the FLIP closes — the same prices the ▲/▼ marks sit
   for (let t = 1; t < closes.length; t++) {       // on — so the rectangle IS the outcome of the marked trade, not a re-derivation that could drift.
@@ -1562,14 +1598,18 @@ function buildOverlays(ctx) {
     else if (d.key === "kama") { lines.push({ name: "KAMA" + pn(d), arr: kamaSeries(bars, rp(d)), color: d.color, w: 1.3 }); }
     else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(bars, hn), color: d.color, w: 1.3 }); }   // window-relative
     else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(bars, d.period), color: d.color, w: 1.3 }); }
-    else if (d.key === "swbreak" && ctx.marks) {   // (threshold resolution shared with the swings branch below via _chipThr)  // the chip's ▲/▼ + dotted day-lines, emitted HERE so every path (daily, intraday, weekly/monthly)
-      const thrP = _chipThr(d, ctx.highs, ctx.los, bars);
-      const sig = swingBreakSeries(ctx.highs, ctx.los, bars, thrP);   // gets them from the same code — the daily-only version of this was exactly the per-path
-      for (let t = 1; t < bars.length; t++) {                           // divergence the one-time-state refactor exists to prevent
+    else if ((d.key === "swbreak" || d.key === "swtrail") && ctx.marks) {   // (threshold resolution shared with the swings branch below via _chipThr)
+      const thrP = _chipThr(d, ctx.highs, ctx.los, bars);   // the chip's ▲/▼ + dotted day-lines, emitted HERE so every path (daily, intraday, weekly/monthly)
+      const trail = d.key === "swtrail";           // gets them from the same code — the daily-only version of this was exactly the per-path
+      const res = trail ? swingTrailSeries(ctx.highs, ctx.los, bars, thrP) : null;   // divergence the one-time-state refactor exists to prevent
+      const sig = trail ? res.sig : swingBreakSeries(ctx.highs, ctx.los, bars, thrP);
+      const cUp = trail ? "#7ad1ff" : "#22d3ee", cDn = trail ? "#ffb454" : "#ff4dd2";   // the trail variant wears its own colors so both chips on one chart stay tellable-apart
+      if (trail) { lines.push({ name: "trail stop " + _chipThrLabel(d, thrP), arr: res.stop, color: "#ffb454", w: 1, dash: "3,3" }); }   // a stop you can't see is a stop you can't reason about; the line is the RATCHET made visible
+      for (let t = 1; t < bars.length; t++) {
         if (bars[t] == null || sig[t] === sig[t - 1]) { continue; }
         const up = sig[t] === 1;
-        ctx.marks.push({ t, v: bars[t], dir: up ? "up" : "down", color: up ? "#22d3ee" : "#ff4dd2", ind: d.id });
-        ctx.vmarks.push({ t, color: up ? "#22d3ee" : "#ff4dd2", dash: "4,3", ind: d.id });
+        ctx.marks.push({ t, v: bars[t], dir: up ? "up" : "down", color: up ? cUp : cDn, ind: d.id });
+        ctx.vmarks.push({ t, color: up ? cUp : cDn, dash: "4,3", ind: d.id });
       }
       if (ctx.trects) { for (const tr of swingTradeRects(sig, bars)) {   // buy->sell outcome rectangles, same shared-builder guarantee as the marks.
         const R = ctx.rawBars || bars;
@@ -2843,6 +2883,7 @@ function indSeries(d, inst) {                    // the numeric output series of
   if (d.key === "streak") { return streakSeries(inst, d.period, d.tol == null ? 1 : d.tol); }
   if (d.key === "swings") { return swingLines(inst.h || px, inst.l || px, _chipThr(d, inst.h, inst.l, px)).zig; }   // the zigzag polyline on the wicks (hindsight labeling — not signal-listed)
   if (d.key === "swbreak") { return swingBreakSeries(inst.h, inst.l, px, _chipThr(d, inst.h, inst.l, px)); }
+  if (d.key === "swtrail") { return swingTrailSeries(inst.h, inst.l, px, _chipThr(d, inst.h, inst.l, px)).sig; }
   if (d.key === "ema") { return emaSeries(px, d.period); }
   if (d.key === "sma") { return smaSeries(px, d.period); }
   if (d.key === "kama") { return kamaSeries(px, d.period); }
@@ -2917,6 +2958,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
   if (d.key === "swings") { return "swings " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }   // the period box holds k (xATR mode) or the reversal % (legacy)
   if (d.key === "swbreak") { return "swing break " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
+  if (d.key === "swtrail") { return "swing break+trail " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
 }
 function srcLabel(src) {
@@ -2939,7 +2981,7 @@ function indUsesW(d) {                            // does this indicator's timin
   return false;
 }
 function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense); poly is causal, so deriv chains off it are backtest-safe
-  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak"].includes(d.key));   // cmf is zero-centered, so a ">0" rule makes sense; streak and swbreak are already +1/-1 state
+  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swtrail"].includes(d.key));   // cmf is zero-centered, so a ">0" rule makes sense; streak/swbreak/swtrail are already +1/-1 state
   $("sigPick").innerHTML = '<option value="">off</option>' +
     cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
   $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
@@ -4450,14 +4492,15 @@ function drawStock(t, i, a, b, legs) {
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
   _ensureFullInst(t);                              // masked member -> background full-history fetch; the chart upgrades in place when it lands
   const inst = chartInst(t); if (!inst || !inst.px) { return; }
+  if (inst.synth && isIntraday()) { $("stockInterval").value = "1D"; $("status").textContent = t + ": a group average is built from daily closes — intraday bars n/a (weekly/monthly aggregation works)"; }   // loud reset, never a silent fetch-and-fail for "⌀…" minutes
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
-    : t + (inst.name ? "  " + inst.name : "") + (inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+    : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, daily-rebalanced, index base 100. Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.${inst.clu ? " Peers (" + inst.clu.note + ", " + dates[inst.clu.wa] + "→" + dates[inst.clu.wb] + "): " + inst.clu.members.join(" ") : ""}">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : inst.own === "rclu" ? "cluster[" + (inst.clu ? inst.clu.members.length : "?") + "] β" + (inst.betas || [""])[0] + " " + (inst.clu ? dates[inst.clu.wa].slice(2) + "→" + dates[inst.clu.wb].slice(2) : "") : ({rsub:(SUBSEC_OF[t]||"subsector"),rsec:(inst.sector||"sector"),rspy:"SPY"})[inst.own]} · own moves</span>` : "");
-  $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name
+  $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.members ? "\n" + inst.members.join(" ") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
-  const _canWatch = !(_quiz && !_quiz.revealed);     // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove)
+  const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt/monitor.txt — "⌀…" is not a ticker any server can resolve
   $("watchAdd").style.display = _canWatch ? "" : "none";
   if (_canWatch) {
     const wa = $("watchAdd");
@@ -4647,13 +4690,13 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "sma", "kama", "vwema"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // period counts trading DAYS, converted to the chart's bar size at draw time (overlay MAs only — subpane indicators stay in bars)
-  if ((key === "swings" || key === "swbreak") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
+  if ((key === "swings" || key === "swbreak" || key === "swtrail") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-const IND_PARAM = { ema: "period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
+const IND_PARAM = { ema: "period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swtrail: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
   const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
   const vsK = ["rspy", "rbeta", "rsec", "rsub"].includes(v);
@@ -4661,14 +4704,14 @@ $("indType").addEventListener("change", () => {
   $("indPeriod").style.display = p ? "" : "none";
   $("indPeriodLbl").style.display = p ? "" : "none";
   $("indPeriodLbl").textContent = p || "";
-  const swType = v === "swings" || v === "swbreak";
+  const swType = v === "swings" || v === "swbreak" || v === "swtrail";
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
   else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
   $("indUnit").style.display = (["ema", "sma", "kama", "vwema"].includes(v) || swType) ? "" : "none";   // bars/days unit: overlay MAs; xATR/% for swings — subpane indicators (RSI/CMF) stay bar-native
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   $("indMode").style.display = vsK ? "" : "none";   // ratio-vs-roll mode belongs to the vs family alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
-  if ((v === "swings" || v === "swbreak") && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 2; }   // the box means k (typical days of reversal) in xATR mode, or a percent in % mode — 2 is the sane k default
+  if (swType && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 2; }   // the box means k (typical days of reversal) in xATR mode, or a percent in % mode — 2 is the sane k default
   if ((v === "rspy" || v === "rbeta" || v === "rsec" || v === "rsub") && (+$("indPeriod").value < 2 || +$("indPeriod").value > 252)) { $("indPeriod").value = 21; }   // rolling window in bars — a month by default
   const spec = v === "rspec";                      // the preset select is SHARED: MACD lengths, or the spectrum's benchmark — repopulated per type
   if (spec) { $("indPreset").innerHTML = '<option value="rsec">vs sector</option><option value="rsub">vs subsector</option><option value="rspy">vs SPY</option><option value="rbeta">vs mkt β</option>'; }
@@ -5481,7 +5524,10 @@ function loadView() {
     _applyView();
     _intraViewWant = (s.ivw && typeof s.ivw.a === "number") ? { a: s.ivw.a, b: s.ivw.b } : null;   // after _applyView — land on the remembered intraday bars once they load
   }
-  if (selectedTicker && !(INSTR[selectedTicker] && INSTR[selectedTicker].px)) { fetchTicker(selectedTicker); }   // a session-fetched extra isn't in data.js after a reload — re-fetch it (cache-first) instead of silently showing no chart
+  if (selectedTicker && !(INSTR[selectedTicker] && INSTR[selectedTicker].px)) {
+    if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking Polygon for "⌀…"
+    else { fetchTicker(selectedTicker); }           // a session-fetched extra isn't in data.js after a reload — re-fetch it (cache-first) instead of silently showing no chart
+  }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   syncStrategyInd();                                          // make sure the strategy's own MACD is on the chart after a restore too
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
@@ -7268,8 +7314,18 @@ function render() {
   const secColor = v => colorKey !== "return" ? "#cfd6de"
                       : (v == null || Math.abs(v) < 0.001) ? "#9aa3ad"
                       : v > 0 ? "#13c08a" : "#f0455a";
+  const cluMembers = (nm, tight) => _cmv.nodes.filter(p => gname(tight ? _cmv.tName : _cmv.cName, tight ? p.ti : p.gi) === nm).map(p => p.t);
+  const hdrAvg = (d, tight) => {                   // header click -> chart the group's equal-weight average. A cluster header charts the FULL cluster (the economic object), never the drawn intersection-with-a-sector slice; a GICS header charts the sector's leaves as displayed
+    const nm = d.data.name; if (nm === "other") { return; }   // "other" = not co-moving: a grab bag, not a group — its average would claim a structure the matrix denies
+    if (tight != null) { chartGroupAvg(nm, cluMembers(nm, tight), "co-move " + (_cmv.wlbl || "")); }
+    else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
+  };
+  const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven")) ? (gmode === "comovet") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
   const secG = svg.append("g").selectAll("text").data(root.children || []).join("text")
-     .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11);
+     .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
+     .style("cursor", d => d.data.name === "other" ? null : "pointer")
+     .on("click", (e, d) => hdrAvg(d, secTight));
+  secG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window" : d.data.name + " — click: chart the group's equal-weight average (⌀)");
   secG.append("tspan").text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
   secG.filter(d => (d.x1 - d.x0) > 115).append("tspan").attr("dx", 6)
      .style("fill", d => secColor(secMean(d)))
@@ -7277,12 +7333,14 @@ function render() {
                                   : fmt(colorKey, secMean(d)));
   if (giOf) {                                      // empirical-subsector headers (depth 2): the cluster's hub name, dimmer + smaller than sector headers
     const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub)).join("text")
-       .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0");
+       .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0")
+       .style("cursor", d => d.data.name === "other" ? null : "pointer")
+       .on("click", (e, d) => hdrAvg(d, gmode === "comoven"));   // depth-2 headers are cluster names: broad in `cluster` mode, tight cores in `comoven`
     subG.append("tspan").text(d => (d.x1 - d.x0) > 52 ? d.data.name : "");
     subG.filter(d => (d.x1 - d.x0) > 110).append("tspan").attr("dx", 5)
        .style("fill", d => secColor(secMean(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, secMean(d)));   // the group's own aggregate, same reading as the sector's
     subG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window (or below the coverage floor)"
-       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (_cmv.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap)");
+       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (_cmv.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap) · click: chart the FULL cluster's equal-weight average (⌀)");
   }
   if (_mapSub && !giOf) {                          // STATUS only (the control is the labeled `group` select on the pane bar — "when you write a ui
     const tg = svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 10).attr("fill", "#ffb454")
@@ -7581,6 +7639,24 @@ function _instFromDaily(d) {                       // align a /daily payload ont
   const bis = ds => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };
   const earn = (d.earnDates || []).map(ds => { const i = DI.has(ds) ? DI.get(ds) : bis(ds); return (i > 0 && i < N) ? i - 0.5 : null; }).filter(x => x != null);   // gap before the reaction session
   return { t: d.t, name: d.name, sector: d.sector, shares: d.shares, mcap: d.mcap, px, o, h, l, vol, vw, mfm, earn, extra: true };
+}
+function chartGroupAvg(name, mem, srcLbl) {        // a treemap group header -> a chartable synthetic instrument: the equal-weight average of the members' closes (daily-rebalanced index, base 100). MEMBERS-ONLY series (the same masked arrays the clustering reads); per-date the mean skips names without data, so early history averages whoever existed — and <2 contributors is an honest null gap, never a 1-stock "average". No volume, no real OHLC (o=h=l=c): ATR-family thresholds degrade to close-to-close range, which is the truth of an average.
+  mem = (mem || []).filter(t => INSTR[t] && INSTR[t].px);
+  if (mem.length < 2) { $("status").textContent = "⌀ " + name + ": fewer than 2 members with data"; return; }
+  const N = dates.length, px = new Array(N).fill(null), insts = mem.map(t => INSTR[t]);
+  let v = null;
+  for (let i = 1; i < N; i++) {
+    let s = 0, c = 0;
+    for (const x of insts) { const a2 = x.px[i - 1], b2 = x.px[i]; if (a2 > 0 && b2 > 0) { s += b2 / a2 - 1; c++; } }
+    if (c >= 2) { if (v == null) { px[i - 1] = 100; v = 100; } v *= 1 + s / c; px[i] = v; }   // base bar = 100 at the first date with >=2 priced members; a mid-history coverage gap pauses compounding and resumes from the held level
+  }
+  const key = "⌀" + name;                     // membership is a SNAPSHOT at click time — re-clicking the header after a window change rebuilds it
+  INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · members-only series",
+                 sector: srcLbl ? "co-move" : name, px, o: px.slice(), h: px.slice(), l: px.slice(),
+                 vol: null, vw: null, mfm: null, earn: [], extra: true, synth: true, members: mem.slice() };
+  _stockKey = "";                                  // same key, new arrays: the redraw memo must not eat the rebuild
+  chartAtCursor(key);
+  $("status").textContent = "⌀ " + name + " — equal-weight avg of " + mem.length + ": " + mem.join(" ");
 }
 function fetchTicker(q) {                          // any-symbol search: daily bars + ref + earnings via the server (cache-first); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock
   _fetchWant = q; _fetchErr = null;

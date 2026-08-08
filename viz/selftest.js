@@ -491,6 +491,31 @@
            : ("ident=" + ident + " repaint=" + repaint + " calm=" + calm + " wild=" + wild + " fixedBlind=" + fixedBlind));
   });
 
+  // 15j — swing break+trail: the peak-anchored ratchet exit, pinned where it MUST disagree with plain
+  // swing break. The rig: breakout at 112, monotone run to 200, then a SLOW fade to 150 that never
+  // touches the structure floor (94) — swing break stays long the whole way; the trail exits when the
+  // close crosses peak×(1−10%) = 180. Also pinned: identity on a path where the trail never binds
+  // before the structure break fires, and the stop's RATCHET (never decreases while long).
+  await step("swing break+trail: ratchet exits the give-back", async () => {
+    const highs = [100, 111, 101, 96, 113, 126, 141, 161, 181, 201, 186, 176, 161, 151];
+    const los = [99, 109, 95, 94, 105, 124, 139, 159, 179, 199, 183, 173, 158, 148];
+    const px = [100, 110, 100, 95, 112, 125, 140, 160, 180, 200, 185, 175, 160, 150];
+    const sb = swingBreakSeries(highs, los, px, 10);
+    const tr = swingTrailSeries(highs, los, px, 10);
+    const buyTogether = sb[4] === 1 && tr.sig[4] === 1;                    // both enter on the same break of the 111 swing high
+    const disagree = sb[13] === 1 && tr.sig[10] === 1 && tr.sig[11] === -1;   // fade to 150: swing break rides it (floor 94 never hit); the trail exits at 175 < 180
+    let ratchet = true, prev = -Infinity;
+    for (let i = 4; i <= 10; i++) { if (tr.stop[i] == null || tr.stop[i] < prev - 1e-9) { ratchet = false; } else { prev = tr.stop[i]; } }
+    const stopAtPeak = Math.abs(tr.stop[9] - 180) < 1e-9;                  // at the 200 peak the ratchet sits exactly at 200×0.9
+    const own2 = [101, 102, 103, 130, 104, 103, 102, 102, 103, 104, 113, 131, 132, 95];   // the 15b rig: the crash breaks BOTH the floor and the trail on the same bar
+    const los2 = [99, 100, 101, 105, 96, 95, 94, 90, 95, 96, 99, 100, 120, 80];
+    const px2 = [100, 101, 102, 112, 100, 99, 98, 101, 100, 102, 110, 131, 125, 85];
+    const ident = swingBreakSeries(own2, los2, px2, 10).join(",") === swingTrailSeries(own2, los2, px2, 10).sig.join(",");
+    log(buyTogether && disagree && ratchet && stopAtPeak && ident, "swing break+trail: ratchet exits the give-back",
+        (buyTogether && disagree && ratchet && stopAtPeak && ident) ? "same entry · trail out at 180 while swing break rides to 150 · ratchet monotone · crash-path identical"
+        : ("buy=" + buyTogether + " disagree=" + disagree + " ratchet=" + ratchet + " stop9=" + (tr.stop[9] || "?") + " ident=" + ident));
+  });
+
   // 15d — ratio mode of the vs family: the geometric compound must TELESCOPE to the true ratio
   // (that exactness is the whole reason it exists — the arithmetic form is a first-order
   // approximation that drifts compounded), and the percentile rank must place a value honestly.
@@ -591,6 +616,61 @@
     const off = document.querySelectorAll("#map .leaf").length === leaves0 && headCount() === 0;
     log(heads > 3 && leaves1 === leaves0 && saved === "cluster" && off, "treemap: co-move subsector dividers",
         heads + " group headers · leaves " + leaves0 + "→" + leaves1 + " (conserved=" + (leaves1 === leaves0) + ") · saved=" + saved + " · off restores=" + off);
+  });
+
+  // 15k — treemap header ⌀ averages: (a) rigged construction — two injected members with returns
+  // known by construction: mean(+10%,+30%)=+20% then mean(+20%,−20%)=0, so the index must read
+  // 100→120→120 from a base bar of 100, with a NULL (not a 1-stock "average") where only one member
+  // has data; (b) the REAL control — a click on a cluster header <text> in `cluster` grouping must
+  // land a "⌀… group" chart, and the watchlist/monitor buttons must hide (a synthetic name must
+  // never be offered a path into watchlist.txt).
+  await step("treemap headers: click charts the ⌀ group average", async () => {
+    const selWas = selectedTicker, chartWas = _dockOpen.chart, N = dates.length;
+    const mk = vals => { const p = new Array(N).fill(null); vals.forEach((v2, k) => { p[N - vals.length + k] = v2; }); return p; };
+    INSTR["_T1"] = { t: "_T1", px: mk([50, 100, 110, 132, 132]) };
+    INSTR["_T2"] = { t: "_T2", px: mk([100, 130, 104, 104]) };
+    chartGroupAvg("rig grp", ["_T1", "_T2"], null); paint();
+    const rp = INSTR["⌀rig grp"] ? INSTR["⌀rig grp"].px : [];
+    const rigOk = rp[N - 5] == null && rp[N - 4] === 100 && Math.abs(rp[N - 3] - 120) < 1e-9
+      && Math.abs(rp[N - 2] - 120) < 1e-9 && Math.abs(rp[N - 1] - 120) < 1e-9;
+    const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
+    const watchHid = $("watchAdd").style.display === "none" && $("monAdd").style.display === "none";
+    // (b) the real header path in co-move (NESTED) — BOTH depths, and through the browser's own
+    // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
+    // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses
+    // pointer-events entirely — .sector-label{pointer-events:none} shipped invisible to exactly
+    $("mapGroup").value = "comoven"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const s = t2.querySelector("tspan"); return s && / group$/.test(s.textContent.trim()); });
+    const t0k = Date.now();
+    while (Date.now() - t0k < 120000 && !(grpTexts("text.sector-label").length && grpTexts("text:not(.sector-label)").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
+      await new Promise(r => setTimeout(r, 500));
+    }
+    const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression
+      box.style.pointerEvents = "none";             // the suite's OWN log box is harness scaffolding no real user has — in the squashed pane it shadows most of the map and elementFromPoint returned IT (first run's fail). Exempting only the box: an APP element covering a header still fails honestly
+      try {
+        for (const el of cands.slice(0, 6)) {
+          const r = el.querySelector("tspan").getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (hit && (hit === el || el.contains(hit))) { hit.dispatchEvent(new MouseEvent("click", { bubbles: true })); return true; }
+        }
+        return false;
+      } finally { box.style.pointerEvents = ""; }
+    };
+    const clickDepth = sel => {
+      if (!hitClick(grpTexts(sel))) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
+      paint();
+      const key = selectedTicker || "", ci = INSTR[key];
+      const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("co-move");
+      if (ci) { delete INSTR[key]; }
+      return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + ")" };
+    };
+    const d1 = clickDepth("text.sector-label"), d2 = clickDepth("text:not(.sector-label)");   // broad territory header, then a tight-core header inside one
+    delete INSTR["_T1"]; delete INSTR["_T2"]; delete INSTR["⌀rig grp"];
+    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
+    selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; paint();
+    log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
+        (rigOk ? "rig 100→120→120, 1-member bar null" : "rig px " + [rp[N - 5], rp[N - 4], rp[N - 3], rp[N - 2]].join(",")) +
+        " · shown=" + rigShown + " watchHidden=" + watchHid + " · broad " + d1.note + " · tight " + d2.note);
   });
 
   // 15h — sync windows: the REAL checkbox makes the chart the master. Asserts the dependent
