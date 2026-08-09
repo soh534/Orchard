@@ -538,23 +538,41 @@
     let panOk = false, causOk = false, note = "no PIT series (universe/membership?)";
     if (inst && inst.pit) {
       const NB = dates.length, bars = [200, 700, 1300, 1900, NB - 1];
-      const snap = () => bars.map(b => { const p = chartInst(tk).px[b]; return p == null ? "null" : p.toPrecision(17); }).join("|");
-      const base0 = snap();
+      // BOTH probes below were TAUTOLOGIES in the first version and could not fail for ANY implementation:
+      // the pan check re-read chartInst's memo (index.html:5178 — a key with no window in it, never
+      // invalidated, so _pitInst ran ONCE and four "different windows" compared an object to itself), and
+      // the causality check re-derived the very bounds _pitInst used to fill vintOf. Replaced with (1) a
+      // memo WIPE before every read, so each snapshot is a genuine recompute, and (2) corrupting the
+      // FUTURE and demanding the past not move — which is the property, measured instead of restated.
+      const wipe = () => { for (const k in _pitSeries) { delete _pitSeries[k]; } _stockKey = ""; };
+      const snapAt = list => { wipe(); const i2 = chartInst(tk); return list.map(b => { const p = i2.px[b]; return p == null ? "null" : p.toPrecision(17); }).join("|"); };
+      const base0 = snapAt(bars);
       panOk = true;
       for (const v of [{ a: 0, b: 300 }, { a: 900, b: 1100 }, { a: NB - 40, b: NB - 1 }, { a: 1500, b: 2100 }]) {
         stockView = { a: v.a, b: v.b }; paint();
-        if (snap() !== base0) { panOk = false; }
+        if (snapAt(bars) !== base0) { panOk = false; }
       }
-      let viol = 0, seen = 0;
-      for (let t = 0; t < NB; t++) {                                                        // the vintage in force at t must have ENDED before t, and be the NEWEST such
-        const k = inst.pit.vintOf[t];
-        if (k < 0) { continue; }
-        seen++;
-        if (!(inst.pit.vints[k].v < t)) { viol++; }
-        if (k + 1 < inst.pit.vints.length && inst.pit.vints[k + 1].v < t) { viol++; }
+      const CUT = Math.min(NB - 60, 1800), pastB = bars.filter(b => b < CUT), futB = bars.filter(b => b >= CUT);
+      const basePast = snapAt(pastB), baseFut = snapAt(futB);
+      const src = _fullInst[tk] || INSTR[tk], savePx = src.px.slice();     // the SAME base chartInst reads, or the corruption would be a no-op and the probe would pass blind
+      let ownPast = null, ownFut = null;
+      try {                                                                // every restore rides a FINALLY: a suite that corrupts prices must not be ABLE to leave them
+        for (let i = CUT; i < NB; i++) { if (src.px[i] != null) { src.px[i] *= 1.5; } }   // corrupted when an assertion throws (this repo already ate a watchlist entry once)
+        ownPast = snapAt(pastB); ownFut = snapAt(futB);
+      } finally { src.px = savePx; }
+      let peer = null, peerPast = null;                                    // a PEER's future must not leak backwards either (the composite is the other half of the fit)
+      if (inst.clu && inst.clu.members) { peer = inst.clu.members.find(m => INSTR[m] && INSTR[m].px) || null; }
+      if (peer) {
+        const sp = INSTR[peer].px.slice();
+        try {
+          for (let i = CUT; i < NB; i++) { if (INSTR[peer].px[i] != null) { INSTR[peer].px[i] *= 1.5; } }
+          peerPast = snapAt(pastB);
+        } finally { INSTR[peer].px = sp; }
       }
-      causOk = viol === 0 && seen > 100;
-      note = "pan-stable over 4 windows=" + panOk + " · " + seen + " bars, " + viol + " causality violations · " + inst.pit.vints.length + " vintages from " + dates[inst.pit.first];
+      const restored = snapAt(pastB) === basePast && snapAt(futB) === baseFut;   // leave the universe EXACTLY as found — a suite that corrupts data must prove it put it back
+      const liveProbe = ownFut !== baseFut;                                // the corruption must actually MOVE something, or "the past didn't change" proves nothing
+      causOk = ownPast === basePast && liveProbe && (peer ? peerPast === basePast : true) && restored && pastB.length >= 3;
+      note = "pan-stable over 4 recomputes=" + panOk + " · future×1.5 from " + dates[CUT] + ": past frozen=" + (ownPast === basePast) + " (peer " + (peer || "none") + "=" + (peer ? peerPast === basePast : "n/a") + "), probe live=" + liveProbe + ", restored=" + restored + " · " + inst.pit.vints.length + " vintages from " + dates[inst.pit.first];
     }
     if (wasView) { stockView = wasView; }
     $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
@@ -564,6 +582,59 @@
     log(ok, "PIT ÷cluster: pan-stable + causal",
         ok ? "flat-peers identity · 2x-peers beta 2 / residual 0 · own bar excluded · " + note
            : ("flat=" + flatOk + " 2x=" + twoOk + " selfExcluded=" + selfOk + " · " + note));
+  });
+
+  // 15i3 — ÷ lenses are CLOSES-ONLY instruments (o/h/l undefined by design: a residual has no honest
+  // intrabar extremes). Every overlay that reads intrabar range must therefore be GATED, or it derefs
+  // undefined and takes the entire draw down with it. This shipped in ea2be8e: coil + ANY ÷ lens threw
+  // "Cannot read properties of undefined" and left the chart blank, and the suite was structurally
+  // blind to it because the baseline forces ownMode=raw for the whole run. So: turn every range-reading
+  // overlay ON at once, then walk EVERY ÷ option and demand a clean draw from each.
+  await step("÷ lenses survive every overlay", async () => {
+    const boxes = ["showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend"];
+    const wasBox = {}, wasOwn = $("ownMode").value, wasSel = selectedTicker, wasChart = _dockOpen.chart;
+    if (!(wasSel && INSTR[wasSel] && INSTR[wasSel].px)) {                  // a lens needs a subject; pick a full-history member so no lens is starved of bars
+      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);
+      if (cand) { selectedTicker = cand.t; }
+    }
+    _dockOpen.chart = true; _stockKey = ""; render();
+    for (const id of boxes) { if ($(id)) { wasBox[id] = $(id).checked; if (!$(id).checked) { click($(id)); } } }   // REAL clicks: these are the user's checkboxes
+    const errs2 = [];
+    const onE = e => errs2.push(String(e.message || e.error).slice(0, 70));
+    window.addEventListener("error", onE);
+    const bad = [], opts = [...$("ownMode").options].map(o => o.value).filter(v => v !== "raw");
+    for (const v of opts) {
+      $("ownMode").value = v; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
+      let threw = null;
+      try { _stockKey = ""; render(); } catch (e) { threw = String(e.message || e).slice(0, 44); }
+      if (threw) { bad.push(v + " THREW: " + threw); }
+      else if (!_stockKey.length) { bad.push(v + " no draw (drawStock aborted)"); }   // _stockKey is set at the END of the redraw block, so an abort leaves it empty
+      else {                                        // NO LOOKAHEAD, per lens: corrupt the FUTURE and the past must not move. ÷all shipped a full-sample
+        const tkL = selectedTicker, NB = dates.length, CUT = Math.min(NB - 60, 1800);   // fit (2019 bars drawn with 2025's betas) until 2026-08-09 — this is what keeps it dead
+        const wipeL = () => { for (const k in _ownCache) { delete _ownCache[k]; } for (const k in _pitSeries) { delete _pitSeries[k]; } for (const k in _pairSeries) { delete _pairSeries[k]; } _stockKey = ""; };
+        const snapL = list => { wipeL(); const i2 = chartInst(tkL); return list.map(b => i2.px[b] == null ? "n" : i2.px[b].toPrecision(15)).join("|"); };
+        const pastL = [300, 900, 1400, 1799].filter(b => b < CUT), futL = [1801, NB - 1].filter(b => b >= CUT);
+        const b0 = snapL(pastL), f0 = snapL(futL);
+        const srcL = _fullInst[tkL] || INSTR[tkL], saveL = srcL.px.slice();
+        let p1 = null, f1 = null;
+        try {
+          for (let i = CUT; i < NB; i++) { if (srcL.px[i] != null) { srcL.px[i] *= 1.5; } }
+          p1 = snapL(pastL); f1 = snapL(futL);
+        } finally { srcL.px = saveL; }               // restore rides a finally — never the happy path
+        if (p1 !== b0) { bad.push(v + " LOOKAHEAD: future moved the past"); }
+        else if (f1 === f0) { bad.push(v + " probe blind: corrupting the future changed nothing"); }
+        else if (snapL(pastL) !== b0) { bad.push(v + " data not restored"); }
+        wipeL();
+      }
+    }
+    window.removeEventListener("error", onE);
+    for (const id of boxes) { if ($(id) && $(id).checked !== wasBox[id]) { click($(id)); } }
+    $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
+    selectedTicker = wasSel; _dockOpen.chart = wasChart; _stockKey = ""; paint();
+    const ok = !bad.length && !errs2.length;
+    log(ok, "÷ lenses: every overlay draws, no lens sees its future",
+        ok ? opts.length + " lenses × " + boxes.length + " overlays clean · future×1.5 left every past bar frozen in all " + opts.length
+           : (bad.join(" · ") || "uncaught: " + errs2[0]).slice(0, 88));
   });
 
   // 15j — swing break+trail: the peak-anchored ratchet exit, pinned where it MUST disagree with plain
@@ -746,6 +817,43 @@
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
         (rigOk ? "rig 100→120→120, 1-member bar null" : "rig px " + [rp[N - 5], rp[N - 4], rp[N - 3], rp[N - 2]].join(",")) +
         " · shown=" + rigShown + " watchHidden=" + watchHid + " · broad " + d1.note + " · tight " + d2.note);
+  });
+
+  // 15L — ego treemap: the charted stock's own neighbourhood, as of the CURSOR date. Pins the three
+  // things that make it honest rather than decorative: the focus FOLLOWS the chart, the crowd is a
+  // per-bar fact (a different cursor date must give a different set — an "as of today" set drawn on a
+  // scrubbed map is exactly the ÷cluster badge mistake), and under "co-move weight" the AREA RATIO
+  // equals the WEIGHT RATIO (the min-max normalisation every other metric uses would stretch any band
+  // onto 100:1 — dramatic and false for a metric whose point is "this is the share being subtracted").
+  await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
+    const wasG = $("mapGroup").value, wasS = $("sizeMetric").value, wasSel = selectedTicker, wasI = +$("slider").value;
+    const pick = t => { selectedTicker = t; _stockKey = ""; paint(); };
+    $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input"));
+    pick("MSFT");
+    const tickers = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean).map(d => d.data.row.s.t);
+    const msft = tickers();
+    pick("AMAT");
+    const amat = tickers();
+    const follows = msft.length > 1 && amat.length > 1 && msft.join() !== amat.join() && msft.includes("MSFT") && amat.includes("AMAT") && !amat.includes("MSFT_NEVER");   // PRESENT, not first: territories are sorted by area, so the focus tile is not necessarily leaf 0 (the first version of this check asserted position and failed a working feature)
+    const sl = $("slider");                          // the SAME focus at a different cursor date must re-strike the crowd
+    sl.value = Math.max(300, Math.floor(dates.length * 0.25)); sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
+    const past = tickers();
+    sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
+    const perBar = past.length > 0 && past.join() !== amat.join();
+    $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); _stockKey = ""; paint();
+    const ds = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean)
+      .map(d => ({ c: d.data.row.ego ? d.data.row.ego.c : null, a: (d.x1 - d.x0) * (d.y1 - d.y0) })).filter(x => x.c != null && x.a > 0).sort((x, y) => y.a - x.a);
+    let honest = false, note2 = "no weighted tiles";
+    if (ds.length >= 3) {
+      const ar = ds[0].a / ds[ds.length - 1].a, wr = ds[0].c / ds[ds.length - 1].c;
+      honest = Math.abs(ar - wr) / wr < 0.15;       // area ratio tracks weight ratio (rasterisation/padding gives a few % slack)
+      note2 = "area " + ar.toFixed(2) + "x vs weight " + wr.toFixed(2) + "x";
+    }
+    $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
+    $("sizeMetric").value = wasS; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
+    selectedTicker = wasSel; _stockKey = ""; paint();
+    log(follows && perBar && honest, "ego treemap: follows the chart, per-bar crowd, honest areas",
+        "follows chart=" + follows + " (MSFT " + msft.length + " tiles, AMAT " + amat.length + ") · per-bar crowd=" + perBar + " (" + past.length + " at an earlier cursor) · " + note2);
   });
 
   // 15h — sync windows: the REAL checkbox makes the chart the master. Asserts the dependent
