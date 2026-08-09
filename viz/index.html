@@ -256,7 +256,7 @@
   <div class="grp">
     <label>group</label>
     <select id="mapGroup" title="how the treemap territories divide. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). No market cap, no GICS in any grouping or naming decision.">
-      <option value="sector">sectors</option>
+      <option value="ego">ego — charted stock's crowd</option><option value="sector">sectors</option>
       <option value="cluster">sectors + subsectors</option>
       <option value="comove">co-move (broad)</option>
       <option value="comovet">co-move (tight)</option>
@@ -346,7 +346,7 @@
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
-    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — divide every bar (O/H/L/C/VWAP) by the benchmark's cumulative return index, anchored at the stock's FIRST bar: the price path with the tide removed. What remains is the stock's own movement — every indicator (swings, swing break, EMA, Signal test) operates on the tide-free candles. Daily/weekly/monthly views; intraday stays raw. Volume stays raw; P/E readouts use the REAL price."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rsub">÷ subsector</option><option value="rsec">÷ sector</option><option value="rspy">÷ SPY</option></select>
+    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — divide every bar (O/H/L/C/VWAP) by the benchmark's cumulative return index, anchored at the stock's FIRST bar: the price path with the tide removed. What remains is the stock's own movement — every indicator (swings, swing break, EMA, Signal test) operates on the tide-free candles. Daily/weekly/monthly views; intraday stays raw. Volume stays raw; P/E readouts use the REAL price."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
@@ -639,6 +639,9 @@ for (const [k, m] of Object.entries(METRICS)) {
     document.getElementById(sel).appendChild(o);
   }
 }
+METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true,   // SIZE-only: the share of the ÷pairwise subtraction each name carries. Meaningless outside ego grouping — the row filter supplies the value, so fn/live are never consulted there
+                fn: () => 1, live: () => 1 };
+{ const o = document.createElement("option"); o.value = "cmw"; o.textContent = METRICS.cmw.label; document.getElementById("sizeMetric").appendChild(o); }   // SIZE only: colouring by it would just restate the grouping
 document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
 let _snap = { rows: null, at: 0, busy: false };    // whole-market live snapshot for the "today · LIVE" window (server caches 55s; we poll every minute while the window is on)
@@ -2610,6 +2613,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         const vt = opts.pit.vints[opts.pit.vintOf[t]], bt = opts.pit.betaAt[t];
         html += `<br><span style="color:#9aa3ad">peers @ ${vt.date} \u00b7 ${vt.members.length} names \u00b7 \u03b2 ${bt == null ? "\u2014" : bt.toFixed(2)}${vt.note === "cluster" ? "" : " \u00b7 " + vt.note}</span>`;
       }
+      if (opts.pair && opts.pair.nAt) {             // ÷pairwise: the neighbourhood is re-struck every bar, so the COUNT in force here is the honest per-bar disclosure
+        const cn = opts.pair.nAt[t], bt = opts.pair.betaAt[t];
+        html += `<br><span style="color:#9aa3ad">${cn} co-mover${cn === 1 ? "" : "s"} ≥ ${opts.pair.cut.toFixed(2)} · β ${bt == null ? "—" : bt.toFixed(2)}${cn < LENS_MIN_PEERS ? " · too few — bar left blank" : ""}</span>`;
+      }
       if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
         if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null) { continue; }
         const tp = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100;
@@ -4504,7 +4511,7 @@ function drawStock(t, i, a, b, legs) {
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
     : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, daily-rebalanced, index base 100. Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
-      + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.${inst.own === "rclu" ? _pitBadgeTitle(inst) : ""}">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : inst.own === "rclu" ? _pitBadge(inst) : ({rsub:(SUBSEC_OF[t]||"subsector"),rsec:(inst.sector||"sector"),rspy:"SPY"})[inst.own]} · own moves</span>` : "");
+      + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.${inst.own === "rclu" ? _pitBadgeTitle(inst) : inst.own === "rpair" ? _pairBadgeTitle(inst) : ""}">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : inst.own === "rclu" ? _pitBadge(inst) : inst.own === "rpair" ? _pairBadge(inst) : "SPY"} · own moves</span>` : "");
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.members ? "\n" + inst.members.join(" ") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt/monitor.txt — "⌀…" is not a ticker any server can resolve
@@ -4589,7 +4596,8 @@ function drawStock(t, i, a, b, legs) {
     const priceOpts = useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                     : useCurves ? { lines, markers, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } }
                                 : { lines, markers };
-    if (inst.pit) { priceOpts.pit = inst.pit; }   // daily bar space only — the weekly/monthly aggregation has its own indices
+    if (inst.pit) { priceOpts.pit = inst.pit; }
+    if (inst.pair) { priceOpts.pair = inst.pair; }   // per-bar peer COUNT in the crosshair: with membership re-struck daily, a badge naming only today's set would repeat the ÷cluster mistake   // daily bar space only — the weekly/monthly aggregation has its own indices
     if (_swRects.length) { priceOpts.trades = _swRects; }   // buy->sell outcome rectangles (shared builder). NOT filtered when the Signal test is on: it has no rectangle counterpart, so nothing doubles — its fills sit @next-open, the chip's rect edges at flip closes, and both being visible is the honest picture of that gap
     priceOpts.profile = profile; priceOpts.profile2 = profile2; priceOpts.vpLoading = vpLoading;
     priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each profile bar into buy-initiated (green) / sell-initiated (red); the $ ledgers use the same dim-total + net-overlay reading
@@ -4602,7 +4610,7 @@ function drawStock(t, i, a, b, legs) {
     const pinSpan = _pinSpanDay();
     priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
     let shades = $("showConsol").checked ? consolSpansView(px, inst.h, inst.l, sa, sb) : [];   // scale-relative consolidation shading
-    if ($("showCoil").checked && inst.vol) { shades = shades.concat(coilSpansView(px, inst.h, inst.l, inst.vol, sa, sb)); }   // volume+range contraction (VCP coil)
+    if ($("showCoil").checked && inst.vol && inst.h) { shades = shades.concat(coilSpansView(px, inst.h, inst.l, inst.vol, sa, sb)); }   // volume+range contraction (VCP coil) — needs REAL intrabar range: a ÷ residual is closes-only (h/l undefined), and coilSpansView derefs h[k] unguarded, so this crashed the whole draw; a coil measured off zero-width bars would be invented anyway
     if ($("showSetup").checked && inst.o && inst.vol) { const ss = setupSignals(inst.o, px, inst.h, inst.l, inst.vol, sa, sb); shades = shades.concat(ss.spans); for (const mk of ss.marks) { markers.push(mk); } }   // breakout setups + break arrows
     if ($("showAbsorb").checked && inst.o && inst.vol) { shades = shades.concat(absorbSpansView(inst.o, px, inst.h, inst.l, inst.vol, sa, sb)); }
     if (!shades.length) { shades = null; }
@@ -4860,10 +4868,8 @@ const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126, "1Y": 252 }
 let _fullInst = {}, _fullBusy = new Set(), _startPending = null;   // CHART-ONLY full-history overlay: data.js NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that), but the chart shows the STOCK, not the index seat (the TSLA report: "start" landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle). The full /daily series overlays for chart use only; everything universe-facing keeps reading INSTR.
 const _ownCache = {};
 function _benchRets(kind, inst) {                  // the benchmark's DAILY return stream for the own-moves division
-  if (kind === "rsub") { const g = SUBSEC_OF[inst.t]; return g ? groupRets(g) : null; }
-  if (kind === "rsec") { return inst.sector ? sectorRets(inst.sector) : null; }
   if (kind === "rspy") { const spy = BENCH.SPY && BENCH.SPY.px; return spy ? dates.map((_, i) => _dRet(spy, i)) : null; }
-  return null;
+  return null;                                     // ÷sector / ÷subsector removed 2026-08-09: both DECLARED the peer group (GICS label / our hand-written subsectors.js) AND assumed beta=1, so the dose was as unmeasured as the grouping. ÷cluster discovers the group and fits the dose; ÷all still uses these two as FACTORS, but at fitted betas.
 }
 function _ownAllFactors(base) {                    // the HIERARCHICAL factor stack:
   const N = base.px.length;                        // f1 = market, f2 = sector beyond market, f3 = subsector beyond sector, each removed at the stock's
@@ -4880,33 +4886,44 @@ function _ownAllFactors(base) {                    // the HIERARCHICAL factor st
     f2[i] = (sec && sec[i] != null && m != null) ? sec[i] - m : null;
     f3[i] = (grp && grp[i] != null && sec && sec[i] != null) ? grp[i] - sec[i] : null;
   }
-  // OLS betas via 3x3 normal equations over days where everything is finite (f3 absent -> 2 factors)
+  // ROLLING OLS betas via KxK normal equations fitted STRICTLY on the trailing LENS_LOOK bars ending at
+  // i-1 (f3 absent -> 2 factors). This replaces a FULL-SAMPLE fit that applied betas estimated from all
+  // history to every bar — a genuine lookahead: a 2019 bar was drawn using 2025's relationships, so the
+  // chart claimed to show what you could have seen when you could not have seen it. The sums are kept
+  // incrementally (add bar i-1, drop bar i-1-LOOK), so this costs one KxK solve per bar.
   const use3 = f3.some(v => v != null);
   const F = use3 ? [f1, f2, f3] : [f1, f2], K = F.length;
   const A = Array.from({ length: K }, () => new Float64Array(K)), Y = new Float64Array(K);
   let n = 0;
+  const acc = (i, sign) => {                       // add (sign +1) or remove (sign -1) one bar from the window's normal equations
+    if (i < 1 || i >= N || rs[i] == null || F.some(f => f[i] == null)) { return; }
+    n += sign;
+    for (let a2 = 0; a2 < K; a2++) { Y[a2] += sign * F[a2][i] * rs[i]; for (let b2 = 0; b2 < K; b2++) { A[a2][b2] += sign * F[a2][i] * F[b2][i]; } }
+  };
+  const solve = () => {                            // gaussian elimination on a COPY (K<=3); null when the window is rank-deficient or too thin
+    if (n < LENS_MIN_FIT_ALL) { return null; }
+    const M2 = A.map((row, i2) => [...row, Y[i2]]);
+    for (let c = 0; c < K; c++) {
+      let piv = c; for (let r2 = c + 1; r2 < K; r2++) { if (Math.abs(M2[r2][c]) > Math.abs(M2[piv][c])) { piv = r2; } }
+      [M2[c], M2[piv]] = [M2[piv], M2[c]];
+      if (Math.abs(M2[c][c]) < 1e-12) { return null; }
+      for (let r2 = 0; r2 < K; r2++) { if (r2 === c) { continue; } const f = M2[r2][c] / M2[c][c]; for (let c2 = c; c2 <= K; c2++) { M2[r2][c2] -= f * M2[c][c2]; } }
+    }
+    return M2.map((row, i2) => row[K] / row[i2]);
+  };
+  const resid = new Array(N).fill(null), betaAt = new Array(N).fill(null);
+  let last = null, any = false;
   for (let i = 1; i < N; i++) {
-    if (rs[i] == null || F.some(f => f[i] == null)) { continue; }
-    n++;
-    for (let a2 = 0; a2 < K; a2++) { Y[a2] += F[a2][i] * rs[i]; for (let b2 = 0; b2 < K; b2++) { A[a2][b2] += F[a2][i] * F[b2][i]; } }
-  }
-  if (n < 60) { return null; }                     // too little overlap to fit honestly
-  const M2 = A.map((row, i2) => [...row, Y[i2]]);  // gaussian elimination, K<=3
-  for (let c = 0; c < K; c++) {
-    let piv = c; for (let r2 = c + 1; r2 < K; r2++) { if (Math.abs(M2[r2][c]) > Math.abs(M2[piv][c])) { piv = r2; } }
-    [M2[c], M2[piv]] = [M2[piv], M2[c]];
-    if (Math.abs(M2[c][c]) < 1e-12) { return null; }
-    for (let r2 = 0; r2 < K; r2++) { if (r2 === c) { continue; } const f = M2[r2][c] / M2[c][c]; for (let c2 = c; c2 <= K; c2++) { M2[r2][c2] -= f * M2[c][c2]; } }
-  }
-  const beta = M2.map((row, i2) => row[K] / row[i2]);
-  const resid = new Array(N).fill(null);
-  for (let i = 1; i < N; i++) {
-    if (rs[i] == null) { continue; }
+    acc(i - 1, +1); acc(i - 1 - LENS_LOOK, -1);    // the window is [i-LOOK, i-1] — bar i itself NEVER enters its own fit
+    const beta = solve();
+    if (beta == null || rs[i] == null) { continue; }
+    betaAt[i] = beta; last = beta; any = true;
     let v = rs[i];
     for (let a2 = 0; a2 < K; a2++) { if (F[a2][i] != null) { v -= beta[a2] * F[a2][i]; } }
     resid[i] = v;
   }
-  return { resid, beta, use3 };
+  if (!any) { return null; }                       // never enough past to fit honestly anywhere
+  return { resid, beta: last, betaAt, use3 };      // `beta` = the LATEST fit, which is what the badge names (per-bar betas live in betaAt)
 }
 function ownInst(base, kind) {                     // every bar divided by the benchmark's
   const ck = base.t + "|" + kind;                  // cumulative index, ANCHORED at the stock's first bar (fixed — never the viewport). What remains
@@ -4947,7 +4964,24 @@ function ownInst(base, kind) {                     // every bar divided by the b
 // window look-back... all the values should be the same no matter what window i'm looking at") and no
 // bar can see its own future — the discipline the trailing-ATR threshold already follows, applied one
 // level up: to WHO the peers are. The old window-keyed lens re-ground itself on every drag; it is gone.
-const PIT_LOOK = 126, PIT_STRIDE = 21, CLU_CUT = 0.80, PIT_LSKEY = "orchard.pitVint.v1";
+// ===== THE LENS PARAMETERS, in ONE place — every free choice the ÷ lenses and the clustering make.
+// "no magic numbers": each value below is either DERIVED from a calendar fact or is a stated JUDGMENT
+// with its reason. The judgments are unmeasured — that is the honest status, and the sensitivity study
+// (does a conclusion survive LOOK 63/126/252 and CUT 0.15/0.20/0.30?) is what would retire them.
+const SESSIONS_PER_YEAR = 252;                     // NYSE trading days per year — the one calendar FACT here; everything time-shaped is derived from it
+const LENS_LOOK = SESSIONS_PER_YEAR / 2;           // 126 = HALF A YEAR: long enough for a beta to be more than noise, short enough to still describe the current regime. JUDGMENT.
+const LENS_STRIDE = SESSIONS_PER_YEAR / 12;        // 21 = ONE MONTH between peer vintages: membership is re-struck monthly. JUDGMENT (compute cost vs staleness).
+const LENS_MIN_PEERS = 3;                          // fewest PEERS a vintage must find before it may speak for a stock (the composite is a mean — two names is an anecdote). JUDGMENT.
+const LENS_MIN_FIT = 30;                           // fewest past bars that may produce a beta — below this the bar stays NULL (unknown is not zero). JUDGMENT.
+const LENS_MIN_FIT_ALL = 60;                       // the 3-factor stack needs more samples than the 1-factor fit before it may speak. JUDGMENT.
+const CLU_CUT = 0.80;                              // average-linkage cut at DISTANCE 0.80 = average residual correlation 0.20 — "co-moves at all". JUDGMENT.
+const CLU_TIGHT = 0.50;                            // second cut of the SAME dendrogram at correlation 0.50 — "moves nearly together". JUDGMENT.
+const CLU_EDGE = 0.38;                             // pairwise correlation drawn as an edge on the co-move map. DISPLAY ONLY — no computed value depends on it.
+const PAIR_CUT = 0.38;                             // ÷pairwise: fewest correlation a name needs to MSFT-specifically before it may join MSFT's peer set. Inherited from the map's edge threshold, where it was cosmetic — HERE IT IS LOAD-BEARING (it decides what gets subtracted from your prices), so it is the first thing the sensitivity study should sweep. JUDGMENT.
+const CLU_MIN_OVERLAP = 30;                        // fewest shared sessions before two names may be correlated at all. JUDGMENT.
+const CLU_MIN_GROUP = 3;                           // fewest members before a dendrogram group is drawn as a cluster. DISPLAY ONLY.
+const CLU_BLOB_SHARE = 0.18;                       // a "cluster" holding more than this share of the universe is the market itself wearing a cluster's clothes -> greyed as "other". DISPLAY ONLY.
+const PIT_LOOK = LENS_LOOK, PIT_STRIDE = LENS_STRIDE, PIT_LSKEY = "orchard.pitVint.v1";
 const _pitVint = {};                               // "<startDate>|<endDate>" -> { tk:[...], gid:Int32Array }. Keyed by DATES, so appending sessions
 const _pitSeries = {}, _pitPend = {};              // leaves every existing vintage valid — only the newest one is ever added.
 const _pitState = { busy: false, done: 0, total: 0, loaded: false };
@@ -4981,7 +5015,7 @@ function _clusterUniverse(wa, wb) {                // TICKER-INDEPENDENT: one ru
       const zb = Z[b]; let dot = 0, n2;
       if (fa && full[b]) { for (let d = 0; d < TW; d++) { dot += za[d] * zb[d]; } n2 = TW; }   // fast path: both series complete over the window (the usual case) — no mask to accumulate
       else { const mb = NF[b]; n2 = 0; for (let d = 0; d < TW; d++) { dot += za[d] * zb[d]; n2 += ma[d] & mb[d]; } }
-      const dd = 1 - (n2 >= 30 ? Math.max(-1, Math.min(1, dot / n2)) : 0);   // too little overlap to judge -> distance 1, i.e. never a peer
+      const dd = 1 - (n2 >= CLU_MIN_OVERLAP ? Math.max(-1, Math.min(1, dot / n2)) : 0);   // too little overlap to judge -> distance 1, i.e. never a peer
       DM[a * M + b] = dd; DM[b * M + a] = dd;
     }
   }
@@ -5052,7 +5086,7 @@ function _pitTimeline(t, N) {                      // the stock's peer set at ea
     if (ti >= 0) {
       const g = U.gid[ti], mem = [];
       for (let k = 0; k < U.tk.length; k++) { if (U.gid[k] === g && k !== ti) { mem.push(U.tk[k]); } }
-      if (mem.length >= 3) { members = mem; }      // >= 4 names counting the stock itself — fewer is not a group, it is an accident
+      if (mem.length >= LENS_MIN_PEERS) { members = mem; }      // >= 4 names counting the stock itself — fewer is not a group, it is an accident
     }
     if (!members && prev) { members = prev.members; note = "carried from " + prev.date; }
     if (members) { out.push({ v, date: dates[v], members, note }); prev = { members, date: dates[v] }; }
@@ -5073,6 +5107,109 @@ function _pitFit(rs, rp, a, b, look, minN, betaOut, rrOut) {   // PURE rolling O
     if (rs[t] != null && rp[t] != null) { rrOut[t] = rs[t] - beta * rp[t]; }
   }
 }
+// ===== ÷ PAIRWISE: the stock's own NEIGHBOURHOOD, re-struck every single bar =====
+// have nothing to do with each other, which is how MSFT collects 54 "peers" (187 in the 2020 panic).
+// A neighbourhood cannot chain: every member earns its place against THIS STOCK, pairwise. And because
+// only one ROW of the correlation matrix is needed, it rolls incrementally (add the entering bar, drop
+// the leaving one) — O(members) per bar, so per-bar membership is CHEAPER than the monthly vintage grid
+// it replaces, no cache and no cold grind. Causality is unchanged: every window ends at i-1.
+// Peers are WEIGHTED BY CORRELATION rather than counted in/out, so a name drifting across the cut
+// contributes ~0 instead of making the composite jump, and 0.53 evidence outranks 0.39 evidence.
+const _pairSeries = {}, _egoCache = {};
+function egoNeighbors(t, at) {                     // ONE stock's neighbourhood AS OF bar `at` — the exact set ÷pairwise has in force at that bar
+  const N = dates.length, W = LENS_LOOK, hi = Math.min(N - 1, at) - 1, lo = hi - W + 1;   // window ENDS AT at-1, matching the lens bar-for-bar: the map and the chart must never name different peers for the same date
+  if (lo < 1) { return null; }
+  const ck = t + "|" + lo + "|" + hi + "|" + stocks.length;
+  if (_egoCache[ck]) { return _egoCache[ck]; }
+  const self = INSTR[t] || stocks.find(s => s.t === t);
+  if (!self || !self.px) { return null; }
+  const cand = stocks.filter(s => s.px && s.t !== t);
+  const mkt = new Float64Array(N), rself = new Float64Array(N).fill(NaN), rc = [];
+  for (const s of cand) { const r = new Float64Array(N).fill(NaN); for (let i = lo; i <= hi; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } rc.push(r); }
+  for (let i = lo; i <= hi; i++) { let s2 = 0, c = 0; for (const r of rc) { if (r[i] === r[i]) { s2 += r[i]; c++; } } mkt[i] = c ? s2 / c : 0; }
+  for (let i = lo; i <= hi; i++) { const a = self.px[i - 1], b = self.px[i]; if (a > 0 && b > 0) { rself[i] = b / a - 1 - mkt[i]; } }
+  const out = [];
+  for (let k = 0; k < cand.length; k++) {
+    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, n = 0;
+    for (let i = lo; i <= hi; i++) {
+      const x = rself[i], v = rc[k][i];
+      if (x !== x || v !== v) { continue; }
+      const y = v - mkt[i];
+      sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; n++;
+    }
+    if (n < CLU_MIN_OVERLAP) { continue; }
+    const cov = n * sxy - sx * sy, vx = n * sxx - sx * sx, vy = n * syy - sy * sy;
+    const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
+    if (c2 >= PAIR_CUT) { out.push({ t: cand[k].t, c: c2 }); }
+  }
+  out.sort((a, b) => b.c - a.c);
+  const res = { focus: t, at: hi, lo, list: out, wlbl: dates[lo] + " → " + dates[hi] };
+  _egoCache[ck] = res; return res;
+}
+function _pairInst(base, t) {
+  const N = base.px.length, W = LENS_LOOK;
+  const rs = new Array(N).fill(null);
+  for (let i = 1; i < N; i++) { const a = base.px[i - 1], b = base.px[i]; if (a > 0 && b > 0) { rs[i] = b / a - 1; } }
+  const peers = [], praw = [];                     // candidate universe: S&P members other than the stock itself (leave-one-out is structural here)
+  for (const st of stocks) { if (st.px && st.t !== t) { peers.push(st.t); praw.push(st.px); } }
+  const M = peers.length;
+  if (M < 20) { return null; }
+  const mkt = new Float64Array(N);                 // market factor = the cross-sectional mean move; correlations are measured on what SURVIVES it, so "co-moves" never just means "both are stocks"
+  const rk = [];                                   // per-peer RAW returns (the composite subtracts the real tide, market included — the beta sets the dose)
+  for (let k = 0; k < M; k++) {
+    const px = praw[k], r = new Float64Array(N).fill(NaN);
+    for (let i = 1; i < N; i++) { const a = px[i - 1], b = px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } }
+    rk.push(r);
+  }
+  for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = rk[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
+  const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
+  const acc = (i, sign) => {                       // add/remove ONE bar from every pair's running sums; a pair only counts a bar where BOTH names traded
+    if (i < 1 || i >= N || rs[i] == null) { return; }
+    const x = rs[i] - mkt[i];
+    for (let k = 0; k < M; k++) {
+      const v = rk[k][i]; if (v !== v) { continue; }
+      const y = v - mkt[i];
+      Sx[k] += sign * x; Sy[k] += sign * y; Sxx[k] += sign * x * x; Syy[k] += sign * y * y; Sxy[k] += sign * x * y; nn[k] += sign;
+    }
+  };
+  const rp = new Array(N).fill(null), nAt = new Int16Array(N), wsum = new Float64Array(M);
+  let latest = null;
+  for (let i = 1; i < N; i++) {
+    acc(i - 1, +1); acc(i - 1 - W, -1);             // the window is [i-W, i-1]: bar i never helps choose its own peers
+    let sw = 0, sr = 0, cnt = 0, top = null;
+    for (let k = 0; k < M; k++) {
+      const n2 = nn[k];
+      if (n2 < CLU_MIN_OVERLAP) { wsum[k] = 0; continue; }
+      const cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
+      const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
+      const w = c2 >= PAIR_CUT ? c2 : 0;            // below the bar contributes NOTHING; at the bar it contributes almost nothing (no flicker on a name straddling it)
+      wsum[k] = w;
+      if (w > 0) { cnt++; const rv = rk[k][i]; if (rv === rv) { sw += w; sr += w * rv; } }
+    }
+    nAt[i] = cnt;
+    if (cnt >= LENS_MIN_PEERS && sw > 0) { rp[i] = sr / sw; }   // fewer than LENS_MIN_PEERS co-movers -> the bar has NO measurable crowd, and stays null rather than guessing
+    if (i === N - 1) {                              // remember the newest neighbourhood for the badge, with its evidence
+      top = [];
+      for (let k = 0; k < M; k++) { if (wsum[k] > 0) { top.push({ t: peers[k], c: wsum[k] }); } }
+      top.sort((a2, b2) => b2.c - a2.c);
+      latest = top;
+    }
+  }
+  const rr = new Array(N).fill(null), betaAt = new Array(N).fill(null);
+  _pitFit(rs, rp, 1, N - 1, W, LENS_MIN_FIT, betaAt, rr);   // the SAME rolling OLS the other PIT lenses use — one fit routine, one causality guarantee
+  let first = -1;
+  for (let i = 1; i < N; i++) { if (rr[i] != null) { first = i; break; } }
+  if (first < 1) { return null; }
+  const px = new Array(N).fill(null);
+  let v = base.px[first - 1];
+  px[first - 1] = v;
+  for (let i = first; i < N; i++) { if (rr[i] != null) { v *= (1 + rr[i]); px[i] = v; } }   // a bar with no measurable crowd is LEFT NULL (the line breaks) — never carried flat
+  let lb = null;
+  for (let i = N - 1; i >= 0; i--) { if (betaAt[i] != null) { lb = betaAt[i]; break; } }
+  return { ...base, px, o: undefined, h: undefined, l: undefined, vw: undefined,
+           own: "rpair", _raw: base, betas: [lb == null ? "?" : +lb.toFixed(2)],
+           pair: { cut: PAIR_CUT, look: W, first, nAt, betaAt, latest: latest || [] } };
+}
 function _pitInst(base, t) {                       // the drawn series: residual daily returns compounded, anchored on a REAL price
   const N = base.px.length, tl = _pitTimeline(t, N);
   if (!tl.length) { return null; }
@@ -5090,7 +5227,7 @@ function _pitInst(base, t) {                       // the drawn series: residual
       for (const x of insts) { const p0 = x.px[i - 1], p1 = x.px[i]; if (p0 > 0 && p1 > 0) { s2 += p1 / p0 - 1; c++; } }
       if (c >= 2) { rp[i] = s2 / c; }
     }
-    _pitFit(rs, rp, a, b, PIT_LOOK, 30, betaAt, rr);
+    _pitFit(rs, rp, a, b, PIT_LOOK, LENS_MIN_FIT, betaAt, rr);
     for (let i = a; i <= b; i++) { vintOf[i] = k; }
   }
   let first = -1;
@@ -5165,7 +5302,21 @@ function _pitBadgeTitle(inst) {
     + " \u00b7 latest vintage " + c.date + " (" + c.note + "): " + c.members.join(" ")
     + " \u2014 BOUND: the universe clustered at every vintage is TODAY'S S&P 500 membership, so names that have since left the index are missing from old vintages. That is survivorship, and it is a property of the dataset, not of this construction.";
 }
-function ownModeKind() { const el = $("ownMode"); return el && el.value !== "raw" ? el.value : null; }
+function _pairBadge(inst) {                        // the badge names TODAY's neighbourhood and says so — the per-bar count lives in the crosshair, because membership here changes every session
+  const p = inst.pair, n = p.latest.length;
+  return "pairwise ≥" + p.cut.toFixed(2) + " · " + n + " co-mover" + (n === 1 ? "" : "s") + " today · β" + (inst.betas || ["?"])[0];
+}
+function _pairBadgeTitle(inst) {
+  const p = inst.pair, top = p.latest.slice(0, 14).map(x => x.t + " " + x.c.toFixed(2)).join(" ");
+  return " ÷ PAIRWISE: this stock's OWN neighbourhood, not a cluster. A name joins only by correlating ≥ " + p.cut.toFixed(2)
+    + " with THIS STOCK over the trailing " + p.look + " sessions ending the day before the bar — no chaining, so an unrelated name can never arrive via a mutual friend."
+    + " Peers are WEIGHTED BY their correlation, so a name drifting across the cut contributes ~0 instead of jerking the line, and stronger evidence counts for more."
+    + " Membership is re-struck EVERY BAR: hover any bar for the count in force there. A bar with fewer than " + LENS_MIN_PEERS + " co-movers is drawn as a GAP, never guessed."
+    + " Series starts " + dates[p.first] + ". Today: " + (top || "none") + "."
+    + " — BOUNDS: the candidate universe is TODAY'S S&P 500 membership (survivorship, same as every other lens here), and the " + p.cut.toFixed(2)
+    + " cut is a JUDGMENT inherited from the map's edge threshold — it decides what gets subtracted, so it is the first thing a sensitivity sweep should test.";
+}
+function ownModeKind() { const el = $("ownMode"); if (el && !el.value) { el.value = "raw"; } return el && el.value !== "raw" ? el.value : null; }   // a saved view naming a REMOVED lens (÷sector/÷subsector) leaves the select blank — land it on raw rather than showing an empty box
 function chartInst(t) {
   const base = _fullInst[t] || INSTR[t];
   const kind = ownModeKind();
@@ -5181,6 +5332,15 @@ function chartInst(t) {
       const noMember = have && !stocks.some(x => x.t === t);
       if (noMember) { $("status").textContent = t + " is not an S&P 500 member \u2014 \u00f7 cluster measures peers over a members-only universe, so it has no peer group"; }
       return _pitPlaceholder(base, noMember ? "nomember" : "grinding");
+    }
+    if (kind === "rpair") {                          // the stock's own neighbourhood, re-struck per bar. No vintage grid, no cache to warm — the whole
+      const N = base.px.length;                      // series is one incremental pass, so the key is just identity + data shape (no window: panning cannot touch it)
+      const ck = "pair|" + t + "|" + _pitFP() + "|" + N + "|" + PAIR_CUT + "|" + (base === _fullInst[t] ? "full" : "base");
+      if (_pairSeries[ck]) { return _pairSeries[ck]; }
+      const own = _pairInst(base, t);
+      if (own) { _pairSeries[ck] = own; return own; }
+      $("status").textContent = t + ": ÷ pairwise found no co-mover above " + PAIR_CUT.toFixed(2) + " anywhere in its history — showing raw closes (32 of ~495 names have no genuine co-mover in a typical window; that is a fact about the name, not a failure)";
+      return base;
     }
     const own = ownInst(base, kind);
     if (own) { return own; }
@@ -6415,12 +6575,12 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
   const members = Array.from({ length: M }, (_, k) => [k]);
   let tightM = null;                               // the TIGHT partition: a second cut of the SAME dendrogram at avg-corr 0.50. Average-linkage
   for (let step = 0; step < M - 1; step++) {       // min-distance is monotone non-decreasing, so the FIRST merge past 0.50 marks the cut exactly.
-    let ba = -1, bb = -1, bd = 0.80;               // never merge past the cut — stopping early IS the cut
+    let ba = -1, bb = -1, bd = CLU_CUT;               // never merge past the cut — stopping early IS the cut
     for (let a = 0; a < M; a++) {
       if (!alive[a]) { continue; }
       for (let b = a + 1; b < M; b++) { if (alive[b] && DM[a * M + b] < bd) { bd = DM[a * M + b]; ba = a; bb = b; } }
     }
-    if (tightM == null && (ba < 0 || bd > 0.50)) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
+    if (tightM == null && (ba < 0 || bd > CLU_TIGHT)) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
     if (ba < 0) { break; }
     const na = size[ba], nb2 = size[bb];
     for (let k = 0; k < M; k++) {                  // Lance-Williams average-linkage update into slot ba
@@ -6433,14 +6593,14 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
   }
   if (tightM == null) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
   const clusters = [];
-  for (let k = 0; k < M; k++) { if (alive[k] && members[k].length >= 3) { clusters.push(members[k]); } }
+  for (let k = 0; k < M; k++) { if (alive[k] && members[k].length >= CLU_MIN_GROUP) { clusters.push(members[k]); } }
   clusters.sort((x, y) => y.length - x.length);
   // the mega-blob rule from the offline map: if the biggest cluster holds >18% of names it is the
   // rate-sensitive defensive mass — gray it as "other", color the NEXT eight (travel, pharma, defense
   // and friends become visible territories instead of footnotes)
   let colorable = clusters;
   let blobNote = null;
-  if (clusters.length && clusters[0].length > M * 0.18) { blobNote = clusters[0]; colorable = clusters.slice(1); }
+  if (clusters.length && clusters[0].length > M * CLU_BLOB_SHARE) { blobNote = clusters[0]; colorable = clusters.slice(1); }
   // Naming: the group's representative is EARNED FROM THE MATRIX \u2014 the medoid, the member with the
   // highest mean correlation to its groupmates. It was the biggest MARKET CAP until 2026-08-07
   // ("don't depend on pre-information like msft as biggest market cap... the one which has highest
@@ -6461,7 +6621,7 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
   });
   // edges for DRAWING: strong pairs + every node top-2 (nobody floats unexplained)
   const eSet = new Set();
-  for (let a = 0; a < M; a++) { for (let b = a + 1; b < M; b++) { if (C[a * M + b] >= 0.38) { eSet.add(a * M + b); } } }
+  for (let a = 0; a < M; a++) { for (let b = a + 1; b < M; b++) { if (C[a * M + b] >= CLU_EDGE) { eSet.add(a * M + b); } } }
   for (let k = 0; k < M; k++) {
     const ord = [];
     for (let j = 0; j < M; j++) { if (j !== k) { ord.push(j); } }
@@ -7374,10 +7534,38 @@ function render() {
        : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
     : `${rows.length} stocks`;
 
+  // --- EGO: keep only the charted stock's own neighbourhood, as of THE CURSOR DATE (the same set
+  // ÷pairwise has in force at that bar — the map and the chart must never name different peers).
+  // Non-partition by nature: this is one stock's crowd, not a tiling of the market.
+  let ego = null;
+  if ($("mapGroup").value === "ego") {
+    const ft = selectedTicker || _shownStock;
+    ego = ft ? egoNeighbors(ft, i) : null;
+    if (ego) {
+      const w = new Map(ego.list.map(x => [x.t, x.c]));
+      for (let k2 = rows.length - 1; k2 >= 0; k2--) {
+        const t2 = rows[k2].s.t;
+        if (t2 === ft) { rows[k2].ego = { c: 1, self: true }; }
+        else if (w.has(t2)) { rows[k2].ego = { c: w.get(t2), self: false }; }
+        else { rows.splice(k2, 1); }
+      }
+      $("status").textContent = ego.list.length
+        ? "ego: " + ft + "'s crowd as of " + dates[ego.at] + " — " + ego.list.length + " co-mover" + (ego.list.length === 1 ? "" : "s") + " ≥ " + PAIR_CUT.toFixed(2) + " over " + ego.wlbl
+        : "ego: " + ft + " has NO co-mover ≥ " + PAIR_CUT.toFixed(2) + " over " + ego.wlbl + " — that is a fact about the name, not a gap in the data";
+    } else {
+      $("status").textContent = ft ? ("ego: not enough history before " + dates[i] + " to measure " + ft + "'s crowd") : "ego: click a stock first — the crowd is measured around the CHARTED name";
+    }
+  }
+  if (sizeKey === "cmw") {                          // size by co-move WEIGHT: literally how much of the ÷pairwise subtraction each name carries
+    for (const r of rows) { r.sz = r.ego ? r.ego.c : 1; }   // outside ego mode there is no weight — every tile equal, and the label says so
+  }
   // --- SIZE normalization -> treemap area (min-max, optional log) ---
   let sv = rows.map(r => useLog ? Math.log(r.sz) : r.sz);
   const smin = d3.min(sv), smax = d3.max(sv), srange = (smax - smin) || 1;
   rows.forEach((r, k) => r.area = 1 + 99 * (sv[k] - smin) / srange);
+  if (sizeKey === "cmw") {                          // PROPORTIONAL, not min-max stretched: this metric's whole point is that area = share of the ÷pairwise
+    rows.forEach(r => r.area = r.sz);               // subtraction. The min-max normalisation maps ANY range onto 1..100, so a 0.38-0.54 band would have
+  }                                                 // drawn as 100:1 — dramatic and false. Raw weights make the ratio you SEE the ratio that IS.
 
   // --- COLOR scale (diverging around 0, or min-max), red->yellow->green ---
   const cv = rows.map(r => r.cl);
@@ -7424,7 +7612,7 @@ function render() {
   // chart's window rather than declared. A cluster crossing sectors appears as its intersection
   // with each. Same _cmv the co-move pane uses: one clustering in the app, one window rule.
   const gmode = $("mapGroup").value;               // the labeled pane select is the ONE source of truth (persisted via VIEW_IDS)
-  _mapSub = gmode !== "sector";                    // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing)
+  _mapSub = gmode !== "sector" && gmode !== "ego";  // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along
   let giOf = null, tiOf = null;
   if (_mapSub) {
     comoveEnsure();
@@ -7434,7 +7622,12 @@ function render() {
   const gOf = r => gname(_cmv.cName, giOf.has(r.s.t) ? giOf.get(r.s.t) : -1);   // broad cluster (cut at avg-corr 0.20)
   const tOf = r => gname(_cmv.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
   const hier = { children:
-    (gmode === "comove" || gmode === "comovet") && giOf   // flat co-move: broad clusters or tight cores ARE the territories, no GICS anywhere
+    gmode === "ego"                                // the focus alone, then its crowd split by strength of evidence (>=0.50 vs the rest)
+      ? [{ name: (selectedTicker || _shownStock || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(r => ({ value: r.area, row: r })) },
+         { name: "moves nearly together (≥ " + CLU_TIGHT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c >= CLU_TIGHT).map(r => ({ value: r.area, row: r })) },
+         { name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
+        ].filter(g => g.children.length)
+    : (gmode === "comove" || gmode === "comovet") && giOf   // flat co-move: broad clusters or tight cores ARE the territories, no GICS anywhere
       ? [...d3.group(rows, gmode === "comovet" ? tOf : gOf)].map(([name, rs]) =>
           ({ name, children: rs.map(r => ({ value: r.area, row: r })) }))
     : gmode === "comoven" && giOf                  // nested co-move: broad territories, tight cores as blocks inside — both cuts of ONE dendrogram
