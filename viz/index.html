@@ -333,7 +333,7 @@
     <span id="stockTk" class="tkn"></span>
     <span id="quizBar" style="display:none;align-items:center;gap:5px;font-size:12px"></span>
     <span id="stockPeriod" title="visible period — auto-picks the candle size like IBKR (2h→1min, 1D/2D→5min, 1W→15min, 1M→2h, 3M→4h, 6M→daily, 1Y–5Y→weekly, Max→monthly). Scroll to zoom, drag to pan.">period <button data-d="0.31" data-bar="1m">2h</button><button data-d="1" data-bar="5m">1D</button><button data-d="2" data-bar="5m">2D</button><button data-d="5" data-bar="15m">1W</button><button data-d="21" data-bar="2h">1M</button><button data-d="63" data-bar="4h">3M</button><button data-d="126" data-bar="1D">6M</button><button data-d="252" data-bar="1W">1Y</button><button data-d="504" data-bar="1W">2Y</button><button data-d="1260" data-bar="1W">5Y</button><button data-d="0" data-bar="1M">Max</button></span>
-    <span id="stockStep" title="step the visible window back / forward in time by the chosen amount (also ← / → keys); start = jump to the stock's FIRST bar (Home key) — your period and candle size stay put: daily views place the first candle at the RIGHT edge (the ledger-at-birth view; step ▶ to watch history build), intraday views anchor the same window at the birth date (the IPO day's tape — eras older than the minute-data horizon say so instead of switching bars). now = jump back to the latest session (End key). In intraday, stepping/panning past the loaded bars fetches more history."><button id="stepStart">start</button><button id="stepBack">◀</button><select id="stepAmt"><option value="1D">1D</option><option value="1W">1W</option><option value="1M" selected>1M</option><option value="3M">3M</option><option value="1Y">1Y</option><option value="page">page</option></select><button id="stepFwd">▶</button><button id="stepNow">now</button></span>
+    <span id="stockStep" title="step the visible window back / forward in time by the chosen amount (also ← / → keys); start = jump to the stock's FIRST bar (Home key) — your period and candle size stay put: daily views place the first candle at the RIGHT edge (the ledger-at-birth view; step ▶ to watch history build), intraday views anchor the same window at the birth date (the IPO day's tape — eras older than the minute-data horizon say so instead of switching bars). now = jump back to the latest session (End key). In intraday, stepping/panning past the loaded bars fetches more history."><button id="stepStart">start</button><button id="stepBack">◀</button><select id="stepAmt"><option value="1D">1D</option><option value="1W">1W</option><option value="1M" selected>1M</option><option value="3M">3M</option><option value="6M">6M</option><option value="1Y">1Y</option><option value="page">page</option></select><button id="stepFwd">▶</button><button id="stepNow">now</button></span>
     <span title="view history — ⟨ restores what you were looking at before the last jump (period click, area-select zoom, bar-size change, now, quiz); ⟩ re-applies it. Also Alt+← / Alt+→. Smooth pan/zoom isn't recorded — it's already reversible."><button id="navBackBtn" disabled>⟨</button><button id="navFwdBtn" disabled>⟩</button></span>
     <select id="stockInterval" style="font-size:11px" title="candle size — 1D/1W/1M aggregate daily bars (day/week/month candles); 1h/15m/5m aggregate intraday minute bars over a recent window. The period buttons auto-pick this."><option value="1D">1D</option><option value="1W">1W</option><option value="1M">1M</option><option value="4h">4h</option><option value="2h">2h</option><option value="1h">1h</option><option value="15m">15m</option><option value="5m">5m</option><option value="1m">1m</option></select>
     <button id="yLockBtn" title="freeze the vertical price range — scrub / pan / step left-right without the y-axis rescaling. Click again to release; auto-clears when you switch stocks. Price outside the frozen range clips at the pane edge.">y-lock</button>
@@ -346,7 +346,7 @@
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
-    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — divide every bar (O/H/L/C/VWAP) by the benchmark's cumulative return index, anchored at the stock's FIRST bar: the price path with the tide removed. What remains is the stock's own movement — every indicator (swings, swing break, EMA, Signal test) operates on the tide-free candles. Daily/weekly/monthly views; intraday stays raw. Volume stays raw; P/E readouts use the REAL price."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (window)</option><option value="rsub">÷ subsector</option><option value="rsec">÷ sector</option><option value="rspy">÷ SPY</option></select>
+    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — divide every bar (O/H/L/C/VWAP) by the benchmark's cumulative return index, anchored at the stock's FIRST bar: the price path with the tide removed. What remains is the stock's own movement — every indicator (swings, swing break, EMA, Signal test) operates on the tide-free candles. Daily/weekly/monthly views; intraday stays raw. Volume stays raw; P/E readouts use the REAL price."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rsub">÷ subsector</option><option value="rsec">÷ sector</option><option value="rspy">÷ SPY</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
@@ -1120,19 +1120,20 @@ function holdRet(h, i, PF) {                    // day-i return (i-1 -> i) of ho
 // allowed to hold it. Fills are modeled like real stop orders: intraday at the stop price,
 // or at the open when the day gaps through (so overnight gaps are honestly NOT protected).
 let _atrCache = {};
-function atrSeries(inst) {                       // Wilder ATR(14) from daily H/L/C
-  const hit = _atrCache[inst.t]; if (hit) { return hit; }
+function instKey(inst) { return (inst && inst.own ? inst.own + "\u00f7" : "") + (inst ? inst.t : "?"); }   // a ÷ series keeps the raw TICKER for display, so every ticker-keyed cache must
+function atrSeries(inst) {                       // be told them apart or the derived values silently answer for the raw stock (third
+  const hit = _atrCache[instKey(inst)]; if (hit) { return hit; }   // occurrence of this class — see the residPct note below). Wilder ATR(14) from daily H/L/C.
   const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
   let atr = null; const seed = [];
   for (let i = 1; i < n; i++) {
-    const h = H && H[i], l = L && L[i], pc = px[i - 1];
+    const h = (H && H[i] != null) ? H[i] : px[i], l = (L && L[i] != null) ? L[i] : px[i], pc = px[i - 1];   // closes-only series (÷ own-moves): the close IS the bar — a close-to-close range beats an empty pane
     if (h == null || l == null || pc == null) { out[i] = atr; continue; }
     const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(pc - l));
     if (atr == null) { seed.push(tr); if (seed.length === 14) { atr = seed.reduce((x, y) => x + y) / 14; } }
     else { atr = (atr * 13 + tr) / 14; }
     out[i] = atr;
   }
-  _atrCache[inst.t] = out; return out;
+  _atrCache[instKey(inst)] = out; return out;
 }
 function exitCfg() {
   const s = $("exitStop").value, t = +$("exitTime").value || 0, cool = +$("exitCool").value || 0;
@@ -1953,7 +1954,7 @@ function atrNSeries(inst, N) {               // Wilder ATR(N) from H/L/C — sam
   const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
   let atr = null; const seed = [];
   for (let i = 1; i < n; i++) {
-    const h = H && H[i], l = L && L[i], pc = px[i - 1];
+    const h = (H && H[i] != null) ? H[i] : px[i], l = (L && L[i] != null) ? L[i] : px[i], pc = px[i - 1];   // closes-only series (÷ own-moves): the close IS the bar — a close-to-close range beats an empty pane
     if (h == null || l == null || pc == null) { out[i] = atr; continue; }
     const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(pc - l));
     if (atr == null) { seed.push(tr); if (seed.length === N) { atr = seed.reduce((x, y) => x + y) / N; } }
@@ -2605,6 +2606,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (_earnInfo[t]) { html += ` <span style="color:#b9a6ff">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
+      if (opts.pit && opts.pit.vintOf && opts.pit.vintOf[t] >= 0) {   // WHICH peer set was in force at THIS bar, and the beta fitted from its past
+        const vt = opts.pit.vints[opts.pit.vintOf[t]], bt = opts.pit.betaAt[t];
+        html += `<br><span style="color:#9aa3ad">peers @ ${vt.date} \u00b7 ${vt.members.length} names \u00b7 \u03b2 ${bt == null ? "\u2014" : bt.toFixed(2)}${vt.note === "cluster" ? "" : " \u00b7 " + vt.note}</span>`;
+      }
       if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
         if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null) { continue; }
         const tp = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100;
@@ -2690,7 +2695,7 @@ function residBars(bars, benchRet, kind, geo) {
 }
 // The DAILY residual (the original meaning), cached per stock+kind.
 function residSeries(inst, kind, geo) {
-  const ck = kind + "|" + inst.t + (geo ? "|geo" : ""), hit = _residCache[ck]; if (hit) { return hit; }
+  const ck = kind + "|" + instKey(inst) + (geo ? "|geo" : ""), hit = _residCache[ck]; if (hit) { return hit; }   // instKey: a ÷ chart's residual-of-a-residual must not answer for the raw stock
   const spy = BENCH.SPY && BENCH.SPY.px;
   const bench = kind === "rsec" ? sectorRets(inst.sector) : kind === "rsub" ? (SUBSEC_OF[inst.t] ? groupRets(SUBSEC_OF[inst.t]) : null) : null;
   const out = residBars(inst.px, (i) => (kind === "rsec" || kind === "rsub") ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null), kind, geo);
@@ -4066,17 +4071,18 @@ function macroLines() {
 
 function aggDaily(inst, sa, sb, unit) {           // aggregate daily bars [sa,sb] into weekly ('W') or monthly ('M') OHLCV candles (IBKR-style coarser bars)
   const O = [], H = [], L = [], C = [], V = [], LB = [], SI = [], WV = []; let key = null;   // WV = sum(vwap*vol) per bar -> volume-weighted aggregate VWAP
+  const hs = inst.h || inst.px, ls = inst.l || inst.px, os = inst.o || inst.px;   // closes-only insts (own-moves residuals, ⌀ averages): bucket extremes come from closes — honest for a series whose intrabar is unknowable
   for (let i = sa; i <= sb; i++) {
     const c = inst.px[i]; if (c == null) { continue; }             // skip days with no data (pre-IPO etc.)
     const ds = dates[i];
-    const vol = inst.vol[i] || 0, vwi = (inst.vw && inst.vw[i] != null) ? inst.vw[i] : c;   // per-day VWAP (close fallback)
+    const vol = (inst.vol && inst.vol[i]) || 0, vwi = (inst.vw && inst.vw[i] != null) ? inst.vw[i] : c;   // per-day VWAP (close fallback)
     const k = unit === "M" ? ds.slice(0, 7) : Math.floor((Date.parse(ds + "T00:00:00Z") / 86400000 + 3) / 7);   // month key, or Monday-aligned week bucket
     if (k !== key) {                              // new bar
-      O.push(inst.o[i] != null ? inst.o[i] : c); H.push(inst.h[i]); L.push(inst.l[i]); C.push(c); V.push(vol); WV.push(vwi * vol); LB.push(ds); SI.push(i); key = k;
+      O.push(os[i] != null ? os[i] : c); H.push(hs[i]); L.push(ls[i]); C.push(c); V.push(vol); WV.push(vwi * vol); LB.push(ds); SI.push(i); key = k;
     } else {                                      // extend the current bar
       const j = O.length - 1;
-      if (inst.h[i] != null && (H[j] == null || inst.h[i] > H[j])) { H[j] = inst.h[i]; }
-      if (inst.l[i] != null && (L[j] == null || inst.l[i] < L[j])) { L[j] = inst.l[i]; }
+      if (hs[i] != null && (H[j] == null || hs[i] > H[j])) { H[j] = hs[i]; }
+      if (ls[i] != null && (L[j] == null || ls[i] < L[j])) { L[j] = ls[i]; }
       C[j] = c; V[j] += vol; WV[j] += vwi * vol;
     }
   }
@@ -4402,7 +4408,8 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   let a = 0; for (let j = 0; j < agg.si.length; j++) { if (agg.si[j] <= sa) { a = j; } else { break; } }   // first visible bar = the one containing sa; earlier bars exist only to warm the indicators
   const _unitDays = unit === "1M" ? 21 : 5;        // bucket width in trading days (weekly / monthly)
   if (a === 0 && sa < agg.si[0]) { a = -Math.ceil((agg.si[0] - sa) / _unitDays); }   // the window starts BEFORE the first bucket (a birth view on 1Y+/Max): keep the full period width as NEGATIVE empty slots — the first weekly/monthly candle stays at the very right instead of the frame collapsing to the data
-  const b = agg.n - 1, vm = $("viewMode").value, useCandle = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
+  const b = agg.n - 1, vm = $("viewMode").value, _hasHL = !!(inst.h && inst.l),   // closes-only insts draw a line — candles of close-derived pseudo-extremes would lie (same gate as the daily path)
+        useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && _hasHL, useCurves = vm === "curves" && _hasHL;
   const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: agg.c, color: "#cfd6de", w: 1.2 }];
   const swMarks = [], swVlines = [], swRects = [];   // swing-break chip marks + trade rectangles, emitted by the SHARED overlay builder in this path's own bar space
   lines.push(...buildOverlays({                   // ONE list, shared with the daily + intraday paths
@@ -4497,7 +4504,7 @@ function drawStock(t, i, a, b, legs) {
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
     : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, daily-rebalanced, index base 100. Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
-      + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.${inst.clu ? " Peers (" + inst.clu.note + ", " + dates[inst.clu.wa] + "→" + dates[inst.clu.wb] + "): " + inst.clu.members.join(" ") : ""}">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : inst.own === "rclu" ? "cluster[" + (inst.clu ? inst.clu.members.length : "?") + "] β" + (inst.betas || [""])[0] + " " + (inst.clu ? dates[inst.clu.wa].slice(2) + "→" + dates[inst.clu.wb].slice(2) : "") : ({rsub:(SUBSEC_OF[t]||"subsector"),rsec:(inst.sector||"sector"),rspy:"SPY"})[inst.own]} · own moves</span>` : "");
+      + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.${inst.own === "rclu" ? _pitBadgeTitle(inst) : ""}">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : inst.own === "rclu" ? _pitBadge(inst) : ({rsub:(SUBSEC_OF[t]||"subsector"),rsec:(inst.sector||"sector"),rspy:"SPY"})[inst.own]} · own moves</span>` : "");
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.members ? "\n" + inst.members.join(" ") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt/monitor.txt — "⌀…" is not a ticker any server can resolve
@@ -4582,6 +4589,7 @@ function drawStock(t, i, a, b, legs) {
     const priceOpts = useCandle ? { lines, markers, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                     : useCurves ? { lines, markers, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } }
                                 : { lines, markers };
+    if (inst.pit) { priceOpts.pit = inst.pit; }   // daily bar space only — the weekly/monthly aggregation has its own indices
     if (_swRects.length) { priceOpts.trades = _swRects; }   // buy->sell outcome rectangles (shared builder). NOT filtered when the Signal test is on: it has no rectangle counterpart, so nothing doubles — its fills sit @next-open, the chip's rect edges at flip closes, and both being visible is the honest picture of that gap
     priceOpts.profile = profile; priceOpts.profile2 = profile2; priceOpts.vpLoading = vpLoading;
     priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each profile bar into buy-initiated (green) / sell-initiated (red); the $ ledgers use the same dim-total + net-overlay reading
@@ -4848,7 +4856,7 @@ $("stockPeriod").addEventListener("click", e => {                            // 
   const lim = quizMax(), fl = dataFloor(), avail = lim - fl + 1;             // a click must never be MUTE: when the preset exceeds the stock's whole life the window can't change — say why, or the button feels dead (the VCX report: 6M on a 78d-old name)
   if (!isIntraday() && d !== 0 && Math.ceil(d) >= avail) { $("status").textContent = selectedTicker + " listed " + dates[fl] + " — only " + avail + "d of data, so " + btn.textContent + " shows its whole history (= Max)"; }
 });
-const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "1Y": 252 };       // time-machine stride in trading days ("page" = one full visible span)
+const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126, "1Y": 252 };   // time-machine stride in trading days ("page" = one full visible span) — the SAME rungs as the treemap/co-move window selects (126 = their "6 months"), so every view's time controls speak one ladder
 let _fullInst = {}, _fullBusy = new Set(), _startPending = null;   // CHART-ONLY full-history overlay: data.js NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that), but the chart shows the STOCK, not the index seat (the TSLA report: "start" landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle). The full /daily series overlays for chart use only; everything universe-facing keeps reading INSTR.
 const _ownCache = {};
 function _benchRets(kind, inst) {                  // the benchmark's DAILY return stream for the own-moves division
@@ -4924,121 +4932,255 @@ function ownInst(base, kind) {                     // every bar divided by the b
     scale = i => B[first] / B[i];
   }
   const map = arr => arr ? arr.map((v, i) => v == null ? null : v * scale(i)) : arr;
-  const o = { ...base, px: map(base.px), o: map(base.o), h: map(base.h), l: map(base.l), vw: map(base.vw), own: kind, _raw: base };
+  // CLOSES ONLY: the tide is divided out of daily closes, so a residual has no knowable intrabar
+  // heights seem to be very wide"), and they inflated the trailing ATR on ÷ charts. o/h/l/vw are
+  // explicitly ABSENT (not raw — the spread would smuggle the unscaled wicks back in); every reader
+  // falls back to closes, and the chart renders a close line.
+  const o = { ...base, px: map(base.px), o: undefined, h: undefined, l: undefined, vw: undefined, own: kind, _raw: base };
   if (typeof _betas !== "undefined") { o.betas = _betas; }
   _ownCache[ck] = o; return o;
 }
-const _cluCache = {}, _cluBusy = new Set();
-function _windowClusterPeers(t, wa, wb) {          // "if im looking at a 6 month chart, the divide by clustering should use a 6 month clustering
-  const T2 = wb - wa;                              // result" — average-linkage clustering over EXACTLY the viewed window; the stock's cluster
-  if (T2 < 40) { wa = Math.max(0, wb - 63); }      // becomes its peer set. Windows too short to cluster honestly widen to ~3 months, and the label says so.
-  const uni = stocks.slice();                     // S&P MEMBERS ONLY: extras (KORU, DRAM, VOO...) are ETFs/foreign names — baskets are factors, not peers, and leveraged ones distort beta ("they are not on sp500")
-  const keep = [], R = [], TW = wb - wa;
-  for (const st of uni) {
+// ---- point-in-time (PIT) cluster peers --------------------------------------------------------
+// The peer group is a property of the PAST, never of what you happen to be looking at. Vintages are
+// struck on a fixed grid of ABSOLUTE bar indices; bar t uses the newest vintage that ENDED BEFORE t.
+// So panning can never change a drawn value ("on a particular bar, the value should be based on the
+// window look-back... all the values should be the same no matter what window i'm looking at") and no
+// bar can see its own future — the discipline the trailing-ATR threshold already follows, applied one
+// level up: to WHO the peers are. The old window-keyed lens re-ground itself on every drag; it is gone.
+const PIT_LOOK = 126, PIT_STRIDE = 21, CLU_CUT = 0.80, PIT_LSKEY = "orchard.pitVint.v1";
+const _pitVint = {};                               // "<startDate>|<endDate>" -> { tk:[...], gid:Int32Array }. Keyed by DATES, so appending sessions
+const _pitSeries = {}, _pitPend = {};              // leaves every existing vintage valid — only the newest one is ever added.
+const _pitState = { busy: false, done: 0, total: 0, loaded: false };
+function _clusterUniverse(wa, wb) {                // TICKER-INDEPENDENT: one run serves every name, which is what makes a ~100-vintage grid affordable
+  const TW = wb - wa;                              // (the old per-ticker entry point redid this identical universe work for each stock you charted)
+  const keep = [], R = [], full = [];
+  for (const st of stocks) {                       // S&P MEMBERS ONLY: extras (KORU, DRAM, VOO...) are ETFs/baskets — factors, not peers
     if (!st.px) { continue; }
     const r = new Float64Array(TW); let fin = 0;
-    for (let i = wa + 1; i <= wb; i++) { const a2 = st.px[i - 1], b2 = st.px[i]; const v = (a2 > 0 && b2 > 0) ? Math.log(b2 / a2) : NaN; r[i - wa - 1] = v; if (isFinite(v)) { fin++; } }
-    if (fin >= Math.min(40, TW * 0.8)) { keep.push(st); R.push(r); }
+    for (let i = wa + 1; i <= wb; i++) { const a = st.px[i - 1], b = st.px[i]; const v = (a > 0 && b > 0) ? Math.log(b / a) : NaN; r[i - wa - 1] = v; if (isFinite(v)) { fin++; } }
+    if (fin >= Math.min(40, TW * 0.8)) { keep.push(st.t); R.push(r); full.push(fin === TW); }
   }
   const M = keep.length;
-  const ti = keep.findIndex(x => x.t === t);
-  if (ti < 0 || M < 20) { return null; }
-  const mkt = new Float64Array(TW);
-  for (let d2 = 0; d2 < TW; d2++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][d2]; if (isFinite(v)) { s2 += v; c++; } } mkt[d2] = c ? s2 / c : 0; }
+  if (M < 20) { return null; }
+  const mkt = new Float64Array(TW);                // market factor = the cross-sectional mean move; what survives it is co-movement, not beta-to-the-tape
+  for (let d = 0; d < TW; d++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][d]; if (isFinite(v)) { s2 += v; c++; } } mkt[d] = c ? s2 / c : 0; }
   const Z = [], NF = [];
   for (let k = 0; k < M; k++) {
     const o = new Float64Array(TW), m = new Uint8Array(TW); let mu = 0, c = 0;
-    for (let d2 = 0; d2 < TW; d2++) { const v = R[k][d2]; if (isFinite(v)) { o[d2] = v - mkt[d2]; m[d2] = 1; mu += o[d2]; c++; } }
+    for (let d = 0; d < TW; d++) { const v = R[k][d]; if (isFinite(v)) { o[d] = v - mkt[d]; m[d] = 1; mu += o[d]; c++; } }
     mu /= c || 1; let sd = 0;
-    for (let d2 = 0; d2 < TW; d2++) { if (m[d2]) { sd += (o[d2] - mu) * (o[d2] - mu); } }
+    for (let d = 0; d < TW; d++) { if (m[d]) { sd += (o[d] - mu) * (o[d] - mu); } }
     sd = Math.sqrt(sd / (c || 1)) || 1;
-    for (let d2 = 0; d2 < TW; d2++) { o[d2] = m[d2] ? (o[d2] - mu) / sd : 0; }
+    for (let d = 0; d < TW; d++) { o[d] = m[d] ? (o[d] - mu) / sd : 0; }
     Z.push(o); NF.push(m);
   }
-  const C = new Float32Array(M * M);
-  for (let a2 = 0; a2 < M; a2++) {
-    C[a2 * M + a2] = 1;
-    const za = Z[a2], ma = NF[a2];
-    for (let b2 = a2 + 1; b2 < M; b2++) {
-      const zb = Z[b2], mb = NF[b2];
-      let dot = 0, n2 = 0;
-      for (let d2 = 0; d2 < TW; d2++) { dot += za[d2] * zb[d2]; n2 += ma[d2] & mb[d2]; }
-      const cc = n2 >= 30 ? Math.max(-1, Math.min(1, dot / n2)) : 0;
-      C[a2 * M + b2] = cc; C[b2 * M + a2] = cc;
+  const DM = new Float32Array(M * M);
+  for (let a = 0; a < M; a++) {
+    const za = Z[a], ma = NF[a], fa = full[a];
+    for (let b = a + 1; b < M; b++) {
+      const zb = Z[b]; let dot = 0, n2;
+      if (fa && full[b]) { for (let d = 0; d < TW; d++) { dot += za[d] * zb[d]; } n2 = TW; }   // fast path: both series complete over the window (the usual case) — no mask to accumulate
+      else { const mb = NF[b]; n2 = 0; for (let d = 0; d < TW; d++) { dot += za[d] * zb[d]; n2 += ma[d] & mb[d]; } }
+      const dd = 1 - (n2 >= 30 ? Math.max(-1, Math.min(1, dot / n2)) : 0);   // too little overlap to judge -> distance 1, i.e. never a peer
+      DM[a * M + b] = dd; DM[b * M + a] = dd;
     }
   }
-  const DM = new Float32Array(M * M);
-  for (let a2 = 0; a2 < M; a2++) { for (let b2 = 0; b2 < M; b2++) { DM[a2 * M + b2] = 1 - C[a2 * M + b2]; } }
   const alive = new Uint8Array(M).fill(1), size = new Int32Array(M).fill(1);
   const mem = Array.from({ length: M }, (_, k) => [k]);
-  for (let step = 0; step < M - 1; step++) {
-    let ba = -1, bb = -1, bd = 0.80;
-    for (let a2 = 0; a2 < M; a2++) { if (!alive[a2]) { continue; } for (let b2 = a2 + 1; b2 < M; b2++) { if (alive[b2] && DM[a2 * M + b2] < bd) { bd = DM[a2 * M + b2]; ba = a2; bb = b2; } } }
-    if (ba < 0) { break; }
-    const na = size[ba], nb = size[bb];
-    for (let k = 0; k < M; k++) { if (!alive[k] || k === ba || k === bb) { continue; } const dd2 = (na * DM[ba * M + k] + nb * DM[bb * M + k]) / (na + nb); DM[ba * M + k] = dd2; DM[k * M + ba] = dd2; }
+  const bJ = new Int32Array(M).fill(-1), bD = new Float64Array(M).fill(Infinity);   // per-row nearest neighbour, MEMOIZED: the naive loop rescanned the whole
+  const rowBest = a => {                                                            // M x M matrix on every merge (~58M comparisons, 466ms of the 690ms).
+    let j = -1, d = CLU_CUT;                                                        // Same greedy average-linkage answer, ~20x less work — verified
+    for (let b = 0; b < M; b++) { if (b !== a && alive[b] && DM[a * M + b] < d) { d = DM[a * M + b]; j = b; } }   // identical partitions on 23 ticker x window cases.
+    bJ[a] = j; bD[a] = j >= 0 ? d : Infinity;
+  };
+  for (let a = 0; a < M; a++) { rowBest(a); }
+  for (;;) {
+    let ba = -1, bd = Infinity;
+    for (let a = 0; a < M; a++) { if (alive[a] && bJ[a] >= 0 && bD[a] < bd) { bd = bD[a]; ba = a; } }
+    if (ba < 0) { break; }                         // nothing left below the cut — the partition is final
+    const bb = bJ[ba], na = size[ba], nb = size[bb];
+    for (let k = 0; k < M; k++) {                  // Lance-Williams average-linkage update
+      if (!alive[k] || k === ba || k === bb) { continue; }
+      const dd = (na * DM[ba * M + k] + nb * DM[bb * M + k]) / (na + nb);
+      DM[ba * M + k] = dd; DM[k * M + ba] = dd;
+    }
     mem[ba] = mem[ba].concat(mem[bb]); mem[bb] = null; size[ba] = na + nb; alive[bb] = 0;
-  }
-  let cluster = null;
-  for (let k = 0; k < M; k++) { if (alive[k] && mem[k] && mem[k].includes(ti)) { cluster = mem[k]; break; } }
-  if (cluster && cluster.length >= 4) {
-    return { members: cluster.filter(k => k !== ti).map(k => keep[k].t), note: "cluster", wa, wb };   // LEAVE-ONE-OUT: the stock never benchmarks against itself
-  }
-  const ord = [];
-  for (let j = 0; j < M; j++) { if (j !== ti) { ord.push(j); } }
-  ord.sort((x, y) => C[ti * M + y] - C[ti * M + x]);
-  return { members: ord.slice(0, 10).map(k => keep[k].t), note: "top-10 co-movers (no cluster at this window)", wa, wb };
+    rowBest(ba);
+    for (let k = 0; k < M; k++) {
+      if (!alive[k] || k === ba) { continue; }
+      if (bJ[k] === ba || bJ[k] === bb) { rowBest(k); }                                              // their neighbour merged or moved — recompute honestly
+      else if (DM[k * M + ba] < Math.min(bD[k], CLU_CUT)) { bD[k] = DM[k * M + ba]; bJ[k] = ba; }    // the Math.min with the CUT is load-bearing: a row with NO
+    }                                                                                                // neighbour below the cut carries Infinity, and without the
+  }                                                                                                  // clamp this cheap update accepted ANY distance — which
+  const gid = new Int32Array(M).fill(-1);                                                            // chained the entire universe into one 485-name blob.
+  let g = 0;
+  for (let k = 0; k < M; k++) { if (alive[k] && mem[k]) { for (const j of mem[k]) { gid[j] = g; } g++; } }
+  return { tk: keep, gid, M, groups: g };
 }
-function _cluOwn(base, pr) {                       // the peers' leave-one-out composite over FULL history, β fitted over the WINDOW, residual compounded
-  const N = base.px.length, insts = pr.members.map(m => INSTR[m]).filter(x => x && x.px);
-  if (insts.length < 2) { return null; }
-  const br = new Array(N).fill(null);
-  for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (const x of insts) { const a2 = x.px[i - 1], b2 = x.px[i]; if (a2 > 0 && b2 > 0) { s2 += b2 / a2 - 1; c++; } } if (c >= 2) { br[i] = s2 / c; } }
-  let sxy = 0, sxx = 0, n = 0;
-  for (let i = pr.wa + 1; i <= pr.wb; i++) {       // β over the window only — the regime-local dose, matching the membership's vintage
-    const a2 = base.px[i - 1], b2 = base.px[i];
-    if (!(a2 > 0 && b2 > 0) || br[i] == null) { continue; }
-    const rs = b2 / a2 - 1;
-    sxy += br[i] * rs; sxx += br[i] * br[i]; n++;
+function _pitGrid(N) {                             // vintage END indices, anchored at index 0 so appending sessions never MOVES an existing vintage
+  const out = [];
+  for (let v = PIT_LOOK - 1; v < N - 1; v += PIT_STRIDE) { out.push(v); }
+  return out;
+}
+function _pitFP() { return dates.length + "|" + dates[0] + "|" + stocks.length; }   // the inputs that DECIDE a vintage: calendar shape + universe size
+function _pitKey(wa, wb) { return dates[wa] + "|" + dates[wb] + "|" + stocks.length; }   // a cached vintage self-validates against the calendar AND the universe it was measured on
+function _pitLoadStore() {
+  if (_pitState.loaded) { return; }
+  _pitState.loaded = true;
+  try {
+    const raw = localStorage.getItem(PIT_LSKEY); if (!raw) { return; }
+    const j = JSON.parse(raw);
+    if (j.look !== PIT_LOOK || j.stride !== PIT_STRIDE) { return; }   // the lens changed -> the old vintages mean something else; recompute
+    for (const k in j.v) { _pitVint[k] = { tk: j.v[k].tk, gid: Int32Array.from(j.v[k].g) }; }
+  } catch (e) { /* private mode or corrupt entry: compute in memory instead */ }
+}
+function _pitSaveStore() {
+  try {
+    const v = {};
+    for (const k in _pitVint) { v[k] = { tk: _pitVint[k].tk, g: Array.from(_pitVint[k].gid) }; }
+    localStorage.setItem(PIT_LSKEY, JSON.stringify({ look: PIT_LOOK, stride: PIT_STRIDE, v }));
+  } catch (e) { $("status").textContent = "\u00f7 cluster (PIT): vintages ready but NOT saved to disk (storage full) \u2014 they will be recomputed after a refresh"; }
+}
+function _pitTimeline(t, N) {                      // the stock's peer set at each vintage: leave-one-out, and CARRIED FORWARD when a vintage cannot
+  const out = [];                                  // cluster it (an older peer set is still causal; a newer one never is)
+  let prev = null;
+  for (const v of _pitGrid(N)) {
+    const U = _pitVint[_pitKey(v - PIT_LOOK + 1, v)];
+    if (!U) { break; }                             // the grid is ground oldest-first, so a hole means "not computed yet" — the series is a valid PREFIX
+    let members = null, note = "cluster";
+    const ti = U.tk.indexOf(t);
+    if (ti >= 0) {
+      const g = U.gid[ti], mem = [];
+      for (let k = 0; k < U.tk.length; k++) { if (U.gid[k] === g && k !== ti) { mem.push(U.tk[k]); } }
+      if (mem.length >= 3) { members = mem; }      // >= 4 names counting the stock itself — fewer is not a group, it is an accident
+    }
+    if (!members && prev) { members = prev.members; note = "carried from " + prev.date; }
+    if (members) { out.push({ v, date: dates[v], members, note }); prev = { members, date: dates[v] }; }
   }
-  if (n < 30 || sxx < 1e-12) { return null; }
-  const beta = sxy / sxx;
-  const first = base.px.findIndex(v => v != null);
-  const P = new Float64Array(N); let v = 1;
-  for (let i = 0; i < N; i++) {
-    if (i > first && base.px[i] > 0 && base.px[i - 1] > 0 && br[i] != null) { v *= (1 + (base.px[i] / base.px[i - 1] - 1) - beta * br[i]); }
-    P[i] = v;
+  return out;
+}
+function _pitFit(rs, rp, a, b, look, minN, betaOut, rrOut) {   // PURE rolling OLS: beta fitted on [t-look, t-1] (STRICTLY past), residual return at t.
+  for (let t = a; t <= b; t++) {                               // Extracted so rigged cases can pin it — peers flat => residual is the stock exactly;
+    let sxy = 0, sxx = 0, n = 0;                               // stock == k x peers => beta k and residual 0.
+    for (let i = Math.max(1, t - look); i < t; i++) {
+      const x = rp[i], y = rs[i];
+      if (x == null || y == null) { continue; }
+      sxy += x * y; sxx += x * x; n++;
+    }
+    if (n < minN) { continue; }                                // too little past to fit -> the bar stays null (unknown is not zero)
+    const beta = sxx > 1e-12 ? sxy / sxx : 0;                  // peers did not move at all -> nothing of this bar belongs to them
+    betaOut[t] = beta;
+    if (rs[t] != null && rp[t] != null) { rrOut[t] = rs[t] - beta * rp[t]; }
   }
-  const scale = i => (base.px[i] > 0 ? base.px[first] * P[i] / base.px[i] : 1);
-  const map = arr => arr ? arr.map((x, i) => x == null ? null : x * scale(i)) : arr;
-  return { ...base, px: map(base.px), o: map(base.o), h: map(base.h), l: map(base.l), vw: map(base.vw),
-           own: "rclu", _raw: base, betas: [+beta.toFixed(2)], clu: pr };
+}
+function _pitInst(base, t) {                       // the drawn series: residual daily returns compounded, anchored on a REAL price
+  const N = base.px.length, tl = _pitTimeline(t, N);
+  if (!tl.length) { return null; }
+  const rs = new Array(N).fill(null);
+  for (let i = 1; i < N; i++) { const a = base.px[i - 1], b = base.px[i]; if (a > 0 && b > 0) { rs[i] = b / a - 1; } }
+  const rr = new Array(N).fill(null), betaAt = new Array(N).fill(null), vintOf = new Int32Array(N).fill(-1);
+  for (let k = 0; k < tl.length; k++) {
+    const seg = tl[k], a = seg.v + 1, b = (k + 1 < tl.length ? tl[k + 1].v : N - 1);   // a vintage governs the bars STRICTLY AFTER its own window
+    if (a > b) { continue; }
+    const insts = seg.members.map(m => INSTR[m]).filter(x => x && x.px);
+    if (insts.length < 2) { continue; }
+    const rp = new Array(N).fill(null);            // this vintage's peer composite, back far enough to fit beta at the segment's first bar
+    for (let i = Math.max(1, a - PIT_LOOK); i <= b; i++) {
+      let s2 = 0, c = 0;
+      for (const x of insts) { const p0 = x.px[i - 1], p1 = x.px[i]; if (p0 > 0 && p1 > 0) { s2 += p1 / p0 - 1; c++; } }
+      if (c >= 2) { rp[i] = s2 / c; }
+    }
+    _pitFit(rs, rp, a, b, PIT_LOOK, 30, betaAt, rr);
+    for (let i = a; i <= b; i++) { vintOf[i] = k; }
+  }
+  let first = -1;
+  for (let i = 1; i < N; i++) { if (rr[i] != null) { first = i; break; } }
+  if (first < 1) { return null; }
+  const px = new Array(N).fill(null);
+  let v = base.px[first - 1];                      // anchored on the real price of the bar before the first residual — the level is a real dollar figure
+  px[first - 1] = v;
+  let gaps = 0;
+  for (let i = first; i < N; i++) {
+    if (rr[i] != null) { v *= (1 + rr[i]); px[i] = v; }
+    else if (base.px[i] != null) { gaps++; }       // a bar whose tide we cannot strip is LEFT NULL (the line breaks) rather than carried flat
+  }
+  let lb = null;
+  for (let i = N - 1; i >= 0; i--) { if (betaAt[i] != null) { lb = betaAt[i]; break; } }
+  const last = tl[tl.length - 1];
+  return { ...base, px, o: undefined, h: undefined, l: undefined, vw: undefined,   // closes only — a residual has no honest intrabar extremes
+           own: "rclu", _raw: base, betas: [lb == null ? "?" : +lb.toFixed(2)],
+           clu: { members: last.members, date: last.date, note: last.note, v: last.v },
+           pit: { look: PIT_LOOK, stride: PIT_STRIDE, first, gaps, vints: tl, vintOf, betaAt } };
+}
+function _pitPlaceholder(base, why) {               // while the first vintages grind: the RAW closes as a line, never candles (a shape swap mid-compute
+  const k = base.t + "|" + base.px.length + "|" + (why || "");   // is exactly the flicker that got rejected), badge and status both saying what is missing
+  if (!_pitPend[k]) { _pitPend[k] = { ...base, o: undefined, h: undefined, l: undefined, vw: undefined, own: "rclu", pitPending: why || "grinding" }; }
+  return _pitPend[k];                              // why="nomember": there is nothing to wait for, and saying "measuring…" forever would be a lie
+}
+function _pitHave(N) {                             // how many LEADING vintages of the grid are ready (the series is always a valid oldest-first prefix)
+  let have = 0;
+  for (const v of _pitGrid(N)) { if (_pitVint[_pitKey(v - PIT_LOOK + 1, v)]) { have++; } else { break; } }
+  return have;
+}
+function _pitEnsure() {                            // grind the missing vintages OLDEST-FIRST, one per tick so the UI keeps breathing; then persist
+  _pitLoadStore();
+  const N = dates.length, grid = _pitGrid(N);
+  const missing = grid.filter(v => !_pitVint[_pitKey(v - PIT_LOOK + 1, v)]);
+  _pitState.total = grid.length; _pitState.done = grid.length - missing.length;
+  if (!missing.length || _pitState.busy) { return; }
+  _pitState.busy = true;
+  const step = () => {
+    if (!missing.length) {
+      _pitState.busy = false; _pitSaveStore();
+      $("status").textContent = "\u00f7 cluster (PIT): " + _pitState.total + " peer vintages ready \u00b7 cached, so this is a one-time cost";
+      _stockKey = ""; render(); return;
+    }
+    const budget = performance.now() + 220;        // BATCH to a time budget, not one-per-tick: a BACKGROUND tab throttles setTimeout to ~1/second, so
+    let last = null;                               // per-tick grinding crawled to 1 vintage/sec there (caught while verifying in an unfronted pane)
+    while (missing.length && performance.now() < budget) {
+      const v = missing.shift(), wa = v - PIT_LOOK + 1;
+      const U = _clusterUniverse(wa, v);
+      _pitVint[_pitKey(wa, v)] = U ? { tk: U.tk, gid: U.gid } : { tk: [], gid: new Int32Array(0) };
+      _pitState.done++; last = v;
+    }
+    $("status").textContent = "\u00f7 cluster (PIT): measuring peer vintage " + _pitState.done + "/" + _pitState.total + (last != null ? " (" + dates[last] + ")" : "") + " \u2014 the chart fills in as they land";
+    _stockKey = ""; render();                      // the line grows left-to-right while it works; bars already drawn never change
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 0);
+}
+function _pitBadge(inst) {                         // what the ÷ badge says for this mode
+  if (inst.pitPending === "nomember") { return "cluster (PIT) \u00b7 NO peer group \u2014 " + inst.t + " is outside the members-only universe \u00b7 showing raw closes"; }
+  if (inst.pitPending) { return "cluster (PIT) \u00b7 measuring vintages " + _pitState.done + "/" + _pitState.total + "\u2026"; }
+  const c = inst.clu, part = inst.pit && _pitState.busy ? " \u00b7 " + _pitState.done + "/" + _pitState.total : "";
+  return "cluster (PIT " + PIT_LOOK + "d) \u03b2" + (inst.betas || [""])[0] + " \u00b7 " + (c ? c.members.length + " peers @ " + c.date.slice(2) : "?") + part;
+}
+function _pitBadgeTitle(inst) {
+  if (inst.pitPending === "nomember") { return " \u00f7 cluster discovers peers by clustering the S&P 500 members only (ETFs and baskets are factors, not peers), so a non-member has no peer group to divide out. The RAW closes are drawn instead \u2014 nothing is being hidden or waited for."; }
+  if (!inst.pit) { return " Peer vintages are still being measured \u2014 the RAW close line is showing meanwhile (never candles: the shape must not swap under you)."; }
+  const c = inst.clu, p = inst.pit;
+  return " POINT-IN-TIME peers: every bar uses the newest clustering vintage measured STRICTLY BEFORE it \u2014 a " + p.look
+    + "-session lens re-struck every " + p.stride + " sessions. Panning therefore cannot change a single value, and no bar sees its own future."
+    + " Vintages in force: " + p.vints.length + " \u00b7 series starts " + dates[p.first] + (p.gaps ? " \u00b7 " + p.gaps + " bar(s) with no measurable peer composite (drawn as gaps)" : "")
+    + " \u00b7 latest vintage " + c.date + " (" + c.note + "): " + c.members.join(" ")
+    + " \u2014 BOUND: the universe clustered at every vintage is TODAY'S S&P 500 membership, so names that have since left the index are missing from old vintages. That is survivorship, and it is a property of the dataset, not of this construction.";
 }
 function ownModeKind() { const el = $("ownMode"); return el && el.value !== "raw" ? el.value : null; }
 function chartInst(t) {
   const base = _fullInst[t] || INSTR[t];
   const kind = ownModeKind();
   if (base && kind && !isIntraday()) {             // intraday stays raw: dividing daily benchmarks into minute bars would fake precision
-    if (kind === "rclu") {                         // window-keyed and ASYNC: clustering the viewed window takes ~1-3s — the chart draws raw with a
-      const sv = stockView;                        // status note, then re-renders when the peers land; the cache makes period flips instant to revisit
-      if (!sv) { return base; }
-      const wb = Math.min(base.px.length - 1, sv.b), wa = Math.max(0, sv.a);
-      const ck = "v2|" + t + "|" + wa + "|" + wb;   // v2: peers are members-only now — cached ETF-contaminated sets must not survive
-      const hit = _cluCache[ck];
-      if (hit && hit !== "pending") { return hit; }
-      if (!hit && !_cluBusy.has(ck)) {
-        _cluBusy.add(ck); _cluCache[ck] = "pending";
-        $("status").textContent = "clustering " + dates[wa] + " \u2192 " + dates[wb] + " \u2026";
-        setTimeout(() => {
-          try {
-            const pr = _windowClusterPeers(t, wa, wb);
-            const own = pr ? _cluOwn(base, pr) : null;
-            _cluCache[ck] = own || base;
-            $("status").textContent = own ? ("\u00f7 cluster: " + pr.members.length + " peers over " + dates[pr.wa] + " \u2192 " + dates[pr.wb] + (pr.note !== "cluster" ? " \u00b7 " + pr.note : "")) : (t + ": no clusterable window \u2014 showing raw");
-          } finally { _cluBusy.delete(ck); _stockKey = ""; render(); }
-        }, 30);
-      }
-      return base;
+    if (kind === "rclu") {                         // POINT-IN-TIME peers: a FIXED piece of history. No stockView anywhere in this branch — that
+      const N = base.px.length;                    // absence IS the feature; the old branch keyed everything on the viewed window and re-ground
+      _pitEnsure();                                // the whole curve on every drag.
+      const have = _pitHave(N);
+      const ck = "pit|" + t + "|" + _pitFP() + "|" + N + "|" + have + "|" + (base === _fullInst[t] ? "full" : "base");   // `have` in the key: a growing prefix is a new series, a pan is not
+      if (_pitSeries[ck]) { return _pitSeries[ck]; }
+      const own = have ? _pitInst(base, t) : null;
+      if (own) { _pitSeries[ck] = own; return own; }
+      const noMember = have && !stocks.some(x => x.t === t);
+      if (noMember) { $("status").textContent = t + " is not an S&P 500 member \u2014 \u00f7 cluster measures peers over a members-only universe, so it has no peer group"; }
+      return _pitPlaceholder(base, noMember ? "nomember" : "grinding");
     }
     const own = ownInst(base, kind);
     if (own) { return own; }
@@ -5143,8 +5285,8 @@ function earnBarsFor(inst, t) {                  // join each earnings marker to
 }
 function dataFloor() {                           // the shown stock's first bar of data — from the CHART's instrument (full-history overlay), not the membership-masked one (sectors mode: SPY & the ETFs are full-history, floor = 0)
   if (typeof sectorsMode !== "undefined" && sectorsMode) { return 0; }
-  const inst = chartInst(selectedTicker);
-  const f = (inst && inst.px) ? inst.px.findIndex(v => v != null) : 0;
+  const inst = _fullInst[selectedTicker] || INSTR[selectedTicker];   // RAW, never chartInst(): a ÷ lens's warm-up nulls must not move the time-wall
+  const f = (inst && inst.px) ? inst.px.findIndex(v => v != null) : 0;   // (the stock's life is the stock's; the division is a view of it)
   return Math.max(0, f);
 }
 function bEdgeMin(span, lim) {
@@ -6521,10 +6663,8 @@ function drawComoveView() {
   let rp = null, rpNote = null;                    // the ÷cluster division's ACTUAL peer set,
   if (ownModeKind() === "rclu" && selectedTicker) {   // gold-outlined on the map (and listed in the header badge's tooltip)
     const ci = chartInst(selectedTicker);
-    if (ci && ci.own === "rclu" && ci.clu) {
-      if (ci.clu.wa === _cmv.wa && ci.clu.wb === _cmv.wb) { rp = { t: selectedTicker, set: new Set(ci.clu.members), n: ci.clu.members.length }; }
-      else { rpNote = "÷cluster peers fitted over " + dates[ci.clu.wa].slice(2) + "→" + dates[ci.clu.wb].slice(2) + " — a different window than this map; sync windows to see them"; }   // rings on a mismatched map would silently lie
-    }
+    if (ci && ci.own === "rclu" && ci.clu) { rp = { t: selectedTicker, set: new Set(ci.clu.members), n: ci.clu.members.length, date: ci.clu.date }; }   // the peer set IN FORCE (newest vintage) — the chip names its date, so the rings never imply this map's window
+    else if (ci && ci.pitPending) { rpNote = "÷cluster peer vintages still being measured — the rings appear when they land"; }
   }
   const nb = new Set();
   if (hov >= 0) { for (const e of _cmv.edges) { if (e.a === hov) { nb.add(e.b); } if (e.b === hov) { nb.add(e.a); } } }
@@ -7208,7 +7348,9 @@ function render() {
   $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
     ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
-  $("date").textContent = dates[i];
+  $("date").textContent = liveWin ? "today · LIVE" :                        // the map names its ACTUAL window like the chart names its dates — "i'm able to
+    (colorW > 1 ? dates[Math.max(0, i - colorW + 1)] + " → " : "") + dates[i]   // move to different periods per treemap, chart"; consumers PRINT the window, never imply it
+    + (syncOn() ? " · synced" : "");
   if (dockPresent.rank) { renderRankPanel(i, colorW); }       // leaderboard over the same window the treemap colors by
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)

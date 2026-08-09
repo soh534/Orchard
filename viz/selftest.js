@@ -58,6 +58,7 @@
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
+  if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
   if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
   paint();
 
@@ -75,8 +76,9 @@
     const tiles = [...document.querySelectorAll("#map rect")].filter(r => (+r.getAttribute("width") || 0) > 20);
     const fullHist = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.px && s.px[0] != null; });
     click(fullHist || tiles[Math.floor(tiles.length / 2)]); paint();
-    log(visible($("stockpane")) && $("stockTk").textContent.trim().length > 0, "open chart via tile click", $("stockTk").textContent.trim().split(" ")[0]);
-  });
+    const drew = await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().length > 0, 8000);   // SCHEDULED IS NOT DONE: drawStock lands on a rAF (with a
+    log(drew, "open chart via tile click", $("stockTk").textContent.trim().split(" ")[0] || "chart never drew");   // 700ms backstop), so asserting synchronously after the click raced the
+  });                                                                                                              // draw — on a slow page it failed and took all 13 chart checks with it
 
   // 3 — period button: daily readout with both window gains
   await step("6M period: dates + stock & SPY gains", async () => {
@@ -489,6 +491,79 @@
     log(ok, "trailing swings: identity + causality + adaptivity",
         ok ? "const-vol identity exact · 0 repaints · calm " + calm + " + wild " + wild + " turns vs fixed-8% blind calm"
            : ("ident=" + ident + " repaint=" + repaint + " calm=" + calm + " wild=" + wild + " fixedBlind=" + fixedBlind));
+  });
+
+  // 15i2 — point-in-time ÷cluster. The two properties the construction EXISTS for, and neither can be
+  // established by looking at one chart: (A) a bar's value is the same no matter what window is on
+  // screen —
+  // and (B) no bar's value uses anything from after it. The pure rolling fit is pinned by construction
+  // first (peers flat => the residual IS the stock; stock == 2x peers => beta 2 and residual 0), then
+  // the real series is moved under four wildly different windows and must not shift one digit.
+  await step("PIT ÷cluster: pan-stable + causal", async () => {
+    const N = 400, look = 126, mk = () => ({ b: new Array(N).fill(null), r: new Array(N).fill(null) });
+    const rsA = new Array(N).fill(null), rpA = new Array(N).fill(null);
+    for (let i = 1; i < N; i++) { rsA[i] = ((i * 37) % 11 - 5) / 200; rpA[i] = 0; }        // peers dead flat
+    const oA = mk(); _pitFit(rsA, rpA, 200, N - 1, look, 30, oA.b, oA.r);
+    let flatOk = true;
+    for (let t = 200; t < N; t++) { if (oA.r[t] !== rsA[t] || oA.b[t] !== 0) { flatOk = false; } }
+    const rsB = new Array(N).fill(null), rpB = new Array(N).fill(null);
+    for (let i = 1; i < N; i++) { rpB[i] = ((i * 53) % 17 - 8) / 400; rsB[i] = 2 * rpB[i]; }   // the stock IS 2x its peers
+    const oB = mk(); _pitFit(rsB, rpB, 200, N - 1, look, 30, oB.b, oB.r);
+    let twoOk = true;
+    for (let t = 200; t < N; t++) { if (Math.abs(oB.b[t] - 2) > 1e-12 || Math.abs(oB.r[t]) > 1e-12) { twoOk = false; } }
+    const keepS = rsB[300], keepP = rpB[300];                                              // bar 300 may not enter its OWN fit
+    const before = oB.b[300];
+    rsB[300] = 500; rpB[300] = -500;
+    const oC = mk(); _pitFit(rsB, rpB, 300, 300, look, 30, oC.b, oC.r);
+    rsB[300] = keepS; rpB[300] = keepP;
+    const selfOk = oC.b[300] === before;
+
+    const wasOwn = $("ownMode").value, wasView = stockView ? { a: stockView.a, b: stockView.b } : null;
+    const wasSel = selectedTicker;                               // LEAVE AS FOUND: charting a different name here left the Fundamentals check fetching
+    let tk = selectedTicker || _shownStock;                      // uncached XBRL for a stock the suite never opened, so its memo legitimately rebuilt
+                                                                 // every render and it failed twice. earlier checks (sectors view) clear the selection —
+                                                                 // open one through the REAL search box rather than assuming one is up
+    if (!tk || !INSTR[tk] || !INSTR[tk].px) {                    // box rather than assuming, and pick a FULL-HISTORY member so the vintage grid is complete
+      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);
+      if (cand) {
+        $("search").value = cand.t;
+        $("search").dispatchEvent(new Event("input", { bubbles: true }));
+        $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        paint(); tk = selectedTicker || cand.t;
+      }
+    }
+    $("ownMode").value = "rclu"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
+    await until(() => { const i = chartInst(tk); return i && i.pit && !_pitState.busy; }, 90000);   // the vintage grid is a ONE-TIME cost, then localStorage-cached
+    const inst = chartInst(tk);
+    let panOk = false, causOk = false, note = "no PIT series (universe/membership?)";
+    if (inst && inst.pit) {
+      const NB = dates.length, bars = [200, 700, 1300, 1900, NB - 1];
+      const snap = () => bars.map(b => { const p = chartInst(tk).px[b]; return p == null ? "null" : p.toPrecision(17); }).join("|");
+      const base0 = snap();
+      panOk = true;
+      for (const v of [{ a: 0, b: 300 }, { a: 900, b: 1100 }, { a: NB - 40, b: NB - 1 }, { a: 1500, b: 2100 }]) {
+        stockView = { a: v.a, b: v.b }; paint();
+        if (snap() !== base0) { panOk = false; }
+      }
+      let viol = 0, seen = 0;
+      for (let t = 0; t < NB; t++) {                                                        // the vintage in force at t must have ENDED before t, and be the NEWEST such
+        const k = inst.pit.vintOf[t];
+        if (k < 0) { continue; }
+        seen++;
+        if (!(inst.pit.vints[k].v < t)) { viol++; }
+        if (k + 1 < inst.pit.vints.length && inst.pit.vints[k + 1].v < t) { viol++; }
+      }
+      causOk = viol === 0 && seen > 100;
+      note = "pan-stable over 4 windows=" + panOk + " · " + seen + " bars, " + viol + " causality violations · " + inst.pit.vints.length + " vintages from " + dates[inst.pit.first];
+    }
+    if (wasView) { stockView = wasView; }
+    $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
+    if (selectedTicker !== wasSel) { selectedTicker = wasSel; _stockKey = ""; }   // put the chart back on whatever the run had open
+    paint();
+    const ok = flatOk && twoOk && selfOk && panOk && causOk;
+    log(ok, "PIT ÷cluster: pan-stable + causal",
+        ok ? "flat-peers identity · 2x-peers beta 2 / residual 0 · own bar excluded · " + note
+           : ("flat=" + flatOk + " 2x=" + twoOk + " selfExcluded=" + selfOk + " · " + note));
   });
 
   // 15j — swing break+trail: the peak-anchored ratchet exit, pinned where it MUST disagree with plain
