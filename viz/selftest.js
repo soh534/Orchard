@@ -637,6 +637,61 @@
            : (bad.join(" · ") || "uncaught: " + errs2[0]).slice(0, 88));
   });
 
+  // 15i3 — ego treemap: the two properties it shipped without. (a) NO-FOCUS must not throw: an ego
+  // hierarchy with no territories leaves the ROOT as its own leaf, the leaf renderer dereferenced
+  // root.data.row, and the whole app render died EVERY FRAME — with mapGroup persisted, reloading in
+  // ego mode with nothing charted bricked the app. (b) READING ORDER is by evidence, not area: the
+  // sort ranked territories by size, so whichever band carried more market cap led — AMAT's 13 loose
+  // co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the WEAKEST band read as the headline.
+  await step("ego treemap: survives no focus, reads strongest-first", async () => {
+    const wasGroup = $("mapGroup").value, wasSel = selectedTicker;
+    let threw = null, tiles0 = null;
+    $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true }));
+    try { selectedTicker = null; _shownStock = null; paint(); tiles0 = document.querySelectorAll("#map .leaf").length; }
+    catch (e) { threw = e.message; }
+    const noFocusOk = threw === null && tiles0 === 0;
+    let orderOk = false, note = "no ego crowd to order";
+    const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l && egoNeighbors(x.t, dates.length - 1) && egoNeighbors(x.t, dates.length - 1).list.length >= 6);
+    if (cand) {
+      selectedTicker = cand.t; paint();
+      await until(() => document.querySelectorAll("#map .leaf").length > 3, 6000);
+      // NOT a left-to-right x sweep: a treemap WRAPS tiles into columns, so a 0.59 can sit directly
+      // above a 0.70 at the same x. What the sort actually guarantees, and all that is honest to
+      // assert: bands run strongest-first, and within a band the PLACEMENT SEQUENCE descends by
+      // correlation. Both must hold under either size metric (under market cap the weak band wins on area).
+      const read = () => {
+        const bands = [];
+        for (const el of document.querySelectorAll("#map .leaf")) {
+          const d = d3.select(el).datum(), r = d && d.data && d.data.row;
+          if (!r || !r.ego || !d.parent) { continue; }
+          let b = bands.find(z => z.name === d.parent.data.name);
+          if (!b) { b = { name: d.parent.data.name, x: Infinity, seq: [] }; bands.push(b); }
+          b.x = Math.min(b.x, d.x0); b.seq.push({ c: r.ego.c, i: d.parent.children.indexOf(d) });
+        }
+        for (const b of bands) { b.seq.sort((p, q) => p.i - q.i); }
+        return bands.sort((p, q) => p.x - q.x);
+      };
+      const ok = bs => {
+        if (bs.length < 2) { return false; }
+        const strong = bs.findIndex(b => /0\.50/.test(b.name)), weak = bs.findIndex(b => /0\.38/.test(b.name));
+        if (strong < 0 || weak < 0 || strong > weak) { return false; }            // the tight band must sit LEFT of the loose one
+        for (const b of bs) { for (let i = 1; i < b.seq.length; i++) { if (b.seq[i].c > b.seq[i-1].c + 1e-9) { return false; } } }   // placement descends within each band
+        return true;
+      };
+      const byCap = read(), capOk = ok(byCap);
+      const wasSize = $("sizeMetric").value;
+      $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const byWeight = read(), wtOk = ok(byWeight);
+      $("sizeMetric").value = wasSize; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      orderOk = capOk && wtOk;
+      note = cand.t + ": bands L→R " + byCap.map(b => b.name.replace(/[^0-9.]/g, "") || "focus").join(" ") + " · mcap=" + capOk + " weight=" + wtOk;
+    }
+    selectedTicker = wasSel;
+    $("mapGroup").value = wasGroup; $("mapGroup").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    log(noFocusOk && orderOk, "ego treemap: survives no focus, reads strongest-first",
+        (threw ? "THREW with no focus: " + threw : "no-focus renders " + tiles0 + " tiles") + " · " + note);
+  });
+
   // 15j — swing break+trail: the peak-anchored ratchet exit, pinned where it MUST disagree with plain
   // swing break. The rig: breakout at 112, monotone run to 200, then a SLOW fade to 150 that never
   // touches the structure floor (94) — swing break stays long the whole way; the trail exits when the
