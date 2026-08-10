@@ -161,6 +161,8 @@
   .ddrow .k { color: #9aa3ad; }
   .ddrow .v { float: right; font-variant-numeric: tabular-nums; }
   .ddrow .dd-dates { clear: both; color: #6b7480; font-size: 11px; }
+  .lstog { font-size: 10px; padding: 1px 5px; margin-right: 3px; border-radius: 3px; border: 1px solid #3a4250; background: #171b21; color: #9aa3ad; cursor: pointer; }
+  .lstog.on { background: #24303d; color: #e6e6e6; border-color: #4a5a6b; }
   .trow { padding: 3px 4px; border-radius: 4px; cursor: pointer; }
   .trow:hover { background: #20242b; }
   .trow .tk { font-weight: 600; }
@@ -1088,6 +1090,11 @@ const STRATEGIES = {
     label: "swing break+trail 2\u00d7ATR \u00b7 whole S&P",   // counterpart of the Signal test, which is single-stock BY CONSTRUCTION and can never answer that
     basket: true,
     reb: "daily",                            // the rule can enter or exit any name on any bar — nothing waits for a month end
+    fillClose: true,                         // "the strategy must trade like the indicator" — this basket EXISTS to show how the chip performs, so it fills where
+                                             // the chip fires: at the signal bar's CLOSE (market-on-close), not the next open. With next-open fills the chart's
+                                             // trade box and the ledger disagreed by one bar and ~1.2pp on BALL, and a strategy that trades somewhere other than
+                                             // the picture you are reading cannot answer "how does this indicator do". The cost is stated, not hidden: filling AT
+                                             // the close assumes you can transact at a price you only know as it prints — optimistic by a slippage, never by a bar.
     warmup: () => LENS_LOOK,                 // the trailing-ATR threshold needs its own look-back before any bar may speak
     prep: () => {
       const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l);
@@ -1209,7 +1216,7 @@ function decisions(stratKey, W) {              // held[] is independent of the w
   if (_decKey === k) { return _held; }
   const strat = STRATEGIES[stratKey], N = dates.length;
   const decide = strat.prep ? strat.prep(W) : null;
-  const lag = (stratKey === "signal" && signalExec === "close") ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1)
+  const lag = ((stratKey === "signal" && signalExec === "close") || strat.fillClose) ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1). A fillClose strategy must ALSO drop the lag, or it fills at the right PRICE on the wrong BAR: the two together are what "trade like the indicator" means
   const held = new Array(N).fill(CASH);
   for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - lag) : CASH; }
   _held = held; _decKey = k; return held;
@@ -1224,7 +1231,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
   const N = dates.length;
   let held = decisions(stratKey, W), fills = null, exit = null;
   if (xOn) { const X = applyExits(held); held = X.held; fills = X.fills; exit = { stops: X.nStops, time: X.nTime, whip: X.nWhip }; }
-  const PF = (stratKey === "signal" && signalExec === "close") ? "px" : "o";   // fill price: this-close (same-day) or next-open (t+1)
+  const PF = ((stratKey === "signal" && signalExec === "close") || STRATEGIES[stratKey].fillClose) ? "px" : "o";   // fill price: this-close (same-day) or next-open (t+1)
   const eq = new Array(N).fill(1);             // eq[a]=1; compounds a+1..b; flat outside the window
   for (let i = a + 1; i <= b; i++) {
     let r;
@@ -1243,7 +1250,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
+  _bt = { held, eq, spyEq, PF, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
   _btKey = key;
   return _bt;
 }
@@ -1264,7 +1271,7 @@ function updateHUD(bt, i) {
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "rebalances · " + (STRATEGIES[$("strategy").value].reb || "monthly") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "days holding · rebalanced " + (STRATEGIES[$("strategy").value].reb || "monthly") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -1698,10 +1705,84 @@ function renderTradeList(bt) {
   }
   $("tradesList").innerHTML = html;
 }
+// ===== LEDGER: every buy and sell in time order, newest first, and the strategy's result
+// result of those trades" — a headline number you cannot rebuild from the trades is a number you
+// have to take on faith. The identity that makes it exact: eq[i] = eq[i-1] × Σ(w·r), so ONE name's
+// dollar contribution on day i is eq[i-1]·w·r, and summing those over every name and day gives
+// eq[b]-eq[a] with no remainder. A per-trade PERCENTAGE could never do this — a daily-rebalanced
+// basket funds each name with a share of capital that changes every session, so percentages have no
+// common denominator to add up in. The footer prints the residual against the equity curve; if the
+// ledger ever stops reconciling, that line says so instead of quietly rounding.
+let _ledKey = "", _led = null, _panelList = "holdings";
+function _listToggle(cur) {   // a LABELLED control in the panel header (never an overlay): holdings = what it owns now, ledger = how it got there
+  const b = (k, t) => `<button class="lstog${k === cur ? " on" : ""}" data-list="${k}" title="${k === "holdings" ? "what the strategy owns at the cursor date" : "every buy and sell in time order, newest first, with the strategy's result rebuilt from them"}">${t}</button>`;
+  return b("holdings", "holdings") + b("ledger", "ledger") + " ";
+}
+function ledger(bt) {
+  if (_ledKey === _btKey && _led) { return _led; }
+  const PF = bt.PF || "o", legs = bt.legs || [], byTk = new Map();   // the SAME basis the equity curve compounded — hardcoding "o" here would silently mis-attribute a close-filled strategy
+  legs.forEach((L, k) => { if (!byTk.has(L.ticker)) { byTk.set(L.ticker, []); } byTk.get(L.ticker).push(k); });
+  const pnl = new Float64Array(legs.length);
+  for (let i = bt.a + 1; i <= bt.b; i++) {        // day i's return is earned by the weights held at i-1 — the same convention the equity curve compounds
+    const h = bt.held[i - 1];
+    if (!h || typeof h !== "object") { continue; }
+    const base = bt.eq[i - 1];
+    for (const tk in h) {
+      const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
+      if (!(pa > 0) || pb == null) { continue; }
+      const c = base * h[tk] * (pb / pa - 1);
+      const ks = byTk.get(tk);
+      if (!ks) { continue; }
+      for (const k of ks) { if (legs[k].inIdx < i && i <= legs[k].outIdx) { pnl[k] += c; break; } }   // attribute the day to the leg that was open through it
+    }
+  }
+  const ev = [];
+  legs.forEach((L, k) => {
+    ev.push({ idx: L.inIdx, kind: "buy", tk: L.ticker, date: L.inDate, price: L.inPrice, leg: k });
+    if (!L.open) { ev.push({ idx: L.outIdx, kind: "sell", tk: L.ticker, date: L.outDate, price: L.outPrice, leg: k, ret: L.ret, pnl: pnl[k], days: L.outIdx - L.inIdx }); }
+  });
+  ev.sort((x, y) => y.idx - x.idx || (x.kind === "sell" ? -1 : 1) - (y.kind === "sell" ? -1 : 1) || x.tk.localeCompare(y.tk));
+  let realized = 0, openPnl = 0;
+  legs.forEach((L, k) => { if (L.open) { openPnl += pnl[k]; } else { realized += pnl[k]; } });
+  const curve = bt.eq[bt.b] - bt.eq[bt.a];
+  return (_ledKey = _btKey, _led = { ev, pnl, realized, openPnl, curve, resid: realized + openPnl - curve, nLegs: legs.length, nOpen: legs.filter(L => L.open).length });
+}
+let _ledShow = 400;
+function renderLedger(bt) {
+  const L = ledger(bt), CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
+  const money = v => (v >= 0 ? "+" : "−") + (Math.abs(v) * 100).toFixed(2) + "%";   // every figure is a share of STARTING capital, so they add up down the column
+  const okResid = Math.abs(L.resid) < 1e-9;
+  $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`
+    + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
+  let html = `<div style="padding:4px 5px;border-bottom:1px solid #2a3038;font-size:11px;line-height:1.65">`
+    + `<div>realized <b style="color:${L.realized >= 0 ? "#13c08a" : "#f0455a"}">${money(L.realized)}</b> `
+    + `<span class="muted">+ open</span> <b style="color:${L.openPnl >= 0 ? "#13c08a" : "#f0455a"}">${money(L.openPnl)}</b> `
+    + `<span class="muted">=</span> <b>${money(L.realized + L.openPnl)}</b></div>`
+    + `<div class="muted">equity curve says ${money(L.curve)} · ${okResid ? "reconciles exactly" : "RESIDUAL " + money(L.resid) + " — the ledger does NOT explain the curve"}</div>`
+    + `<div class="muted">${L.nLegs} trades, ${L.nOpen} still open · first trade ${L.ev.length ? L.ev[L.ev.length - 1].date : "—"}</div>`
+    + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? shown[shown.length - 1].date : "—"})</div></div>`;
+  for (const e of shown) {
+    if (e.kind === "buy") {
+      html += `<div class="trow hrow" data-tk="${e.tk}"><span class="tk" style="color:#22d3ee">BUY</span> <span class="tk">${e.tk}</span>`
+        + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
+    } else {
+      const up = e.pnl >= 0;
+      html += `<div class="trow hrow" data-tk="${e.tk}"><span class="tk" style="color:#ff4dd2">SELL</span> <span class="tk">${e.tk}</span>`
+        + `<span class="pnl ${up ? "up" : "down"}">${money(e.pnl)}</span>`
+        + `<div class="tmeta">${e.date} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.days}d</div></div>`;
+    }
+  }
+  if (CAP < L.ev.length) {
+    html += `<div style="padding:6px 5px"><button id="ledMore" style="font-size:11px">show 2000 older events</button> <span class="muted" style="font-size:11px">${L.ev.length - CAP} still hidden</span></div>`;
+  }
+  $("tradesList").innerHTML = html;
+  const more = document.getElementById("ledMore");
+  if (more) { more.addEventListener("click", () => { _ledShow += 2000; _listKey = ""; render(); }); }   // paged, not capped: the summary above ALWAYS covers every event, so what you see is a window on the list, never on the arithmetic
+}
 function renderHoldings(bt, i) {                  // basket: the current holdings at the cursor date (weight + entry date/fill + P&L since entry), click to pin its chart with buy/sell markers
   const h = bt.held[i], names = (typeof h === "object" && h) ? Object.keys(h) : [];
   const inv = names.reduce((s, tk) => s + h[tk], 0);
-  $("tradesHdr").innerHTML = `Holdings <span class="muted">(${names.length}${names.length ? ", " + (inv * 100).toFixed(0) + "% inv" : ""})</span>`
+  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${names.length}${names.length ? ", " + (inv * 100).toFixed(0) + "% inv" : ""})</span>`
     + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
   if (!names.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
   const legAt = {};                              // each name's OPEN leg at the cursor date -> its true entry day + fill (survives rebalances that kept the name)
@@ -5691,6 +5772,10 @@ $("priceChart").addEventListener("wheel", e => {                             // 
   }
 }, { passive: false });
 $("stockClose").addEventListener("click", () => { closePanel("chart"); });   // the chart header ✕ closes the Chart dock panel
+$("tradesHdr").addEventListener("click", e => {          // the panel's list-mode toggle: a real button in a real header strip
+  const b = e.target.closest(".lstog"); if (!b) { return; }
+  _panelList = b.dataset.list; _listKey = ""; render(); queueSave();
+});
 $("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; render(); } });   // jump back to the strategy's stock
 let _preZoom = null;   // window + scrubber before a trade-zoom, so "↩ back" / Esc can restore it
 $("tradesList").addEventListener("click", e => {
@@ -7781,7 +7866,10 @@ function render() {
     }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
       updateHUD(bt, i);
-      if (bt.basket && !STRATEGIES[sk].replay) { renderHoldings(bt, i); }   // holdings depend on the cursor date, so re-render every frame
+      if (bt.basket && !STRATEGIES[sk].replay) {
+        if (_panelList === "ledger") { if (_listKey !== _btKey + "|led") { renderLedger(bt); _listKey = _btKey + "|led"; } }   // the ledger is cursor-INDEPENDENT (it is the whole history), so build it once per backtest
+        else { renderHoldings(bt, i); _listKey = ""; }   // holdings depend on the cursor date, so re-render every frame
+      }
       else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }   // a study replay shows its TRADE LIST — every trade the study took, with the study's own fills
       drawChart(bt, i, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
