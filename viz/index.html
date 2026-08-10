@@ -893,6 +893,7 @@ const STRATEGIES = {
   mom121: {                                  // long-only 12-1 cross-sectional momentum, top-N equal-weight, monthly, vol-targeted
     label: "12-1 momentum basket",
     basket: true,
+    volTarget: true,                         // OWNS the momVol checkbox — the check line must not describe other baskets with it
     warmup: (W) => W + MOM_SKIP,             // need W formation days ending MOM_SKIP days ago
     prep: (W) => {                           // one forward pass -> a full weight schedule; engine applies it t+1 (no look-ahead)
       const N = dates.length, sz = MOM_N(), vt = document.getElementById("momVol").checked;
@@ -1083,6 +1084,23 @@ const STRATEGIES = {
       return (i) => (sig[i] != null && sig[i] > 0) ? tk : CASH;   // hold while signal > 0, cash when <= 0
     },
   },
+  swtrailAll: {                              // "what if we traded according to swing break + trail 2xATR across the sp500" — the INDEX-WIDE
+    label: "swing break+trail 2\u00d7ATR \u00b7 whole S&P",   // counterpart of the Signal test, which is single-stock BY CONSTRUCTION and can never answer that
+    basket: true,
+    reb: "daily",                            // the rule can enter or exit any name on any bar — nothing waits for a month end
+    warmup: () => LENS_LOOK,                 // the trailing-ATR threshold needs its own look-back before any bar may speak
+    prep: () => {
+      const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l);
+      const sigs = uni.map(x => swingTrailSeries(x.h, x.l, x.px, trailAtrPct(x.h, x.l, x.px).map(v => v == null ? null : v * 2)).sig);
+      const wts = new Array(N).fill(null);
+      for (let i = 0; i < N; i++) {
+        const on = [];
+        for (let k = 0; k < uni.length; k++) { if (sigs[k][i] === 1 && uni[k].px[i] > 0) { on.push(uni[k].t); } }
+        wts[i] = on.length ? Object.fromEntries(on.map(t2 => [t2, 1 / on.length])) : null;   // EQUAL WEIGHT every name the rule is long right now; CASH on the days it is long nothing
+      }
+      return (i) => wts[i] || CASH;           // the engine applies weights at t+1, so no bar acts on its own signal
+    },
+  },
 };
 
 function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-to-trough in trailing H, running max
@@ -1246,7 +1264,7 @@ function updateHUD(bt, i) {
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "rebalances · " + (STRATEGIES[$("strategy").value].reb || "monthly") + (document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "rebalances · " + (STRATEGIES[$("strategy").value].reb || "monthly") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -7623,10 +7641,10 @@ function render() {
   const tOf = r => gname(_cmv.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
   const hier = { children:
     gmode === "ego"                                // the focus alone, then its crowd split by strength of evidence (>=0.50 vs the rest)
-      ? [{ name: (selectedTicker || _shownStock || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(r => ({ value: r.area, row: r })) },
-         { name: "moves nearly together (≥ " + CLU_TIGHT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c >= CLU_TIGHT).map(r => ({ value: r.area, row: r })) },
-         { name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
-        ].filter(g => g.children.length)
+      ? [{ ord: 0, name: (selectedTicker || _shownStock || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(r => ({ value: r.area, row: r })) },
+         { ord: 1, name: "moves nearly together (≥ " + CLU_TIGHT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c >= CLU_TIGHT).map(r => ({ value: r.area, row: r })) },
+         { ord: 2, name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
+        ].filter(g => g.children.length)   // `ord` = READING ORDER, strongest evidence first. Without it the sort below ranks territories by AREA, so whichever band happens to carry more market cap lands leftmost — AMAT's 13 loose co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the weakest band read as the headline
     : (gmode === "comove" || gmode === "comovet") && giOf   // flat co-move: broad clusters or tight cores ARE the territories, no GICS anywhere
       ? [...d3.group(rows, gmode === "comovet" ? tOf : gOf)].map(([name, rs]) =>
           ({ name, children: rs.map(r => ({ value: r.area, row: r })) }))
@@ -7639,7 +7657,11 @@ function render() {
                 ({ name: sn, sub: true, children: srs.map(r => ({ value: r.area, row: r })) })) })
           : ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
-  const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => b.value - a.value);
+  const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {   // EGO reads by EVIDENCE, not by size: territories strongest-band-first, tiles
+    if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
+    if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
+    return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
+  });
   d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.sub ? 11 : 15).round(true)(root);
 
   svg.selectAll("*").remove();
@@ -7688,8 +7710,10 @@ function render() {
   }
 
   // leaves
-  const leaf = svg.append("g").selectAll("g").data(root.leaves()).join("g")
-     .attr("class", "leaf").attr("transform", d => `translate(${d.x0},${d.y0})`);
+  const leaf = svg.append("g").selectAll("g").data(root.leaves().filter(d => d.data && d.data.row)).join("g")   // a hierarchy with NO territories (ego mode before a stock is
+     .attr("class", "leaf").attr("transform", d => `translate(${d.x0},${d.y0})`);   // charted) leaves the ROOT as its own leaf, and the root carries no row —
+                                                                                    // that dereference threw and took the WHOLE app render down, every frame,
+                                                                                    // with mapGroup persisted: reloading in ego mode with no selection bricked it
   leaf.append("rect")
      .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
      .attr("fill", d => color(d.data.row.cl))
