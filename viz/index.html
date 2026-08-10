@@ -1086,6 +1086,65 @@ const STRATEGIES = {
       return (i) => (sig[i] != null && sig[i] > 0) ? tk : CASH;   // hold while signal > 0, cash when <= 0
     },
   },
+  leaderPair: {
+    label: "leader: ÷pairwise break + price trail",   // (it is pulling away from the names it normally moves with) AND its OWN price chart is ALREADY long on
+    basket: true,                            // that bar (you cannot own a residual — a residual break with a falling price is the crowd sinking, not the stock
+    reb: "daily",                            // leading). Exit is the price chart's swing break+trail alone; the residual has no say once you are in. After a
+    fillClose: true,                         // stop, re-entry needs a FRESH residual break — otherwise it degenerates into the churn machine we just measured.
+    warmup: () => LENS_LOOK * 2,             // the residual needs its own warm-up before its swings mean anything
+    prep: () => {                            // FROZEN PARAMETERS, none swept: neighbourhood cut PAIR_CUT, lens LENS_LOOK, k=2 on the residual, k=2 on the price
+      const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;
+      const R = [], mkt = new Float64Array(N);
+      for (const s of uni) { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } R.push(r); }
+      for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
+      const W = LENS_LOOK, sigs = [];
+      const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
+      for (let f = 0; f < M; f++) {          // ONE focus name at a time; the returns matrix and market factor above are built once and shared by all of them
+        Sx.fill(0); Sy.fill(0); Sxx.fill(0); Syy.fill(0); Sxy.fill(0); nn.fill(0);
+        const rf = R[f], rp = new Array(N).fill(null);
+        const acc = (i, sg) => {             // add/remove one bar from every pair's running sums — the window is [i-W, i-1], so bar i never picks its own peers
+          if (i < 1 || i >= N || !(rf[i] === rf[i])) { return; }
+          const x = rf[i] - mkt[i];
+          for (let k = 0; k < M; k++) { if (k === f) { continue; } const v = R[k][i]; if (v !== v) { continue; }
+            const y = v - mkt[i];
+            Sx[k] += sg * x; Sy[k] += sg * y; Sxx[k] += sg * x * x; Syy[k] += sg * y * y; Sxy[k] += sg * x * y; nn[k] += sg; }
+        };
+        for (let i = 1; i < N; i++) {
+          acc(i - 1, 1); acc(i - 1 - W, -1);
+          let sw = 0, sr = 0, cnt = 0;
+          for (let k = 0; k < M; k++) {
+            if (k === f || nn[k] < CLU_MIN_OVERLAP) { continue; }
+            const n2 = nn[k], cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
+            const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
+            if (c2 < PAIR_CUT) { continue; }
+            cnt++; const rv = R[k][i]; if (rv === rv) { sw += c2; sr += c2 * rv; }   // weighted BY correlation, exactly as the ÷pairwise lens does
+          }
+          if (cnt >= LENS_MIN_PEERS && sw > 0) { rp[i] = sr / sw; }
+        }
+        const rs = new Array(N).fill(null);
+        for (let i = 1; i < N; i++) { if (rf[i] === rf[i]) { rs[i] = rf[i]; } }
+        const rr = new Array(N).fill(null), bA = new Array(N).fill(null);
+        _pitFit(rs, rp, 1, N - 1, W, LENS_MIN_FIT, bA, rr);
+        const px = new Array(N).fill(null);                                  // the residual compounded into a price path — what the ÷pairwise CHART draws
+        let v = 100, started = false;
+        for (let i = 1; i < N; i++) { if (rr[i] != null) { if (!started) { px[i - 1] = v; started = true; } v *= (1 + rr[i]); px[i] = v; } }
+        const rthr = trailAtrPct(px, px, px).map(z => z == null ? null : z * 2);   // closes-only: its ATR is close-to-close, so this 2xATR is NOT the price chart's 2xATR
+        sigs.push(swingBreakSeries(px, px, px, rthr));                       // the LEADER signal: a break on the residual
+      }
+      const pSig = uni.map(x => swingTrailSeries(x.h, x.l, x.px, trailAtrPct(x.h, x.l, x.px).map(z => z == null ? null : z * 2)).sig);   // the EXIT engine, on real price
+      const wts = new Array(N).fill(null), holding = new Uint8Array(M);
+      for (let i = 1; i < N; i++) {
+        const on = [];
+        for (let k = 0; k < M; k++) {
+          if (holding[k]) { if (pSig[k][i] !== 1) { holding[k] = 0; } }         // exit is the PRICE trail alone — the residual has no say once in
+          else if (sigs[k][i] === 1 && sigs[k][i - 1] !== 1 && pSig[k][i] === 1) { holding[k] = 1; }   // FRESH residual break + price ALREADY long
+          if (holding[k] && uni[k].px[i] > 0) { on.push(uni[k].t); }
+        }
+        wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
+      }
+      return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
+    }
+  },
   swtrailAll: {                              // "what if we traded according to swing break + trail 2xATR across the sp500" — the INDEX-WIDE
     label: "swing break+trail 2\u00d7ATR \u00b7 whole S&P",   // counterpart of the Signal test, which is single-stock BY CONSTRUCTION and can never answer that
     basket: true,
