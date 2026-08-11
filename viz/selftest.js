@@ -911,6 +911,60 @@
         "follows chart=" + follows + " (MSFT " + msft.length + " tiles, AMAT " + amat.length + ") · per-bar crowd=" + perBar + " (" + past.length + " at an earlier cursor) · " + note2);
   });
 
+  // 15m — relative-strength color metrics. rsrsp is pinned by IDENTITIES on real data (RSP vs itself
+  // must be EXACTLY 0; the metric must equal the hand-computed geometric ratio to 1e-12 — not "close",
+  // the formula is exact arithmetic). rscrowd is pinned on its honesty edge: a name with no crowd
+  // ≥ PAIR_CUT gets NULL (the tile drops, per the app's null-color convention), never a fake average.
+  await step("RS metrics: rsrsp exact, rscrowd honest nulls", async () => {
+    const N = dates.length, i2 = N - 1, W2 = 21, rsp = INSTR.RSP;
+    let ok = false, note = "RSP not loaded (extras)";
+    if (rsp && rsp.px && rsp.px[i2] != null) {
+      const s = stocks.find(x => x.px && x.px[i2] != null && x.px[i2 - W2] > 0);
+      const rS = s.px[i2] / s.px[i2 - W2] - 1, rB = rsp.px[i2] / rsp.px[i2 - W2] - 1;
+      const exact = Math.abs(METRICS.rsrsp.fn(s, i2, W2) - ((1 + rS) / (1 + rB) - 1)) < 1e-12;
+      const self0 = METRICS.rsrsp.fn(rsp, i2, W2) === 0;
+      const lone = stocks.find(x => { if (!x.px || x.px[i2] == null) { return false; } const nb = egoNeighbors(x.t, i2); return !nb || nb.list.length < LENS_MIN_PEERS; });
+      const loneNull = lone ? METRICS.rscrowd.fn(lone, i2, W2) === null : true;
+      const inMenu = [...$("colorMetric").options].some(o => o.value === "rsrsp") && [...$("colorMetric").options].some(o => o.value === "rscrowd");
+      const pct = fmt("rscrowd", 0.1234) === "12.3%";
+      ok = exact && self0 && loneNull && inMenu && pct;
+      note = "exact=" + exact + " selfZero=" + self0 + " noCrowdNull=" + loneNull + (lone ? " (" + lone.t + ")" : " (none found)") + " menu=" + inMenu + " fmt=" + pct;
+    }
+    log(ok, "RS metrics: rsrsp exact, rscrowd honest nulls", note);
+  });
+
+  // 15n — pairwise communities ("238 grey are meaningless"). Pins the four properties that make the
+  // mode trustworthy: (a) ANTI-CHAINING by rig — two 3-cliques joined by one bridge edge must stay
+  // TWO communities (chaining was the reason the dendrogram was rejected for the lens); (b) DETERMINISM
+  // — the same matrix twice must give the identical partition (randomness here would be "dragging
+  // changes the shape" at the grouping level, and the two machines must agree); (c) the mode must
+  // explain STRICTLY more of the universe than the dendrogram it sits beside (that is its reason to
+  // exist); (d) the treemap partition conserves leaves.
+  await step("communities: anti-chain rig, deterministic, explains more", async () => {
+    const R = new Float32Array(36); const set2 = (i3, j3, v3) => { R[i3 * 6 + j3] = v3; R[j3 * 6 + i3] = v3; };
+    for (let k = 0; k < 6; k++) { R[k * 6 + k] = 1; }
+    set2(0, 1, .9); set2(0, 2, .9); set2(1, 2, .9); set2(3, 4, .9); set2(3, 5, .9); set2(4, 5, .9); set2(2, 3, .5);
+    const rig = _cmvLouvain(R, 6, 0.38, 1.0);
+    const antiChain = rig[0] === rig[1] && rig[1] === rig[2] && rig[3] === rig[4] && rig[4] === rig[5] && rig[0] !== rig[3];
+    let det = true, explains = false, note = "co-move not computed";
+    if (_cmv && _cmv.C && _cmv.mName) {
+      const a1 = _cmvLouvain(_cmv.C, _cmv.M, PAIR_CUT, CLU_RESOLUTION), a2 = _cmvLouvain(_cmv.C, _cmv.M, PAIR_CUT, CLU_RESOLUTION);
+      for (let k = 0; k < _cmv.M; k++) { if (a1[k] !== a2[k]) { det = false; } }
+      const dg = _cmv.nodes.filter(p => p.gi < 0).length, cg = _cmv.nodes.filter(p => p.mi < 0).length;
+      explains = cg < dg;
+      note = "rig split=" + antiChain + " · deterministic=" + det + " · unexplained " + dg + "→" + cg + " · " + _cmv.mName.length + " communities";
+    }
+    const wasG2 = $("mapGroup").value;
+    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    const s0 = document.querySelectorAll("#map .leaf").length;
+    $("mapGroup").value = "comovec"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    const s1 = document.querySelectorAll("#map .leaf").length;
+    $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    const conserved = _cmv && _cmv.mName ? s1 === s0 : true;   // still-computing fallback draws sectors; conservation only claimable once communities exist
+    log(antiChain && det && explains && conserved, "communities: anti-chain rig, deterministic, explains more",
+        note + " · leaves " + s0 + "→" + s1 + " conserved=" + conserved);
+  });
+
   // 15h — sync windows: the REAL checkbox makes the chart the master. Asserts the dependent
   // controls disable VISIBLY (never silently overridden), the map cursor lands on the chart's
   // right edge (write-through: every slider reader inherits it), and unchecking restores.
