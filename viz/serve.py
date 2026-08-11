@@ -1092,7 +1092,7 @@ def main():
     if "--open" in sys.argv:
         Timer(0.6, lambda: _open_browser(open_url)).start()
     auto = "auto-exits when the browser closes; " if "--watchdog" in sys.argv else ""
-    print(f"Market Explorer at http://localhost:{PORT}/  ({auto}Ctrl-C to stop)")
+    print(f"Orchard at http://localhost:{PORT}/  ({auto}Ctrl-C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

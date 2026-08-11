@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Market Explorer</title>
+<title>Orchard</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
@@ -258,7 +258,7 @@
   <div class="grp">
     <label>group</label>
     <select id="mapGroup" title="how the treemap territories divide. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). No market cap, no GICS in any grouping or naming decision.">
-      <option value="ego">ego — charted stock's crowd</option><option value="sector">sectors</option>
+      <option value="ego">ego — charted stock's crowd</option><option value="comovec">co-move (communities)</option><option value="sector">sectors</option>
       <option value="cluster">sectors + subsectors</option>
       <option value="comove">co-move (broad)</option>
       <option value="comovet">co-move (tight)</option>
@@ -399,7 +399,7 @@
   <div id="sideHead"></div>
   <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
-    <div class="bktrow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
+    <div class="bktrow" id="lookbackRow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
     <div class="bktrow" id="momRow" style="display:none" title="basket controls. 12-1 momentum: rank by the lookback return ending 1 month ago, top N equal-weight, monthly. EMA trend: rank by normalized slow-EMA slope (slow=lookback, fast=1/3, slope gate ~13%/yr, no entries >3 vol-units above trend), top N inverse-vol-weighted, weekly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
     <div class="bktrow" id="exitRow" title="exit layer on top of the strategy (single-name strategies only). Stop-loss fills INTRADAY at the stop price — or at the open if it gapped through (gaps are not protected). Time stop: not profitable after N days -> exit next open. Cooldown: days before the same stopped name may be re-bought."><span class="bklbl">exits</span><select id="exitStop"><option value="">no stop</option><option value="f7">stop 7%</option><option value="f8">stop 8%</option><option value="f10">stop 10%</option><option value="a2">ATR×2</option><option value="a3">ATR×3</option><option value="t10">trail 10%</option><option value="t15">trail 15%</option></select><select id="exitTime"><option value="">no time</option><option value="10">10d flat</option><option value="21">21d flat</option></select><select id="exitCool"><option value="0">cool 0</option><option value="3">cool 3</option><option value="5" selected>cool 5</option><option value="10">cool 10</option></select></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
@@ -635,6 +635,42 @@ function _peSecMed(key, priceOf) {                 // sector -> median P/E for o
   _peSecCache = { key, med };
   return med;
 }
+// ===== RELATIVE STRENGTH color metrics ("the best way to see this is through the treemap") =====
+// Both are the GEOMETRIC ratio of window returns, (1+r_stock)/(1+r_bench) − 1: signed, 0 = matched
+// fetched as an extra) because cap-weighted SPY mostly asks "did you keep up with mega-cap tech",
+// where equal weight asks "did you beat the TYPICAL stock"; and the stock's own pairwise CROWD for
+// leadership within a group. NOTE the two windows in rscrowd are different on purpose: WHO the crowd
+// is comes from LENS_LOOK sessions of correlation ending at the cursor (the standing ÷pairwise
+// definition), WHAT it returned is measured over the map's color window W.
+function _rsWinRet(px, i, W) { return (i - W >= 0 && px[i] != null && px[i - W] > 0) ? px[i] / px[i - W] - 1 : null; }
+let _rsCrowdCache = { key: "", ret: null };
+function _rsCrowdRets(i, W) {                      // ticker -> the crowd's window return (corr-weighted, leave-one-out by construction) for EVERY member at cursor i
+  const key = i + "|" + W + "|" + stocks.length;
+  if (_rsCrowdCache.key === key) { return _rsCrowdCache.ret; }
+  const ret = {};
+  for (const s of stocks) {
+    if (!s.px || s.px[i] == null) { continue; }
+    const nb = egoNeighbors(s.t, i);               // the SAME neighbourhood the ÷pairwise lens / ego treemap have in force at this bar — one crowd definition in the app
+    if (!nb || nb.list.length < LENS_MIN_PEERS) { continue; }   // no measurable crowd -> the metric stays null (grey tile), never "average of nothing"
+    let sw = 0, sr = 0;
+    for (const x of nb.list) { const p = INSTR[x.t]; const r = p ? _rsWinRet(p.px, i, W) : null; if (r != null) { sw += x.c; sr += x.c * r; } }
+    if (sw > 0) { ret[s.t] = sr / sw; }
+  }
+  _rsCrowdCache = { key, ret };
+  return ret;
+}
+METRICS.rsrsp = { label: "RS vs RSP (window)", signed: true,
+                  fn: (s, i, W) => { const b = INSTR.RSP; if (!b || !b.px) { return null; }
+                    const rs2 = _rsWinRet(s.px, i, W), rb = _rsWinRet(b.px, i, W);
+                    return (rs2 != null && rb != null && rb > -1) ? (1 + rs2) / (1 + rb) - 1 : null; },
+                  live: (s, r) => { const b = _snap.rows && _snap.rows.RSP;   // live: today's move vs RSP's today move, same two-quote basis
+                    if (!r || !b || !(r[1] > 0) || !(b[1] > 0)) { return null; }
+                    return (r[0] / r[1]) / (b[0] / b[1]) - 1; } };
+METRICS.rscrowd = { label: "RS vs crowd (window)", signed: true,
+                    fn: (s, i, W) => { const cr = _rsCrowdRets(i, W)[s.t];
+                      const rs2 = _rsWinRet(s.px, i, W);
+                      return (cr != null && rs2 != null && cr > -1) ? (1 + rs2) / (1 + cr) - 1 : null; },
+                    live: () => null };            // the crowd needs completed sessions; live day-moves would compare against a crowd measured elsewhen
 for (const [k, m] of Object.entries(METRICS)) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
     const o = document.createElement("option"); o.value = k; o.textContent = m.label;
@@ -676,7 +712,7 @@ function placeTip(e) {                        // show #tip near the cursor, flip
 
 function fmt(metricKey, v) {
   if (v == null) return "—";
-  if (metricKey === "return") return (v * 100).toFixed(1) + "%";
+  if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
   if (metricKey === "marketcap") return "$" + d3.format(".3~s")(v).replace("G", "B");
   if (metricKey === "dollarvol") return "$" + d3.format(".3~s")(v * 1e6).replace("G", "B");
   if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + d3.format(".3~s")(Math.abs(v) * 1e6).replace("G", "B");
@@ -709,6 +745,66 @@ function sameHold(a, b) {                                   // membership-equal 
   return true;
 }
 
+function _wildPrep(trail) {                        // ONE builder for both wild-composite strategies — they differ by a single boolean (which EXIT), so they
+  const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;   // can never drift apart. trail=true: swing break+trail (the survivor). trail=false: plain swing break (the rider).
+  const R = uni.map(s => { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
+  const mkt = new Float64Array(N);
+  for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
+  const W = 126;
+  const r126 = uni.map(s => { const r = new Float64Array(N).fill(NaN); for (let i = W; i < N; i++) { const a = s.px[i - W], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
+  const rsC = uni.map(() => new Float64Array(N).fill(NaN));
+  {                                                // rolling pairwise crowd (corr window LENS_LOOK ending at i-1) -> corr-weighted crowd 126d return -> RS vs crowd
+    const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
+    for (let f = 0; f < M; f++) {
+      Sx.fill(0); Sy.fill(0); Sxx.fill(0); Syy.fill(0); Sxy.fill(0); nn.fill(0);
+      const rf = R[f], out = rsC[f];
+      const acc = (i, sg) => {
+        if (i < 1 || i >= N || rf[i] !== rf[i]) { return; }
+        const x = rf[i] - mkt[i];
+        for (let k = 0; k < M; k++) { if (k === f) { continue; } const v = R[k][i]; if (v !== v) { continue; }
+          const y = v - mkt[i];
+          Sx[k] += sg * x; Sy[k] += sg * y; Sxx[k] += sg * x * x; Syy[k] += sg * y * y; Sxy[k] += sg * x * y; nn[k] += sg; }
+      };
+      for (let i = 1; i < N; i++) {
+        acc(i - 1, 1); acc(i - 1 - LENS_LOOK, -1);
+        if (i < W || r126[f][i] !== r126[f][i]) { continue; }
+        let sw = 0, sr = 0, cnt = 0;
+        for (let k = 0; k < M; k++) {
+          if (k === f || nn[k] < CLU_MIN_OVERLAP) { continue; }
+          const n2 = nn[k], cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
+          const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
+          if (c2 < PAIR_CUT) { continue; }
+          cnt++; const rv = r126[k][i]; if (rv === rv) { sw += c2; sr += c2 * rv; }
+        }
+        if (cnt >= LENS_MIN_PEERS && sw > 0) { const cr = sr / sw; if (cr > -1) { out[i] = (1 + r126[f][i]) / (1 + cr) - 1; } }
+      }
+    }
+  }
+  const atrA = uni.map(x => trailAtrPct(x.h, x.l, x.px));
+  const sigs = uni.map((x, k) => { const t2 = atrA[k].map(v => v == null ? null : v * 2); return trail ? swingTrailSeries(x.h, x.l, x.px, t2).sig : swingBreakSeries(x.h, x.l, x.px, t2); });
+  const thrRS = new Float64Array(N).fill(NaN), thrATR = new Float64Array(N).fill(NaN);
+  for (let i = 1; i < N; i++) {                    // per-day TOP-QUINTILE bars, cross-sectional — a name competes against that day's field, never a fixed number
+    const v = [], w2 = [];
+    for (let k = 0; k < M; k++) { const x = rsC[k][i]; if (x === x) { v.push(x); } const a2 = atrA[k][i]; if (a2 != null && uni[k].px[i] > 0) { w2.push(a2); } }
+    if (v.length >= 50) { v.sort((a, b) => a - b); thrRS[i] = v[Math.floor(v.length * 0.8)]; }
+    if (w2.length >= 50) { w2.sort((a, b) => a - b); thrATR[i] = w2[Math.floor(w2.length * 0.8)]; }
+  }
+  const wts = new Array(N).fill(null), held = new Uint8Array(M);
+  for (let i = 1; i < N; i++) {
+    for (let f = 0; f < M; f++) {
+      const s3 = sigs[f];
+      if (held[f]) { if (s3[i] !== 1) { held[f] = 0; } }
+      else if (s3[i] === 1 && s3[i - 1] !== 1 && uni[f].px[i] > 0) {
+        const a2 = atrA[f][i], x = rsC[f][i];
+        if (a2 != null && thrATR[i] === thrATR[i] && a2 >= thrATR[i] && x === x && thrRS[i] === thrRS[i] && x >= thrRS[i]) { held[f] = 1; }
+      }
+    }
+    const on = [];
+    for (let f = 0; f < M; f++) { if (held[f] && uni[f].px[i] > 0) { on.push(uni[f].t); } }
+    wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
+  }
+  return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
+}
 const STRATEGIES = {
   none: { label: "(none)" },
   sp500bh: {
@@ -893,6 +989,7 @@ const STRATEGIES = {
     prep: () => replayWeights(window.DVOL_GREEN_TRADES),
   },
   mom121: {                                  // long-only 12-1 cross-sectional momentum, top-N equal-weight, monthly, vol-targeted
+    knobN: true,                             // reads the basket-size (top-N) select — the ONLY strategies that do get the row
     label: "12-1 momentum basket",
     basket: true,
     volTarget: true,                         // OWNS the momVol checkbox — the check line must not describe other baskets with it
@@ -935,6 +1032,7 @@ const STRATEGIES = {
     },
   },
   emaTrend: {                                // long-only cross-sectional trend: slope-gated dual-EMA, pullback-timed entries, inverse-vol sizing (lookback = the slow EMA span)
+    knobN: true,
     label: "EMA trend basket",
     basket: true,
     reb: "weekly",
@@ -1085,6 +1183,22 @@ const STRATEGIES = {
       const sig = indSeries(sd, inst);            // the signal series on THIS stock (respects W if the signal is W-scaled)
       return (i) => (sig[i] != null && sig[i] > 0) ? tk : CASH;   // hold while signal > 0, cash when <= 0
     },
+  },
+  wildLeader: {                              // THE 2026-08-11 COMPOSITE, frozen exactly as measured (+406%/8y, engine-parity verified): a fresh
+    label: "swtrail · ATR-Q5 ∧ crowd-RS20",   // swing-break entry is admitted only when BOTH hold on the entry bar — (a) trailing ATR% in that day's
+    basket: true,                            // TOP QUINTILE cross-sectionally (the wild-stock arena: hit rate ~40% everywhere, but only big daily movers
+    reb: "daily",                            // have prizes big enough to pay for the losers — monster rate 28x), and (b) 126d RS vs its own pairwise
+    fillClose: true,                         // CROWD in that day's top 20% (the one selection score with a monotone rank->return curve). EXIT: the price
+    warmup: () => LENS_LOOK,                 // TRAIL — the SURVIVOR: maxDD 46, 2018 -24, 2022 -6, below-cost median -10.9%. Warmup = the study's span
+    prep: () => _wildPrep(true)              // (2018-07); before the crowd series exists the gate refuses NaN days on its own. NOTHING here is tunable — the only out-of-sample this rule will ever get is FORWARD from here.
+  },
+  wildPlain: {                               // the EXIT-COMPARISON SIBLING, same gates to the letter (shared builder), exit = PLAIN swing break — the
+    label: "swbreak · ATR-Q5 ∧ crowd-RS20",   // RIDER: +302%/8y, avg trade +7.07% on HALF the trades (holds through the shakeouts the trail pays for;
+    basket: true,                            // won the monster era +143 vs +109) but maxDD 60, 2018 -42, 2022 -19 — nearly the whole 8y gap vs the trail
+    reb: "daily",                            // is those two defensive years. Both sit frozen in the panel so the FUTURE arbitrates which exit earns its
+    fillClose: true,                         // keep; neither may be edited without a stated reason.
+    warmup: () => LENS_LOOK,
+    prep: () => _wildPrep(false)
   },
   leaderPair: {
     label: "leader: ÷pairwise break + price trail",   // (it is pulling away from the names it normally moves with) AND its OWN price chart is ALREADY long on
@@ -1746,6 +1860,10 @@ function basketLegs(held, a, b, PF) {           // per-NAME holding legs inside 
     }
     if (cur) { for (const tk in cur) { if (open[tk] == null) { open[tk] = i; } } }
   }
+  const pre = a > 0 ? keys(held[a - 1]) : null;     // names ALREADY HELD the day before the window opens: their window-start "entry" is an accounting
+  for (const L of legs) {                            // clamp, not a decision — the true break fired earlier, outside the window. The ledger must say so
+    if (L.inIdx === a && pre && (L.ticker in pre)) { L.carried = true; }
+  }
   return legs.sort((x, y) => x.inIdx - y.inIdx);
 }
 const fmtP = v => v == null ? "—" : v.toFixed(2);
@@ -1797,7 +1915,7 @@ function ledger(bt) {
   }
   const ev = [];
   legs.forEach((L, k) => {
-    ev.push({ idx: L.inIdx, kind: "buy", tk: L.ticker, date: L.inDate, price: L.inPrice, leg: k });
+    ev.push({ idx: L.inIdx, kind: "buy", tk: L.ticker, date: L.inDate, price: L.inPrice, leg: k, carried: !!L.carried });
     if (!L.open) { ev.push({ idx: L.outIdx, kind: "sell", tk: L.ticker, date: L.outDate, price: L.outPrice, leg: k, ret: L.ret, pnl: pnl[k], days: L.outIdx - L.inIdx }); }
   });
   ev.sort((x, y) => y.idx - x.idx || (x.kind === "sell" ? -1 : 1) - (y.kind === "sell" ? -1 : 1) || x.tk.localeCompare(y.tk));
@@ -1822,11 +1940,14 @@ function renderLedger(bt) {
     + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? shown[shown.length - 1].date : "—"})</div></div>`;
   for (const e of shown) {
     if (e.kind === "buy") {
-      html += `<div class="trow hrow" data-tk="${e.tk}"><span class="tk" style="color:#22d3ee">BUY</span> <span class="tk">${e.tk}</span>`
-        + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
+      html += e.carried
+        ? `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="already long when the backtest window opens — the TRUE entry was an earlier break outside this window; the ledger accounts it from the window's first day at that day's price. Widen the start slider to see the real BUY. Click: center this day in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
+          + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date} · held before window</div></div>`
+        : `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this buy day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:#22d3ee">BUY</span> <span class="tk">${e.tk}</span>`
+          + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
     } else {
       const up = e.pnl >= 0;
-      html += `<div class="trow hrow" data-tk="${e.tk}"><span class="tk" style="color:#ff4dd2">SELL</span> <span class="tk">${e.tk}</span>`
+      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this sell day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:#ff4dd2">SELL</span> <span class="tk">${e.tk}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${money(e.pnl)}</span>`
         + `<div class="tmeta">${e.date} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.days}d</div></div>`;
     }
@@ -5135,6 +5256,7 @@ const LENS_MIN_FIT = 30;                           // fewest past bars that may 
 const LENS_MIN_FIT_ALL = 60;                       // the 3-factor stack needs more samples than the 1-factor fit before it may speak. JUDGMENT.
 const CLU_CUT = 0.80;                              // average-linkage cut at DISTANCE 0.80 = average residual correlation 0.20 — "co-moves at all". JUDGMENT.
 const CLU_TIGHT = 0.50;                            // second cut of the SAME dendrogram at correlation 0.50 — "moves nearly together". JUDGMENT.
+const CLU_RESOLUTION = 1.0;                        // community-detection resolution for the pairwise-graph grouping: higher splits finer, 1.0 = plain modularity. JUDGMENT — goes into any sensitivity sweep beside PAIR_CUT.
 const CLU_EDGE = 0.38;                             // pairwise correlation drawn as an edge on the co-move map. DISPLAY ONLY — no computed value depends on it.
 const PAIR_CUT = 0.38;                             // ÷pairwise: fewest correlation a name needs to MSFT-specifically before it may join MSFT's peer set. Inherited from the map's edge threshold, where it was cosmetic — HERE IT IS LOAD-BEARING (it decides what gets subtracted from your prices), so it is the first thing the sensitivity study should sweep. JUDGMENT.
 const CLU_MIN_OVERLAP = 30;                        // fewest shared sessions before two names may be correlated at all. JUDGMENT.
@@ -5842,6 +5964,14 @@ $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
   exitSectors();
+  if (row.dataset.ci != null) {                        // LEDGER row: an EVENT click — center the row's own date (buy day on BUY rows, sell day on SELL rows) in the
+    const d0 = +row.dataset.ci, N = dates.length;
+    navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
+    selectedTicker = row.dataset.tk; _dockOpen.chart = true;   // clicks from the map/list). ⟨ returns to where you were.
+    const spanD = view && view.span ? view.span : 126;
+    setView({ anchor: Math.min(N - 1, d0 + Math.floor(spanD / 2)), res: "1D" });   // anchor = right edge, so date-at-center = anchor date + half a span. Daily res: ledger events are daily-scale
+    return;
+  }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
   if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker, sv: stockView, iv: $("stockInterval").value }; navBtns(); }   // arm ⟨ too — it maps to this restore while a trade-zoom is live
   selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
@@ -6689,6 +6819,63 @@ function cmvMedoid(g, C, M) {                      // PURE: the member with the 
   }
   return { med, avg };
 }
+function _cmvLouvain(C, M, cut, res) {
+  const adj = Array.from({ length: M }, () => new Map());   // drove this: 238 of 495 names sat in "other" while 213 of them had real co-movers (median 6 each,
+  let m2 = 0;                                     // 3790 grey-to-grey edges vs 552 into colored clusters) — average-linkage demands a name clear the bar
+  for (let a = 0; a < M; a++) {                   // against a WHOLE group's average, so locally-tied names fall out. Modularity admits by ACTUAL ties and
+    for (let b = a + 1; b < M; b++) {             // resists chaining (a community needs MORE internal weight than chance — one bridge cannot fuse two groups).
+      const w = C[a * M + b];                     // Determinism is load-bearing: fixed visit order, ties to the lowest community id, strict-gain moves only —
+      if (w >= cut) { adj[a].set(b, w); adj[b].set(a, w); m2 += 2 * w; }   // the same window must give the SAME partition on both machines, every run.
+    }
+  }
+  const out = new Int32Array(M).fill(-1);
+  if (!m2) { return out; }
+  let members = [], A = [], selfW = [];           // current super-graph: members per node, adjacency, self-loop weight
+  for (let k = 0; k < M; k++) { members.push([k]); A.push(adj[k]); selfW.push(0); }
+  for (;;) {
+    const n = A.length, deg = new Float64Array(n), comm = new Int32Array(n);
+    for (let k = 0; k < n; k++) { let d = selfW[k]; for (const w of A[k].values()) { d += w; } deg[k] = d; comm[k] = k; }
+    const commDeg = Float64Array.from(deg);
+    let movedAny = false, moved = true, guard = 0;
+    while (moved && guard++ < 200) {
+      moved = false;
+      for (let k = 0; k < n; k++) {               // FIXED ascending order — no randomness, ever
+        if (!A[k].size) { continue; }
+        const cur = comm[k];
+        commDeg[cur] -= deg[k];
+        const wTo = new Map(); wTo.set(cur, 0);
+        for (const [j, w] of A[k]) { const c = comm[j]; wTo.set(c, (wTo.get(c) || 0) + w); }
+        let best = cur, bestGain = (wTo.get(cur) || 0) - res * deg[k] * commDeg[cur] / m2;
+        const cands = [...wTo.keys()].sort((x, y) => x - y);   // ties break to the LOWEST community id — deterministic
+        for (const c of cands) {
+          if (c === cur) { continue; }
+          const g = wTo.get(c) - res * deg[k] * commDeg[c] / m2;
+          if (g > bestGain + 1e-12) { bestGain = g; best = c; }
+        }
+        comm[k] = best; commDeg[best] += deg[k];
+        if (best !== cur) { moved = true; movedAny = true; }
+      }
+    }
+    if (!movedAny) { break; }                     // no move at this level -> the partition is final
+    const remap = new Map(); let nc = 0;          // aggregate communities into super-nodes (ids compacted in first-seen = ascending order)
+    for (let k = 0; k < n; k++) { if (!remap.has(comm[k])) { remap.set(comm[k], nc++); } }
+    const nm = Array.from({ length: nc }, () => []), nA = Array.from({ length: nc }, () => new Map()), nSelf = new Float64Array(nc);
+    for (let k = 0; k < n; k++) {
+      const c = remap.get(comm[k]);
+      nm[c].push(...members[k]); nSelf[c] += selfW[k];
+      for (const [j, w] of A[k]) {
+        const cj = remap.get(comm[j]);
+        if (cj === c) { nSelf[c] += w / 2; }      // internal edge counted from both ends -> /2
+        else { nA[c].set(cj, (nA[c].get(cj) || 0) + w); }
+      }
+    }
+    members = nm; A = nA; selfW = Array.from(nSelf);
+    if (members.length === n) { break; }          // aggregation made no progress -> stop
+  }
+  members.sort((x, y) => y.length - x.length);    // size-desc ids, so community 0 is the biggest — stable ordering for naming
+  members.forEach((g, ci) => { for (const k of g) { out[k] = ci; } });
+  return out;
+}
 function _cmvCompute(wa, wb) {                     // heavy part 1: residual correlation matrix over [wa..wb] (typed arrays, ~1-2s once)
   const T = wb - wa;
   const keep = [], rows = [];
@@ -6792,15 +6979,27 @@ function _cmvCompute(wa, wb) {                     // heavy part 1: residual cor
     for (const j of ord.slice(0, 2)) { eSet.add(Math.min(k, j) * M + Math.max(k, j)); }
   }
   const edges = [...eSet].map(x => ({ a: Math.floor(x / M), b: x % M, w: C[x] }));
+  const mRaw = _cmvLouvain(C, M, PAIR_CUT, CLU_RESOLUTION);   // COMMUNITIES on the pairwise graph — the third grouping, from ties rather than group averages
+  const mId = new Int16Array(M).fill(-1), mName = [];
+  {
+    const by = new Map();
+    for (let k = 0; k < M; k++) { if (mRaw[k] >= 0) { if (!by.has(mRaw[k])) { by.set(mRaw[k], []); } by.get(mRaw[k]).push(k); } }
+    [...by.values()].filter(g => g.length >= CLU_MIN_GROUP).sort((x, y) => y.length - x.length).forEach(g => {
+      const { med, avg } = cmvMedoid(g, C, M);
+      mName.push(keep[med].t + " group · " + avg.toFixed(2) + " (" + g.length + ")");   // medoid-named, same law as every grouping: never market cap
+      const mi = mName.length - 1;
+      for (const k of g) { mId[k] = mi; }
+    });
+  }
   // anchored init: colored clusters on a circle, gray near the middle
   const nodes = keep.map((s, k) => {
     const gi = cId[k];
     const th = gi >= 0 ? 2 * Math.PI * gi / Math.max(1, Math.min(colorable.length, CMV_COLORS.length)) : Math.random() * 2 * Math.PI;
     const rr = gi >= 0 ? 430 : 60;
-    return { t: s.t, s, k, gi, ti: tId[k], ax: Math.cos(th) * rr, ay: Math.sin(th) * rr,
+    return { t: s.t, s, k, gi, ti: tId[k], mi: mId[k], ax: Math.cos(th) * rr, ay: Math.sin(th) * rr,
              x: Math.cos(th) * rr + (Math.random() - 0.5) * 110, y: Math.sin(th) * rr + (Math.random() - 0.5) * 110 };
   });
-  return { nodes, edges, C, M, cName, tName };
+  return { nodes, edges, C, M, cName, tName, mName };
 }
 function _cmvTick(st) {                            // heavy part 2: the layout, a few capped iterations per frame — the pane draws itself settling
   const n = st.nodes, M = n.length;
@@ -7621,7 +7820,10 @@ function render() {
   const sk = $("strategy").value;
   const stratActive = sk !== "none" && STRATEGIES[sk].prep;
   _benchLabel = sk === "signal" ? "buy & hold" : "SPY";
-  $("stratWindow").disabled = (sk === "signal" && !indUsesW(activeInds.find(d => d.id === signalIndId)));   // lookback is n/a here unless the signal is W-scaled
+  // A VISIBLE KNOB THE STRATEGY IGNORES IS A LIE ("if you saw the ui yourself, you wouldn't think it would
+  // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
+  // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
+  $("lookbackRow").style.display = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : STRATEGIES[sk].prep.length >= 1)) ? "" : "none";
   $("panelBtn").disabled = !stratActive;
   const showSide = stratActive && panelOpen;
   $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
@@ -7641,7 +7843,9 @@ function render() {
   $("dockStrat").disabled = !stratActive;
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
-  $("momRow").style.display = (isBasket && !STRATEGIES[sk].replay) ? "" : "none";   // basket-size + vol-target controls only for the LIVE basket strategies — a replay's trades are fixed by the study, no knobs apply
+  $("momRow").style.display = (isBasket && STRATEGIES[sk].knobN) ? "" : "none";   // basket-size select only for the strategies that READ it (mom121/emaTrend) — the frozen composites take no knobs
+  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.display = STRATEGIES[sk].volTarget ? "" : "none"; }   // the vol-target checkbox belongs to its OWNER alone
+  $("exitRow").style.display = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "none";   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
   // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
   let a = 0, bEnd = dates.length - 1;
@@ -7776,22 +7980,23 @@ function render() {
   // with each. Same _cmv the co-move pane uses: one clustering in the app, one window rule.
   const gmode = $("mapGroup").value;               // the labeled pane select is the ONE source of truth (persisted via VIEW_IDS)
   _mapSub = gmode !== "sector" && gmode !== "ego";  // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along
-  let giOf = null, tiOf = null;
+  let giOf = null, tiOf = null, miOf = null;
   if (_mapSub) {
     comoveEnsure();
-    if (_cmv.nodes) { giOf = new Map(_cmv.nodes.map(p => [p.t, p.gi])); tiOf = new Map(_cmv.nodes.map(p => [p.t, p.ti])); }
+    if (_cmv.nodes) { giOf = new Map(_cmv.nodes.map(p => [p.t, p.gi])); tiOf = new Map(_cmv.nodes.map(p => [p.t, p.ti])); miOf = new Map(_cmv.nodes.map(p => [p.t, p.mi])); }
   }
   const gname = (arr, i) => i >= 0 && arr && arr[i] ? arr[i].split(" · ")[0] : "other";   // "CRM group · 0.71 (9)" -> "CRM group"; unclustered/uncovered -> "other"
   const gOf = r => gname(_cmv.cName, giOf.has(r.s.t) ? giOf.get(r.s.t) : -1);   // broad cluster (cut at avg-corr 0.20)
   const tOf = r => gname(_cmv.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
+  const mOf = r => gname(_cmv.mName, miOf && miOf.has(r.s.t) ? miOf.get(r.s.t) : -1);   // pairwise COMMUNITY (modularity on the >=PAIR_CUT graph) — membership by actual ties, not group averages
   const hier = { children:
     gmode === "ego"                                // the focus alone, then its crowd split by strength of evidence (>=0.50 vs the rest)
       ? [{ ord: 0, name: (selectedTicker || _shownStock || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(r => ({ value: r.area, row: r })) },
          { ord: 1, name: "moves nearly together (≥ " + CLU_TIGHT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c >= CLU_TIGHT).map(r => ({ value: r.area, row: r })) },
          { ord: 2, name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
         ].filter(g => g.children.length)   // `ord` = READING ORDER, strongest evidence first. Without it the sort below ranks territories by AREA, so whichever band happens to carry more market cap lands leftmost — AMAT's 13 loose co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the weakest band read as the headline
-    : (gmode === "comove" || gmode === "comovet") && giOf   // flat co-move: broad clusters or tight cores ARE the territories, no GICS anywhere
-      ? [...d3.group(rows, gmode === "comovet" ? tOf : gOf)].map(([name, rs]) =>
+    : (gmode === "comove" || gmode === "comovet" || gmode === "comovec") && giOf   // flat co-move: broad clusters, tight cores, or pairwise COMMUNITIES are the territories, no GICS anywhere
+      ? [...d3.group(rows, gmode === "comovet" ? tOf : gmode === "comovec" ? mOf : gOf)].map(([name, rs]) =>
           ({ name, children: rs.map(r => ({ value: r.area, row: r })) }))
     : gmode === "comoven" && giOf                  // nested co-move: broad territories, tight cores as blocks inside — both cuts of ONE dendrogram
       ? [...d3.group(rows, gOf)].map(([name, rs]) =>
@@ -7816,13 +8021,13 @@ function render() {
   const secColor = v => colorKey !== "return" ? "#cfd6de"
                       : (v == null || Math.abs(v) < 0.001) ? "#9aa3ad"
                       : v > 0 ? "#13c08a" : "#f0455a";
-  const cluMembers = (nm, tight) => _cmv.nodes.filter(p => gname(tight ? _cmv.tName : _cmv.cName, tight ? p.ti : p.gi) === nm).map(p => p.t);
+  const cluMembers = (nm, kind) => _cmv.nodes.filter(p => gname(kind === "tight" ? _cmv.tName : kind === "comm" ? _cmv.mName : _cmv.cName, kind === "tight" ? p.ti : kind === "comm" ? p.mi : p.gi) === nm).map(p => p.t);   // kind: "broad" | "tight" | "comm"
   const hdrAvg = (d, tight) => {                   // header click -> chart the group's equal-weight average. A cluster header charts the FULL cluster (the economic object), never the drawn intersection-with-a-sector slice; a GICS header charts the sector's leaves as displayed
     const nm = d.data.name; if (nm === "other") { return; }   // "other" = not co-moving: a grab bag, not a group — its average would claim a structure the matrix denies
     if (tight != null) { chartGroupAvg(nm, cluMembers(nm, tight), "co-move " + (_cmv.wlbl || "")); }
     else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
   };
-  const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven")) ? (gmode === "comovet") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
+  const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven" || gmode === "comovec")) ? (gmode === "comovet" ? "tight" : gmode === "comovec" ? "comm" : "broad") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
   const secG = svg.append("g").selectAll("text").data(root.children || []).join("text")
      .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
      .style("cursor", d => d.data.name === "other" ? null : "pointer")
@@ -7837,7 +8042,7 @@ function render() {
     const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub)).join("text")
        .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0")
        .style("cursor", d => d.data.name === "other" ? null : "pointer")
-       .on("click", (e, d) => hdrAvg(d, gmode === "comoven"));   // depth-2 headers are cluster names: broad in `cluster` mode, tight cores in `comoven`
+       .on("click", (e, d) => hdrAvg(d, gmode === "comoven" ? "tight" : "broad"));   // depth-2 headers are cluster names: broad in `cluster` mode, tight cores in `comoven`
     subG.append("tspan").text(d => (d.x1 - d.x0) > 52 ? d.data.name : "");
     subG.filter(d => (d.x1 - d.x0) > 110).append("tspan").attr("dx", 5)
        .style("fill", d => secColor(secMean(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, secMean(d)));   // the group's own aggregate, same reading as the sector's
@@ -7851,7 +8056,7 @@ function render() {
     svg.insert("rect", () => tg.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85);
   } else if (_mapSub && giOf) {                    // the window the clusters were measured over — stated, never implicit
     svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 9).attr("fill", "#6b7480")
-       .text(({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", cluster: "co-move subsectors · " })[gmode] + (_cmv.wlbl || ""));
+       .text(({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", comovec: "co-move COMMUNITIES (pairwise ≥ " + PAIR_CUT.toFixed(2) + ", modularity) · ", cluster: "co-move subsectors · " })[gmode] + (_cmv.wlbl || ""));
   }
 
   // leaves
