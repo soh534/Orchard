@@ -745,7 +745,7 @@ function sameHold(a, b) {                                   // membership-equal 
   return true;
 }
 
-function _wildPrep(trail) {                        // ONE builder for both wild-composite strategies — they differ by a single boolean (which EXIT), so they
+function _wildPrep(trail, resting) {                        // ONE builder for both wild-composite strategies — they differ by a single boolean (which EXIT), so they
   const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;   // can never drift apart. trail=true: swing break+trail (the survivor). trail=false: plain swing break (the rider).
   const R = uni.map(s => { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
   const mkt = new Float64Array(N);
@@ -781,7 +781,8 @@ function _wildPrep(trail) {                        // ONE builder for both wild-
     }
   }
   const atrA = uni.map(x => trailAtrPct(x.h, x.l, x.px));
-  const sigs = uni.map((x, k) => { const t2 = atrA[k].map(v => v == null ? null : v * 2); return trail ? swingTrailSeries(x.h, x.l, x.px, t2).sig : swingBreakSeries(x.h, x.l, x.px, t2); });
+  const thr2 = uni.map((x, k) => atrA[k].map(v => v == null ? null : v * 2));   // ONE thresholds array, shared by signals, swing structure and the resting-stop walk
+  const sigs = uni.map((x, k) => trail ? swingTrailSeries(x.h, x.l, x.px, thr2[k]).sig : swingBreakSeries(x.h, x.l, x.px, thr2[k]));
   const thrRS = new Float64Array(N).fill(NaN), thrATR = new Float64Array(N).fill(NaN);
   for (let i = 1; i < N; i++) {                    // per-day TOP-QUINTILE bars, cross-sectional — a name competes against that day's field, never a fixed number
     const v = [], w2 = [];
@@ -789,21 +790,61 @@ function _wildPrep(trail) {                        // ONE builder for both wild-
     if (v.length >= 50) { v.sort((a, b) => a - b); thrRS[i] = v[Math.floor(v.length * 0.8)]; }
     if (w2.length >= 50) { w2.sort((a, b) => a - b); thrATR[i] = w2[Math.floor(w2.length * 0.8)]; }
   }
-  const wts = new Array(N).fill(null), held = new Uint8Array(M);
-  for (let i = 1; i < N; i++) {
-    for (let f = 0; f < M; f++) {
-      const s3 = sigs[f];
-      if (held[f]) { if (s3[i] !== 1) { held[f] = 0; } }
-      else if (s3[i] === 1 && s3[i - 1] !== 1 && uni[f].px[i] > 0) {
-        const a2 = atrA[f][i], x = rsC[f][i];
-        if (a2 != null && thrATR[i] === thrATR[i] && a2 >= thrATR[i] && x === x && thrRS[i] === thrRS[i] && x >= thrRS[i]) { held[f] = 1; }
+  const gatePass = (f, i) => { const a2 = atrA[f][i], x = rsC[f][i]; return a2 != null && thrATR[i] === thrATR[i] && a2 >= thrATR[i] && x === x && thrRS[i] === thrRS[i] && x >= thrRS[i]; };
+  const wts = new Array(N).fill(null);
+  if (!resting) {
+    const held = new Uint8Array(M);
+    for (let i = 1; i < N; i++) {
+      for (let f = 0; f < M; f++) {
+        const s3 = sigs[f];
+        if (held[f]) { if (s3[i] !== 1) { held[f] = 0; } }
+        else if (s3[i] === 1 && s3[i - 1] !== 1 && uni[f].px[i] > 0 && gatePass(f, i)) { held[f] = 1; }
       }
+      const on = [];
+      for (let f = 0; f < M; f++) { if (held[f] && uni[f].px[i] > 0) { on.push(uni[f].t); } }
+      wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
     }
-    const on = [];
-    for (let f = 0; f < M; f++) { if (held[f] && uni[f].px[i] > 0) { on.push(uni[f].t); } }
+    return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
+  }
+  // RESTING-STOP mode ("why wait until close to sell it. it already opened below the trailing stop"):
+  // IDENTICAL gated entries — the study's design, so the exit is the ONLY variable — but the exit is a
+  // resting order at the trail level known at the PRIOR close. Exit day = first day the LOW touches it;
+  // fill = the stop, or the OPEN when the day gaps through (no order fills at a price the market never
+  // traded — ANET 2025-01-27 fills at 109.62, not the 100.30 close; measured: +491% vs +406%, maxDD
+  // unchanged, at the cost of 375 wick-out sales that closed back above). Re-entry waits for the base
+  // series' next fresh break — CONSERVATIVE: a live trader could re-enter the recovered break sooner.
+  const swA = uni.map((x, k) => swingLines(x.h, x.l, thr2[k]));
+  const fills = {}, inWts = Array.from({ length: N }, () => []);
+  for (let f = 0; f < M; f++) {
+    const s3 = sigs[f], st2 = uni[f];
+    for (let i = 1; i < N; i++) {
+      if (!(s3[i] === 1 && s3[i - 1] !== 1 && st2.px[i] > 0 && gatePass(f, i))) { continue; }
+      let xC = N - 1; for (let j = i + 1; j < N; j++) { if (s3[j] !== 1) { xC = j; break; } }
+      let peak = st2.px[i], stop = -Infinity;
+      const th0 = thr2[f][i];
+      if (swA[f].pl[i] != null) { stop = swA[f].pl[i]; }
+      if (th0 != null && st2.px[i] * (1 - th0) > stop) { stop = st2.px[i] * (1 - th0); }
+      let xR = N - 1, fillR = null;
+      for (let j = i + 1; j < N; j++) {
+        if (stop > -Infinity && st2.l[j] != null && st2.l[j] <= stop) { xR = j; fillR = (st2.o[j] != null && st2.o[j] < stop) ? st2.o[j] : stop; break; }
+        const px = st2.px[j]; if (px == null) { continue; }
+        if (px > peak) { peak = px; }
+        const th = thr2[f][j];
+        if (swA[f].pl[j] != null && swA[f].pl[j] > stop) { stop = swA[f].pl[j]; }
+        if (th != null && peak * (1 - th) > stop) { stop = peak * (1 - th); }
+      }
+      for (let j = i; j < xR; j++) { inWts[j].push(f); }   // in the weights from entry day through xR-1: the engine earns day xR from held[xR-1], where the FILL replaces the close
+      if (fillR != null) { (fills[xR] = fills[xR] || {})[st2.t] = +fillR; }
+      i = xC;                                              // next entry only after the base series has flipped flat (both machines flat by then)
+    }
+  }
+  for (let i = 1; i < N; i++) {
+    const on = inWts[i].filter(f => uni[f].px[i] > 0).map(f => uni[f].t);
     wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
   }
-  return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
+  const decide = i => (i >= 0 && wts[i]) ? wts[i] : CASH;
+  decide.fills = fills;
+  return decide;
 }
 const STRATEGIES = {
   none: { label: "(none)" },
@@ -1200,6 +1241,14 @@ const STRATEGIES = {
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(false)
   },
+  wildStop: {
+    label: "swtrail-stop · ATR-Q5 ∧ crowd-RS20",   // (shared builder), but the exit is a RESTING ORDER at the trail — fills intraday at the stop, or at the
+    basket: true,                            // open when gapped through. Measured vs the close-confirmed twin: +491% vs +406% at the same maxDD; costs
+    reb: "daily",                            // 375 wick-outs and a worse below-cost median (−13.9 vs −10.9); 2022 flips against (−21 vs −6). Fills are
+    fillClose: true,                         // optimistic by slippage, and re-entry is conservative (waits for the next fresh break).
+    warmup: () => LENS_LOOK,
+    prep: () => _wildPrep(true, true)
+  },
   leaderPair: {
     label: "leader: ÷pairwise break + price trail",   // (it is pulling away from the names it normally moves with) AND its OWN price chart is ALREADY long on
     basket: true,                            // that bar (you cannot own a residual — a residual break with a falling price is the crowd sinking, not the stock
@@ -1302,15 +1351,16 @@ function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-t
   return out;
 }
 
-function holdRet(h, i, PF) {                    // day-i return (i-1 -> i) of holding h: CASH | ticker string | {ticker: weight} basket
-  if (h === CASH || h == null) { return 0; }
-  if (typeof h === "string") {
+function holdRet(h, i, PF, fillsDay) {          // day-i return (i-1 -> i) of holding h: CASH | ticker string | {ticker: weight} basket.
+  if (h === CASH || h == null) { return 0; }     // fillsDay (optional): {ticker: fillPrice} — a name EXITING today at a resting-stop fill earns
+  if (typeof h === "string") {                   // fill/prev instead of close/prev ("why wait until close to sell it" — the broker's stop doesn't)
     const s = INSTR[h], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
     return (pa != null && pb != null && pa > 0) ? pb / pa - 1 : 0;
   }
   let r = 0;                                    // weighted basket: Σ w·(p[i]/p[i-1]-1); the cash weight (1-Σw) earns 0
   for (const tk in h) {
-    const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
+    const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1];
+    const pb = (fillsDay && fillsDay[tk] != null) ? fillsDay[tk] : (s && s[PF] && s[PF][i]);
     if (pa != null && pb != null && pa > 0) { r += h[tk] * (pb / pa - 1); }
   }
   return r;
@@ -1392,9 +1442,11 @@ function decisions(stratKey, W) {              // held[] is independent of the w
   const lag = ((stratKey === "signal" && signalExec === "close") || strat.fillClose) ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1). A fillClose strategy must ALSO drop the lag, or it fills at the right PRICE on the wrong BAR: the two together are what "trade like the indicator" means
   const held = new Array(N).fill(CASH);
   for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - lag) : CASH; }
+  _heldFills = decide && decide.fills ? decide.fills : null;   // a prep may attach per-day exit fills (resting stops); cached with held under the same key
   _held = held; _decKey = k; return held;
 }
 
+let _heldFills = null;                           // dayIdx -> {ticker: fillPrice}, from the last decisions() call
 let _bt = null, _btKey = "";
 function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
   const basket = STRATEGIES[stratKey].basket;
@@ -1411,7 +1463,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     if (fills && fills[i - 1] != null && typeof held[i - 1] === "string" && held[i - 1] !== CASH) {
       const s = INSTR[held[i - 1]], pa = s && s[PF] && s[PF][i - 1];   // stopped intraday on day i-1: that day's return runs to the FILL, then cash
       r = (pa != null && pa > 0) ? fills[i - 1] / pa - 1 : 0;
-    } else { r = holdRet(held[i - 1], i, PF); }
+    } else { r = holdRet(held[i - 1], i, PF, _heldFills && _heldFills[i]); }
     eq[i] = eq[i - 1] * (1 + r);
   }
   for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
@@ -1423,7 +1475,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, PF, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
+  _bt = { held, eq, spyEq, PF, fills: _heldFills, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF, _heldFills)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
   _btKey = key;
   return _bt;
 }
@@ -1839,7 +1891,7 @@ function buildOverlays(ctx) {
   }
   return lines;
 }
-function basketLegs(held, a, b, PF) {           // per-NAME holding legs inside a basket: a leg opens when the name enters the weights, closes when it drops out
+function basketLegs(held, a, b, PF, fills) {           // per-NAME holding legs inside a basket: a leg opens when the name enters the weights, closes when it drops out
   PF = PF || "o";
   const open = {}, legs = [];
   const keys = h => (typeof h === "object" && h) ? h : null;
@@ -1851,7 +1903,8 @@ function basketLegs(held, a, b, PF) {           // per-NAME holding legs inside 
         const st = open[tk]; if (st == null) { continue; }
         const s = INSTR[tk], isEnd = i > b;                                      // isEnd: still held at the window edge -> mark-to-latest, tagged ·open
         const inP = s && s[PF] ? s[PF][st] : null;
-        const outP = s ? (isEnd ? (s.px[b] != null ? s.px[b] : (s[PF] ? s[PF][b] : null)) : (s[PF] ? s[PF][i] : null)) : null;
+        const fillP = (!isEnd && fills && fills[i] && fills[i][tk] != null) ? fills[i][tk] : null;   // a resting-stop exit fills AT the stop (or the gapped open), never the close
+        const outP = fillP != null ? fillP : (s ? (isEnd ? (s.px[b] != null ? s.px[b] : (s[PF] ? s[PF][b] : null)) : (s[PF] ? s[PF][i] : null)) : null);
         legs.push({ ticker: tk, inIdx: st, inDate: dates[st], inPrice: inP,
                     outIdx: isEnd ? b : i, outDate: dates[isEnd ? b : i], outPrice: outP,
                     ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isEnd });
@@ -1905,7 +1958,8 @@ function ledger(bt) {
     if (!h || typeof h !== "object") { continue; }
     const base = bt.eq[i - 1];
     for (const tk in h) {
-      const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
+      const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1];
+      const pb = (bt.fills && bt.fills[i] && bt.fills[i][tk] != null) ? bt.fills[i][tk] : (s && s[PF] && s[PF][i]);   // exit-day fill: the ledger must attribute the SAME dollars the curve earned
       if (!(pa > 0) || pb == null) { continue; }
       const c = base * h[tk] * (pb / pa - 1);
       const ks = byTk.get(tk);
