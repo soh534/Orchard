@@ -1207,7 +1207,7 @@ function holdRet(h, i, PF) {                    // day-i return (i-1 -> i) of ho
 // allowed to hold it. Fills are modeled like real stop orders: intraday at the stop price,
 // or at the open when the day gaps through (so overnight gaps are honestly NOT protected).
 let _atrCache = {};
-function instKey(inst) { return (inst && inst.own ? inst.own + "\u00f7" : "") + (inst ? inst.t : "?"); }   // a ÷ series keeps the raw TICKER for display, so every ticker-keyed cache must
+function instKey(inst) { return (inst && inst.own ? inst.own + (inst.pitPending ? "!pending" : "") + "\u00f7" : "") + (inst ? inst.t : "?"); }   // a PENDING placeholder shows RAW closes under a \u00f7 badge — same key as the finished residual would let raw-price cache entries answer for the lens forever   // a ÷ series keeps the raw TICKER for display, so every ticker-keyed cache must
 function atrSeries(inst) {                       // be told them apart or the derived values silently answer for the raw stock (third
   const hit = _atrCache[instKey(inst)]; if (hit) { return hit; }   // occurrence of this class — see the residPct note below). Wilder ATR(14) from daily H/L/C.
   const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
@@ -2211,11 +2211,12 @@ function stratHist(desc, stock, W) {            // the histogram series the stra
 }
 let _check = null, _checkKey = "";
 function checkStrategy(sk, W) {                 // self-audit: do held days match the strategy's own signal? (+ churn sanity)
-  const k = sk + "|" + W + (sk === "signal" ? "|" + sigTag() : (STRATEGIES[sk].basket ? "|" + momTag() : "")); if (_checkKey === k) { return _check; }
+  const k = sk + "|" + W + "|" + $("bktStart").value + "|" + $("bktEnd").value + (sk === "signal" ? "|" + sigTag() : (STRATEGIES[sk].basket ? "|" + momTag() : "")); if (_checkKey === k) { return _check; }   // window in the key: the counts are window-scoped now
   const strat = STRATEGIES[sk], held = decisions(sk, W), N = dates.length;
   const has = !!(strat.ind && strat.holdOk), desc = has ? strat.ind(W) : null, cache = {};
-  let heldDays = 0, viol = 0, trades = 0, oneDay = 0, runStart = 0;
-  for (let i = 0; i < N; i++) {
+  const wA = Math.max(0, +$("bktStart").value || 0), wB = Math.min(N - 1, +$("bktEnd").value || (N - 1));   // count inside the TESTED window — the counter read 2143 against a 2035-session backtest because it walked the whole dataset
+  let heldDays = 0, viol = 0, trades = 0, oneDay = 0, runStart = wA;
+  for (let i = wA; i <= wB; i++) {
     const cur = held[i], prev = i > 0 ? held[i - 1] : CASH;
     const changed = strat.basket ? !sameHold(cur, prev) : (cur !== prev);   // baskets: count membership changes (rebalances), not daily weight drift
     if (changed) {
@@ -7039,7 +7040,7 @@ function drawComoveView() {
   };
   (_cmv.cName || []).forEach((nm, gi) => { chip(nm.split(" \u00b7 ")[0] + " (" + (nm.match(/\((\d+)\)/) || [0, "?"])[1] + ")", CMV_COLORS[gi], false); });
   chip("other / defensives", "#565550", true);
-  if (rp) { chip("\u00f7cluster peers of " + rp.t + " (" + rp.n + ")", "#ffd24a", false); }
+  if (rp) { chip("\u00f7cluster peers of " + rp.t + " (" + rp.n + ") @ " + (rp.date || "?"), "#ffd24a", false); }   // the vintage DATE on the chip — rings measured elsewhen must say so (the comment above promised this and the chip didn't deliver)
   else if (rpNote) { chip(rpNote, "#8a93a0", false); }
 }
        // settled positions per ticker — the layout re-runs ONLY when the node set / pane size / edges change; scrubbing just re-sizes circles in place (stability = readability)
