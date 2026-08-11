@@ -225,9 +225,13 @@
   // Strategy's contract is different by design: its tab is DISABLED until a strategy is active.
   for (const [flag, btn, pane, name] of [["rank", "dockRank", "rankpane", "List"], ["events", "dockEvents", "eventspane", "Events"], [null, "dockStrat", "side", "Strategy"], ["portfolio", "dockPort", "portpane", "Portfolio"]]) {
     await step("dock tab: " + name, async () => {
-      if (btn === "dockStrat") {
-        if ($(btn).disabled) { log(true, "dock tab: " + name, "disabled by design — no strategy active"); return; }
-        click($(btn)); paint(); log(visible($(pane)), "dock tab: " + name); return;
+      if (btn === "dockStrat") {                 // ALWAYS enabled now — the strategy selector LIVES in the panel, so the tab must open it
+        const was = panelOpen;                   // even (especially) with no strategy active; the empty state names the next move
+        if (!was) { click($(btn)); paint(); }
+        const okS = visible($("strategy")) && !$(btn).disabled;
+        if (!was) { click($(btn)); paint(); }    // leave as found
+        log(okS, "dock tab: " + name, okS ? "opens with the selector inside" + ($("strategy").value === "none" ? " (no strategy: empty state)" : "") : "selector not visible in the panel");
+        return;
       }
       log(await showPanel(flag, btn, pane, name), "dock tab: " + name);
     });
@@ -352,7 +356,7 @@
   // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
   await step("strategy slider: drag coalesces renders", async () => {
     $("strategy").value = "mom121"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
-    await until(() => !$("dockStrat").disabled, 10000);   // first strategy render (warm-up) must land before timing the burst
+    await until(() => $("bktStart").min !== "0" || +$("bktStart").min > 0 || visible($("chart")), 10000);   // first strategy render (warm-up) must land before timing the burst — dockStrat is never disabled now, so wait on the warmup clamp instead
     const s = $("bktStart"), t0 = performance.now();
     for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }
     const burstMs = performance.now() - t0;
