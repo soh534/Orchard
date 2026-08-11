@@ -187,18 +187,13 @@
 </style>
 
 <div id="bar">
-  <button id="hdrClps" title="compact header — collapse the strategy row, the chip rows and the timeline so the panes get the height (the treemap's own controls live on its tab now). The view tabs, find box, sync checkbox and data-freshness chip stay. Saved with the layout.">⌃</button>
+  <button id="hdrClps" title="compact header — collapse the chip rows and the timeline so the panes get the height (the treemap's own controls live on its tab now). The view tabs, find box, sync checkbox and data-freshness chip stay. Saved with the layout.">⌃</button>
   <div class="grp">
     <label title="synchronize the time-windows: the treemap's window+cursor and the co-move period all follow the PRICE CHART's visible range (the chart is the master — nothing ever moves the chart). Their own controls disable while synced. Unchecked: each view's window is independent."><input type="checkbox" id="syncWin"> sync windows</label>
   </div>
-  <div class="grp sep clps">
-    <label>strategy</label>
-    <select id="strategy"></select>
-    <button id="panelBtn" disabled>panel ▾</button>
-  </div>
   <div class="grp sep">
     <label>view</label>
-    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockComove">Co-move</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockConn">Connections</button><button id="dockFund">Fundamentals</button><button id="dockStrat" disabled>Strategy</button></span>
+    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockGraph">Graph</button><button id="dockComove">Co-move</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockConn">Connections</button><button id="dockFund">Fundamentals</button><button id="dockStrat">Strategy</button></span>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -399,6 +394,7 @@
   <div id="sideHead"></div>
   <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
+    <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
     <div class="bktrow" id="lookbackRow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
     <div class="bktrow" id="momRow" style="display:none" title="basket controls. 12-1 momentum: rank by the lookback return ending 1 month ago, top N equal-weight, monthly. EMA trend: rank by normalized slow-EMA slope (slow=lookback, fast=1/3, slope gate ~13%/yr, no entries >3 vol-units above trend), top N inverse-vol-weighted, weekly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
     <div class="bktrow" id="exitRow" title="exit layer on top of the strategy (single-name strategies only). Stop-loss fills INTRADAY at the stop price — or at the open if it gapped through (gaps are not protected). Time stop: not profitable after N days -> exit next open. Cooldown: days before the same stopped name may be re-bought."><span class="bklbl">exits</span><select id="exitStop"><option value="">no stop</option><option value="f7">stop 7%</option><option value="f8">stop 8%</option><option value="f10">stop 10%</option><option value="a2">ATR×2</option><option value="a3">ATR×3</option><option value="t10">trail 10%</option><option value="t15">trail 15%</option></select><select id="exitTime"><option value="">no time</option><option value="10">10d flat</option><option value="21">21d flat</option></select><select id="exitCool"><option value="0">cool 0</option><option value="3">cool 3</option><option value="5" selected>cool 5</option><option value="10">cool 10</option></select></div>
@@ -824,8 +820,9 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
       const th0 = thr2[f][i];
       if (swA[f].pl[i] != null) { stop = swA[f].pl[i]; }
       if (th0 != null && st2.px[i] * (1 - th0) > stop) { stop = st2.px[i] * (1 - th0); }
-      let xR = N - 1, fillR = null;
-      for (let j = i + 1; j < N; j++) {
+      let xR = N, fillR = null;                  // N = "never touched" — a position ALIVE at the data edge stays in the weights through the last bar.
+      for (let j = i + 1; j < N; j++) {          // (xR = N-1 as the default conflated open-at-edge with stopped-on-the-final-day: every live position was
+                                                 // silently ejected on the newest bar — 6 phantom closed-SELLs on a flat day, holdings pane reading CASH)
         if (stop > -Infinity && st2.l[j] != null && st2.l[j] <= stop) { xR = j; fillR = (st2.o[j] != null && st2.o[j] < stop) ? st2.o[j] : stop; break; }
         const px = st2.px[j]; if (px == null) { continue; }
         if (px > peak) { peak = px; }
@@ -1435,8 +1432,10 @@ function applyExits(held) {   // -> { held, fills, nStops, nTime, nWhip }; fills
 
 let _decKey = "", _held = null;
 function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
-  const k = stratKey + "|" + W + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // Signal test depends on stock+signal; basket on size+vol-target
-  if (_decKey === k) { return _held; }
+  const k = stratKey + "|" + W + "|" + dates.length + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // Signal test depends on stock+signal; basket on size+vol-target.
+  if (_decKey === k) { return _held; }           // dates.length is LOAD-BEARING: the mid-session data hot-append left a cached held[] one bar short, and the
+                                                 // new last bar read undefined -> CASH -> the leg builder fabricated a mass "exit" of every holding on the
+                                                 // fresh bar (6 phantom sells on a flat day, panel showing cash — the "exists ≠ current" family again)
   const strat = STRATEGIES[stratKey], N = dates.length;
   const decide = strat.prep ? strat.prep(W) : null;
   const lag = ((stratKey === "signal" && signalExec === "close") || strat.fillClose) ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1). A fillClose strategy must ALSO drop the lag, or it fills at the right PRICE on the wrong BAR: the two together are what "trade like the indicator" means
@@ -1978,14 +1977,15 @@ function ledger(bt) {
   const curve = bt.eq[bt.b] - bt.eq[bt.a];
   return (_ledKey = _btKey, _led = { ev, pnl, realized, openPnl, curve, resid: realized + openPnl - curve, nLegs: legs.length, nOpen: legs.filter(L => L.open).length });
 }
-let _ledShow = 400;
+let _ledShow = 400, _ledCap = 10000;
 function renderLedger(bt) {
   const L = ledger(bt), CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
-  const money = v => (v >= 0 ? "+" : "−") + (Math.abs(v) * 100).toFixed(2) + "%";   // every figure is a share of STARTING capital, so they add up down the column
-  const okResid = Math.abs(L.resid) < 1e-9;
+  const money = v => (v >= 0 ? "+$" : "−$") + Math.round(Math.abs(v) * _ledCap).toLocaleString("en-US");   // DOLLARS on the starting stake — the same summable
+  const okResid = Math.abs(L.resid) < 1e-9;        // arithmetic as share-of-start, but nobody misreads −$1,585 as a position weight (the DDOG −16.2% incident)
   $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`
     + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
   let html = `<div style="padding:4px 5px;border-bottom:1px solid #2a3038;font-size:11px;line-height:1.65">`
+    + `<div class="muted">on a $<input id="ledCap" type="number" min="100" step="100" value="${_ledCap}" style="width:64px;font-size:11px"> start → <b style="color:#e6e6e6">$${Math.round((1 + L.curve) * _ledCap).toLocaleString("en-US")}</b> (${L.curve >= 0 ? "+" : ""}${(L.curve * 100).toFixed(1)}%)</div>`
     + `<div>realized <b style="color:${L.realized >= 0 ? "#13c08a" : "#f0455a"}">${money(L.realized)}</b> `
     + `<span class="muted">+ open</span> <b style="color:${L.openPnl >= 0 ? "#13c08a" : "#f0455a"}">${money(L.openPnl)}</b> `
     + `<span class="muted">=</span> <b>${money(L.realized + L.openPnl)}</b></div>`
@@ -2001,8 +2001,10 @@ function renderLedger(bt) {
           + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
     } else {
       const up = e.pnl >= 0;
+      const eqAt = bt.eq[e.idx];
+      const book = eqAt > 0 ? (100 * e.pnl / eqAt) : null;
       html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this sell day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:#ff4dd2">SELL</span> <span class="tk">${e.tk}</span>`
-        + `<span class="pnl ${up ? "up" : "down"}">${money(e.pnl)}</span>`
+        + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
         + `<div class="tmeta">${e.date} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.days}d</div></div>`;
     }
   }
@@ -2012,6 +2014,8 @@ function renderLedger(bt) {
   $("tradesList").innerHTML = html;
   const more = document.getElementById("ledMore");
   if (more) { more.addEventListener("click", () => { _ledShow += 2000; _listKey = ""; render(); }); }   // paged, not capped: the summary above ALWAYS covers every event, so what you see is a window on the list, never on the arithmetic
+  const capEl = document.getElementById("ledCap");
+  if (capEl) { capEl.addEventListener("change", () => { _ledCap = Math.max(1, +capEl.value || 10000); _listKey = ""; queueSave(); render(); }); }
 }
 function renderHoldings(bt, i) {                  // basket: the current holdings at the cursor date (weight + entry date/fill + P&L since entry), click to pin its chart with buy/sell markers
   const h = bt.held[i], names = (typeof h === "object" && h) ? Object.keys(h) : [];
@@ -6053,7 +6057,6 @@ function zoomBack() {                                  // restore the window + s
 $("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") { zoomBack(); } });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { zoomBack(); } });
 let panelOpen = true;   // the consolidated strategy side panel (readout + drawdowns + trades)
-$("panelBtn").addEventListener("click", () => { panelOpen = !panelOpen; render(); });
 
 for (const [k, s] of Object.entries(STRATEGIES)) {
   const o = document.createElement("option"); o.value = k; o.textContent = s.label;
@@ -6112,7 +6115,7 @@ const VIEW_IDS = ["window", "step", "sizeMetric", "colorMetric", "mapGroup", "cm
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v.sliderAtEnd = +$("slider").value >= dates.length - 1;      // was the treemap cursor on the LIVE edge? -> follow new sessions on reload (the saved index would strand it on the old last day)
   v.bktEndAtEnd = +$("bktEnd").value >= dates.length - 1;      // same for the backtest window END: a raw index is stranded one day short when a new session appends, so a strategy renders up to the stale last day (the "stuck at yesterday" bug)
@@ -6178,6 +6181,7 @@ function loadView() {
     else { fetchTicker(selectedTicker); }           // a session-fetched extra isn't in data.js after a reload — re-fetch it (cache-first) instead of silently showing no chart
   }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
+  if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
   syncStrategyInd();                                          // make sure the strategy's own MACD is on the chart after a restore too
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
 }
@@ -7836,7 +7840,6 @@ if (new URLSearchParams(location.search).has("flickertrap")) {   // dev tripwire
   } }).observe($("dock"), { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
 }
 $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but-buried -> front it (blind-toggling here CLOSED a buried panel); front -> close
-  if ($("dockStrat").disabled) { return; }
   if (!panelOpen) { panelOpen = true; _dockFocusPanel = "strategy"; }
   else if ($("side").offsetParent == null) { _dockFocusPanel = "strategy"; _dockKey = ""; }   // buried behind another tab: rebuild with strategy fronted
   else { panelOpen = false; }
@@ -7878,9 +7881,7 @@ function render() {
   // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
   // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
   $("lookbackRow").style.display = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : STRATEGIES[sk].prep.length >= 1)) ? "" : "none";
-  $("panelBtn").disabled = !stratActive;
-  const showSide = stratActive && panelOpen;
-  $("panelBtn").textContent = panelOpen ? "panel ▴" : "panel ▾";
+  const showSide = panelOpen;                    // the panel opens with NO strategy too — the selector lives inside it now, so "none" must be reachable
   if (selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
   const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, conn: _dockOpen.conn, fund: _dockOpen.fund };
@@ -7894,7 +7895,6 @@ function render() {
   $("dockEvents").classList.toggle("on", dockPresent.events);
   $("dockPort").classList.toggle("on", dockPresent.portfolio);
   $("dockStrat").classList.toggle("on", dockPresent.strategy);
-  $("dockStrat").disabled = !stratActive;
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
   $("momRow").style.display = (isBasket && STRATEGIES[sk].knobN) ? "" : "none";   // basket-size select only for the strategies that READ it (mom121/emaTrend) — the frozen composites take no knobs
@@ -7922,7 +7922,7 @@ function render() {
 
   // individual-stock chart: the clicked stock, else the strategy's held stock
   let stockT = selectedTicker;
-  const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[i] : CASH;
+  const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[bEnd] : CASH;   // "holds now" = at the panel's own window end, not wherever the map slider sits
   if (!stockT && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // baskets hold many names -> no auto-pin (click a holding instead)
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = !!(stockT && INSTR[stockT] && INSTR[stockT].px);
@@ -8184,17 +8184,24 @@ function render() {
       }
     }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
-      updateHUD(bt, i);
-      if (bt.basket && !STRATEGIES[sk].replay) {
-        if (_panelList === "ledger") { if (_listKey !== _btKey + "|led") { renderLedger(bt); _listKey = _btKey + "|led"; } }   // the ledger is cursor-INDEPENDENT (it is the whole history), so build it once per backtest
-        else { renderHoldings(bt, i); _listKey = ""; }   // holdings depend on the cursor date, so re-render every frame
+      updateHUD(bt, bEnd);                       // the panel's as-of is ITS OWN window end — never the treemap slider ("the slider is the MAP's
+      if (bt.basket && !STRATEGIES[sk].replay) { // cursor only"; scrubbing the map must not time-travel the holdings). Want history? Move the
+        if (_panelList === "ledger") { if (_listKey !== _btKey + "|led") { renderLedger(bt); _listKey = _btKey + "|led"; } }   // panel's end slider — that is what it is for.
+        else if (_listKey !== _btKey + "|hold") { renderHoldings(bt, bEnd); _listKey = _btKey + "|hold"; }   // as-of the window end -> cursor-independent, so it can memo like the ledger
       }
       else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }   // a study replay shows its TRADE LIST — every trade the study took, with the study's own fills
-      drawChart(bt, i, $("chartLog").checked);
+      drawChart(bt, bEnd, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
+  }
+  else if (dockPresent.strategy) {               // panel open, NO strategy: an honest empty state (the selector row above it is the invitation).
+    $("sideHead").innerHTML = '<div class="muted" style="font-size:12px;padding:2px 0">no strategy — pick one above to backtest it</div>';
+    $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; $("ddHdr").textContent = ""; $("ddBody").innerHTML = "";
+    if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
+    $("chartLegend").innerHTML = "";
+    d3.select($("chart")).selectAll("*").remove();
   }
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
   if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
