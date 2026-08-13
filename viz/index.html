@@ -830,7 +830,9 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
     }
     return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
   }
-  if (resting === "ladder") {
+  if (resting === "ladder" || resting === "ladder10") {
+    const FIX10 = resting === "ladder10";          // the POSTER's original: every name climbs 10% rungs behind a 10% stop, full blocks (the
+                                                   // vol-scaler is a no-op at th0 = LADDER_REF) — the control that shows what the ATR scaling buys
     // the whole trade. Levels fixed at entry: Lk = L0*(1+th0)^k with th0 = 2xATR at entry, FROZEN (one ATR
     // reading sizes the ladder to the animal, zero ATR machinery afterwards). Adds fire when the day's HIGH
     // reaches the next level (close-filled in v1 — conservative: understates runners; resting buy-stops are
@@ -839,10 +841,10 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
     // VOL-SCALED so risk per rung is CONSTANT across names ("if the volatility is high, we use smaller
     // blocks"): full position = slot * min(1, LADDER_REF/th0) — the picture is the special case th0 = 10%.
     const SLOTW = 1 / LADDER_SLOTS, CUM = [0.2, 0.4, 0.6, 1.0];
-    const wts2 = new Array(N).fill(null), fills = {}, addsLog = {};
+    const wts2 = new Array(N).fill(null), fills = {}, addsLog = {}, buyF = {};
     const act = new Array(M).fill(null);
-    let nAct = 0;
-    for (let i = 1; i < N; i++) {
+    let nAct = 0, cash = 1, eqPrev = 1;            // the SHARE BOOK: cash + per-position shares, initial equity 1. No rebalancing exists in this
+    for (let i = 1; i < N; i++) {                  // simulation — a position's weight is whatever its shares are WORTH today
       for (let f = 0; f < M; f++) {                // exits first (a freed slot may be refilled the same day by a new candidate), then adds
         const pos = act[f]; if (!pos) { continue; }
         const st2 = uni[f];
@@ -850,6 +852,7 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
         if (st2.l[i] != null && st2.l[i] <= stopL) {
           const fill = (st2.o[i] != null && st2.o[i] < stopL) ? st2.o[i] : stopL;
           (fills[i] = fills[i] || {})[st2.t] = +fill;
+          cash += pos.sh * fill;                   // the whole stack's shares become cash at the one fill
           act[f] = null; nAct--;                   // clear EVERYTHING at one fill; the slot frees for the NEXT day's candidates
           continue;
         }
@@ -860,11 +863,22 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
             pos.m = m2;                            // the stop steps with the highest level REACHED, forever (quantized trail, no more buys past 100%)
             while (pos.stage < 3 && m2 >= pos.stage + 1) {
               pos.stage++;
-              if (st2.px[i] != null) { (addsLog[i] = addsLog[i] || []).push({ tk: st2.t, price: st2.px[i], frac: CUM[pos.stage] - CUM[pos.stage - 1], stage: pos.stage }); }
+              const rung = pos.L0 * Math.pow(1 + pos.th0, pos.stage);          // the add is a RESTING BUY-STOP at the rung ("it is strange that trigger is
+              const fill = (st2.o[i] != null && st2.o[i] > rung) ? st2.o[i] : rung;
+              const D = Math.min((CUM[pos.stage] - CUM[pos.stage - 1]) * pos.B, Math.max(0, cash));   // the open when gapped — the sell rule's mirror. The tranche is DOLLARS
+              if (st2.px[i] != null && st2.px[i] > 0 && fill > 0 && D > 0) {   // from the campaign's FIXED budget (set at entry), clamped to cash — never a re-sized percent
+                cash -= D; pos.sh += D / fill;
+                (addsLog[i] = addsLog[i] || []).push({ tk: st2.t, price: +fill, frac: CUM[pos.stage] - CUM[pos.stage - 1], stage: pos.stage });
+                const bd = (buyF[i] = buyF[i] || {});
+                (bd[st2.t] = bd[st2.t] || []).push({ dw: D / eqPrev, fill: +fill });   // engine-interface term: D/eq_{i-1} × (close/fill − 1) = the sim's own intraday leg, exactly
+              }
             }
           }
         }
       }
+      let val = 0;                                 // value the book at today's closes (exits and adds already applied)
+      for (let f = 0; f < M; f++) { if (act[f] && uni[f].px[i] > 0) { val += act[f].sh * uni[f].px[i]; } }
+      const eqNow = cash + val;
       const cands = [];
       for (let f = 0; f < M; f++) {
         if (act[f]) { continue; }
@@ -874,16 +888,21 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
       cands.sort((a2, b2) => (rsC[b2][i] || -9) - (rsC[a2][i] || -9));   // more candidates than free slots -> the MONOTONE score decides (crowd-RS, the one earned tie-break)
       for (const f of cands) {
         if (nAct >= LADDER_SLOTS) { break; }
-        const th0 = thr2[f][i];
-        act[f] = { L0: uni[f].px[i], th0, wFull: SLOTW * Math.min(1, LADDER_REF / th0), stage: 0, m: 0 };
+        const th0 = FIX10 ? LADDER_REF : thr2[f][i];   // fixed-10% sibling: one geometry for every animal, exactly as the picture draws it
+        const B = SLOTW * Math.min(1, LADDER_REF / th0) * eqNow;   // the campaign's DOLLAR budget, fixed at entry — tranches are fractions of THIS, forever
+        const D0 = Math.min(0.2 * B, Math.max(0, cash));
+        if (D0 <= 0) { continue; }                 // no cash, no probe — a full book cannot invent money
+        cash -= D0;
+        act[f] = { L0: uni[f].px[i], th0, B, sh: D0 / uni[f].px[i], stage: 0, m: 0 };   // probe fills at the signal close (fillClose), like every entry here
         nAct++;
       }
-      const w = {};
-      for (let f = 0; f < M; f++) { if (act[f] && uni[f].px[i] > 0) { w[uni[f].t] = act[f].wFull * CUM[act[f].stage]; } }
+      const w = {};                                // the EMITTED weights are the sim's value fractions — what the shares are WORTH, never a target
+      for (let f = 0; f < M; f++) { if (act[f] && uni[f].px[i] > 0) { w[uni[f].t] = act[f].sh * uni[f].px[i] / eqNow; } }
       wts2[i] = Object.keys(w).length ? w : null;
+      eqPrev = eqNow;
     }
     const decide2 = i => (i >= 0 && wts2[i]) ? wts2[i] : CASH;
-    decide2.fills = fills; decide2.adds = addsLog;
+    decide2.fills = fills; decide2.adds = addsLog; decide2.buyF = buyF;
     return decide2;
   }
   // RESTING-STOP mode ("why wait until close to sell it. it already opened below the trailing stop"):
@@ -1325,10 +1344,18 @@ const STRATEGIES = {
   wildLadder: {                              // THE LIVERMORE LADDER: wildStop's gated breaks as the PROBE (20% of a vol-scaled slot), adds 20/20/40
     label: "ladder 20/20/20/40 · ATR-Q5 + crowd-RS20",   // as price climbs the frozen rungs, one quantized trailing stop clears everything. Risk per rung is
     basket: true,                            // CONSTANT across names by construction (blocks shrink as entry-ATR grows). The swing/ATR stop machinery
-    reb: "daily",                            // is deliberately ABSENT after entry — this arm answers whether the ladder's own geometry can replace it.
+    reb: "never \u2014 positions drift; the only trades are rungs and stops",                            // is deliberately ABSENT after entry — this arm answers whether the ladder's own geometry can replace it.
     fillClose: true,                         // v1 adds are close-filled on the touch day (conservative); the sell stop rests and fills at level/open.
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(true, "ladder")
+  },
+  wildLadder10: {                            // the SAME ladder with the picture's ORIGINAL fixed geometry: 10% rungs, 10% quantized stop, full
+    label: "ladder 20/20/20/40 · fixed 10% · ATR-Q5 + crowd-RS20",   // blocks for every name. Same gates, same slots, same fills — th0 is the ONLY changed
+    basket: true,                            // input, so ladder-vs-ladder10 isolates what the vol-scaling buys (or costs). Expect the known hazard:
+    reb: "never \u2014 positions drift; the only trades are rungs and stops",                            // on Q5 names that move ~9%/day, a 10% stop is one ordinary bar away — the un-scaled-threshold disease,
+    fillClose: true,                         // now measurable instead of argued.
+    warmup: () => LENS_LOOK,
+    prep: () => _wildPrep(true, "ladder10")
   },
   wildStop: {
     label: "swtrail-stop · ATR-Q5 ∧ crowd-RS20",   // (shared builder), but the exit is a RESTING ORDER at the trail — fills intraday at the stop, or at the
@@ -1536,11 +1563,13 @@ function decisions(stratKey, W) {              // held[] is independent of the w
   _heldPending = !!(decide && decide.pending);   // async core still grinding — the HUD shows a loading line instead of a fake flat strategy
   _heldFills = decide && decide.fills ? decide.fills : null;   // a prep may attach per-day exit fills (resting stops); cached with held under the same key
   _heldAdds = decide && decide.adds ? decide.adds : null;      // and per-day ADD events (ladder rungs) for the ledger's honesty
+  _heldBuyF = decide && decide.buyF ? decide.buyF : null;      // per-day BUY fills (resting buy-stops at rungs): {i: {tk: [{dw, fill}]}} — the tranche's fill->close return joins day i
   _held = held; _decKey = k; return held;
 }
 
 let _heldPending = false;
 let _heldFills = null;                           // dayIdx -> {ticker: fillPrice}, from the last decisions() call
+let _heldBuyF = null;                            // dayIdx -> {ticker: [{dw, fill}]} — resting BUY-stop fills at ladder rungs, from the last decisions() call
 let _heldAdds = null;                            // dayIdx -> [{tk, price, frac, stage}], ladder adds from the last decisions() call
 let _bt = null, _btKey = "";
 function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
@@ -1559,6 +1588,13 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
       const s = INSTR[held[i - 1]], pa = s && s[PF] && s[PF][i - 1];   // stopped intraday on day i-1: that day's return runs to the FILL, then cash
       r = (pa != null && pa > 0) ? fills[i - 1] / pa - 1 : 0;
     } else { r = holdRet(held[i - 1], i, PF, _heldFills && _heldFills[i]); }
+    if (_heldBuyF && _heldBuyF[i]) {             // rung-day tranches: each add earns fill->close on its own touch day (the curve and the ledger add the SAME term, so reconciliation still guards it)
+      for (const tk in _heldBuyF[i]) {
+        const s2 = INSTR[tk], pc = s2 && s2[PF] && s2[PF][i];
+        if (pc == null) { continue; }
+        for (const tr of _heldBuyF[i][tk]) { if (tr.fill > 0) { r += tr.dw * (pc / tr.fill - 1); } }
+      }
+    }
     eq[i] = eq[i - 1] * (1 + r);
   }
   for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
@@ -1570,7 +1606,7 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, PF, fills: _heldFills, adds: _heldAdds, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF, _heldFills)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
+  _bt = { held, eq, spyEq, PF, fills: _heldFills, adds: _heldAdds, buyF: _heldBuyF, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF, _heldFills)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
   _btKey = key;
   return _bt;
 }
@@ -2054,9 +2090,20 @@ function ledger(bt) {
   legs.forEach((L, k) => { if (!byTk.has(L.ticker)) { byTk.set(L.ticker, []); } byTk.get(L.ticker).push(k); });
   const pnl = new Float64Array(legs.length);
   for (let i = bt.a + 1; i <= bt.b; i++) {        // day i's return is earned by the weights held at i-1 — the same convention the equity curve compounds
+    const base = bt.eq[i - 1];
+    if (bt.buyF && bt.buyF[i]) {                  // rung-day tranches: attribute each add's fill->close dollars to the leg it grew — the SAME term the curve earned
+      for (const tk in bt.buyF[i]) {
+        const s = INSTR[tk], pc = s && s[PF] && s[PF][i];
+        if (pc == null) { continue; }
+        let c2 = 0;
+        for (const tr of bt.buyF[i][tk]) { if (tr.fill > 0) { c2 += base * tr.dw * (pc / tr.fill - 1); } }
+        const ks = byTk.get(tk);
+        if (!ks || !c2) { continue; }
+        for (const k of ks) { if (legs[k].inIdx < i && i <= legs[k].outIdx) { pnl[k] += c2; break; } }
+      }
+    }
     const h = bt.held[i - 1];
     if (!h || typeof h !== "object") { continue; }
-    const base = bt.eq[i - 1];
     for (const tk in h) {
       const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1];
       const pb = (bt.fills && bt.fills[i] && bt.fills[i][tk] != null) ? bt.fills[i][tk] : (s && s[PF] && s[PF][i]);   // exit-day fill: the ledger must attribute the SAME dollars the curve earned
@@ -3391,6 +3438,7 @@ function netDollarVwapValue(inst, sb) {            // ONE number: the DOLLAR-vol
   return acc.sw > 0 ? acc.sd / acc.sw : null;
 }
 function indLabel(d) {                            // chip + pane label
+  if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
   if (d.key === "rvwap") { return "range VWAP"; }
   if (d.key === "nvwap") { return "net $VWAP"; }
@@ -4942,7 +4990,7 @@ function _syncFollow() {                           // "if sync windows is checke
   clearTimeout(_syncFollowT);
   _syncFollowT = setTimeout(() => { if (syncOn()) { render(); } }, 350);
 }
-function drawStock(t, i, a, b, legs) {
+function drawStock(t, i, a, b, legs, adds) {
   _syncFollow();
   if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
@@ -4980,7 +5028,7 @@ function drawStock(t, i, a, b, legs) {
   const interval = $("stockInterval").value;    // "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, !!_benchInst.SPY, !!_benchInst.QQQ, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, !!_benchInst.SPY, !!_benchInst.QQQ, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     if (isIntraday()) { drawIntradayPanes(inst, t, interval); layoutChartPanes(); }
     else if (interval === "1W" || interval === "1M") { drawAggDailyPanes(inst, interval === "1W" ? "W" : "M", sa, sb); layoutChartPanes(); }
@@ -5002,10 +5050,16 @@ function drawStock(t, i, a, b, legs) {
     }
     const markers = [], sigVlines = [];          // ▲/▼ at fill prices + dotted buy/sell day-lines (earnings-style) through the panes
     if (_quiz && _quiz.revealed && t === _quiz.t) { sigVlines.push({ t: _quiz.cut, color: "#ffd24a", dash: "4,3" }); }   // the quiz cut: everything right of this line is "the answer"
-    for (const L of (legs || [])) {
+    const _tc = activeInds.find(d => d.key === "trades");   // the strategy's trades are a CHIP like every other overlay — hidden when faded, gone when ✕'d
+    const _showTr = !!(_tc && !_tc.hide);
+    for (const L of (_showTr ? (legs || []) : [])) {
       if (L.inPrice != null) { markers.push({ t: L.inIdx, v: L.inPrice, dir: "up", color: "#22d3ee" }); }   // entry at the actual fill price (open or close, per exec mode)
       if (!L.open && L.outPrice != null) { markers.push({ t: L.outIdx, v: L.outPrice, dir: "down", color: "#ff4dd2" }); }
       sigVlines.push({ t: L.inIdx, color: "#22d3ee", dash: "4,3" }); if (!L.open) { sigVlines.push({ t: L.outIdx, color: "#ff4dd2", dash: "4,3" }); }
+    }
+    for (const A2 of (_showTr ? (adds || []) : [])) {
+      markers.push({ t: A2.t, v: A2.v, dir: "up", color: "#22d3ee" });        // an add IS a buy; which rung it was is the ledger's and the hover's job, not the glyph's
+      sigVlines.push({ t: A2.t, color: "#22d3ee", dash: "4,3" });
     }
     const _sigOn = $("strategy").value === "signal";   // the Signal test draws the ACTIVE chip's trades as fills (legs) — suppress only that chip's own marks, only here (legs exist on the daily path alone)
     markers.push(..._swMarks.filter(m => !(_sigOn && m.ind === signalIndId)));
@@ -5185,6 +5239,7 @@ function syncStrategyInd() {                                // ensure the chart 
   activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
   const strat = STRATEGIES[$("strategy").value];
   if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, id: _indSeq++, color: "#e6e6e6" }); }
+  if (strat && strat.prep && $("strategy").value !== "none") { activeInds.unshift({ key: "trades", auto: true, id: _indSeq++, color: "#22d3ee" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
   renderChips();
 }
 $("strategy").addEventListener("change", () => {                              // follow the new strategy, not a stale pin
@@ -5294,7 +5349,7 @@ function redrawStock() {                           // repaint ONLY the stock cha
     if (_rafStock) { cancelAnimationFrame(_rafStock); _rafStock = 0; }        // "loading intraday bars…" pane up FOREVER (_rafStock stayed pending, so every later nudge was
     if (_rafStockTo) { clearTimeout(_rafStockTo); _rafStockTo = 0; }          // swallowed as "already scheduled"). Timers still run hidden (~1s clamp), so a timer backstop
     const A = _lastStockArgs; if (!A) { return; }                             // makes "data arrived but the pane never repainted" impossible; whichever fires first draws.
-    _stockKey = ""; drawStock(A.t, A.i, A.a, A.b, A.legs); queueSave();
+    _stockKey = ""; drawStock(A.t, A.i, A.a, A.b, A.legs, A.adds); queueSave();
   };
   _rafStock = requestAnimationFrame(go);
   _rafStockTo = setTimeout(go, 700);
@@ -8272,7 +8327,7 @@ function render() {
   if (dockPresent.comove) { drawComoveView(); }   // the co-movement map is STRUCTURE over the last ~2y — it does not ride the cursor
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
-  let stockLegs = [];
+  let stockLegs = [], stockAdds = [];
   if (stratActive) {
     const bt = backtest(sk, stratW, a, bEnd);
     const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
@@ -8302,6 +8357,7 @@ function render() {
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
+    if (stockT && bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.tk === stockT && a2.price != null) { stockAdds.push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
   }
   else if (dockPresent.strategy) {               // panel open, NO strategy: an honest empty state (the selector row above it is the invitation).
     $("sideHead").innerHTML = '<div class="muted" style="font-size:12px;padding:2px 0">no strategy — pick one above to backtest it</div>';
@@ -8311,7 +8367,7 @@ function render() {
     d3.select($("chart")).selectAll("*").remove();
   }
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
-  if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
+  if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
 }
 
