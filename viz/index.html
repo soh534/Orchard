@@ -741,43 +741,71 @@ function sameHold(a, b) {                                   // membership-equal 
   return true;
 }
 
-function _wildPrep(trail, resting) {                        // ONE builder for both wild-composite strategies — they differ by a single boolean (which EXIT), so they
-  const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;   // can never drift apart. trail=true: swing break+trail (the survivor). trail=false: plain swing break (the rider).
-  const R = uni.map(s => { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
+const _wildCore = { key: "", state: "idle", done: 0, total: 0, data: null };
+function _wildCoreEnsure() {                       // the wild composites' shared inputs. The crowd-RS pass is ~40s of math — run SYNCHRONOUSLY it froze the
+  const key = dates.length + "|" + stocks.length;  // page on every first selection ("i don't want a freezing behavior. it should give a loading behavior").
+  if (_wildCore.key === key && _wildCore.state === "done") { return _wildCore.data; }   // Same pattern as the PIT vintage grind: budgeted batches, a counting status line, and the panel
+  if (_wildCore.key === key && _wildCore.state === "busy") { return null; }             // fills itself in when the last name lands.
+  const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;
+  const R = uni.map(st => { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = st.px[i - 1], b = st.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
   const mkt = new Float64Array(N);
   for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
   const W = 126;
-  const r126 = uni.map(s => { const r = new Float64Array(N).fill(NaN); for (let i = W; i < N; i++) { const a = s.px[i - W], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
-  const rsC = uni.map(() => new Float64Array(N).fill(NaN));
-  {                                                // rolling pairwise crowd (corr window LENS_LOOK ending at i-1) -> corr-weighted crowd 126d return -> RS vs crowd
-    const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
-    for (let f = 0; f < M; f++) {
-      Sx.fill(0); Sy.fill(0); Sxx.fill(0); Syy.fill(0); Sxy.fill(0); nn.fill(0);
-      const rf = R[f], out = rsC[f];
-      const acc = (i, sg) => {
-        if (i < 1 || i >= N || rf[i] !== rf[i]) { return; }
-        const x = rf[i] - mkt[i];
-        for (let k = 0; k < M; k++) { if (k === f) { continue; } const v = R[k][i]; if (v !== v) { continue; }
-          const y = v - mkt[i];
-          Sx[k] += sg * x; Sy[k] += sg * y; Sxx[k] += sg * x * x; Syy[k] += sg * y * y; Sxy[k] += sg * x * y; nn[k] += sg; }
-      };
-      for (let i = 1; i < N; i++) {
-        acc(i - 1, 1); acc(i - 1 - LENS_LOOK, -1);
-        if (i < W || r126[f][i] !== r126[f][i]) { continue; }
-        let sw = 0, sr = 0, cnt = 0;
-        for (let k = 0; k < M; k++) {
-          if (k === f || nn[k] < CLU_MIN_OVERLAP) { continue; }
-          const n2 = nn[k], cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
-          const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
-          if (c2 < PAIR_CUT) { continue; }
-          cnt++; const rv = r126[k][i]; if (rv === rv) { sw += c2; sr += c2 * rv; }
-        }
-        if (cnt >= LENS_MIN_PEERS && sw > 0) { const cr = sr / sw; if (cr > -1) { out[i] = (1 + r126[f][i]) / (1 + cr) - 1; } }
-      }
-    }
-  }
+  const r126 = uni.map(st => { const r = new Float64Array(N).fill(NaN); for (let i = W; i < N; i++) { const a = st.px[i - W], b = st.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
   const atrA = uni.map(x => trailAtrPct(x.h, x.l, x.px));
-  const thr2 = uni.map((x, k) => atrA[k].map(v => v == null ? null : v * 2));   // ONE thresholds array, shared by signals, swing structure and the resting-stop walk
+  const thr2 = uni.map((x, k) => atrA[k].map(v => v == null ? null : v * 2));
+  const rsC = uni.map(() => new Float64Array(N).fill(NaN));
+  _wildCore.key = key; _wildCore.state = "busy"; _wildCore.done = 0; _wildCore.total = M;
+  _wildCore.data = { N, M, uni, R, mkt, r126, atrA, thr2, rsC };
+  const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
+  const oneName = f => {                           // the per-name incremental correlation pass (identical math to the old synchronous version)
+    Sx.fill(0); Sy.fill(0); Sxx.fill(0); Syy.fill(0); Sxy.fill(0); nn.fill(0);
+    const rf = R[f], out = rsC[f];
+    const acc = (i, sg) => {
+      if (i < 1 || i >= N || rf[i] !== rf[i]) { return; }
+      const x = rf[i] - mkt[i];
+      for (let k = 0; k < M; k++) { if (k === f) { continue; } const v = R[k][i]; if (v !== v) { continue; }
+        const y = v - mkt[i];
+        Sx[k] += sg * x; Sy[k] += sg * y; Sxx[k] += sg * x * x; Syy[k] += sg * y * y; Sxy[k] += sg * x * y; nn[k] += sg; }
+    };
+    for (let i = 1; i < N; i++) {
+      acc(i - 1, 1); acc(i - 1 - LENS_LOOK, -1);
+      if (i < W || r126[f][i] !== r126[f][i]) { continue; }
+      let sw = 0, sr = 0, cnt = 0;
+      for (let k = 0; k < M; k++) {
+        if (k === f || nn[k] < CLU_MIN_OVERLAP) { continue; }
+        const n2 = nn[k], cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
+        const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
+        if (c2 < PAIR_CUT) { continue; }
+        cnt++; const rv = r126[k][i]; if (rv === rv) { sw += c2; sr += c2 * rv; }
+      }
+      if (cnt >= LENS_MIN_PEERS && sw > 0) { const cr = sr / sw; if (cr > -1) { out[i] = (1 + r126[f][i]) / (1 + cr) - 1; } }
+    }
+  };
+  const step = () => {
+    if (_wildCore.key !== key) { return; }         // data changed mid-grind (rebuild/hot-append) — a newer ensure owns the state now
+    const budget = performance.now() + 300;        // ~5 names per tick: the page keeps painting, the count keeps moving
+    while (_wildCore.done < M && performance.now() < budget) { oneName(_wildCore.done); _wildCore.done++; }
+    if (_wildCore.done < M) {
+      $("status").textContent = "measuring crowd correlations " + _wildCore.done + "/" + M + " \u2014 the strategy panel fills in when the last name lands";
+      setTimeout(step, 0);
+    } else {
+      _wildCore.state = "done";
+      $("status").textContent = "crowd correlations ready (" + M + " names) \u2014 cached for this session";
+      _decKey = ""; _btKey = ""; _stockKey = ""; render();   // the pending panel re-renders itself with the real numbers
+    }
+  };
+  setTimeout(step, 0);
+  return null;
+}
+function _wildPrep(trail, resting) {                        // ONE builder for both wild-composite strategies — they differ by a single boolean (which EXIT), so they
+  const core = _wildCoreEnsure();
+  if (!core) {                                     // the crowd pass is still grinding in batches: an honest LOADING state, not a freeze — all-CASH
+    const pend = () => CASH;                       // weights so every panel view renders (flat 0% line, "measuring" in the check line), and the
+    pend.pending = true;                           // completion callback re-renders with the real strategy
+    return pend;
+  }
+  const { N, M, uni, atrA, thr2, rsC } = core;
   const sigs = uni.map((x, k) => trail ? swingTrailSeries(x.h, x.l, x.px, thr2[k]).sig : swingBreakSeries(x.h, x.l, x.px, thr2[k]));
   const thrRS = new Float64Array(N).fill(NaN), thrATR = new Float64Array(N).fill(NaN);
   for (let i = 1; i < N; i++) {                    // per-day TOP-QUINTILE bars, cross-sectional — a name competes against that day's field, never a fixed number
@@ -801,6 +829,62 @@ function _wildPrep(trail, resting) {                        // ONE builder for b
       wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
     }
     return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
+  }
+  if (resting === "ladder") {
+    // the whole trade. Levels fixed at entry: Lk = L0*(1+th0)^k with th0 = 2xATR at entry, FROZEN (one ATR
+    // reading sizes the ladder to the animal, zero ATR machinery afterwards). Adds fire when the day's HIGH
+    // reaches the next level (close-filled in v1 — conservative: understates runners; resting buy-stops are
+    // the follow-on engine work). ONE stop, always one level below the highest level REACHED (quantized
+    // trailing), resting: fills at the level or the gapped open; touch -> clear EVERYTHING. Block sizes are
+    // VOL-SCALED so risk per rung is CONSTANT across names ("if the volatility is high, we use smaller
+    // blocks"): full position = slot * min(1, LADDER_REF/th0) — the picture is the special case th0 = 10%.
+    const SLOTW = 1 / LADDER_SLOTS, CUM = [0.2, 0.4, 0.6, 1.0];
+    const wts2 = new Array(N).fill(null), fills = {}, addsLog = {};
+    const act = new Array(M).fill(null);
+    let nAct = 0;
+    for (let i = 1; i < N; i++) {
+      for (let f = 0; f < M; f++) {                // exits first (a freed slot may be refilled the same day by a new candidate), then adds
+        const pos = act[f]; if (!pos) { continue; }
+        const st2 = uni[f];
+        const stopL = pos.m >= 1 ? pos.L0 * Math.pow(1 + pos.th0, pos.m - 1) : pos.L0 * (1 - pos.th0);
+        if (st2.l[i] != null && st2.l[i] <= stopL) {
+          const fill = (st2.o[i] != null && st2.o[i] < stopL) ? st2.o[i] : stopL;
+          (fills[i] = fills[i] || {})[st2.t] = +fill;
+          act[f] = null; nAct--;                   // clear EVERYTHING at one fill; the slot frees for the NEXT day's candidates
+          continue;
+        }
+        if (st2.h[i] != null) {
+          let m2 = pos.m;
+          while (st2.h[i] >= pos.L0 * Math.pow(1 + pos.th0, m2 + 1)) { m2++; }
+          if (m2 > pos.m) {
+            pos.m = m2;                            // the stop steps with the highest level REACHED, forever (quantized trail, no more buys past 100%)
+            while (pos.stage < 3 && m2 >= pos.stage + 1) {
+              pos.stage++;
+              if (st2.px[i] != null) { (addsLog[i] = addsLog[i] || []).push({ tk: st2.t, price: st2.px[i], frac: CUM[pos.stage] - CUM[pos.stage - 1], stage: pos.stage }); }
+            }
+          }
+        }
+      }
+      const cands = [];
+      for (let f = 0; f < M; f++) {
+        if (act[f]) { continue; }
+        const s3 = sigs[f];
+        if (s3[i] === 1 && s3[i - 1] !== 1 && uni[f].px[i] > 0 && gatePass(f, i) && thr2[f][i] != null && thr2[f][i] > 0) { cands.push(f); }
+      }
+      cands.sort((a2, b2) => (rsC[b2][i] || -9) - (rsC[a2][i] || -9));   // more candidates than free slots -> the MONOTONE score decides (crowd-RS, the one earned tie-break)
+      for (const f of cands) {
+        if (nAct >= LADDER_SLOTS) { break; }
+        const th0 = thr2[f][i];
+        act[f] = { L0: uni[f].px[i], th0, wFull: SLOTW * Math.min(1, LADDER_REF / th0), stage: 0, m: 0 };
+        nAct++;
+      }
+      const w = {};
+      for (let f = 0; f < M; f++) { if (act[f] && uni[f].px[i] > 0) { w[uni[f].t] = act[f].wFull * CUM[act[f].stage]; } }
+      wts2[i] = Object.keys(w).length ? w : null;
+    }
+    const decide2 = i => (i >= 0 && wts2[i]) ? wts2[i] : CASH;
+    decide2.fills = fills; decide2.adds = addsLog;
+    return decide2;
   }
   // RESTING-STOP mode ("why wait until close to sell it. it already opened below the trailing stop"):
   // IDENTICAL gated entries — the study's design, so the exit is the ONLY variable — but the exit is a
@@ -1238,6 +1322,14 @@ const STRATEGIES = {
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(false)
   },
+  wildLadder: {                              // THE LIVERMORE LADDER: wildStop's gated breaks as the PROBE (20% of a vol-scaled slot), adds 20/20/40
+    label: "ladder 20/20/20/40 · ATR-Q5 + crowd-RS20",   // as price climbs the frozen rungs, one quantized trailing stop clears everything. Risk per rung is
+    basket: true,                            // CONSTANT across names by construction (blocks shrink as entry-ATR grows). The swing/ATR stop machinery
+    reb: "daily",                            // is deliberately ABSENT after entry — this arm answers whether the ladder's own geometry can replace it.
+    fillClose: true,                         // v1 adds are close-filled on the touch day (conservative); the sell stop rests and fills at level/open.
+    warmup: () => LENS_LOOK,
+    prep: () => _wildPrep(true, "ladder")
+  },
   wildStop: {
     label: "swtrail-stop · ATR-Q5 ∧ crowd-RS20",   // (shared builder), but the exit is a RESTING ORDER at the trail — fills intraday at the stop, or at the
     basket: true,                            // open when gapped through. Measured vs the close-confirmed twin: +491% vs +406% at the same maxDD; costs
@@ -1432,7 +1524,7 @@ function applyExits(held) {   // -> { held, fills, nStops, nTime, nWhip }; fills
 
 let _decKey = "", _held = null;
 function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
-  const k = stratKey + "|" + W + "|" + dates.length + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // Signal test depends on stock+signal; basket on size+vol-target.
+  const k = stratKey + "|" + W + "|" + dates.length + "|wc" + _wildCore.state + _wildCore.done + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // the wild-core marker turns the key over when the async crowd pass finishes (pending decide -> real one)   // Signal test depends on stock+signal; basket on size+vol-target.
   if (_decKey === k) { return _held; }           // dates.length is LOAD-BEARING: the mid-session data hot-append left a cached held[] one bar short, and the
                                                  // new last bar read undefined -> CASH -> the leg builder fabricated a mass "exit" of every holding on the
                                                  // fresh bar (6 phantom sells on a flat day, panel showing cash — the "exists ≠ current" family again)
@@ -1441,11 +1533,15 @@ function decisions(stratKey, W) {              // held[] is independent of the w
   const lag = ((stratKey === "signal" && signalExec === "close") || strat.fillClose) ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1). A fillClose strategy must ALSO drop the lag, or it fills at the right PRICE on the wrong BAR: the two together are what "trade like the indicator" means
   const held = new Array(N).fill(CASH);
   for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - lag) : CASH; }
+  _heldPending = !!(decide && decide.pending);   // async core still grinding — the HUD shows a loading line instead of a fake flat strategy
   _heldFills = decide && decide.fills ? decide.fills : null;   // a prep may attach per-day exit fills (resting stops); cached with held under the same key
+  _heldAdds = decide && decide.adds ? decide.adds : null;      // and per-day ADD events (ladder rungs) for the ledger's honesty
   _held = held; _decKey = k; return held;
 }
 
+let _heldPending = false;
 let _heldFills = null;                           // dayIdx -> {ticker: fillPrice}, from the last decisions() call
+let _heldAdds = null;                            // dayIdx -> [{tk, price, frac, stage}], ladder adds from the last decisions() call
 let _bt = null, _btKey = "";
 function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
   const basket = STRATEGIES[stratKey].basket;
@@ -1474,12 +1570,17 @@ function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades ov
     const so = BENCH.SPY.o;
     if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
   }
-  _bt = { held, eq, spyEq, PF, fills: _heldFills, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF, _heldFills)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
+  _bt = { held, eq, spyEq, PF, fills: _heldFills, adds: _heldAdds, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF, _heldFills)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
   _btKey = key;
   return _bt;
 }
 
 function updateHUD(bt, i) {
+  if (_heldPending) {                              // the async crowd pass is still measuring: an honest LOADING panel, not a fake flat strategy
+    $("sideHead").innerHTML = `<div><b style="color:#e0a52e">measuring crowd correlations\u2026</b></div>`
+      + `<div class="muted" style="font-size:11px;margin-top:2px">${_wildCore.done}/${_wildCore.total} names \u00b7 the panel fills in automatically when the last one lands (once per session)</div>`;
+    return;
+  }
   const h = bt.held[i];
   const _basket = bt.basket;
   const g = (bt.eq[i] - 1) * 100;
@@ -1967,6 +2068,7 @@ function ledger(bt) {
     }
   }
   const ev = [];
+  if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { ev.push({ idx: +di, kind: "add", tk: a2.tk, date: dates[+di], price: a2.price, frac: a2.frac, stage: a2.stage }); } } }
   legs.forEach((L, k) => {
     ev.push({ idx: L.inIdx, kind: "buy", tk: L.ticker, date: L.inDate, price: L.inPrice, leg: k, carried: !!L.carried });
     if (!L.open) { ev.push({ idx: L.outIdx, kind: "sell", tk: L.ticker, date: L.outDate, price: L.outPrice, leg: k, ret: L.ret, pnl: pnl[k], days: L.outIdx - L.inIdx }); }
@@ -1993,7 +2095,10 @@ function renderLedger(bt) {
     + `<div class="muted">${L.nLegs} trades, ${L.nOpen} still open · first trade ${L.ev.length ? L.ev[L.ev.length - 1].date : "—"}</div>`
     + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? shown[shown.length - 1].date : "—"})</div></div>`;
   for (const e of shown) {
-    if (e.kind === "buy") {
+    if (e.kind === "add") {
+      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="ladder rung ${e.stage}: the position EARNED this block by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled slot, filled at the touch day close (v1). Click: center this day."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.tk}</span>`
+        + `<span class="pnl muted">+${(e.frac * 100).toFixed(0)}% · $${fmtP(e.price)}</span><div class="tmeta">${e.date} · rung ${e.stage}</div></div>`;
+    } else if (e.kind === "buy") {
       html += e.carried
         ? `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="already long when the backtest window opens — the TRUE entry was an earlier break outside this window; the ledger accounts it from the window's first day at that day's price. Widen the start slider to see the real BUY. Click: center this day in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
           + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date} · held before window</div></div>`
@@ -5316,6 +5421,8 @@ const CLU_CUT = 0.80;                              // average-linkage cut at DIS
 const CLU_TIGHT = 0.50;                            // second cut of the SAME dendrogram at correlation 0.50 — "moves nearly together". JUDGMENT.
 const CLU_RESOLUTION = 1.0;                        // community-detection resolution for the pairwise-graph grouping: higher splits finer, 1.0 = plain modularity. JUDGMENT — goes into any sensitivity sweep beside PAIR_CUT.
 const CLU_EDGE = 0.38;                             // pairwise correlation drawn as an edge on the co-move map. DISPLAY ONLY — no computed value depends on it.
+const LADDER_SLOTS = 12;                           // Livermore ladder: concurrent position slots. Below ~10-15 names the book is luck-dominated (measured: random-seed spread exceeded the signal); wildStop averages ~9 qualified. JUDGMENT.
+const LADDER_REF = 0.10;                           // the reference rung width — the picture's 10%. A name whose entry 2xATR equals this gets a FULL slot; wilder names get proportionally SMALLER blocks (risk per rung constant by construction), calmer names cap at the slot. JUDGMENT.
 const PAIR_CUT = 0.38;                             // ÷pairwise: fewest correlation a name needs to MSFT-specifically before it may join MSFT's peer set. Inherited from the map's edge threshold, where it was cosmetic — HERE IT IS LOAD-BEARING (it decides what gets subtracted from your prices), so it is the first thing the sensitivity study should sweep. JUDGMENT.
 const CLU_MIN_OVERLAP = 30;                        // fewest shared sessions before two names may be correlated at all. JUDGMENT.
 const CLU_MIN_GROUP = 3;                           // fewest members before a dendrogram group is drawn as a cluster. DISPLAY ONLY.
