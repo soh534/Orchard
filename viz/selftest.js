@@ -228,6 +228,10 @@
       if (btn === "dockStrat") {                 // ALWAYS enabled now — the strategy selector LIVES in the panel, so the tab must open it
         const was = panelOpen;                   // even (especially) with no strategy active; the empty state names the next move
         if (!was) { click($(btn)); paint(); }
+        if (!visible($("strategy"))) {           // OPEN ≠ FRONTED (the audit's missing-focus finding, met in the wild: a saved view with the panel
+          const tab = [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Strategy"));   // open-but-BURIED made this check fail with no defect anywhere) — front the stack tab like showPanel does
+          if (tab) { tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); paint(); }
+        }
         const okS = visible($("strategy")) && !$(btn).disabled;
         if (!was) { click($(btn)); paint(); }    // leave as found
         log(okS, "dock tab: " + name, okS ? "opens with the selector inside" + ($("strategy").value === "none" ? " (no strategy: empty state)" : "") : "selector not visible in the panel");
