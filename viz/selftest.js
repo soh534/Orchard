@@ -355,7 +355,7 @@
   // synchronous ~100ms render per tick — it coalesces to ONE deferred render (the shipped jank:
   // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
   await step("strategy slider: drag coalesces renders", async () => {
-    $("strategy").value = "mom121"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     await until(() => $("bktStart").min !== "0" || +$("bktStart").min > 0 || visible($("chart")), 10000);   // first strategy render (warm-up) must land before timing the burst — dockStrat is never disabled now, so wait on the warmup clamp instead
     const s = $("bktStart"), t0 = performance.now();
     for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }

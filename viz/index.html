@@ -1129,49 +1129,6 @@ const STRATEGIES = {
     warmup: () => 0,
     prep: () => replayWeights(window.DVOL_GREEN_TRADES),
   },
-  mom121: {                                  // long-only 12-1 cross-sectional momentum, top-N equal-weight, monthly, vol-targeted
-    knobN: true,                             // reads the basket-size (top-N) select — the ONLY strategies that do get the row
-    label: "12-1 momentum basket",
-    basket: true,
-    volTarget: true,                         // OWNS the momVol checkbox — the check line must not describe other baskets with it
-    warmup: (W) => W + MOM_SKIP,             // need W formation days ending MOM_SKIP days ago
-    prep: (W) => {                           // one forward pass -> a full weight schedule; engine applies it t+1 (no look-ahead)
-      const N = dates.length, sz = MOM_N(), vt = document.getElementById("momVol").checked;
-      const mo = dates.map(d => d.slice(0, 7));               // YYYY-MM per day, to detect month rollover
-      const wts = new Array(N).fill(null);                    // wts[i] = equal-weight top-N basket active at close of day i (or null = CASH)
-      let cur = null;
-      for (let i = 0; i < N; i++) {
-        const monthEnd = (i === N - 1) || (mo[i + 1] !== mo[i]);   // last trading day of a month -> rebalance, executes next open
-        if (i >= W + MOM_SKIP && monthEnd) {
-          const scored = [];
-          for (const s of stocks) {
-            const pn = s.px[i - MOM_SKIP], pt = s.px[i - MOM_SKIP - W];   // 12-1 momentum: return over [i-SKIP-W, i-SKIP]
-            if (s.px[i] != null && pn != null && pt != null && pt > 0 && nullBefore(s)[i - MOM_SKIP] < i - MOM_SKIP - W) { scored.push([pn / pt - 1, s.t]); }   // skip any name whose formation window spans a data gap (reused-ticker splice)
-          }
-          scored.sort((a, b) => b[0] - a[0]);
-          const k = Math.min(sz, scored.length);
-          cur = k ? Object.fromEntries(scored.slice(0, k).map(x => [x[1], 1 / k])) : null;
-        }
-        wts[i] = cur;                                         // carry the basket between monthly rebalances
-      }
-      if (!vt) { return (i) => wts[i] || CASH; }
-      const ret = new Array(N).fill(0);                       // unscaled basket daily return (close basis) -> realized vol estimate
-      for (let i = 1; i < N; i++) { ret[i] = holdRet(wts[i - 1], i, "px"); }
-      const scaled = new Array(N).fill(null);
-      for (let i = 0; i < N; i++) {
-        const w = wts[i]; if (!w) { continue; }
-        let sc = 1;
-        if (i >= MOM_VOLWIN) {                                // realized vol over the trailing window, annualized
-          let m = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { m += ret[k]; } m /= MOM_VOLWIN;
-          let v = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { const d = ret[k] - m; v += d * d; } v /= (MOM_VOLWIN - 1);
-          const rv = Math.sqrt(v * 252);
-          if (rv > 0) { sc = Math.min(1, MOM_TVOL / rv); }    // long-only: de-risk only, never lever above 1x; rest sits in cash
-        }
-        scaled[i] = Object.fromEntries(Object.entries(w).map(([t, x]) => [t, x * sc]));
-      }
-      return (i) => scaled[i] || CASH;
-    },
-  },
   emaTrend: {                                // long-only cross-sectional trend: slope-gated dual-EMA, pullback-timed entries, inverse-vol sizing (lookback = the slow EMA span)
     knobN: true,
     label: "EMA trend basket",
@@ -1327,16 +1284,16 @@ const STRATEGIES = {
   },
   wildLeader: {                              // THE 2026-08-11 COMPOSITE, frozen exactly as measured (+406%/8y, engine-parity verified): a fresh
     label: "swtrail · ATR-Q5 ∧ crowd-RS20",   // swing-break entry is admitted only when BOTH hold on the entry bar — (a) trailing ATR% in that day's
-    basket: true,                            // TOP QUINTILE cross-sectionally (the wild-stock arena: hit rate ~40% everywhere, but only big daily movers
-    reb: "daily",                            // have prizes big enough to pay for the losers — monster rate 28x), and (b) 126d RS vs its own pairwise
+    basket: true, noReb: true,
+                                // TOP QUINTILE cross-sectionally (the wild-stock arena: hit rate ~40% everywhere, but only big daily movers
     fillClose: true,                         // CROWD in that day's top 20% (the one selection score with a monotone rank->return curve). EXIT: the price
     warmup: () => LENS_LOOK,                 // TRAIL — the SURVIVOR: maxDD 46, 2018 -24, 2022 -6, below-cost median -10.9%. Warmup = the study's span
     prep: () => _wildPrep(true)              // (2018-07); before the crowd series exists the gate refuses NaN days on its own. NOTHING here is tunable — the only out-of-sample this rule will ever get is FORWARD from here.
   },
   wildPlain: {                               // the EXIT-COMPARISON SIBLING, same gates to the letter (shared builder), exit = PLAIN swing break — the
     label: "swbreak · ATR-Q5 ∧ crowd-RS20",   // RIDER: +302%/8y, avg trade +7.07% on HALF the trades (holds through the shakeouts the trail pays for;
-    basket: true,                            // won the monster era +143 vs +109) but maxDD 60, 2018 -42, 2022 -19 — nearly the whole 8y gap vs the trail
-    reb: "daily",                            // is those two defensive years. Both sit frozen in the panel so the FUTURE arbitrates which exit earns its
+    basket: true, noReb: true,
+                                // won the monster era +143 vs +109) but maxDD 60, 2018 -42, 2022 -19 — nearly the whole 8y gap vs the trail
     fillClose: true,                         // keep; neither may be edited without a stated reason.
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(false)
@@ -1344,7 +1301,6 @@ const STRATEGIES = {
   wildLadder: {                              // THE LIVERMORE LADDER: wildStop's gated breaks as the PROBE (20% of a vol-scaled slot), adds 20/20/40
     label: "ladder 20/20/20/40 · ATR-Q5 + crowd-RS20",   // as price climbs the frozen rungs, one quantized trailing stop clears everything. Risk per rung is
     basket: true,                            // CONSTANT across names by construction (blocks shrink as entry-ATR grows). The swing/ATR stop machinery
-    reb: "never \u2014 positions drift; the only trades are rungs and stops",                            // is deliberately ABSENT after entry — this arm answers whether the ladder's own geometry can replace it.
     fillClose: true,                         // v1 adds are close-filled on the touch day (conservative); the sell stop rests and fills at level/open.
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(true, "ladder")
@@ -1352,23 +1308,22 @@ const STRATEGIES = {
   wildLadder10: {                            // the SAME ladder with the picture's ORIGINAL fixed geometry: 10% rungs, 10% quantized stop, full
     label: "ladder 20/20/20/40 · fixed 10% · ATR-Q5 + crowd-RS20",   // blocks for every name. Same gates, same slots, same fills — th0 is the ONLY changed
     basket: true,                            // input, so ladder-vs-ladder10 isolates what the vol-scaling buys (or costs). Expect the known hazard:
-    reb: "never \u2014 positions drift; the only trades are rungs and stops",                            // on Q5 names that move ~9%/day, a 10% stop is one ordinary bar away — the un-scaled-threshold disease,
     fillClose: true,                         // now measurable instead of argued.
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(true, "ladder10")
   },
   wildStop: {
     label: "swtrail-stop · ATR-Q5 ∧ crowd-RS20",   // (shared builder), but the exit is a RESTING ORDER at the trail — fills intraday at the stop, or at the
-    basket: true,                            // open when gapped through. Measured vs the close-confirmed twin: +491% vs +406% at the same maxDD; costs
-    reb: "daily",                            // 375 wick-outs and a worse below-cost median (−13.9 vs −10.9); 2022 flips against (−21 vs −6). Fills are
+    basket: true, noReb: true,
+                                // open when gapped through. Measured vs the close-confirmed twin: +491% vs +406% at the same maxDD; costs
     fillClose: true,                         // optimistic by slippage, and re-entry is conservative (waits for the next fresh break).
     warmup: () => LENS_LOOK,
     prep: () => _wildPrep(true, true)
   },
   leaderPair: {
     label: "leader: ÷pairwise break + price trail",   // (it is pulling away from the names it normally moves with) AND its OWN price chart is ALREADY long on
-    basket: true,                            // that bar (you cannot own a residual — a residual break with a falling price is the crowd sinking, not the stock
-    reb: "daily",                            // leading). Exit is the price chart's swing break+trail alone; the residual has no say once you are in. After a
+    basket: true, noReb: true,
+                                // that bar (you cannot own a residual — a residual break with a falling price is the crowd sinking, not the stock
     fillClose: true,                         // stop, re-entry needs a FRESH residual break — otherwise it degenerates into the churn machine we just measured.
     warmup: () => LENS_LOOK * 2,             // the residual needs its own warm-up before its swings mean anything
     prep: () => {                            // FROZEN PARAMETERS, none swept: neighbourhood cut PAIR_CUT, lens LENS_LOOK, k=2 on the residual, k=2 on the price
@@ -1426,8 +1381,8 @@ const STRATEGIES = {
   },
   swtrailAll: {                              // "what if we traded according to swing break + trail 2xATR across the sp500" — the INDEX-WIDE
     label: "swing break+trail 2\u00d7ATR \u00b7 whole S&P",   // counterpart of the Signal test, which is single-stock BY CONSTRUCTION and can never answer that
-    basket: true,
-    reb: "daily",                            // the rule can enter or exit any name on any bar — nothing waits for a month end
+    basket: true, noReb: true,
+    
     fillClose: true,                         // "the strategy must trade like the indicator" — this basket EXISTS to show how the chip performs, so it fills where
                                              // the chip fires: at the signal bar's CLOSE (market-on-close), not the next open. With next-open fills the chart's
                                              // trade box and the ledger disagreed by one bar and ~1.2pp on BALL, and a strategy that trades somewhere other than
@@ -1564,6 +1519,33 @@ function decisions(stratKey, W) {              // held[] is independent of the w
   _heldFills = decide && decide.fills ? decide.fills : null;   // a prep may attach per-day exit fills (resting stops); cached with held under the same key
   _heldAdds = decide && decide.adds ? decide.adds : null;      // and per-day ADD events (ladder rungs) for the ledger's honesty
   _heldBuyF = decide && decide.buyF ? decide.buyF : null;      // per-day BUY fills (resting buy-stops at rungs): {i: {tk: [{dw, fill}]}} — the tranche's fill->close return joins day i
+  if (strat.noReb) {                             // no rebalancing: replay the prep's target-SETS as a SHARE BOOK —
+    const P = tk2 => INSTR[tk2] && INSTR[tk2].px; // membership decides who is held; the prep's weight is honored ONCE, at entry; after that the position
+    let cash = 1; const sh = {}, lp = {};        // is shares that drift. Exits sell at the prep's fills (or the close). Cash-clamped, never invents money.
+    const at = (tk2, i2) => { const px2 = P(tk2); const v = px2 ? px2[i2] : null; if (v > 0) { lp[tk2] = v; return v; } return lp[tk2] || null; };   // a held name with a NULL price keeps its LAST KNOWN value — dropping it from the book re-weighted everyone else, a phantom trade (caught by the rig: 3% share drift on masked names)
+    for (let i = 0; i < N; i++) {
+      const tgt = (held[i] && typeof held[i] === "object") ? held[i] : null;
+      for (const tk in sh) {                     // exits first: in the book, not in today's target set
+        if (tgt && (tk in tgt)) { continue; }
+        const f = (_heldFills && _heldFills[i] && _heldFills[i][tk] != null) ? _heldFills[i][tk] : at(tk, i);
+        if (f > 0) { cash += sh[tk] * f; }
+        delete sh[tk]; delete lp[tk];
+      }
+      let val = 0;
+      for (const tk in sh) { const v = at(tk, i); if (v > 0) { val += sh[tk] * v; } }
+      const eqNow = cash + val;
+      if (tgt) {
+        const entr = []; let need = 0;
+        for (const tk in tgt) { if (!(tk in sh)) { const px2 = P(tk); if (px2 && px2[i] > 0) { entr.push([tk, tgt[tk], px2[i]]); need += tgt[tk] * eqNow; } } }
+        const scale = need > 0 ? Math.min(1, Math.max(0, cash) / need) : 0;   // more entrants than cash -> everyone shrinks pro-rata; a full book cannot invent money
+        for (const [tk, w2, p2] of entr) { const D = w2 * eqNow * scale; if (D > 0) { cash -= D; sh[tk] = (sh[tk] || 0) + D / p2; lp[tk] = p2; } }
+      }
+      let val2 = 0; const w3 = {};
+      for (const tk in sh) { const v = at(tk, i); if (v > 0) { const v2 = sh[tk] * v; val2 += v2; w3[tk] = v2; } }
+      const eq2 = cash + val2;
+      held[i] = (eq2 > 0 && Object.keys(w3).length) ? (Object.keys(w3).forEach(tk => { w3[tk] /= eq2; }), w3) : CASH;
+    }
+  }
   _held = held; _decKey = k; return held;
 }
 
@@ -1632,7 +1614,7 @@ function updateHUD(bt, i) {
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "days holding · rebalanced " + (STRATEGIES[$("strategy").value].reb || "monthly") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "days holding" + (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
