@@ -133,6 +133,7 @@ def _ibkr_snapshot_via(c):
     except Exception as e:                            # NEVER swallow silently: an orders-feed failure must reach the UI as a failure, not render as "no stops" (a false all-unprotected read)
         orders_err = f"{type(e).__name__}: {e}"
     trades = []
+    trades_err = None
     try:                                              # executions, last ~7 days (the iserver window; deeper history = Portfolio Analyst / Flex, not wired).
         agg = {}                                      # one order often prints as MANY partial executions — aggregate per (symbol, side, day): Σqty at fill-VWAP
         for t_ in (c.trades(days="7").data or []):
@@ -152,9 +153,10 @@ def _ibkr_snapshot_via(c):
             trades.append({"t": a["t"], "side": a["side"], "qty": a["qty"],
                            "px": (a["dollars"] / a["qty"]) if a["qty"] else None,
                            "when": a["when"], "fills": a["fills"]})
-    except Exception:
-        pass
+    except Exception as e:                            # surface, don't swallow: an empty trades table must read as "feed down", not "no activity"
+        trades_err = f"{type(e).__name__}: {e}"
     netliq = cash = None
+    summary_err = None
     try:
         try:
             c.receive_brokerage_accounts()           # /iserver/accounts must run once per session before the iserver summary ("Please query /accounts first")
@@ -173,10 +175,11 @@ def _ibkr_snapshot_via(c):
                 return None
         netliq = _amt(s.get("netLiquidationValue") or s.get("netliquidation"))   # the OAuth gateway returns flat camelCase keys, not the {amount} shape
         cash = _amt(s.get("totalCashValue") or s.get("totalcashvalue"))
-    except Exception:
-        pass
+    except Exception as e:                            # surface, don't swallow: a blank net-liq must read as "feed down", not a real $0
+        summary_err = f"{type(e).__name__}: {e}"
     return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops,
             "orders": open_orders, "trades": trades, "transport": "oauth",
+            "tradesError": trades_err, "summaryError": summary_err,
             "stopsError": orders_err if orders_err else ("orders snapshot EMPTY after 3 polls (gateway warm-up quirk?)" if (orders_seen == 0 and pos) else None)}
 
 
@@ -266,6 +269,14 @@ def _daily_payload(tk):
             "v": [r.get("v") for r in rows], "vw": [r.get("vw") for r in rows], "earnDates": sorted(set(earn_dates))}
 
 
+def _atomic_write(path, text):
+    """Crash-safe write: temp file + os.replace (atomic on Windows & POSIX) so a mid-write
+    kill can never leave a truncated or empty list — the 2026-07-07 watchlist data-loss mode."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def _reply(self, body, code=200):
         """THE json reply path. Every endpoint used to hand-roll send_response / Content-Type /
@@ -294,15 +305,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1
 
     def do_POST(self):
+        with _hb_lock:                                    # like do_GET: count in-flight work so the reloader/watchdog never taskkills a write mid-flight
+            _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
+        try:
+            self._post()
+        finally:
+            with _hb_lock:
+                _hb["active"] -= 1
+
+    def _post(self):
         # Persist a ticker to one of the saved lists: /watchlist -> researchv2/watchlist.txt (every
         # watched name), /monitor -> researchv2/monitor.txt (names being stalked for an entry).
-        # Same store rules for both: appended, deduped, one per line, git-synced, server-authoritative
-        # — a failure is loud in the viz, never a silent local-only save.
+        # Same store rules for both: deduped, one per line, git-synced, server-authoritative; writes
+        # are ATOMIC (temp+replace) so a crash can't truncate the list — a failure is loud, never silent.
         if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
             import re
             from urllib.parse import urlparse, parse_qs
-            with _hb_lock:                                    # active user action -> keep the watchdog off
-                _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("add") or [""])[0].strip().upper()
             rm = (q.get("remove") or [""])[0].strip().upper()
@@ -311,7 +329,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if rm and re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", rm):     # remove: rewrite without that name (comments kept)
                 lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
                 kept = [l for l in lines if l.split("#", 1)[0].strip().upper() != rm]
-                wf.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+                _atomic_write(wf, "\n".join(kept) + ("\n" if kept else ""))
                 have = {l.split("#", 1)[0].strip().upper() for l in kept if l.split("#", 1)[0].strip()}
                 body = json.dumps({"ok": True, "removed": rm, "names": sorted(have)}).encode()
                 self._reply(body, code=200)
@@ -322,8 +340,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
                 have = {l.strip().upper() for l in lines if l.strip() and not l.strip().startswith("#")}
                 if tk not in have:
-                    with wf.open("a", encoding="utf-8") as f:
-                        f.write(tk + "\n")
+                    _atomic_write(wf, "\n".join(lines + [tk]) + "\n")   # read-modify-rewrite ATOMICALLY (not an append that can be caught half-written)
                     have.add(tk)
                 body = json.dumps({"ok": True, "added": tk, "names": sorted(have)}).encode()
                 self._reply(body, code=200)
@@ -346,6 +363,84 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f = HERE / ".data_status.json"
             body = f.read_bytes() if f.exists() else json.dumps({"state": "unknown"}).encode()
             self._reply(body, code=200)
+            return
+        # A consistent universe SLICE from the ONE dataset. The dataset stores facts
+        # (raw prices + in_sp); the FILTER (sp500 | expanded | full, at any dollar-volume
+        # floor) is computed + cached HERE, invalidated when the dataset file changes.
+        if self.path.startswith("/universe"):
+            from urllib.parse import urlparse, parse_qs
+            import dataset_query
+            q = parse_qs(urlparse(self.path).query)
+            kind = (q.get("set") or ["sp500"])[0]
+            floor = float((q.get("floor") or ["50000000"])[0])
+            try:
+                body = dataset_query.slice_universe(kind, floor)
+            except Exception as e:
+                self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # RAW named series (benchmarks SPY/RSP, on-demand names) — raw facts straight from the
+        # dataset, unmasked, NOT part of any universe. Same compact wire as /universe.
+        # /series?tickers=SPY,RSP
+        if self.path.startswith("/series"):
+            from urllib.parse import urlparse, parse_qs
+            import dataset_query
+            q = parse_qs(urlparse(self.path).query)
+            tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
+            try:
+                body = dataset_query.slice_names(tickers)
+            except Exception as e:
+                self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/engine),
+        # single-source on the server, cached + versioned to the dataset. The browser consumes;
+        # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
+        if self.path.startswith("/derive"):
+            from urllib.parse import urlparse, parse_qs
+            import derivations
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or [""])[0]
+            kind = (q.get("set") or ["sp500"])[0]
+            floor = float((q.get("floor") or ["50000000"])[0])
+            i = int((q.get("i") or ["0"])[0])
+            w = int((q.get("w") or ["0"])[0])
+            try:
+                out = derivations.compute(name, kind, floor, i, w)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self._reply(json.dumps({"name": name, "set": kind, "values": out}).encode(), code=200)
+            return
+        # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
+        # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>
+        if self.path.startswith("/ego"):
+            from urllib.parse import urlparse, parse_qs
+            import derivations
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0]
+            kind = (q.get("set") or ["sp500"])[0]
+            floor = float((q.get("floor") or ["50000000"])[0])
+            i = int((q.get("i") or ["0"])[0])
+            try:
+                out = derivations.ego_neighbors(kind, floor, tk, i)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self._reply(json.dumps(out).encode(), code=200)
             return
         # The live saved lists — watchlist.txt (every watched name) / monitor.txt (stalking an
         # entry). The viz syncs from these at load so a just-added name shows without a rebuild.
@@ -657,44 +752,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             body = json.dumps({"t": tk, "g": json.loads(gf.read_text()) if tk and gf.exists() else {}}).encode()
             self._reply(body, code=200)
             return
-        # RICH anatomy (the Fundamentals panel's preferred source): per-quarter SEGMENT profit +
-        # the NI-reconciliation lines (D&A, taxes, one-times, interest/pension/restructuring),
-        # extracted from the company's own earnings releases and stored only when every quarter
-        # SUMS to its filed net income. Read-only cache; populate per ticker with
-        # researchv2/anatomy.py (LLM, source-verified — the guidance pattern). Empty {} = not
-        # extracted -> the panel falls back to the universal XBRL decomposition below.
-        if self.path.startswith("/anatomy"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
-            from paths import CACHE_ROOT
-            af = CACHE_ROOT / "anat" / f"{tk}.json"
-            if tk and af.exists():
-                cur = json.loads(af.read_text())
-                ann = _latest_announcement(tk)
-                newest_filed = max((r.get("filed") or "" for r in cur.get("q", [])), default=cur.get("checked", "")[:10])
-                if ann and newest_filed and ann > newest_filed:   # a NEW announcement since the last extraction: re-queue (fill skips already-extracted releases, so this costs one release's model time per quarter — the rich view keeps itself current like everything else)
-                    with _anat_lock:
-                        if tk not in _anat_queue and _anat_busy[0] != tk:
-                            _anat_queue.append(tk)
-                        if _anat_thread[0] is None or not _anat_thread[0].is_alive():
-                            _anat_thread[0] = Thread(target=_anat_worker, daemon=True)
-                            _anat_thread[0].start()
-                self._reply(json.dumps({"t": tk, **cur}).encode())
-                return
-            # not extracted yet -> AUTO-QUEUE it (clicking a company must be enough — no CLI ritual)
-            # and report live progress so the panel can draw a real bar over the XBRL fallback.
-            import anatomy
-            with _anat_lock:
-                if tk and tk not in _anat_queue and _anat_busy[0] != tk:
-                    _anat_queue.append(tk)
-                if _anat_thread[0] is None or not _anat_thread[0].is_alive():
-                    _anat_thread[0] = Thread(target=_anat_worker, daemon=True)
-                    _anat_thread[0].start()
-                pos = _anat_queue.index(tk) + 1 if tk in _anat_queue else 0
-            self._reply(json.dumps({"t": tk, "building": True, "busy": _anat_busy[0],
-                                    "queue": pos, "progress": anatomy.PROGRESS.get(tk)}).encode())
-            return
         # Quarterly NET-INCOME ANATOMY (the Fund panel): operating income / interest / taxes /
         # "other" residual per quarter from EDGAR XBRL — other = NI − (OI − int − tax), so every
         # quarter SUMS to net income by construction; big |other| = one-times/non-operating (the
@@ -911,17 +968,37 @@ def _open_browser(url):
     webbrowser.open(url)
 
 
-def _reloader():
-    """Self-restart when the server's own code changes on disk (a git pull, an edit) —
-    'refresh the browser' must be the ONLY ritual, and a running Python process can't
-    pick up new code by itself (the monitor-list 'server unreachable' incident: the
-    frontend refreshed to code calling /monitor, the year-old process had never heard
-    of it). Watches serve.py plus every repo .py module imported; when a change has
-    sat STILL for a full tick (a half-written save must not relaunch) and nothing is
-    in flight, spawns a fresh copy of itself — the child's _free_port() takeover
-    kills this process, exactly like a manual relaunch (minus --open: no new window;
-    the open browser tab just reconnects on its next request)."""
-    import subprocess
+_RELOAD_EXIT = 3                                      # worker -> supervisor exit code meaning "code changed, respawn me on the new version"
+
+
+def _pid_alive(pid):
+    """Cross-platform 'is this process still running'. The worker uses it to notice a dead
+    supervisor: a hard TerminateProcess (taskkill /F, or the preview tool) runs no cleanup and
+    can't tell the worker to stop, so the worker checks for itself and exits rather than leak."""
+    if os.name == "nt":
+        import ctypes
+        SYNCHRONIZE = 0x00100000
+        h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if not h:
+            return False                             # can't open -> gone (or not ours)
+        r = ctypes.windll.kernel32.WaitForSingleObject(h, 0)   # 0 = signaled = ended; 0x102 (WAIT_TIMEOUT) = still running
+        ctypes.windll.kernel32.CloseHandle(h)
+        return r != 0
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True                                  # exists, just not ours to signal
+
+
+def _reload_watch(server):
+    """Worker-side auto-reload: watch serve.py plus every repo .py THIS process imported, and when
+    a change has SETTLED (a half-written save must not trigger) with nothing in flight, exit with
+    _RELOAD_EXIT so the pid-stable supervisor respawns us on the new code — same tracked parent,
+    same port. Replaces the old 'detached child taskkills the parent' scheme, which churned pids
+    and orphaned processes under an external process manager (the --no-reload / stale-code debt)."""
     me = Path(__file__).resolve()
     root = str(me.parent.parent)
 
@@ -957,11 +1034,22 @@ def _reloader():
             busy = _hb["active"] > 0 or _refresh_lock.locked()
         if busy:
             continue
-        print("code changed on disk (" + ", ".join(sorted(p.name for p in changed)) + ") - restarting with the new version.")
-        args = [sys.executable, str(me)] + [a for a in sys.argv[1:] if a != "--open"]
-        flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen(args, cwd=str(me.parent), creationflags=flags)
-        return                                       # the child's takeover kills this process
+        print("code changed on disk (" + ", ".join(sorted(p.name for p in changed)) + ") - reloading the worker.")
+        try:
+            server.shutdown()                        # end serve_forever cleanly (release the socket) before we go
+        except Exception:
+            pass
+        os._exit(_RELOAD_EXIT)                        # the supervisor sees this code and respawns us on the new source
+
+
+def _orphan_guard(sup_pid, server):
+    """Worker-side leak backstop: if the supervisor dies for ANY reason — including a hard kill that
+    runs no cleanup handlers — stop serving, so we can never linger as an orphan holding the port."""
+    while True:
+        time.sleep(1)
+        if not _pid_alive(sup_pid):
+            print("supervisor gone - worker exiting so nothing is left listening.")
+            os._exit(0)
 
 
 def _watchdog(server):
@@ -1010,11 +1098,6 @@ def _edges_refresher():
 
 _edges_last = [None]                                 # last successful refresh stamp, served by /edges
 
-_anat_lock = Lock()                                  # the anatomy build queue: clicking a name in the Fundamentals panel queues its LLM
-_anat_queue = []                                     # extraction server-side (one at a time — Ollama is serial anyway); /anatomy serves
-_anat_busy = [None]                                  # {building, progress} until the cache file lands, then the extracted quarters
-_anat_thread = [None]
-
 
 def _latest_announcement(tk):
     """Newest earnings-announcement date from the EARN cache (itself announcement-cadence
@@ -1027,22 +1110,6 @@ def _latest_announcement(tk):
         return max((e.get("d") or "" for e in json.loads((EARN / f"{tk}.json").read_text()).get("events", [])), default="")
     except Exception:
         return ""
-
-
-def _anat_worker():
-    import anatomy
-    while True:
-        with _anat_lock:
-            if not _anat_queue:
-                return
-            tk = _anat_queue.pop(0)
-            _anat_busy[0] = tk
-        try:
-            anatomy.fill(tk, 6)
-        except Exception as e:
-            print(f"anatomy {tk} failed: {str(e)[:120]}")
-        finally:
-            _anat_busy[0] = None
 
 
 def _data_refresher():
@@ -1074,29 +1141,89 @@ def _data_refresher():
 
 
 def main():
-    _free_port(PORT)        # take over cleanly: kill any stale predecessor first
+    # Three roles, chosen by argv:
+    #   (default)   -> supervisor: a pid-STABLE parent that owns a worker child and respawns it on a
+    #                  code change. An external process manager (the preview tool, launch.bat) tracks
+    #                  THIS pid, so reloads never churn its tracked pid or orphan a detached process.
+    #   --worker    -> the actual server, plus the reload-watch + orphan-guard threads.
+    #   --no-reload -> a plain single process (no supervisor, no auto-reload) for CI / manual debug.
+    if "--worker" not in sys.argv and "--no-reload" not in sys.argv:
+        _supervise()
+        return
+    _serve()
+
+
+def _serve():
+    """The serving process itself — a worker under a supervisor, or a lone --no-reload process."""
+    _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
     handler = partial(Handler, directory=str(HERE))
     server = http.server.ThreadingHTTPServer(("", PORT), handler)
-    if "--watchdog" in sys.argv:   # OPT-IN only. Edge puts idle tabs to SLEEP (timers fully suspended -> heartbeat dies), so the --open auto-exit killed the server overnight and the morning refresh hit a dead server. _free_port already prevents stacking; the default is: stay up until replaced.
+    server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
+    worker = "--worker" in sys.argv
+    if worker:
+        Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
+        sup = os.environ.get("ORCHARD_SUP_PID")
+        if sup and sup.isdigit():
+            Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()   # supervisor gone -> don't leak
+    if "--watchdog" in sys.argv:                      # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
-    if "--no-reload" not in sys.argv:                # on by default: new server code on disk -> the server replaces itself; no relaunch ritual. --no-reload for externally managed runs (the preview tool restarts explicitly)
-        Thread(target=_reloader, daemon=True).start()
-    if "--no-edges" not in sys.argv:                 # on by default: the graph's edges keep themselves fresh
+    if "--no-edges" not in sys.argv:                  # on by default: the graph's edges keep themselves fresh
         Thread(target=_edges_refresher, daemon=True).start()
-    if "--no-autorefresh" not in sys.argv:           # on by default: completed sessions land minutes after the close, no page load needed
+    if "--no-autorefresh" not in sys.argv:            # on by default: completed sessions land minutes after the close, no page load needed
         Thread(target=_data_refresher, daemon=True).start()
-    # Open a UNIQUELY-versioned URL, not the bare "/", so the browser can't serve a
-    # cached page without contacting the server (it caches "/" hard and won't even
-    # ask). Every launch gets a fresh ?v=, guaranteeing current data.
-    open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
-    if "--open" in sys.argv:
+    if "--open" in sys.argv and not worker:           # a lone process opens its own browser; under a supervisor the parent already did (a reload must not pop a new window)
+        open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(0.6, lambda: _open_browser(open_url)).start()
-    auto = "auto-exits when the browser closes; " if "--watchdog" in sys.argv else ""
-    print(f"Orchard at http://localhost:{PORT}/  ({auto}Ctrl-C to stop)")
+    print(f"Orchard {'worker' if worker else 'server'} at http://localhost:{PORT}/  (Ctrl-C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped.")
+
+
+def _supervise():
+    """Pid-stable parent: owns exactly one worker child (the worker binds the port) and respawns it
+    when the worker exits with _RELOAD_EXIT (a settled code change). Any OTHER worker exit — watchdog
+    auto-exit, crash, Ctrl-C — brings the supervisor down too. We kill the worker on our way out;
+    the worker also self-exits if it finds us gone, so even a hard TerminateProcess of the supervisor
+    (which runs no cleanup) can't leak it."""
+    import subprocess
+    import signal
+    import atexit
+    me = Path(__file__).resolve()
+    child_argv = [sys.executable, str(me), "--worker"] + [a for a in sys.argv[1:] if a != "--open"]
+    env = dict(os.environ, ORCHARD_SUP_PID=str(os.getpid()))
+    proc = {"p": None}
+
+    def _kill_worker(*_):
+        p = proc["p"]
+        if p and p.poll() is None:
+            try:
+                p.terminate()
+                p.wait(timeout=5)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+
+    atexit.register(_kill_worker)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, lambda *_: (_kill_worker(), os._exit(0)))
+        except (ValueError, OSError, AttributeError):
+            pass                                      # SIGTERM may not be settable on every platform
+
+    if "--open" in sys.argv:                           # open the browser ONCE, from here — worker respawns must not pop new windows
+        open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
+        Timer(1.2, lambda: _open_browser(open_url)).start()
+    print(f"Orchard supervisor (pid {os.getpid()}) -> worker on http://localhost:{PORT}/  (auto-reloads on code change; Ctrl-C to stop)")
+    while True:
+        proc["p"] = subprocess.Popen(child_argv, cwd=str(me.parent), env=env)
+        code = proc["p"].wait()
+        if code == _RELOAD_EXIT:
+            continue                                   # the worker asked for a reload: bring it back on the new code
+        break                                          # any other exit: follow the worker down
 
 
 if __name__ == "__main__":

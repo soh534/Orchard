@@ -245,6 +245,10 @@
       <option value="252">1 year</option>
     </select>
   </div>
+  <div class="grp">
+    <label>universe</label>
+    <select id="mapUniverse" title="which set of companies the treemap draws. S&P 500 = the index members. Expanded = every US common stock / ADR whose trailing-63-day median dollar-volume clears $50M (point-in-time), plus the commodity ETFs. One company is a single entry either way — the set is just a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="expanded">Expanded ($50M+)</option></select>
+  </div>
   <div class="grp sep">
     <label>size</label>
     <select id="sizeMetric"></select>
@@ -520,6 +524,40 @@ try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired s
 // benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
 const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};  // o = SPY open (open-to-open, like the strategies)
 const INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } for (const s of extras) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);   // extras are chartable/searchable but never treemap boxes
+
+// --- EXPANDED UNIVERSE: decode the compact binary (viz/expanded.bin) on demand, memoized ---
+// One array of companies with RAW prices + two per-day membership flags (in_sp, in_expanded).
+// Builds the SAME INSTR shape the app already uses, so downstream code can't tell whether a
+// (the S&P default never pays the ~100MB cost).
+let EXP = null, _expLoading = null;
+function loadExpanded() {
+  if (EXP) { return Promise.resolve(EXP); }
+  if (_expLoading) { return _expLoading; }
+  _expLoading = Promise.all([
+    fetch("/expanded_manifest.json").then(r => r.json()),
+    fetch("/expanded.bin").then(r => r.arrayBuffer()),
+  ]).then(([man, buf]) => {
+    const N = man.dates.length, NULL = man.null, SC = man.scales, out = {};
+    for (const m of man.members) {
+      const inst = { t: m.t, name: m.name, sector: m.sector, type: m.type, kind: m.kind,
+                     shares: m.shares, mcap: m.mcap, eps: m.eps, earn: [], expanded: true };
+      for (const fld of man.fields) {
+        const o = m.off[fld], a = new Int32Array(buf, o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
+        for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
+        inst[fld] = full;
+      }
+      const fo = m.off.flags, flags = new Uint8Array(buf, fo[0], fo[1]);
+      inst.in_sp = new Array(N).fill(false); inst.in_expanded = new Array(N).fill(false);
+      for (let j = 0; j < fo[1]; j++) { inst.in_sp[m.first + j] = !!(flags[j] & 1); inst.in_expanded[m.first + j] = !!(flags[j] & 2); }
+      inst.mfm = inst.h.map((h, i) => { const l = inst.l[i], c = inst.px[i]; return (h != null && l != null && c != null && h > l) ? ((c - l) - (h - c)) / (h - l) : null; });
+      out[m.t] = inst;
+    }
+    EXP = out;
+    for (const t in out) { if (!INSTR[t]) { INSTR[t] = out[t]; } }   // make expanded-only names (commodities, non-index growth) chartable/searchable — S&P names keep their data.js copy for now (until data.js is retired into this one array)
+    return out;
+  });
+  return _expLoading;
+}
 // ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
 const DAILY_BAND = 0.05;
@@ -678,6 +716,35 @@ METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true,   /
 { const o = document.createElement("option"); o.value = "cmw"; o.textContent = METRICS.cmw.label; document.getElementById("sizeMetric").appendChild(o); }   // SIZE only: colouring by it would just restate the grouping
 document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
+// ===== SERVER DERIVATIONS: the browser CONSUMES metric values computed on the server
+// (viz/derivations.py via /derive) — it never derives them itself. Fetched per (metric,
+// universe, cursor, window), cached, and the frame re-renders when a value lands. The
+// server owns and caches the computation; latency is a data-availability problem, never a
+// reason to compute in the client.
+const _deriveCache = {}, _deriveBusy = {};
+function deriveGet(name, set, i, w) {              // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame)
+  const k = name + "|" + set + "|" + i + "|" + w;
+  if (k in _deriveCache) { return _deriveCache[k]; }
+  if (!_deriveBusy[k]) {
+    _deriveBusy[k] = true;
+    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}`)
+      .then(r => r.json()).then(d => { delete _deriveBusy[k]; _deriveCache[k] = d.values || {}; render(); })
+      .catch(() => { delete _deriveBusy[k]; });
+  }
+  return null;
+}
+const _egoSrvCache = {}, _egoSrvBusy = {};
+function egoGet(ticker, set, i) {                  // server-computed ego neighbourhood (the crowd engine, single-source with rscrowd) -> {focus,at,list:[{t,c}]} once loaded, else null
+  const k = ticker + "|" + set + "|" + i;
+  if (k in _egoSrvCache) { return _egoSrvCache[k]; }
+  if (!_egoSrvBusy[k]) {
+    _egoSrvBusy[k] = true;
+    fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&i=${i}`)
+      .then(r => r.json()).then(d => { delete _egoSrvBusy[k]; _egoSrvCache[k] = d; render(); })
+      .catch(() => { delete _egoSrvBusy[k]; });
+  }
+  return null;
+}
 let _snap = { rows: null, at: 0, busy: false };    // whole-market live snapshot for the "today · LIVE" window (server caches 55s; we poll every minute while the window is on)
 function snapTick(force) {
   if (!mapLive()) { return; }                      // syncOn forces completed-session reads even if the select still holds "today"
@@ -6689,81 +6756,36 @@ const _fundaS = lazyStore(
   t => "/fundamentals?ticker=" + encodeURIComponent(t),
   o => o && o.q ? o : { ...(o || {}), q: [] },       // keep announced/awaitingXbrl even when no rows yet
   () => { if (_dockOpen.fund) { renderFundPanel(); } });
-const _anatS = lazyStore(                            // RICH per-ticker anatomy (segments + reconciliation lines from the company's own releases) — preferred over the XBRL fallback when extracted. A missing cache AUTO-QUEUES the server-side LLM extraction; the {building, progress} response drives the panel's progress bar until the real data lands.
-  t => "/anatomy?ticker=" + encodeURIComponent(t),
-  o => o || { q: [] },
-  () => { if (_dockOpen.fund) { renderFundPanel(); } });
-const _anatPoll = {};                                // one re-poll timer per building ticker
 let _fundKey = "";                                   // render memo: renderFundPanel runs on EVERY app render — rebuilding the SVG each time flickered; skip when nothing it depends on changed
-const _fundViewPref = {};                            // ticker -> "rich" | "xbrl": the user's explicit segments-vs-universal choice (defaults to whichever has more history)
-const _SEGCOL = ["#2a78d6", "#1baf7a", "#e34948", "#d55181", "#199e70", "#9085e9"];   // segment palette, assigned in reported order (stable per company)
 function renderFundPanel() {
   const t = selectedTicker || _shownStock;
   const head = $("fundHead"), body = $("fundBody");
   if (!t) { head.textContent = "fundamentals — click a stock first"; body.innerHTML = ""; return; }
-  const an = _anatS.ensure(t), st = _fundaS.ensure(t);
+  const st = _fundaS.ensure(t);
   const qw = Math.max(26, Math.floor(body.clientWidth / 16)), qh = Math.max(18, Math.floor(body.clientHeight / 16));   // size QUANTIZED to 16px buckets, and the drawing uses the SAME buckets: an exact-px key oscillated with the pane's own scrollbar (draw -> scrollbar toggles -> clientWidth ±17px -> redraw -> …) — the flicker
-  const key = [t, _anatS.seq, _fundaS.seq, qw, qh].join("|");
-  if (key === _fundKey) { return; }                  // nothing this panel depends on changed — do not rebuild (render() fires constantly; the seqs bump when data lands, the buckets when the pane truly resizes)
-  if (an.loading || (!(an.q || []).length && st.loading)) {
-    if (!body.firstChild) { head.textContent = t + " · fetching quarters…"; }   // mid-poll refetch (building names re-poll every ~9s): KEEP the current chart on screen — blanking to "fetching…" each cycle was half the flicker
+  const key = [t, _fundaS.seq, qw, qh].join("|");
+  if (key === _fundKey) { return; }                  // nothing this panel depends on changed — do not rebuild (render() fires constantly; the seq bumps when data lands, the buckets when the pane truly resizes)
+  if (st.loading) {
+    if (!body.firstChild) { head.textContent = t + " · fetching quarters…"; }
     return;                                          // key NOT committed: the landing (seq bump) triggers the real rebuild
   }
   _fundKey = key;
   let banner = "";
-  if (an.building) {                                 // the server is (or will be) extracting this name's releases — show a live bar over the fallback chart, and re-poll until it lands
-    const p = an.progress, pct = p && p.total ? Math.round(100 * p.done / p.total) : 6;
-    const txt = p && p.total ? "building the segment view — release " + p.done + "/" + p.total
-      : an.busy && an.busy !== t ? "queued for extraction (behind " + an.busy + ")" : "starting the segment extraction…";
-    banner = `<div style="margin:3px 0 5px"><span style="font-size:11px;color:#ffd24a">● ${txt} · ~2 min per release, the view will replace this one automatically</span>`
-           + `<div style="height:3px;background:#20242b;border-radius:2px;margin-top:3px;max-width:420px"><div style="height:3px;border-radius:2px;background:#ffd24a;width:${pct}%"></div></div></div>`;
-    if (!_anatPoll[t]) { _anatPoll[t] = setTimeout(() => { delete _anatPoll[t]; delete _anatS.map[t]; if (_dockOpen.fund && (selectedTicker || _shownStock) === t) { renderFundPanel(); } }, 9000); }
-  } else if (!(an.q || []).length && an.note) {
-    banner = `<div style="margin:3px 0 5px;font-size:11px;color:#9aa3ad">● ${an.note}</div>`;   // attempted, honestly none (the VRT case) — never re-burns model time on a click
+  if (st.awaitingXbrl) {                             // the newest ANNOUNCED quarter isn't in XBRL yet: the numbers exist only in the 8-K until the 10-Q files (days) — say so; it appears automatically when the 10-Q lands
+    banner += `<div style="margin:3px 0 5px;font-size:11px;color:#ffb454">● a newer quarter was announced ${st.announced || ""} — its income-statement XBRL arrives with the 10-Q filing (checked hourly, appears automatically)</div>`;
   }
-  if (st.awaitingXbrl) {                             // the newest ANNOUNCED quarter isn't in XBRL yet: the numbers exist only in the 8-K until the 10-Q files (days). Say so — and POINT to the view that already has it when one does.
-    const richHasIt = (an.q || []).some(r => (r.filed || "") >= (st.announced || ""));
-    banner += `<div style="margin:3px 0 5px;font-size:11px;color:#ffb454">● a newer quarter was announced ${st.announced || ""} — its income-statement XBRL arrives with the 10-Q filing (checked hourly, appears automatically)`
-            + (richHasIt && _fundViewPref[t] !== "rich" ? ` · <a href="#" onclick="_fundViewPref['${t}']='rich';_fundKey='';renderFundPanel();return false" style="color:#7ad1ff">it is already in the segments view — switch</a>` : "") + `</div>`;
+  if (st.err) { head.textContent = t + " · unavailable (" + st.err + ")"; body.innerHTML = ""; return; }
+  const rows = (st.q || []).slice().reverse();      // chronological
+  if (!rows.length) {                               // foreign 6-K filers file no quarterly income-statement XBRL
+    head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${t}</b> · no quarterly XBRL (foreign 6-K filers file none)` + banner;
+    body.innerHTML = ""; return;
   }
-  let data, mode;
-  const richN = (an.q || []).length, xbrlN = (st.q || []).length;
-  const pref = _fundViewPref[t];                      // the user's explicit choice wins; else prefer the view with real HISTORY — a 5-quarter rich view silently replacing a 12-quarter universal one read as "data vanished" (the GOOG report)
-  const useRich = richN > 0 && (pref === "rich" || (pref !== "xbrl" && (xbrlN === 0 || richN >= Math.min(6, xbrlN))));   // no XBRL at all (foreign 6-K filers: NBIS) -> ANY rich history wins over an empty pane
-  const viewSwitch = richN && xbrlN ? ` · <a href="#" onclick="_fundViewPref['${t}']='${useRich ? "xbrl" : "rich"}';_fundKey='';renderFundPanel();return false" style="color:#7ad1ff">switch to ${useRich ? "universal (" + xbrlN + "q)" : "segments (" + richN + "q)"}</a>` : "";
-  if (useRich) {                                      // RICH: segments + D&A + taxes + one-times + interest/pension/restructuring — the full widget decomposition, in $M
-    const segNames = Object.keys(an.q[an.q.length - 1].segs || {});
-    const segVal = (segs, n) => {                     // LLM extractions drift segment names across quarters ("Nebius" vs "Nebius AI cloud") — resolve by case-insensitive CONTAINMENT, a deterministic string rule, never a guess; unmatched leftovers fall into the residual so the stack still sums
-      if (segs[n] != null) { return segs[n]; }
-      const nl = n.toLowerCase();
-      for (const k in segs) { const kl = k.toLowerCase(); if (nl.includes(kl) || kl.includes(nl)) { return segs[k]; } }
-      return 0;
-    };
-    const bands = segNames.map((n, i) => [n, _SEGCOL[i % _SEGCOL.length]])
-      .concat([["Corporate & unattributed", "#898781"], ["D&A", "#b4b2a9"], ["Taxes", "#eda100"], ["One-time items", "#7f77dd"], ["Interest, pension, restructuring", "#d3d1c7"]]);
-    data = an.q.map(r => {
-      const sv = segNames.map(n => segVal(r.segs || {}, n) * 1e6);
-      const claimed = sv.reduce((a, b) => a + b, 0) / 1e6;
-      const allSegs = Object.values(r.segs || {}).reduce((a, b) => a + b, 0);
-      const leftover = allSegs - claimed;              // any segment the name-mapping couldn't place: into the residual band, keeping the sum exact
-      return { lbl: r.lbl, ni: r.ni * 1e6, rev: null,
-        vals: sv.concat([(r.corp + leftover) * 1e6, r.da * 1e6, r.tax * 1e6, r.onetime * 1e6, r.other * 1e6]) };
-    });
-    mode = { bands, note: "segments + reconciliation, from the company's own releases" + viewSwitch };
-  } else {
-    if (st.err) { head.textContent = t + " · unavailable (" + st.err + ")"; body.innerHTML = ""; return; }
-    const rows = (st.q || []).slice().reverse();      // chronological
-    if (!rows.length) {                               // keep the building/none banner visible — foreign 6-K filers have NO quarterly XBRL, so the release-extracted segment view is their ONLY view and its progress must show here
-      head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${t}</b> · no quarterly XBRL (foreign 6-K filers file none — the segment view from releases is the only source)` + banner;
-      body.innerHTML = ""; return;
-    }
-    const hasDA = rows.some(r => r.da != null && r.da !== 0);
-    const bands = [[hasDA ? "operating (EBITDA)" : "operating income", "#378ADD"], ["D&A", "#8a8878"],
-                   ["other: non-operating & one-times", "#7F77DD"], ["interest", "#d3d1c7"], ["taxes", "#EF9F27"]];
-    data = rows.map(r => { const da = r.da || 0; return { lbl: (r.fp || "?") + "'" + String(r.fy || "").slice(2), ni: r.ni, rev: r.rev,
-                           vals: [r.oi + da, -da, r.other, -r.intx, -r.tax] }; });
-    mode = { bands, note: "universal XBRL decomposition" + viewSwitch };
-  }
+  const hasDA = rows.some(r => r.da != null && r.da !== 0);
+  const bands = [[hasDA ? "operating (EBITDA)" : "operating income", "#378ADD"], ["D&A", "#8a8878"],
+                 ["other: non-operating & one-times", "#7F77DD"], ["interest", "#d3d1c7"], ["taxes", "#EF9F27"]];
+  const data = rows.map(r => { const da = r.da || 0; return { lbl: (r.fp || "?") + "'" + String(r.fy || "").slice(2), ni: r.ni, rev: r.rev,
+                         vals: [r.oi + da, -da, r.other, -r.intx, -r.tax] }; });
+  const mode = { bands, note: "universal XBRL decomposition" };
   const SER = mode.bands;
   const W = Math.max(420, qw * 16 - 8), H = Math.max(300, qh * 16 - 8);   // derived from the SAME quantized buckets as the render key — identical key ⇒ identical drawing, no scrollbar feedback
   const pt = 16, pb = 30, pl = 58, pr = 10, iw = W - pl - pr, ih = H - pt - pb;
@@ -8084,20 +8106,46 @@ function render() {
   const _mk = document.getElementById("tlmarker");
   if (_mk) { _mk.style.left = (i / (dates.length - 1) * 100) + "%"; }
 
-  // compute raw metric values for every stock at this frame (today · LIVE -> the snapshot's live variants)
+  // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
-  for (const s of stocks) {
-    const snapRow = liveWin && _snap.rows ? _snap.rows[s.t] : null;
-    const sz = liveWin ? sizeM.live(s, snapRow) : sizeM.fn(s, i, colorW);
-    const cl = liveWin ? (colorM.liveColor || colorM.live)(s, snapRow) : (colorM.colorFn || colorM.fn)(s, i, colorW);   // a metric may color by a DIFFERENT face than its value (P/E: raw number, sector-relative color)
-    if (sz == null || sz <= 0 || cl == null) continue;   // need a positive size + a color
-    rows.push({ s, sz, cl });
+  let _uni = stocks;                               // the treemap's universe: S&P (default) or the wider $50M set — one company is ONE entry, this just filters which set
+  if ($("mapUniverse").value === "expanded") {
+    if (EXP) { _uni = Object.values(EXP).filter(s => s.in_expanded[i]); }   // members on THIS day
+    else { loadExpanded().then(() => render()); }                            // first open: fetch+decode (~1s), then re-render into the wide set
+  }
+  let mapLoading = false;                          // a historical metric fetch is in flight -> keep the last map frame, don't blank
+  if (liveWin) {                                   // today · LIVE: still from the whole-market snapshot (a separate real-time source, not dataset.bin)
+    for (const s of _uni) {
+      const snapRow = _snap.rows ? _snap.rows[s.t] : null;
+      const sz = sizeM.live(s, snapRow);
+      const cl = (colorM.liveColor || colorM.live)(s, snapRow);
+      if (sz == null || sz <= 0 || cl == null) continue;
+      rows.push({ s, sz, cl });
+    }
+  } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
+    const uset = $("mapUniverse").value === "expanded" ? "expanded" : "sp500";
+    const sizeVals = deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i, colorW);
+    if (!sizeVals || !colorVals) { mapLoading = true; }   // fetch in flight
+    else {
+      for (const s of _uni) {
+        let sz = sizeVals[s.t], cl = colorVals[s.t];
+        if (sizeKey === "pe") { sz = sz ? sz.v : null; }          // pe serves {v,c}: value = v, color = the sector-relative log-ratio c
+        if (colorKey === "pe") { cl = cl ? cl.c : null; }
+        if (sz == null || sz <= 0 || cl == null) continue;        // need a positive size + a color
+        rows.push({ s, sz, cl });
+      }
+      if (colorKey === "pe") {                                    // recover per-sector median P/E from the served {v,c}: med = v / 2^c (exact for every member) — presentation algebra on served data, the labels need it
+        const med = {};
+        for (const s of _uni) { const o = colorVals[s.t]; if (o && o.c != null && !(s.sector in med)) { med[s.sector] = o.v / Math.pow(2, o.c); } }
+        _peSecCache = { key: "server|pe|" + i, med };
+      }
+    }
   }
   $("status").textContent = liveWin
     ? (!_snap.rows ? "fetching today's whole-market snapshot…"
        : !rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / market cap / price work around the clock"
        : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
-    : `${rows.length} stocks`;
+    : mapLoading ? "computing on the server…" : `${rows.length} stocks`;
 
   // --- EGO: keep only the charted stock's own neighbourhood, as of THE CURSOR DATE (the same set
   // ÷pairwise has in force at that bar — the map and the chart must never name different peers).
@@ -8105,8 +8153,12 @@ function render() {
   let ego = null;
   if ($("mapGroup").value === "ego") {
     const ft = selectedTicker || _shownStock;
-    ego = ft ? egoNeighbors(ft, i) : null;
-    if (ego) {
+    const eset = $("mapUniverse").value === "expanded" ? "expanded" : "sp500";
+    ego = ft ? egoGet(ft, eset, i) : null;         // SERVER-computed neighbourhood (same crowd engine as rscrowd)
+    if (ft && ego === null) {                       // fetch in flight -> keep the last frame
+      mapLoading = true; $("status").textContent = "ego: computing " + ft + "'s crowd on the server…";
+    } else if (ego && ego.at != null) {
+      const wlbl = ego.lo != null ? dates[ego.lo] + " → " + dates[ego.at] : "";
       const w = new Map(ego.list.map(x => [x.t, x.c]));
       for (let k2 = rows.length - 1; k2 >= 0; k2--) {
         const t2 = rows[k2].s.t;
@@ -8115,8 +8167,8 @@ function render() {
         else { rows.splice(k2, 1); }
       }
       $("status").textContent = ego.list.length
-        ? "ego: " + ft + "'s crowd as of " + dates[ego.at] + " — " + ego.list.length + " co-mover" + (ego.list.length === 1 ? "" : "s") + " ≥ " + PAIR_CUT.toFixed(2) + " over " + ego.wlbl
-        : "ego: " + ft + " has NO co-mover ≥ " + PAIR_CUT.toFixed(2) + " over " + ego.wlbl + " — that is a fact about the name, not a gap in the data";
+        ? "ego: " + ft + "'s crowd as of " + dates[ego.at] + " — " + ego.list.length + " co-mover" + (ego.list.length === 1 ? "" : "s") + " ≥ " + PAIR_CUT.toFixed(2) + " over " + wlbl
+        : "ego: " + ft + " has NO co-mover ≥ " + PAIR_CUT.toFixed(2) + (wlbl ? " over " + wlbl : "") + " — that is a fact about the name, not a gap in the data";
     } else {
       $("status").textContent = ft ? ("ego: not enough history before " + dates[i] + " to measure " + ft + "'s crowd") : "ego: click a stock first — the crowd is measured around the CHARTED name";
     }
@@ -8169,7 +8221,8 @@ function render() {
 
   // --- group by sector -> hierarchy -> treemap ---
   if (dockPresent.map) {
-  if (!rows.length) { svg.selectAll("*").remove(); }   // zero rows (today·LIVE before the snapshot lands, or a metric with no live values): an EMPTY d3.hierarchy makes the root its own leaf -> a rect with no row behind it -> the whole boot script used to die right here
+  if (mapLoading) { /* historical metric fetch in flight — keep the last frame; the fetch's render() redraws */ }
+  else if (!rows.length) { svg.selectAll("*").remove(); }   // zero rows (today·LIVE before the snapshot lands, or a metric with no live values): an EMPTY d3.hierarchy makes the root its own leaf -> a rect with no row behind it -> the whole boot script used to die right here
   else {
   const bySector = d3.group(rows, r => r.s.sector);
   // Empirical subsectors ("what if we use the clustering result to define subsectors"): each GICS
@@ -8357,6 +8410,10 @@ function render() {
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
 ["slider", "window", "sizeMetric", "colorMetric", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
+$("mapUniverse").addEventListener("change", () => {
+  if ($("mapUniverse").value === "expanded" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // wide view: default to a size EVERY company has (no shares gap)
+  render();
+});
 $("play").addEventListener("click", () => {
   if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
   $("play").textContent = "⏸";
@@ -8653,5 +8710,8 @@ loadView();
 render();
 if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> the smoke suite drives the real UI and reports pass/fail (viz/selftest.js)
   const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
+}
+if (new URLSearchParams(location.search).has("parity")) {     // /?parity=1 -> prove each server DERIVATION reproduces the JS it replaces, bit-exact on identical inputs (viz/parity.js)
+  const pt = document.createElement("script"); pt.src = "parity.js?v=" + Date.now(); document.body.appendChild(pt);
 }
 </script>

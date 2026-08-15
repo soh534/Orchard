@@ -30,6 +30,10 @@ researchv2/_polycache/
 # Market explorer generated data -- regenerable via researchv2/polygon_build.py
 viz/data.js
 viz/data.json
+viz/expanded.bin
+viz/expanded_manifest.json
+viz/dataset.bin
+viz/dataset_manifest.json
 viz/fundamentals.json
 viz/ohlcv.parquet
 viz/.last_refresh

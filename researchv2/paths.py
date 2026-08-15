@@ -1,16 +1,15 @@
-"""Shared location for the downloaded Polygon cache.
+"""Machine-LOCAL location for the downloaded Polygon cache.
 
-Lives in a folder that both machines share, so both
-machines share the cache automatically — no git (it's licensed data and would bloat
-history), no re-download. ORCHARD_SHARED (env) names that folder on each
-machine; falls back to a local dir if it isn't set.
+Per-machine, NEVER synced: a machine fetches and builds its own data, under the
+(gitignored) .local/ beside its checkout. A sync of a multi-GB cache once left
+half-built data mid-sync (the 2026-08-11 and 2026-07-21 incidents that forced the
+completeness/collapse guards); the data is deterministic from the vendor's source,
+so a machine that builds its own needs nothing from another.
 """
 
-import os
 from pathlib import Path
 
-_od = os.environ.get("ORCHARD_SHARED")
-CACHE_ROOT = (Path(_od) / "orchard_cache") if _od else (Path(__file__).resolve().parent / "_polycache")
+CACHE_ROOT = Path(__file__).resolve().parent.parent / ".local" / "cache"
 AGGS = CACHE_ROOT / "aggs"     # daily OHLCV per ticker (+ SPY)
 REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector per ticker
 FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
