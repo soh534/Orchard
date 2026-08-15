@@ -34,7 +34,7 @@
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
-  // competed with minute-bar / fundamentals / anatomy fetches and aborted, failing for a reason that
+  // competed with minute-bar / fundamentals fetches and aborted, failing for a reason that
   // had nothing to do with what it tests. WHEN a probe runs and WHERE it is reported are separate
   // concerns — coupling them made a real guard unreliable, which is how guards get ignored.
   const postProbe = (async () => {
@@ -1008,12 +1008,9 @@
     const stable = rebuilt === 0 && svg1 === $("fundBody").querySelector("svg");
     // the identity: every stack sums to the dashed net-income line (checked on the loaded ticker's rows)
     const t = selectedTicker || _shownStock;
-    const st = _fundaS.map[t], an = _anatS.map[t];
+    const st = _fundaS.map[t];
     let sums = true, note = "";
-    if (an && an.q && an.q.length) {
-      for (const r of an.q) { const tot = Object.values(r.segs || {}).reduce((a, b) => a + b, 0) + r.corp + r.da + r.tax + r.onetime + r.other;
-        if (Math.abs(tot - r.ni) > 3) { sums = false; note = "rich " + r.lbl + " sums " + tot.toFixed(0) + " vs ni " + r.ni; } }
-    } else if (st && st.q && st.q.length) {
+    if (st && st.q && st.q.length) {
       for (const r of st.q) { const tot = r.oi - r.intx - r.tax + r.other;
         if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
     } else { note = "no quarters loaded (offline or foreign filer)"; }
