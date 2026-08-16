@@ -2486,9 +2486,10 @@ function lazyStore(urlOf, land, onLand, opts) {
       };
       entry._poll = setTimeout(tick, 200);
     }
-    fetch(url).then(r => r.json())
+    const go = attempt => fetch(url).then(r => r.json())
       .then(d => settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args))
-      .catch(e => settle(key, { err: String(e).slice(0, 80) }, args));
+      .catch(e => { if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80) }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry — a server-reported error does not
+    go(0);
     return entry;
   };
   st.refresh = (...args) => {                        // re-fetch a LANDED entry in the background (new bars may exist server-side); the old value keeps rendering until the new one settles
@@ -2528,8 +2529,11 @@ const ensureMonthly = tk => _monthlyS.ensure(tk);
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res) = whole history; intraday asks (tk,res,start,end,eth) = a day window
   (tk, res, a, b, eth) => "/candles?ticker=" + encodeURIComponent(tk) + "&res=" + res
                         + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : ""),
-  d => ({ res: d.res, candles: d.candles || [] }),
-  () => { _stockKey = ""; redrawStock(); },           // re-render when candles land (or a background refresh brings newer bars)
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [] }),
+  (tk, res) => {                                       // re-render when candles land (or a background refresh brings newer bars)
+    _stockKey = ""; redrawStock();
+    if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
+  },
   { progress: true });
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -2550,7 +2554,7 @@ function barsViewFromCandles(cd) {
     lab[i] = (k.label != null) ? k.label : k.date;                  // intraday: HH:MM label; daily family: the date
     offEx[i] = (k.offExchFrac != null) ? k.offExchFrac : null;
   }
-  const bv = { kind: "candles", res: cd.res, n, o, h, l, c, v, vw, mfm, offEx,
+  const bv = { kind: "candles", t: cd.ticker, res: cd.res, n, o, h, l, c, v, vw, mfm, offEx,
            labelAt: i => lab[i], dateIndexOf: i => di[i], dayStartOf: i => (cs[i].diStart != null ? cs[i].diStart : di[i]),   // dayStartOf: a W/M candle's FIRST day (di is its last); daily/intraday: the same day
            candles: cs };
   if (cd.candles) { cd._bv = bv; }                  // (a loading/err entry has no candles and is never memoized)
@@ -4631,8 +4635,7 @@ function drawStock(t, i, a, b, legs, adds) {
   if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
-  _ensureFullInst(t);                              // masked member -> background full-history fetch; the chart upgrades in place when it lands
-  const inst = chartInst(t); if (!inst || !inst.px) { return; }   // metadata + daily context (name/earn/sector/gains); the CANDLES the panes draw come only from /candles via renderCandles
+  const inst = chartInst(t); if (!inst || !inst.px) { return; }   // metadata + daily context (name/earn/sector); the CANDLES the panes draw come only from /candles via renderCandles
   if (inst.synth && isIntraday()) { $("stockInterval").value = "1D"; $("status").textContent = t + ": a group average is built from daily closes — intraday bars n/a (weekly/monthly aggregation works)"; }   // loud reset, never a silent fetch-and-fail for "⌀…" minutes
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
@@ -4702,8 +4705,8 @@ function drawStock(t, i, a, b, legs, adds) {
       $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, gI) + _gainHtml("SPY", gSpyI);
     } else { $("stockRange").textContent = "loading…"; }
   } else {
-    const s0 = chartInst(_shownStock);                                 // the CHART's instrument (full-history overlay) — the header gain must cover the same bars the pane draws
-    const gS = (s0 && s0.px) ? _winGain(s0.px, Math.max(0, sa), sb) : null;
+    let gS = null;                                                     // the header gain covers exactly the bars the pane draws: first -> last close of the shown bar space over the window
+    if (_shownBv && _shownBv.n && _shownBv.t === _shownStock) { const w = windowToBars(_shownBv, sa, sb); gS = _winGain(_shownBv.c, Math.max(0, w.a), w.b); }   // (a just-selected stock whose candles are still landing shows no gain rather than the previous stock's)
     const gSpy = D.spy ? _winGain(D.spy, Math.max(0, sa), sb) : null;  // same window, same first->last convention — the honest side-by-side
     $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, gS) + _gainHtml("SPY", gSpy);
   }
@@ -4894,7 +4897,7 @@ $("stockPeriod").addEventListener("click", e => {                            // 
   if (!isIntraday() && d !== 0 && Math.ceil(d) >= avail) { $("status").textContent = selectedTicker + " listed " + dates[fl] + " — only " + avail + "d of data, so " + btn.textContent + " shows its whole history (= Max)"; }
 });
 const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126, "1Y": 252 };   // time-machine stride in trading days ("page" = one full visible span) — the SAME rungs as the treemap/co-move window selects (126 = their "6 months"), so every view's time controls speak one ladder
-let _fullInst = {}, _fullBusy = new Set(), _startPending = null;   // CHART-ONLY full-history overlay: data.js NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that), but the chart shows the STOCK, not the index seat (the TSLA report: "start" landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle). The full /daily series overlays for chart use only; everything universe-facing keeps reading INSTR.
+let _startPending = null;                          // "start" pressed before the stock's candles landed: land it the moment they do (the candle store's landing hook), at the TRUE first bar. INSTR NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that); the chart shows the STOCK's whole life because its candles come from /candles UNMASKED (the TSLA report: "start" once landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle) — so the stock's first bar is read from the candle store, never from INSTR.
 const _ownCache = {};
 function _benchRets(kind, inst) {                  // the benchmark's DAILY return stream for the own-moves division
   if (kind === "rspy") { const spy = BENCH.SPY && BENCH.SPY.px; return spy ? dates.map((_, i) => _dRet(spy, i)) : null; }
@@ -5349,15 +5352,15 @@ function _pairBadgeTitle(inst) {
     + " cut is a JUDGMENT inherited from the map's edge threshold — it decides what gets subtracted, so it is the first thing a sensitivity sweep should test.";
 }
 function ownModeKind() { const el = $("ownMode"); if (el && !el.value) { el.value = "raw"; } return el && el.value !== "raw" ? el.value : null; }   // a saved view naming a REMOVED lens (÷sector/÷subsector) leaves the select blank — land it on raw rather than showing an empty box
-function chartInst(t) {
-  const base = _fullInst[t] || INSTR[t];
+function chartInst(t) {                            // the chart's INSTRUMENT: metadata (name/sector/earn/eps) + the daily context the ÷ lenses divide (INSTR = the survivorship-masked member series; the CANDLES the panes draw come from /candles, not from here). The ÷ lenses' client math is the deferred indicator layer — it moves server-side with the rest.
+  const base = INSTR[t];
   const kind = ownModeKind();
   if (base && kind && !isIntraday()) {             // intraday stays raw: dividing daily benchmarks into minute bars would fake precision
     if (kind === "rclu") {                         // POINT-IN-TIME peers: a FIXED piece of history. No stockView anywhere in this branch — that
       const N = base.px.length;                    // absence IS the feature; the old branch keyed everything on the viewed window and re-ground
       _pitEnsure();                                // the whole curve on every drag.
       const have = _pitHave(N);
-      const ck = "pit|" + t + "|" + _pitFP() + "|" + N + "|" + have + "|" + (base === _fullInst[t] ? "full" : "base");   // `have` in the key: a growing prefix is a new series, a pan is not
+      const ck = "pit|" + t + "|" + _pitFP() + "|" + N + "|" + have;   // `have` in the key: a growing prefix is a new series, a pan is not
       if (_pitSeries[ck]) { return _pitSeries[ck]; }
       const own = have ? _pitInst(base, t) : null;
       if (own) { _pitSeries[ck] = own; return own; }
@@ -5367,7 +5370,7 @@ function chartInst(t) {
     }
     if (kind === "rpair") {                          // the stock's own neighbourhood, re-struck per bar. No vintage grid, no cache to warm — the whole
       const N = base.px.length;                      // series is one incremental pass, so the key is just identity + data shape (no window: panning cannot touch it)
-      const ck = "pair|" + t + "|" + _pitFP() + "|" + N + "|" + PAIR_CUT + "|" + (base === _fullInst[t] ? "full" : "base");
+      const ck = "pair|" + t + "|" + _pitFP() + "|" + N + "|" + PAIR_CUT;
       if (_pairSeries[ck]) { return _pairSeries[ck]; }
       const own = _pairInst(base, t);
       if (own) { _pairSeries[ck] = own; return own; }
@@ -5378,20 +5381,6 @@ function chartInst(t) {
     if (own) { return own; }
   }
   return base;
-}
-function _ensureFullInst(t) {                      // kick a background full-history fetch for a MASKED member (leading nulls, not an extra) — calendar-aligned, so the upgrade lands without any index shift; the ledger simply deepens to the stock's real life (within the dataset's 2018+ calendar)
-  const base = INSTR[t];
-  if (!base || !base.px || base.extra || base.px[0] != null || _fullInst[t] || _fullBusy.has(t)) { return; }
-  _fullBusy.add(t);
-  fetch("/daily?ticker=" + encodeURIComponent(t)).then(r => r.json()).then(d => {
-    _fullBusy.delete(t);
-    if (d.error || !d.dates || !d.dates.length) { return; }
-    const fi = _instFromDaily(d);
-    fi.extra = false; fi.name = fi.name || base.name; fi.sector = fi.sector || base.sector; fi.eps = base.eps; fi.earn = (fi.earn && fi.earn.length) ? fi.earn : base.earn;   // keep the member identity + data.js extras the /daily payload lacks
-    _fullInst[t] = fi;
-    if (_startPending === t) { _startPending = null; stepToStart(); }   // "start" pressed while the full history was still fetching -> land it NOW, at the TRUE first bar (not the membership artifact)
-    else { _stockKey = ""; redrawStock(); }        // the chart upgrades in place: same calendar indices, more history
-  }).catch(() => { _fullBusy.delete(t); if (_startPending === t) { _startPending = null; stepToStart(); } });
 }
 const _finS = lazyStore(                         // ticker -> {q:[{end,eps},...]}: quarterly diluted EPS (FIN cache via /fin), lazy like the full-history overlay — feeds the EPS bars at the earnings markers
   t => "/fin?ticker=" + encodeURIComponent(t),
@@ -5475,11 +5464,20 @@ function earnBarsFor(inst, t) {                  // join each earnings marker to
   }
   return out.length ? out : null;
 }
-function dataFloor() {                           // the shown stock's first bar of data — from the CHART's instrument (full-history overlay), not the membership-masked one (sectors mode: SPY & the ETFs are full-history, floor = 0)
+function chartFloor(t) {                         // the stock's FIRST bar (global day index) — the dataset's `first` for the record, UNMASKED (the universe mask nulls values, it never moves `first`), delivered synchronously on every INSTR record by the wire; the same fact /candles' first candle reflects. For a name INSTR doesn't hold, any landed daily-family candle entry answers (a W/M first candle's diStart IS the first day); else 1D is asked for and null means not yet known
+  const s = INSTR[t];
+  if (s && s.first != null) { return s.first; }
+  for (const res of ["1D", "1W", "1M"]) {
+    const st = _candleS.map[t + "|" + res];
+    if (st && st.candles && st.candles.length) { const c = st.candles[0]; return c.diStart != null ? c.diStart : c.di; }
+  }
+  ensureCandles(t, "1D");
+  return null;
+}
+function dataFloor() {                           // the shown stock's first bar of data — from its candles, never from the membership-masked INSTR (sectors mode: SPY & the ETFs are full-history, floor = 0). Unknown (candles still landing) reads as the calendar start; the render that needs the wall is waiting on the same candles, so nothing is drawn against the provisional value
   if (typeof sectorsMode !== "undefined" && sectorsMode) { return 0; }
-  const inst = _fullInst[selectedTicker] || INSTR[selectedTicker];   // RAW, never chartInst(): a ÷ lens's warm-up nulls must not move the time-wall
-  const f = (inst && inst.px) ? inst.px.findIndex(v => v != null) : 0;   // (the stock's life is the stock's; the division is a view of it)
-  return Math.max(0, f);
+  const f = selectedTicker ? chartFloor(selectedTicker) : null;   // RAW candles, never chartInst(): a ÷ lens's warm-up nulls must not move the time-wall (the stock's life is the stock's; the division is a view of it)
+  return f == null ? 0 : Math.max(0, f);
 }
 function bEdgeMin(span, lim) {
   return Math.min(lim, dataFloor());
@@ -5506,9 +5504,9 @@ function stepChart(dir) {                        // ◀ / ▶ (and ← / →): s
   stockView = { a: na, b: Math.min(lim, nb) }; redrawStock();   // na may be negative at the birth wall — the pane shows pre-data emptiness
 }
 function stepToStart() {                         // jump to the FIRST BAR OF DATA — placed at the RIGHT EDGE of the window (ledger-at-birth: step ▶ from here and watch it build) — the mirror of "now". ONE meaning at EVERY bar size: an intraday view switches to daily bars at the birth (minute history is a ~2y scroll-back window and can't reach most births — "start = left edge of whatever minutes were loaded" made the button mean something different on intraday, the XBI report). Wheel-in from the birth view for minutes where they exist.
-  if (_fullBusy.has(selectedTicker)) {                                       // the full-history overlay is still fetching — landing now would anchor at the MEMBERSHIP artifact; defer to the true first bar (the fetch's landing callback re-runs this)
+  if (chartFloor(selectedTicker) == null) {                                  // the stock's candles haven't landed — its first bar is not known yet; land the moment they do (the candle store's landing hook re-runs this), at the TRUE first bar
     _startPending = selectedTicker;
-    $("status").textContent = selectedTicker + ": fetching full price history… start will land at the true first bar";
+    $("status").textContent = selectedTicker + ": loading price history… start will land at the true first bar";
     return;
   }
   navPush();                                                                 // "start" is a jump -> remember where we were
@@ -8055,22 +8053,8 @@ function wallCaseJump() {
 }
 $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
-// --- ticker search: flash the box on the map, pin any loaded name, or FETCH any US symbol on demand ---
-let _fetchWant = null, _fetchErr = null;           // in-flight /daily fetch: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
-function _instFromDaily(d) {                       // align a /daily payload onto our trading calendar -> an INSTR-shaped instrument
-  const N = dates.length, DI = new Map(dates.map((ds, i) => [ds, i]));
-  const px = new Array(N).fill(null), o = new Array(N).fill(null), h = new Array(N).fill(null), l = new Array(N).fill(null), vol = new Array(N).fill(null), vw = new Array(N).fill(null), mfm = new Array(N).fill(null);
-  for (let k = 0; k < d.dates.length; k++) {
-    const i = DI.get(d.dates[k]); if (i == null) { continue; }   // align by date string onto our trading calendar
-    px[i] = d.c[k]; o[i] = d.o[k]; h[i] = d.h[k]; l[i] = d.l[k];
-    vol[i] = d.v[k] != null ? d.v[k] / 1e6 : null;               // millions, matching data.js units
-    if (d.vw) { vw[i] = d.vw[k]; }                               // per-bar VWAP for exact dollar volume
-    if (d.h[k] != null && d.l[k] != null && d.c[k] != null && d.h[k] !== d.l[k]) { mfm[i] = ((d.c[k] - d.l[k]) - (d.h[k] - d.c[k])) / (d.h[k] - d.l[k]); }
-  }
-  const bis = ds => { let lo = 0, hi = N; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };
-  const earn = (d.earnDates || []).map(ds => { const i = DI.has(ds) ? DI.get(ds) : bis(ds); return (i > 0 && i < N) ? i - 0.5 : null; }).filter(x => x != null);   // gap before the reaction session
-  return { t: d.t, name: d.name, sector: d.sector, shares: d.shares, mcap: d.mcap, px, o, h, l, vol, vw, mfm, earn, extra: true };
-}
+// --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
+let _fetchWant = null, _fetchErr = null;           // in-flight /series query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
 function chartGroupAvg(name, mem, srcLbl) {        // a treemap group header -> a chartable synthetic instrument: the equal-weight average of the members' closes (daily-rebalanced index, base 100). MEMBERS-ONLY series (the same masked arrays the clustering reads); per-date the mean skips names without data, so early history averages whoever existed — and <2 contributors is an honest null gap, never a 1-stock "average". No volume, no real OHLC (o=h=l=c): ATR-family thresholds degrade to close-to-close range, which is the truth of an average.
   mem = (mem || []).filter(t => INSTR[t] && INSTR[t].px);
   if (mem.length < 2) { $("status").textContent = "⌀ " + name + ": fewer than 2 members with data"; return; }
@@ -8089,25 +8073,26 @@ function chartGroupAvg(name, mem, srcLbl) {        // a treemap group header -> 
   chartAtCursor(key);
   $("status").textContent = "⌀ " + name + " — equal-weight avg of " + mem.length + ": " + mem.join(" ");
 }
-function fetchTicker(q) {                          // any-symbol search: daily bars + ref + earnings via the server (cache-first); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock
+function fetchTicker(q) {                          // any-name search: the record comes from THE dataset via /series (the same wire + decoder the boot and the watchlist extras use); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
   _fetchWant = q; _fetchErr = null;
   exitSectors();                                    // searching / fetching a specific name always lands on ITS chart
   selectedTicker = q; _stockKey = ""; render();     // immediately: chart pane shows the fetching placeholder (no more silent nothing)
-  $("status").textContent = q + ": fetching from Polygon…";
-  fetch("/daily?ticker=" + encodeURIComponent(q))
-    .then(r => r.json())
-    .then(d => {
-      if (d.error || !d.dates || !d.dates.length) { _fetchErr = q + ": " + (d.error || "no data"); $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
-      const inst = _instFromDaily(d);
-      INSTR[d.t] = inst;
-      if (!extras.some(s => s.t === d.t)) { inst.session = true; extras.push(inst); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
-      if (_fetchWant === d.t) {                     // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
+  $("status").textContent = q + ": loading from the dataset…";
+  fetch("/series?tickers=" + encodeURIComponent(q))
+    .then(r => r.ok ? r.arrayBuffer() : r.json().then(e => { throw new Error(e.error || ("HTTP " + r.status)); }))
+    .then(buf => {
+      const dec = _decodeSlice(buf), rec = dec.inst[q];
+      if (!rec || !rec.px) { _fetchErr = q + ": not in the dataset (add it to watchlist.txt to be fetched on the next refresh)"; $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
+      rec.extra = true;
+      INSTR[q] = rec;
+      if (!extras.some(s => s.t === q)) { rec.session = true; extras.push(rec); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
+      if (_fetchWant === q) {                       // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
         _fetchWant = null;
-        selectedTicker = d.t; _stockKey = ""; render();   // keep the current window/period — the searched stock shows the same dates
-        $("status").textContent = d.t + " loaded (session only — add to watchlist.txt to keep)";
+        selectedTicker = q; _stockKey = ""; render();   // keep the current window/period — the searched stock shows the same dates
+        $("status").textContent = q + " loaded (session only — add to watchlist.txt to keep)";
       }
     })
-    .catch(() => { _fetchErr = q + ": fetch failed (server unreachable)"; $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } });
+    .catch(e => { _fetchErr = q + ": " + ((e && e.message) || "fetch failed (server unreachable)"); $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } });
 }
 function highlight() {
   const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");

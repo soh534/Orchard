@@ -73,6 +73,7 @@
   // is 0 for a beat after boot — poll until the first server frame lands (until() re-kicks the store via
   // paint() each try). Every downstream chart check depends on tiles existing here, so this is the gate.
   await step("boot: data + treemap tiles", async () => {
+    if ($("mapUniverse").value !== "sp500") { $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); }   // the suite tests the S&P default deterministically — a persisted "expanded" view would spend the boot budget on the ~100MB cold slice (the saved view is restored at the end)
     const ok = await until(() => dates.length > 1000 && document.querySelectorAll("#map rect").length > 10, 15000);
     log(ok, "boot: data + treemap tiles", dates.length + " dates, " + document.querySelectorAll("#map rect").length + " tiles");
   });
@@ -218,7 +219,8 @@
   // eras older than the minute-data horizon show the honest "no intraday data" note instead of
   // silently switching bars.
   await step("start from intraday keeps bars + anchors at birth", async () => {
-    const inst = chartInst(selectedTicker), first = inst.px.findIndex(v => v != null);
+    await until(() => chartFloor(selectedTicker) != null, 15000);      // the stock's first bar comes from its CANDLES (unmasked, /candles) — the oracle for where "start" must land; wait for them like the app does
+    const first = chartFloor(selectedTicker);
     const daysWas = _intraDays, widthWas = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
     click($("stepStart")); paint();
     await until(() => _intra && _intra.view.a < 0, 30000);            // the birth placement landed: pre-data emptiness left of bar 0 (the fetch edge _intraEnd moves forward with the pre-warm — assert the STRUCT's anchor instead)
@@ -616,7 +618,7 @@
       }
       const CUT = Math.min(NB - 60, 1800), pastB = bars.filter(b => b < CUT), futB = bars.filter(b => b >= CUT);
       const basePast = snapAt(pastB), baseFut = snapAt(futB);
-      const src = _fullInst[tk] || INSTR[tk], savePx = src.px.slice();     // the SAME base chartInst reads, or the corruption would be a no-op and the probe would pass blind
+      const src = INSTR[tk], savePx = src.px.slice();                      // the SAME base chartInst reads, or the corruption would be a no-op and the probe would pass blind
       let ownPast = null, ownFut = null;
       try {                                                                // every restore rides a FINALLY: a suite that corrupts prices must not be ABLE to leave them
         for (let i = CUT; i < NB; i++) { if (src.px[i] != null) { src.px[i] *= 1.5; } }   // corrupted when an assertion throws (this repo already ate a watchlist entry once)
@@ -677,7 +679,7 @@
         const snapL = list => { wipeL(); const i2 = chartInst(tkL); return list.map(b => i2.px[b] == null ? "n" : i2.px[b].toPrecision(15)).join("|"); };
         const pastL = [300, 900, 1400, 1799].filter(b => b < CUT), futL = [1801, NB - 1].filter(b => b >= CUT);
         const b0 = snapL(pastL), f0 = snapL(futL);
-        const srcL = _fullInst[tkL] || INSTR[tkL], saveL = srcL.px.slice();
+        const srcL = INSTR[tkL], saveL = srcL.px.slice();
         let p1 = null, f1 = null;
         try {
           for (let i = CUT; i < NB; i++) { if (srcL.px[i] != null) { srcL.px[i] *= 1.5; } }

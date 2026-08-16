@@ -86,10 +86,16 @@ def umask(ds, m, kind, floor):
         return np.ones(w, dtype=bool)
     if kind == "sp500":
         return _bytes(ds, m, "in_sp").astype(bool)
-    # expanded = the "what's growing" cross-asset detector universe: liquid (trailing-63d median
-    # $-vol >= floor) AND an instrument we actually want to detect — common stock, ADR, or a
-    # COMMODITY ETF. Leveraged / index / thematic ETFs (AAPU, ARKK, AGG, ...) are EXCLUDED: they
-    # have no honest eps, so they pollute the sector-median P/E (and every cross-sectional derivation).
+    # expanded = the "what's growing" cross-asset detector universe:
+    #   - STOCKS (common stock, ADR): liquid — trailing-63d median $-vol >= floor. The floor is how
+    #     ~24k listings sift down to the ones that matter; it is a STOCK rule.
+    #   - COMMODITY ETFs: members over their whole life, by the curated fact kind == "commodity"
+    #     (build_dataset's hand-picked set — grains, metals, energy — chosen to REPRESENT asset
+    #     classes, exactly regardless of ETF liquidity). Gating them on the stock floor was a
+    #     category error: CORN (~$6M/day), SOYB, CANE, CPER, DBB, UGA silently vanished from the
+    #     cross-asset map the set exists for, and WEAT/PALL flickered in and out day by day.
+    #   Leveraged / index / thematic ETFs (AAPU, ARKK, AGG, ...) are EXCLUDED: they have no honest
+    #   eps, so they pollute the sector-median P/E (and every cross-sectional derivation).
     # This is the TYPE filter the curated static build applied, now living server-side in the ONE
     # umask so /universe slices and /derive pools can never diverge.
     #
@@ -102,10 +108,12 @@ def umask(ds, m, kind, floor):
     hit = _mask_cache.get(ck)
     if hit is not None:
         return hit
-    if not (m.get("type") in ("CS", "ADRC") or m.get("kind") == "commodity"):
-        mask = np.zeros(w, dtype=bool)
+    if m.get("kind") == "commodity":
+        mask = np.ones(w, dtype=bool)                              # curated membership: the whole life the dataset holds
+    elif m.get("type") in ("CS", "ADRC"):
+        mask = _expanded_mask(ds, m, floor).astype(bool)          # stocks: the liquidity floor, per day
     else:
-        mask = _expanded_mask(ds, m, floor).astype(bool)
+        mask = np.zeros(w, dtype=bool)
     _mask_cache[ck] = mask
     return mask
 
