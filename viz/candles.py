@@ -1,0 +1,207 @@
+"""The ONE candle service: OHLCV+VWAP at any resolution, computed on the server.
+
+[[server-computes-client-renders]] applied to candles. The browser asks for (ticker, window,
+resolution) and receives bars already bucketed at that resolution; it renders whatever it gets and
+aggregates NOTHING. This replaces the browser's four render forks (intraday / daily / weekly-monthly
+/ sectors), each of which re-sourced and re-bucketed candles differently — the divergence that let
+bugs live in one fork while another looked fine.
+
+Two raw sources feed one bucketer (researchv2/polygon_minute.bucket_ohlc):
+  - DAILY facts from dataset.bin (viz/dataset_query) — px IS the close; scaled int32 columns.
+    res 1D returns them straight; 1W/1M resample them through the bucketer (Monday-week / calendar
+    month keys that match the browser's old aggDaily bit-for-bit, so the parity harness passes).
+  - INTRADAY 1-minute bars from researchv2/polygon_minute — res 1m..4h buckets them (added in L0.2).
+
+Cached to dataset.bin's mtime (daily) the same way dataset_query / derivations invalidate.
+"""
+
+import datetime as dt
+import sys
+from pathlib import Path
+
+import dataset_query as dq
+
+_RESEARCH = Path(__file__).resolve().parent.parent / "researchv2"   # polygon_minute (+ its `paths`) live here
+if str(_RESEARCH) not in sys.path:
+    sys.path.insert(0, str(_RESEARCH))
+import polygon_minute as pm
+
+_EPOCH = dt.date(1970, 1, 1)
+
+# resolution -> how many CALENDAR units the daily bucketer groups by. Only daily-sourced res here;
+# intraday res (1m/5m/15m/1h/2h/4h) are added in L0.2 and bucket the minute source instead.
+DAILY_RES = ("1D", "1W", "1M")
+INTRA_IM = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "2h": 120, "4h": 240}   # bar size -> minutes, matches the browser's INTRA_IM
+INTRA_RES = tuple(INTRA_IM)
+
+
+def _rec(ds, ticker):
+    t = ticker.upper().replace(".", "-")
+    for m in ds["recs"]:
+        if m["t"] == t:
+            return m
+    return None
+
+
+def _week_key(iso_date):
+    """Monday-anchored week key matching the browser's old aggDaily: floor((epochDay+3)/7).
+    1970-01-01 was a Thursday, so +3 pushes the bucket boundary to Monday. Same integer the JS
+    produced, so weekly candles bucket identically (parity requirement)."""
+    ed = (dt.date.fromisoformat(iso_date) - _EPOCH).days
+    return (ed + 3) // 7
+
+
+def _month_key(iso_date):
+    return iso_date[:7]                                  # "YYYY-MM" — matches aggDaily's month key
+
+
+def daily_bars(ds, m, start=None, end=None):
+    """Raw DAILY candles for one record from dataset.bin, in real units, chronological, over
+    [start,end] (inclusive ISO dates; None = the record's whole life). px is the close. A day whose
+    close is NULL (outside the name's listed life / a data gap) yields no bar — never a fabricated
+    zero. o/h/l/vw fall back to the close if individually missing (a close-only day still charts)."""
+    dates, NULL, sc = ds["dates"], ds["null"], ds["scales"]
+    o_, h_, l_, px_, vol_, vw_ = (dq._ints(ds, m, f) for f in ("o", "h", "l", "px", "vol", "vw"))
+    first = m["first"]
+    w = m["last"] - first + 1
+    out = []
+    for j in range(w):
+        px = px_[j]
+        if px == NULL:
+            continue
+        d = dates[first + j]
+        if (start and d < start) or (end and d > end):
+            continue
+        c = px / sc["px"]
+        o = o_[j] / sc["o"] if o_[j] != NULL else c
+        h = h_[j] / sc["h"] if h_[j] != NULL else c
+        l = l_[j] / sc["l"] if l_[j] != NULL else c
+        v = vol_[j] / sc["vol"] if vol_[j] != NULL else 0.0
+        vw = vw_[j] / sc["vw"] if vw_[j] != NULL else c
+        out.append({"date": d, "di": first + j, "o": o, "h": h, "l": l, "c": c, "v": v, "vw": vw})
+    return out
+
+
+def _resample(bars, key_fn):
+    """Group daily bars into W/M candles via the ONE bucketer, tagging each candle with its date span
+    (first/last constituent date + global-date-index range) so the client needs no bucket bookkeeping."""
+    if not bars:
+        return []
+    # bucket_ohlc keys by key_fn(bar); attach date span from the bars that fell in each bucket.
+    spans = {}
+    for b in bars:
+        k = key_fn(b["date"])
+        s = spans.get(k)
+        if s is None:
+            spans[k] = [b["date"], b["date"], b["di"], b["di"]]
+        else:
+            s[1] = b["date"]                            # last date (bars are chronological)
+            s[3] = b["di"]
+    candles = pm.bucket_ohlc(bars, lambda b: key_fn(b["date"]))
+    for c in candles:
+        s = spans[c["key"]]
+        c["date"], c["dateStart"], c["diStart"], c["di"] = s[1], s[0], s[2], s[3]
+    return candles
+
+
+def _intra_key(t_ms, im, collapse):
+    """Session-clock bucket key for a minute at epoch-ms t — matches the browser's _ibucket EXACTLY so
+    intraday candles bucket bit-for-bit: ET date + '#' + (PRE if collapse & before 09:30, POST if
+    collapse & at/after 16:00, else floor(minute-of-day / im))."""
+    et = pm._et(t_ms)
+    mins = et.hour * 60 + et.minute
+    if collapse and mins < 570:                       # 09:30 = 570
+        b = "PRE"
+    elif collapse and mins >= 960:                    # 16:00 = 960
+        b = "POST"
+    else:
+        b = str(mins // im)
+    return f"{et.date().isoformat()}#{b}"
+
+
+def _intra_label(t_ms):
+    et = pm._et(t_ms)
+    return f"{et.month:02d}-{et.day:02d} {et.hour:02d}:{et.minute:02d}"
+
+
+def intraday_candles(ticker, res, start, end, eth="0"):
+    """im-minute session-aligned candles from raw minutes (minutes.bin via bars_range), bucketed by the
+    ONE bucket_ohlc. eth mirrors the browser's ethMode: "0"=RTH only, "1"=extended hours, "collapse"=
+    extended pooled into PRE/POST per day. Each candle carries t (its first minute's epoch-ms) + label."""
+    im = INTRA_IM[res]
+    rth = (eth == "0")
+    collapse = (eth == "collapse")
+    rows = pm.bars_range(ticker, start, end, rth=rth)
+    keyf = lambda b: _intra_key(b["t"], im, collapse)
+    first = {}
+    for b in rows:
+        k = keyf(b)
+        if k not in first:
+            first[k] = b["t"]                         # first minute in the bucket (chronological)
+    out = pm.bucket_ohlc(rows, keyf)
+    for c in out:
+        c["t"] = first[c["key"]]
+        c["label"] = _intra_label(c["t"])
+    return out
+
+
+def _attach_offex(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):
+    """Add the off-exchange split per candle, computed on the server exactly as the old client did:
+    off-exchange = consolidated daily volume − Σ that day's LIT minute volume (RTH), aggregated to the
+    candle's day-span. Lit = session_flow (minutes.bin, RTH); consolidated = the candle's own v
+    (dataset.bin daily total). offExchFrac ∈ [0,1] is unit-agnostic (the client multiplies it by
+    whatever the volume pane displays — shares or $vol). None when the candle's days have no minute data
+    (Polygon has none, e.g. pre-2018) — the client shows no cap rather than a wrong one. Matches the old
+    _onExch / _onExchW math bit-for-bit (offExchFrac = 1 − min(1, lit/consolidated))."""
+    lit = pm.session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}]; vol = Σ RTH lit minute shares
+    lit_by_date = {r["d"]: r["vol"] for r in lit}
+    grp = {}                                                    # bucket key -> [litShares, consolidatedV(millions), any_lit]
+    for b in daily_bars_list:
+        a = grp.setdefault(keyf(b["date"]), [0.0, 0.0, False])
+        a[1] += b["v"]
+        lv = lit_by_date.get(b["date"])
+        if lv is not None:
+            a[0] += lv
+            a[2] = True
+    for c in candles_list:
+        lits, vsum, any_ = grp.get(keyf(c["date"]), (0.0, 0.0, False))
+        if any_ and vsum and vsum > 0:
+            litm = lits / 1e6                                   # lit shares -> millions, same unit as v
+            c["litVol"] = litm
+            c["offExchFrac"] = max(0.0, 1.0 - min(1.0, litm / vsum))
+        else:
+            c["litVol"] = None
+            c["offExchFrac"] = None
+
+
+def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None):
+    """OHLCV+vw candles for a ticker at ANY resolution — the single source the client renders. Daily
+    family (1D/1W/1M) from dataset.bin (unmasked full history); intraday (1m..4h) from minutes.bin. One
+    response shape either way; the client asks for a res and draws what it gets, aggregating nothing.
+    offex=True adds the per-candle off-exchange split (daily-family only; needs the minute fetch, so it's
+    opt-in and reports `progress`)."""
+    if res in DAILY_RES:
+        ds = dq._load()
+        m = _rec(ds, ticker)
+        if m is None:
+            return []
+        bars = daily_bars(ds, m, start, end)
+        if res == "1D":
+            out, keyf = bars, (lambda d: d)                    # each day is its own bucket
+        else:
+            keyf = _week_key if res == "1W" else _month_key
+            out = _resample(bars, keyf)
+        if offex:
+            _attach_offex(out, bars, keyf, ticker, start, end, progress)
+        return out
+    if res in INTRA_RES:
+        return intraday_candles(ticker, res, start, end, eth)   # off-exchange is a per-day concept, not per intraday bar
+    raise ValueError(f"candles(): unknown res {res!r}")
+
+
+if __name__ == "__main__":   # smoke
+    import sys
+    tk = sys.argv[1] if len(sys.argv) > 1 else "AAPL"
+    for r in DAILY_RES:
+        cs = candles(tk, r, start="2026-01-01", end="2026-08-14")
+        print(f"{tk} {r}: {len(cs)} candles" + (f"  last={cs[-1]}" if cs else ""))

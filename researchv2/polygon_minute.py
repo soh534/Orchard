@@ -10,11 +10,13 @@ current month is refreshed when the cache predates today. Key from ../.env, neve
 
 import datetime as dt
 import json
+import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from paths import MINUTE as CACHE   # shared cache
+import minute_store as _mstore       # minutes.bin: the binary minute store (same encoding as dataset.bin)
+from paths import MINUTE as CACHE    # per-machine minute cache dir (holds minutes.bin + manifest)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -63,13 +65,18 @@ def month_bars(ticker, y, m, key=None):
     "past month" and froze PERMANENTLY incomplete — every intraday chart of Jul 27-31 drew
     nothing, silently, and would have done the same for the tail of every month thereafter.
     "Exists" != "complete" — the same rule the announcement bus applies to the per-ticker
-    stores and the freshness chip applies to itself."""
-    cache = CACHE / f"{ticker}_{y:04d}-{m:02d}.json"
+    stores and the freshness chip applies to itself.
+
+    Storage is the binary minutes.bin (minute_store), same encoding as dataset.bin — the per-ticker-
+    month JSON cache is retired. Only the STORAGE changed; the complete-by-write-time freshness RULE
+    is byte-for-byte the same (a segment is trusted only if it was WRITTEN after the last close it
+    must contain), reading the segment's stored write-epoch instead of a file's st_mtime."""
     now_utc = dt.datetime.now(dt.timezone.utc)
     off = _et_offset(now_utc.date())
     et_now = (now_utc + dt.timedelta(hours=off)).replace(tzinfo=None)
     current = (y == et_now.year and m == et_now.month)
-    if cache.exists():
+    seg_mt = _mstore.segment_mtime(ticker, y, m)
+    if seg_mt is not None:
         if current:                                  # the latest 20:00 ET extended close that has already happened
             need_through = et_now.replace(hour=20, minute=0, second=0, microsecond=0)
             if et_now.hour < 20:
@@ -77,11 +84,11 @@ def month_bars(ticker, y, m, key=None):
         else:                                        # a PAST month is complete only once its OWN final day has closed
             nxt = dt.datetime(y + (m == 12), 1 if m == 12 else m + 1, 1)
             need_through = (nxt - dt.timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
-        mtime_et = (dt.datetime.fromtimestamp(cache.stat().st_mtime, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
+        mtime_et = (dt.datetime.fromtimestamp(seg_mt, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
         if mtime_et >= need_through:                 # written after everything it should hold (intra-session growth comes from /live)
-            return json.loads(cache.read_text())
+            return _mstore.read_month(ticker, y, m)
     rows = _fetch_month(ticker, y, m, key or _key())
-    cache.write_text(json.dumps(rows))
+    _mstore.write_month(ticker, y, m, rows, time.time())
     return rows
 
 
@@ -98,17 +105,30 @@ def _et(t_ms):
     return u + dt.timedelta(hours=_et_offset(u.date()))
 
 
-def bars_range(ticker, start, end, key=None, rth=True):
+def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     """Minute bars (Polygon agg dicts: t, o, h, l, c, v, ...) for [start, end] inclusive,
     assembled from the per-month cache (fetching only months not yet cached). rth=True keeps
-    only the regular session (09:30-16:00 ET) — the standard basis for a volume profile."""
+    only the regular session (09:30-16:00 ET) — the standard basis for a volume profile.
+    `progress(done, total)` (optional) fires as each month lands so a cold multi-month fetch (the
+    off-exchange-volume wait) can fill a REAL bar (months-completed / total), not a fake sweep."""
     key = key or _key()
     s, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     months, y, m = [], s.year, s.month
     while (y, m) <= (e.year, e.month):
         months.append((y, m)); m, y = (1, y + 1) if m == 12 else (m + 1, y)
-    with ThreadPoolExecutor(max_workers=min(8, len(months))) as ex:   # months are I/O-bound; fetch concurrently (each caches its own file)
-        parts = list(ex.map(lambda ym: month_bars(ticker, ym[0], ym[1], key), months))
+    N = len(months)
+    parts_by_ym = {}
+    if progress is not None:
+        progress(0, N)
+    with ThreadPoolExecutor(max_workers=min(8, N)) as ex:            # months are I/O-bound; fetch concurrently (each caches its own file)
+        futs = {ex.submit(month_bars, ticker, ym[0], ym[1], key): ym for ym in months}
+        done = 0
+        for fut in as_completed(futs):
+            parts_by_ym[futs[fut]] = fut.result()
+            done += 1
+            if progress is not None:
+                progress(done, N)                                   # report completions as they arrive (out of order under the pool)
+    parts = [parts_by_ym[ym] for ym in months]                      # reassemble in chronological order
     out = [r for part in parts for r in part]
     res = []
     for r in out:
@@ -126,16 +146,17 @@ def bars_range(ticker, start, end, key=None, rth=True):
 _FLOW_CACHE = {}   # (ticker, start, end, rth) -> per-session sums; computed from the immutable minute cache
 
 
-def session_flow(ticker, start, end, key=None, rth=True):
+def session_flow(ticker, start, end, key=None, rth=True, progress=None):
     """Per-SESSION 1-minute money-flow sums for CMF (fine). For each RTH date in [start, end]:
     mfv = Σ(MFM_min · vol_min), vol = Σ vol_min, where MFM = ((c-l)-(h-c))/(h-l). Collapses the
     minutes to two floats per session so the browser gets EXACT 1-minute-attributed CMF on a
     daily/weekly/monthly chart without shipping the raw minutes (a Max view is ~4KB, not ~120MB).
-    The window rolls over these on the client, so daily/weekly/monthly all share one minute basis."""
+    The window rolls over these on the client, so daily/weekly/monthly all share one minute basis.
+    `progress` is forwarded to bars_range so the off-exchange fetch fills a real months-done bar."""
     ck = (ticker, start, end, rth)
     if ck in _FLOW_CACHE:
         return _FLOW_CACHE[ck]
-    bars = bars_range(ticker, start, end, key, rth=rth)
+    bars = bars_range(ticker, start, end, key, rth=rth, progress=progress)
     by = {}
     for r in bars:
         h, l, c, v = r.get("h"), r.get("l"), r.get("c"), r.get("v")
@@ -150,6 +171,48 @@ def session_flow(ticker, start, end, key=None, rth=True):
     rows = [{"d": d, "mfv": by[d][0], "vol": by[d][1]} for d in sorted(by)]
     _FLOW_CACHE[ck] = rows
     return rows
+
+
+def bucket_ohlc(bars, key_fn):
+    """THE OHLC bucketer: fold chronological raw bars (agg dicts with o/h/l/c/v/vw) into candles keyed by
+    key_fn(bar) -> sortable key. Each candle = first open, max high, min low, last close, Σvol, and the
+    volume-weighted vw (Σ(vw·vol)/Σvol, close fallback when a bucket has no volume). Output is ordered by
+    FIRST APPEARANCE — which is chronological, because the input bars are chronological and a bucket's
+    bars are contiguous. (NOT key-sorted: intraday keys like "2026-07-15#78" would misorder under string
+    sort — "#100" < "#78" — and PRE/POST pool keys don't sort either. First-appearance is correct for
+    every resolution.) This is the ONE candle reducer for EVERY resolution — minute→N-minute intraday
+    AND daily→weekly/monthly — the OHLC analogue of session_flow's per-session sum, so candle
+    aggregation lives in exactly one place instead of the browser's four render forks. Bars MUST arrive
+    in chronological order (bars_range and the dataset columns already are). A bar with any null O/H/L/C
+    is skipped (a survivorship gap / missing session); a bucket whose every bar is null yields no candle."""
+    acc, order = {}, []
+    for b in bars:
+        o, h, l, c = b.get("o"), b.get("h"), b.get("l"), b.get("c")
+        if o is None or h is None or l is None or c is None:
+            continue
+        k = key_fn(b)
+        a = acc.get(k)
+        if a is None:
+            a = acc[k] = {"o": o, "h": h, "l": l, "c": c, "vol": 0.0, "vwv": 0.0, "vv": 0.0}
+            order.append(k)
+        else:
+            if h > a["h"]:
+                a["h"] = h
+            if l < a["l"]:
+                a["l"] = l
+            a["c"] = c
+        v = b.get("v") or 0.0
+        a["vol"] += v
+        vw = b.get("vw")
+        if vw is not None and v > 0:
+            a["vwv"] += vw * v
+            a["vv"] += v
+    out = []
+    for k in order:                                       # first-appearance order = chronological (see docstring)
+        a = acc[k]
+        out.append({"key": k, "o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"],
+                    "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else a["c"])})
+    return out
 
 
 _DAILY_CACHE = {}   # (ticker, start, end) -> {date: consolidated_daily_shares}

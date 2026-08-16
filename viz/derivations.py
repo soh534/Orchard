@@ -20,6 +20,21 @@ import dataset_query as dq
 _cache = {}          # (name, kind, floor, i, w, mtime) -> {ticker: value|None}
 _bench_cache = {}    # (ticker, mtime) -> unmasked full-axis px for a benchmark (SPY/RSP), computed once
 
+# Server-reported COMPUTE PROGRESS. A slow derivation writes (done, total) here keyed by a client-
+# supplied job id as it loops; the concurrent /progress endpoint (serve.py, ThreadingHTTPServer) serves
+# it so the browser fills a REAL progress bar — never a faked fraction — while a cold compute runs.
+# Cleared when the compute finishes. Single-key dict writes are safe enough under CPython threading.
+_PROGRESS = {}
+def _prog(job, done, total):
+    if job:
+        _PROGRESS[job] = (int(done), int(total))
+def _progdone(job):
+    if job:
+        _PROGRESS.pop(job, None)
+def get_progress(job):
+    p = _PROGRESS.get(job)
+    return {"done": p[0], "total": p[1]} if p else None
+
 
 def _real_full(ds, m, mask, field):
     """One record's field on the full date axis in REAL units (px = $, vol = millions of shares),
@@ -132,6 +147,49 @@ def _bench_px(ds, ticker):
     return arr
 
 
+def drawdowns(thresh=0.10):
+    """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) from the dataset's
+    SPY close series. A DERIVATION, computed on the server — the browser only renders the timeline
+    bands. Faithful port of researchv2/polygon_build.drawdowns. Returns [{s, t, dep}] = peak date,
+    trough date, trough depth (negative, 3dp). Cached to the dataset mtime."""
+    ds = dq._load()
+    key = ("drawdowns", float(thresh), ds["mtime"])
+    if key in _cache:
+        return _cache[key]
+    dates = ds["dates"]
+    spy = _bench_px(ds, "SPY")
+    eps = []
+    if spy is not None:
+        cmax = None
+        in_ep = False
+        last_peak = 0                                             # index of the running peak (matches pandas cummax over the dropna'd series)
+        start = 0
+        trough = 0.0
+        trough_i = 0
+        for i in range(len(spy)):
+            v = spy[i]
+            if v is None or (isinstance(v, float) and math.isnan(v)) or v <= 0:
+                continue                                          # dropna: only real closes participate, exactly like the pipeline
+            if cmax is None or v > cmax:
+                cmax = v
+            d = v / cmax - 1.0
+            if d >= -1e-9:                                        # at/above the running peak: close any qualifying episode
+                last_peak = i
+                if in_ep and trough <= -thresh:
+                    eps.append((start, trough_i, trough))
+                in_ep = False
+            else:
+                if not in_ep:
+                    in_ep, start, trough, trough_i = True, last_peak, d, i
+                elif d < trough:
+                    trough, trough_i = d, i
+        if in_ep and trough <= -thresh:
+            eps.append((start, trough_i, trough))
+    out = [{"s": dates[a], "t": dates[b], "dep": round(float(c), 3)} for a, b, c in eps]
+    _cache[key] = out
+    return out
+
+
 def _rswin(px, i, w):
     """Simple window return px[i]/px[i-w]-1 — endpoints only, NO gap guard (matches the JS
     `_rsWinRet`, which the RS metrics use, distinct from the stricter `return` metric)."""
@@ -174,7 +232,7 @@ def _m_rsdown(ds, m, mask, i, w):
     return (s / n) if n >= 3 else None
 
 
-def _pe(ds, kind, floor, i, w):
+def _pe(ds, kind, floor, i, w, job=None):
     """P/E — the first CROSS-SECTIONAL derivation. Per name: value = px[i]/eps (eps>0 & px present);
     color = log2(pe ÷ that day's SECTOR-median P/E). Sector medians need >= 5 positive-P/E members
     (px>0), and the median is the element at index len//2 of the sorted list (matches JS `a[len>>1]`).
@@ -280,7 +338,7 @@ def ego_neighbors(kind, floor, ticker, i):
     return {"focus": ticker, "at": eg["hi"], "lo": eg["lo"], "list": out}
 
 
-def _rscrowd(ds, kind, floor, i, w):
+def _rscrowd(ds, kind, floor, i, w, job=None):
     """RS vs crowd, via the shared ego engine. The crowd's window-w return is the corr-weighted mean of
     the focal's egoNeighbors' returns; rscrowd = (1+stockRet)/(1+crowdRet)-1. None unless >= LENS_MIN_PEERS."""
     eg = _ego_setup(ds, kind, floor, i)
@@ -295,6 +353,8 @@ def _rscrowd(ds, kind, floor, i, w):
         with np.errstate(invalid="ignore"):
             rswin = np.where((~np.isnan(pi)) & (piw > 0), pi / piw - 1.0, np.nan)
     for ti in range(len(recs)):
+        if (ti & 63) == 0:
+            _prog(job, ti, len(recs))                          # report the slow correlation loop to /progress
         if np.isnan(PX[ti, i]) or not eg["validR"][ti].any():  # JS skips focal names with no px at the cursor
             continue
         corr, n = _focal_corr(eg, ti)
@@ -443,7 +503,7 @@ def _rank_rsred(px, spy, a, i):
     return ((dnS / dnN) if dnN >= 3 else None), ((upS / upN) if upN >= 3 else None)
 
 
-def _rankrows(ds, kind, floor, i, w, names=None):
+def _rankrows(ds, kind, floor, i, w, names=None, job=None):
     """The rank/List panel's general per-name row (window (a,i], a=max(0,i-w)). Over a universe
     (kind/floor) by default, or over an explicit `names` set (the watchlist) served unmasked from the
     complete dataset. Returns {ticker: {ret,dvol,vol,impact,depth,cmf,rsred,rsup,dshift,vshift,dsurge,vsurge}}."""
@@ -452,6 +512,7 @@ def _rankrows(ds, kind, floor, i, w, names=None):
     spy = _bench_px(ds, "SPY")
     want = {t.upper().replace(".", "-") for t in names} if names else None
     out = {}
+    pool = []                                                 # build the member pool first, so /progress has a real total to fill against
     for m in ds["recs"]:
         if want is not None:                                   # named pool (watchlist): the name's own full raw series, unmasked
             if m["t"] not in want:
@@ -461,6 +522,12 @@ def _rankrows(ds, kind, floor, i, w, names=None):
             mask = dq.umask(ds, m, kind, floor)
             if not mask.any():
                 continue
+        pool.append((m, mask))
+    N = len(pool)
+    for k in range(N):
+        if (k & 31) == 0:
+            _prog(job, k, N)
+        m, mask = pool[k]
         px = _real_full(ds, m, mask, "px")
         if np.isnan(px[a]) or np.isnan(px[i]) or px[a] <= 0:   # rank caller guard: px[a],px[i] present, px[a]>0
             continue
@@ -528,7 +595,7 @@ _WHOLE = {                                                     # cross-sectional
 _rankrows_cache = {}
 
 
-def rankrows(kind="sp500", floor=50e6, i=None, w=0, names=None):
+def rankrows(kind="sp500", floor=50e6, i=None, w=0, names=None, job=None):
     """Public entry for the rank/List panel rows — universe (kind) or a names list (watchlist),
     cached + versioned to the dataset. Served by /derive?name=rankrows (&set= or &names=)."""
     ds = dq._load()
@@ -537,32 +604,44 @@ def rankrows(kind="sp500", floor=50e6, i=None, w=0, names=None):
     key = ("rankrows", tuple(sorted(names)) if names else kind, float(floor), i, w, ds["mtime"])
     if key in _rankrows_cache:
         return _rankrows_cache[key]
-    out = _rankrows(ds, kind, floor, i, w, names)
+    try:
+        out = _rankrows(ds, kind, floor, i, w, names, job)
+    finally:
+        _progdone(job)
     _rankrows_cache[key] = out
     return out
 
 
-def compute(name, kind="sp500", floor=50e6, i=None, w=0):
+def compute(name, kind="sp500", floor=50e6, i=None, w=0, job=None):
     """Compute a named derivation for every name in the universe, cached + versioned to the raw
-    dataset. Per-name metrics run through _METRICS; cross-sectional ones through _WHOLE."""
+    dataset. Per-name metrics run through _METRICS; cross-sectional ones through _WHOLE. `job` (a
+    client id) lets a cold compute report progress to /progress so the browser fills a real bar."""
     ds = dq._load()
     i = int(i)
     w = int(w)
     key = (name, kind, float(floor), i, w, ds["mtime"])
     if key in _cache:
         return _cache[key]
-    if name in _WHOLE:
-        out = _WHOLE[name](ds, kind, floor, i, w)
-    elif name in _METRICS:
-        fn = _METRICS[name]
-        out = {}
-        for m in ds["recs"]:
-            mask = dq.umask(ds, m, kind, floor)
-            if not mask.any():
-                continue
-            out[m["t"]] = fn(ds, m, mask, i, w)
-    else:
-        raise ValueError(f"unknown derivation {name!r}")
+    try:
+        if name in _WHOLE:
+            out = _WHOLE[name](ds, kind, floor, i, w, job)
+        elif name in _METRICS:
+            fn = _METRICS[name]
+            out = {}
+            members = []
+            for m in ds["recs"]:
+                mask = dq.umask(ds, m, kind, floor)
+                if mask.any():
+                    members.append((m, mask))
+            N = len(members)
+            for k, (m, mask) in enumerate(members):
+                if (k & 63) == 0:
+                    _prog(job, k, N)
+                out[m["t"]] = fn(ds, m, mask, i, w)
+        else:
+            raise ValueError(f"unknown derivation {name!r}")
+    finally:
+        _progdone(job)
     _cache[key] = out
     return out
 

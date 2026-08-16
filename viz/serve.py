@@ -402,15 +402,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # floor) is computed + cached HERE, invalidated when the dataset file changes.
         if self.path.startswith("/universe"):
             from urllib.parse import urlparse, parse_qs
-            import dataset_query
+            import dataset_query, derivations
             q = parse_qs(urlparse(self.path).query)
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
+            job = (q.get("job") or [None])[0]                          # client job id: report the cold slice's mask-build to /progress so the download bar fills during time-to-first-byte
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
-                body = dataset_query.slice_universe(kind, floor)
+                body = dataset_query.slice_universe(kind, floor, progress=prog)
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
                 return
+            finally:
+                derivations._progdone(job)
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(body)))
@@ -436,6 +440,44 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # THE candle service: OHLCV+vw at ANY resolution, from the ONE binary source (dataset.bin daily,
+        # unmasked full history; minutes.bin intraday) via one bucketer. The browser asks for a res and
+        # renders what it gets, aggregating nothing — this collapses the four client render forks.
+        # /candles?ticker=AAPL&res=1D|1W|1M|1m|5m|15m|1h|2h|4h&start=YYYY-MM-DD&end=YYYY-MM-DD&eth=0|1|collapse
+        if self.path.startswith("/candles"):
+            from urllib.parse import urlparse, parse_qs
+            import candles as _candles, derivations
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            res = (q.get("res") or ["1D"])[0]
+            a = (q.get("start") or [None])[0]
+            b = (q.get("end") or [None])[0]
+            eth = (q.get("eth") or ["0"])[0]
+            offex = (q.get("offex") or ["0"])[0] == "1"   # add the per-candle off-exchange split (needs the minute fetch)
+            job = (q.get("job") or [None])[0]             # progress for the cold minute fetch -> /progress fills a real bar
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            try:
+                if not tk:
+                    raise RuntimeError("no ticker")
+                with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker, like /minutes
+                    rows = _candles.candles(tk, res, a, b, eth, offex=offex, progress=prog)
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            finally:
+                derivations._progdone(job)
+            return
+        # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
+        # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
+        if self.path.startswith("/drawdowns"):
+            import derivations
+            try:
+                out = derivations.drawdowns()
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self._reply(json.dumps({"drawdowns": out}).encode(), code=200)
+            return
         # LIVE derivations: the "today · LIVE" metrics computed on the server from the /snapshot feed
         # (market-state-aware — day-bar metrics return null outside RTH). Checked BEFORE /derive since
         # this path also starts with "/derive". /derivelive?name=return&set=sp500
@@ -457,6 +499,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._reply(json.dumps({"name": name, "set": kind, "asof": snap.get("asof"), "values": out}).encode(), code=200)
             return
+        # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
+        # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
+        if self.path.startswith("/progress"):
+            from urllib.parse import urlparse, parse_qs
+            import derivations
+            job = (parse_qs(urlparse(self.path).query).get("job") or [""])[0]
+            self._reply(json.dumps(derivations.get_progress(job) or {}).encode(), code=200)
+            return
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/engine),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
         # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
@@ -469,12 +519,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             floor = float((q.get("floor") or ["50000000"])[0])
             i = int((q.get("i") or ["0"])[0])
             w = int((q.get("w") or ["0"])[0])
+            job = (q.get("job") or [None])[0]
             names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()] or None
             try:
                 if name == "rankrows":                    # universe (set) OR an explicit names list (watchlist)
-                    out = derivations.rankrows(kind, floor, i, w, names)
+                    out = derivations.rankrows(kind, floor, i, w, names, job)
                 else:
-                    out = derivations.compute(name, kind, floor, i, w)
+                    out = derivations.compute(name, kind, floor, i, w, job)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
@@ -869,19 +920,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # is exact 1-minute attribution WITHOUT shipping raw minutes (a Max view is ~4KB, not ~120MB).
         if self.path.startswith("/cmfflow"):
             from urllib.parse import urlparse, parse_qs
+            import derivations
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("ticker") or [""])[0].upper()
             a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
             eth = (q.get("eth") or ["0"])[0] == "1"
+            job = (q.get("job") or [None])[0]                          # client job id: report the cold multi-month minute fetch to /progress so the off-exchange bar fills
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 import polygon_minute
                 with _minute_lock(tk):
-                    rows = polygon_minute.session_flow(tk, a, b, rth=not eth)
+                    rows = polygon_minute.session_flow(tk, a, b, rth=not eth, progress=prog)
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)
+            finally:
+                derivations._progdone(job)
             return
         # Off-exchange scan for names OUTSIDE data.js (cap-tier List): per session, the LIT minute
         # volume (session_flow) AND the CONSOLIDATED daily total (daily_volume). The browser sums
