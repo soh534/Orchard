@@ -319,6 +319,195 @@ def _rscrowd(ds, kind, floor, i, w):
     return out
 
 
+# --- RANK / List panel general-path metrics (renderRankPanel), over the window (a, i], a=max(0,i-w),
+# for every in-universe name. Ports the intricate JS — median-Amihud impact, the prior-250 rolling
+# spike percentile, the loudest-day surge via effortSeries, red/green-day excess — OP-FOR-OP (drafted
+# by parallel agents, parity-verified in viz/parity.js). The client sorts + displays (presentation).
+
+def _rank_impact(px, o, vol, vw, a, i):
+    """Median Amihud illiquidity over (a,i]: median |px/o-1|/(vw·vol) × 1e6, needs >= 3 samples."""
+    imps = []
+    for j in range(a + 1, i + 1):
+        v, c = vol[j], px[j]
+        if np.isnan(v) or v <= 0 or np.isnan(c):
+            continue
+        vwj = vw[j] if not np.isnan(vw[j]) else c
+        oj = o[j]
+        if (not np.isnan(oj)) and oj > 0 and vwj * v > 0:
+            imps.append(abs(c / oj - 1.0) / (vwj * v))
+    if len(imps) < 3:
+        return None
+    imps.sort()
+    return imps[len(imps) // 2] * 1e6
+
+
+def _rank_spike(px, vol, vw, a, i, w, dollar):
+    """This window's per-day avg vs every same-length rolling window in the prior ~250 sessions
+    (complete windows only): {pct: below/pool*100, ratio: x/median}. None if too little history."""
+    dv = sv = 0.0
+    nv = 0
+    for t in range(a + 1, i + 1):
+        v, c = vol[t], px[t]
+        if np.isnan(v) or v <= 0 or np.isnan(c):
+            continue
+        vwt = vw[t] if not np.isnan(vw[t]) else c
+        dv += vwt * v
+        sv += v
+        nv += 1
+    if nv == 0:
+        return None
+    x = (dv / nv) if dollar else (sv / nv)
+    t0 = max(0, a - 250 - w + 1)
+    mm = a - t0 + 1
+    if mm < w + 30:
+        return None
+    cs = [0.0] * (mm + 1)
+    ck = [0] * (mm + 1)
+    for t in range(t0, a + 1):
+        v, c = vol[t], px[t]
+        good = (not np.isnan(v)) and v > 0 and (not np.isnan(c))
+        add = (((vw[t] if not np.isnan(vw[t]) else c) * v) if dollar else v) if good else 0.0
+        cs[t - t0 + 1] = cs[t - t0] + add
+        ck[t - t0 + 1] = ck[t - t0] + (1 if good else 0)
+    pool = []
+    for e in range(w, mm + 1):
+        if ck[e] - ck[e - w] == w:                             # only COMPLETE windows (every day traded)
+            pool.append((cs[e] - cs[e - w]) / w)
+    if len(pool) < 30:
+        return None
+    pool.sort()
+    med = pool[len(pool) >> 1]
+    below = sum(1 for y in pool if y <= x)
+    return {"pct": below / len(pool) * 100.0, "ratio": (x / med) if med > 0 else None}
+
+
+def _shift_val(sp):
+    """The sortable dshift/vshift value: pct + min(ratio||0, 999)/1e5 (ratio breaks percentile ties)."""
+    if sp is None:
+        return None
+    r = sp["ratio"] or 0.0
+    return sp["pct"] + min(r, 999) / 1e5
+
+
+def _effort_series(arr, a, b):
+    """value ÷ median of the prior <=20 non-missing bars (needs >= 8 prior samples) — the chart's
+    effort tint. Matches index.html effortSeries op-for-op. arr may hold NaN/None for missing."""
+    out = [None] * len(arr)
+    buf = []
+    for t in range(0, b + 1):
+        v = arr[t]
+        if v is None or v != v:                                # None / NaN -> missing, never buffered
+            continue
+        if len(buf) >= 8 and t >= a:
+            s = sorted(buf)
+            med = s[len(s) // 2]
+            if med > 0:
+                out[t] = v / med
+        buf.append(v)
+        if len(buf) > 20:
+            buf.pop(0)
+    return out
+
+
+def _peak_of(arr, a, i, dates):
+    """Loudest single bar over (a,i] on the effort scale -> {r: peak ratio, d: 'MM-DD', v: raw value}."""
+    eff = _effort_series(arr, a + 1, i)
+    pk = pkt = None
+    for t in range(a + 1, i + 1):
+        e = eff[t]
+        if e is not None and (pk is None or e > pk):           # strict > -> earliest bar wins ties
+            pk = e
+            pkt = t
+    if pk is None:
+        return None
+    return {"r": float(pk), "d": dates[pkt][5:], "v": float(arr[pkt])}
+
+
+def _rank_rsred(px, spy, a, i):
+    """Mean stock-minus-SPY excess on the window's SPY-down days (rsred) and SPY-up days (rsup),
+    each defined only with >= 3 such days. |SPY day-return| < 0.5% is a dead band (neither bucket)."""
+    dnS = upS = 0.0
+    dnN = upN = 0
+    for j in range(a + 1, i + 1):
+        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
+        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
+            continue
+        sr = sp1 / sp0 - 1.0
+        ex = (p1 / p0 - 1.0) - sr
+        if sr <= -0.005:
+            dnS += ex
+            dnN += 1
+        elif sr >= 0.005:
+            upS += ex
+            upN += 1
+    return ((dnS / dnN) if dnN >= 3 else None), ((upS / upN) if upN >= 3 else None)
+
+
+def _rankrows(ds, kind, floor, i, w, names=None):
+    """The rank/List panel's general per-name row (window (a,i], a=max(0,i-w)). Over a universe
+    (kind/floor) by default, or over an explicit `names` set (the watchlist) served unmasked from the
+    complete dataset. Returns {ticker: {ret,dvol,vol,impact,depth,cmf,rsred,rsup,dshift,vshift,dsurge,vsurge}}."""
+    a = max(0, i - w)
+    dates = ds["dates"]
+    spy = _bench_px(ds, "SPY")
+    want = {t.upper().replace(".", "-") for t in names} if names else None
+    out = {}
+    for m in ds["recs"]:
+        if want is not None:                                   # named pool (watchlist): the name's own full raw series, unmasked
+            if m["t"] not in want:
+                continue
+            mask = np.ones(m["last"] - m["first"] + 1, dtype=bool)
+        else:
+            mask = dq.umask(ds, m, kind, floor)
+            if not mask.any():
+                continue
+        px = _real_full(ds, m, mask, "px")
+        if np.isnan(px[a]) or np.isnan(px[i]) or px[a] <= 0:   # rank caller guard: px[a],px[i] present, px[a]>0
+            continue
+        o = _real_full(ds, m, mask, "o")
+        h = _real_full(ds, m, mask, "h")
+        lo = _real_full(ds, m, mask, "l")
+        vol = _real_full(ds, m, mask, "vol")
+        vw = _real_full(ds, m, mask, "vw")
+        dv = sv = mfS = mfV = 0.0
+        nv = 0
+        for t in range(a + 1, i + 1):                          # window sums: $vol, share vol, CMF (Σmfm·vol / Σvol)
+            v, c = vol[t], px[t]
+            if np.isnan(v) or v <= 0 or np.isnan(c):
+                continue
+            vwt = vw[t] if not np.isnan(vw[t]) else c
+            dv += vwt * v
+            sv += v
+            nv += 1
+            hh, ll = h[t], lo[t]
+            if (not np.isnan(hh)) and (not np.isnan(ll)) and hh > ll:
+                mfS += (((c - ll) - (hh - c)) / (hh - ll)) * v
+                mfV += v
+        if nv == 0:
+            continue
+        impact = _rank_impact(px, o, vol, vw, a, i)
+        rsred, rsup = _rank_rsred(px, spy, a, i) if spy is not None else (None, None)
+        dsp = _rank_spike(px, vol, vw, a, i, w, True)          # each spike computed once -> composite + raw ratio
+        vsp = _rank_spike(px, vol, vw, a, i, w, False)
+        mult = np.where(~np.isnan(vw), vw, np.where(~np.isnan(px), px, 0.0))
+        dvolser = np.where(~np.isnan(vol), vol * mult, np.nan)  # $-volume series for dsurge
+        out[m["t"]] = {
+            "ret": float(px[i] / px[a] - 1.0),
+            "dvol": dv / nv,
+            "vol": sv / nv,
+            "impact": impact,
+            "depth": (1.0 / impact) if (impact is not None and impact > 0) else None,
+            "cmf": (mfS / mfV) if mfV > 0 else None,
+            "rsred": rsred,
+            "rsup": rsup,
+            "dshift": _shift_val(dsp), "dshR": (dsp["ratio"] if dsp else None),
+            "vshift": _shift_val(vsp), "vshR": (vsp["ratio"] if vsp else None),
+            "dsurge": _peak_of(dvolser, a, i, dates),
+            "vsurge": _peak_of(vol, a, i, dates),
+        }
+    return out
+
+
 _METRICS = {                                                   # per-name: fn(ds, record, mask, i, w) -> value
     "return": _m_return,
     "marketcap": _m_marketcap,
@@ -335,6 +524,22 @@ _WHOLE = {                                                     # cross-sectional
     "pe": _pe,
     "rscrowd": _rscrowd,
 }
+
+_rankrows_cache = {}
+
+
+def rankrows(kind="sp500", floor=50e6, i=None, w=0, names=None):
+    """Public entry for the rank/List panel rows — universe (kind) or a names list (watchlist),
+    cached + versioned to the dataset. Served by /derive?name=rankrows (&set= or &names=)."""
+    ds = dq._load()
+    i = int(i)
+    w = int(w)
+    key = ("rankrows", tuple(sorted(names)) if names else kind, float(floor), i, w, ds["mtime"])
+    if key in _rankrows_cache:
+        return _rankrows_cache[key]
+    out = _rankrows(ds, kind, floor, i, w, names)
+    _rankrows_cache[key] = out
+    return out
 
 
 def compute(name, kind="sp500", floor=50e6, i=None, w=0):
@@ -360,3 +565,97 @@ def compute(name, kind="sp500", floor=50e6, i=None, w=0):
         raise ValueError(f"unknown derivation {name!r}")
     _cache[key] = out
     return out
+
+
+# --- LIVE: the "today · LIVE" metrics, computed from the whole-market /snapshot feed rather than
+# dataset.bin. A snapshot row is [last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP] with the
+# day OHLC null OUTSIDE regular trading hours. The market-state contract falls out by construction:
+# return/marketcap/price/dollarvol/pe/rsrsp work around the clock (last vs prevClose); cmf/netflow
+# need the day bar (null outside RTH); rsdown/rscrowd are never live. Mirrors the JS METRICS.*.live.
+
+def _live_one(name, r, m, ctx):
+    if r is None:
+        return None
+    last, pc, dvol, do, dh, dl, dc, dvw = r
+    if name == "marketcap":
+        sh = m.get("shares")
+        return sh * last if (sh and last) else None
+    if name == "return":
+        return last / pc - 1.0 if (pc and pc > 0) else None
+    if name == "price":
+        return last
+    if name == "dollarvol":
+        return dvol * (dvw or last) / 1e6 if dvol else None
+    if name == "cmf":                                          # today = ONE bar -> CMF reduces to its money-flow multiplier; needs the day bar (RTH)
+        return ((dc - dl) - (dh - dc)) / (dh - dl) if (dh is not None and dl is not None and dc is not None and dh > dl) else None
+    if name == "netflow":
+        if dvol and dh is not None and dl is not None and dc is not None and dh > dl:
+            return ((dc - dl) - (dh - dc)) / (dh - dl) * dvol * last / 1e6
+        return None
+    if name == "cmw":
+        return 1.0
+    if name in ("rsdown", "rscrowd"):                          # need completed sessions -> never live
+        return None
+    if name == "rsrsp":
+        b = ctx.get("rsp")
+        if b is None or not (pc and pc > 0) or not (b[1] and b[1] > 0):
+            return None
+        return (last / pc) / (b[0] / b[1]) - 1.0
+    if name == "pe":
+        eps = m.get("eps")
+        if not (eps and eps > 0):
+            return None
+        v = last / eps
+        sm = ctx["pe_med"].get(m["sector"])
+        return {"v": v, "c": (math.log2(v / sm) if (sm and sm > 0) else None)}
+    raise ValueError(f"unknown live derivation {name!r}")
+
+
+def live(name, rows, kind="sp500", floor=50e6):
+    """Compute a live metric for every in-universe name from the whole-market snapshot `rows` (keyed
+    by ticker). Pure in `rows`, so a test can pass rigged rows (market-open vs market-closed) and get
+    the contract deterministically — no dependence on whether the market is actually open."""
+    if name not in _METRICS and name not in _WHOLE:
+        raise ValueError(f"unknown derivation {name!r}")
+    ds = dq._load()
+    recs = [m for m in ds["recs"] if dq.umask(ds, m, kind, floor).any()]
+    ctx = {"rsp": rows.get("RSP")}
+    if name == "pe":                                          # live sector medians from live prices (last/eps), >= 5 members
+        by = {}
+        for m in recs:
+            r, eps = rows.get(m["t"]), m.get("eps")
+            if r and eps and eps > 0 and r[0] > 0:
+                        by.setdefault(m["sector"], []).append(r[0] / eps)
+        ctx["pe_med"] = {s: sorted(a)[len(a) // 2] for s, a in by.items() if len(a) >= 5}
+    return {m["t"]: _live_one(name, rows.get(m["t"]), m, ctx) for m in recs}
+
+
+if __name__ == "__main__":   # rigged-row LIVE contract self-test — market-state-independent (no live feed)
+    import sys
+    row = "[last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP]"
+    OPEN = {"AAPL": [200, 190, 50e6, 192, 205, 189, 200, 198], "RSP": [170, 168, 0, None, None, None, None, None]}
+    CLOSED = {"AAPL": [200, 190, 0, None, None, None, None, None], "RSP": [170, 168, 0, None, None, None, None, None]}
+    g = lambda rows, nm: live(nm, rows).get("AAPL")
+    fails = []
+
+    def chk(cond, msg):
+        print(("  ok    " if cond else "  FAIL  ") + msg)
+        if not cond:
+            fails.append(msg)
+
+    print("LIVE contract (rigged rows " + row + "):")
+    print(" market OPEN (day bar present):")
+    chk(abs(g(OPEN, "return") - (200 / 190 - 1)) < 1e-12, "return = last/prevClose-1")
+    chk(g(OPEN, "price") == 200, "price = last")
+    chk(g(OPEN, "dollarvol") is not None, "dollarvol present")
+    chk(abs(g(OPEN, "cmf") - ((11 - 5) / 16)) < 1e-12, "cmf = day-bar money-flow multiplier")
+    chk(abs(g(OPEN, "netflow") - (0.375 * 50e6 * 200 / 1e6)) < 1e-9, "netflow = mfm*dayVol*last/1e6")
+    chk(g(OPEN, "rsdown") is None and g(OPEN, "rscrowd") is None, "rsdown/rscrowd never live")
+    print(" market CLOSED (day OHLC null):")
+    chk(g(CLOSED, "return") == g(OPEN, "return"), "return still works (last vs prevClose)")
+    chk(g(CLOSED, "price") == 200, "price still works")
+    chk(g(CLOSED, "cmf") is None, "cmf null (needs the day bar)")
+    chk(g(CLOSED, "netflow") is None, "netflow null (needs the day bar)")
+    chk(g(CLOSED, "dollarvol") is None, "dollarvol null (no day volume)")
+    print("PASS" if not fails else f"FAIL ({len(fails)})")
+    sys.exit(1 if fails else 0)
