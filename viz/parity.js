@@ -132,7 +132,6 @@
     { name: "rsdown", cursors: [[2165, 126], [2165, 252], [1500, 252]] },
     { name: "rsrsp", cursors: [[2165, 126], [2165, 21], [1500, 252]] },
     { name: "pe", cursors: [[2165, 0], [1000, 0]] },              // cross-sectional; winFree (cursor i only)
-    { name: "cmw", cursors: [[2165, 0]] },                        // placeholder metric (always 1)
     { name: "rscrowd", cursors: [[2165, 126], [1500, 252]] },     // the crowd/correlation engine
   ];
   try {

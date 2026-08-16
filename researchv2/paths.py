@@ -18,5 +18,6 @@ EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per
 FIN = CACHE_ROOT / "fin"       # quarterly diluted EPS per ticker, from Polygon financials (-> P/E)
 MONTHLY = CACHE_ROOT / "monthly"  # ~30y of monthly closes per ticker (Yahoo chart api; split-adjusted) — ONLY for ultra-long MAs (the kohtaro screens); Polygon's plan caps at 10y so it can't serve a 200-month MA
 FUNDA = CACHE_ROOT / "funda"   # quarterly net-income anatomy per ticker (EDGAR XBRL: oi/interest/tax/other residual) — the Fund panel
-for _d in (AGGS, REF, FLOW, MINUTE, EARN, FIN, MONTHLY, FUNDA):
+GROUPED = CACHE_ROOT.parent / "grouped"   # the WHOLE US market, one grouped-daily response per session ({date}.json) — the complete-universe source of dataset.bin; filled by the daily refresh (new sessions + the settle re-pull) and by grouped_backfill.py for history
+for _d in (AGGS, REF, FLOW, MINUTE, EARN, FIN, MONTHLY, FUNDA, GROUPED):
     _d.mkdir(parents=True, exist_ok=True)

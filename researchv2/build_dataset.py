@@ -8,16 +8,24 @@ kind, earnings). **No universe mask is baked in** — the SERVER applies every u
 (S&P via in_sp; $50M via computed dollar-volume; full) at QUERY time, so a floor change costs
 nothing on the data side.
 
-Fidelity: prices come from the trusted per-ticker aggs cache where it exists (identical to
-what data.js uses, split adjustments included), else from the whole-market grouped cache.
-Splice / earnings / EPS / sector reuse polygon_build's helpers — no duplicated logic.
+Fidelity: prices come from the trusted per-ticker aggs cache where it HAS A BAR (identical to
+what data.js used, split adjustments included), and from the whole-market grouped cache for
+every session it doesn't. Precedence is PER DAY, not per file: an aggs file that has not been
+refreshed lately (non-S&P names refresh only on demand) must never hide fresher grouped days —
+the 2026-08-16 incident: every sector ETF's chart stopped three sessions short because a
+stale aggs file "won" the whole name. Splice / earnings / EPS / sector reuse polygon_build's
+helpers — no duplicated logic.
 
 Emits viz/dataset.bin + viz/dataset_manifest.json (compact scaled-int32, windowed per name,
-per-name byte offsets). data.js is retired into this once the S&P slice is verified to
-reproduce it to the penny.
+per-name byte offsets), COMMITTED ATOMICALLY: both written to temp names, then the manifest,
+then the blob replaced in place — the running server keys its load on the blob's mtime and
+verifies the manifest's blob_len against the blob it read, so a reader can never pair a new
+blob with an old manifest (or vice versa) and cache garbage. Run by the daily refresh
+(viz/refresh.py) after new sessions land or recent bars re-settle.
 """
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -26,10 +34,9 @@ import pandas as pd
 
 import polygon_build as pb
 import sp500_universe as spu
-from paths import AGGS, REF
+from paths import AGGS, REF, GROUPED
 
 ROOT = Path(__file__).resolve().parent.parent
-GROUPED = ROOT / ".local" / "grouped"
 BIN = ROOT / "viz" / "dataset.bin"
 MANOUT = ROOT / "viz" / "dataset_manifest.json"
 
@@ -38,6 +45,17 @@ DFCOL = {"px": "c", "o": "o", "h": "h", "l": "l", "vol": "v", "vw": "vw"}
 NULL = -2147483648
 COMMODITIES = ["GLD", "IAU", "SLV", "CPER", "PPLT", "PALL", "DBB", "USO", "BNO", "UNG",
                "UGA", "DBA", "CORN", "WEAT", "SOYB", "CANE", "DBC", "PDBC"]
+
+
+def merge_per_day(aggs, grouped):
+    """PER-DAY precedence between the two raw sources for one name: the aggs bar on every session where
+    the aggs file has one (its close is present), the grouped bar on every session it lacks. Both are
+    {field: float array over the calendar} (NaN = no bar). Returns (merged, n_filled) — n_filled = how
+    many sessions came from grouped, i.e. how far a stale aggs file lagged (0 = aggs was complete)."""
+    miss = np.isnan(aggs["c"]) & ~np.isnan(grouped["c"])
+    if not miss.any():
+        return aggs, 0
+    return {k: np.where(miss, grouped[k], aggs[k]) for k in aggs}, int(miss.sum())
 
 
 def main():
@@ -58,8 +76,9 @@ def main():
     member_by_day = [spu.members_asof(d) for d in cal]          # frozensets (dash-form) per day
 
     # ONE pass over the whole-market grouped cache: DISCOVER every ticker (the complete universe)
-    # AND fill o/h/l/c/v/vw for those lacking a trusted aggs file. gmat is allocated lazily, so only
-    # the grouped-derived names cost RAM; aggs names are read per-ticker in the build loop below.
+    # AND keep o/h/l/c/v/vw for EVERY name — including names with an aggs file, whose grouped bars
+    # fill the days the aggs file lacks (per-day precedence, see the module docstring). gmat is
+    # allocated lazily per name seen.
     seen = set()
     gmat = {}
     for d in dates:
@@ -70,8 +89,6 @@ def main():
                 continue
             t = s.replace(".", "-")
             seen.add(t)
-            if t in aggs_set:
-                continue                                       # a trusted aggs file will supply this name
             g = gmat.get(t)
             if g is None:
                 g = gmat[t] = {k: np.full(D, np.nan) for k in ("o", "h", "l", "c", "v", "vw")}
@@ -81,22 +98,28 @@ def main():
                     g[k][j] = val
     names = sorted(seen | sp | comm)
     print(f"{len(names)} names (complete market: {len(seen)} grouped ∪ {len(sp)} S&P ∪ {len(comm)} commodity); "
-          f"{len(gmat)} grouped-filled, {len(names) - len(gmat)} from trusted aggs or empty x {D} sessions", flush=True)
+          f"{len(gmat)} with grouped bars, {len(aggs_set & set(names))} with an aggs file x {D} sessions", flush=True)
 
     blob = bytearray()
     out = []
+    filled = 0                                                 # names whose aggs file lacked sessions the grouped cache had (the stale-aggs case)
     t0 = time.time()
     for n, t in enumerate(names):
+        series = None
         if t in aggs_set:
             df = pb._aggs_series(t)
-            if df is None:
-                continue
-            df = df.reindex(cal)
-            series = {k: df[k].to_numpy(dtype=float) for k in ("o", "h", "l", "c", "v", "vw")}
-        else:
-            series = gmat.get(t)
-            if series is None:
-                continue                                       # an S&P name with neither an aggs file nor grouped bars in-window (delisted before START): no data to store
+            if df is not None:
+                df = df.reindex(cal)
+                series = {k: df[k].to_numpy(dtype=float) for k in ("o", "h", "l", "c", "v", "vw")}
+        g = gmat.get(t)
+        if series is None:
+            series = g
+        elif g is not None:
+            series, nf = merge_per_day(series, g)
+            if nf:
+                filled += 1
+        if series is None:
+            continue                                           # an S&P name with neither an aggs file nor grouped bars in-window (delisted before START): no data to store
         # splice repair: null the impostor leg of a reused ticker (data correctness, not a filter)
         keep = pb._splice_keep(t, pd.Series(series["c"], index=cal))
         if keep is not None:
@@ -140,10 +163,16 @@ def main():
         if n % 500 == 0:
             print(f"  {n}/{len(names)} ({time.time() - t0:.0f}s)", flush=True)
 
-    BIN.write_bytes(blob)
-    MANOUT.write_text(json.dumps({"dates": dates, "fields": FIELDS,
-                                  "scales": {"px": 1000, "o": 1000, "h": 1000, "l": 1000, "vol": 100, "vw": 1000},
-                                  "null": NULL, "members": out}))
+    print(f"  {filled} names had grouped sessions their aggs file lacked (filled per day)", flush=True)
+    # ATOMIC COMMIT (see docstring): temp files, then manifest, then blob. The blob's mtime is the
+    # server's reload trigger; blob_len lets its loader prove the pair it read belongs together.
+    btmp, mtmp = BIN.with_suffix(".bin.tmp"), MANOUT.with_suffix(".json.tmp")
+    btmp.write_bytes(blob)
+    mtmp.write_text(json.dumps({"dates": dates, "fields": FIELDS,
+                                "scales": {"px": 1000, "o": 1000, "h": 1000, "l": 1000, "vol": 100, "vw": 1000},
+                                "null": NULL, "blob_len": len(blob), "members": out}))
+    os.replace(mtmp, MANOUT)
+    os.replace(btmp, BIN)
     print(f"wrote {BIN.name} ({len(blob) / 1e6:.1f} MB) + {MANOUT.name} ({len(out)} names)", flush=True)
 
 

@@ -71,19 +71,21 @@ def month_bars(ticker, y, m, key=None):
     month JSON cache is retired. Only the STORAGE changed; the complete-by-write-time freshness RULE
     is byte-for-byte the same (a segment is trusted only if it was WRITTEN after the last close it
     must contain), reading the segment's stored write-epoch instead of a file's st_mtime."""
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    off = _et_offset(now_utc.date())
-    et_now = (now_utc + dt.timedelta(hours=off)).replace(tzinfo=None)
+    et_now = _et_now()
+    off = _et_offset(dt.datetime.now(dt.timezone.utc).date())
     current = (y == et_now.year and m == et_now.month)
     seg_mt = _mstore.segment_mtime(ticker, y, m)
     if seg_mt is not None:
-        if current:                                  # the latest 20:00 ET extended close that has already happened
-            need_through = et_now.replace(hour=20, minute=0, second=0, microsecond=0)
-            if et_now.hour < 20:
+        # "Closed" for freshness = 20:30 ET, not 20:00: the feed trails ~15 min, so a segment written
+        # 20:05 was trusted forever while permanently missing the 19:45-20:00 tail. The write must
+        # postdate the close PLUS the delay for the tail to have been available to it.
+        if current:                                  # the latest 20:30 (close + feed delay) that has already happened
+            need_through = et_now.replace(hour=20, minute=30, second=0, microsecond=0)
+            if et_now < need_through:
                 need_through -= dt.timedelta(days=1)
-        else:                                        # a PAST month is complete only once its OWN final day has closed
+        else:                                        # a PAST month is complete only once its OWN final day closed (+ delay)
             nxt = dt.datetime(y + (m == 12), 1 if m == 12 else m + 1, 1)
-            need_through = (nxt - dt.timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
+            need_through = (nxt - dt.timedelta(days=1)).replace(hour=20, minute=30, second=0, microsecond=0)
         mtime_et = (dt.datetime.fromtimestamp(seg_mt, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
         if mtime_et >= need_through:                 # written after everything it should hold (intra-session growth comes from /live)
             return _mstore.read_month(ticker, y, m)
@@ -105,12 +107,64 @@ def _et(t_ms):
     return u + dt.timedelta(hours=_et_offset(u.date()))
 
 
+_TODAY_CACHE = {}   # ticker -> (fetch_epoch, today_iso, rows): today's not-yet-settled minutes, briefly cached
+_TODAY_TTL = 30.0   # s — clients re-ask ~60s; a 30s server cache stays fresh yet caps API hits under concurrent /candles
+
+
+def _et_now():
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    return (now_utc + dt.timedelta(hours=_et_offset(now_utc.date()))).replace(tzinfo=None)
+
+
+def _fetch_today(ticker, key):
+    """Today's (ET) 1-minute bars from Polygon (15-min delayed). Deliberately NOT written to
+    minutes.bin — the immutable store holds only settled sessions; today's rows are re-fetched
+    (briefly cached) until the month segment's write-time rule settles them."""
+    today = _et_now().date().isoformat()
+    poly = ticker.replace("-", ".")
+    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{today}/{today}"
+           f"?adjusted=true&sort=asc&limit=50000")
+    rows = []
+    while url:
+        d = _get(url, key)
+        rows += d.get("results", [])
+        url = d.get("next_url")
+    return rows
+
+
+def today_rows(ticker, key=None):
+    """Today's minutes — the tail of the minute source that minutes.bin can't hold yet. NOT a mode:
+    bars_range overlays these whenever the asked window reaches today, so every consumer (intraday
+    candles, session flow, later the server-side intraday indicators) simply sees all the bars that
+    exist. The only clock-awareness is fetch economy: outside the hours when new bars can arrive
+    (ET weekday 04:00 pre-market -> 20:30 = extended close + the feed's 15-min delay), nothing new
+    exists to ask for — return [] without an API call (the settled store covers everything else)."""
+    et = _et_now()
+    mins = et.hour * 60 + et.minute
+    if et.weekday() >= 5 or mins < 240 or mins >= 1230:
+        return []
+    today = et.date().isoformat()
+    ent = _TODAY_CACHE.get(ticker)
+    now = time.time()
+    if ent and ent[1] == today and (now - ent[0]) < _TODAY_TTL:
+        return ent[2]
+    try:
+        rows = _fetch_today(ticker, key or _key())
+    except Exception:
+        rows = ent[2] if (ent and ent[1] == today) else []   # transient feed error: keep the last good rows, never fail the candle
+    _TODAY_CACHE[ticker] = (now, today, rows)
+    return rows
+
+
 def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     """Minute bars (Polygon agg dicts: t, o, h, l, c, v, ...) for [start, end] inclusive,
     assembled from the per-month cache (fetching only months not yet cached). rth=True keeps
     only the regular session (09:30-16:00 ET) — the standard basis for a volume profile.
     `progress(done, total)` (optional) fires as each month lands so a cold multi-month fetch (the
-    off-exchange-volume wait) can fill a REAL bar (months-completed / total), not a fake sweep."""
+    off-exchange-volume wait) can fill a REAL bar (months-completed / total), not a fake sweep.
+    A window reaching today also gets today's not-yet-settled minutes (today_rows) — no flag, no
+    mode: cached rows at/after the first today-row are dropped and today's appended (the one merge
+    rule, formerly the browser's _mergeLive — at the minute source so every consumer inherits it)."""
     key = key or _key()
     s, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     months, y, m = [], s.year, s.month
@@ -130,6 +184,14 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
                 progress(done, N)                                   # report completions as they arrive (out of order under the pool)
     parts = [parts_by_ym[ym] for ym in months]                      # reassemble in chronological order
     out = [r for part in parts for r in part]
+    if e >= _et_now().date():                                       # window reaches today -> the not-yet-settled tail is part of "all the bars there are"
+        tr = today_rows(ticker, key)
+        if tr:
+            t0 = tr[0]["t"]
+            n = len(out)
+            while n > 0 and out[n - 1]["t"] >= t0:                  # cut any cached overlap of today's coverage (idempotent: today_rows covers from today's first bar)
+                n -= 1
+            out = out[:n] + tr                                      # today's rows pass through the same session filter below as cached ones
     res = []
     for r in out:
         et = _et(r.get("t", 0))

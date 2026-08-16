@@ -14,7 +14,7 @@ import pandas as pd
 
 from sp500_universe import universe   # same dir
 
-from paths import AGGS as CACHE   # shared cache
+from paths import AGGS as CACHE, GROUPED   # per-machine caches: per-ticker daily aggs; the whole-market grouped day files
 
 ROOT = Path(__file__).resolve().parent.parent
 START = "2018-01-01"
@@ -71,8 +71,18 @@ def cache_last_date():
 
 
 def _grouped(date, key):
+    """The whole US market for one session (one grouped-daily call) — and SAVE it to the grouped cache
+    (.local/grouped/{date}.json, the same file grouped_backfill.py writes for history). This is the
+    complete-universe source dataset.bin is built from; the old pipeline made this exact call and threw
+    the response away after picking out the S&P names, so the whole-market side of the dataset could only
+    advance by a manual backfill run. Atomic write: never a half-written day file for the builder."""
     url = f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=true"
-    return _get(url, key).get("results", []) or []
+    res = _get(url, key).get("results", []) or []
+    if res:
+        tmp = GROUPED / f"{date}.json.tmp"
+        tmp.write_text(json.dumps(res))
+        tmp.replace(GROUPED / f"{date}.json")
+    return res
 
 
 def _append_bar(ticker, bar, key=None):
