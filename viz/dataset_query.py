@@ -13,6 +13,7 @@ i.e. the same compact encoding the browser already decodes, restricted + univers
 
 import json
 import struct
+import time
 from pathlib import Path
 
 import numpy as np
@@ -31,13 +32,24 @@ _mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, vali
 
 
 def _load():
-    """Load (or reload on change) the dataset; a change drops all filter caches."""
+    """Load (or reload on change) the dataset; a change drops all filter caches. The builder commits
+    manifest-then-blob atomically and stamps blob_len in the manifest; a read that lands between the
+    two replacements (or on a foreign/partial pair) fails the length check and is retried briefly —
+    never cached, so a torn moment can't become a permanently wrong dataset in memory."""
     mt = BIN.stat().st_mtime
     if _ds.get("mtime") == mt:
         return _ds
-    man = json.loads(MAN.read_text())
+    for attempt in range(10):
+        man = json.loads(MAN.read_text())
+        buf = BIN.read_bytes()
+        mt = BIN.stat().st_mtime
+        if man.get("blob_len") == len(buf):
+            break
+        time.sleep(0.2)                                          # the builder is mid-commit: manifest replaced, blob not yet
+    else:
+        raise RuntimeError(f"dataset.bin ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
     _ds.clear()
-    _ds.update(mtime=mt, buf=BIN.read_bytes(), recs=man["members"], dates=man["dates"],
+    _ds.update(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"],
                scales=man["scales"], null=man["null"], fields=man["fields"])
     _slice_cache.clear()
     _mask_cache.clear()

@@ -265,10 +265,6 @@ def _pe(ds, kind, floor, i, w, job=None):
     return out
 
 
-def _m_cmw(ds, m, mask, i, w):                                # co-move weight — a placeholder metric (JS `fn: () => 1`); the real weight comes from egoNeighbors during ego-grouping
-    return 1.0
-
-
 _LENS_LOOK, _PAIR_CUT, _CLU_MIN_OVERLAP, _LENS_MIN_PEERS = 126, 0.38, 30, 3
 
 
@@ -584,8 +580,7 @@ _METRICS = {                                                   # per-name: fn(ds
     "netflow": _m_netflow,
     "rsdown": _m_rsdown,
     "rsrsp": _m_rsrsp,
-    "cmw": _m_cmw,
-}
+}                                                              # NOT here: "cmw" (co-move weight) — it is not a per-name derivation of the universe but the ego frame's per-member share (ego_neighbors -> list[].c, served by /ego); the treemap sizes ego tiles from that frame directly
 
 _WHOLE = {                                                     # cross-sectional: fn(ds, kind, floor, i, w) -> {ticker: value}
     "pe": _pe,
@@ -671,8 +666,6 @@ def _live_one(name, r, m, ctx):
         if dvol and dh is not None and dl is not None and dc is not None and dh > dl:
             return ((dc - dl) - (dh - dc)) / (dh - dl) * dvol * last / 1e6
         return None
-    if name == "cmw":
-        return 1.0
     if name in ("rsdown", "rscrowd"):                          # need completed sessions -> never live
         return None
     if name == "rsrsp":

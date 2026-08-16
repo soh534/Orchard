@@ -22,7 +22,7 @@ import refresh   # same directory
 HERE = Path(__file__).resolve().parent
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
-_min_locks, _min_locks_guard = {}, Lock()   # per-ticker /minutes locks (see _minute_lock)
+_min_locks, _min_locks_guard = {}, Lock()   # per-ticker minute-fetch locks (see _minute_lock): /candles, /cmfflow, /offexflow
 _caps_lock = Lock()                         # /caps: one market-cap sweep at a time
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
 _snap_lock = Lock()                         # /snapshot: one whole-market snapshot fetch at a time
@@ -459,7 +459,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 if not tk:
                     raise RuntimeError("no ticker")
-                with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker, like /minutes
+                with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker (a duplicate request waits, then reads the months the first one just cached)
                     rows = _candles.candles(tk, res, a, b, eth, offex=offex, progress=prog)
                 self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
             except Exception as e:
@@ -733,37 +733,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)
             return
-        # TODAY's minute bars, straight from Polygon on every call (NO cache — today is
-        # a moving target). The Starter plan delays intraday 15 min, so the newest bar
-        # is ~15 min old; the viz polls this to grow the last candles during the session.
-        if self.path.startswith("/live"):
-            from urllib.parse import urlparse, parse_qs
-            import datetime as _dt
-            import polygon_fetch as pf
-            tk = (parse_qs(urlparse(self.path).query).get("ticker") or [""])[0].upper().replace(".", "-").strip()
-            try:
-                if not tk:
-                    raise RuntimeError("no ticker")
-                today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
-                poly = tk.replace("-", ".")
-                url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{today}/{today}"
-                       f"?adjusted=true&sort=asc&limit=50000")
-                rows = []
-                key = pf._key()
-                while url:
-                    d = pf._get(url, key)
-                    rows += d.get("results", [])
-                    url = d.get("next_url")
-                body = json.dumps({"ticker": tk, "date": today, "n": len(rows),
-                                   "t": [r["t"] for r in rows], "o": [r.get("o") for r in rows],
-                                   "h": [r.get("h") for r in rows], "l": [r.get("l") for r in rows],
-                                   "c": [r.get("c") for r in rows], "v": [r.get("v") for r in rows],
-                                   "vw": [r.get("vw") for r in rows]}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            return
         # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
         # viz doesn't have loaded (search box beyond the S&P universe).
         if self.path.startswith("/daily"):
@@ -956,28 +925,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     daily = polygon_minute.daily_volume(tk, a, b)              # {d: consolidated shares}
                 rows = [{"d": r["d"], "lit": r["vol"], "daily": daily.get(r["d"], 0)} for r in lit]
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            return
-        # On-demand intraday: minute bars for a ticker+range, for the volume profile
-        # (and future intraday candles). Fetched/cached by researchv2/polygon_minute.
-        if self.path.startswith("/minutes"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper()
-            a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
-            eth = (q.get("eth") or ["0"])[0] == "1"   # extended hours: pre/post-market minutes too (the month cache stores RAW rows, so this is a read-time filter — no refetch)
-            try:
-                import polygon_minute   # researchv2 is on sys.path via `import refresh`
-                with _minute_lock(tk):  # serialize minute-fetches PER TICKER: a duplicate request (retry, or bars+profile racing) waits for the first, then reads the months it just cached — instead of both stampeding Polygon for the same uncached months
-                    bars = polygon_minute.bars_range(tk, a, b, rth=not eth)
-                body = json.dumps({"ticker": tk, "start": a, "end": b, "n": len(bars),
-                                   "t": [x["t"] for x in bars], "o": [x.get("o") for x in bars],
-                                   "h": [x.get("h") for x in bars], "l": [x.get("l") for x in bars],
-                                   "c": [x.get("c") for x in bars], "v": [x.get("v") for x in bars],
-                                   "vw": [x.get("vw") for x in bars]}).encode()   # per-minute VWAP: the $-at-VWAP profile anchors each candle's dollars there
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()

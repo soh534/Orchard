@@ -124,14 +124,19 @@ def _intra_label(t_ms):
     return f"{et.month:02d}-{et.day:02d} {et.hour:02d}:{et.minute:02d}"
 
 
-def intraday_candles(ticker, res, start, end, eth="0"):
+def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     """im-minute session-aligned candles from raw minutes (minutes.bin via bars_range), bucketed by the
     ONE bucket_ohlc. eth mirrors the browser's ethMode: "0"=RTH only, "1"=extended hours, "collapse"=
-    extended pooled into PRE/POST per day. Each candle carries t (its first minute's epoch-ms) + label."""
+    extended pooled into PRE/POST per day. Each candle carries t (its first minute's epoch-ms) + label.
+    A window reaching today includes today's not-yet-settled bars — bars_range overlays them at the
+    minute source; there is no live "mode" anywhere, the response is simply all the candles that
+    exist. v in MILLIONS of shares: the ONE unit the candle service speaks at every resolution
+    (daily-family v comes from dataset.bin in millions; the volume pane must never care which
+    source fed it)."""
     im = INTRA_IM[res]
     rth = (eth == "0")
     collapse = (eth == "collapse")
-    rows = pm.bars_range(ticker, start, end, rth=rth)
+    rows = pm.bars_range(ticker, start, end, rth=rth, progress=progress)
     keyf = lambda b: _intra_key(b["t"], im, collapse)
     first = {}
     for b in rows:
@@ -142,6 +147,7 @@ def intraday_candles(ticker, res, start, end, eth="0"):
     for c in out:
         c["t"] = first[c["key"]]
         c["label"] = _intra_label(c["t"])
+        c["v"] = c["v"] / 1e6                         # raw shares -> millions (after bucketing; vw weighting is scale-invariant)
     return out
 
 
@@ -195,7 +201,9 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
             _attach_offex(out, bars, keyf, ticker, start, end, progress)
         return out
     if res in INTRA_RES:
-        return intraday_candles(ticker, res, start, end, eth)   # off-exchange is a per-day concept, not per intraday bar
+        if not (start and end):
+            raise ValueError("intraday candles need an explicit start+end window")
+        return intraday_candles(ticker, res, start, end, eth, progress)   # off-exchange is a per-day concept, not per intraday bar
     raise ValueError(f"candles(): unknown res {res!r}")
 
 

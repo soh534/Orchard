@@ -960,7 +960,7 @@
     sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
     const perBar = past.length > 0 && past.join() !== amat.join();
     $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); _stockKey = ""; paint();
-    await until(() => $("map").querySelectorAll("g.leaf").length >= 3, 8000);   // (AMAT, wasI) crowd is cached; wait for the cmw-sized leaves to redraw before measuring areas
+    await awaitFrame(() => mapStamp("size") === "cmw" && mapStamp("focus") === "AMAT" && $("map").querySelectorAll("g.leaf").length >= 3, 8000);   // measure the RESOLVED cmw frame — a leaf-count wait was satisfied by the kept mcap-sized frame, and passed or failed with whether an earlier check had warmed the same cache key
     const ds = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean)
       .map(d => ({ c: d.data.row.ego ? d.data.row.ego.c : null, a: (d.x1 - d.x0) * (d.y1 - d.y0) })).filter(x => x.c != null && x.a > 0).sort((x, y) => y.a - x.a);
     let honest = false, note2 = "no weighted tiles";
