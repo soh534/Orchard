@@ -227,79 +227,10 @@ def _minute_lock(tk):
 # Browser-liveness state for the auto-exit watchdog (launch.bat mode): the page
 # heartbeats /ping every 10s and beacons /bye when a tab closes, so the server can
 # shut itself down instead of dangling after the browser is gone.
-_hb = {"last": time.time(), "seen": False, "bye": None, "active": 0, "started": time.time()}
+_hb = {"last": time.time(), "seen": False, "bye": None, "active": 0, "posts": 0, "started": time.time()}   # active: every in-flight request; posts: the in-flight WRITES among them
 _hb_lock = Lock()
 
 
-def _daily_payload(tk):
-    """Everything the viz needs to chart ANY ticker on demand: daily OHLCV rows, name/
-    sector/mcap, and earnings reaction-session dates. Cache-first on the shared
-    cache -- fetches from Polygon/EDGAR only what's missing, so repeats are instant."""
-    import bisect
-    import json as _json
-    import pandas as pd
-    import polygon_fetch as pf
-    import polygon_ref as pr
-    import polygon_build as pb
-    import earnings as ea
-    import watchlist as wl
-    from paths import AGGS, REF, EARN
-
-    key = None
-    af = AGGS / f"{tk}.json"
-    if not af.exists():
-        key = pf._key()
-        af.write_text(_json.dumps(pf.fetch_one(tk, key)))
-    rows = _json.loads(af.read_text())
-    if rows:                                     # cache-first must not mean STALE-forever: if the tail is behind the latest expected session, refetch the full adjusted series (one request; also picks up splits)
-        last = pd.to_datetime(max(r["t"] for r in rows), unit="ms").date()
-        if last < pf.latest_expected_session():
-            try:
-                key = key or pf._key()
-                fresh = pf.fetch_one(tk, key)
-                if fresh and len(fresh) >= len(rows):   # a delisted name comes back unchanged-or-shorter — keep the cache and stop re-asking
-                    af.write_text(_json.dumps(fresh))
-                    rows = fresh
-            except Exception:
-                pass                             # offline -> serve the cache
-    if not rows:
-        raise RuntimeError(f"no usable US daily history for {tk} (Polygon covers US-listed symbols)")
-    if len(rows) < 5:                            # sparse: a shell record — UNLESS it's a brand-new listing (bars end at the live edge, e.g. SKHYV one day after its IPO)
-        last = pd.to_datetime(max(r["t"] for r in rows), unit="ms").date()
-        if (pf.latest_expected_session() - last).days > 21:
-            raise RuntimeError(f"no usable US daily history for {tk} (Polygon covers US-listed symbols)")
-
-    rf = REF / f"{tk}.json"
-    if not rf.exists():
-        key = key or pf._key()
-        rf.write_text(_json.dumps(pr.fetch_one(tk, key)))
-    ref = _json.loads(rf.read_text())
-
-    earn_dates = []
-    try:                                     # earnings are a nice-to-have; the chart must not fail on an EDGAR hiccup
-        if not ea._is_current(tk):
-            cik = wl._sec_cik(tk)            # non-S&P CIKs via SEC's full ticker map
-            if cik:
-                ea.fetch(tk, cik)
-        ef = EARN / f"{tk}.json"
-        if ef.exists():
-            spy = _json.loads((AGGS / "SPY.json").read_text())
-            cal = sorted({pd.to_datetime(r["t"], unit="ms").strftime("%Y-%m-%d") for r in spy})
-            cal = [d for d in cal if d >= pb.START]
-            for ev in _json.loads(ef.read_text()).get("events", []):
-                d, amc = pb._reaction_anchor(ev)             # UTC acceptance -> ET, 4pm cutoff
-                i = bisect.bisect_right(cal, d) if amc else bisect.bisect_left(cal, d)
-                if 0 <= i < len(cal):
-                    earn_dates.append(cal[i])                # the session that opens on the news
-    except Exception as e:
-        print(f"earnings for {tk} skipped: {e}")
-
-    dts = [pd.to_datetime(r["t"], unit="ms").strftime("%Y-%m-%d") for r in rows]
-    return {"t": tk, "name": ref.get("name") or tk, "sector": pb._sic_sector(ref.get("sic")),
-            "shares": ref.get("shares"), "mcap": ref.get("mcap"), "dates": dts,
-            "o": [r.get("o") for r in rows], "h": [r.get("h") for r in rows],
-            "l": [r.get("l") for r in rows], "c": [r.get("c") for r in rows],
-            "v": [r.get("v") for r in rows], "vw": [r.get("vw") for r in rows], "earnDates": sorted(set(earn_dates))}
 
 
 def _atomic_write(path, text):
@@ -338,13 +269,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1
 
     def do_POST(self):
-        with _hb_lock:                                    # like do_GET: count in-flight work so the reloader/watchdog never taskkills a write mid-flight
-            _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
+        with _hb_lock:                                    # like do_GET: count in-flight work so the reloader/watchdog never taskkills a write mid-flight; POSTs are WRITES (the saved lists) and counted separately — a reload must never cut one
+            _hb["active"] += 1; _hb["posts"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
             self._post()
         finally:
             with _hb_lock:
-                _hb["active"] -= 1
+                _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
         # Persist a ticker to one of the saved lists: /watchlist -> researchv2/watchlist.txt (every
@@ -733,23 +664,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)
             return
-        # On-demand ANY-symbol chart data: daily bars + ref + earnings for a ticker the
-        # viz doesn't have loaded (search box beyond the S&P universe).
-        if self.path.startswith("/daily"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
-            try:
-                if not tk:
-                    raise RuntimeError("no ticker")
-                body = json.dumps(_daily_payload(tk)).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            return
         # Quarterly diluted EPS rows for the earnings bars: FIN cache (8 quarters,
-        # newest first), fetch-on-miss like /daily. Delete a ticker's FIN json to
+        # newest first), fetch-on-miss. Delete a ticker's FIN json to
         # force a refresh after new filings (the cache never expires on its own).
         if self.path.startswith("/fin"):
             from urllib.parse import urlparse, parse_qs
@@ -1027,12 +943,34 @@ def _pid_alive(pid):
         return True                                  # exists, just not ours to signal
 
 
+READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain before going ahead anyway
+
+
+def _writes_in_flight():
+    """Work a reload must NEVER cut: file writes — a refresh (data files), a saved-list POST, a
+    minute-cache append (a per-ticker minute lock is held exactly while /candles, /cmfflow or
+    /offexflow may be writing minutes.bin). Reads are not here: a GET that is computing or
+    streaming is idempotent — the browser simply asks again — so reads only DELAY a reload
+    (READ_GRACE), never veto it. The old gate waited for `active == 0`, i.e. for reads too, and a
+    continuously-polled slow endpoint (the Portfolio dock's /portfolio against IBKR's gateway in
+    its Sunday maintenance window: dozens of hung HTTPS calls) meant that moment never came — the
+    reloader sat dead for hours and two server changes silently never went live (2026-08-17)."""
+    if _refresh_lock.locked():
+        return True
+    with _hb_lock:
+        if _hb["posts"] > 0:
+            return True
+    with _min_locks_guard:
+        return any(l.locked() for l in _min_locks.values())
+
+
 def _reload_watch(server):
     """Worker-side auto-reload: watch serve.py plus every repo .py THIS process imported, and when
-    a change has SETTLED (a half-written save must not trigger) with nothing in flight, exit with
-    _RELOAD_EXIT so the pid-stable supervisor respawns us on the new code — same tracked parent,
-    same port. Replaces the old 'detached child taskkills the parent' scheme, which churned pids
-    and orphaned processes under an external process manager (the --no-reload / stale-code debt)."""
+    a change has SETTLED (a half-written save must not trigger) and no WRITE is in flight (reads may
+    only delay it, see _writes_in_flight), exit with _RELOAD_EXIT so the pid-stable supervisor
+    respawns us on the new code — same tracked parent, same port. Replaces the old 'detached child
+    taskkills the parent' scheme, which churned pids and orphaned processes under an external process
+    manager (the --no-reload / stale-code debt)."""
     me = Path(__file__).resolve()
     root = str(me.parent.parent)
 
@@ -1052,6 +990,7 @@ def _reload_watch(server):
 
     base = snap()
     pending = None
+    reads_since = None                               # when we first started waiting on in-flight reads for THIS reload
     while True:
         time.sleep(2)
         cur = snap()
@@ -1060,14 +999,20 @@ def _reload_watch(server):
             base.setdefault(p, t)                    # modules imported after start join the baseline quietly
         if not changed:
             pending = None
+            reads_since = None
             continue
         if pending != cur:                           # first sighting (or still being written): wait one more tick
             pending = cur
             continue
+        if _writes_in_flight():
+            continue                                 # never cut a write; re-check next tick
         with _hb_lock:
-            busy = _hb["active"] > 0 or _refresh_lock.locked()
-        if busy:
-            continue
+            reads = _hb["active"] > 0
+        if reads:
+            reads_since = reads_since or time.time()
+            if time.time() - reads_since < READ_GRACE:
+                continue                             # let reads drain — bounded, so a polled slow endpoint can't veto the reload forever
+            print(f"reloading with {_hb['active']} read request(s) still in flight (waited {READ_GRACE:.0f}s; reads are idempotent).")
         print("code changed on disk (" + ", ".join(sorted(p.name for p in changed)) + ") - reloading the worker.")
         try:
             server.shutdown()                        # end serve_forever cleanly (release the socket) before we go
