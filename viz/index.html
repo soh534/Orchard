@@ -2526,9 +2526,12 @@ const ensureMonthly = tk => _monthlyS.ensure(tk);
 // ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
 // This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
-const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res) = whole history; intraday asks (tk,res,start,end,eth) = a day window
-  (tk, res, a, b, eth) => "/candles?ticker=" + encodeURIComponent(tk) + "&res=" + res
-                        + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : ""),
+const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index
+  (tk, res, a, b, eth) => {
+    const s = INSTR[tk];
+    if (s && s.synth) { return "/candles?group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (b ? "&end=" + b : ""); }
+    return "/candles?ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "");
+  },
   d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [] }),
   (tk, res) => {                                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
@@ -4613,7 +4616,8 @@ function _syncFollow() {                           // "if sync windows is checke
 function renderCandles(t, bv, inst, a, b, yLock, note) {
   _shownBv = bv;                                    // the chart's ONE bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
   const px = inst.px;
-  const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && !!(inst.h && inst.l), useCurves = vm === "curves" && !!(inst.h && inst.l);
+  const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
+  const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && hasHL, useCurves = vm === "curves" && hasHL;
   const labelArr = bvLabels(bv);
   const subDaily = bv.n > 0 && bv.candles[0].t != null;   // sub-daily candles carry their timestamp -> pins keep exact-bucket fidelity across bar sizes
   const pinCb = bar => togglePin({ d0: bv.dateIndexOf(bar), d1: bv.dateIndexOf(bar), ts: subDaily ? bv.candles[bar].t : null });
@@ -4624,7 +4628,8 @@ function renderCandles(t, bv, inst, a, b, yLock, note) {
   priceOpts.xlabels = labelArr; priceOpts.yLock = yLock; priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   _spx = plotPane($("priceChart"), a, b, priceOpts);
-  _svx = inst.vol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb }) : null;
+  const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
+  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
   $("stockBody").querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // indicator layer deferred this pass
   for (const p of BENCH_PANES) { const el = $(p.el); if (el) { el.style.display = "none"; } }
@@ -4635,7 +4640,7 @@ function drawStock(t, i, a, b, legs, adds) {
   if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
-  const inst = chartInst(t); if (!inst || !inst.px) { return; }   // metadata + daily context (name/earn/sector); the CANDLES the panes draw come only from /candles via renderCandles
+  const inst = chartInst(t); if (!inst || !chartable(t)) { return; }   // metadata + daily context (name/earn/sector); the CANDLES the panes draw come only from /candles via renderCandles
   if (inst.synth && isIntraday()) { $("stockInterval").value = "1D"; $("status").textContent = t + ": a group average is built from daily closes — intraday bars n/a (weekly/monthly aggregation works)"; }   // loud reset, never a silent fetch-and-fail for "⌀…" minutes
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
@@ -4661,9 +4666,8 @@ function drawStock(t, i, a, b, legs, adds) {
     ma.title = _onMon ? ("remove " + t + " from the monitor list (researchv2/monitor.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
                       : "add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures (NOT SAVED), never a silent local-only save.";
   }
-  const px = inst.px;
   const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
-  const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && !!(inst.h && inst.l), useCurves = vm === "curves" && !!(inst.h && inst.l);   // candles/hollow/gapless/curves at EVERY zoom level; curves = one O→H→L→C stroke per bar
+  const vm = $("viewMode").value;
   const interval = $("stockInterval").value;    // "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
@@ -5352,10 +5356,14 @@ function _pairBadgeTitle(inst) {
     + " cut is a JUDGMENT inherited from the map's edge threshold — it decides what gets subtracted, so it is the first thing a sensitivity sweep should test.";
 }
 function ownModeKind() { const el = $("ownMode"); if (el && !el.value) { el.value = "raw"; } return el && el.value !== "raw" ? el.value : null; }   // a saved view naming a REMOVED lens (÷sector/÷subsector) leaves the select blank — land it on raw rather than showing an empty box
+function chartable(tk) {                           // can the chart show tk? A loaded record (its candles come from /candles by ticker), or a ⌀ synthetic group (identity only — its candles come from /candles?group= server-computed). The ONE predicate for "the chart can draw this" — the render gate, the panel-open rule and drawStock's guard all read it.
+  const s = tk ? INSTR[tk] : null;
+  return !!(s && (s.px || s.synth));
+}
 function chartInst(t) {                            // the chart's INSTRUMENT: metadata (name/sector/earn/eps) + the daily context the ÷ lenses divide (INSTR = the survivorship-masked member series; the CANDLES the panes draw come from /candles, not from here). The ÷ lenses' client math is the deferred indicator layer — it moves server-side with the rest.
   const base = INSTR[t];
   const kind = ownModeKind();
-  if (base && kind && !isIntraday()) {             // intraday stays raw: dividing daily benchmarks into minute bars would fake precision
+  if (base && base.px && kind && !isIntraday()) {  // intraday stays raw: dividing daily benchmarks into minute bars would fake precision; a synthetic group has no client series to divide (its candles are server-computed)
     if (kind === "rclu") {                         // POINT-IN-TIME peers: a FIXED piece of history. No stockView anywhere in this branch — that
       const N = base.px.length;                    // absence IS the feature; the old branch keyed everything on the viewed window and re-ground
       _pitEnsure();                                // the whole curve on every drag.
@@ -5861,7 +5869,7 @@ function loadView() {
     _intraViewWant = (s.ivw && typeof s.ivw.a === "number") ? { a: s.ivw.a, b: s.ivw.b } : null;   // after _applyView — land on the remembered intraday bars once they load
   }
   if (selectedTicker && !(INSTR[selectedTicker] && INSTR[selectedTicker].px)) {
-    if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking Polygon for "⌀…"
+    if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking the dataset for "⌀…"
     else { fetchTicker(selectedTicker); }           // a session-fetched extra isn't in data.js after a reload — re-fetch it (cache-first) instead of silently showing no chart
   }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
@@ -7273,7 +7281,7 @@ let _dockActiveChart = null;                       // same memory for the CHART 
 let _dockSizes = { mapChart: [0.5, 0.5], main: [0.76, 0.24], mainCm2: [0.34, 0.66], mainCm3: [0.28, 0.5, 0.22] };   // remembered split proportions, reapplied when panels open/close
 let dockLayout = null, _dockKey = "";
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
-  if (id === "chart") { if (sectorsMode) { return true; } const t = selectedTicker || _shownStock; return !!(t && INSTR[t] && INSTR[t].px); }
+  if (id === "chart") { if (sectorsMode) { return true; } return chartable(selectedTicker || _shownStock); }
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
 function dockBuild(open) {                         // canonical tree from which panels are open (Phase 1; drag makes it free-form in Phase 2)
@@ -7471,7 +7479,7 @@ function render() {
   // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
   $("lookbackRow").style.display = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : STRATEGIES[sk].prep.length >= 1)) ? "" : "none";
   const showSide = panelOpen;                    // the panel opens with NO strategy too — the selector lives inside it now, so "none" must be reachable
-  if (selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
+  if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
   const dockPresent = { map: _dockOpen.map, graph: _dockOpen.graph, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, conn: _dockOpen.conn, fund: _dockOpen.fund };
   $("dockMap").classList.toggle("on", dockPresent.map);
@@ -7514,7 +7522,7 @@ function render() {
   const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[bEnd] : CASH;   // "holds now" = at the panel's own window end, not wherever the map slider sits
   if (!stockT && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // baskets hold many names -> no auto-pin (click a holding instead)
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
-  const showStock = !!(stockT && INSTR[stockT] && INSTR[stockT].px);
+  const showStock = chartable(stockT);
   $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
     ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
@@ -8055,21 +8063,16 @@ $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJ
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
 let _fetchWant = null, _fetchErr = null;           // in-flight /series query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
-function chartGroupAvg(name, mem, srcLbl) {        // a treemap group header -> a chartable synthetic instrument: the equal-weight average of the members' closes (daily-rebalanced index, base 100). MEMBERS-ONLY series (the same masked arrays the clustering reads); per-date the mean skips names without data, so early history averages whoever existed — and <2 contributors is an honest null gap, never a 1-stock "average". No volume, no real OHLC (o=h=l=c): ATR-family thresholds degrade to close-to-close range, which is the truth of an average.
+function chartGroupAvg(name, mem, srcLbl) {        // a treemap group header -> a chartable synthetic instrument: the equal-weight average of the members' closes (daily-rebalanced index, base 100), COMPUTED ON THE SERVER (candles.group_candles over the universe-masked member series — the same PIT membership the treemap reads; <2 contributors is an honest null gap, never a 1-stock "average"). The browser holds only the group's IDENTITY (name, members, universe); its candles come from /candles?group= like any other candles. No volume, no real OHLC (o=h=l=c): the intrabar of an average is unknowable.
   mem = (mem || []).filter(t => INSTR[t] && INSTR[t].px);
   if (mem.length < 2) { $("status").textContent = "⌀ " + name + ": fewer than 2 members with data"; return; }
-  const N = dates.length, px = new Array(N).fill(null), insts = mem.map(t => INSTR[t]);
-  let v = null;
-  for (let i = 1; i < N; i++) {
-    let s = 0, c = 0;
-    for (const x of insts) { const a2 = x.px[i - 1], b2 = x.px[i]; if (a2 > 0 && b2 > 0) { s += b2 / a2 - 1; c++; } }
-    if (c >= 2) { if (v == null) { px[i - 1] = 100; v = 100; } v *= 1 + s / c; px[i] = v; }   // base bar = 100 at the first date with >=2 priced members; a mid-history coverage gap pauses compounding and resumes from the held level
-  }
   const key = "⌀" + name;                     // membership is a SNAPSHOT at click time — re-clicking the header after a window change rebuilds it
+  const set = $("mapUniverse").value;         // the universe whose per-day membership masks the members' series on the server
+  for (const k of Object.keys(_candleS.map)) { if (k.startsWith(key + "|")) { delete _candleS.map[k]; } }   // a re-click may carry a different member set: refetch, never serve the previous snapshot's candles under the same key
   INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · members-only series",
-                 sector: srcLbl ? "co-move" : name, px, o: px.slice(), h: px.slice(), l: px.slice(),
-                 vol: null, vw: null, mfm: null, earn: [], extra: true, synth: true, members: mem.slice() };
-  _stockKey = "";                                  // same key, new arrays: the redraw memo must not eat the rebuild
+                 sector: srcLbl ? "co-move" : name, px: null, o: null, h: null, l: null, vol: null, vw: null, mfm: null,
+                 earn: [], extra: true, synth: true, members: mem.slice(), set };
+  _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
   chartAtCursor(key);
   $("status").textContent = "⌀ " + name + " — equal-weight avg of " + mem.length + ": " + mem.join(" ");
 }
