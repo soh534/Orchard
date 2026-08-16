@@ -27,6 +27,7 @@ MIN_OBS = 30       # need this many observed sessions to judge liquidity
 
 _ds = {"mtime": None}
 _slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset mtime
+_mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
 
 
 def _load():
@@ -39,6 +40,7 @@ def _load():
     _ds.update(mtime=mt, buf=BIN.read_bytes(), recs=man["members"], dates=man["dates"],
                scales=man["scales"], null=man["null"], fields=man["fields"])
     _slice_cache.clear()
+    _mask_cache.clear()
     return _ds
 
 
@@ -78,9 +80,22 @@ def umask(ds, m, kind, floor):
     # have no honest eps, so they pollute the sector-median P/E (and every cross-sectional derivation).
     # This is the TYPE filter the curated static build applied, now living server-side in the ONE
     # umask so /universe slices and /derive pools can never diverge.
+    #
+    # MEMOIZED: this is the only costly membership path (a trailing-63d rolling-median $-volume), and
+    # it is recomputed for all 24k records on every /universe slice AND every /derive pool-build. Left
+    # uncached it dominates a cold expanded compute (~4.5s) — and that pool-build runs before the
+    # instrumented progress loop, so the "computing" bar sits frozen through it. Cache per dataset
+    # version (cleared in _load on mtime change) so the median is paid once, then reused as a dict hit.
+    ck = (m["t"], float(floor))
+    hit = _mask_cache.get(ck)
+    if hit is not None:
+        return hit
     if not (m.get("type") in ("CS", "ADRC") or m.get("kind") == "commodity"):
-        return np.zeros(w, dtype=bool)
-    return _expanded_mask(ds, m, floor).astype(bool)
+        mask = np.zeros(w, dtype=bool)
+    else:
+        mask = _expanded_mask(ds, m, floor).astype(bool)
+    _mask_cache[ck] = mask
+    return mask
 
 
 def _build_wire(ds, items):
@@ -105,14 +120,22 @@ def _build_wire(ds, items):
     return struct.pack("<I", len(mj)) + mj + bytes(blob)
 
 
-def slice_universe(kind="sp500", floor=50e6):
-    """Return the compact wire blob for a universe. kind: sp500 | expanded | full."""
+def slice_universe(kind="sp500", floor=50e6, progress=None):
+    """Return the compact wire blob for a universe. kind: sp500 | expanded | full.
+    `progress(done, total)` (optional) is called through the membership loop so a cold slice — whose
+    expanded umask cost (~4.4s) is paid BEFORE the first response byte — can report a real bar over
+    that time-to-first-byte, instead of the download bytes-bar sitting frozen at 0. Kept as a callback
+    so this module stays pure slicing; serve.py binds it to the /progress registry."""
     ds = _load()
     ckey = (kind, float(floor))
     if ckey in _slice_cache:
         return _slice_cache[ckey]
     items = []
-    for m in ds["recs"]:
+    recs = ds["recs"]
+    N = len(recs)
+    for k, m in enumerate(recs):
+        if progress is not None and (k & 255) == 0:
+            progress(k, N)
         mask = umask(ds, m, kind, floor)
         if mask.any():                                                 # in this universe on at least one day
             items.append((m, mask))

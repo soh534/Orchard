@@ -2,9 +2,9 @@
 <meta charset="utf-8">
 <title>Orchard</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
-<script>document.write('<scr' + 'ipt src="data.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
+<!-- data.js RETIRED: the app boots by querying the server (/universe + /series + /drawdowns over the one dataset.bin) — see boot() at the bottom of the main script. -->
 <script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
-<script>document.write('<scr' + 'ipt src="subsectors.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- curated peer groups (the GICS depth data.js lacks) -->
+<script>document.write('<scr' + 'ipt src="subsectors.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- curated peer groups (GICS depth) -->
 
 <script>document.write('<scr' + 'ipt src="breakout_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the breakout study's replay trades; 404 is fine (strategy just sits flat) -->
 <script>document.write('<scr' + 'ipt src="dvolspike_green_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the GREEN $vol-spike study's replay trades (researchv2/dvolspike_green_study.py --emit-trades); 404 is fine -->
@@ -72,6 +72,13 @@
   .ddband:hover { background: rgba(242,69,90,.36); }
   #tlmarker { position: absolute; top: 0; height: 100%; width: 1px;
               background: #e6e6e6; pointer-events: none; }
+  /* ONE reusable progress indicator (setBar): determinate fills to a real fraction; indeterminate
+     runs a moving stripe so "progressing vs stuck" is always visible. */
+  .pbar { position: relative; height: 4px; border-radius: 3px; background: #20242b; overflow: hidden; margin: 2px 0; }
+  .pbar-fill { position: absolute; top: 0; left: 0; height: 100%; background: #e0a52e; border-radius: 3px; transition: width .15s; }
+  .pbar-fill.indet { width: 34%; animation: pbar-slide 1.05s ease-in-out infinite; }
+  @keyframes pbar-slide { 0% { left: -34%; } 100% { left: 100%; } }
+  .pbar-label { font-size: 11px; color: #8a93a0; }
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: #cfd6de; font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; }   /* glyphs are hit-testable: header text is the ⌀-average click target (pointer-events:none here silently ate every human click while synthetic-dispatch checks passed) */
@@ -311,7 +318,7 @@
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name over the chosen window (grouped daily bars; ≥$2 price, ≥$2M/day). Cap tiers use a monthly-refreshed market-cap map (built once from Polygon, ~2–3 min the first time): nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
     <span id="rankInfo" style="color:#6b7480;font-size:10px"></span>
   </div>
-  <div id="rankProg" style="flex:0 0 auto;height:3px;background:#20242b;display:none"><div id="rankProgFill" style="height:100%;width:0%;background:#e0a52e;transition:width .15s"></div></div>
+  <div id="rankProg" style="flex:0 0 auto;display:none;padding:1px 2px"></div>
   <div id="rankBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
 </div>
 <div id="eventspane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
@@ -424,12 +431,14 @@
 <div id="tip"></div>
 
 <script>
-const D = window.MARKET_DATA;
-const stocks = D.stocks, dates = D.dates, extras = D.extras || [];   // extras = chart-only watchlist names (NOT in the treemap or the strategy universe)
-const _permWatch = new Set(D.watch || extras.map(s => s.t));   // the ONE watchlist: researchv2/watchlist.txt (git-synced, machine- and port-independent). S&P members included — baked into data.js as D.watch, synced live from the server below. Session-fetched extras are NOT in here until "☆ watchlist" persists them.
-fetch("/watchlist").then(r => r.json()).then(d => { if (d.names) { _permWatch.clear(); for (const t of d.names) { _permWatch.add(t); } renderWatchlist(); } }).catch(() => {});   // the server file is AUTHORITATIVE — REPLACE the baked list (don't union), so an add AND a remove both survive a browser refresh without waiting for the nightly data.js rebuild
-const _permMon = new Set();                        // the monitor list: researchv2/monitor.txt — names being stalked for an entry; server-only (never baked into data.js), the sync below is the sole source
-fetch("/monitor").then(r => r.json()).then(d => { if (d.names) { _permMon.clear(); for (const t of d.names) { _permMon.add(t); } renderWatchlist(); } }).catch(() => {});
+// ONE data source: the app QUERIES the server at boot for its universe + benchmarks + derivations
+// (viz/serve.py slices/derives the single dataset.bin) — no synchronous data.js dump. These globals
+// are declared here (as `let`, not const) so the classic sidecar scripts selftest.js / parity.js still
+// resolve them in the shared global scope; boot() at the bottom of this script assigns them once the
+// fetches land, then runs the (relocated) data-dependent init + the first render. _permMon is
+// data-independent (server-synced inside boot).
+let D, stocks, dates, extras, _permWatch, BENCH, INSTR, _dayIdx;
+const _permMon = new Set();
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
 // not posted by Polygon yet (a refresh keeps retrying), red = the last Polygon check errored.
@@ -518,19 +527,18 @@ function _checkDataStatus() {                        // the GEV July-22 lesson: 
     }
   }).catch(() => { _dsSeen = false; renderDataStatus(); });   // server-down must be VISIBLE — the empty catch here is exactly why 5 stale sessions showed no signal at all
 }
-renderDataStatus();                                  // paint the page's OWN verdict before the network answers (works from file:// too)
-_checkDataStatus(); setInterval(_checkDataStatus, 180000);
+// renderDataStatus() / _checkDataStatus() run in boot() — they read `dates`, which loads there now.
 try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
-// benchmark instruments the engine can "hold" but that aren't treemap boxes (e.g. the index)
-const BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};  // o = SPY open (open-to-open, like the strategies)
-const INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } for (const s of extras) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);   // extras are chartable/searchable but never treemap boxes
+// BENCH (index instruments the engine can "hold" but that aren't treemap boxes) + INSTR (every
+// chartable/searchable name) are built in boot() after the /universe + /series fetches land — the
+// globals are declared at the top of this script.
 
 // --- EXPANDED UNIVERSE: a slice of the ONE dataset the server derives from, decoded on demand ---
 // Fetched from /universe?set=expanded (dataset_query.slice_universe over the SAME umask the
 // server's cross-sectional derivations use) — real eps, real membership, no separate static build.
 // Builds the SAME INSTR shape the app already uses, so downstream code can't tell whether a
 // (the S&P default never pays the ~100MB cost).
-let EXP = null, _expLoading = null;
+let EXP = null, _expLoading = null, _expDownloading = false;   // _expDownloading: render() leaves #status to the download bar while the ~100MB stream is in flight
 function loadExpanded() {
   if (EXP) { return Promise.resolve(EXP); }
   if (_expLoading) { return _expLoading; }
@@ -538,25 +546,33 @@ function loadExpanded() {
   // from (/universe?set=expanded = dataset_query.slice_universe over the SAME umask the P/E medians,
   // rscrowd, etc. use). Real eps, real membership, no separate static build — so the tiles and the
   // server's cross-sectional derivations can never diverge (the expanded-P/E-multiplier bug's root).
-  _expLoading = fetch("/universe?set=expanded").then(r => r.arrayBuffer()).then(buf => {
-    const dv = new DataView(buf), mlen = dv.getUint32(0, true);
-    const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, mlen)));
-    const base = 4 + mlen, N = man.dates.length, NULL = man.null, SC = man.scales, out = {};
-    for (const m of man.members) {
-      const inst = { t: m.t, name: m.name, sector: m.sector, type: m.type, kind: m.kind,
-                     shares: m.shares, mcap: m.mcap, eps: m.eps, earn: [], expanded: true };
-      for (const fld of man.fields) {
-        const o = m.off[fld], a = new Int32Array(buf, base + o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
-        for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
-        inst[fld] = full;
-      }
-      inst.mfm = inst.h.map((h, i) => { const l = inst.l[i], c = inst.px[i]; return (h != null && l != null && c != null && h > l) ? ((c - l) - (h - c)) / (h - l) : null; });
-      out[m.t] = inst;   // membership on a day = that day's fields are present (the umask masked non-members to NULL) — no baked in_expanded flag
+  _expLoading = (async () => {
+    _expDownloading = true;
+    // Phase A — time-to-first-byte: the server computes the slice (cold expanded umask ~4.4s) BEFORE it
+    // can send Content-Length, so poll its /progress and fill the bar over that wait (else it sits at 0).
+    const jb = _startJobBar($("status"), "preparing the expanded universe");
+    let r;
+    try { r = await fetch("/universe?set=expanded&job=" + jb.job); }   // ~100MB — STREAM it so the download shows a real bytes-received/total bar (server sends Content-Length)
+    finally { jb.stop(); }                                            // headers received => slice compute done; hand the bar to the byte stream
+    // Phase B — streaming the body: fill from real bytes-received / Content-Length.
+    const total = +(r.headers.get("Content-Length") || 0), t0 = performance.now();
+    const reader = r.body.getReader(), chunks = []; let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) { break; }
+      chunks.push(value); received += value.length;
+      setBar($("status"), total ? { label: "loading the expanded universe", done: received, total }
+                                 : { label: "loading the expanded universe", since: t0 });   // real progress: server bytes, not a guess
     }
+    const bytes = new Uint8Array(received); let off = 0;
+    for (const c of chunks) { bytes.set(c, off); off += c.length; }
+    _expDownloading = false;
+    setBar($("status"), null);                                       // download done; the treemap render's compute bar takes over
+    const out = _decodeSlice(bytes.buffer).inst;                     // ONE decoder, shared with boot()
+    for (const t in out) { out[t].expanded = true; if (!INSTR[t]) { INSTR[t] = out[t]; } }   // membership per day = fields present (umask); chart-only extras fold into INSTR, never stocks
     EXP = out;
-    for (const t in out) { if (!INSTR[t]) { INSTR[t] = out[t]; } }   // make expanded-only names (commodities, non-index growth) chartable/searchable — S&P names keep their data.js copy for now (until data.js is retired into this one array)
     return out;
-  });
+  })();
   return _expLoading;
 }
 // ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
@@ -728,9 +744,10 @@ function deriveGet(name, set, i, w) {              // -> {ticker: value|{v,c}} o
   if (k in _deriveCache) { return _deriveCache[k]; }
   if (!_deriveBusy[k]) {
     _deriveBusy[k] = true;
-    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}`)
-      .then(r => r.json()).then(d => { delete _deriveBusy[k]; _deriveCache[k] = d.values || {}; render(); })
-      .catch(() => { delete _deriveBusy[k]; });
+    const jb = _startJobBar($("status"), "computing on the server");   // fills #status from the server's real compute progress (concurrent size+color: whichever kicks first owns the bar; render() defers via host._jobPoll)
+    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}&job=${jb.job}`)
+      .then(r => r.json()).then(d => { delete _deriveBusy[k]; _deriveCache[k] = d.values || {}; jb.stop(); render(); })
+      .catch(() => { delete _deriveBusy[k]; jb.stop(); });
   }
   return null;
 }
@@ -768,10 +785,11 @@ function rankRowsGet(univ, i, W) {                 // rank/List general-path row
   if (k in _rankSrv) { return _rankSrv[k]; }
   if (!_rankSrvBusy[k]) {
     _rankSrvBusy[k] = true;
-    const url = isWatch ? `/derive?name=rankrows&names=${encodeURIComponent(nm)}&i=${i}&w=${W}`
-                        : `/derive?name=rankrows&set=sp500&i=${i}&w=${W}`;
-    fetch(url).then(r => r.json()).then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.values || {}; _rankSrvSeq++; render(); })
-      .catch(() => { delete _rankSrvBusy[k]; });
+    const jb = _startJobBar($("rankInfo"), "computing the leaderboard");   // fills #rankInfo from the server's real per-name progress
+    const url = (isWatch ? `/derive?name=rankrows&names=${encodeURIComponent(nm)}&i=${i}&w=${W}`
+                         : `/derive?name=rankrows&set=sp500&i=${i}&w=${W}`) + `&job=${jb.job}`;
+    fetch(url).then(r => r.json()).then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.values || {}; jb.stop(); _rankSrvSeq++; render(); })
+      .catch(() => { delete _rankSrvBusy[k]; jb.stop(); });
   }
   return null;
 }
@@ -788,8 +806,60 @@ setInterval(() => snapTick(false), 15000);         // no-op unless the today win
 
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
-$("slider").max = dates.length - 1;
-$("slider").value = dates.length - 1;
+// ($("slider") range is set in boot() once `dates` has loaded)
+
+// ONE reusable progress indicator — answers "is it progressing or stuck?". Real fraction where the
+// source knows it (download bytes, N-of-M scans), a moving stripe + elapsed seconds where it doesn't.
+//   setBar(host, { label, done, total })  determinate  ->  fill done/total, "label · done/total"
+//   setBar(host, { label, frac })         determinate  ->  fill frac (0..1), "label · NN%"
+//   setBar(host, { label, since })        indeterminate ->  moving stripe + ticking "label · 12s" (since = performance.now())
+//   setBar(host, null)                    clear (host returns to plain textContent)
+function setBar(host, o) {
+  if (!host) { return; }
+  if (host._barTick) { clearInterval(host._barTick); host._barTick = null; }   // per-host ticker: bars never fight
+  if (!o) { host.textContent = ""; return; }
+  const paint = () => {
+    let frac = o.frac;
+    if (frac == null && o.total) { frac = (o.done || 0) / o.total; }
+    const pct = frac == null ? null : Math.max(0, Math.min(1, frac));
+    const elapsed = o.since != null ? Math.round((performance.now() - o.since) / 1000) : null;
+    const tail = o.total != null ? " · " + (o.done || 0) + "/" + o.total
+               : pct != null ? " · " + Math.round(pct * 100) + "%"
+               : elapsed != null ? " · " + elapsed + "s" : "";
+    host.innerHTML = `<div class="pbar"><div class="pbar-fill${pct == null ? " indet" : ""}"${pct != null ? ` style="width:${(pct * 100).toFixed(1)}%"` : ""}></div></div>`
+                   + `<div class="pbar-label">${(o.label || "")}${tail}</div>`;
+  };
+  paint();
+  if (o.since != null && o.frac == null && o.total == null) { host._barTick = setInterval(paint, 1000); }   // elapsed counter ticks so the wait visibly moves
+}
+let _mapWaitSince = 0;                              // when the current treemap server-compute wait began (for the elapsed counter); 0 = not waiting
+// Fill a bar from the SERVER's own compute progress: send a job id with the derivation request, poll
+// /progress?job= (a concurrent endpoint) and fill `host` with the real done/total the compute reports.
+// Falls back to elapsed until the loop starts reporting. host._jobPoll marks an active poll (so render()
+// leaves that host alone). Returns { job, stop }.
+let _jobN = 0;
+function _startJobBar(host, label) {
+  const job = "j" + (++_jobN), t0 = performance.now();
+  let stopped = false, myTimer = null;                                                // each poll owns its OWN timer — never touch a sibling's
+  host._jobActive = (host._jobActive || 0) + 1;                                       // count of live polls on this host: the treemap fires size+color concurrently, and a fast size derive finishing must NOT kill the slow color derive's poll (the frozen-INDET bug). render() defers to the bar while any poll is live.
+  host._jobPoll = true;
+  const tick = () => {
+    if (stopped) { return; }
+    fetch("/progress?job=" + job).then(r => r.json()).then(p => {
+      if (stopped) { return; }
+      if (p && p.total) { setBar(host, { label, done: p.done, total: p.total }); }   // REAL fill from the server loop
+      else { setBar(host, { label, since: t0 }); }                                    // not reporting yet -> honest elapsed
+    }).catch(() => {}).finally(() => { if (!stopped) { myTimer = setTimeout(tick, 300); } });
+  };
+  myTimer = setTimeout(tick, 0);
+  return { job, stop() {
+    if (stopped) { return; }
+    stopped = true;
+    if (myTimer) { clearTimeout(myTimer); myTimer = null; }                           // clear ONLY this poll's timer
+    host._jobActive = Math.max(0, (host._jobActive || 1) - 1);
+    if (!host._jobActive) { host._jobPoll = null; }                                   // last poll gone -> render() reclaims #status
+  } };
+}
 
 const svg = d3.select("#map");
 const tip = $("tip");
@@ -2463,18 +2533,39 @@ function cmfFineSeries(min, agg, N) {        // CMF over N DISPLAYED candles, bu
 // One contract: store.map[key] = {loading:true} | {err:"..."} | land(payload); store.seq bumps on
 // EVERY arrival (success or error — progress must never stick on a failed name); onLand runs after
 // either. Consumers keep reading the map synchronously; ensure() is idempotent per key.
-function lazyStore(urlOf, land, onLand) {
+function lazyStore(urlOf, land, onLand, opts) {
+  const useProg = !!(opts && opts.progress);   // opt-in: send a job id, poll /progress while in flight, fill the entry's .prog so a slow fetch shows a REAL bar (not a fake sweep) — used by the off-exchange minute fetch
   const st = { map: {}, seq: 0 };
-  const settle = (key, val, args) => { st.map[key] = val; st.seq++; if (onLand) { onLand(...args); } };
+  const settle = (key, val, args) => {
+    const old = st.map[key];
+    if (old && old._poll) { clearTimeout(old._poll); old._poll = null; }   // stop this key's progress poll
+    st.map[key] = val; st.seq++; if (onLand) { onLand(...args); }
+  };
   st.ensure = (...args) => {
     const key = args.join("|");
     const hit = st.map[key];
     if (hit) { return hit; }
-    st.map[key] = { loading: true };
-    fetch(urlOf(...args)).then(r => r.json())
+    const entry = { loading: true };
+    st.map[key] = entry;
+    let url = urlOf(...args);
+    if (useProg) {
+      const job = "lz" + (++_jobN);
+      url += (url.includes("?") ? "&" : "?") + "job=" + job;
+      const tick = () => {
+        if (st.map[key] !== entry) { return; }                              // settled -> stop polling
+        fetch("/progress?job=" + job).then(r => r.json()).then(p => {
+          if (st.map[key] !== entry) { return; }
+          if (p && p.total && (!entry.prog || entry.prog.done !== p.done)) {  // only re-render when done advances
+            entry.prog = { done: p.done, total: p.total }; st.seq++; if (onLand) { onLand(...args); }
+          }
+        }).catch(() => {}).finally(() => { if (st.map[key] === entry) { entry._poll = setTimeout(tick, 300); } });
+      };
+      entry._poll = setTimeout(tick, 200);
+    }
+    fetch(url).then(r => r.json())
       .then(d => settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args))
       .catch(e => settle(key, { err: String(e).slice(0, 80) }, args));
-    return st.map[key];
+    return entry;
   };
   return st;
 }
@@ -2482,7 +2573,8 @@ const _rankRerender = pfx => { if (_dockOpen && _dockOpen.rank && $("rankMetric"
 const _cmfFlowS = lazyStore(   // ticker|start|end -> { map: Map(date -> [mfv, vol]) }; per-session minute sums
   (tk, a, b) => "/cmfflow?ticker=" + encodeURIComponent(tk) + "&start=" + a + "&end=" + b + "&eth=0",
   d => { const m = new Map(); for (const row of d.flow) { m.set(row.d, [row.mfv, row.vol]); } return { map: m }; },
-  () => { redrawStock(); _rankRerender("offex"); });   // off-exchange List: fill in as each name's flow lands
+  () => { _stockKey = ""; redrawStock(); _rankRerender("offex"); },   // clear the redraw memo so each progress advance (and the final land) actually REPAINTS the volume pane — else the bar freezes at its first-drawn value (the redraw key doesn't include flow state)
+  { progress: true });   // the chart's off-exchange loading bar fills from the server's months-done (viz/polygon_minute.session_flow -> /progress)
 const _cmfFlow = _cmfFlowS.map;
 const ensureCmfFlow = (tk, aDate, bDate) => _cmfFlowS.ensure(tk, aDate, bDate);
 const _offexFlowS = lazyStore( // ticker|start|end -> { rows: [{d, lit, daily}] }; cap-tier off-exchange scan (names OUTSIDE data.js -> daily denominator from /offexflow, not INSTR)
@@ -2497,6 +2589,48 @@ const _monthlyS = lazyStore(   // ticker -> { m: [{d:"YYYY-MM", c}] }; ~30y comp
   () => _rankRerender("lema200m"));
 const _monthly = _monthlyS.map;
 const ensureMonthly = tk => _monthlyS.ensure(tk);
+// THE client candle provider (L1 foundation): fetch /candles at a resolution, cache, and hand it to the
+// ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
+// This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
+// "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
+const _candleS = lazyStore(
+  (tk, res) => "/candles?ticker=" + encodeURIComponent(tk) + "&res=" + res,
+  d => ({ res: d.res, candles: d.candles || [] }),
+  () => { _stockKey = ""; redrawStock(); },           // re-render when candles land (harmless until the render path consumes it)
+  { progress: true });
+const ensureCandles = (tk, res) => _candleS.ensure(tk, res);
+function candlesToGlobal(candles) {                   // daily /candles (each carries di = global dates[] index) -> global-axis arrays, the SAME shape INSTR exposes (px/o/h/l/vol/vw), so the daily render is source-agnostic
+  const n = dates.length;
+  const o = new Array(n).fill(null), h = new Array(n).fill(null), l = new Array(n).fill(null),
+        px = new Array(n).fill(null), vol = new Array(n).fill(null), vw = new Array(n).fill(null),
+        offEx = new Array(n).fill(null);
+  for (const c of candles) {
+    const i = c.di;
+    if (i == null || i < 0 || i >= n) { continue; }
+    o[i] = c.o; h[i] = c.h; l[i] = c.l; px[i] = c.c; vol[i] = c.v; vw[i] = c.vw;
+    if (c.offExchFrac != null) { offEx[i] = c.offExchFrac; }
+  }
+  return { o, h, l, px, vol, vw, offEx };
+}
+// THE normalizer the single render path consumes: any /candles response (1D..1M, 1m..4h) -> the ONE
+// barsView shape (n, bar-space o/h/l/c/v/vw/mfm, labelAt, dateIndexOf->global). Resolution differences
+// live HERE and only here; renderCandles below is resolution-blind. c = close, v = millions of shares.
+function barsViewFromCandles(cd) {
+  const cs = cd.candles || [], n = cs.length;
+  const o = new Array(n), h = new Array(n), l = new Array(n), c = new Array(n),
+        v = new Array(n), vw = new Array(n), mfm = new Array(n), di = new Array(n), lab = new Array(n),
+        offEx = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const k = cs[i];
+    o[i] = k.o; h[i] = k.h; l[i] = k.l; c[i] = k.c; v[i] = k.v; vw[i] = k.vw;
+    mfm[i] = (k.h != null && k.l != null && k.c != null && k.h !== k.l) ? ((k.c - k.l) - (k.h - k.c)) / (k.h - k.l) : null;
+    di[i] = (k.di != null) ? k.di : dateIdx(_etParts(k.t).date);   // daily/weekly/monthly carry di; intraday -> ET-date lookup (same as barsView)
+    lab[i] = (k.label != null) ? k.label : k.date;                  // intraday: HH:MM label; daily family: the date
+    offEx[i] = (k.offExchFrac != null) ? k.offExchFrac : null;
+  }
+  return { kind: "candles", res: cd.res, n, o, h, l, c, v, vw, mfm, offEx,
+           labelAt: i => lab[i], dateIndexOf: i => di[i], candles: cs };
+}
 function wilderRSI(cl, n) {                          // standard Wilder RSI over a chronological close series -> the LAST value (null if too short)
   if (cl.length < n + 1) { return null; }
   let g = 0, l = 0;
@@ -3092,15 +3226,17 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.vpLoading) { svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 8).attr("text-anchor", "end").attr("fill", "#6b7480").attr("font-size", 9).text(opts.vpLoading); }
   if (opts.offexNote) {                             // volume pane: don't leave a scrub-back silently plain — say the off-exchange (amber) cap is still fetching per-minute volume, or that it failed
     const load = opts.offexNote === "loading";
-    const nt = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 10).attr("text-anchor", "end").attr("fill", load ? "#e0a52e" : "#6b7480").attr("font-size", 9).text(load ? "⟳ loading off-exchange volume…" : "off-exchange volume unavailable");
+    const prog = load ? opts.offexProg : null;       // {done,total} months from the server (/progress) -> a REAL fill; absent -> indeterminate sweep
+    const frac = (prog && prog.total) ? Math.max(0, Math.min(1, prog.done / prog.total)) : null;
+    const nt = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 10).attr("text-anchor", "end").attr("fill", load ? "#e0a52e" : "#6b7480").attr("font-size", 9)
+      .text(load ? ("⟳ loading off-exchange volume" + (frac != null ? " · " + prog.done + "/" + prog.total + " mo" : "…")) : "off-exchange volume unavailable");
     const nb = nt.node().getBBox();
     if (nb.width > 0) { svg.insert("rect", () => nt.node()).attr("x", nb.x - 3).attr("y", nb.y - 2).attr("width", nb.width + 6).attr("height", nb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85); }
     if (load) {
       nt.append("title").text("fetching per-minute volume to split off-exchange (dark pool / block cross / retail internalization) from the lit tape");
-      const bw = 120, fw = 38, bx = W0 - pr - 2 - bw, by = pt + 16;
+      const bw = 120, bx = W0 - pr - 2 - bw, by = pt + 16;
       svg.append("rect").attr("x", bx).attr("y", by).attr("width", bw).attr("height", 3).attr("rx", 1.5).attr("fill", "#20242b");   // track
-      svg.append("rect").attr("x", bx).attr("y", by).attr("width", fw).attr("height", 3).attr("rx", 1.5).attr("fill", "#e0a52e")    // indeterminate sweep: one fetch, no true % — shows activity
-         .append("animate").attr("attributeName", "x").attr("values", bx + ";" + (bx + bw - fw) + ";" + bx).attr("dur", "1.3s").attr("repeatCount", "indefinite");
+      svg.append("rect").attr("x", bx).attr("y", by).attr("width", Math.max(2, bw * (frac || 0))).attr("height", 3).attr("rx", 1.5).attr("fill", "#e0a52e");   // DETERMINATE fill: months fetched / total (server-reported); before the first report it's a 2px nub — the left-right sweep is gone entirely
     }
   }
   if (opts.noteTL) {                               // in-flight notice, top-LEFT: the top-right slot belongs to the profile headline (the extension hint used to overprint the ledger's P&L line there — read as flicker)
@@ -4028,7 +4164,7 @@ function barsView(kind, src, min) {                 // ONE normalized shape over
            labelAt: i => src.label[i], dateIndexOf: i => dateIdx(_etParts(min.t[src.mi[i]]).date), inst: null };
 }
 let _pin = null;                                   // pinned bar column (click a bar in ANY pane): canonical DAY-SPACE span { d0, d1, ts } — survives ticker AND bar-size switches (it re-maps onto whatever chart is showing); clicking the same column clears
-const _dayIdx = new Map(dates.map((d, i) => [d, i]));
+// _dayIdx (date -> index map) is built in boot() (declared at the top of this script)
 function togglePin(cand) {
   _pin = (_pin && _pin.d0 === cand.d0 && _pin.d1 === cand.d1 && _pin.ts === cand.ts) ? null : cand;
   _stockKey = ""; redrawStock();
@@ -5033,10 +5169,11 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
   if ($("showTrend").checked) { opts.ribbon = trendRibbonView(agg.c, a, b); }
   _selCtx = { a, b, si: agg.si, n: agg.n };        // selection-zoom mapping: weekly/monthly pane bar -> first daily index
   _spx = plotPane($("priceChart"), a, b, opts);
-  let _onExchW = null, _offexNoteW = null;         // weekly/monthly: on-exchange portion = the minute volume summed within each bucket, vs the bucket's consolidated total
+  let _onExchW = null, _offexNoteW = null, _offexProgW = null;   // weekly/monthly: on-exchange portion = the minute volume summed within each bucket, vs the bucket's consolidated total
   { const _wa = dates[Math.max(0, agg.si[Math.max(0, a)] || 0)], _wb = dates[Math.min(dates.length - 1, (b + 1 < agg.n ? agg.si[b + 1] - 1 : dates.length - 1))];
     const _vf = ensureCmfFlow(inst.t, _wa, _wb), _va = volArr(agg.v, agg.vw, agg.c);
     _offexNoteW = _vf.loading ? "loading" : (_vf.err ? "err" : null);
+    _offexProgW = (_vf.loading && _vf.prog) ? _vf.prog : null;    // same server-reported months-done -> the MAX/weekly/monthly bar fills too (was missing -> it fell back to the sweep)
     if (_vf.map) {
       _onExchW = _va.map((val, j) => {
         if (val == null) { return null; }
@@ -5047,7 +5184,7 @@ function drawAggDailyPanes(inst, unit, sa, sb) {   // weekly/monthly candles + E
       });
     }
   }
-  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), onExch: _onExchW, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNoteW });
+  _svx = plotPane($("volChart"), a, b, { bars: { arr: volArr(agg.v, agg.vw, agg.c), onExch: _onExchW, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: agg.o, c: agg.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: agg.label, earn, macro, rGutter, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNoteW, offexProg: _offexProgW });
   const _wBarDays = []; for (let j = 0; j < agg.n; j++) { _wBarDays.push([agg.si[j], j + 1 < agg.n ? agg.si[j + 1] : dates.length]); }   // each weekly/monthly bucket -> its span of daily-date indices
   const _wA = Math.max(0, agg.si[Math.max(0, a - 25)] || 0), _wB = Math.min(dates.length - 1, (b + 1 < agg.n ? agg.si[b + 1] - 1 : dates.length - 1));
   buildSubpanes(_aggInst(agg), a, b, { earn, macro, xlabels: agg.label, rGutter, pinSpan, onBarClick: pinCb,
@@ -5075,7 +5212,9 @@ function drawStock(t, i, a, b, legs, adds) {
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
   _ensureFullInst(t);                              // masked member -> background full-history fetch; the chart upgrades in place when it lands
-  const inst = chartInst(t); if (!inst || !inst.px) { return; }
+  let inst = chartInst(t); if (!inst || !inst.px) { return; }
+  const _cd = ensureCandles(t, "1D");              // L1: the chart's daily OHLCV comes from the ONE candle service (/candles), not the client INSTR decode. Identical to INSTR for full-history names; full history for masked ones (the survivorship fix). Metadata (name/earn/sector/pit/pair) stays from chartInst; overlays/signals read inst.* transparently. While loading, this frame uses INSTR and onLand re-renders.
+  if (_cd.candles) { inst = Object.assign({}, inst, candlesToGlobal(_cd.candles)); }
   if (inst.synth && isIntraday()) { $("stockInterval").value = "1D"; $("status").textContent = t + ": a group average is built from daily closes — intraday bars n/a (weekly/monthly aggregation works)"; }   // loud reset, never a silent fetch-and-fail for "⌀…" minutes
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
@@ -5198,10 +5337,11 @@ function drawStock(t, i, a, b, legs, adds) {
     const rGutter = $("showVP").checked && !!inst.h;         // profile on -> split layout: price left, profile in its own right column (every pane reserves it, so bars stay under their candles)
     priceOpts.rGutter = rGutter;
     _spx = plotPane($("priceChart"), sa, sb, priceOpts);
-    let _onExch = null, _offexNote = null;         // split each daily bar into on-exchange (what the minutes captured) + an off-exchange cap (daily consolidated total minus that) — the block/dark/internalized volume made visible
+    let _onExch = null, _offexNote = null, _offexProg = null;   // split each daily bar into on-exchange (what the minutes captured) + an off-exchange cap (daily consolidated total minus that) — the block/dark/internalized volume made visible
     if (inst.vol) {
       const _va = volArr(inst.vol, inst.vw, px), _vf = ensureCmfFlow(t, dates[Math.max(0, sa)], dates[sb]);   // per-SESSION minute volume from the same accessor CMF-fine uses
       _offexNote = _vf.loading ? "loading" : (_vf.err ? "err" : null);   // the off-exchange cap needs this flow — surface the wait/failure instead of a silently plain bar
+      _offexProg = (_vf.loading && _vf.prog) ? _vf.prog : null;          // {done,total} months — the SERVER's count (polygon_minute.bars_range), never recomputed here; the bar fills from it
       if (_vf.map) {
         _onExch = _va.map((val, i) => {
           if (val == null || i < sa || i > sb) { return null; }
@@ -5211,7 +5351,7 @@ function drawStock(t, i, a, b, legs, adds) {
         });
       }
     }
-    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch: _onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNote }) : null;
+    _svx = inst.vol ? plotPane($("volChart"), sa, sb, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch: _onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), earn, macro, rGutter, vlines: sigVlines, shades, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote: _offexNote, offexProg: _offexProg }) : null;
     if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
     buildSubpanes(inst, sa, sb, { sigVlines, earn, macro, rGutter, pinSpan, onBarClick: pinCb,
       residArr: (kind, geo) => ({ arr: residSeries(inst, kind, geo) }),
@@ -6306,9 +6446,8 @@ for (const [k, s] of Object.entries(STRATEGIES)) {
   $("strategy").appendChild(o);
 }
 $("strategy").value = "none";
-$("bktStart").max = dates.length - 1; $("bktStart").value = 0;
-$("bktEnd").max = dates.length - 1; $("bktEnd").value = dates.length - 1;
-let _snapEnd = false, lastA = 0, lastB = dates.length - 1;   // _snapEnd: jump scrubber to end; lastA/B: window before this move (for "fix period")
+// bktStart/bktEnd ranges + lastB are set in boot() once `dates` has loaded.
+let _snapEnd = false, lastA = 0, lastB = 0;   // _snapEnd: jump scrubber to end; lastA/B: window before this move (for "fix period")
 function dateToIdx(str) {                       // snap a calendar date to the nearest trading-day index (on or before)
   if (!str) { return null; }
   if (str <= dates[0]) { return 0; }
@@ -6474,10 +6613,10 @@ const _CAP_TIERS = { nano: [0, 50e6], micro: [50e6, 300e6], small: [300e6, 2e9],
 const OFFEX_TIER_N = 150;   // off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
 let _rankKey = "";
 let _rankAsofI = 0;                                // the cursor date the current rank rows were computed for — stamped onto #rankBody in _rankShow so the selftest waits for THIS date, not a kept stale table
-function _setRankProg(done, total) {               // the off-exchange scan's determinate bar (ready/total names); hidden when idle or complete
+function _setRankProg(done, total, label) {         // determinate scan bar (ready/total names) via the shared component; hidden when idle or complete
   const bar = $("rankProg");
-  if (!total || done >= total) { bar.style.display = "none"; return; }
-  bar.style.display = "block"; $("rankProgFill").style.width = (100 * done / total).toFixed(1) + "%";
+  if (!total || done >= total) { bar.style.display = "none"; setBar(bar, null); return; }
+  bar.style.display = "block"; setBar(bar, { label: label || "computing", done, total });
 }
 function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
@@ -6595,7 +6734,7 @@ function renderRankPanel(i, W) {
       res.push({ t: s.t, name: s.name || s.t, [metric]: noRSI ? dist : rsi, dist, rsi, dvol: nv ? dv / nv : 0, ret: s.px[a] > 0 ? s.px[i] / s.px[a] - 1 : 0, extra: !!s.extra });   // RSI variants rank by oversold-ness; MA-only variants rank by distance from the line
     }
     const tf = base === "lema200m" ? "month" : "week";
-    if (base === "lema200m") { _setRankProg(scanned - pending, scanned); }
+    if (base === "lema200m") { _setRankProg(scanned - pending, scanned, "loading monthly history"); }
     const warnK = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + dates[i] + ", not the latest session" : "";
     _rankShow(res, metric, dir, dates[i] + " · within ±5% of the " + MAN + "-" + tf + " EMA" + (noRSI ? "" : " · daily RSI(14) < 30") + " · " + (univ === "watch" ? "watchlist" : univ === "sp" ? "S&P 500" : "S&P 500 (whole-market / cap-tier N/A — near-EMA needs each name's own history)") + " · " + res.length + " match / " + scanned
       + (pending ? " · loading monthly history " + (scanned - pending) + "/" + scanned + "…" : "") + (failed ? " · " + failed + " unavailable" : "") + (short ? " · " + short + " too young (<" + MAN + " " + tf + "s)" : "") + warnK);
@@ -6649,7 +6788,7 @@ function renderRankPanel(i, W) {
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + db + ", not the latest session" : "";
     const prog = pending ? " · computing 1-min flow " + ready + "/" + top.length + "…" : "";
     const fail = failed ? " · " + failed + " unavailable" : "";
-    _setRankProg(ready, top.length);
+    _setRankProg(ready, top.length, "computing off-exchange 1-min flow");
     _rankShow(res, "offex", dir, da + " → " + db + " · " + W + "d · off-exchange ÷ total volume · " + tier + " cap · top " + top.length + " by $vol" + prog + fail + warn);
     return;
   }
@@ -6673,7 +6812,7 @@ function renderRankPanel(i, W) {
       res.push({ t: s.t, name: s.name || s.t, offex: offEx / tot, dvol: dv / nv, ret: s.px[i] / s.px[a] - 1, extra: !!s.extra });
     }
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — slider at " + dates[i] + ", not the latest session" : "";
-    _setRankProg(ready, ready + pending);
+    _setRankProg(ready, ready + pending, "computing off-exchange 1-min flow");
     _rankShow(res, "offex", dir, dates[a] + " → " + dates[i] + " · " + W + "d · off-exchange ÷ total volume · " + (univ === "watch" ? "watchlist" : "S&P 500") + (pending ? " · computing 1-min flow " + ready + "/" + (ready + pending) + "…" : "") + warn);
     return;
   }
@@ -6689,7 +6828,7 @@ function renderRankPanel(i, W) {
   // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced (parity.js).
   // The browser only maps + sorts + displays them; sort/filter/display stays client (presentation).
   const srv = rankRowsGet(univ, i, W);             // S&P universe, or the watchlist by names
-  if (!srv) { $("rankInfo").textContent = "computing on the server…"; return; }   // fetch in flight -> keep the last table; the land re-renders
+  if (!srv) { if (!$("rankInfo")._jobPoll) { $("rankInfo").textContent = "computing on the server…"; } return; }   // fetch in flight -> the /progress poll fills #rankInfo; keep the last table; the land re-renders
   const cand = [];
   for (const tk in srv) {
     const row = srv[tk]; if (!row) { continue; }
@@ -8091,13 +8230,14 @@ function render() {
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
   let _uni = stocks;                               // the treemap's universe: S&P (default) or the wider $50M set — one company is ONE entry, this just filters which set
+  let _expActive = false;                          // are we ACTUALLY rendering the expanded set (loaded), or the sp500 placeholder while it downloads? the derivation set MUST match _uni
   if ($("mapUniverse").value === "expanded") {
-    if (EXP) { _uni = Object.values(EXP).filter(s => s.px && s.px[i] != null); }   // members on THIS day = data present (the umask masked non-members to NULL), the SAME membership the server's derivations use
-    else { loadExpanded().then(() => render()); }                            // first open: fetch+decode (~1s), then re-render into the wide set
+    if (EXP) { _uni = Object.values(EXP).filter(s => s.px && s.px[i] != null); _expActive = true; }   // members on THIS day = data present (the umask masked non-members to NULL), the SAME membership the server's derivations use
+    else { loadExpanded().then(() => render()); }                            // first open: fetch+decode (~1s), then re-render into the wide set — until then _uni stays sp500, so derive over sp500 too (never fire an expanded compute that races the slice download and gets thrown away)
   }
   let mapLoading = false;                          // a historical metric fetch is in flight -> keep the last map frame, don't blank
   if (liveWin) {                                   // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
-    const uset = $("mapUniverse").value === "expanded" ? "expanded" : "sp500";
+    const uset = _expActive ? "expanded" : "sp500";
     const sizeVals = liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
     if (!sizeVals || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
     else {
@@ -8111,7 +8251,7 @@ function render() {
       }
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
-    const uset = $("mapUniverse").value === "expanded" ? "expanded" : "sp500";
+    const uset = _expActive ? "expanded" : "sp500";
     const sizeVals = deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i, colorW);
     if (!sizeVals || !colorVals) { mapLoading = true; }   // fetch in flight
     else {
@@ -8130,11 +8270,17 @@ function render() {
       }
     }
   }
-  $("status").textContent = liveWin
-    ? (!_snap.rows ? "fetching today's whole-market snapshot…"
-       : !rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / market cap / price work around the clock"
-       : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
-    : mapLoading ? "computing on the server…" : `${rows.length} stocks`;
+  if (_expDownloading || $("status")._jobPoll) { /* a download / server-compute bar owns #status (the /progress poll fills it) */ }
+  else if (mapLoading) {                                           // fallback: a compute in flight with no active poll -> moving stripe + ticking elapsed
+    if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
+    setBar($("status"), { label: liveWin ? "fetching today's whole-market snapshot" : "computing on the server", since: _mapWaitSince });
+  } else {
+    _mapWaitSince = 0; setBar($("status"), null);
+    $("status").textContent = liveWin
+      ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / market cap / price work around the clock"
+         : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
+      : `${rows.length} stocks`;
+  }
 
   // --- EGO: keep only the charted stock's own neighbourhood, as of THE CURSOR DATE (the same set
   // ÷pairwise has in force at that bar — the map and the chart must never name different peers).
@@ -8142,10 +8288,12 @@ function render() {
   let ego = null;
   if ($("mapGroup").value === "ego") {
     const ft = selectedTicker || _shownStock;
-    const eset = $("mapUniverse").value === "expanded" ? "expanded" : "sp500";
+    const eset = _expActive ? "expanded" : "sp500";
     ego = ft ? egoGet(ft, eset, i) : null;         // SERVER-computed neighbourhood (same crowd engine as rscrowd)
-    if (ft && ego === null) {                       // fetch in flight -> keep the last frame
-      mapLoading = true; $("status").textContent = "ego: computing " + ft + "'s crowd on the server…";
+    if (ft && ego === null) {                       // fetch in flight -> keep the last frame; moving bar + elapsed
+      mapLoading = true;
+      if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
+      setBar($("status"), { label: "ego: computing " + ft + "'s crowd", since: _mapWaitSince });
     } else if (ego && ego.at != null) {
       const wlbl = ego.lo != null ? dates[ego.lo] + " → " + dates[ego.at] : "";
       const w = new Map(ego.list.map(x => [x.t, x.c]));
@@ -8155,10 +8303,12 @@ function render() {
         else if (w.has(t2)) { rows[k2].ego = { c: w.get(t2), self: false }; }
         else { rows.splice(k2, 1); }
       }
+      _mapWaitSince = 0; setBar($("status"), null);
       $("status").textContent = ego.list.length
         ? "ego: " + ft + "'s crowd as of " + dates[ego.at] + " — " + ego.list.length + " co-mover" + (ego.list.length === 1 ? "" : "s") + " ≥ " + PAIR_CUT.toFixed(2) + " over " + wlbl
         : "ego: " + ft + " has NO co-mover ≥ " + PAIR_CUT.toFixed(2) + (wlbl ? " over " + wlbl : "") + " — that is a fact about the name, not a gap in the data";
     } else {
+      _mapWaitSince = 0; setBar($("status"), null);
       $("status").textContent = ft ? ("ego: not enough history before " + dates[i] + " to measure " + ft + "'s crowd") : "ego: click a stock first — the crowd is measured around the CHARTED name";
     }
   }
@@ -8498,7 +8648,7 @@ $("monAdd").addEventListener("click", e => {       // same loud server-or-nothin
     })
     .catch(err => { $("status").textContent = tk + ": " + (mode === "remove" ? "NOT REMOVED" : "NOT SAVED") + " — " + (err && err.message && !/json/i.test(err.message) ? err.message : "monitor server unreachable"); });
 });
-renderWatchlist();
+// renderWatchlist() runs in boot() — it iterates _permWatch + reads INSTR, both loaded there now
 
 // --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut ---
 const QUIZ_HZN = { "1W": 5, "1M": 21, "3M": 63 };
@@ -8690,16 +8840,7 @@ const dateIdx = ds => {
   for (let k = 0; k < dates.length; k++) { if (dates[k] >= ds) { return k; } }
   return dates.length - 1;
 };
-(D.drawdowns || []).forEach(ev => {
-  const a = dateIdx(ev.s), t = dateIdx(ev.t), n = dates.length - 1;
-  const band = document.createElement("div");
-  band.className = "ddband";
-  band.style.left = (a / n * 100) + "%";
-  band.style.width = ((t - a) / n * 100) + "%";
-  band.title = `${ev.s} → ${ev.t}   ${(ev.dep * 100).toFixed(0)}%`;
-  band.addEventListener("click", e => { e.stopPropagation(); $("slider").value = t; render(); });
-  tl.appendChild(band);
-});
+// drawdown bands (from the server-computed D.drawdowns) are drawn in boot(), after `dates` loads
 const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk);
 tl.addEventListener("click", e => {
   const r = tl.getBoundingClientRect();
@@ -8707,12 +8848,87 @@ tl.addEventListener("click", e => {
   render();
 });
 window.addEventListener("resize", render);
-loadView();
-render();
-if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> the smoke suite drives the real UI and reports pass/fail (viz/selftest.js)
-  const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
+
+// ===== BOOT — the app QUERIES the server for its data, then draws. Replaces the synchronous data.js.
+// Decode the compact wire ([u32 manifest-len][manifest JSON][int32 bins]) into INSTR-shaped records
+// (the same shape data.js used, so nothing downstream can tell the difference). =====
+function _decodeSlice(buf) {
+  const dv = new DataView(buf), mlen = dv.getUint32(0, true);
+  const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, mlen)));
+  const base = 4 + mlen, N = man.dates.length, NULL = man.null, SC = man.scales, inst = {};
+  for (const m of man.members) {
+    const rec = { t: m.t, name: m.name, sector: m.sector, type: m.type, kind: m.kind,
+                  shares: m.shares, mcap: m.mcap, eps: m.eps, earn: m.earn || [], first: m.first, last: m.last };
+    for (const fld of man.fields) {
+      const o = m.off[fld], a = new Int32Array(buf, base + o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
+      for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
+      rec[fld] = full;
+    }
+    rec.mfm = rec.h.map((h, i) => { const l = rec.l[i], c = rec.px[i]; return (h != null && l != null && c != null && h > l) ? ((c - l) - (h - c)) / (h - l) : null; });
+    inst[m.t] = rec;
+  }
+  return { inst, dates: man.dates, order: man.members.map(m => m.t) };
 }
-if (new URLSearchParams(location.search).has("parity")) {     // /?parity=1 -> prove each server DERIVATION reproduces the JS it replaces, bit-exact on identical inputs (viz/parity.js)
-  const pt = document.createElement("script"); pt.src = "parity.js?v=" + Date.now(); document.body.appendChild(pt);
+async function boot() {
+  const [uniBuf, serBuf, dd] = await Promise.all([
+    fetch("/universe?set=sp500").then(r => r.arrayBuffer()),      // S&P universe (PIT) + the date axis
+    fetch("/series?tickers=SPY,RSP").then(r => r.arrayBuffer()),  // benchmarks (open+close)
+    fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
+  ]);
+  const uni = _decodeSlice(uniBuf);
+  dates = uni.dates;
+  stocks = uni.order.map(t => uni.inst[t]);
+  const ser = _decodeSlice(serBuf), spy = ser.inst.SPY, rsp = ser.inst.RSP;
+  extras = [];                                                    // chart-only names now load on demand (fetchTicker), not pre-baked
+  D = { stocks, dates, extras, spy: spy ? spy.px : null, spyO: spy ? spy.o : null,
+        rsp: rsp ? rsp.px : null, drawdowns: (dd && dd.drawdowns) || [], watch: [] };
+  _permWatch = new Set();
+  BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};   // o = SPY open (open-to-open, like the strategies)
+  INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);
+  if (rsp) { INSTR.RSP = rsp; }                                   // benchmark: chartable/searchable + the rsrsp parity swap; never a treemap box
+  _dayIdx = new Map(dates.map((d, i) => [d, i]));
+  $("slider").max = dates.length - 1; $("slider").value = dates.length - 1;
+  $("bktStart").max = dates.length - 1; $("bktStart").value = 0;
+  $("bktEnd").max = dates.length - 1; $("bktEnd").value = dates.length - 1;
+  lastB = dates.length - 1;
+  (D.drawdowns || []).forEach(ev => {                            // timeline drawdown ribbon
+    const a = dateIdx(ev.s), t = dateIdx(ev.t), n = dates.length - 1;
+    const band = document.createElement("div");
+    band.className = "ddband";
+    band.style.left = (a / n * 100) + "%";
+    band.style.width = ((t - a) / n * 100) + "%";
+    band.title = `${ev.s} → ${ev.t}   ${(ev.dep * 100).toFixed(0)}%`;
+    band.addEventListener("click", e => { e.stopPropagation(); $("slider").value = t; render(); });
+    tl.appendChild(band);
+  });
+  renderDataStatus(); _checkDataStatus(); setInterval(_checkDataStatus, 180000);
+  renderWatchlist();                                            // empty chips until the server list lands
+  loadView();
+  render();                                                     // treemap + chart up NOW — they don't need the watchlist extras
+  // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
+  // the S&P slice, so QUERY them from the one source (/series) and fold into INSTR — the whole watchlist
+  // charts instantly, same as the old baked D.extras but queried on boot (never treemap boxes). Awaited
+  // BEFORE the sidecars so selftest.js sees a fully-loaded watchlist.
+  try {
+    const [wl, mn] = await Promise.all([
+      fetch("/watchlist").then(r => r.json()).catch(() => ({})),
+      fetch("/monitor").then(r => r.json()).catch(() => ({})),
+    ]);
+    if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
+    if (mn.names) { _permMon.clear(); for (const t of mn.names) { _permMon.add(t); } }
+    const want = [...new Set([..._permWatch, ..._permMon])].filter(t => !(INSTR[t] && INSTR[t].px));
+    if (want.length) {
+      const dec = _decodeSlice(await fetch("/series?tickers=" + want.map(encodeURIComponent).join(",")).then(r => r.arrayBuffer()));
+      for (const t of dec.order) { const rec = dec.inst[t]; rec.extra = true; INSTR[t] = rec; extras.push(rec); }   // chart-only: into INSTR + extras, never stocks/treemap
+    }
+    renderWatchlist(); _stockKey = ""; render();
+  } catch (e) { /* watchlist offline -> S&P still fully usable */ }
+  if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
+    const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
+  }
+  if (new URLSearchParams(location.search).has("parity")) {     // /?parity=1 -> server-derivation parity
+    const pt = document.createElement("script"); pt.src = "parity.js?v=" + Date.now(); document.body.appendChild(pt);
+  }
 }
+boot();
 </script>
