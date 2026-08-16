@@ -61,6 +61,65 @@
     return { n: keys.size, nullMis, valDiff, maxRel, ex };
   }
 
+  // Faithful copy of renderRankPanel's per-name general-path row (viz/index.html ~6670-6740),
+  // run on the decoded dataset.bin slice, to parity-check the server's rankrows derivation. Reuses
+  // the app's global effortSeries + dates. spy = dataset.bin SPY (so it matches the server, not data.js).
+  function jsRankRow(s, spy, a, i, W) {
+    const pa = s.px[a], pb = s.px[i];
+    if (pa == null || pb == null || pa <= 0) { return null; }
+    let dv = 0, sv = 0, nv = 0, mfS = 0, mfV = 0; const imps = [];
+    for (let t = a + 1; t <= i; t++) {
+      const v = s.vol[t], c = s.px[t];
+      if (v == null || v <= 0 || c == null) { continue; }
+      const vw = (s.vw[t] != null) ? s.vw[t] : c;
+      dv += vw * v; sv += v; nv++;
+      const o = s.o[t];
+      if (o != null && o > 0 && vw * v > 0) { imps.push(Math.abs(c / o - 1) / (vw * v)); }
+      const hh = s.h[t], ll = s.l[t];
+      if (hh != null && ll != null && hh > ll) { mfS += (((c - ll) - (hh - c)) / (hh - ll)) * v; mfV += v; }
+    }
+    if (!nv) { return null; }
+    imps.sort((x, y) => x - y);
+    const impact = imps.length >= 3 ? imps[Math.floor(imps.length / 2)] * 1e6 : null;
+    const spikeOf = dollar => {
+      const x = dollar ? dv / nv : sv / nv, t0 = Math.max(0, a - 250 - W + 1), m = a - t0 + 1;
+      if (m < W + 30) { return null; }
+      const cs = new Float64Array(m + 1), ck = new Int32Array(m + 1);
+      for (let t = t0; t <= a; t++) {
+        const v = s.vol[t], c = s.px[t], good = v != null && v > 0 && c != null;
+        cs[t - t0 + 1] = cs[t - t0] + (good ? (dollar ? ((s.vw[t] != null) ? s.vw[t] : c) * v : v) : 0);
+        ck[t - t0 + 1] = ck[t - t0] + (good ? 1 : 0);
+      }
+      const pool = [];
+      for (let e = W; e <= m; e++) { if (ck[e] - ck[e - W] === W) { pool.push((cs[e] - cs[e - W]) / W); } }
+      if (pool.length < 30) { return null; }
+      pool.sort((p, q) => p - q);
+      const med = pool[pool.length >> 1]; let below = 0; for (const y of pool) { if (y <= x) { below++; } }
+      return { pct: below / pool.length * 100, ratio: med > 0 ? x / med : null };
+    };
+    const shiftVal = sp => sp ? sp.pct + Math.min(sp.ratio || 0, 999) / 1e5 : null;
+    const peakOf = arr => {
+      const eff = effortSeries(arr, a + 1, i); let pk = null, pkT = null;
+      for (let t = a + 1; t <= i; t++) { if (eff[t] != null && (pk == null || eff[t] > pk)) { pk = eff[t]; pkT = t; } }
+      return pk == null ? null : { r: pk, d: dates[pkT].slice(5), v: arr[pkT] };
+    };
+    const dser = s.vol.map((x, k) => x == null ? null : x * ((s.vw[k] != null) ? s.vw[k] : (s.px[k] != null ? s.px[k] : 0)));
+    let dnS = 0, dnN = 0, upS = 0, upN = 0;
+    for (let t = a + 1; t <= i; t++) {
+      const sp0 = spy[t - 1], sp1 = spy[t], p0 = s.px[t - 1], p1 = s.px[t];
+      if (sp0 == null || sp1 == null || p0 == null || p1 == null || sp0 <= 0 || p0 <= 0) { continue; }
+      const sr = sp1 / sp0 - 1, ex = (p1 / p0 - 1) - sr;
+      if (sr <= -0.005) { dnS += ex; dnN++; } else if (sr >= 0.005) { upS += ex; upN++; }
+    }
+    return {
+      ret: pb / pa - 1, dvol: dv / nv, vol: sv / nv, impact,
+      depth: (impact != null && impact > 0) ? 1 / impact : null, cmf: mfV > 0 ? mfS / mfV : null,
+      rsred: dnN >= 3 ? dnS / dnN : null, rsup: upN >= 3 ? upS / upN : null,
+      dshift: shiftVal(spikeOf(true)), vshift: shiftVal(spikeOf(false)),
+      dsurge: peakOf(dser), vsurge: peakOf(s.vol),
+    };
+  }
+
   // ---- checks (one per ported derivation) --------------------------------------------------
   // Each: run the ACTUAL METRICS.<name>.fn on the decoded dataset.bin slice, compare to /derive.
   const CASES = [
@@ -129,6 +188,24 @@
         const r = compare(jsVals, py);
         log(r.nullMis === 0 && r.valDiff === 0, `${c.name} (${set} i=${I} w=${W})`,
           `${r.n} names · nullMis ${r.nullMis} · valDiff ${r.valDiff} · maxRel ${r.maxRel.toExponential(1)}`);
+      }
+    }
+    // rank/List panel: server rankrows vs the faithful JS copy on the decoded slice, field by field
+    {
+      const I = 2165, W = 21, a = Math.max(0, I - W);
+      const jsRows = {}; for (const t in inst) { jsRows[t] = jsRankRow(inst[t], spyPx, a, I, W); }
+      const py = (await fetch(`/derive?name=rankrows&set=${set}&i=${I}&w=${W}`).then(r => r.json())).values;
+      for (const f of ["ret", "dvol", "vol", "impact", "depth", "cmf", "rsred", "rsup", "dshift", "vshift"]) {
+        const jv = {}, pv = {};
+        for (const t in inst) { jv[t] = jsRows[t] ? jsRows[t][f] : null; pv[t] = py[t] ? py[t][f] : null; }
+        const r = compare(jv, pv);
+        log(r.nullMis === 0 && r.valDiff === 0, `rank:${f} (i=${I} w=${W})`, `${r.n} · nullMis ${r.nullMis} · valDiff ${r.valDiff} · maxRel ${r.maxRel.toExponential(1)}`);
+      }
+      for (const f of ["dsurge", "vsurge"]) {                  // surge returns {r,d,v}; compare the peak ratio r
+        const jv = {}, pv = {};
+        for (const t in inst) { jv[t] = (jsRows[t] && jsRows[t][f]) ? jsRows[t][f].r : null; pv[t] = (py[t] && py[t][f]) ? py[t][f].r : null; }
+        const r = compare(jv, pv);
+        log(r.nullMis === 0 && r.valDiff === 0, `rank:${f}.r (i=${I} w=${W})`, `${r.n} · nullMis ${r.nullMis} · valDiff ${r.valDiff} · maxRel ${r.maxRel.toExponential(1)}`);
       }
     }
   } catch (e) {

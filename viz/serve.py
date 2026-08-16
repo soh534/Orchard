@@ -26,7 +26,40 @@ _min_locks, _min_locks_guard = {}, Lock()   # per-ticker /minutes locks (see _mi
 _caps_lock = Lock()                         # /caps: one market-cap sweep at a time
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
 _snap_lock = Lock()                         # /snapshot: one whole-market snapshot fetch at a time
-_snap_cache = {"t": 0.0, "body": None}      # 55s in-memory cache for the today-LIVE treemap
+_snap_cache = {"t": 0.0, "data": None}      # 55s in-memory cache (parsed {asof, rows}) for the today-LIVE views
+
+
+def _ensure_snapshot():
+    """Fetch-if-stale the whole-market snapshot; return parsed {asof, rows}. rows keyed by ticker:
+    [last, prevClose, dayVol, dayO, dayH, dayL, dayC, dayVWAP] — day OHLC null outside RTH. ONE source
+    for both /snapshot (served raw) and /derivelive (server-computed live metrics)."""
+    import polygon_fetch as pf
+    with _snap_lock:
+        if time.time() - _snap_cache["t"] > 55 or not _snap_cache["data"]:
+            try:
+                key = pf._key()
+                d = pf._get("https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers", key)
+                rows = {}
+                for r in d.get("tickers", []) or []:
+                    lt = r.get("lastTrade") or {}
+                    pv = r.get("prevDay") or {}
+                    dy = r.get("day") or {}
+                    mn = r.get("min") or {}
+                    # weekends/pre-open Polygon zeroes lastTrade -> fall back to last close (change 0)
+                    # rather than an EMPTY map (the Saturday-blank-treemap bug).
+                    p = lt.get("p") or mn.get("c") or dy.get("c") or pv.get("c")
+                    pc = pv.get("c")
+                    if not p or not pc:
+                        continue
+                    rows[r["ticker"]] = [p, pc, mn.get("av") or dy.get("v") or 0,
+                                         dy.get("o") or None, dy.get("h") or None, dy.get("l") or None,
+                                         dy.get("c") or None, dy.get("vw") or None]
+                _snap_cache["data"] = {"asof": int(time.time() * 1000), "rows": rows}
+                _snap_cache["t"] = time.time()
+            except Exception as e:
+                if not _snap_cache["data"]:
+                    _snap_cache["data"] = {"error": str(e)[:200], "rows": {}}
+    return _snap_cache["data"]
 
 
 def _oauth_ready():
@@ -403,6 +436,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # LIVE derivations: the "today · LIVE" metrics computed on the server from the /snapshot feed
+        # (market-state-aware — day-bar metrics return null outside RTH). Checked BEFORE /derive since
+        # this path also starts with "/derive". /derivelive?name=return&set=sp500
+        if self.path.startswith("/derivelive"):
+            from urllib.parse import urlparse, parse_qs
+            import derivations
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or [""])[0]
+            kind = (q.get("set") or ["sp500"])[0]
+            floor = float((q.get("floor") or ["50000000"])[0])
+            snap = _ensure_snapshot()
+            try:
+                out = derivations.live(name, snap.get("rows", {}), kind, floor)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self._reply(json.dumps({"name": name, "set": kind, "asof": snap.get("asof"), "values": out}).encode(), code=200)
+            return
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/engine),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
         # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
@@ -415,8 +469,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             floor = float((q.get("floor") or ["50000000"])[0])
             i = int((q.get("i") or ["0"])[0])
             w = int((q.get("w") or ["0"])[0])
+            names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()] or None
             try:
-                out = derivations.compute(name, kind, floor, i, w)
+                if name == "rankrows":                    # universe (set) OR an explicit names list (watchlist)
+                    out = derivations.rankrows(kind, floor, i, w, names)
+                else:
+                    out = derivations.compute(name, kind, floor, i, w)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
@@ -545,34 +603,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # ~13k names -> slim rows for the treemap's "today · LIVE" window. In-memory cache
         # 55s so the browser can poll every minute without burning API calls.
         if self.path.startswith("/snapshot"):
-            import polygon_fetch as pf
-            with _snap_lock:
-                if time.time() - _snap_cache["t"] > 55 or not _snap_cache["body"]:
-                    try:
-                        key = pf._key()
-                        d = pf._get("https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers", key)
-                        rows = {}
-                        for r in d.get("tickers", []) or []:
-                            lt = r.get("lastTrade") or {}
-                            pv = r.get("prevDay") or {}
-                            dy = r.get("day") or {}
-                            mn = r.get("min") or {}
-                            # weekends/pre-open Polygon zeroes lastTrade (p=0) while prevDay stays filled —
-                            # fall back so the today view degrades to "prices at the last close, change 0"
-                            # instead of an EMPTY map (the Saturday-blank-treemap bug).
-                            p = lt.get("p") or mn.get("c") or dy.get("c") or pv.get("c")
-                            pc = pv.get("c")
-                            if not p or not pc:
-                                continue
-                            # [last, prevClose, dayVolShares, dayO, dayH, dayL, dayC, dayVWAP] — day OHLC zeroed outside RTH on delayed plans -> None
-                            rows[r["ticker"]] = [p, pc, mn.get("av") or dy.get("v") or 0,
-                                                 dy.get("o") or None, dy.get("h") or None, dy.get("l") or None,
-                                                 dy.get("c") or None, dy.get("vw") or None]
-                        _snap_cache["body"] = json.dumps({"asof": int(time.time() * 1000), "rows": rows}).encode()
-                        _snap_cache["t"] = time.time()
-                    except Exception as e:
-                        _snap_cache["body"] = _snap_cache["body"] or json.dumps({"error": str(e)[:200], "rows": {}}).encode()
-            body = _snap_cache["body"]
+            body = json.dumps(_ensure_snapshot()).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")

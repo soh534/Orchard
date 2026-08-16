@@ -72,6 +72,14 @@ def umask(ds, m, kind, floor):
         return np.ones(w, dtype=bool)
     if kind == "sp500":
         return _bytes(ds, m, "in_sp").astype(bool)
+    # expanded = the "what's growing" cross-asset detector universe: liquid (trailing-63d median
+    # $-vol >= floor) AND an instrument we actually want to detect — common stock, ADR, or a
+    # COMMODITY ETF. Leveraged / index / thematic ETFs (AAPU, ARKK, AGG, ...) are EXCLUDED: they
+    # have no honest eps, so they pollute the sector-median P/E (and every cross-sectional derivation).
+    # This is the TYPE filter the curated static build applied, now living server-side in the ONE
+    # umask so /universe slices and /derive pools can never diverge.
+    if not (m.get("type") in ("CS", "ADRC") or m.get("kind") == "commodity"):
+        return np.zeros(w, dtype=bool)
     return _expanded_mask(ds, m, floor).astype(bool)
 
 

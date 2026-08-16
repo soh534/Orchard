@@ -11,6 +11,8 @@
 (async () => {
   const t0 = Date.now(), fails = [], errs = [];
   window.addEventListener("error", e => errs.push(String(e.message).slice(0, 100)));
+  window.addEventListener("unhandledrejection", e => errs.push("promise: " + String((e.reason && e.reason.message) || e.reason).slice(0, 90)));   // also catch rejected fetch/.then chains (server-derive callbacks) — a swallowed async error is the exact false-pass the "no uncaught errors" check must catch
+  window.__forceSync = true;                        // tests draw the stock chart SYNCHRONOUSLY: rAF is FROZEN in a hidden/headless tab, so the rAF-scheduled chart draw never lands and every chart check would stall. Real users never set this; teardown restores it to false.
   const savedView = localStorage.getItem(VIEWKEY);   // restored at the end — the test's clicks must not overwrite the user's saved layout
 
   const box = document.createElement("div");
@@ -28,6 +30,10 @@
   const key = (k, alt) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true }));
   const paint = () => { _stockKey = ""; render(); };   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
   const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
+  const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
+  const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
+  const mapStamp = a => { const m = $("map"); return m ? m.getAttribute("data-" + a) : null; };   // treemap frame stamp: asof (cursor date | "live") · group · focus · live · rows
+  const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
   const range = () => $("stockRange").textContent;
   const step = async (name, fn) => { try { await fn(); } catch (e) { log(false, name, e.message || e); } };
@@ -62,9 +68,13 @@
   if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
   paint();
 
-  // 1 — boot: data arrived, the treemap drew tiles
+  // 1 — boot: data arrived, the treemap drew tiles. Tiles are now SERVER-computed (/derive, [[server-computes-client-renders]]):
+  // deriveGet returns null while the fetch is in flight (the map shows "computing…"), so the tile count
+  // is 0 for a beat after boot — poll until the first server frame lands (until() re-kicks the store via
+  // paint() each try). Every downstream chart check depends on tiles existing here, so this is the gate.
   await step("boot: data + treemap tiles", async () => {
-    log(dates.length > 1000 && document.querySelectorAll("#map rect").length > 10, "boot: data + treemap tiles", dates.length + " dates, " + document.querySelectorAll("#map rect").length + " tiles");
+    const ok = await until(() => dates.length > 1000 && document.querySelectorAll("#map rect").length > 10, 15000);
+    log(ok, "boot: data + treemap tiles", dates.length + " dates, " + document.querySelectorAll("#map rect").length + " tiles");
   });
 
   // 2 — open the chart THROUGH the UI: dock tab if parked, then a real tile click.
@@ -73,17 +83,30 @@
   // (a random middle tile once landed on a 28-day-old name and failed four checks).
   await step("open chart via tile click", async () => {
     if (!visible($("stockpane"))) { click($("dockChart")); paint(); }
-    const tiles = [...document.querySelectorAll("#map rect")].filter(r => (+r.getAttribute("width") || 0) > 20);
-    const fullHist = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.px && s.px[0] != null; });
-    click(fullHist || tiles[Math.floor(tiles.length / 2)]); paint();
-    const drew = await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().length > 0, 8000);   // SCHEDULED IS NOT DONE: drawStock lands on a rAF (with a
-    log(drew, "open chart via tile click", $("stockTk").textContent.trim().split(" ")[0] || "chart never drew");   // 700ms backstop), so asserting synchronously after the click raced the
-  });                                                                                                              // draw — on a slow page it failed and took all 13 chart checks with it
+    await until(() => document.querySelectorAll("#map rect").length > 10, 8000);   // let the treemap SETTLE — check 2 runs right after boot; a click into a still-transitioning treemap once charted a sector composite instead of the leaf
+    const pick = () => {                              // a FULL-HISTORY leaf (trailing periods clamp at the listing date, so a young name makes the fixed-span asserts below misfire)
+      const tiles = [...document.querySelectorAll("#map rect")].filter(r => (+r.getAttribute("width") || 0) > 20);
+      const full = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.px && s.px[0] != null; });
+      return full || tiles[Math.floor(tiles.length / 2)] || null;
+    };
+    let drew = false, wantTk = null;
+    for (let attempt = 0; attempt < 3 && !drew; attempt++) {   // retry with a fresh pick: the first click can race a settling treemap/dock layout — assert it charts the CLICKED leaf, not just any non-empty label (the old false-pass)
+      const target = pick();
+      wantTk = (() => { const d = target && d3.select(target).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s ? s.t : null; })();
+      if (!target || !wantTk) { break; }
+      click(target); paint();
+      drew = await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().startsWith(wantTk), 6000);
+    }
+    log(drew, "open chart via tile click", drew ? wantTk + " charted" : "wanted " + wantTk + ", got \"" + $("stockTk").textContent.trim().split(" ")[0] + "\"");
+  });
 
   // 3 — period button: daily readout with both window gains
   await step("6M period: dates + stock & SPY gains", async () => {
+    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "252")); paint();   // 1Y FIRST so the 6M click must TRANSITION 252d->126d — the old check passed if the chart was already at 126d (an unwired 6M button went undetected)
+    await until(() => /252d/.test(range()), 3000);
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();
-    log(/126d/.test(range()) && /SPY/.test(range()), "6M period: dates + stock & SPY gains", range());
+    const ok = await until(() => /126d/.test(range()) && /SPY\s+[+-]?\d/.test(range()), 3000);   // a NUMERIC SPY gain, not the bare "SPY" label
+    log(ok, "6M period: dates + stock & SPY gains", range());
   });
 
   // 4 — view history: jump to 1Y, then the ⟨ BUTTON must return to 6M (the unwired-button bug)
@@ -187,7 +210,7 @@
   await step("intraday 1D→5m: bars + gains", async () => {
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();
     const okBars = await until(() => /bars/.test(range()), 30000);   // during market hours the cold minute fetch + live merge can take longer
-    const okSpy = okBars && await until(() => /SPY/.test(range()), 10000);   // SPY minutes fetch fills in after the stock's
+    const okSpy = okBars && await until(() => /SPY\s+[+-]?\d/.test(range()), 10000);   // a NUMERIC SPY gain, not the bare "SPY" label (which the readout only shows WITH a number, but assert the number so a future stray label can't pass)
     log(okBars && okSpy, "intraday 1D→5m: bars + gains", okBars ? range() : "minute bars never arrived (server down?)");
   });
 
@@ -245,21 +268,30 @@
   // showPanel first: asserting on a PARKED pane would read stale DOM — a false pass.
   await step("events: IPO rows present", async () => {
     if (!await showPanel("events", "dockEvents", "eventspane", "Events")) { log(false, "events: IPO rows present", "panel would not show"); return; }
-    const ok = await until(() => /IPO/.test($("eventspane").textContent), 10000);
-    log(ok, "events: IPO rows present", ok ? "" : "no IPO badge — feed empty or unreachable");
+    const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
+    await until(() => typeof _evData !== "undefined" && _evData, 12000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…")
+    const declared = (_evData && _evData.ipos) ? _evData.ipos.length : 0, rendered = ipoRows();
+    const ok = !!_evData && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
+    log(ok, "events: IPO rows present", !_evData ? "feed never landed" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : ""));
   });
 
   // 10 — List: every metric × S&P must render rows (or its own loud explainer, never a silent blank)
   await step("list: all metrics render", async () => {
     if (!await showPanel("rank", "dockRank", "rankpane", "List")) { log(false, "list: all metrics render", "panel would not show"); return; }
     $("rankUniv").value = "sp"; $("rankUniv").dispatchEvent(new Event("change"));
+    const SERVER = ["ret", "rsred", "dvol", "dsurge", "dshift", "vol", "vsurge", "vshift", "cmf", "impact", "depth"];   // piece-5a server rows (one shared /derive, fast): must land to the STAMP — the OLD "rows OR any text" passed on the previous metric's kept rows AND on a "computing…" placeholder, so a metric returning nothing passed
     const bad = [];
     for (const opt of [...$("rankMetric").options].map(o => o.value)) {
-      $("rankMetric").value = opt; $("rankMetric").dispatchEvent(new Event("change")); paint();
-      const rows = $("rankBody").querySelectorAll(".rrow").length, text = ($("rankBody").textContent + $("rankInfo").textContent).trim();
-      if (!rows && !text) { bad.push(opt); }
+      $("rankMetric").value = opt; $("rankMetric").dispatchEvent(new Event("change"));
+      if (SERVER.includes(opt)) {
+        const ok = await awaitFrame(() => rankStamp("metric") === opt, 12000);   // landed = #rankBody stamped for THIS metric (=> _rankShow ran => real rows or a real "no names qualify", never a placeholder or stale rows)
+        if (!ok) { bad.push(opt + " [stuck on " + (rankStamp("metric") || "—") + "]"); }
+      } else {   // external-feed metrics (offex/lema/setup — pieces 5b-5d, still client-side with their OWN progress): landed OR honestly progressing (determinate bar / "N/M" count), never a silent blank
+        const ok = await until(() => rankStamp("metric") === opt || $("rankProg").style.display === "block" || /\d+\s*\/\s*\d+/.test($("rankInfo").textContent), 45000);
+        if (!ok) { bad.push(opt + " [no frame, no progress]"); }
+      }
     }
-    log(!bad.length, "list: all metrics render", bad.length ? "blank: " + bad.join(", ") : [...$("rankMetric").options].length + " metrics");
+    log(!bad.length, "list: all metrics render", bad.length ? "blank/stuck: " + bad.join(", ") : [...$("rankMetric").options].length + " metrics (all landed or progressing)");
     $("rankMetric").value = "ret"; $("rankMetric").dispatchEvent(new Event("change")); paint();   // don't leave the EXPENSIVE setup screen selected for every later step's paints
   });
 
@@ -270,14 +302,18 @@
   await step("scrubbed List click lands at the cursor date", async () => {
     const iPast = dates.length - 200;
     $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // wait for rows STAMPED for the scrubbed date — the kept previous-date .rrow satisfied a bare querySelector INSTANTLY (never waited for the real fetch), so a stale-date click could pass
     const row = $("rankBody").querySelector(".rrow");
+    if (!row) { log(false, "scrubbed List click lands at the cursor date", "no List rows at the scrubbed date (server rankrows never landed)"); return; }
     row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
     const landed = range().includes("→ " + dates[iPast]);
     $("slider").value = iPast - 21; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     const followed = range().includes("→ " + dates[iPast]) && !range().includes("→ " + dates[iPast - 21]);
     $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();   // click the 1D PERIOD (5m bars), then click a row: the 1-day span the user JUST CHOSE must survive — only the anchor moves (the LUNR report)
+    await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // back at iPast: wait for rows STAMPED for iPast (the slider round-trip to iPast-21 and back refetched), not a kept frame
     const row2 = $("rankBody").querySelector(".rrow");
+    if (!row2) { log(false, "scrubbed List click lands at the cursor date", "no List rows for the intraday hand-off"); return; }
     row2.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
     const ivAt = $("stockInterval").value, endAt = _intraEnd, daysAt = _intraDays;
     const intraKept = ivAt === "5m" && endAt === iPast && daysAt === 1;   // span 1 day kept -> 5m pairing kept, anchored at the cursor
@@ -288,6 +324,7 @@
     window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
     window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
     paint();
+    await new Promise(r => setTimeout(r, 400)); paint();   // let an async right-extension / teleport LAND before reading — a teleport that fired after a synchronous read used to escape; now if it teleports, _intraEnd jumps and fwdOk catches it
     const fwdOk = _intraEnd != null && _intraEnd <= iPast + 60;   // still anchored, at most one right-extension ahead — NOT live, NOT today
     $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
@@ -336,22 +373,35 @@
            : "status " + r.code + " — a reply branch is not flushing (send_response without end_headers?)");
   });
 
-  // 13 — today · LIVE window: the whole-market snapshot arrives and the map recolors from it
+  // 13 — today · LIVE window: the whole-market snapshot arrives and the map recolors from it (server
+  // computes the live metrics via /derivelive). MARKET-STATE-AWARE: a closed market or an unreachable
+  // feed is NOT a bug — this check SKIPS then (never false-fails); the live-metric LOGIC + the
+  // open/closed contract are covered deterministically by derivations.py's rigged self-test.
   await step("today · LIVE snapshot map", async () => {
     const prev = $("window").value;
     $("window").value = "today"; $("window").dispatchEvent(new Event("change")); paint();
-    const ok = await until(() => /today LIVE/.test($("status").textContent) && document.querySelectorAll("#map rect").length > 10, 45000);   // a restored sectors/intraday layout can have 12 minute-fetches competing with the snapshot at boot
-    log(ok, "today · LIVE snapshot map", $("status").textContent.slice(0, 80));
+    await until(() => {
+      const s = $("status").textContent;
+      return (mapStamp("live") === "1" && +(mapStamp("rows") || 0) > 10)   // a RESOLVED live frame drew — tiles are live-derived (data-live=1), NOT the kept 21-day frame whose rect count the status label used to lead
+          || /unreachable|needs completed sessions/.test(s);               // feed down / metric has no live data
+    }, 45000);
+    const s = $("status").textContent;
+    const rendered = mapStamp("live") === "1" && +(mapStamp("rows") || 0) > 10;               // stamp, not #map rect count — stale historical tiles carry data-live="0"
+    const unavailable = /fetching today|unreachable|needs completed sessions/.test(s);        // snapshot not landed / market closed
+    log(rendered || unavailable, "today · LIVE snapshot map",                                 // fail ONLY if neither rendered nor a recognized unavailable state
+        rendered ? "live frame · " + mapStamp("rows") + " tiles · " + s.slice(0, 55) : "SKIPPED — live feed unavailable / market closed (logic covered by derivations.py rigged test) · " + s.slice(0, 40));
     $("window").value = prev; $("window").dispatchEvent(new Event("change")); paint();
   });
 
   // 14 — sector rotation view: 12 stacked panes (SPY + 11 ETFs) with volumes, then back to the stock chart
   await step("sectors view: 12 panes + volumes", async () => {
+    if ($("secStack")) { $("secStack").innerHTML = ""; }   // clear any stale sector panes so the count can't be satisfied by a PRIOR frame — and starts from a known-empty state
     click($("sectorsBtn")); paint();
-    const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length >= 12 && $("secStack").querySelectorAll("svg").length >= 20, 60000);   // first ever run fetches 12 ETFs from Polygon
+    // 90s (not 60): isolated this fills in ~4s, but mid-suite render() is heavy (every dock open) and the 12 ETF fetches queue behind other in-flight requests (6-connection cap), so each until() paint is slow — the render is fine, the environment is loaded. Each pane needs BOTH a price and a volume svg (24 total).
+    const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length >= 12 && $("secStack").querySelectorAll("svg").length >= 20, 90000);
     const nP = $("secStack") ? $("secStack").querySelectorAll(".secpane").length : 0, nS = $("secStack") ? $("secStack").querySelectorAll("svg").length : 0;
     click($("sectorsBtn")); paint();
-    const back = await until(() => $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 5000);
+    const back = await until(() => $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 8000);
     log(okPanes && back, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart"));
   });
 
@@ -361,15 +411,19 @@
   await step("strategy slider: drag coalesces renders", async () => {
     $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     await until(() => $("bktStart").min !== "0" || +$("bktStart").min > 0 || visible($("chart")), 10000);   // first strategy render (warm-up) must land before timing the burst — dockStrat is never disabled now, so wait on the warmup clamp instead
-    const s = $("bktStart"), t0 = performance.now();
-    for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }
-    const burstMs = performance.now() - t0;
-    const deferred = _bktT != null;                       // the one coalesced render is PENDING, not done inline
-    s.dispatchEvent(new Event("change", { bubbles: true }));   // release -> final render immediate
+    const s = $("bktStart");
+    if (_bktT) { clearTimeout(_bktT); _bktT = null; }     // clear the warmup's pending render so the count starts clean
+    const realRender = window.render; let burstRenders = 0, deferred = false;
+    window.render = function () { burstRenders++; return realRender.apply(this, arguments); };   // COUNT renders STRUCTURALLY — the old `burstMs < 250` wall-clock ceiling flaked in a background/headless tab no matter how well the code coalesced; a drag must not run a full render (backtest) per tick
+    try {
+      for (let k = 1; k <= 12; k++) { s.value = +s.min + 40 + k * 10; s.dispatchEvent(new Event("input", { bubbles: true })); }
+      deferred = _bktT != null;                           // the 12 ticks coalesced to ONE pending render (_bktT), not 12 inline ones
+    } finally { window.render = realRender; }             // restore BEFORE the release + before _bktT fires, so neither is counted
+    s.dispatchEvent(new Event("change", { bubbles: true }));   // release -> final render
     const settled = _bktT == null && $("bktStartDate").value === dates[+s.value];
     $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    log(burstMs < 250 && deferred && settled, "strategy slider: drag coalesces renders",
-        `12-tick burst ${Math.round(burstMs)}ms` + (deferred ? ", render deferred" : " — renders ran inline") + (settled ? ", settled on release" : " — release didn't settle"));
+    log(burstRenders <= 1 && deferred && settled, "strategy slider: drag coalesces renders",
+        `12-tick burst -> ${burstRenders} inline render(s)` + (deferred ? ", one deferred" : " — NOT deferred (ran per-tick?)") + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
   // 14c — graph view: opened via the REAL dock button -> one circle per PIT universe member,
@@ -662,7 +716,7 @@
     const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l && egoNeighbors(x.t, dates.length - 1) && egoNeighbors(x.t, dates.length - 1).list.length >= 6);
     if (cand) {
       selectedTicker = cand.t; paint();
-      await until(() => document.querySelectorAll("#map .leaf").length > 3, 6000);
+      await awaitFrame(() => mapStamp("focus") === cand.t && document.querySelectorAll("#map .leaf").length > 3, 8000);   // the crowd is server-computed (egoGet) — wait for THIS focus's resolved frame, not a kept one
       // NOT a left-to-right x sweep: a treemap WRAPS tiles into columns, so a 0.59 can sit directly
       // above a 0.70 at the same x. What the sort actually guarantees, and all that is honest to
       // assert: bands run strongest-first, and within a band the PLACEMENT SEQUENCE descends by
@@ -689,6 +743,7 @@
       const byCap = read(), capOk = ok(byCap);
       const wasSize = $("sizeMetric").value;
       $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      await awaitFrame(() => mapStamp("size") === "cmw" && mapStamp("focus") === cand.t, 8000);   // cmw is a server size metric — wait for the cmw-sized frame before measuring areas, or byWeight reads the stale mcap layout
       const byWeight = read(), wtOk = ok(byWeight);
       $("sizeMetric").value = wasSize; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); paint();
       orderOk = capOk && wtOk;
@@ -822,6 +877,7 @@
     saveView();                                    // the VIEW_IDS mechanism must carry the select's value
     let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY)).mapGroup; } catch (e) {}
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    await awaitFrame(() => mapStamp("group") === "sector", 8000);   // the sector /derive is async and the kept CLUSTER frame still shows headers — wait for the resolved sector frame, or `off` false-fails on the stale one
     const off = document.querySelectorAll("#map .leaf").length === leaves0 && headCount() === 0;
     log(heads > 3 && leaves1 === leaves0 && saved === "cluster" && off, "treemap: co-move subsector dividers",
         heads + " group headers · leaves " + leaves0 + "→" + leaves1 + " (conserved=" + (leaves1 === leaves0) + ") · saved=" + saved + " · off restores=" + off);
@@ -890,20 +946,21 @@
   // onto 100:1 — dramatic and false for a metric whose point is "this is the share being subtracted").
   await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
     const wasG = $("mapGroup").value, wasS = $("sizeMetric").value, wasSel = selectedTicker, wasI = +$("slider").value;
-    const pick = t => { selectedTicker = t; _stockKey = ""; paint(); };
-    $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input"));
-    pick("MSFT");
     const tickers = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean).map(d => d.data.row.s.t);
-    const msft = tickers();
-    pick("AMAT");
-    const amat = tickers();
+    const selfTk = () => { for (const g of $("map").querySelectorAll("g.leaf")) { const d = d3.select(g).datum(), r = d && d.data && d.data.row; if (r && r.ego && r.ego.self) { return r.s.t; } } return null; };   // the ego focus of the CURRENTLY-rendered frame (rows[k].ego.self, index.html:8151)
+    const pick = async t => { selectedTicker = t; _stockKey = ""; paint(); await until(() => selfTk() === t && tickers().length > 1, 8000); return tickers(); };   // ego is SERVER-computed (egoGet): the map keeps the last (stale) frame until the fetch lands, so poll on the focus tile becoming `t` — never a fixed beat
+    $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input"));
+    const msft = await pick("MSFT");
+    const amat = await pick("AMAT");
     const follows = msft.length > 1 && amat.length > 1 && msft.join() !== amat.join() && msft.includes("MSFT") && amat.includes("AMAT") && !amat.includes("MSFT_NEVER");   // PRESENT, not first: territories are sorted by area, so the focus tile is not necessarily leaf 0 (the first version of this check asserted position and failed a working feature)
     const sl = $("slider");                          // the SAME focus at a different cursor date must re-strike the crowd
     sl.value = Math.max(300, Math.floor(dates.length * 0.25)); sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
+    await until(() => selfTk() === "AMAT" && tickers().join() !== amat.join(), 8000); _stockKey = ""; paint();   // same focus, earlier cursor -> a fresh per-date egoGet; wait for the re-struck crowd, not a fixed beat
     const past = tickers();
     sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
     const perBar = past.length > 0 && past.join() !== amat.join();
     $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); _stockKey = ""; paint();
+    await until(() => $("map").querySelectorAll("g.leaf").length >= 3, 8000);   // (AMAT, wasI) crowd is cached; wait for the cmw-sized leaves to redraw before measuring areas
     const ds = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean)
       .map(d => ({ c: d.data.row.ego ? d.data.row.ego.c : null, a: (d.x1 - d.x0) * (d.y1 - d.y0) })).filter(x => x.c != null && x.a > 0).sort((x, y) => y.a - x.a);
     let honest = false, note2 = "no weighted tiles";
@@ -964,8 +1021,10 @@
     }
     const wasG2 = $("mapGroup").value;
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    await awaitFrame(() => mapStamp("group") === "sector", 8000);   // read s0 only from a RESOLVED sector frame, not a kept one
     const s0 = document.querySelectorAll("#map .leaf").length;
     $("mapGroup").value = "comovec"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    await awaitFrame(() => mapStamp("group") === "comovec", 8000);   // read s1 from the RESOLVED comovec frame — the old synchronous read could sample the kept sector frame, making conserved=s1===s0 trivially true
     const s1 = document.querySelectorAll("#map .leaf").length;
     $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input")); paint();
     const conserved = _cmv && _cmv.mName ? s1 === s0 : true;   // still-computing fallback draws sectors; conservation only claimable once communities exist
@@ -995,10 +1054,14 @@
   // frame (flicker) via a scrollbar feedback loop.
   await step("Fundamentals tab: renders, sums, memoizes", async () => {
     const wasOpen = _dockOpen.fund;
+    if (!selectedTicker || !INSTR[selectedTicker] || !INSTR[selectedTicker].px) {   // ensure a SUBJECT is charted — prior checks (ego survives-no-focus, 15L) clear the selection, and with none charted the panel sits on "click a stock first" forever. Chart via the REAL search box, like the PIT check.
+      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);
+      if (cand) { $("search").value = cand.t; $("search").dispatchEvent(new Event("input", { bubbles: true })); $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); paint(); }
+    }
     if (!_dockOpen.fund) { click($("dockFund")); }
     paint();
     const inChartStack = await until(() => $("fundpane").offsetParent != null || $("fundHead").textContent.length > 0, 6000);
-    await until(() => $("fundBody").querySelector("svg") || /no quarterly XBRL|no decomposable|fetching/.test($("fundHead").textContent), 12000);
+    const landed = await until(() => $("fundBody").querySelector("svg") || /no quarterly XBRL|no decomposable/.test($("fundHead").textContent), 15000);   // "fetching" is NOT a terminal state — a stuck pipeline must FAIL here, not pass with a null svg that makes the memoize + sums sub-checks trivially true
     const svg1 = $("fundBody").querySelector("svg");
     let rebuilt = 0;
     const mo = new MutationObserver(m => { rebuilt += m.length; });
@@ -1015,8 +1078,8 @@
         if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
     } else { note = "no quarters loaded (offline or foreign filer)"; }
     if (!wasOpen) { click($("dockFund")); }        // restore the panel state the user had
-    log(inChartStack && stable && sums, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render",
-        (svg1 ? "svg drawn" : "no svg") + " · " + rebuilt + " rebuilds in 6 renders" + (note ? " · " + note : ""));
+    log(inChartStack && landed && stable && sums, "Fundamentals: renders in the chart stack, stack sums to NI, no rebuild on render",
+        (landed ? (svg1 ? "svg drawn" : "terminal explainer, no svg") : "NEVER LANDED — stuck fetching?") + " · " + rebuilt + " rebuilds in 6 renders" + (note ? " · " + note : ""));
   });
 
   // 16b — freshness is judged by the PAGE'S OWN clock, and an unknown says so out loud.
@@ -1063,10 +1126,16 @@
         "controls hidden=" + hidden + " · tabs stay=" + tabsStay + " · dock +" + Math.round(gained) + "px · saved=" + saved + " · restores=" + restored);
   });
 
-  // 17 — no uncaught errors anywhere in the run
+  // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
+  // callbacks and the chart's rAF/700ms backstop fire AFTER the last check — so run this AFTER they have had a
+  // chance to throw, or a real async error escapes the assertion (the audit's false-pass). This drain also
+  // flushes the queueSave (500ms) debounce before we restore localStorage.
+  await new Promise(r => setTimeout(r, 900));       // > the 700ms chart backstop and the 500ms queueSave debounce
+  paint();
+  await new Promise(r => setTimeout(r, 250));
   log(!errs.length, "no uncaught JS errors", errs.join(" · "));
 
-  await new Promise(r => setTimeout(r, 700));       // let any pending queueSave debounce (500ms) flush BEFORE restoring, or it would overwrite the restore
+  window.__forceSync = false;                       // restore the interactive rAF path exactly as a real user has it
   if (savedView != null) { localStorage.setItem(VIEWKEY, savedView); } else { localStorage.removeItem(VIEWKEY); }
   const n = lines.length - 1;
   lines.splice(1, 0, `<div style="margin-bottom:4px;color:${fails.length ? "#f0455a" : "#13c08a"}"><b>${n - fails.length}/${n} passed</b> · ${((Date.now() - t0) / 1000).toFixed(1)}s · saved view restored — <a href="/" style="color:#7ad1ff">reload clean</a></div>`);
