@@ -19,6 +19,8 @@ import datetime as dt
 import sys
 from pathlib import Path
 
+import numpy as np
+
 import dataset_query as dq
 
 _RESEARCH = Path(__file__).resolve().parent.parent / "researchv2"   # polygon_minute (+ its `paths`) live here
@@ -148,6 +150,67 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
         c["t"] = first[c["key"]]
         c["label"] = _intra_label(c["t"])
         c["v"] = c["v"] / 1e6                         # raw shares -> millions (after bucketing; vw weighting is scale-invariant)
+    return out
+
+
+def group_index(ds, tickers, set_kind="sp500", floor=50e6):
+    """The equal-weight, daily-rebalanced index of a GROUP of names (a treemap sector / co-move
+    cluster header): base 100, over the dataset calendar. Each member's series is read through
+    the universe mask (dq.umask — a name contributes only on days it is IN the universe: point-in-
+    time, the same membership the treemap and every derivation use). Per date: the mean of member
+    returns px[i]/px[i-1]-1 over members priced on both days; < 2 contributors is an honest null gap
+    (compounding pauses and resumes from the held level, never a 1-stock "average"); the base bar
+    (100) is the first date with >= 2 contributors. Returns [(di, level)] for dates with a level.
+    Bit-for-bit the rule the old browser chartGroupAvg applied (its parity target)."""
+    D = len(ds["dates"])
+    NULL, sc = ds["null"], ds["scales"]["px"]
+    want = {t.upper().replace(".", "-") for t in tickers}
+    series = []
+    for m in ds["recs"]:
+        if m["t"] not in want:
+            continue
+        mask = dq.umask(ds, m, set_kind, floor)
+        raw = dq._ints(ds, m, "px")
+        px = np.full(D, np.nan)
+        seg = np.where((raw != NULL) & mask, raw / sc, np.nan)
+        px[m["first"]:m["last"] + 1] = seg
+        series.append(px)
+    out = []
+    if len(series) < 2:
+        return out
+    P = np.vstack(series)                                        # members x dates
+    prev, cur = P[:, :-1], P[:, 1:]
+    ok = (prev > 0) & (cur > 0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rets = np.where(ok, cur / prev - 1.0, np.nan)
+    cnt = ok.sum(axis=0)
+    mean = np.where(cnt > 0, np.nansum(np.where(ok, rets, 0.0), axis=0) / np.maximum(cnt, 1), np.nan)
+    v = None
+    for i in range(1, D):
+        if cnt[i - 1] >= 2:
+            if v is None:
+                v = 100.0
+                out.append((i - 1, 100.0))                     # base bar
+            v *= 1.0 + float(mean[i - 1])
+            out.append((i, v))
+    return out
+
+
+def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
+    """Candles for a group index at a daily-family res: CLOSES ONLY. An average has no open, high, low
+    or volume — those are unknown, and unknown is not zero and not "= close": o/h/l/v/vw are null, so
+    the client draws the series as a line instead of fabricated dojis. 1W/1M: c = the last level of
+    the bucket (bucketed through the ONE bucketer, on the closes)."""
+    dates = ds["dates"]
+    bars = []
+    for di, lvl in group_index(ds, tickers, set_kind, floor):
+        d = dates[di]
+        if (start and d < start) or (end and d > end):
+            continue
+        bars.append({"date": d, "di": di, "o": lvl, "h": lvl, "l": lvl, "c": lvl, "v": None, "vw": lvl})   # o/h/l = level ONLY so the bucketer can group them (it skips null O/H/L/C); nulled below
+    out = bars if res == "1D" else _resample(bars, _week_key if res == "1W" else _month_key)
+    for c in out:
+        c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
     return out
 
 

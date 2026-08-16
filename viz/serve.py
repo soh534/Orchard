@@ -387,7 +387,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             offex = (q.get("offex") or ["0"])[0] == "1"   # add the per-candle off-exchange split (needs the minute fetch)
             job = (q.get("job") or [None])[0]             # progress for the cold minute fetch -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
             try:
+                if group is not None:
+                    tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
+                    set_kind = (q.get("set") or ["sp500"])[0]
+                    floor = float((q.get("floor") or ["50000000"])[0])
+                    if res not in _candles.DAILY_RES:
+                        raise RuntimeError("a group average is built from daily closes — daily-family resolutions only")
+                    import dataset_query
+                    rows = _candles.group_candles(dataset_query._load(), tickers, set_kind, floor, res, a, b)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
+                    return
                 if not tk:
                     raise RuntimeError("no ticker")
                 with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker (a duplicate request waits, then reads the months the first one just cached)
