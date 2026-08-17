@@ -5,8 +5,6 @@
 <!-- data.js RETIRED: the app boots by querying the server (/universe + /series + /drawdowns over the one dataset.bin) — see boot() at the bottom of the main script. -->
 <!-- curated subsector peer groups (GICS depth): viz/subsectors.json — ONE source, read by the browser (boot) and the server (the residual/composite indicators) -->
 
-<script>document.write('<scr' + 'ipt src="breakout_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the breakout study's replay trades; 404 is fine (strategy just sits flat) -->
-<script>document.write('<scr' + 'ipt src="dvolspike_green_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the GREEN $vol-spike study's replay trades (researchv2/dvolspike_green_study.py --emit-trades); 404 is fine -->
 <style>
   :root { color-scheme: dark; }
   body { margin: 0; background: #0d0f12; color: #e6e6e6;
@@ -884,892 +882,58 @@ function fmt(metricKey, v) {
   return d3.format(".2f")(v);
 }
 
-// --- STRATEGY ENGINE (pluggable: each strategy gives prep(W) -> (dayIdx -> ticker|CASH)) ---
+// --- STRATEGY ENGINE: ON THE SERVER (viz/engine.py + engine_wild.py). The browser names a strategy config
+// (/backtest?strategy&W&a&b&momN&momVol&exitStop&exitTime&exitCool[&ticker&spec&col&exec&i0&i1]) and DRAWS the
+// returned bt (held / equity / legs / adds / fills / drawdowns) + the ledger reconstructed from the legs + the
+// self-audit; it computes nothing. The registry's labels / flags / warm-ups arrive from /strategies at boot.
 const CASH = "$CASH";
-function histRolledOver(h, i) {                // momentum rolled over: 2 consecutive declining histogram bars (robust to 1-day wiggles)
-  return i >= 2 && h[i] != null && h[i - 1] != null && h[i - 2] != null && h[i] < h[i - 1] && h[i - 1] < h[i - 2];
-}
-function histRising(h, i) {                     // inflow building: histogram positive AND rising — so we don't re-enter into a decline (no flip-flop with the rollover exit)
-  return i >= 1 && h[i] != null && h[i - 1] != null && h[i] >= 0 && h[i] > h[i - 1];
-}
 const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
-
-// --- momentum-basket params (12-1 = skip the last month; vol-target = Barroso-Santa-Clara crash control) ---
-const MOM_SKIP = 21, MOM_TVOL = 0.12, MOM_VOLWIN = 126;   // 12-1 skip-month; 12% annualized target vol; 126-day realized-vol window
-function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N by momentum
-function momTag() { const v = document.getElementById("momVol"); return MOM_N() + (v && v.checked ? "|v" : "|n"); }   // cache key extra for basket strategies
-function sameHold(a, b) {                                   // membership-equal (ignores weight drift, so vol-scaling isn't counted as a trade)
-  if (a === b) { return true; }
-  if (typeof a !== "object" || typeof b !== "object" || !a || !b) { return false; }
-  const ka = Object.keys(a), kb = Object.keys(b);
-  if (ka.length !== kb.length) { return false; }
-  for (const k of ka) { if (!(k in b)) { return false; } }
-  return true;
+function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N (a knob the server reads from the request)
+let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
+const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
+  (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
+    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") : ""),
+  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, study: d.study || null, warmup: d.warmup, a: d.a, b: d.b }),
+  () => { _listKey = ""; _stockKey = ""; render(); });
+let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
+function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, swbreak/swtrail: sig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
+  let base = spec, nd = 0; while (base.endsWith("~d")) { base = base.slice(0, -2); nd++; }
+  let bd = d; while (bd && bd.key === "deriv") { bd = bd.src === "price" ? null : activeInds.find(x => x.id === bd.src); }
+  const bk = bd ? bd.key : "close";
+  const suf = (bk === "swings") ? ":zig" : (bk === "swbreak" || bk === "swtrail") ? ":sig" : (bk === "macd" || bk === "fmacd" || bk === "frate") ? ":hist" : bk === "impact" ? ":impact" : "";
+  return base + "~d".repeat(nd) + suf;
+}
+function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the visible bar range for window-relative chips
+  const d = activeInds.find(x => x.id === signalIndId);
+  if (!selectedTicker || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
+  const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b);
+  return { tk: selectedTicker, spec, col: signalCol(d, spec), ex: signalExec, i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null };
+}
+function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
+  const sc = sk === "signal" ? signalCfg() : null;
+  return [sk, W, a, b, MOM_N(), $("momVol").checked ? 1 : 0, $("exitStop").value, +$("exitTime").value || 0, +$("exitCool").value || 0,
+          sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null];
+}
+function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
+  const st = STRATEGIES[sk]; if (!st || !st.warmup) { return 0; }
+  const k = [1, 5, 21, 63, 126, 252].indexOf(+W);
+  return k >= 0 ? st.warmup[k] : st.warmup[2];
+}
+function btNow(sk, W, a, b) {                       // the served backtest for a config, or null while it computes / on error (the callers show that state)
+  if (sk === "signal" && !signalCfg()) { return { empty: true }; }
+  const A = btArgs(sk, W, a, b), e = _btS.ensure(...A);
+  if (e.loading) { return null; }
+  if (e.err) { return { err: e.err }; }
+  _btKeyNow = A.join("|");
+  return e;
 }
 
-const _wildCore = { key: "", state: "idle", done: 0, total: 0, data: null };
-function _wildCoreEnsure() {                       // the wild composites' shared inputs. The crowd-RS pass is ~40s of math — run SYNCHRONOUSLY it froze the
-  const key = dates.length + "|" + stocks.length;  // page on every first selection ("i don't want a freezing behavior. it should give a loading behavior").
-  if (_wildCore.key === key && _wildCore.state === "done") { return _wildCore.data; }   // Same pattern as the PIT vintage grind: budgeted batches, a counting status line, and the panel
-  if (_wildCore.key === key && _wildCore.state === "busy") { return null; }             // fills itself in when the last name lands.
-  const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;
-  const R = uni.map(st => { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = st.px[i - 1], b = st.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
-  const mkt = new Float64Array(N);
-  for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
-  const W = 126;
-  const r126 = uni.map(st => { const r = new Float64Array(N).fill(NaN); for (let i = W; i < N; i++) { const a = st.px[i - W], b = st.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } return r; });
-  const atrA = uni.map(x => trailAtrPct(x.h, x.l, x.px));
-  const thr2 = uni.map((x, k) => atrA[k].map(v => v == null ? null : v * 2));
-  const rsC = uni.map(() => new Float64Array(N).fill(NaN));
-  _wildCore.key = key; _wildCore.state = "busy"; _wildCore.done = 0; _wildCore.total = M;
-  _wildCore.data = { N, M, uni, R, mkt, r126, atrA, thr2, rsC };
-  const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
-  const oneName = f => {                           // the per-name incremental correlation pass (identical math to the old synchronous version)
-    Sx.fill(0); Sy.fill(0); Sxx.fill(0); Syy.fill(0); Sxy.fill(0); nn.fill(0);
-    const rf = R[f], out = rsC[f];
-    const acc = (i, sg) => {
-      if (i < 1 || i >= N || rf[i] !== rf[i]) { return; }
-      const x = rf[i] - mkt[i];
-      for (let k = 0; k < M; k++) { if (k === f) { continue; } const v = R[k][i]; if (v !== v) { continue; }
-        const y = v - mkt[i];
-        Sx[k] += sg * x; Sy[k] += sg * y; Sxx[k] += sg * x * x; Syy[k] += sg * y * y; Sxy[k] += sg * x * y; nn[k] += sg; }
-    };
-    for (let i = 1; i < N; i++) {
-      acc(i - 1, 1); acc(i - 1 - LENS_LOOK, -1);
-      if (i < W || r126[f][i] !== r126[f][i]) { continue; }
-      let sw = 0, sr = 0, cnt = 0;
-      for (let k = 0; k < M; k++) {
-        if (k === f || nn[k] < CLU_MIN_OVERLAP) { continue; }
-        const n2 = nn[k], cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
-        const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
-        if (c2 < PAIR_CUT) { continue; }
-        cnt++; const rv = r126[k][i]; if (rv === rv) { sw += c2; sr += c2 * rv; }
-      }
-      if (cnt >= LENS_MIN_PEERS && sw > 0) { const cr = sr / sw; if (cr > -1) { out[i] = (1 + r126[f][i]) / (1 + cr) - 1; } }
-    }
-  };
-  const step = () => {
-    if (_wildCore.key !== key) { return; }         // data changed mid-grind (rebuild/hot-append) — a newer ensure owns the state now
-    const budget = performance.now() + 300;        // ~5 names per tick: the page keeps painting, the count keeps moving
-    while (_wildCore.done < M && performance.now() < budget) { oneName(_wildCore.done); _wildCore.done++; }
-    if (_wildCore.done < M) {
-      $("status").textContent = "measuring crowd correlations " + _wildCore.done + "/" + M + " \u2014 the strategy panel fills in when the last name lands";
-      setTimeout(step, 0);
-    } else {
-      _wildCore.state = "done";
-      $("status").textContent = "crowd correlations ready (" + M + " names) \u2014 cached for this session";
-      _decKey = ""; _btKey = ""; _stockKey = ""; render();   // the pending panel re-renders itself with the real numbers
-    }
-  };
-  setTimeout(step, 0);
-  return null;
-}
-function _wildPrep(trail, resting) {                        // ONE builder for both wild-composite strategies — they differ by a single boolean (which EXIT), so they
-  const core = _wildCoreEnsure();
-  if (!core) {                                     // the crowd pass is still grinding in batches: an honest LOADING state, not a freeze — all-CASH
-    const pend = () => CASH;                       // weights so every panel view renders (flat 0% line, "measuring" in the check line), and the
-    pend.pending = true;                           // completion callback re-renders with the real strategy
-    return pend;
-  }
-  const { N, M, uni, atrA, thr2, rsC } = core;
-  const sigs = uni.map((x, k) => trail ? swingTrailSeries(x.h, x.l, x.px, thr2[k]).sig : swingBreakSeries(x.h, x.l, x.px, thr2[k]));
-  const thrRS = new Float64Array(N).fill(NaN), thrATR = new Float64Array(N).fill(NaN);
-  for (let i = 1; i < N; i++) {                    // per-day TOP-QUINTILE bars, cross-sectional — a name competes against that day's field, never a fixed number
-    const v = [], w2 = [];
-    for (let k = 0; k < M; k++) { const x = rsC[k][i]; if (x === x) { v.push(x); } const a2 = atrA[k][i]; if (a2 != null && uni[k].px[i] > 0) { w2.push(a2); } }
-    if (v.length >= 50) { v.sort((a, b) => a - b); thrRS[i] = v[Math.floor(v.length * 0.8)]; }
-    if (w2.length >= 50) { w2.sort((a, b) => a - b); thrATR[i] = w2[Math.floor(w2.length * 0.8)]; }
-  }
-  const gatePass = (f, i) => { const a2 = atrA[f][i], x = rsC[f][i]; return a2 != null && thrATR[i] === thrATR[i] && a2 >= thrATR[i] && x === x && thrRS[i] === thrRS[i] && x >= thrRS[i]; };
-  const wts = new Array(N).fill(null);
-  if (!resting) {
-    const held = new Uint8Array(M);
-    for (let i = 1; i < N; i++) {
-      for (let f = 0; f < M; f++) {
-        const s3 = sigs[f];
-        if (held[f]) { if (s3[i] !== 1) { held[f] = 0; } }
-        else if (s3[i] === 1 && s3[i - 1] !== 1 && uni[f].px[i] > 0 && gatePass(f, i)) { held[f] = 1; }
-      }
-      const on = [];
-      for (let f = 0; f < M; f++) { if (held[f] && uni[f].px[i] > 0) { on.push(uni[f].t); } }
-      wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
-    }
-    return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
-  }
-  if (resting === "ladder" || resting === "ladder10") {
-    const FIX10 = resting === "ladder10";          // the POSTER's original: every name climbs 10% rungs behind a 10% stop, full blocks (the
-                                                   // vol-scaler is a no-op at th0 = LADDER_REF) — the control that shows what the ATR scaling buys
-    // the whole trade. Levels fixed at entry: Lk = L0*(1+th0)^k with th0 = 2xATR at entry, FROZEN (one ATR
-    // reading sizes the ladder to the animal, zero ATR machinery afterwards). Adds fire when the day's HIGH
-    // reaches the next level (close-filled in v1 — conservative: understates runners; resting buy-stops are
-    // the follow-on engine work). ONE stop, always one level below the highest level REACHED (quantized
-    // trailing), resting: fills at the level or the gapped open; touch -> clear EVERYTHING. Block sizes are
-    // VOL-SCALED so risk per rung is CONSTANT across names ("if the volatility is high, we use smaller
-    // blocks"): full position = slot * min(1, LADDER_REF/th0) — the picture is the special case th0 = 10%.
-    const SLOTW = 1 / LADDER_SLOTS, CUM = [0.2, 0.4, 0.6, 1.0];
-    const wts2 = new Array(N).fill(null), fills = {}, addsLog = {}, buyF = {};
-    const act = new Array(M).fill(null);
-    let nAct = 0, cash = 1, eqPrev = 1;            // the SHARE BOOK: cash + per-position shares, initial equity 1. No rebalancing exists in this
-    for (let i = 1; i < N; i++) {                  // simulation — a position's weight is whatever its shares are WORTH today
-      for (let f = 0; f < M; f++) {                // exits first (a freed slot may be refilled the same day by a new candidate), then adds
-        const pos = act[f]; if (!pos) { continue; }
-        const st2 = uni[f];
-        const stopL = pos.m >= 1 ? pos.L0 * Math.pow(1 + pos.th0, pos.m - 1) : pos.L0 * (1 - pos.th0);
-        if (st2.l[i] != null && st2.l[i] <= stopL) {
-          const fill = (st2.o[i] != null && st2.o[i] < stopL) ? st2.o[i] : stopL;
-          (fills[i] = fills[i] || {})[st2.t] = +fill;
-          cash += pos.sh * fill;                   // the whole stack's shares become cash at the one fill
-          act[f] = null; nAct--;                   // clear EVERYTHING at one fill; the slot frees for the NEXT day's candidates
-          continue;
-        }
-        if (st2.h[i] != null) {
-          let m2 = pos.m;
-          while (st2.h[i] >= pos.L0 * Math.pow(1 + pos.th0, m2 + 1)) { m2++; }
-          if (m2 > pos.m) {
-            pos.m = m2;                            // the stop steps with the highest level REACHED, forever (quantized trail, no more buys past 100%)
-            while (pos.stage < 3 && m2 >= pos.stage + 1) {
-              pos.stage++;
-              const rung = pos.L0 * Math.pow(1 + pos.th0, pos.stage);          // the add is a RESTING BUY-STOP at the rung ("it is strange that trigger is
-              const fill = (st2.o[i] != null && st2.o[i] > rung) ? st2.o[i] : rung;
-              const D = Math.min((CUM[pos.stage] - CUM[pos.stage - 1]) * pos.B, Math.max(0, cash));   // the open when gapped — the sell rule's mirror. The tranche is DOLLARS
-              if (st2.px[i] != null && st2.px[i] > 0 && fill > 0 && D > 0) {   // from the campaign's FIXED budget (set at entry), clamped to cash — never a re-sized percent
-                cash -= D; pos.sh += D / fill;
-                (addsLog[i] = addsLog[i] || []).push({ tk: st2.t, price: +fill, frac: CUM[pos.stage] - CUM[pos.stage - 1], stage: pos.stage });
-                const bd = (buyF[i] = buyF[i] || {});
-                (bd[st2.t] = bd[st2.t] || []).push({ dw: D / eqPrev, fill: +fill });   // engine-interface term: D/eq_{i-1} × (close/fill − 1) = the sim's own intraday leg, exactly
-              }
-            }
-          }
-        }
-      }
-      let val = 0;                                 // value the book at today's closes (exits and adds already applied)
-      for (let f = 0; f < M; f++) { if (act[f] && uni[f].px[i] > 0) { val += act[f].sh * uni[f].px[i]; } }
-      const eqNow = cash + val;
-      const cands = [];
-      for (let f = 0; f < M; f++) {
-        if (act[f]) { continue; }
-        const s3 = sigs[f];
-        if (s3[i] === 1 && s3[i - 1] !== 1 && uni[f].px[i] > 0 && gatePass(f, i) && thr2[f][i] != null && thr2[f][i] > 0) { cands.push(f); }
-      }
-      cands.sort((a2, b2) => (rsC[b2][i] || -9) - (rsC[a2][i] || -9));   // more candidates than free slots -> the MONOTONE score decides (crowd-RS, the one earned tie-break)
-      for (const f of cands) {
-        if (nAct >= LADDER_SLOTS) { break; }
-        const th0 = FIX10 ? LADDER_REF : thr2[f][i];   // fixed-10% sibling: one geometry for every animal, exactly as the picture draws it
-        const B = SLOTW * Math.min(1, LADDER_REF / th0) * eqNow;   // the campaign's DOLLAR budget, fixed at entry — tranches are fractions of THIS, forever
-        const D0 = Math.min(0.2 * B, Math.max(0, cash));
-        if (D0 <= 0) { continue; }                 // no cash, no probe — a full book cannot invent money
-        cash -= D0;
-        act[f] = { L0: uni[f].px[i], th0, B, sh: D0 / uni[f].px[i], stage: 0, m: 0 };   // probe fills at the signal close (fillClose), like every entry here
-        nAct++;
-      }
-      const w = {};                                // the EMITTED weights are the sim's value fractions — what the shares are WORTH, never a target
-      for (let f = 0; f < M; f++) { if (act[f] && uni[f].px[i] > 0) { w[uni[f].t] = act[f].sh * uni[f].px[i] / eqNow; } }
-      wts2[i] = Object.keys(w).length ? w : null;
-      eqPrev = eqNow;
-    }
-    const decide2 = i => (i >= 0 && wts2[i]) ? wts2[i] : CASH;
-    decide2.fills = fills; decide2.adds = addsLog; decide2.buyF = buyF;
-    return decide2;
-  }
-  // RESTING-STOP mode ("why wait until close to sell it. it already opened below the trailing stop"):
-  // IDENTICAL gated entries — the study's design, so the exit is the ONLY variable — but the exit is a
-  // resting order at the trail level known at the PRIOR close. Exit day = first day the LOW touches it;
-  // fill = the stop, or the OPEN when the day gaps through (no order fills at a price the market never
-  // traded — ANET 2025-01-27 fills at 109.62, not the 100.30 close; measured: +491% vs +406%, maxDD
-  // unchanged, at the cost of 375 wick-out sales that closed back above). Re-entry waits for the base
-  // series' next fresh break — CONSERVATIVE: a live trader could re-enter the recovered break sooner.
-  const swA = uni.map((x, k) => swingLines(x.h, x.l, thr2[k]));
-  const fills = {}, inWts = Array.from({ length: N }, () => []);
-  for (let f = 0; f < M; f++) {
-    const s3 = sigs[f], st2 = uni[f];
-    for (let i = 1; i < N; i++) {
-      if (!(s3[i] === 1 && s3[i - 1] !== 1 && st2.px[i] > 0 && gatePass(f, i))) { continue; }
-      let xC = N - 1; for (let j = i + 1; j < N; j++) { if (s3[j] !== 1) { xC = j; break; } }
-      let peak = st2.px[i], stop = -Infinity;
-      const th0 = thr2[f][i];
-      if (swA[f].pl[i] != null) { stop = swA[f].pl[i]; }
-      if (th0 != null && st2.px[i] * (1 - th0) > stop) { stop = st2.px[i] * (1 - th0); }
-      let xR = N, fillR = null;                  // N = "never touched" — a position ALIVE at the data edge stays in the weights through the last bar.
-      for (let j = i + 1; j < N; j++) {          // (xR = N-1 as the default conflated open-at-edge with stopped-on-the-final-day: every live position was
-                                                 // silently ejected on the newest bar — 6 phantom closed-SELLs on a flat day, holdings pane reading CASH)
-        if (stop > -Infinity && st2.l[j] != null && st2.l[j] <= stop) { xR = j; fillR = (st2.o[j] != null && st2.o[j] < stop) ? st2.o[j] : stop; break; }
-        const px = st2.px[j]; if (px == null) { continue; }
-        if (px > peak) { peak = px; }
-        const th = thr2[f][j];
-        if (swA[f].pl[j] != null && swA[f].pl[j] > stop) { stop = swA[f].pl[j]; }
-        if (th != null && peak * (1 - th) > stop) { stop = peak * (1 - th); }
-      }
-      for (let j = i; j < xR; j++) { inWts[j].push(f); }   // in the weights from entry day through xR-1: the engine earns day xR from held[xR-1], where the FILL replaces the close
-      if (fillR != null) { (fills[xR] = fills[xR] || {})[st2.t] = +fillR; }
-      i = xC;                                              // next entry only after the base series has flipped flat (both machines flat by then)
-    }
-  }
-  for (let i = 1; i < N; i++) {
-    const on = inWts[i].filter(f => uni[f].px[i] > 0).map(f => uni[f].t);
-    wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
-  }
-  const decide = i => (i >= 0 && wts[i]) ? wts[i] : CASH;
-  decide.fills = fills;
-  return decide;
-}
-const STRATEGIES = {
-  none: { label: "(none)" },
-  sp500bh: {
-    label: "S&P 500 buy & hold",
-    prep: () => () => BENCH.SPY ? "SPY" : CASH,   // hold the index the whole period (close-to-close benchmark)
-  },
-  netflow: {
-    label: "Net-flow follow",
-    warmup: (W) => W,                         // can't trade until a full window of prior data exists
-    prep: (W) => {                          // O(1) window net flow via prefix sums of mfm*vol*px
-      const pre = stocks.map(s => {
-        const n = s.px.length, P = new Float64Array(n + 1);
-        for (let k = 0; k < n; k++) {
-          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
-          P[k + 1] = P[k] + (m != null && v != null && p != null ? m * v * p : 0);
-        }
-        return P;
-      });
-      return (i) => {                       // decide at the close of day i
-        if (i < W - 1) { return CASH; }     // warm-up: need a full window of real prior data
-        let g = null, G = -Infinity, R = Infinity;
-        for (let si = 0; si < stocks.length; si++) {
-          if (stocks[si].px[i] == null) { continue; }
-          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
-          if (nf > G) { G = nf; g = stocks[si].t; }
-          if (nf < R) { R = nf; }
-        }
-        return (g != null && G > Math.abs(R)) ? g : CASH;   // most-green beats most-red -> hold, else cash
-      };
-    },
-  },
-  netflowMacd: {
-    label: "Net-flow + price-MACD",
-    ind: () => ({ key: "macd", mode: "classic" }),    // veto runs on classic 12/26/9 price-MACD
-    holdOk: (h, k) => h[k] != null && h[k] >= 0,       // held requires MACD >= signal at the decision bar
-    warmup: (W) => Math.max(W, 35),           // net flow needs W; MACD(12,26,9) needs ~26+9 bars to mean anything
-    prep: (W) => {                          // = netflow, plus a MACD>=signal veto on the stock it would buy
-      const pre = stocks.map(s => {
-        const n = s.px.length, P = new Float64Array(n + 1);
-        for (let k = 0; k < n; k++) {
-          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
-          P[k + 1] = P[k] + (m != null && v != null && p != null ? m * v * p : 0);
-        }
-        return P;
-      });
-      const macds = stocks.map(s => macdSeries(s.px));   // MACD line + signal per stock (12/26/9 on close)
-      return (i) => {                       // decide at the close of day i
-        if (i < W - 1) { return CASH; }
-        let g = null, gi = -1, G = -Infinity, R = Infinity;
-        for (let si = 0; si < stocks.length; si++) {
-          if (stocks[si].px[i] == null) { continue; }
-          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
-          if (nf > G) { G = nf; g = stocks[si].t; gi = si; }
-          if (nf < R) { R = nf; }
-        }
-        if (g == null || G <= Math.abs(R)) { return CASH; }    // same net-flow accumulation gate as netflow
-        const m = macds[gi];                                   // veto: don't buy if MACD is below signal (also exits on bearish cross)
-        if (m.line[i] == null || m.sig[i] == null || m.line[i] < m.sig[i]) { return CASH; }
-        return g;
-      };
-    },
-  },
-  netflowOsc: {
-    label: "Net-flow + flow-MACD",
-    ind: (W) => ({ key: "fmacd", mode: "strat" }),     // cumulative flow-MACD, lengths scaled to the lookback
-    holdOk: (h, k) => !histRolledOver(h, k),           // held requires the histogram not to have rolled over at the decision bar
-    warmup: (W) => W,                          // window pick needs W; MACD+signal (~0.43W) is warm by then
-    prep: (W) => {                          // net-flow pick + STATEFUL MACD-vs-signal crossover on the held name's own flow line
-      const slow = Math.max(2, Math.round(W / 3)), fast = Math.max(1, Math.round(W / 8)), sigN = Math.max(1, Math.round(W / 10));
-      const pre = [], hist = [];
-      for (const s of stocks) {
-        const n = s.px.length, P = new Float64Array(n + 1);
-        for (let k = 0; k < n; k++) {
-          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
-          P[k + 1] = P[k] + (m != null && v != null && p != null ? m * v * p : 0);   // cumulative $ flow = the A/D line
-        }
-        pre.push(P);
-        const line = P.subarray(1);
-        const fe = emaSeries(line, fast), se = emaSeries(line, slow);
-        const macd = fe.map((v, t) => (v != null && se[t] != null) ? v - se[t] : null);   // MACD line of the A/D line
-        const sig = emaSeries(macd, sigN);                                                // signal = EMA(macd)
-        hist.push(macd.map((v, t) => (v != null && sig[t] != null) ? v - sig[t] : null));  // histogram = MACD - signal
-      }
-      let cur = CASH, ci = -1;                  // STATE: held ticker + its index (engine calls decide() in day order)
-      return (i) => {
-        if (i < W - 1) { return CASH; }
-        let g = null, gi = -1, G = -Infinity, R = Infinity;
-        for (let si = 0; si < stocks.length; si++) {
-          if (stocks[si].px[i] == null) { continue; }
-          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
-          if (nf > G) { G = nf; g = stocks[si].t; gi = si; }
-          if (nf < R) { R = nf; }
-        }
-        if (cur === CASH) {                     // flat: enter top-flow name if market accumulating AND its flow-MACD is bullish
-          if (g != null && G > Math.abs(R) && histRising(hist[gi], i)) { cur = g; ci = gi; }
-        } else if (histRolledOver(hist[ci], i)) {   // holding: exit when the flow-MACD histogram rolls over (inflow decelerating)
-          cur = CASH; ci = -1;
-        }
-        return cur;
-      };
-    },
-  },
-  flowMacdRate: {
-    label: "Net-flow + flow-MACD (rate)",
-    ind: (W) => ({ key: "frate", mode: "strat" }),     // daily-flow MACD, lengths scaled to the lookback
-    holdOk: (h, k) => !histRolledOver(h, k),
-    warmup: (W) => W,
-    prep: (W) => {                          // like netflowOsc, but the flow-MACD runs on DAILY flow (not the cumulative A/D line)
-      const slow = Math.max(2, Math.round(W / 3)), fast = Math.max(1, Math.round(W / 8)), sigN = Math.max(1, Math.round(W / 10));
-      const pre = [], hist = [];
-      for (const s of stocks) {
-        const n = s.px.length, P = new Float64Array(n + 1), f = new Array(n);
-        for (let k = 0; k < n; k++) {
-          const m = s.mfm[k], v = s.vol[k], p = s.px[k];
-          const flow = (m != null && v != null && p != null) ? m * v * p : 0;
-          f[k] = flow; P[k + 1] = P[k] + flow;        // f = daily flow rate; P = cumulative (for the net-flow window pick)
-        }
-        pre.push(P);
-        const fe = emaSeries(f, fast), se = emaSeries(f, slow);       // EMAs of the DAILY flow rate, not the cumulative line
-        const macd = fe.map((v, t) => (v != null && se[t] != null) ? v - se[t] : null);
-        const sig = emaSeries(macd, sigN);
-        hist.push(macd.map((v, t) => (v != null && sig[t] != null) ? v - sig[t] : null));
-      }
-      let cur = CASH, ci = -1;
-      return (i) => {
-        if (i < W - 1) { return CASH; }
-        let g = null, gi = -1, G = -Infinity, R = Infinity;
-        for (let si = 0; si < stocks.length; si++) {
-          if (stocks[si].px[i] == null) { continue; }
-          const nf = pre[si][i + 1] - pre[si][Math.max(0, i - W + 1)];
-          if (nf > G) { G = nf; g = stocks[si].t; gi = si; }
-          if (nf < R) { R = nf; }
-        }
-        if (cur === CASH) {
-          if (g != null && G > Math.abs(R) && histRising(hist[gi], i)) { cur = g; ci = gi; }
-        } else if (histRolledOver(hist[ci], i)) {
-          cur = CASH; ci = -1;
-        }
-        return cur;
-      };
-    },
-  },
-  topcap: {
-    label: "Largest market cap",
-    prep: () => (i) => {                     // hold the biggest company; switch when #1 changes (always invested)
-      let g = null, G = -Infinity;
-      for (let si = 0; si < stocks.length; si++) {
-        const s = stocks[si];
-        if (s.px[i] == null) { continue; }
-        const mc = s.shares * s.px[i];      // current shares x price-as-of-date (approx; see caveat)
-        if (mc > G) { G = mc; g = s.t; }
-      }
-      return g == null ? CASH : g;
-    },
-  },
-  topret: {
-    label: "Highest return (window)",
-    warmup: (W) => W,                         // needs a full window for the return
-    prep: (W) => (i) => {                    // hold the single best window-return name (always invested)
-      let g = null, G = -Infinity;
-      for (let si = 0; si < stocks.length; si++) {
-        const s = stocks[si];
-        if (i - W < 0 || s.px[i] == null || s.px[i - W] == null || s.px[i - W] <= 0) { continue; }
-        const r = s.px[i] / s.px[i - W] - 1;
-        if (r > G) { G = r; g = s.t; }
-      }
-      return g == null ? CASH : g;
-    },
-  },
-  breakoutReplay: {                          // EXACT replay of the breakout study's winning variant (E1 hold60): the 921 trades simulated in researchv2/breakout_sim.py, loaded from viz/breakout_trades.js (regenerate with the sim if missing). Close-basis replay — entry/exit days settle at the close instead of the study's opens/stops, so the equity curve is a near-exact approximation; the TRADES are the study's own.
-    label: "breakout study · replay",
-    basket: true,
-    replay: () => window.BREAKOUT_TRADES,    // study-replay: fixed trades, no knobs; the TRADE LIST (not holdings) is its natural view
-    warmup: () => 0,
-    prep: () => replayWeights(window.BREAKOUT_TRADES),
-  },
-  dvolGreenReplay: {                         // EXACT replay of the GREEN $vol-spike study (researchv2/dvolspike_green_study.py --emit-trades -> viz/dvolspike_green_trades.js). Entry = the study's own open fill; exit = the study's own CLOSE fill 3 sessions later — and because that close IS the daily bar the engine marks at, this replay's fills need no approximation. The study FAILED out-of-sample; the curve rises only because the market did.
-    label: "green $vol spike · replay",
-    basket: true,
-    replay: () => window.DVOL_GREEN_TRADES,
-    warmup: () => 0,
-    prep: () => replayWeights(window.DVOL_GREEN_TRADES),
-  },
-  emaTrend: {                                // long-only cross-sectional trend: slope-gated dual-EMA, pullback-timed entries, inverse-vol sizing (lookback = the slow EMA span)
-    knobN: true,
-    label: "EMA trend basket",
-    basket: true,
-    reb: "weekly",
-    warmup: (W) => W + 60,                   // slow EMA seed (W) + per-name vol window
-    prep: (W) => {                           // W anchors the horizon: slow=W, fast=W/3, slope over W/5 bars — spans by thesis, never optimized
-      const N = dates.length, sz = MOM_N(), vt = document.getElementById("momVol").checked;
-      const fastN = Math.max(3, Math.round(W / 3)), slopeN = Math.max(5, Math.round(W / 5));
-      const THR = 0.005 * (slopeN / 10);      // slope gate: ~0.5% per 10 bars (~13%/yr) — flat slow EMA = chop = sit in cash
-      const DEVMAX = 3, VOLW = 60;            // reversion overlay: don't ENTER >3 vol-units above the slow EMA; 60d realized vol for units + sizing
-      const wk = dates.map(ds => Math.floor((Date.parse(ds + "T00:00:00Z") / 864e5 + 3) / 7));   // Monday-aligned week ids
-      const S = stocks.map(s => {
-        const slow = emaSeries(s.px, W), fast = emaSeries(s.px, fastN);
-        const n = s.px.length, P1 = new Float64Array(n + 1), P2 = new Float64Array(n + 1), CNT = new Int32Array(n + 1);
-        for (let k = 0; k < n; k++) {          // prefix sums of daily returns -> O(1) rolling vol
-          const a = k > 0 ? s.px[k - 1] : null, b2 = s.px[k];
-          const r = (a != null && b2 != null && a > 0) ? b2 / a - 1 : null;
-          P1[k + 1] = P1[k] + (r != null ? r : 0); P2[k + 1] = P2[k] + (r != null ? r * r : 0); CNT[k + 1] = CNT[k] + (r != null ? 1 : 0);
-        }
-        const vol = (i) => {                   // trailing VOLW-day realized DAILY vol
-          const k0 = Math.max(0, i - VOLW + 1), cnt = CNT[i + 1] - CNT[k0];
-          if (cnt < 40) { return null; }
-          const m = (P1[i + 1] - P1[k0]) / cnt, v2 = (P2[i + 1] - P2[k0]) / cnt - m * m;
-          return v2 > 0 ? Math.sqrt(v2) : null;
-        };
-        return { s, slow, fast, vol };
-      });
-      const wts = new Array(N).fill(null); let cur = null;
-      for (let i = 0; i < N; i++) {
-        const weekEnd = (i === N - 1) || (wk[i + 1] !== wk[i]);
-        if (i >= W + VOLW && weekEnd) {        // decide at Friday's close -> engine fills next open (t+1)
-          const cand = [];
-          for (const X of S) {
-            const px = X.s.px[i]; if (px == null) { continue; }                 // PIT mask: members only
-            const sl = X.slow[i], sl0 = X.slow[i - slopeN], f = X.fast[i], v = X.vol(i);
-            if (sl == null || sl0 == null || sl0 <= 0 || f == null || v == null || v <= 0) { continue; }
-            const slope = sl / sl0 - 1;
-            if (slope <= THR) { continue; }                                     // layer 2: slope gate (long-only -> positive trends only)
-            if (f <= sl) { continue; }                                          // layer 1: direction, fast above slow
-            const stretched = (px - sl) / (v * sl) > DEVMAX;                    // layer 4: stretch in vol-units of the deviation from trend
-            if (stretched && !(cur && cur[X.s.t] != null)) { continue; }        // don't chase stretched ENTRIES; names already held may run
-            cand.push([slope, X.s.t, v]);
-          }
-          cand.sort((a2, b2) => b2[0] - a2[0]);                                 // rank by trend strength = normalized slope
-          const k = Math.min(sz, cand.length);
-          if (k === 0) { cur = null; }                                          // nothing trending -> cash (the regime switch doing its job)
-          else {
-            const top = cand.slice(0, k);
-            let sInv = 0; for (const c of top) { sInv += 1 / c[2]; }
-            cur = {}; for (const c of top) { cur[c[1]] = (1 / c[2]) / sInv; }   // layer 3a: inverse-vol weights (~equal risk contribution)
-          }
-        }
-        wts[i] = cur;
-      }
-      if (!vt) { return (i) => wts[i] || CASH; }
-      const ret = new Array(N).fill(0);        // layer 3b: portfolio-level 12% vol target, long-only cap at 1x (de-risk only)
-      for (let i = 1; i < N; i++) { ret[i] = holdRet(wts[i - 1], i, "px"); }
-      const scaled = new Array(N).fill(null);
-      for (let i = 0; i < N; i++) {
-        const w = wts[i]; if (!w) { continue; }
-        let sc = 1;
-        if (i >= MOM_VOLWIN) {
-          let m = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { m += ret[k]; } m /= MOM_VOLWIN;
-          let v = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { const d = ret[k] - m; v += d * d; } v /= (MOM_VOLWIN - 1);
-          const rv = Math.sqrt(v * 252);
-          if (rv > 0) { sc = Math.min(1, MOM_TVOL / rv); }
-        }
-        scaled[i] = Object.fromEntries(Object.entries(w).map(([t, x]) => [t, x * sc]));
-      }
-      return (i) => scaled[i] || CASH;
-    },
-  },
-  xover: {                                   // event-driven: buy the DAY an aggressive fast/slow EMA crossover fires; sell when the gains decelerate (spread rollover), not at the full cross-down
-    label: "Aggressive EMA crossover",
-    basket: true,
-    reb: "event-driven",
-    warmup: (W) => W + 60,
-    prep: (W) => {
-      const N = dates.length, K = MOM_N(), vt = document.getElementById("momVol").checked;
-      const fastN = Math.max(3, Math.round(W / 3));
-      const THRUST = 0.15, TLOOK = 5;        // "aggressive" = spread rising >= 0.15 daily-vol PER BAR over the last 5 bars — flat-tangle crosses fail this by construction
-      const S = stocks.map(s => {
-        const fast = emaSeries(s.px, fastN), slow = emaSeries(s.px, W);
-        const n = s.px.length, spread = new Array(n).fill(null);
-        for (let k = 0; k < n; k++) { if (fast[k] != null && slow[k] != null && slow[k] > 0) { spread[k] = (fast[k] - slow[k]) / slow[k]; } }
-        const sm = emaSeries(spread, 3);     // lightly smoothed spread: "gains slowing" = two consecutive declines of this
-        const P1 = new Float64Array(n + 1), P2 = new Float64Array(n + 1), CNT = new Int32Array(n + 1);
-        for (let k = 0; k < n; k++) {
-          const a2 = k > 0 ? s.px[k - 1] : null, b2 = s.px[k];
-          const r = (a2 != null && b2 != null && a2 > 0) ? b2 / a2 - 1 : null;
-          P1[k + 1] = P1[k] + (r != null ? r : 0); P2[k + 1] = P2[k] + (r != null ? r * r : 0); CNT[k + 1] = CNT[k] + (r != null ? 1 : 0);
-        }
-        const vol = (i) => { const k0 = Math.max(0, i - 59), cnt = CNT[i + 1] - CNT[k0]; if (cnt < 40) { return null; }
-          const m = (P1[i + 1] - P1[k0]) / cnt, v2 = (P2[i + 1] - P2[k0]) / cnt - m * m; return v2 > 0 ? Math.sqrt(v2) : null; };
-        return { s, fast, slow, spread, sm, vol };
-      });
-      const wts = new Array(N).fill(null);   // precompute the whole schedule (state machine over days), so the vol target can layer on top
-      const active = {}; let count = 0;
-      for (let i = 0; i < N; i++) {
-        if (i >= W + 60) {
-          for (const X of S) {               // exits first: free the slots
-            const tk = X.s.t; if (!active[tk]) { continue; }
-            const gone = X.s.px[i] == null;
-            const crossDown = X.fast[i] != null && X.slow[i] != null && X.fast[i] <= X.slow[i];
-            if (gone || crossDown || histRolledOver(X.sm, i)) { delete active[tk]; count--; }   // decelerating gains -> out, before the cross-down
-          }
-          const cands = [];
-          for (const X of S) {               // entries: aggressive crossovers TODAY
-            const tk = X.s.t;
-            if (active[tk] || X.s.px[i] == null) { continue; }
-            const f0 = X.fast[i - 1], s0 = X.slow[i - 1], f1 = X.fast[i], s1 = X.slow[i];
-            if (f0 == null || s0 == null || f1 == null || s1 == null || !(f0 <= s0 && f1 > s1)) { continue; }   // the cross fired today
-            const sp1 = X.spread[i], sp0 = X.spread[i - TLOOK], v = X.vol(i);
-            if (sp1 == null || sp0 == null || v == null || v <= 0) { continue; }
-            const thrust = (sp1 - sp0) / TLOOK / v;                          // crossing speed in vol-units per bar (the "angle")
-            if (thrust < THRUST) { continue; }                               // flat-ish tangle -> ignore
-            if (X.slow[i] < X.slow[i - TLOOK]) { continue; }                 // slow EMA falling -> a wiggle inside a downtrend, not a new trend
-            cands.push([thrust, tk]);
-          }
-          cands.sort((a2, b2) => b2[0] - a2[0]);
-          for (const c of cands) { if (count >= K) { break; } active[c[1]] = true; count++; }
-        }
-        if (count) { const w = {}; for (const tk in active) { w[tk] = 1 / K; } wts[i] = w; }   // fixed slots: 1/K each, remainder sits in cash
-      }
-      if (!vt) { return (i) => wts[i] || CASH; }
-      const ret = new Array(N).fill(0);      // optional 12% portfolio vol target, long-only cap at 1x
-      for (let i = 1; i < N; i++) { ret[i] = holdRet(wts[i - 1], i, "px"); }
-      const scaled = new Array(N).fill(null);
-      for (let i = 0; i < N; i++) {
-        const w = wts[i]; if (!w) { continue; }
-        let sc = 1;
-        if (i >= MOM_VOLWIN) {
-          let m = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { m += ret[k]; } m /= MOM_VOLWIN;
-          let v = 0; for (let k = i - MOM_VOLWIN + 1; k <= i; k++) { const d = ret[k] - m; v += d * d; } v /= (MOM_VOLWIN - 1);
-          const rv = Math.sqrt(v * 252);
-          if (rv > 0) { sc = Math.min(1, MOM_TVOL / rv); }
-        }
-        scaled[i] = Object.fromEntries(Object.entries(w).map(([t, x]) => [t, x * sc]));
-      }
-      return (i) => scaled[i] || CASH;
-    },
-  },
-  signal: {                                  // single-stock scratch test: long while a chosen indicator is positive
-    label: "Signal test",
-    prep: () => {                            // reads the pinned stock + chosen signal (globals); cache keyed by sigTag()
-      const tk = selectedTicker, inst = tk && chartInst(tk);   // the signal reads what the CHART shows — in own-moves mode that is the tide-free series
-      const sd = activeInds.find(d => d.id === signalIndId);
-      if (!inst || !sd) { return () => CASH; }    // no stock pinned or no signal chosen -> empty test
-      const sig = indSeries(sd, inst);            // the signal series on THIS stock (respects W if the signal is W-scaled)
-      return (i) => (sig[i] != null && sig[i] > 0) ? tk : CASH;   // hold while signal > 0, cash when <= 0
-    },
-  },
-  wildLeader: {                              // THE 2026-08-11 COMPOSITE, frozen exactly as measured (+406%/8y, engine-parity verified): a fresh
-    label: "swtrail · ATR-Q5 ∧ crowd-RS20",   // swing-break entry is admitted only when BOTH hold on the entry bar — (a) trailing ATR% in that day's
-    basket: true, noReb: true,
-                                // TOP QUINTILE cross-sectionally (the wild-stock arena: hit rate ~40% everywhere, but only big daily movers
-    fillClose: true,                         // CROWD in that day's top 20% (the one selection score with a monotone rank->return curve). EXIT: the price
-    warmup: () => LENS_LOOK,                 // TRAIL — the SURVIVOR: maxDD 46, 2018 -24, 2022 -6, below-cost median -10.9%. Warmup = the study's span
-    prep: () => _wildPrep(true)              // (2018-07); before the crowd series exists the gate refuses NaN days on its own. NOTHING here is tunable — the only out-of-sample this rule will ever get is FORWARD from here.
-  },
-  wildPlain: {                               // the EXIT-COMPARISON SIBLING, same gates to the letter (shared builder), exit = PLAIN swing break — the
-    label: "swbreak · ATR-Q5 ∧ crowd-RS20",   // RIDER: +302%/8y, avg trade +7.07% on HALF the trades (holds through the shakeouts the trail pays for;
-    basket: true, noReb: true,
-                                // won the monster era +143 vs +109) but maxDD 60, 2018 -42, 2022 -19 — nearly the whole 8y gap vs the trail
-    fillClose: true,                         // keep; neither may be edited without a stated reason.
-    warmup: () => LENS_LOOK,
-    prep: () => _wildPrep(false)
-  },
-  wildLadder: {                              // THE LIVERMORE LADDER: wildStop's gated breaks as the PROBE (20% of a vol-scaled slot), adds 20/20/40
-    label: "ladder 20/20/20/40 · ATR-Q5 + crowd-RS20",   // as price climbs the frozen rungs, one quantized trailing stop clears everything. Risk per rung is
-    basket: true,                            // CONSTANT across names by construction (blocks shrink as entry-ATR grows). The swing/ATR stop machinery
-    fillClose: true,                         // v1 adds are close-filled on the touch day (conservative); the sell stop rests and fills at level/open.
-    warmup: () => LENS_LOOK,
-    prep: () => _wildPrep(true, "ladder")
-  },
-  wildLadder10: {                            // the SAME ladder with the picture's ORIGINAL fixed geometry: 10% rungs, 10% quantized stop, full
-    label: "ladder 20/20/20/40 · fixed 10% · ATR-Q5 + crowd-RS20",   // blocks for every name. Same gates, same slots, same fills — th0 is the ONLY changed
-    basket: true,                            // input, so ladder-vs-ladder10 isolates what the vol-scaling buys (or costs). Expect the known hazard:
-    fillClose: true,                         // now measurable instead of argued.
-    warmup: () => LENS_LOOK,
-    prep: () => _wildPrep(true, "ladder10")
-  },
-  wildStop: {
-    label: "swtrail-stop · ATR-Q5 ∧ crowd-RS20",   // (shared builder), but the exit is a RESTING ORDER at the trail — fills intraday at the stop, or at the
-    basket: true, noReb: true,
-                                // open when gapped through. Measured vs the close-confirmed twin: +491% vs +406% at the same maxDD; costs
-    fillClose: true,                         // optimistic by slippage, and re-entry is conservative (waits for the next fresh break).
-    warmup: () => LENS_LOOK,
-    prep: () => _wildPrep(true, true)
-  },
-  leaderPair: {
-    label: "leader: ÷pairwise break + price trail",   // (it is pulling away from the names it normally moves with) AND its OWN price chart is ALREADY long on
-    basket: true, noReb: true,
-                                // that bar (you cannot own a residual — a residual break with a falling price is the crowd sinking, not the stock
-    fillClose: true,                         // stop, re-entry needs a FRESH residual break — otherwise it degenerates into the churn machine we just measured.
-    warmup: () => LENS_LOOK * 2,             // the residual needs its own warm-up before its swings mean anything
-    prep: () => {                            // FROZEN PARAMETERS, none swept: neighbourhood cut PAIR_CUT, lens LENS_LOOK, k=2 on the residual, k=2 on the price
-      const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l), M = uni.length;
-      const R = [], mkt = new Float64Array(N);
-      for (const s of uni) { const r = new Float64Array(N).fill(NaN); for (let i = 1; i < N; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } R.push(r); }
-      for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
-      const W = LENS_LOOK, sigs = [];
-      const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
-      for (let f = 0; f < M; f++) {          // ONE focus name at a time; the returns matrix and market factor above are built once and shared by all of them
-        Sx.fill(0); Sy.fill(0); Sxx.fill(0); Syy.fill(0); Sxy.fill(0); nn.fill(0);
-        const rf = R[f], rp = new Array(N).fill(null);
-        const acc = (i, sg) => {             // add/remove one bar from every pair's running sums — the window is [i-W, i-1], so bar i never picks its own peers
-          if (i < 1 || i >= N || !(rf[i] === rf[i])) { return; }
-          const x = rf[i] - mkt[i];
-          for (let k = 0; k < M; k++) { if (k === f) { continue; } const v = R[k][i]; if (v !== v) { continue; }
-            const y = v - mkt[i];
-            Sx[k] += sg * x; Sy[k] += sg * y; Sxx[k] += sg * x * x; Syy[k] += sg * y * y; Sxy[k] += sg * x * y; nn[k] += sg; }
-        };
-        for (let i = 1; i < N; i++) {
-          acc(i - 1, 1); acc(i - 1 - W, -1);
-          let sw = 0, sr = 0, cnt = 0;
-          for (let k = 0; k < M; k++) {
-            if (k === f || nn[k] < CLU_MIN_OVERLAP) { continue; }
-            const n2 = nn[k], cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
-            const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
-            if (c2 < PAIR_CUT) { continue; }
-            cnt++; const rv = R[k][i]; if (rv === rv) { sw += c2; sr += c2 * rv; }   // weighted BY correlation, exactly as the ÷pairwise lens does
-          }
-          if (cnt >= LENS_MIN_PEERS && sw > 0) { rp[i] = sr / sw; }
-        }
-        const rs = new Array(N).fill(null);
-        for (let i = 1; i < N; i++) { if (rf[i] === rf[i]) { rs[i] = rf[i]; } }
-        const rr = new Array(N).fill(null), bA = new Array(N).fill(null);
-        _pitFit(rs, rp, 1, N - 1, W, LENS_MIN_FIT, bA, rr);
-        const px = new Array(N).fill(null);                                  // the residual compounded into a price path — what the ÷pairwise CHART draws
-        let v = 100, started = false;
-        for (let i = 1; i < N; i++) { if (rr[i] != null) { if (!started) { px[i - 1] = v; started = true; } v *= (1 + rr[i]); px[i] = v; } }
-        const rthr = trailAtrPct(px, px, px).map(z => z == null ? null : z * 2);   // closes-only: its ATR is close-to-close, so this 2xATR is NOT the price chart's 2xATR
-        sigs.push(swingBreakSeries(px, px, px, rthr));                       // the LEADER signal: a break on the residual
-      }
-      const pSig = uni.map(x => swingTrailSeries(x.h, x.l, x.px, trailAtrPct(x.h, x.l, x.px).map(z => z == null ? null : z * 2)).sig);   // the EXIT engine, on real price
-      const wts = new Array(N).fill(null), holding = new Uint8Array(M);
-      for (let i = 1; i < N; i++) {
-        const on = [];
-        for (let k = 0; k < M; k++) {
-          if (holding[k]) { if (pSig[k][i] !== 1) { holding[k] = 0; } }         // exit is the PRICE trail alone — the residual has no say once in
-          else if (sigs[k][i] === 1 && sigs[k][i - 1] !== 1 && pSig[k][i] === 1) { holding[k] = 1; }   // FRESH residual break + price ALREADY long
-          if (holding[k] && uni[k].px[i] > 0) { on.push(uni[k].t); }
-        }
-        wts[i] = on.length ? Object.fromEntries(on.map(t => [t, 1 / on.length])) : null;
-      }
-      return i => (i >= 0 && wts[i]) ? wts[i] : CASH;
-    }
-  },
-  swtrailAll: {                              // "what if we traded according to swing break + trail 2xATR across the sp500" — the INDEX-WIDE
-    label: "swing break+trail 2\u00d7ATR \u00b7 whole S&P",   // counterpart of the Signal test, which is single-stock BY CONSTRUCTION and can never answer that
-    basket: true, noReb: true,
-    
-    fillClose: true,                         // "the strategy must trade like the indicator" — this basket EXISTS to show how the chip performs, so it fills where
-                                             // the chip fires: at the signal bar's CLOSE (market-on-close), not the next open. With next-open fills the chart's
-                                             // trade box and the ledger disagreed by one bar and ~1.2pp on BALL, and a strategy that trades somewhere other than
-                                             // the picture you are reading cannot answer "how does this indicator do". The cost is stated, not hidden: filling AT
-                                             // the close assumes you can transact at a price you only know as it prints — optimistic by a slippage, never by a bar.
-    warmup: () => LENS_LOOK,                 // the trailing-ATR threshold needs its own look-back before any bar may speak
-    prep: () => {
-      const N = dates.length, uni = stocks.filter(x => x.px && x.h && x.l);
-      const sigs = uni.map(x => swingTrailSeries(x.h, x.l, x.px, trailAtrPct(x.h, x.l, x.px).map(v => v == null ? null : v * 2)).sig);
-      const wts = new Array(N).fill(null);
-      for (let i = 0; i < N; i++) {
-        const on = [];
-        for (let k = 0; k < uni.length; k++) { if (sigs[k][i] === 1 && uni[k].px[i] > 0) { on.push(uni[k].t); } }
-        wts[i] = on.length ? Object.fromEntries(on.map(t2 => [t2, 1 / on.length])) : null;   // EQUAL WEIGHT every name the rule is long right now; CASH on the days it is long nothing
-      }
-      return (i) => wts[i] || CASH;           // the engine applies weights at t+1, so no bar acts on its own signal
-    },
-  },
-};
-
-function drawdownTracks(eq, a, b) {          // def A within [a,b]: worst peak-to-trough in trailing H, running max
-  const N = eq.length, out = {};
-  for (const [lbl, H] of HORIZONS) {
-    const val = new Array(N).fill(null), pk = new Array(N).fill(null), tr = new Array(N).fill(null);
-    let run = 0, runPk = null, runTr = null;
-    for (let t = a; t <= b; t++) {
-      let hi = -Infinity, hiIdx = t;
-      for (let k = Math.max(a, t - H); k <= t; k++) { if (eq[k] > hi) { hi = eq[k]; hiIdx = k; } }
-      const dd = hi > 0 ? 1 - eq[t] / hi : 0;
-      if (t - a >= H) {                                        // full H-day window since the start
-        if (dd > run) { run = dd; runPk = hiIdx; runTr = t; }
-        val[t] = run; pk[t] = runPk; tr[t] = runTr;
-      }
-    }
-    out[lbl] = { val, pk, tr };
-  }
-  return out;
-}
-
-function holdRet(h, i, PF, fillsDay) {          // day-i return (i-1 -> i) of holding h: CASH | ticker string | {ticker: weight} basket.
-  if (h === CASH || h == null) { return 0; }     // fillsDay (optional): {ticker: fillPrice} — a name EXITING today at a resting-stop fill earns
-  if (typeof h === "string") {                   // fill/prev instead of close/prev ("why wait until close to sell it" — the broker's stop doesn't)
-    const s = INSTR[h], pa = s && s[PF] && s[PF][i - 1], pb = s && s[PF] && s[PF][i];
-    return (pa != null && pb != null && pa > 0) ? pb / pa - 1 : 0;
-  }
-  let r = 0;                                    // weighted basket: Σ w·(p[i]/p[i-1]-1); the cash weight (1-Σw) earns 0
-  for (const tk in h) {
-    const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1];
-    const pb = (fillsDay && fillsDay[tk] != null) ? fillsDay[tk] : (s && s[PF] && s[PF][i]);
-    if (pa != null && pb != null && pa > 0) { r += h[tk] * (pb / pa - 1); }
-  }
-  return r;
-}
-
-// ---- exit layer: stop-losses / time exits applied ON TOP of any single-name strategy ----
-// The strategy decides what it WANTS to hold; this layer decides whether you're still
-// allowed to hold it. Fills are modeled like real stop orders: intraday at the stop price,
-// or at the open when the day gaps through (so overnight gaps are honestly NOT protected).
-let _atrCache = {};
-function instKey(inst) { return (inst && inst.own ? inst.own + (inst.pitPending ? "!pending" : "") + "\u00f7" : "") + (inst ? inst.t : "?"); }   // a PENDING placeholder shows RAW closes under a \u00f7 badge — same key as the finished residual would let raw-price cache entries answer for the lens forever   // a ÷ series keeps the raw TICKER for display, so every ticker-keyed cache must
-function atrSeries(inst) {                       // be told them apart or the derived values silently answer for the raw stock (third
-  const hit = _atrCache[instKey(inst)]; if (hit) { return hit; }   // occurrence of this class — see the residPct note below). Wilder ATR(14) from daily H/L/C.
-  const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
-  let atr = null; const seed = [];
-  for (let i = 1; i < n; i++) {
-    const h = (H && H[i] != null) ? H[i] : px[i], l = (L && L[i] != null) ? L[i] : px[i], pc = px[i - 1];   // closes-only series (÷ own-moves): the close IS the bar — a close-to-close range beats an empty pane
-    if (h == null || l == null || pc == null) { out[i] = atr; continue; }
-    const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(pc - l));
-    if (atr == null) { seed.push(tr); if (seed.length === 14) { atr = seed.reduce((x, y) => x + y) / 14; } }
-    else { atr = (atr * 13 + tr) / 14; }
-    out[i] = atr;
-  }
-  _atrCache[instKey(inst)] = out; return out;
-}
-function exitCfg() {
-  const s = $("exitStop").value, t = +$("exitTime").value || 0, cool = +$("exitCool").value || 0;
-  return { s, t, cool, on: !!(s || t), tag: s + "|" + t + "|" + cool };
-}
-function applyExits(held) {   // -> { held, fills, nStops, nTime, nWhip }; fills[d] = intraday exit price on day d (the last held day)
-  const cfg = exitCfg(), N = dates.length;
-  const heldX = new Array(N).fill(CASH), fills = {}, lastStop = {};
-  let cur = CASH, s0 = -1, E = null, hiC = null, stop = null;
-  let nStops = 0, nTime = 0, nWhip = 0;
-  for (let i = 0; i < N; i++) {
-    let want = (typeof held[i] === "string") ? held[i] : CASH;   // overlay is single-name only
-    if (want !== CASH && lastStop[want] && i - lastStop[want].day <= cfg.cool) { want = CASH; }   // cooldown: don't re-buy a just-stopped name
-    if (cur !== CASH && want !== cur) { cur = CASH; }            // the strategy rotated out on its own at open[i]
-    if (cur === CASH && want !== CASH) {                         // enter a new leg at open[i]
-      const inst = INSTR[want];
-      cur = want; s0 = i; E = inst && inst.o ? inst.o[i] : null; hiC = E; stop = null;
-      const ls = lastStop[want];
-      if (ls && E != null && i - ls.day <= 21 && E > ls.fill) { nWhip++; }   // re-bought higher within ~1mo of the stop -> that stop was noise
-      if (E != null && cfg.s) {
-        if (cfg.s[0] === "f") { stop = { lvl: E * (1 - (+cfg.s.slice(1)) / 100) }; }
-        else if (cfg.s[0] === "a") { const a0 = i > 0 ? atrSeries(inst)[i - 1] : null; if (a0 != null) { stop = { lvl: E - (+cfg.s.slice(1)) * a0 }; } }
-        else if (cfg.s[0] === "t") { stop = { pct: (+cfg.s.slice(1)) / 100, lvl: E * (1 - (+cfg.s.slice(1)) / 100) }; }
-      }
-    }
-    if (cur === CASH) { continue; }                              // heldX[i] stays CASH
-    heldX[i] = cur;
-    const inst = INSTR[cur], o = inst.o && inst.o[i], l = inst.l && inst.l[i], c = inst.px[i];
-    if (stop) {
-      if (stop.pct != null && hiC != null) { stop.lvl = Math.max(stop.lvl, hiC * (1 - stop.pct)); }   // trailing: ratchet off the highest close
-      let F = null;
-      if (o != null && o <= stop.lvl) { F = o; }                 // gapped through the stop -> filled at the open (you eat the gap)
-      else if (l != null && l <= stop.lvl) { F = stop.lvl; }     // touched intraday -> filled at the stop
-      else if (l == null && c != null && c <= stop.lvl) { F = c; }   // no H/L data -> close-based fallback
-      if (F != null) {
-        fills[i] = F; nStops++; lastStop[cur] = { day: i, fill: F };
-        cur = CASH; stop = null; continue;
-      }
-    }
-    if (cfg.t && (i - s0 + 1) >= cfg.t && c != null && E != null && c <= E) {   // time stop: still not profitable after N days -> exit next open
-      nTime++; lastStop[cur] = { day: i, fill: c };
-      cur = CASH; stop = null; continue;
-    }
-    if (c != null && (hiC == null || c > hiC)) { hiC = c; }
-  }
-  return { held: heldX, fills, nStops, nTime, nWhip };
-}
-
-let _decKey = "", _held = null;
-function decisions(stratKey, W) {              // held[] is independent of the window -> cache it
-  const k = stratKey + "|" + W + "|" + dates.length + "|wc" + _wildCore.state + _wildCore.done + (stratKey === "signal" ? "|" + sigTag() : (STRATEGIES[stratKey].basket ? "|" + momTag() : ""));   // the wild-core marker turns the key over when the async crowd pass finishes (pending decide -> real one)   // Signal test depends on stock+signal; basket on size+vol-target.
-  if (_decKey === k) { return _held; }           // dates.length is LOAD-BEARING: the mid-session data hot-append left a cached held[] one bar short, and the
-                                                 // new last bar read undefined -> CASH -> the leg builder fabricated a mass "exit" of every holding on the
-                                                 // fresh bar (6 phantom sells on a flat day, panel showing cash — the "exists ≠ current" family again)
-  const strat = STRATEGIES[stratKey], N = dates.length;
-  const decide = strat.prep ? strat.prep(W) : null;
-  const lag = ((stratKey === "signal" && signalExec === "close") || strat.fillClose) ? 0 : 1;   // close = act on the same bar the signal fires; open = next bar (t+1). A fillClose strategy must ALSO drop the lag, or it fills at the right PRICE on the wrong BAR: the two together are what "trade like the indicator" means
-  const held = new Array(N).fill(CASH);
-  for (let i = 1; i < N; i++) { held[i] = decide ? decide(i - lag) : CASH; }
-  _heldPending = !!(decide && decide.pending);   // async core still grinding — the HUD shows a loading line instead of a fake flat strategy
-  _heldFills = decide && decide.fills ? decide.fills : null;   // a prep may attach per-day exit fills (resting stops); cached with held under the same key
-  _heldAdds = decide && decide.adds ? decide.adds : null;      // and per-day ADD events (ladder rungs) for the ledger's honesty
-  _heldBuyF = decide && decide.buyF ? decide.buyF : null;      // per-day BUY fills (resting buy-stops at rungs): {i: {tk: [{dw, fill}]}} — the tranche's fill->close return joins day i
-  if (strat.noReb) {                             // no rebalancing: replay the prep's target-SETS as a SHARE BOOK —
-    const P = tk2 => INSTR[tk2] && INSTR[tk2].px; // membership decides who is held; the prep's weight is honored ONCE, at entry; after that the position
-    let cash = 1; const sh = {}, lp = {};        // is shares that drift. Exits sell at the prep's fills (or the close). Cash-clamped, never invents money.
-    const at = (tk2, i2) => { const px2 = P(tk2); const v = px2 ? px2[i2] : null; if (v > 0) { lp[tk2] = v; return v; } return lp[tk2] || null; };   // a held name with a NULL price keeps its LAST KNOWN value — dropping it from the book re-weighted everyone else, a phantom trade (caught by the rig: 3% share drift on masked names)
-    for (let i = 0; i < N; i++) {
-      const tgt = (held[i] && typeof held[i] === "object") ? held[i] : null;
-      for (const tk in sh) {                     // exits first: in the book, not in today's target set
-        if (tgt && (tk in tgt)) { continue; }
-        const f = (_heldFills && _heldFills[i] && _heldFills[i][tk] != null) ? _heldFills[i][tk] : at(tk, i);
-        if (f > 0) { cash += sh[tk] * f; }
-        delete sh[tk]; delete lp[tk];
-      }
-      let val = 0;
-      for (const tk in sh) { const v = at(tk, i); if (v > 0) { val += sh[tk] * v; } }
-      const eqNow = cash + val;
-      if (tgt) {
-        const entr = []; let need = 0;
-        for (const tk in tgt) { if (!(tk in sh)) { const px2 = P(tk); if (px2 && px2[i] > 0) { entr.push([tk, tgt[tk], px2[i]]); need += tgt[tk] * eqNow; } } }
-        const scale = need > 0 ? Math.min(1, Math.max(0, cash) / need) : 0;   // more entrants than cash -> everyone shrinks pro-rata; a full book cannot invent money
-        for (const [tk, w2, p2] of entr) { const D = w2 * eqNow * scale; if (D > 0) { cash -= D; sh[tk] = (sh[tk] || 0) + D / p2; lp[tk] = p2; } }
-      }
-      let val2 = 0; const w3 = {};
-      for (const tk in sh) { const v = at(tk, i); if (v > 0) { const v2 = sh[tk] * v; val2 += v2; w3[tk] = v2; } }
-      const eq2 = cash + val2;
-      held[i] = (eq2 > 0 && Object.keys(w3).length) ? (Object.keys(w3).forEach(tk => { w3[tk] /= eq2; }), w3) : CASH;
-    }
-  }
-  _held = held; _decKey = k; return held;
-}
-
-let _heldPending = false;
-let _heldFills = null;                           // dayIdx -> {ticker: fillPrice}, from the last decisions() call
-let _heldBuyF = null;                            // dayIdx -> {ticker: [{dw, fill}]} — resting BUY-stop fills at ladder rungs, from the last decisions() call
-let _heldAdds = null;                            // dayIdx -> [{tk, price, frac, stage}], ladder adds from the last decisions() call
-let _bt = null, _btKey = "";
-function backtest(stratKey, W, a, b) {         // equity / drawdowns / trades over the window [a,b]
-  const basket = STRATEGIES[stratKey].basket;
-  const xcfg = exitCfg(), xOn = xcfg.on && !basket;   // exit layer applies to single-name strategies only
-  const key = stratKey + "|" + W + "|" + a + "|" + b + (stratKey === "signal" ? "|" + sigTag() : (basket ? "|" + momTag() : "")) + (xOn ? "|x" + xcfg.tag : "");
-  if (_btKey === key) { return _bt; }
-  const N = dates.length;
-  let held = decisions(stratKey, W), fills = null, exit = null;
-  if (xOn) { const X = applyExits(held); held = X.held; fills = X.fills; exit = { stops: X.nStops, time: X.nTime, whip: X.nWhip }; }
-  const PF = ((stratKey === "signal" && signalExec === "close") || STRATEGIES[stratKey].fillClose) ? "px" : "o";   // fill price: this-close (same-day) or next-open (t+1)
-  const eq = new Array(N).fill(1);             // eq[a]=1; compounds a+1..b; flat outside the window
-  for (let i = a + 1; i <= b; i++) {
-    let r;
-    if (fills && fills[i - 1] != null && typeof held[i - 1] === "string" && held[i - 1] !== CASH) {
-      const s = INSTR[held[i - 1]], pa = s && s[PF] && s[PF][i - 1];   // stopped intraday on day i-1: that day's return runs to the FILL, then cash
-      r = (pa != null && pa > 0) ? fills[i - 1] / pa - 1 : 0;
-    } else { r = holdRet(held[i - 1], i, PF, _heldFills && _heldFills[i]); }
-    if (_heldBuyF && _heldBuyF[i]) {             // rung-day tranches: each add earns fill->close on its own touch day (the curve and the ledger add the SAME term, so reconciliation still guards it)
-      for (const tk in _heldBuyF[i]) {
-        const s2 = INSTR[tk], pc = s2 && s2[PF] && s2[PF][i];
-        if (pc == null) { continue; }
-        for (const tr of _heldBuyF[i][tk]) { if (tr.fill > 0) { r += tr.dw * (pc / tr.fill - 1); } }
-      }
-    }
-    eq[i] = eq[i - 1] * (1 + r);
-  }
-  for (let i = b + 1; i < N; i++) { eq[i] = eq[b]; }
-  const spyEq = new Array(N).fill(null);       // benchmark (open-to-open), rebased to the window start
-  if (stratKey === "signal") {                 // Signal test: benchmark is buy & hold of the SAME stock (did timing beat holding?), on the same price basis
-    const s = selectedTicker && INSTR[selectedTicker];
-    if (s && s[PF] && s[PF][a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = s[PF][i] != null ? s[PF][i] / s[PF][a] : null; } }
-  } else if (BENCH.SPY) {
-    const so = BENCH.SPY.o;
-    if (so[a] > 0) { for (let i = a; i <= b; i++) { spyEq[i] = so[i] != null ? so[i] / so[a] : null; } }
-  }
-  _bt = { held, eq, spyEq, PF, fills: _heldFills, adds: _heldAdds, buyF: _heldBuyF, dd: drawdownTracks(eq, a, b), ddBench: (spyEq[a] != null ? drawdownTracks(spyEq, a, b) : null), legs: basket ? (STRATEGIES[stratKey].replay ? replayLegs(STRATEGIES[stratKey].replay(), a, b) : basketLegs(held, a, b, PF, _heldFills)) : tradeLegs(held, a, b, PF, fills), exit, basket, a, b };
-  _btKey = key;
-  return _bt;
-}
-
-function updateHUD(bt, i) {
-  if (_heldPending) {                              // the async crowd pass is still measuring: an honest LOADING panel, not a fake flat strategy
-    $("sideHead").innerHTML = `<div><b style="color:#e0a52e">measuring crowd correlations\u2026</b></div>`
-      + `<div class="muted" style="font-size:11px;margin-top:2px">${_wildCore.done}/${_wildCore.total} names \u00b7 the panel fills in automatically when the last one lands (once per session)</div>`;
-    return;
-  }
-  const h = bt.held[i];
+function updateHUD(E, i) {                        // E = the served backtest {bt, ledger, check}
+  const bt = E.bt, h = bt.held[i];
   const _basket = bt.basket;
   const g = (bt.eq[i] - 1) * 100;
-  const _c = checkStrategy($("strategy").value, +$("stratWindow").value);
-  const _name = _c.desc ? ({ macd: "MACD", fmacd: "flow-MACD", frate: "flow-MACD-rate" })[_c.desc.key] + " " + stratLens(_c.desc, +$("stratWindow").value).join("/") : "";
+  const _c = E.check;                              // the server's self-audit: held days vs the strategy's own signal, trades, one-day churn
+  const _name = _c.desc ? ({ macd: "MACD", fmacd: "flow-MACD", frate: "flow-MACD-rate" })[_c.desc.key] + " " + (_c.lens || []).join("/") : "";
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-day` : ``;
@@ -1789,13 +953,13 @@ function updateHUD(bt, i) {
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
       ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
-  } else if (_sk === "dvolGreenReplay" && window.DVOL_GREEN_TRADES) {   // headline = the STUDY's own verdict per window, read from the published reports; the curve is not the result
-    const _B = window.DVOL_GREEN_TRADES;
+  } else if (_sk === "dvolGreenReplay" && E.study && E.study.windows) {   // headline = the STUDY's own verdict per window (the server sends the study blob's metadata with the replay); the curve is not the result
+    const _B = E.study;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth</b> (judge ${_B.judge}, ${_B.hold}d hold): ` +
       _B.windows.map(w => `<span title="${w.from} .. ${w.to} &middot; ${w.n} days &middot; ${w.report}">${w.label}: <b>${w.m >= 0 ? "+" : ""}${w.m.toFixed(2)}pp</b> t=${w.t >= 0 ? "+" : ""}${w.t.toFixed(2)} <b style="color:${w.pass ? "#13c08a" : "#ff6b6b"}">${w.pass ? "PASS" : "FAIL"}</b></span>`).join(" &nbsp;&middot;&nbsp; ") +
-      `<div class="muted" style="font-size:10px">${_B.trades.length} trades &middot; ${_B.sizing}.<br>Active ${_B.trades[0].entryDate} &rarr; ${_B.trades[_B.trades.length - 1].entryDate} &mdash; <b>flat cash outside that span</b>, so a full-history SPY line is not a comparison; zoom to the span to read it. The curve is NOT the result: it rises because the market rose. The edge is curve&nbsp;&minus;&nbsp;SPY, and out-of-sample it is zero.</div></div>`;
-  } else if (_sk === "breakoutReplay" && window.BREAKOUT_TRADES && BREAKOUT_TRADES.stats) {   // the replay's HEADLINE is the STUDY's own numbers (the drawn curve is a close-basis approximation and must not be read as the result)
-    const st = BREAKOUT_TRADES.stats;
+      `<div class="muted" style="font-size:10px">${_B.nTrades} trades &middot; ${_B.sizing}.<br>Active ${_B.firstEntry} &rarr; ${_B.lastEntry} &mdash; <b>flat cash outside that span</b>, so a full-history SPY line is not a comparison; zoom to the span to read it. The curve is NOT the result: it rises because the market rose. The edge is curve&nbsp;&minus;&nbsp;SPY, and out-of-sample it is zero.</div></div>`;
+  } else if (_sk === "breakoutReplay" && E.study && E.study.stats) {   // the replay's HEADLINE is the STUDY's own numbers (the drawn curve is a close-basis approximation and must not be read as the result)
+    const st = E.study.stats;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth:</b> ` +
       `<span style="color:${st.totalReturn >= 0 ? "#13c08a" : "#f0455a"}">${(st.totalReturn * 100).toFixed(1)}%</span> total · ` +
       `${(st.CAGR * 100).toFixed(1)}% CAGR · maxDD ${(st.maxDD * 100).toFixed(1)}% · ${st.trades} trades · ${(st.winRate * 100).toFixed(1)}% win` +
@@ -1829,233 +993,6 @@ function updateHUD(bt, i) {
   $("ddBody").innerHTML = rows;
 }
 
-function tradeLegs(held, a, b, PF, fills) {     // holding legs within [a,b] (price[start]->price[exit]); PF = "o" (next-open) or "px" (this-close); fills = intraday stop fills by day
-  PF = PF || "o";
-  const legs = [];
-  let s0 = a;
-  for (let i = a + 1; i <= b + 1; i++) {
-    if (i > b || held[i] !== held[i - 1]) {
-      const t = held[i - 1];
-      if (t !== CASH) {
-        const s = INSTR[t], inP = s && s[PF] ? s[PF][s0] : null;
-        const stopF = fills ? fills[i - 1] : null;              // this leg ended on a stop: exited intraday on its last held day, at the fill
-        let isOpen = (i > b) && stopF == null;
-        let outP, outIdx;
-        if (stopF != null) { outP = stopF; outIdx = i - 1; }
-        else if (isOpen) { outP = s && (s.px[b] != null ? s.px[b] : (s[PF] ? s[PF][b] : null)); outIdx = b; }
-        else { outP = s && s[PF] ? s[PF][i] : null; outIdx = i; }
-        legs.push({ ticker: t, inIdx: s0, inDate: dates[s0], inPrice: inP,
-                    outIdx, outDate: dates[outIdx], outPrice: outP,
-                    ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isOpen, stopped: stopF != null });
-      }
-      s0 = i;
-    }
-  }
-  return legs;
-}
-// ---- study replays: the trades are FIXED by the study; the app must not re-derive them ----
-// Shared by every strategy with a replay() hook. Exact SHARES-AND-CASH accounting using the
-// study's own fill prices — static weight fractions would compound differently than the
-// study's dollars. Returns a day -> weights schedule for the engine.
-function replayWeights(BT) {
-  if (!BT || !BT.trades || !BT.trades.length) { return () => CASH; }   // blob not generated on this machine -> flat (run the study with --emit-trades)
-  const DI = new Map(dates.map((d, i) => [d, i]));
-  const N = dates.length, wts = new Array(N).fill(null);
-  const entriesAt = {}, exitsAt = {};
-  for (const tr of BT.trades) {
-    const e = DI.get(tr.entryDate); if (e == null) { continue; }
-    const x = tr.exitDate != null ? DI.get(tr.exitDate) : null;
-    (entriesAt[e] = entriesAt[e] || []).push(tr);
-    (exitsAt[x == null ? N - 1 : x] = exitsAt[x == null ? N - 1 : x] || []).push(tr);
-  }
-  let cash = 1, eq = 1; const pos = new Map();   // ticker+entryDate key -> { tk, shares }
-  for (let j = 0; j < N; j++) {
-    for (const tr of (exitsAt[j] || [])) {       // exits first, at the study's exit fill
-      const key = tr.ticker + "|" + tr.entryDate, p = pos.get(key);
-      if (p) { cash += p.shares * tr.exitPx; pos.delete(key); }
-    }
-    for (const tr of (entriesAt[j] || [])) {     // entries at the study's entry fill, sized as its fraction of CURRENT equity
-      const dollars = tr.weight * eq;
-      pos.set(tr.ticker + "|" + tr.entryDate, { tk: tr.ticker, shares: dollars / tr.entryPx });
-      cash -= dollars;
-    }
-    let mv = 0; const w = {};
-    for (const p of pos.values()) {
-      const inst = INSTR[p.tk], px = inst && inst.px ? inst.px[j] : null;
-      if (px != null) { const v = p.shares * px; mv += v; w[p.tk] = (w[p.tk] || 0) + v; }
-    }
-    eq = cash + mv;
-    if (mv > 0 && eq > 0) { for (const tk in w) { w[tk] /= eq; } wts[j] = w; }   // true daily fractions of equity -> the engine's compounding matches the study's
-  }
-  return (i) => wts[i] || CASH;
-}
-// The study's OWN trades, verbatim — NOT reconstructed from the weight schedule. basketLegs()
-// would re-price the exit at the open of the day the name drops OUT of the weights; the study
-// sold at the CLOSE of the day before. Reconstructing would print a different price and return
-// than the report does (SMCI 2025-07-29: study 59.73 -> 56.64 = -5.17%; reconstructed would say
-// 58.16 = -2.63%). The report is the truth; these legs ARE the report's rows.
-function replayLegs(BT, a, b) {
-  if (!BT || !BT.trades) { return []; }
-  const DI = new Map(dates.map((d, i) => [d, i])), legs = [];
-  for (const tr of BT.trades) {
-    const e = DI.get(tr.entryDate); if (e == null || e < a || e > b) { continue; }
-    const xi = tr.exitDate != null ? DI.get(tr.exitDate) : null;
-    const isOpen = xi == null || xi > b;         // still held at the window edge -> mark to latest, tagged ·open
-    const outIdx = isOpen ? b : xi;
-    const s = INSTR[tr.ticker];
-    const outPrice = isOpen ? (s && s.px ? s.px[b] : null) : tr.exitPx;
-    legs.push({ ticker: tr.ticker, inIdx: e, inDate: tr.entryDate, inPrice: tr.entryPx,
-                outIdx, outDate: dates[outIdx], outPrice,
-                ret: isOpen ? ((tr.entryPx > 0 && outPrice != null) ? outPrice / tr.entryPx - 1 : null) : tr.ret,
-                open: isOpen });
-  }
-  return legs.sort((x, y) => x.inIdx - y.inIdx);
-}
-// ---- THE overlay list. ONE copy, every bar size. ------------------------------------------
-// There used to be three near-identical copies of this loop (daily / weekly-monthly / intraday).
-// Every new indicator had to be added to all three, and forgetting one failed SILENTLY -- which
-// is exactly how vs-SPY / vs-sector / vs-market ended up invisible on every non-daily chart
-// while still appearing in the indicator list. Add an indicator here and it works everywhere.
-//
-// ctx supplies only what genuinely differs per path:
-//   bars   - the displayed closes (daily px, or the aggregated candles' closes)
-//   a, b   - visible bar range, in BAR space
-//   vwap() - each candle's own volume-weighted average price, in bar space
-//   rvwap()/nvwap() - single-level lines (computed on daily bars for exactness where needed)
-//   resid(kind) - {arr} in BAR space | {wait:"..."} while data loads | null if unavailable
-function trailAtrPct(highs, los, closes, win) {      // trailing ATR as a FRACTION of price, per bar — strictly causal (bars <= i only), the
-  win = win || 63;                                 // engine of the trailing threshold: "it will choose the threshold based on the past"
-  const N = closes.length, out = new Array(N).fill(null);
-  const tr = new Array(N).fill(null);
-  let prevC = null;
-  for (let i = 0; i < N; i++) {
-    const h = highs ? highs[i] : closes[i], l = los ? los[i] : closes[i], c = closes[i];
-    if (c == null || h == null || l == null) { continue; }
-    tr[i] = (prevC != null) ? Math.max(h, prevC) - Math.min(l, prevC) : h - l;
-    prevC = c;
-  }
-  let sum = 0, cnt = 0;
-  const q = [];
-  for (let i = 0; i < N; i++) {
-    if (tr[i] != null && closes[i] > 0) { q.push(tr[i] / closes[i]); sum += tr[i] / closes[i]; cnt++; }
-    while (q.length > win) { sum -= q.shift(); cnt--; }
-    if (cnt >= 5) { out[i] = sum / cnt; }          // warmup: no threshold before ~a week of bars -> no pivots can confirm there (honest, not zero)
-  }
-  return out;
-}
-function _swingThr(thr) {                          // number (percent) -> constant fraction; array -> per-bar fractions (trailing mode)
-  if (Array.isArray(thr) || ArrayBuffer.isView(thr)) { return i => thr[i]; }
-  const f = thr / 100; return () => f;
-}
-function swingPivots(highs, los, thrPct) {          // backward-looking ZigZag on the WICKS: a swing high is the highest wick TOP, a swing low the
-  const N = highs.length, piv = [], th = _swingThr(thrPct);   // th(i) = the threshold IN FORCE at bar i — constant (old % mode) or trailing (k x ATR):
-  let dir = 0, hiI = -1, hiP = null, loI = -1, loP = null;   // a pivot confirmed in March was judged by a threshold March already knew. Each
-  for (let i = 0; i < N; i++) {                   // pivot carries conf = the bar where it became KNOWABLE — drawn-from-conf = lookahead-free.
-    const h = highs[i], l = los[i]; if (h == null || l == null) { continue; }
-    const thr = th(i); if (thr == null) { continue; }   // ATR warmup: no threshold yet -> nothing can confirm (honest)
-    if (hiP == null) { hiI = loI = i; hiP = h; loP = l; continue; }   // bootstrap tracks BOTH running extremes until the first confirmation picks a direction
-    if (dir >= 0 && h >= hiP) { hiI = i; hiP = h; }
-    if (dir <= 0 && l <= loP) { loI = i; loP = l; }
-    if (dir >= 0 && hiI < i && l <= hiP * (1 - thr)) { piv.push({ i: hiI, px: hiP, hi: true, conf: i }); dir = -1; loI = i; loP = l; }        // hiI < i: a bar that SET the extreme can't also confirm it — intrabar high/low ordering is
-    else if (dir <= 0 && loI < i && h >= loP * (1 + thr)) { piv.push({ i: loI, px: loP, hi: false, conf: i }); dir = 1; hiI = i; hiP = h; }   // unknowable, and one wide-range bar was cascading phantom pivots off its own wicks
-  }
-  return piv;
-}
-function swingLines(highs, los, thrPct) {           // the three drawable series: the zigzag polyline (HINDSIGHT — its kinks are only known after the
-  const piv = swingPivots(highs, los, thrPct);      // fact), and the prior-high / prior-low LEVELS, each held from its pivot's confirmation bar onward
-  const N = highs.length, zig = new Array(N).fill(null), ph = new Array(N).fill(null), pl = new Array(N).fill(null);   // — those two are the knowable-at-the-time objects a break rule may honestly read against.
-  for (let k = 1; k < piv.length; k++) {
-    const A = piv[k - 1], B = piv[k];
-    for (let i = A.i; i <= B.i; i++) { zig[i] = A.px + (B.px - A.px) * (i - A.i) / (B.i - A.i || 1); }
-  }
-  for (const v of piv) { for (let i = v.conf; i < N; i++) { (v.hi ? ph : pl)[i] = v.px; } }   // chronological: each newer pivot overwrites -> "most recent" semantics
-  return { piv, zig, ph, pl };
-}
-function swingBreakSeries(highs, los, closes, thrPct) {
-  const sw = swingLines(highs || closes, los || closes, thrPct);   // high, -1 once it drops below the latest confirmed swing low, held in between. Levels are the
-  const N = closes.length, out = new Array(N).fill(null);        // conf-side hold lines, so the whole thing is lookahead-free by construction; the sell check
-  let s = -1;                                                    // runs FIRST so "below the latest low" always means out, even when raised lows sit above an old
-  for (let i = 0; i < N; i++) {                                  // high. Takes plain arrays, NOT an inst — it must run identically on daily bars and on the
-    const p = closes[i];                                         // intraday/weekly aggregates (the one-time-state discipline: no path gets its own dialect).
-    if (p == null) { out[i] = s; continue; }
-    if (sw.pl[i] != null && p < sw.pl[i]) { s = -1; }
-    else if (sw.ph[i] != null && p > sw.ph[i]) { s = 1; }
-    out[i] = s;
-  }
-  return out;
-}
-function swingTrailSeries(highs, los, closes, thrPct) {
-  // swing break WITH a peak-anchored trailing stop — a SEPARATE indicator ("i want to keep the swing
-  // break with atr"), so both can sit on one chart and disagree visibly. Entries identical to
-  // swingBreakSeries (close > latest confirmed swing high). The exit floor is the RATCHETED max of
-  // (a) the structure floor (latest confirmed swing low) and (b) peak-close-since-entry × (1 − θ(i)) —
-  // it can only ever RISE within a trade, which also removes swing break's widen-on-lower-low quirk.
-  // Targets the measured defect (TTD rode +60% and settled −2.3%: dd −39.6% of give-back); the known
-  // cost is cutting monsters early (MU's +91.8% lived through −39.1%). Returns {sig, stop} — the stop
-  // is drawn as a line, because a stop you can't see is a stop you can't reason about.
-  const sw = swingLines(highs || closes, los || closes, thrPct);
-  const N = closes.length, out = new Array(N).fill(null), stopA = new Array(N).fill(null);
-  const thrAt = i => Array.isArray(thrPct) ? thrPct[i] : (thrPct != null ? thrPct / 100 : null);
-  let s = -1, peak = null, stop = null;
-  for (let i = 0; i < N; i++) {
-    const p = closes[i];
-    if (p == null) { out[i] = s; stopA[i] = s === 1 ? stop : null; continue; }
-    if (s === 1) {                                 // long: raise the floor, then test it (exit first, like swingBreakSeries's sell-first rule)
-      if (p > peak) { peak = p; }
-      const th = thrAt(i), trail = th != null ? peak * (1 - th) : null;
-      let f = stop != null ? stop : -Infinity;
-      if (sw.pl[i] != null && sw.pl[i] > f) { f = sw.pl[i]; }
-      if (trail != null && trail > f) { f = trail; }
-      stop = f === -Infinity ? null : f;
-      if (stop != null && p < stop) { s = -1; peak = null; stop = null; }
-    } else if (sw.ph[i] != null && p > sw.ph[i]) { // flat: same entry as swing break (an exit bar never re-buys the same bar)
-      s = 1; peak = p;
-      const th = thrAt(i);
-      let f = -Infinity;
-      if (sw.pl[i] != null && sw.pl[i] > f) { f = sw.pl[i]; }
-      if (th != null && p * (1 - th) > f) { f = p * (1 - th); }
-      stop = f === -Infinity ? null : f;
-    }
-    out[i] = s; stopA[i] = s === 1 ? stop : null;
-  }
-  return { sig: out, stop: stopA };
-}
-function _chipThr(d, highs, los, closes) {           // a swings/swbreak chip's threshold in the CALLER's bar space: "atr" unit = k x trailing ATR
-  if (d.unit === "atr") {                          // (per-bar, causal); default/legacy = the fixed percent the chip has always meant
-    const atr = trailAtrPct(highs || closes, los || closes, closes);
-    const k = d.period || 2;
-    return atr.map(v => v == null ? null : v * k);
-  }
-  return d.period;
-}
-function basketLegs(held, a, b, PF, fills) {           // per-NAME holding legs inside a basket: a leg opens when the name enters the weights, closes when it drops out
-  PF = PF || "o";
-  const open = {}, legs = [];
-  const keys = h => (typeof h === "object" && h) ? h : null;
-  for (let i = a; i <= b + 1; i++) {
-    const cur = i > b ? null : keys(held[i]), prev = i > a ? keys(held[i - 1]) : null;
-    if (prev) {
-      for (const tk in prev) {
-        if (cur && (tk in cur)) { continue; }
-        const st = open[tk]; if (st == null) { continue; }
-        const s = INSTR[tk], isEnd = i > b;                                      // isEnd: still held at the window edge -> mark-to-latest, tagged ·open
-        const inP = s && s[PF] ? s[PF][st] : null;
-        const fillP = (!isEnd && fills && fills[i] && fills[i][tk] != null) ? fills[i][tk] : null;   // a resting-stop exit fills AT the stop (or the gapped open), never the close
-        const outP = fillP != null ? fillP : (s ? (isEnd ? (s.px[b] != null ? s.px[b] : (s[PF] ? s[PF][b] : null)) : (s[PF] ? s[PF][i] : null)) : null);
-        legs.push({ ticker: tk, inIdx: st, inDate: dates[st], inPrice: inP,
-                    outIdx: isEnd ? b : i, outDate: dates[isEnd ? b : i], outPrice: outP,
-                    ret: (inP && outP && inP > 0) ? outP / inP - 1 : null, open: isEnd });
-        delete open[tk];
-      }
-    }
-    if (cur) { for (const tk in cur) { if (open[tk] == null) { open[tk] = i; } } }
-  }
-  const pre = a > 0 ? keys(held[a - 1]) : null;     // names ALREADY HELD the day before the window opens: their window-start "entry" is an accounting
-  for (const L of legs) {                            // clamp, not a decision — the true break fired earlier, outside the window. The ledger must say so
-    if (L.inIdx === a && pre && (L.ticker in pre)) { L.carried = true; }
-  }
-  return legs.sort((x, y) => x.inIdx - y.inIdx);
-}
 const fmtP = v => v == null ? "—" : v.toFixed(2);
 let _listKey = "";
 function renderTradeList(bt) {
@@ -2080,56 +1017,14 @@ function renderTradeList(bt) {
 // basket funds each name with a share of capital that changes every session, so percentages have no
 // common denominator to add up in. The footer prints the residual against the equity curve; if the
 // ledger ever stops reconciling, that line says so instead of quietly rounding.
-let _ledKey = "", _led = null, _panelList = "holdings";
+let _panelList = "holdings";                       // holdings | ledger — the panel's list view
 function _listToggle(cur) {   // a LABELLED control in the panel header (never an overlay): holdings = what it owns now, ledger = how it got there
   const b = (k, t) => `<button class="lstog${k === cur ? " on" : ""}" data-list="${k}" title="${k === "holdings" ? "what the strategy owns at the cursor date" : "every buy and sell in time order, newest first, with the strategy's result rebuilt from them"}">${t}</button>`;
   return b("holdings", "holdings") + b("ledger", "ledger") + " ";
 }
-function ledger(bt) {
-  if (_ledKey === _btKey && _led) { return _led; }
-  const PF = bt.PF || "o", legs = bt.legs || [], byTk = new Map();   // the SAME basis the equity curve compounded — hardcoding "o" here would silently mis-attribute a close-filled strategy
-  legs.forEach((L, k) => { if (!byTk.has(L.ticker)) { byTk.set(L.ticker, []); } byTk.get(L.ticker).push(k); });
-  const pnl = new Float64Array(legs.length);
-  for (let i = bt.a + 1; i <= bt.b; i++) {        // day i's return is earned by the weights held at i-1 — the same convention the equity curve compounds
-    const base = bt.eq[i - 1];
-    if (bt.buyF && bt.buyF[i]) {                  // rung-day tranches: attribute each add's fill->close dollars to the leg it grew — the SAME term the curve earned
-      for (const tk in bt.buyF[i]) {
-        const s = INSTR[tk], pc = s && s[PF] && s[PF][i];
-        if (pc == null) { continue; }
-        let c2 = 0;
-        for (const tr of bt.buyF[i][tk]) { if (tr.fill > 0) { c2 += base * tr.dw * (pc / tr.fill - 1); } }
-        const ks = byTk.get(tk);
-        if (!ks || !c2) { continue; }
-        for (const k of ks) { if (legs[k].inIdx < i && i <= legs[k].outIdx) { pnl[k] += c2; break; } }
-      }
-    }
-    const h = bt.held[i - 1];
-    if (!h || typeof h !== "object") { continue; }
-    for (const tk in h) {
-      const s = INSTR[tk], pa = s && s[PF] && s[PF][i - 1];
-      const pb = (bt.fills && bt.fills[i] && bt.fills[i][tk] != null) ? bt.fills[i][tk] : (s && s[PF] && s[PF][i]);   // exit-day fill: the ledger must attribute the SAME dollars the curve earned
-      if (!(pa > 0) || pb == null) { continue; }
-      const c = base * h[tk] * (pb / pa - 1);
-      const ks = byTk.get(tk);
-      if (!ks) { continue; }
-      for (const k of ks) { if (legs[k].inIdx < i && i <= legs[k].outIdx) { pnl[k] += c; break; } }   // attribute the day to the leg that was open through it
-    }
-  }
-  const ev = [];
-  if (bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { ev.push({ idx: +di, kind: "add", tk: a2.tk, date: dates[+di], price: a2.price, frac: a2.frac, stage: a2.stage }); } } }
-  legs.forEach((L, k) => {
-    ev.push({ idx: L.inIdx, kind: "buy", tk: L.ticker, date: L.inDate, price: L.inPrice, leg: k, carried: !!L.carried });
-    if (!L.open) { ev.push({ idx: L.outIdx, kind: "sell", tk: L.ticker, date: L.outDate, price: L.outPrice, leg: k, ret: L.ret, pnl: pnl[k], days: L.outIdx - L.inIdx }); }
-  });
-  ev.sort((x, y) => y.idx - x.idx || (x.kind === "sell" ? -1 : 1) - (y.kind === "sell" ? -1 : 1) || x.tk.localeCompare(y.tk));
-  let realized = 0, openPnl = 0;
-  legs.forEach((L, k) => { if (L.open) { openPnl += pnl[k]; } else { realized += pnl[k]; } });
-  const curve = bt.eq[bt.b] - bt.eq[bt.a];
-  return (_ledKey = _btKey, _led = { ev, pnl, realized, openPnl, curve, resid: realized + openPnl - curve, nLegs: legs.length, nOpen: legs.filter(L => L.open).length });
-}
 let _ledShow = 400, _ledCap = 10000;
-function renderLedger(bt) {
-  const L = ledger(bt), CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
+function renderLedger(E) {                     // the served ledger: every buy/sell/add and the result rebuilt from them, reconciled on the server (resid printed either way)
+  const bt = E.bt, L = E.ledger, CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
   const money = v => (v >= 0 ? "+$" : "−$") + Math.round(Math.abs(v) * _ledCap).toLocaleString("en-US");   // DOLLARS on the starting stake — the same summable
   const okResid = Math.abs(L.resid) < 1e-9;        // arithmetic as share-of-start, but nobody misreads −$1,585 as a position weight (the DDOG −16.2% incident)
   $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`
@@ -2199,7 +1094,7 @@ function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; curso
   const W0 = node.clientWidth || 256, H0 = node.clientHeight || 130, pad = 6, a = bt.a, b = bt.b;
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none");
   const x = d3.scaleLinear().domain([a, b]).range([pad, W0 - pad]);
-  const key = _btKey + "|" + logY + "|" + W0 + "|" + H0;
+  const key = _btKeyNow + "|" + logY + "|" + W0 + "|" + H0;
   if (key !== _chartKey) {                    // redraw lines only when data/log/width change
     svg.selectAll("*").remove();
     const ser = [];
@@ -2720,120 +1615,9 @@ function wilderRSI(cl, n) {                          // standard Wilder RSI over
   for (let k = n + 1; k < cl.length; k++) { const d = cl[k] - cl[k - 1]; g = (g * (n - 1) + Math.max(0, d)) / n; l = (l * (n - 1) + Math.max(0, -d)) / n; }
   return l === 0 ? 100 : 100 - 100 / (1 + g / l);
 }
-function emaSeries(arr, period) {            // EMA, classic convention: seeded with the SMA of the first `period` values, null during warm-up (StockCharts/TradingView style — the line starts once it's meaningful, never drawn while converging)
-  const k = 2 / (period + 1), out = new Array(arr.length).fill(null);
-  let e = null, run = 0, n = 0;
-  for (let i = 0; i < arr.length; i++) {
-    const v = arr[i];
-    if (v == null) { out[i] = e; continue; }   // gap: carry the last value (null while still warming)
-    if (e == null) {
-      run += v; n++;
-      if (n === period) { e = run / period; out[i] = e; }   // seed = SMA(period)
-      continue;
-    }
-    e = v * k + e * (1 - k); out[i] = e;
-  }
-  return out;
-}
-function macdSeries(arr, fast = 12, slow = 26, sigN = 9) {   // MACD: line, signal, histogram (default 12/26/9)
-  const f = emaSeries(arr, fast), s = emaSeries(arr, slow);
-  const line = arr.map((_, i) => (f[i] != null && s[i] != null) ? f[i] - s[i] : null);
-  const sig = emaSeries(line, sigN);
-  const hist = line.map((v, i) => (v != null && sig[i] != null) ? v - sig[i] : null);
-  return { line, sig, hist };
-}
-function adLine(s) {                          // cumulative dollar A/D line: running sum of MFM*vol*price
-  const n = s.px.length, out = new Array(n); let c = 0;
-  for (let k = 0; k < n; k++) {
-    const m = s.mfm ? s.mfm[k] : null, v = s.vol ? s.vol[k] : null, p = s.px[k];
-    if (m != null && v != null && p != null) { c += m * v * p; }
-    out[k] = c;
-  }
-  return out;
-}
-function flowMacdSeries(s, fast, slow, sigN) { return macdSeries(adLine(s), fast, slow, sigN); }   // MACD of the A/D line
-function dailyFlow(s) {                        // each day's signed $ flow (MFM*vol*price) — NOT cumulative (0 when data missing)
-  const n = s.px.length, out = new Array(n);
-  for (let k = 0; k < n; k++) { const m = s.mfm ? s.mfm[k] : null, v = s.vol ? s.vol[k] : null, p = s.px[k]; out[k] = (m != null && v != null && p != null) ? m * v * p : 0; }
-  return out;
-}
-function flowMacdRateSeries(s, fast, slow, sigN) { return macdSeries(dailyFlow(s), fast, slow, sigN); }   // MACD of the daily flow rate
 function macdLens(d) {                         // resolve (fast,slow,signal) for a MACD-family chip
   if (d.mode === "strat") { const W = +$("stratWindow").value; return [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))]; }
   return [12, 26, 9];                          // classic
-}
-function stratLens(desc, W) {                  // the (fast,slow,signal) a strategy's signal actually uses
-  return desc.mode === "strat" ? [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))] : [12, 26, 9];
-}
-function stratHist(desc, stock, W) {            // the histogram series the strategy decides on
-  const [f, s, sg] = stratLens(desc, W);
-  if (desc.key === "macd") { return macdSeries(stock.px, f, s, sg).hist; }
-  if (desc.key === "fmacd") { return flowMacdSeries(stock, f, s, sg).hist; }
-  if (desc.key === "frate") { return flowMacdRateSeries(stock, f, s, sg).hist; }
-  return null;
-}
-let _check = null, _checkKey = "";
-function checkStrategy(sk, W) {                 // self-audit: do held days match the strategy's own signal? (+ churn sanity)
-  const k = sk + "|" + W + "|" + $("bktStart").value + "|" + $("bktEnd").value + (sk === "signal" ? "|" + sigTag() : (STRATEGIES[sk].basket ? "|" + momTag() : "")); if (_checkKey === k) { return _check; }   // window in the key: the counts are window-scoped now
-  const strat = STRATEGIES[sk], held = decisions(sk, W), N = dates.length;
-  const has = !!(strat.ind && strat.holdOk), desc = has ? strat.ind(W) : null, cache = {};
-  const wA = Math.max(0, +$("bktStart").value || 0), wB = Math.min(N - 1, +$("bktEnd").value || (N - 1));   // count inside the TESTED window — the counter read 2143 against a 2035-session backtest because it walked the whole dataset
-  let heldDays = 0, viol = 0, trades = 0, oneDay = 0, runStart = wA;
-  for (let i = wA; i <= wB; i++) {
-    const cur = held[i], prev = i > 0 ? held[i - 1] : CASH;
-    const changed = strat.basket ? !sameHold(cur, prev) : (cur !== prev);   // baskets: count membership changes (rebalances), not daily weight drift
-    if (changed) {
-      if (prev !== CASH) { trades++; if (!strat.basket && i - runStart <= 1) { oneDay++; } }   // completed run [runStart, i-1]
-      if (cur !== CASH) { runStart = i; }
-    }
-    if (has && i >= 1 && cur && cur !== CASH) {
-      heldDays++;
-      const hist = cache[cur] || (cache[cur] = (INSTR[cur] ? stratHist(desc, INSTR[cur], W) : null));
-      if (!hist || !strat.holdOk(hist, i - 1)) { viol++; }   // check the DECISION bar (i-1), accounting for t+1
-    }
-  }
-  _check = { has, heldDays, viol, trades, oneDay, desc }; _checkKey = k; return _check;
-}
-function polySeries(arr, period) {               // TRAILING local quadratic: each point fits ONLY its last `period` bars — backward-looking, zero future data, so derivative chains stay backtest-safe
-  const n = arr.length, W = Math.max(5, period), out = new Array(n).fill(null);
-  const det3 = M => M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1]) - M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0]) + M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
-  for (let i = 0; i < n; i++) {
-    if (arr[i] == null) { continue; }
-    let s0=0,s1=0,s2=0,s3=0,s4=0,t0=0,t1=0,t2=0;
-    for (let j = Math.max(0, i - W + 1); j <= i; j++) {
-      const yv = arr[j]; if (yv == null) { continue; }
-      const xv = j - i, x2 = xv*xv;
-      s0++; s1+=xv; s2+=x2; s3+=x2*xv; s4+=x2*x2; t0+=yv; t1+=xv*yv; t2+=x2*yv;
-    }
-    if (s0 < 5) { continue; }
-    const A = [[s0,s1,s2],[s1,s2,s3],[s2,s3,s4]], d = det3(A);
-    if (Math.abs(d) < 1e-9) { continue; }
-    out[i] = det3([[t0,A[0][1],A[0][2]],[t1,A[1][1],A[1][2]],[t2,A[2][1],A[2][2]]]) / d;
-  }
-  return out;
-}
-function barVwap(inst) {                         // each candle's OWN volume-weighted average price: Polygon's per-bar vw; typical price (H+L+C)/3 where vw is missing (benchmarks, gaps)
-  const px = inst.px, h = inst.h, l = inst.l, vw = inst.vw, n = px.length, out = new Array(n).fill(null);
-  for (let i = 0; i < n; i++) {
-    if (vw && vw[i] != null) { out[i] = vw[i]; }
-    else if (px[i] != null) { out[i] = (h && l && h[i] != null && l[i] != null) ? (h[i] + l[i] + px[i]) / 3 : px[i]; }
-  }
-  return out;
-}
-function smaSeries(arr, p) {
-  const out = new Array(arr.length).fill(null);
-  for (let i = p - 1; i < arr.length; i++) { let s = 0, n = 0; for (let k = i - p + 1; k <= i; k++) { if (arr[k] != null) { s += arr[k]; n++; } } if (n) { out[i] = s / n; } }
-  return out;
-}
-function rsiSeries(arr, p) {                 // Wilder's RSI
-  const out = new Array(arr.length).fill(null); let ag = null, al = null;
-  for (let i = 1; i < arr.length; i++) {
-    if (arr[i] == null || arr[i - 1] == null) { out[i] = out[i - 1]; continue; }
-    const ch = arr[i] - arr[i - 1], g = Math.max(0, ch), l = Math.max(0, -ch);
-    ag = ag == null ? g : (ag * (p - 1) + g) / p; al = al == null ? l : (al * (p - 1) + l) / p;
-    out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
-  }
-  return out;
 }
 const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(".2~s")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
 const fmtDollar = v => fmtNum(v).replace("G", "B");   // SI "G" reads wrong on money — billions are B
@@ -2847,19 +1631,6 @@ function volFmt() { return $("volDollar").checked ? (v => "$" + fmtNum(v) + "M")
 function candleColUp(C, O, t) {                    // is bar t "up" per the active view's candle coloring? (net for hollow/gapless, session otherwise)
   if (candleNet()) { for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { return C[t] >= C[k]; } } return (O && O[t] != null) ? C[t] >= O[t] : true; }
   return (O && O[t] != null) ? C[t] >= O[t] : true;
-}
-function impactSeries(inst) {                      // per-candle impact = |return| / dollar-volume (Amihud illiquidity — price-level INVARIANT, so it isn't amplified at higher prices). Dollar vol = per-bar VWAP × shares (close as fallback). Signed by the move direction (gapless: vs prior close, else vs open)
-  const n = inst.px.length, out = new Array(n).fill(null), O = inst.o, C = inst.px, V = inst.vol, VW = inst.vw, gapless = $("viewMode").value === "gapless";
-  for (let t = 0; t < n; t++) {
-    const c = C[t], v = V && V[t]; if (c == null || v == null || v <= 0) { continue; }
-    let base = (O && O[t] != null) ? O[t] : null;
-    if (gapless) { let pc = null; for (let k = t - 1; k >= 0; k--) { if (C[k] != null) { pc = C[k]; break; } } if (pc != null) { base = pc; } }   // gapless: measure the move from the prior close (matches the gapless body)
-    if (base == null || base <= 0) { continue; }
-    const dv = (VW && VW[t] != null ? VW[t] : c) * v;   // dollar volume ($M): per-bar VWAP × shares (close as fallback)
-    if (dv <= 0) { continue; }
-    out[t] = (c / base - 1) / dv;                  // RETURN / dollar-volume
-  }
-  return out;
 }
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
@@ -3324,18 +2095,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }).on("mouseleave", () => { tip.style.opacity = 0; });
   return x;
 }
-function diffSeries(arr) {                       // first difference: change per day (the derivative)
-  const out = new Array(arr.length).fill(null);
-  for (let i = 1; i < arr.length; i++) {
-    if (arr[i] != null && arr[i - 1] != null) { out[i] = arr[i] - arr[i - 1]; }
-  }
-  return out;
-}
 // ---- residual (market-stripped) price indices: what the stock did ON ITS OWN ----
 // rspy: daily return minus SPY's (β=1)  ·  rbeta: minus rolling-β×SPY (252d, shrunk toward 1)
 // rsec: minus the equal-weight return of the stock's own sector. Compounded into an index
 // (1.0 at the first valid day); the price pane rebases it to the view's left edge for overlay.
-let _residCache = {}, _secRetCache = {};
+let _secRetCache = {};
 function _dRet(arr, i) { return (arr[i] != null && arr[i - 1] != null && arr[i - 1] > 0) ? arr[i] / arr[i - 1] - 1 : null; }
 function sectorRets(sec) {                        // equal-weight daily return of a sector (PIT: only names trading that day)
   if (_secRetCache[sec]) { return _secRetCache[sec]; }
@@ -3352,75 +2116,8 @@ function sectorRets(sec) {                        // equal-weight daily return o
 // benchmark's return INTO bar i, aligned BAR-FOR-BAR. Nothing here knows about days: the same
 // code runs on daily, weekly/monthly and intraday candles. β's 60/252 are SAMPLE sizes (bars),
 // not calendar spans — the estimator only cares how many observations it has.
-function residBars(bars, benchRet, kind, geo) {
-  // geo=false (rolling's engine): compound 1+(ri−β·rm) — the arithmetic excess, standard for windowed %.
-  // geo=true (RATIO mode): compound (1+ri)/(1+rm)^β — telescopes EXACTLY to (A_end/A_start)/(B_end/B_start),
-  // i.e. the true ratio's shape at ANY bar size, up to one constant the subpane's own scale hides. The two
-  // agree to first order daily but drift visibly compounded over years (stock 2x while bench halves:
-  // geometric 4.0 exact, arithmetic 2.5) — a ratio built on the approximation would be a silent lie.
-  const N = bars.length, out = new Array(N).fill(null);
-  let idx = null, win = [], sI = 0, sM = 0, sIM = 0, sMM = 0;   // rolling-β running sums (rbeta)
-  for (let i = 1; i < N; i++) {
-    const ri = _dRet(bars, i);
-    const rm = benchRet(i);
-    if (ri == null || rm == null) { out[i] = idx; continue; }
-    let beta = 1;
-    if (kind === "rbeta") {
-      if (win.length >= 60) {                     // need a real sample before trusting β; else β=1
-        const n = win.length, cov = sIM / n - (sI / n) * (sM / n), varM = sMM / n - (sM / n) * (sM / n);
-        if (varM > 1e-9) { beta = 0.67 * (cov / varM) + 0.33; }   // shrink toward 1 (noisy single-stock βs)
-      }
-      win.push([ri, rm]); sI += ri; sM += rm; sIM += ri * rm; sMM += rm * rm;
-      if (win.length > 252) { const [oi, om] = win.shift(); sI -= oi; sM -= om; sIM -= oi * om; sMM -= om * om; }
-    }
-    idx = (idx == null ? 1 : idx) * (geo ? (1 + rm > 0 ? (1 + ri) / Math.pow(1 + rm, beta) : 1)
-                                         : (1 + (ri - beta * rm)));
-    out[i] = idx;
-  }
-  return out;
-}
 // The DAILY residual (the original meaning), cached per stock+kind.
-function residSeries(inst, kind, geo) {
-  const ck = kind + "|" + instKey(inst) + (geo ? "|geo" : ""), hit = _residCache[ck]; if (hit) { return hit; }   // instKey: a ÷ chart's residual-of-a-residual must not answer for the raw stock
-  const spy = BENCH.SPY && BENCH.SPY.px;
-  const bench = kind === "rsec" ? sectorRets(inst.sector) : kind === "rsub" ? (SUBSEC_OF[inst.t] ? groupRets(SUBSEC_OF[inst.t]) : null) : null;
-  const out = residBars(inst.px, (i) => (kind === "rsec" || kind === "rsub") ? (bench ? bench[i] : null) : (spy ? _dRet(spy, i) : null), kind, geo);
-  _residCache[ck] = out; return out;
-}
-function ratioOfRets(ra, rb, N) {                  // geometric compound of (1+ra)/(1+rb): the ratio of two return streams' compounded levels,
-  const out = new Array(N).fill(null);             // EXACT by telescoping (same argument as residBars geo) — the middle rungs of the RS cascade
-  let v = null;                                    // (stock÷subsector · subsector÷sector · sector÷SPY) are ratios of COMPOSITES, which only exist
-  for (let i = 1; i < N; i++) {                    // as return streams, so this is their one honest level form. Gaps carry the last value.
-    const a = ra(i), b = rb(i);
-    if (a == null || b == null || 1 + b <= 0) { out[i] = v; continue; }
-    v = (v == null ? 1 : v) * (1 + a) / (1 + b);
-    out[i] = v;
-  }
-  return out;
-}
-const _chainCache = {};
-function chainDaily(kind, sector, grp) {           // the DAILY series for the cascade panes, cached (sector vs SPY per sector; subsector vs sector per group)
-  const ck = kind + "|" + (kind === "secspy" ? sector : grp);
-  if (_chainCache[ck]) { return _chainCache[ck]; }
-  const N = dates.length, spy = BENCH.SPY && BENCH.SPY.px;
-  const out = kind === "secspy"
-    ? (spy && sector ? ratioOfRets(i => sectorRets(sector)[i], i => _dRet(spy, i), N) : new Array(N).fill(null))
-    : (grp && sector ? ratioOfRets(i => groupRets(grp)[i], i => sectorRets(sector)[i], N) : new Array(N).fill(null));
-  _chainCache[ck] = out; return out;
-}
 let _uniSet = null;                                // "what's inside the subsector?" — the hoverable answer. Members come from viz/subsectors.js
-function residPct(arr) {                           // where the CURRENT ratio sits in its trailing ~2y distribution — the gold/silver reading
-  let last = null;                                 // ("stretched or normal at a glance"); scale-invariant, so the geometric index's arbitrary
-  for (let i = arr.length - 1; i >= 0; i--) { if (arr[i] != null) { last = i; break; } }   // anchor constant cancels out of the rank
-  if (last == null) { return null; }
-  const win = [];
-  for (let i = last; i >= 0 && win.length < 504; i--) { if (arr[i] != null) { win.push(arr[i]); } }
-  if (win.length < 63) { return null; }            // a quarter of history minimum — a rank inside a tiny sample reads as meaning it doesn't have
-  const v = arr[last];
-  let below = 0;
-  for (const x of win) { if (x < v) { below++; } }
-  return { pct: Math.round(below / win.length * 100), n: win.length };
-}
 // Weekly/monthly: the residual is a CUMULATIVE INDEX, so aggregating it is just SAMPLING it at
 // each bucket's last day — exact, no recomputation, no benchmark re-aggregation.
 const _grpRetCache = {}, _grpIdxCache = {};
@@ -3436,153 +2133,7 @@ function groupRets(g) {                            // equal-weight daily return 
   _grpRetCache[g] = out; return out;
 }
 const _secIdxCache = {};
-function residRoll(idx, n) {                       // cumulative residual index -> ROLLING n-bar out/underperformance in % — anchor-free, so its
-  const out = new Array(idx.length).fill(null);    // value never depends on where the window happens to start ("starts at the same y at beginning
-  for (let i = 0; i < idx.length; i++) {           // doesn't provide me any meaning"); zero durably means "keeping pace with the benchmark"
-    const a0 = i - n >= 0 ? idx[i - n] : null;
-    if (idx[i] != null && a0 != null && a0 !== 0) { out[i] = (idx[i] / a0 - 1) * 100; }
-  }
-  return out;
-}
 function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
-function wmaSeries(arr, period) {                  // linearly-weighted MA (newest weighs most); null during warm-up, carries through data gaps
-  const out = new Array(arr.length).fill(null); let last = null;
-  for (let i = period - 1; i < arr.length; i++) {
-    let num = 0, den = 0, ok = true;
-    for (let k = 0; k < period; k++) { const v = arr[i - k]; if (v == null) { ok = false; break; } const w = period - k; num += v * w; den += w; }
-    out[i] = ok ? (last = num / den) : last;
-  }
-  return out;
-}
-function hullSeries(arr, period) {                 // Hull MA: WMA(2·WMA(n/2) − WMA(n), √n) — de-lagged by slope extrapolation; pays for the speed with overshoot at turns
-  const n = Math.max(2, period), h = Math.max(1, Math.round(n / 2)), r = Math.max(1, Math.round(Math.sqrt(n)));
-  const wFast = wmaSeries(arr, h), wSlow = wmaSeries(arr, n);
-  const diff = arr.map((_, i) => (wFast[i] != null && wSlow[i] != null) ? 2 * wFast[i] - wSlow[i] : null);
-  return wmaSeries(diff, r);
-}
-function kamaSeries(arr, period) {                 // Kaufman ADAPTIVE MA: efficiency ratio (net move ÷ path traveled) gates the speed — near-fast in clean trends, near-frozen in churn
-  const out = new Array(arr.length).fill(null);
-  const fast = 2 / 3, slow = 2 / 31;               // the classic 2-bar / 30-bar EMA speed endpoints
-  let k = null;
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i] == null) { out[i] = k; continue; }
-    if (k == null) {
-      let ok = i >= period; for (let j = i - period; ok && j < i; j++) { if (arr[j] == null) { ok = false; } }
-      if (!ok) { continue; }
-      k = arr[i]; out[i] = k; continue;
-    }
-    let path = 0, ok = true;
-    for (let j = i - period + 1; j <= i; j++) { if (arr[j] == null || arr[j - 1] == null) { ok = false; break; } path += Math.abs(arr[j] - arr[j - 1]); }
-    if (!ok) { out[i] = k; continue; }
-    const er = path > 0 ? Math.abs(arr[i] - arr[i - period]) / path : 0;
-    const sc = Math.pow(er * (fast - slow) + slow, 2);
-    k = k + sc * (arr[i] - k); out[i] = k;
-  }
-  return out;
-}
-function kalmanSeries(arr, period) {               // Kalman local-trend filter (level + slope): the minimal-lag causal estimate for the assumed smoothness; `period` sets the bandwidth like an EMA length
-  const out = new Array(arr.length).fill(null);
-  const q = 1 / Math.pow(Math.max(2, period), 4), R = 1;   // only the process/measurement RATIO matters (scale-free); q = R/N⁴ -> effective length ≈ N bars
-  const Q00 = q / 3, Q01 = q / 2, Q11 = q;
-  let l = null, s = 0, P00 = 1e6, P01 = 0, P10 = 0, P11 = 1e6;
-  for (let i = 0; i < arr.length; i++) {
-    if (l != null) {                               // predict one bar ahead with the current slope
-      l += s;
-      const n00 = P00 + P01 + P10 + P11 + Q00, n01 = P01 + P11 + Q01, n10 = P10 + P11 + Q01, n11 = P11 + Q11;
-      P00 = n00; P01 = n01; P10 = n10; P11 = n11;
-    }
-    const z = arr[i];
-    if (z == null) { out[i] = l; continue; }       // data gap: coast on the trend
-    if (l == null) { l = z; out[i] = l; continue; }
-    const S = P00 + R, k0 = P00 / S, k1 = P10 / S, resid = z - l;
-    l += k0 * resid; s += k1 * resid;
-    const m00 = (1 - k0) * P00, m01 = (1 - k0) * P01, m10 = P10 - k1 * P00, m11 = P11 - k1 * P01;
-    P00 = m00; P01 = m01; P10 = m10; P11 = m11;
-    out[i] = l;
-  }
-  return out;
-}
-function candleUp(inst, i) {                     // is bar i GREEN — by the SAME rule the chart is currently painting with, so a
-  const vm = $("viewMode").value;                // streak signal can never disagree with the candles the user is looking at.
-  const o = inst.o ? inst.o[i] : null, c = inst.px[i];   // standard/candles: close >= open · hollow/gapless: close >= PREVIOUS close
-  if (c == null) { return null; }
-  if (vm === "hollow" || vm === "gapless") {
-    let pc = null; for (let k = i - 1; k >= 0; k--) { if (inst.px[k] != null) { pc = inst.px[k]; break; } }
-    return pc != null ? c >= pc : (o != null ? c >= o : null);
-  }
-  return o != null ? c >= o : null;
-}
-function streakSeries(inst, n, tol) {            // CANDLE-STREAK state machine -> +1 while long, -1 while out. n same-colour candles
-  const N = inst.px.length, out = new Array(N).fill(null);   // flip the state; up to `tol` opposite candles are SKIPPED without resetting
-  let state = -1, g = 0, r = 0, gSkip = 0, rSkip = 0;
-  for (let i = 0; i < N; i++) {
-    const up = candleUp(inst, i);
-    if (up === null) { out[i] = state; continue; }
-    if (up) { g++; rSkip++; if (rSkip > tol) { r = 0; rSkip = 0; } }
-    else    { r++; gSkip++; if (gSkip > tol) { g = 0; gSkip = 0; } }
-    if (g >= n) { state = 1; g = 0; r = 0; gSkip = 0; rSkip = 0; }        // fresh count after a flip: the next signal needs its own run
-    else if (r >= n) { state = -1; g = 0; r = 0; gSkip = 0; rSkip = 0; }
-    out[i] = state;
-  }
-  return out;
-}
-function indSeries(d, inst) {                    // the numeric output series of ANY indicator (recursive for derivatives)
-  const px = inst.px;
-  if (d.key === "streak") { return streakSeries(inst, d.period, d.tol == null ? 1 : d.tol); }
-  if (d.key === "swings") { return swingLines(inst.h || px, inst.l || px, _chipThr(d, inst.h, inst.l, px)).zig; }   // the zigzag polyline on the wicks (hindsight labeling — not signal-listed)
-  if (d.key === "swbreak") { return swingBreakSeries(inst.h, inst.l, px, _chipThr(d, inst.h, inst.l, px)); }
-  if (d.key === "swtrail") { return swingTrailSeries(inst.h, inst.l, px, _chipThr(d, inst.h, inst.l, px)).sig; }
-  if (d.key === "ema") { return emaSeries(px, d.period); }
-  if (d.key === "sma") { return smaSeries(px, d.period); }
-  if (d.key === "kama") { return kamaSeries(px, d.period); }
-  if (d.key === "hull") { return hullSeries(px, Math.max(4, Math.round((_ssb - _ssa + 1) / 8))); }   // window-relative — note: a derivative/signal built on it follows the VISIBLE span
-  if (d.key === "kalman") { return kalmanSeries(px, d.period); }
-  if (d.key === "poly") { return polySeries(px, d.period); }   // trailing (causal) fit — derivative chains off it are backtest-safe
-  if (d.key === "vwap") { return barVwap(inst); }
-  if (d.key === "rvwap") { return rangeVwapLine(px.length, Math.max(0, _ssa), _ssb, rangeVwapValue(inst.vol, inst.vw, px, Math.max(0, _ssa), _ssb)); }   // window-relative, like Hull
-  if (d.key === "nvwap") { return rangeVwapLine(px.length, Math.max(0, _ssa), _ssb, netDollarVwapValue(inst, _ssb)); }   // anchored at birth, evaluated at the right edge
-  if (d.key === "rsi") { return rsiSeries(px, d.period); }
-  if (d.key === "macd") { const [f, sl, sg] = macdLens(d); return macdSeries(px, f, sl, sg).hist; }
-  if (d.key === "fmacd") { const [f, sl, sg] = macdLens(d); return flowMacdSeries(inst, f, sl, sg).hist; }
-  if (d.key === "frate") { const [f, sl, sg] = macdLens(d); return flowMacdRateSeries(inst, f, sl, sg).hist; }
-  if (d.key === "rspy" || d.key === "rbeta" || d.key === "rsec" || d.key === "rsub") {   // a signal must read what the user SEES: the ratio level in ratio mode (note a ">0" rule is
-    return d.mode !== "roll" ? residSeries(inst, d.key, true) : residRoll(residSeries(inst, d.key), residRollN(d));   // meaningless on a ratio — swings on it are the sensible rule, a later step), else the rolling %
-  }
-  if (d.key === "secspy" || d.key === "subsec") { return chainDaily(d.key, inst.sector, SUBSEC_OF[inst.t]); }   // the cascade rung the pane draws (daily)
-  if (d.key === "impact") { return impactSeries(inst); }
-  if (d.key === "deriv") { return diffSeries(srcSeries(d.src, inst)); }
-  return px;
-}
-function srcSeries(src, inst) {                  // resolve a derivative's source series
-  if (src === "price") { return inst.px; }
-  const s = activeInds.find(x => x.id === src);
-  return s ? indSeries(s, inst) : inst.px;
-}
-function rangeVwapValue(v, vw, c, a, b) {          // ONE number: the volume-weighted average price of EVERYTHING traded in [a..b] — Σ(vwap·vol)/Σ(vol), per-bar VWAP falling back to close. The average cost basis of every share that changed hands in the visible range.
-  let sv = 0, sw = 0;
-  for (let k = Math.max(0, a); k <= b; k++) {
-    const vol = v && v[k], p = (vw && vw[k] != null) ? vw[k] : (c ? c[k] : null);
-    if (vol != null && vol > 0 && p != null) { sv += p * vol; sw += vol; }
-  }
-  return sw > 0 ? sv / sw : null;
-}
-function rangeVwapLine(n, a, b, val) {             // the value as a constant series over [a..b] -> plots as ONE horizontal line with a legend entry
-  const arr = new Array(n).fill(null);
-  if (val != null) { for (let k = Math.max(0, a); k <= b; k++) { arr[k] = val; } }
-  return arr;
-}
-function dollarVwapAcc(v, vw, c, a, b) {           // Σ(p·$vol) and Σ($vol) over [a..b] — shared by the net-$VWAP paths (daily prefix + an intraday partial day)
-  let sd = 0, sw = 0;
-  for (let k = Math.max(0, a); k <= b; k++) {
-    const vol = v && v[k], p = (vw && vw[k] != null) ? vw[k] : (c ? c[k] : null);
-    if (vol != null && vol > 0 && p != null) { const dv = p * vol; sd += p * dv; sw += dv; }
-  }
-  return { sd, sw };
-}
-function netDollarVwapValue(inst, sb) {            // ONE number: the DOLLAR-volume-weighted average price of ALL trading from the first bar THROUGH day sb — Σ(p·$vol)/Σ($vol). "Net" like the ledger: anchored at birth, evaluated as of the window's right edge; a dollar is a dollar, so expensive high-turnover eras pull hardest.
-  const acc = dollarVwapAcc(inst.vol, inst.vw, inst.px, 0, sb);
-  return acc.sw > 0 ? acc.sd / acc.sw : null;
-}
 function indLabel(d) {                            // chip + pane label
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
@@ -3618,10 +2169,6 @@ function srcLabel(src) {
 function populateIndSource() {                   // fill the "derivative of" picker with price + every active indicator
   $("indSource").innerHTML = '<option value="price">price</option>' +
     activeInds.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
-}
-function sigTag() {                               // identity of the current Signal test config (stock + resolved signal + exec) -> cache key
-  const d = activeInds.find(x => x.id === signalIndId);
-  return (selectedTicker || "") + "/" + (d ? indLabel(d) : "off") + "/" + signalExec;
 }
 function indUsesW(d) {                            // does this indicator's timing depend on the lookback W? (only the W-scaled MACD family does)
   if (!d) { return false; }
@@ -4240,7 +2787,21 @@ function _syncFollow() {                           // "if sync windows is checke
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
 // profiles, subpanes, SPY/QQQ companion panes, off-exchange) is DEFERRED to the next pass — where those
 // derivations move server-side — and is CLEARED here so nothing stale shows.
-function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
+function tradesLayer(bv, legs, adds) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs/adds are in DAY space; each lands on the bar whose day-span holds it (the same day<->bar translation the pins and the crosshair use) -> ▲/▼ marks, dashed day-lines, outcome rects
+  const tc = activeInds.find(d => d.key === "trades" && d.auto);
+  if (!tc || tc.hide || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
+  const at = g => barContaining(bv, g), markers = [], vlines = [], trades = [];
+  for (const L of (legs || [])) {
+    const ai = at(L.inIdx), bi = L.open ? bv.n - 1 : at(L.outIdx);
+    if (ai < 0) { continue; }
+    markers.push({ t: ai, v: L.inPrice, dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" });
+    if (!L.open && bi >= 0) { markers.push({ t: bi, v: L.outPrice, dir: "down", color: "#ff4dd2" }); vlines.push({ t: bi, color: "#ff4dd2", dash: "4,3" }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: L.inPrice, p1: L.outPrice, pct: L.ret != null ? L.ret * 100 : null, open: !!L.open }); }
+  }
+  for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: A2.v, dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" }); } }
+  return { markers, vlines, trades };
+}
+function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = tradesLayer(...): the strategy's trades on this chart (null when off)   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
   _shownBv = bv;                                    // the chart's ONE bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
   _subxs = [];                                      // every pane drawn below (companions, subpanes) registers here for the shared crosshair
   const px = inst.px;
@@ -4254,9 +2815,10 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                   : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   priceOpts.xlabels = labelArr; priceOpts.yLock = yLock; priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
-  if (ind && ind.markers && ind.markers.length) { priceOpts.markers = ind.markers; }   // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles — server-computed, bar space
-  if (ind && ind.vlines && ind.vlines.length) { priceOpts.vlines = ind.vlines; }
-  if (ind && ind.trades && ind.trades.length) { priceOpts.trades = ind.trades; }
+  const mk = ((ind && ind.markers) || []).concat((tr && tr.markers) || []), vl = ((ind && ind.vlines) || []).concat((tr && tr.vlines) || []), trs = ((ind && ind.trades) || []).concat((tr && tr.trades) || []);
+  if (mk.length) { priceOpts.markers = mk; }      // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles + the strategy's trades — server-computed, bar space
+  if (vl.length) { priceOpts.vlines = vl; }
+  if (trs.length) { priceOpts.trades = trs; }
   if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
   if (ind && ind.rays && ind.rays.length) { priceOpts.rays = ind.rays; }
   if (ind && ind.shelves && ind.shelves.length) { priceOpts.shelves = ind.shelves; }
@@ -4364,10 +2926,10 @@ function drawStock(t, i, a, b, legs, adds) {
     if (isIntraday()) {                            // the visible server-computed chips -> /indicators requests mirroring the candle entry drawn (+ the visible bar range for window-relative ones)
       const r = intradayBars(t, interval);
       if (r.loading) { renderChartLoading(r.loading); }
-      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv)); }
+      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv), tradesLayer(r.bv, legs, adds)); }
     } else {
       const st = dailyFamilyCandles(t, interval, sb), bv = barsViewFromCandles(st);
-      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
+      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv), tradesLayer(bv, legs, adds)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
     }
     _stockKey = key;
   }
@@ -4462,8 +3024,8 @@ $("stratWindow").addEventListener("change", renderChips);   // relabel "· strat
 function syncStrategyInd() {                                // ensure the chart shows the strategy's OWN MACD (auto-added — so you never have to guess which to add)
   activeInds = activeInds.filter(d => !d.auto);             // drop any previous strategy's auto indicator
   const strat = STRATEGIES[$("strategy").value];
-  if (strat && strat.ind) { const desc = strat.ind(+$("stratWindow").value); activeInds.unshift({ key: desc.key, mode: desc.mode, auto: true, id: _indSeq++, color: "#e6e6e6" }); }
-  if (strat && strat.prep && $("strategy").value !== "none") { activeInds.unshift({ key: "trades", auto: true, id: _indSeq++, color: "#22d3ee" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
+  if (strat && strat.ind) { activeInds.unshift({ key: strat.ind.key, mode: strat.ind.mode, auto: true, id: _indSeq++, color: "#e6e6e6" }); }   // the strategy's OWN signal (server metadata) — the chart shows what it trades on
+  if (strat && $("strategy").value !== "none") { activeInds.unshift({ key: "trades", auto: true, id: _indSeq++, color: "#22d3ee" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
   renderChips();
 }
 $("strategy").addEventListener("change", () => {                              // follow the new strategy, not a stale pin
@@ -4480,12 +3042,10 @@ $("sigPick").addEventListener("change", () => {                               //
     $("strategy").value = "none"; selectedTicker = null;
   }
   $("sigExec").style.display = signalIndId == null ? "none" : "";   // reveal/hide the exec toggle to match
-  _decKey = _btKey = _checkKey = "";            // signal config changed -> recompute everything
-  _stockKey = ""; render();
+  _stockKey = ""; render();                    // signal config changed -> the served backtest is keyed by it
 });
 $("sigExec").addEventListener("change", () => {                              // switch the Signal test between next-open and this-close fills
   signalExec = $("sigExec").value;
-  _decKey = _btKey = _checkKey = "";
   _stockKey = ""; render();
 });
 $("indChips").addEventListener("click", e => {
@@ -4503,7 +3063,6 @@ $("indChips").addEventListener("click", e => {
   if (removed && removed.id === signalIndId) {                                // removed the indicator we were signal-testing
     signalIndId = null;
     if ($("strategy").value === "signal") { $("strategy").value = "none"; selectedTicker = null; }
-    _decKey = _btKey = _checkKey = "";
   }
   renderChips(); _stockKey = ""; render();
 });
@@ -5381,11 +3940,15 @@ $("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") 
 document.addEventListener("keydown", e => { if (e.key === "Escape") { zoomBack(); } });
 let panelOpen = true;   // the consolidated strategy side panel (readout + drawdowns + trades)
 
-for (const [k, s] of Object.entries(STRATEGIES)) {
-  const o = document.createElement("option"); o.value = k; o.textContent = s.label;
-  $("strategy").appendChild(o);
+function populateStrategySelect() {                // the strategy picker lists the SERVER's registry (labels from /strategies) — filled once the metadata lands at boot, before the saved view restores its pick
+  const cur = $("strategy").value; $("strategy").innerHTML = "";
+  for (const [k, s] of Object.entries(STRATEGIES)) {
+    const o = document.createElement("option"); o.value = k; o.textContent = s.label;
+    $("strategy").appendChild(o);
+  }
+  $("strategy").value = STRATEGIES[cur] ? cur : "none";
 }
-$("strategy").value = "none";
+populateStrategySelect();
 // bktStart/bktEnd ranges + lastB are set in boot() once `dates` has loaded.
 let _snapEnd = false, lastA = 0, lastB = 0;   // _snapEnd: jump scrubber to end; lastA/B: window before this move (for "fix period")
 function dateToIdx(str) {                       // snap a calendar date to the nearest trading-day index (on or before)
@@ -5969,7 +4532,6 @@ function fetchPortfolio(force) {
     .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "portfolio feed unreachable (needs the server — open via launch.bat / serve.py)" }; renderPortfolioPanel(); _portFetchUi(false); });
 }
 function _lastPx(t) { const s = INSTR[t]; if (!s || !s.px) { return null; } for (let i = s.px.length - 1; i >= 0; i--) { if (s.px[i] != null) { return s.px[i]; } } return null; }
-function _atrLast(t) { const s = INSTR[t]; if (!s || !s.h || !s.l) { return null; } const a = atrSeries(s); for (let i = a.length - 1; i >= 0; i--) { if (a[i] != null) { return a[i]; } } return null; }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 function renderPortfolioPanel() {
   const el = $("portBody"), d = _portData;
@@ -5986,7 +4548,7 @@ function renderPortfolioPanel() {
     const prot = (d.stops || []).filter(s => s.t === p.t && s.stop != null && s.action === (long ? "SELL" : "BUY")).map(s => s.stop);
     const stop = prot.length ? (long ? Math.max(...prot) : Math.min(...prot)) : null;   // trigger-first protective stop
     const last = p.last != null ? p.last : (p.sec === "STK" ? _lastPx(p.t) : null);   // IBKR's own mark first — it covers pre/after-market AND the overnight session; our daily close only as a fallback
-    const atr = p.sec === "STK" ? _atrLast(p.t) : null;
+    const atr = p.atr != null ? p.atr : null;        // the server attaches the latest daily ATR(14) per stock position (viz/indicators.py) — no client series math
     return { ...p, long, stop, last, atr, ibkrLast: p.last != null,
       uPnL: p.uPnl != null ? p.uPnl : (last != null ? (last - p.avgCost) * p.qty : null),   // prefer IBKR's own unrealized P&L (their mark, their multipliers) over our approximation
       pnlAtStop: stop != null ? (stop - p.avgCost) * p.qty : null,
@@ -7089,12 +5651,12 @@ function render() {
 
   // side panel visibility set BEFORE the treemap measures the map, so it reflows around the panel
   const sk = $("strategy").value;
-  const stratActive = sk !== "none" && STRATEGIES[sk].prep;
+  const stratActive = sk !== "none" && !!STRATEGIES[sk];   // the registry (server metadata) knows every strategy; "none" is the empty state
   _benchLabel = sk === "signal" ? "buy & hold" : "SPY";
   // A VISIBLE KNOB THE STRATEGY IGNORES IS A LIE ("if you saw the ui yourself, you wouldn't think it would
   // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
   // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
-  $("lookbackRow").style.display = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : STRATEGIES[sk].prep.length >= 1)) ? "" : "none";
+  $("lookbackRow").style.display = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : !!STRATEGIES[sk].usesW)) ? "" : "none";
   const showSide = panelOpen;                    // the panel opens with NO strategy too — the selector lives inside it now, so "none" must be reachable
   if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
@@ -7112,13 +5674,14 @@ function render() {
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
   $("momRow").style.display = (isBasket && STRATEGIES[sk].knobN) ? "" : "none";   // basket-size select only for the strategies that READ it (mom121/emaTrend) — the frozen composites take no knobs
-  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.display = STRATEGIES[sk].volTarget ? "" : "none"; }   // the vol-target checkbox belongs to its OWNER alone
-  $("exitRow").style.display = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "none";   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
+  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.display = (STRATEGIES[sk] && STRATEGIES[sk].volTarget) ? "" : "none"; }   // the vol-target checkbox belongs to its OWNER alone
+  $("exitRow").style.display = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "none";
+  if (!stratActive && sk !== "none") { $("strategy").value = "none"; }   // a saved pick the registry no longer knows -> the honest empty state   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
   // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
   let a = 0, bEnd = dates.length - 1;
   if (stratActive) {
-    const warmup = STRATEGIES[sk].warmup ? STRATEGIES[sk].warmup(stratW) : 0;   // earliest day the strategy can trade
+    const warmup = warmupOf(sk, stratW);         // earliest day the strategy can trade — the SERVER's rule (metadata per W; the served bt echoes the effective window)
     $("bktStart").min = warmup; $("bktEnd").min = warmup;                  // can't start the window before that
     a = Math.max(warmup, +$("bktStart").value); bEnd = Math.max(warmup, +$("bktEnd").value);
     if (a > bEnd) { const t = a; a = bEnd; bEnd = t; }
@@ -7136,7 +5699,9 @@ function render() {
 
   // individual-stock chart: the clicked stock, else the strategy's held stock
   let stockT = selectedTicker;
-  const heldNow = stratActive ? backtest(sk, stratW, a, bEnd).held[bEnd] : CASH;   // "holds now" = at the panel's own window end, not wherever the map slider sits
+  const E = stratActive ? btNow(sk, stratW, a, bEnd) : null;   // the served backtest for this config (null while the server computes; {err} on failure; {empty} = a Signal test with nothing to test)
+  const bt = (E && E.bt) ? E.bt : null;
+  const heldNow = bt ? bt.held[bEnd] : CASH;   // "holds now" = at the panel's own window end, not wherever the map slider sits
   if (!stockT && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // baskets hold many names -> no auto-pin (click a holding instead)
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = chartable(stockT);
@@ -7442,8 +6007,15 @@ function render() {
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   let stockLegs = [], stockAdds = [];
-  if (stratActive) {
-    const bt = backtest(sk, stratW, a, bEnd);
+  if (stratActive && !bt) {                      // computing on the server / failed / nothing to test: an honest panel state, no stale numbers
+    if (dockPresent.strategy) {
+      const msg = E && E.err ? `<span style="color:#f0455a">backtest failed: ${E.err}</span>` : E && E.empty ? '<span class="muted">Signal test — pin a stock and pick a signal chip</span>' : '<b style="color:#e0a52e">computing on the server…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>';
+      $("sideHead").innerHTML = `<div style="font-size:12px;padding:2px 0">${msg}</div>`;
+      $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; $("ddHdr").textContent = ""; $("ddBody").innerHTML = "";
+      $("chartLegend").innerHTML = ""; d3.select($("chart")).selectAll("*").remove(); _chartKey = "";
+    }
+  }
+  if (stratActive && bt) {
     const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
     const border = (tk, col) => {
       const m = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === tk);
@@ -7460,12 +6032,12 @@ function render() {
       }
     }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
-      updateHUD(bt, bEnd);                       // the panel's as-of is ITS OWN window end — never the treemap slider ("the slider is the MAP's
+      updateHUD(E, bEnd);                        // the panel's as-of is ITS OWN window end — never the treemap slider ("the slider is the MAP's
       if (bt.basket && !STRATEGIES[sk].replay) { // cursor only"; scrubbing the map must not time-travel the holdings). Want history? Move the
-        if (_panelList === "ledger") { if (_listKey !== _btKey + "|led") { renderLedger(bt); _listKey = _btKey + "|led"; } }   // panel's end slider — that is what it is for.
-        else if (_listKey !== _btKey + "|hold") { renderHoldings(bt, bEnd); _listKey = _btKey + "|hold"; }   // as-of the window end -> cursor-independent, so it can memo like the ledger
+        if (_panelList === "ledger") { if (_listKey !== _btKeyNow + "|led") { renderLedger(E); _listKey = _btKeyNow + "|led"; } }   // panel's end slider — that is what it is for.
+        else if (_listKey !== _btKeyNow + "|hold") { renderHoldings(bt, bEnd); _listKey = _btKeyNow + "|hold"; }   // as-of the window end -> cursor-independent, so it can memo like the ledger
       }
-      else if (_listKey !== _btKey) { renderTradeList(bt); _listKey = _btKey; }   // a study replay shows its TRADE LIST — every trade the study took, with the study's own fills
+      else if (_listKey !== _btKeyNow) { renderTradeList(bt); _listKey = _btKeyNow; }   // a study replay shows its TRADE LIST — every trade the study took, with the study's own fills
       drawChart(bt, bEnd, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
@@ -7780,13 +6352,16 @@ function _decodeSlice(buf) {
   return { inst, dates: man.dates, order: man.members.map(m => m.t) };
 }
 async function boot() {
-  const [uniBuf, serBuf, dd, subs] = await Promise.all([
+  const [uniBuf, serBuf, dd, subs, stratMeta] = await Promise.all([
     fetch("/universe?set=sp500").then(r => r.arrayBuffer()),      // S&P universe (PIT) + the date axis
     fetch("/series?tickers=SPY,RSP").then(r => r.arrayBuffer()),  // benchmarks (open+close)
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
     fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
+    fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
   ]);
   SUBSECTORS = subs.groups || {}; SUBSEC_OF = {}; for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
+  STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
+  populateStrategySelect();
   const uni = _decodeSlice(uniBuf);
   dates = uni.dates;
   stocks = uni.order.map(t => uni.inst[t]);

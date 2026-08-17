@@ -486,65 +486,6 @@
     log(ok, "earnLine: gap/loss/mix/guidance/none all explained", ok ? "5 rigged records exact" : ("gap=" + gap.slice(0, 60) + " | loss=" + loss.slice(0, 40) + " | mix=" + mix.slice(0, 40) + " | guid=" + guid.slice(0, 80) + " | none=" + none.slice(0, 40)));
   });
 
-  // 15b — swings + swing-break state machines: rigged candle paths with answers known BY CONSTRUCTION.
-  // Guards the three shipped-or-caught bugs: a dir=0 bootstrap whose extreme just followed the price
-  // (zero pivots on ANY path), a wide-range bar confirming its own extreme off its own wicks (phantom
-  // pivot cascades), and close-based levels understating every wick-topped peak (the 129.9-vs-130 case).
-  await step("swings/swing-break rigged cases", async () => {
-    const highs=[101,102,103,130,104,103,102,102,103,104,113,131,132, 95];
-    const los=[ 99,100,101,105, 96, 95, 94, 90, 95, 96, 99,100,120, 80];
-    const px =[100,101,102,112,100, 99, 98,101,100,102,110,131,125, 85];
-    const piv = swingPivots(highs, los, 10).map(p => `${p.hi?"HI":"LO"}@${p.i}=${p.px}(c${p.conf})`).join(" · ");
-    const pivOk = piv === "LO@0=99(c3) · HI@3=130(c4) · LO@7=90(c8) · HI@12=132(c13)";
-    const sig = swingBreakSeries(highs, los, px, 10).join(",");
-    const sigOk = sig === "-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,1,1,-1";   // long only when close 131 clears the WICK level 130; out when 85 breaks low 90
-    const wick = swingBreakSeries(highs, los, px.map((v,i)=>i===11?129.9:v), 10)[11] === -1;   // above every prior CLOSE but below the wick top -> must NOT buy
-    const lvl = swingLines(highs, los, 10);
-    const lvlOk = lvl.ph[3] === null && lvl.ph[4] === 130 && lvl.pl[7] === 99 && lvl.pl[8] === 90;   // levels exist only FROM confirmation, at wick prices
-    log(pivOk && sigOk && wick && lvlOk, "swings/swing-break rigged cases",
-        (pivOk&&sigOk&&wick&&lvlOk) ? "pivots+states+wick-fidelity+conf-gating exact" : ("piv=" + piv.slice(0,60) + " | sig=" + sig.slice(0,40) + " | wickGuard=" + wick + " | lvl=" + lvlOk));
-  });
-
-  // 15i — trailing (k x ATR) swings: the adaptive threshold must be (a) IDENTICAL to the fixed-% detector
-  // when volatility is constant (the identity that proves the plumbing adds nothing of its own), (b) causal —
-  // truncating the series never changes already-confirmed pivots, and (c) actually adaptive — a calm->wild
-  // vol shift gets turns detected in BOTH regimes where any single fixed % goes blind in one of them.
-  await step("trailing swings: identity + causality + adaptivity", async () => {
-    const mk = (legs, w) => {                       // zigzag closes; wick band CONTAINS prev close -> TR is exactly 2*w of close (no gap term)
-      const c = []; let p = 100;
-      for (const [n, g] of legs) { for (let i = 0; i < n; i++) { p *= g; c.push(p); } }
-      const h = [], l = [];
-      for (let i = 0; i < c.length; i++) { const cv = c[i], pv = i ? c[i-1] : cv, mid = (cv + pv) / 2, hf = cv * (typeof w === "function" ? w(i) : w);
-        h.push(Math.max(mid + hf, cv, pv)); l.push(Math.min(mid - hf, cv, pv)); }
-      return { c, h, l };
-    };
-    const A = mk([[30, 1.004], [12, 0.988], [25, 1.005], [10, 0.985], [28, 1.006]], 0.01);
-    const atr = trailAtrPct(A.h, A.l, A.c), k = 5;
-    const thrArr = atr.map(v => v == null ? null : v * k);
-    const pT = swingPivots(A.h, A.l, thrArr), pF = swingPivots(A.h, A.l, atr[atr.length - 1] * k * 100);
-    const post = q => q.filter(p => p.i >= 5);      // ATR warmup: the first ~5 bars can't track extremes — divergence is confined THERE by design
-    const ident = post(pT).length === post(pF).length && post(pT).every((p, i) => p.i === post(pF)[i].i && p.hi === post(pF)[i].hi && p.conf === post(pF)[i].conf);
-    let repaint = false;                            // causality: every pivot knowable at bar t must survive, unchanged, seeing the future
-    for (let t = 20; t < A.c.length; t += 7) {
-      const a2 = trailAtrPct(A.h.slice(0, t), A.l.slice(0, t), A.c.slice(0, t)).map(v => v == null ? null : v * k);
-      for (const p of swingPivots(A.h.slice(0, t), A.l.slice(0, t), a2)) {
-        if (!pT.find(q => q.i === p.i && q.hi === p.hi && q.conf === p.conf && Math.abs(q.px - p.px) < 1e-9)) { repaint = true; }
-      }
-    }
-    const legs2 = [];                               // calm half: +-2% waves at 0.5% daily range; wild half: +-18% waves at 4% range
-    for (let r = 0; r < 5; r++) { legs2.push([12, 1.0018], [12, 0.9985]); }
-    for (let r = 0; r < 5; r++) { legs2.push([12, 1.017], [12, 0.985]); }
-    const B = mk(legs2, i => i < 120 ? 0.0025 : 0.02);
-    const a3 = trailAtrPct(B.h, B.l, B.c).map(v => v == null ? null : v * 2);
-    const p3 = swingPivots(B.h, B.l, a3);
-    const calm = p3.filter(p => p.conf < 120).length, wild = p3.filter(p => p.conf >= 120).length;
-    const fixedBlind = swingPivots(B.h, B.l, 8).filter(p => p.conf < 120).length === 0;   // 8% (sized for the wild half) confirms NOTHING inside the calm regime
-    const ok = ident && !repaint && calm >= 5 && wild >= 5 && fixedBlind;
-    log(ok, "trailing swings: identity + causality + adaptivity",
-        ok ? "const-vol identity exact · 0 repaints · calm " + calm + " + wild " + wild + " turns vs fixed-8% blind calm"
-           : ("ident=" + ident + " repaint=" + repaint + " calm=" + calm + " wild=" + wild + " fixedBlind=" + fixedBlind));
-  });
-
   // 15i2 — point-in-time ÷cluster. The two properties the construction EXISTS for, and neither can be
   // established by looking at one chart: (A) a bar's value is the same no matter what window is on
   // screen —
@@ -745,56 +686,12 @@
         (threw ? "THREW with no focus: " + threw : "no-focus renders " + tiles0 + " tiles") + " · " + note);
   });
 
-  // 15j — swing break+trail: the peak-anchored ratchet exit, pinned where it MUST disagree with plain
-  // swing break. The rig: breakout at 112, monotone run to 200, then a SLOW fade to 150 that never
-  // touches the structure floor (94) — swing break stays long the whole way; the trail exits when the
-  // close crosses peak×(1−10%) = 180. Also pinned: identity on a path where the trail never binds
-  // before the structure break fires, and the stop's RATCHET (never decreases while long).
-  await step("swing break+trail: ratchet exits the give-back", async () => {
-    const highs = [100, 111, 101, 96, 113, 126, 141, 161, 181, 201, 186, 176, 161, 151];
-    const los = [99, 109, 95, 94, 105, 124, 139, 159, 179, 199, 183, 173, 158, 148];
-    const px = [100, 110, 100, 95, 112, 125, 140, 160, 180, 200, 185, 175, 160, 150];
-    const sb = swingBreakSeries(highs, los, px, 10);
-    const tr = swingTrailSeries(highs, los, px, 10);
-    const buyTogether = sb[4] === 1 && tr.sig[4] === 1;                    // both enter on the same break of the 111 swing high
-    const disagree = sb[13] === 1 && tr.sig[10] === 1 && tr.sig[11] === -1;   // fade to 150: swing break rides it (floor 94 never hit); the trail exits at 175 < 180
-    let ratchet = true, prev = -Infinity;
-    for (let i = 4; i <= 10; i++) { if (tr.stop[i] == null || tr.stop[i] < prev - 1e-9) { ratchet = false; } else { prev = tr.stop[i]; } }
-    const stopAtPeak = Math.abs(tr.stop[9] - 180) < 1e-9;                  // at the 200 peak the ratchet sits exactly at 200×0.9
-    const own2 = [101, 102, 103, 130, 104, 103, 102, 102, 103, 104, 113, 131, 132, 95];   // the 15b rig: the crash breaks BOTH the floor and the trail on the same bar
-    const los2 = [99, 100, 101, 105, 96, 95, 94, 90, 95, 96, 99, 100, 120, 80];
-    const px2 = [100, 101, 102, 112, 100, 99, 98, 101, 100, 102, 110, 131, 125, 85];
-    const ident = swingBreakSeries(own2, los2, px2, 10).join(",") === swingTrailSeries(own2, los2, px2, 10).sig.join(",");
-    log(buyTogether && disagree && ratchet && stopAtPeak && ident, "swing break+trail: ratchet exits the give-back",
-        (buyTogether && disagree && ratchet && stopAtPeak && ident) ? "same entry · trail out at 180 while swing break rides to 150 · ratchet monotone · crash-path identical"
-        : ("buy=" + buyTogether + " disagree=" + disagree + " ratchet=" + ratchet + " stop9=" + (tr.stop[9] || "?") + " ident=" + ident));
-  });
-
-  // 15d — ratio mode of the vs family: the geometric compound must TELESCOPE to the true ratio
-  // (that exactness is the whole reason it exists — the arithmetic form is a first-order
-  // approximation that drifts compounded), and the percentile rank must place a value honestly.
-  await step("vs-ratio: geometric exactness + percentile", async () => {
-    const px = [100, 105, 120, 90], bench = [50, 55, 50, 45];
-    const geo = residBars(px, (i) => _dRet(bench, i), "rspy", true);
-    const want = (px[3] / px[0]) / (bench[3] / bench[0]);            // telescoped truth: (90/100)/(45/50) = 1.0
-    const exact = Math.abs(geo[3] - want) < 1e-12;
-    const big = residBars([100, 200], (i) => _dRet([100, 50], i), "rspy", true);   // stock 2x, bench halves
-    const arith = residBars([100, 200], (i) => _dRet([100, 50], i), "rspy", false);
-    const diverge = Math.abs(big[1] - 4) < 1e-12 && Math.abs(arith[1] - 2.5) < 1e-12;   // geometric 4.0 EXACT; arithmetic 2.5 — the drift the mode refuses
-    const pc = residPct(Array.from({ length: 100 }, (_, i) => i + 1));   // 1..100, current=100 -> above 99 of 100
-    const pctOk = pc && pc.pct === 99 && pc.n === 100;
-    const thin = residPct([1, 2, 3]) === null;                           // tiny sample -> NO rank (a percentile of 3 points reads as meaning it doesn't have)
-    const pA = [100, 110, 121], pB = [100, 100, 110];                    // cascade rungs (ratioOfRets, composites have no price levels): must equal the
-    const rr = ratioOfRets(i => _dRet(pA, i), i => _dRet(pB, i), 3);     // ratio of the two compounded paths exactly — (121/100)/(110/100) = 1.1
-    const chainOk = Math.abs(rr[2] - (1.21 / 1.10)) < 1e-12;
-    const mC = new Float32Array([1, 0.9, 0.5, 0.9, 1, 0.1, 0.5, 0.1, 1]);   // medoid: node0 avg (0.9+0.5)/2=0.70 beats node1 0.50 and node2 0.30 — the matrix votes,
-    const md = cmvMedoid([0, 1, 2], mC, 3);                                  // nothing else ("don't depend on pre-information like msft as biggest market cap")
+  // 15d — co-move medoid: the matrix votes ("don't depend on pre-information like msft as biggest market cap")
+  await step("co-move medoid: the matrix votes", async () => {
+    const mC = new Float32Array([1, 0.9, 0.5, 0.9, 1, 0.1, 0.5, 0.1, 1]);   // medoid: node0 avg (0.9+0.5)/2=0.70 beats node1 0.50 and node2 0.30
+    const md = cmvMedoid([0, 1, 2], mC, 3);
     const medOk = md.med === 0 && Math.abs(md.avg - 0.7) < 1e-6;
-    const gap = ratioOfRets(i => [null, 0.1, null, 0.1][i], i => [null, 0, null, 0][i], 4);   // a null bar carries the last value, then compounding resumes
-    const gapOk = Math.abs(gap[1] - 1.1) < 1e-12 && gap[2] === gap[1] && Math.abs(gap[3] - 1.21) < 1e-12;
-    log(exact && diverge && pctOk && thin && chainOk && gapOk && medOk, "vs-ratio: geometric exactness + percentile",
-        (exact && diverge && pctOk && thin && chainOk && gapOk && medOk) ? "telescopes exact · 2x-vs-half: geo 4.0, arith 2.5 · pct 99/100 · thin-sample refused · cascade rung exact + gap-carry · medoid by matrix"
-        : ("exact=" + exact + " diverge=" + diverge + " pct=" + JSON.stringify(pc) + " thin=" + thin + " chain=" + chainOk + " gap=" + gapOk + " med=" + JSON.stringify(md)));
+    log(medOk, "co-move medoid: the matrix votes", medOk ? "node0 avg 0.70 wins" : JSON.stringify(md));
   });
 
   // 15f — Co-move: open via the REAL dock button; the pane must front, compute, and start drawing.
