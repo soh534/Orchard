@@ -225,14 +225,14 @@
     click($("stepStart")); paint();
     await until(() => _intra && _intra.view.a < 0, 30000);            // the birth placement landed: pre-data emptiness left of bar 0 (the fetch edge _intraEnd moves forward with the pre-warm — assert the STRUCT's anchor instead)
     const okIv = $("stockInterval").value === "5m";                   // candle size SURVIVES
-    const okAnchor = view.anchor === first;                           // anchored at the first bar of data (the view model's truth)
+    const anchorAt = view.anchor, okAnchor = anchorAt === first;      // anchored at the first bar of data (the view model's truth) — captured NOW, before End/126 move it
     const okSpan = _intraDays === daysWas;                            // window span SURVIVES
     const width = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
     const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));
     key("End"); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
     log(okIv && okAnchor && okSpan && okWidth, "start from intraday keeps bars + anchors at birth",
-        (okIv ? "5m kept" : "bars changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: " + _intraEnd) + " · span " + (okSpan ? "kept" : "changed") + " · width " + (okWidth ? width + "≈" + widthWas + " slots kept" : "CHANGED " + widthWas + "→" + width));
+        (okIv ? "5m kept" : "bars changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: view.anchor=" + anchorAt + " vs first=" + first + " (" + selectedTicker + ")") + " · span " + (okSpan ? "kept" : "changed") + " · width " + (okWidth ? width + "≈" + widthWas + " slots kept" : "CHANGED " + widthWas + "→" + width));
   });
 
   // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
