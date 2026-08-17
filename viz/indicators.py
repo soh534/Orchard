@@ -643,6 +643,109 @@ class CHAIN:
         return self.v
 
 
+class KALMAN:
+    """Kalman local-trend filter (level + slope), the browser's kalmanSeries: q = R/N^4 sets the bandwidth
+    like an EMA of ~N bars; a null bar coasts on the trend; seeded at the first value."""
+    def __init__(self, n):
+        q = 1.0 / max(2, n) ** 4
+        self.Q00, self.Q01, self.Q11, self.R = q / 3, q / 2, q, 1.0
+        self.l, self.s = None, 0.0
+        self.P00, self.P01, self.P10, self.P11 = 1e6, 0.0, 0.0, 1e6
+
+    def copy(self):
+        o = KALMAN.__new__(KALMAN); o.__dict__.update(self.__dict__); return o
+
+    def step(self, z):
+        if self.l is not None:                                    # predict one bar ahead with the current slope
+            self.l += self.s
+            n00 = self.P00 + self.P01 + self.P10 + self.P11 + self.Q00; n01 = self.P01 + self.P11 + self.Q01
+            n10 = self.P10 + self.P11 + self.Q01; n11 = self.P11 + self.Q11
+            self.P00, self.P01, self.P10, self.P11 = n00, n01, n10, n11
+        if z is None:
+            return self.l
+        if self.l is None:
+            self.l = z; return self.l
+        S = self.P00 + self.R; k0 = self.P00 / S; k1 = self.P10 / S; resid = z - self.l
+        self.l += k0 * resid; self.s += k1 * resid
+        m00 = (1 - k0) * self.P00; m01 = (1 - k0) * self.P01; m10 = self.P10 - k1 * self.P00; m11 = self.P11 - k1 * self.P01
+        self.P00, self.P01, self.P10, self.P11 = m00, m01, m10, m11
+        return self.l
+
+
+class POLY:
+    """Trailing local quadratic (the browser's polySeries): each bar fits ONLY its last W bars (W = max(5, n)),
+    zero future data; needs >= 5 priced bars in the window; the fitted value at the bar itself."""
+    def __init__(self, n):
+        self.W, self.buf = max(5, n), []
+
+    def copy(self):
+        o = POLY(self.W); o.buf = list(self.buf); return o
+
+    @staticmethod
+    def _det3(M):
+        return (M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+                + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]))
+
+    def step(self, v):
+        self.buf.append(v)
+        if len(self.buf) > self.W:
+            self.buf.pop(0)
+        if v is None:
+            return None
+        s0 = s1 = s2 = s3 = s4 = t0 = t1 = t2 = 0.0
+        n = len(self.buf)
+        for j, y in enumerate(self.buf):
+            if y is None:
+                continue
+            x = float(j - (n - 1)); x2 = x * x
+            s0 += 1; s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2; t0 += y; t1 += x * y; t2 += x2 * y
+        if s0 < 5:
+            return None
+        A = [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]]; d = self._det3(A)
+        if abs(d) < 1e-9:
+            return None
+        return self._det3([[t0, A[0][1], A[0][2]], [t1, A[1][1], A[1][2]], [t2, A[2][1], A[2][2]]]) / d
+
+
+class VWEMA:
+    """Volume-weighted EMA (the browser's vwemaDisplay): the ratio of two EMAs, num of vw·v and den of v, both
+    seeded at the first bar; price = the bar's vw (close fallback); a volume-less bar decays the past but adds no
+    vote; a null bar carries."""
+    def __init__(self, n):
+        self.k, self.num, self.den = 2.0 / (n + 1), None, None
+
+    def copy(self):
+        o = VWEMA.__new__(VWEMA); o.k, o.num, o.den = self.k, self.num, self.den; return o
+
+    def step(self, bar):
+        c = bar.get("c"); p = bar.get("vw") if bar.get("vw") is not None else c
+        if p is None:
+            return (self.num / self.den) if (self.num is not None and self.den and self.den > 0) else None
+        v = bar.get("v"); v = v if (v is not None and v > 0) else 0.0
+        if self.num is None:
+            self.num, self.den = v * p, v
+        else:
+            self.num = v * p * self.k + self.num * (1 - self.k); self.den = v * self.k + self.den * (1 - self.k)
+        return (self.num / self.den) if self.den > 0 else None
+
+
+class NVWAP:
+    """Net $VWAP anchored at BIRTH (the browser's netDollarVwapValue): Σ(p·$vol)/Σ($vol) over every bar from the
+    first through this one, $vol = p·v with p = the bar's vw (close fallback). Runs from the series start; the
+    client draws the value at its window's right edge as one horizontal line."""
+    def __init__(self):
+        self.sd, self.sw = 0.0, 0.0
+
+    def copy(self):
+        o = NVWAP(); o.sd, o.sw = self.sd, self.sw; return o
+
+    def step(self, bar):
+        v = bar.get("v"); c = bar.get("c"); p = bar.get("vw") if bar.get("vw") is not None else c
+        if v is not None and v > 0 and p is not None:
+            dv = p * v; self.sd += p * dv; self.sw += dv
+        return (self.sd / self.sw) if self.sw > 0 else None
+
+
 # residual-family spec -> (which benchmark closes to attach as bench_c / bench2_c)
 BENCH_NEEDS = {"rspy": ("spy", None), "rbeta": ("spy", None), "rsec": ("sec", None), "rsub": ("sub", None),
                "secavg": ("sec", None), "subavg": ("sub", None), "secspy": ("sec", "spy"), "subsec": ("sub", "sec")}
@@ -663,6 +766,10 @@ REGISTRY = {
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
     "close": (lambda ps: CLOSE(), "c", None),
+    "kalman": (lambda ps: KALMAN(int(ps[0])), "c", None),
+    "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
+    "vwema": (lambda ps: VWEMA(int(ps[0])), "bar", None),
+    "nvwap": (lambda ps: NVWAP(), "bar", None),
     "rspy":  (lambda ps: RESID("rspy", int(ps[0]) if ps else 0), "bar", None),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
     "rbeta": (lambda ps: RESID("rbeta", int(ps[0]) if ps else 0), "bar", None),
     "rsec":  (lambda ps: RESID("rsec", int(ps[0]) if ps else 0), "bar", None),
@@ -887,12 +994,15 @@ def _day_based(spec, cands, res, sessions, intra_bench=None):
             while fed < len(dates) and dates[fed] < d:
                 _feed(m, kind, sessions[fed]); fed += 1
             snap = m                                              # state through the last completed session
-            run = {"o": c.get("o"), "h": c.get("h"), "l": c.get("l"), "c": c.get("c")}
-        else:                                                     # extend the day's partial session with this candle
+            run = {"o": c.get("o"), "h": c.get("h"), "l": c.get("l"), "c": c.get("c"), "v": c.get("v"), "vw": c.get("vw")}
+        else:                                                     # extend the day's partial session with this candle (running o/h/l/c, Σv, volume-weighted vw)
+            pv, pvw = run.get("v"), run.get("vw"); cv, cvw = c.get("v"), c.get("vw")
+            sv = (pv or 0.0) + (cv or 0.0)
+            svw = ((pvw or 0.0) * (pv or 0.0) + (cvw if cvw is not None else (c.get("c") or 0.0)) * (cv or 0.0)) / sv if sv > 0 else None
             run = {"o": run["o"] if run["o"] is not None else c.get("o"),
                    "h": c["h"] if run["h"] is None else (max(run["h"], c["h"]) if c.get("h") is not None else run["h"]),
                    "l": c["l"] if run["l"] is None else (min(run["l"], c["l"]) if c.get("l") is not None else run["l"]),
-                   "c": c.get("c")}
+                   "c": c.get("c"), "v": sv if (pv is not None or cv is not None) else None, "vw": svw}
         if intra_bench is not None:                               # the benchmark's own partial (SPY's candle at this bucket); a composite has none -> None -> carry
             bb = intra_bench.get(_key_of(c), (None, None))
             run["bench_c"], run["bench2_c"] = bb[0], bb[1]
@@ -1051,6 +1161,13 @@ def _selftest():
     v = _run("secavg:b", [{"bench_c": 1.5}, {"bench_c": None}]);   chk("secavg = the composite level per bar (None where none)", v == [1.5, None])
     v = _run("secspy:b", [{"bench_r": 0.10, "bench2_r": 0.0}, {"bench_r": 0.0, "bench2_r": 0.10}])
     chk("chain ratio = Π(1+rA)/(1+rB): 1.10 then 1.10/1.10 = 1.0", abs(v[0] - 1.1) < 1e-12 and abs(v[1] - 1.0) < 1e-12, str(v))
+    v = _run("kalman:20b", bars([5.0] * 30));   chk("Kalman on a constant stays on it (seeded at the first value)", v[0] == 5.0 and abs(v[-1] - 5.0) < 1e-9)
+    v = _run("kalman:20b", bars([1.0, None, None]));   chk("Kalman coasts on the trend across a null bar (level carried, slope 0)", v[1] == 1.0 and v[2] == 1.0)
+    v = _run("poly:5b", bars([float(i * i) for i in range(8)]));   chk("trailing quadratic fits an exact parabola: value at the bar = y", v[3] is None and all(abs(v[i] - i * i) < 1e-6 for i in range(4, 8)), str(v))
+    v = _run("vwema:2b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}])   # k=2/3: num=10*1 -> 20*3*(2/3)+10/3 = 43.33 ; den=1 -> 3*(2/3)+1/3 = 2.333 -> 18.571
+    chk("VWEMA = EMA(vw·v)/EMA(v), seeded at the first bar", abs(v[0] - 10) < 1e-12 and abs(v[1] - (43.333333333333336 / 2.3333333333333335)) < 1e-9, str(v))
+    v = _run("nvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 30, "v": 1, "vw": 30}])   # $vol 10 and 30 -> (10*10 + 30*30)/(10+30) = 25
+    chk("net $VWAP: Σ(p·$vol)/Σ($vol) from birth (dollar-weighted, not share-weighted): 25", v == [10.0, 25.0], str(v))
     sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
     v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
     chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))
