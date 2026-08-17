@@ -2540,6 +2540,11 @@ const _candleS = lazyStore(                           // THE candle source: dail
     if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
   },
   { progress: true });
+const _offexS = lazyStore(                            // OFF-EXCHANGE split per candle (daily family): the server's offExchFrac (1 − lit minute volume / consolidated), computed in candles._attach_offex over minutes.bin — a separate store because it needs the minute months (a cold multi-month fetch reports /progress), so the candles draw now and the amber cap lands when it does
+  (tk, res, a, b, eth) => "/candles?" + seriesQuery(tk, res, a, b, eth) + "&offex=1",
+  d => ({ byDate: new Map((d.candles || []).map(c => [c.date, c.offExchFrac])) }),   // landed by the candle's date (the request is windowed to the visible days; the chart's bv may be whole-history)
+  () => { _stockKey = ""; redrawStock(); },
+  { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list; the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, specs) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs,
   d => ({ n: d.n, cols: d.cols || {} }),
@@ -2592,6 +2597,7 @@ function barsViewFromCandles(cd) {
   const bv = { kind: "candles", t: cd.ticker, res: cd.res, n, o, h, l, c, v, vw, mfm, offEx,
            labelAt: i => lab[i], dateIndexOf: i => di[i], dayStartOf: i => (cs[i].diStart != null ? cs[i].diStart : di[i]),   // dayStartOf: a W/M candle's FIRST day (di is its last); daily/intraday: the same day
            candles: cs };
+  bv.src = cd;                                      // the store entry these bars came from (its _args = the series address; dependent requests mirror it)
   if (cd.candles) { cd._bv = bv; }                  // (a loading/err entry has no candles and is never memoized)
   return bv;
 }
@@ -3834,6 +3840,8 @@ function candleTick() {                            // re-ask /candles while new 
   _candleS.refresh(...intradayFetchArgs(_shownStock, interval).args);
   const N = dates.length, saI = Math.max(0, N - 1 - (INTRA_BASE[interval] + _intraExt.extra) + 1);
   _candleS.refresh("SPY", interval, dates[saI], dates[N - 1], ethSrv());   // the header's SPY companion stays current the same way
+  const A = intradayFetchArgs(_shownStock, interval).args;         // the companion PANES mirror the stock's series address (ticker swapped) — refresh them the same way while checked
+  for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, A[1], A[2], A[3], A[4]); } }
 }
 setInterval(candleTick, 60000);                    // ~1 request/min per shown ticker, only while eligible
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { candleTick(); } });
@@ -4647,6 +4655,7 @@ function _syncFollow() {                           // "if sync windows is checke
 // derivations move server-side — and is CLEARED here so nothing stale shows.
 function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
   _shownBv = bv;                                    // the chart's ONE bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
+  _subxs = [];                                      // every pane drawn below (companions, subpanes) registers here for the shared crosshair
   const px = inst.px;
   const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && hasHL, useCurves = vm === "curves" && hasHL;
@@ -4661,16 +4670,47 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   _spx = plotPane($("priceChart"), a, b, priceOpts);
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
-  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb }) : null;
+  const A = (bv.src && bv.src._args) || [bv.t, bv.res];   // the series address of the bars drawn (tk, res[, start, end, eth]) — companion panes and the off-exchange split mirror it
+  let onExch = null, offexNote = null, offexProg = null;   // OFF-EXCHANGE cap (daily family): the server's per-day split, requested for the VISIBLE days (the minute months it needs are fetched cold once), landed on bv by date
+  if (hasVol && !subDaily && b >= 0) {
+    const d0 = dates[bv.dayStartOf(Math.max(0, a))], d1 = dates[bv.dateIndexOf(b)];
+    const ox = _offexS.ensure(bv.t, bv.res, d0, d1, undefined);
+    if (ox.loading) { offexNote = "loading"; offexProg = ox.prog || null; }
+    else if (ox.err) { offexNote = "err"; }
+    else if (ox.byDate) { const va = volArr(inst.vol, inst.vw, px); onExch = va.map((v, i) => { const f = ox.byDate.get(bv.candles[i].date); return (v != null && f != null) ? v * (1 - f) : null; }); }
+  }
+  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
-  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
+  // INDEX COMPANION PANES (SPY / QQQ): the index's OWN candles at the same resolution and window (the same
+  // series address with the ticker swapped), aligned bar-for-bar to the stock's bars by the server's bucket
+  // keys (a calendar week is the same week; a 5m bucket the same bucket) — a stock bar with no index bar
+  // stays null, never shifts. Own price scale: the eyeball version of relative strength.
+  const keyOf = c => (c.key != null ? c.key : c.date);
+  for (const p of BENCH_PANES) {
+    const el = $(p.el);
+    if (!$(p.box).checked || (_quiz && !_quiz.revealed)) { el.style.display = "none"; continue; }
+    el.style.display = "block";
+    const st = _candleS.ensure(p.tk, A[1], A[2], A[3], A[4]);
+    if (st.loading || st.err || !st.candles) {
+      const s = d3.select(el); s.attr("viewBox", null).selectAll("*").remove();
+      s.append("text").attr("x", 8).attr("y", 16).attr("fill", "#6b7480").attr("font-size", 11).text(st.err ? p.tk + " pane: " + st.err : "fetching " + p.tk + "…");
+      continue;
+    }
+    const idx = new Map(st.candles.map((c, j) => [keyOf(c), j]));
+    const O = new Array(bv.n).fill(null), H = O.slice(), L = O.slice(), C = O.slice();
+    for (let k = 0; k < bv.n; k++) { const j = idx.get(keyOf(bv.candles[k])); if (j != null) { const c = st.candles[j]; O[k] = c.o; H[k] = c.h; L[k] = c.l; C[k] = c.c; } }
+    const bopts = useCandle ? { lines: [{ name: p.tk + " (own scale)", arr: [], color: p.color, w: 1 }], candles: { o: O, h: H, l: L, c: C }, hollow: vm === "hollow", gapless: vm === "gapless" }
+                          : { lines: [{ name: p.tk + " (own scale)", arr: C, color: p.color, w: 1.2 }] };
+    bopts.xlabels = labelArr; bopts.pinSpan = pinSpan; bopts.onBarClick = pinCb;
+    _subxs.push({ svg: el, x: plotPane(el, a, b, bopts) });   // companions share the bar space: the crosshair rides through
+  }
+  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove());
   for (const p of (ind ? ind.panes : [])) {         // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space -> the crosshair and pins ride through
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", p.d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + p.d.id; body.appendChild(svg);
     const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb });
     _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
   }
-  for (const p of BENCH_PANES) { const el = $(p.el); if (el) { el.style.display = "none"; } }   // companion panes return with their own /candles next
   layoutChartPanes();
 }
 function drawStock(t, i, a, b, legs, adds) {
