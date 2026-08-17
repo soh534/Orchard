@@ -492,6 +492,53 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 derivations._progdone(job)
             return
+        # The SETUP SCREEN (the List panel's "setup" metric): the breakout detector's live state at day i over the
+        # universe or an explicit names list — viz/tape.setup_screen over the same matrix the engine trades.
+        # /setups?i=<dayIdx>&w=<window>[&names=A,B,C]
+        if self.path.startswith("/setups"):
+            from urllib.parse import urlparse, parse_qs
+            import engine as _eng, tape as _tape
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                U = _eng.universe()
+                i = int((q.get("i") or [len(U["dates"]) - 1])[0]); W = int((q.get("w") or ["21"])[0])
+                names = [t.strip().upper().replace(".", "-") for t in (q.get("names") or [""])[0].split(",") if t.strip()] or None
+                key = ("setups", U["dates"][-1], i, W, tuple(names or []))
+                out = _BT_CACHE.get(key)
+                if out is None:
+                    out = json.dumps({"i": i, "w": W, "rows": _tape.setup_screen(U, i, W, names)}).encode()
+                    _BT_CACHE[key] = out
+                self._reply(out, code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
+        # The wall-case DIE: a random name's wall-signal firings (v1 and/or v2) — the deck is the server's
+        # (viz/tape.wall_cases over the universe matrix); the browser only jumps to the dealt bar. /wallcase?v1=1&v2=1&not=<lastKey>
+        if self.path.startswith("/wallcase"):
+            from urllib.parse import urlparse, parse_qs
+            import engine as _eng, tape as _tape, random as _rnd
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                U = _eng.universe(); N = len(U["dates"])
+                use1 = (q.get("v1") or ["0"])[0] == "1"; use2 = (q.get("v2") or ["0"])[0] == "1"; last = (q.get("not") or [""])[0]
+                stocks = U["stocks"]; dealt = None
+                for tries in range(60):
+                    s = stocks[_rnd.randrange(len(stocks))]
+                    ck = ("wallcase", U["dates"][-1], s["t"])
+                    cc = _BT_CACHE.get(ck)
+                    if cc is None:
+                        cc = _tape.wall_cases(s, N); _BT_CACHE[ck] = cc
+                    cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
+                    if not cases:
+                        continue
+                    cs = cases[_rnd.randrange(len(cases))]; key = f"{s['t']}|{cs['t']}|{cs['ver']}"
+                    if key == last and tries < 59:
+                        continue
+                    dealt = {"ticker": s["t"], "bar": cs["t"], "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
+                self._reply(json.dumps({"case": dealt}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
         if self.path.startswith("/strategies"):
             import engine as _eng

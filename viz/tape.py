@@ -392,6 +392,50 @@ def ribbon_period(a, b):
     return max(5, _jsround((b - a + 1) / 8))
 
 
+# ---------------------------------------------------------------- the screens (cross-sectional) ---------
+def setup_screen(U, i, W, names=None):
+    """The SETUP SCREEN (the browser's rank metric "setup"): names where the breakout detector is live at day i —
+    "broke" (act at next open) above "press" (actionable now, imminence-sorted). Two fixed evaluation scales
+    (6M span K=21, 3M span K=12), the window return and average $-volume over W. names = an explicit pool (the
+    watchlist) else the universe; rows [{t, name, tag, pr, span, ret, dvol}]."""
+    pool = [U["INSTR"][t] for t in names if t in U["INSTR"]] if names is not None else U["stocks"]
+    seen = set(); res = []
+    for s in pool:
+        if not s or s.get("px") is None or s.get("o") is None or s.get("vol") is None or s["px"][i] is None or s["t"] in seen:
+            continue
+        seen.add(s["t"])
+        hit = None
+        for span, lbl in ((126, "6M"), (63, "3M")):
+            a0 = max(0, i - span + 1)
+            if i - a0 < 40:
+                break
+            r = setup_signals(s["o"], s["px"], s["h"], s["l"], s["vol"], a0, i)
+            if r["live"]["broke"]:
+                hit = {"tag": "BROKE · " + lbl + " · buy next open?", "pr": 0, "span": span}; break
+            if r["live"]["press"] and hit is None:
+                d = max(-0.3, r["live"]["dist"]) if r["live"].get("dist") is not None else 1.2
+                hit = {"tag": "press · " + lbl + " · " + f"{d:.1f}" + " bar to break", "pr": 1 + min(3, max(0, d)) / 10, "span": span}
+        if hit is None:
+            continue
+        aW = max(0, i - W); dv = 0.0; nv = 0
+        for t in range(aW + 1, i + 1):
+            v = s["vol"][t]; c = s["px"][t]
+            if v is not None and c is not None:
+                dv += (s["vw"][t] if (s.get("vw") is not None and s["vw"][t] is not None) else c) * v; nv += 1
+        res.append({"t": s["t"], "name": s.get("name") or s["t"], "tag": hit["tag"], "pr": hit["pr"], "span": hit["span"],
+                    "ret": (s["px"][i] / s["px"][aW] - 1) if (s["px"][aW] is not None and s["px"][aW] > 0) else 0, "dvol": (dv / nv) if nv else 0})
+    return res
+
+
+def wall_cases(s, N):
+    """Every wall-signal firing of one name over its whole history (the wall-case die's deck): v1 confirmation
+    marks (centered on the absorption bar `abs`, hollow = breakout) and v2 reversal marks."""
+    w1 = wall_signals(s["o"], s["px"], s["h"], s["l"], s["vol"], 21, N - 1)
+    w2 = wall_signals2(s["o"], s["px"], s["h"], s["l"], s["vol"], 21, N - 1)
+    return {"v1": [{"t": m["abs"], "dir": m["dir"], "hollow": m.get("hollow", False), "ver": 1} for m in w1["marks"]],
+            "v2": [{"t": m["abs"], "dir": m["dir"], "ver": 2} for m in w2["marks"]]}
+
+
 # ---------------------------------------------------------------- rigged ground truth ------------------
 def _selftest():
     """Cases whose answers are known by construction (hand-derived, pinned): `python viz/tape.py`."""
