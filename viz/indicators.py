@@ -25,6 +25,7 @@ the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD
 signal = EMA(sig) of the line, hist = line - signal.
 """
 
+import math
 import re
 
 import numpy as np
@@ -164,11 +165,16 @@ class WMA:
         return self.last
 
 
+def _jsround(x):
+    """Math.round: halves round UP (Python's round() is banker's — 24.5 -> 24, JS -> 25)."""
+    return int(math.floor(x + 0.5))
+
+
 class HULL:
     """Hull MA: WMA(2·WMA(n/2) − WMA(n), √n) — the browser's hullSeries composition, as three WMA machines."""
     def __init__(self, n):
         n = max(2, n)
-        self.fast, self.slow, self.out = WMA(max(1, round(n / 2))), WMA(n), WMA(max(1, round(n ** 0.5)))
+        self.fast, self.slow, self.out = WMA(max(1, _jsround(n / 2))), WMA(n), WMA(max(1, _jsround(n ** 0.5)))   # half-UP rounding like Math.round: an odd n (49 -> 25) must not banker's-round to 24
 
     def copy(self):
         o = HULL.__new__(HULL); o.fast, o.slow, o.out = self.fast.copy(), self.slow.copy(), self.out.copy(); return o
@@ -482,6 +488,41 @@ def _swing_family(name, ps, cands):
 
 
 SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swbreak", "swbreakatr", "swtrail", "swtrailatr")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
+
+
+# ---------------------------------------------------------------- the tape overlays (window-relative) ---
+def _tape(name, ps, cands, a, b):
+    """consol | coil | setup | absorb | wallsig (v1 confirmation) | wallrev (v2 reversal) | shelves | ribbon over the VISIBLE bars a..b of the
+    candle series (viz/tape.py — every one of these is scale-relative: its window is a fraction of what is
+    on screen). -> {marks, shades, rays, ribbon, meta} in bar space. shelves:<net>b carries the chart's
+    candle-colour rule (net for hollow/gapless), like streak."""
+    import tape
+    o = [c.get("o") for c in cands]; cl = [c.get("c") for c in cands]; h = [c.get("h") for c in cands]
+    l = [c.get("l") for c in cands]; v = [c.get("v") for c in cands]; vw = [c.get("vw") for c in cands]
+    out = {"marks": [], "shades": [], "rays": [], "ribbon": [], "meta": {}}
+    if b < a or b >= len(cands):
+        return out
+    if name == "consol":
+        out["shades"] = tape.consol_spans(cl, h, l, a, b)
+    elif name == "coil":
+        out["shades"] = tape.coil_spans(cl, h, l, v, a, b)
+    elif name == "setup":
+        r = tape.setup_signals(o, cl, h, l, v, a, b)
+        out["shades"], out["marks"], out["meta"] = r["spans"], r["marks"], {"live": r["live"]}
+    elif name == "absorb":
+        out["shades"] = tape.absorb_spans(o, cl, h, l, v, a, b)
+    elif name in ("wallsig", "wallrev"):
+        r = (tape.wall_signals if name == "wallsig" else tape.wall_signals2)(o, cl, h, l, v, a, b)
+        out["marks"], out["rays"] = r["marks"], r["rays"]
+    elif name == "shelves":
+        out["rays"] = tape.shelf_rays(o, cl, vw, v, a, b, net=bool(ps and ps[0]))
+    elif name == "ribbon":
+        hull = _run("hull:%db" % tape.ribbon_period(a, b), cands)
+        out["ribbon"] = tape.trend_ribbon(cl, hull, a, b)
+    return out
+
+
+WINDOW_FN = {n: _tape for n in ("consol", "coil", "setup", "absorb", "wallsig", "wallrev", "shelves", "ribbon")}   # window-relative shape families: name -> fn(name, params, cands, i0, i1) -> {marks, shades, rays, ribbon, meta}
 
 
 class CLOSE:
@@ -805,8 +846,8 @@ def parse_spec(spec):
     """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
     spec, _k = split_deriv(spec)
     m = _SPEC.match(spec.strip())
-    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN):
-        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN)})")
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN):
+        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN) + sorted(WINDOW_FN)})")
     return m.group(1), [(float(x) if "." in x else int(x)) for x in m.group(2).split(",") if x], m.group(3)
 
 
@@ -1026,6 +1067,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     else:
         cands = _c.candles(ticker, res, start, end, eth)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
+    shades, rays, ribbon = {}, {}, {}
     sessions = None
     for spec_in in specs:
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
@@ -1042,6 +1084,12 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], r["rects"], r["meta"]
+            continue
+        if name in WINDOW_FN:                                    # the tape overlays: shapes over the VISIBLE bars (the client names its range; the window is part of each definition)
+            lo = max(0, int(i0)) if i0 is not None else 0
+            hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
+            r = WINDOW_FN[name](name, ps, cands, lo, hi)
+            marks[spec], shades[spec], rays[spec], ribbon[spec], meta[spec] = r["marks"], r["shades"], r["rays"], r["ribbon"], r["meta"]
             continue
         _ctor, _kind, fan = REGISTRY[name]
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
@@ -1098,7 +1146,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
         else:
             cols[spec] = vals
-    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
+    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon}
 
 
 def _selftest():
@@ -1142,6 +1190,17 @@ def _selftest():
     chk("swing break: +1 once the CLOSE exceeds the latest confirmed swing high (bar 5: 130 > 121)", sig[4] == -1 and sig[5] == 1, str(sig))
     r = _swing_family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["open"] is True)
+    # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted
+    highs = [101, 102, 103, 130, 104, 103, 102, 102, 103, 104, 113, 131, 132, 95]; los = [99, 100, 101, 105, 96, 95, 94, 90, 95, 96, 99, 100, 120, 80]
+    px = [100, 101, 102, 112, 100, 99, 98, 101, 100, 102, 110, 131, 125, 85]
+    tr = _swing_rects(_swing_break(highs, los, px, 0.10), px)
+    chk("swing rects: one CLOSED losing trade — bought at the 131 break-close (bar 11), sold at the 85 breakdown-close (bar 13)", tr == [{"a": 11, "b": 13, "p0": 131, "p1": 85, "open": False}], str(tr))
+    chk("swing rects: still long -> an OPEN rect to the edge, mark-to-market", _swing_rects([-1, -1, 1, 1, 1], [10, 11, 12, 13, 14]) == [{"a": 2, "b": 4, "p0": 12, "p1": 14, "open": True}])
+    chk("swing rects: a null tail walks the open edge back to the last REAL close", _swing_rects([-1, 1, 1, 1, 1], [10, 12, 13, None, None]) == [{"a": 1, "b": 2, "p0": 12, "p1": 13, "open": True}])
+    own = [10, 12, 11.5, 13, 14, 15, 13, 13.2, 12, 11]                # swbreak(5%, wicks ±0.5): HI@12.5 confirms at bar 2 -> close 13 buys at 3; LO@12.5 confirms at 7 -> close 12 sells at 8
+    r2 = _swing_family("swbreak", [5], [{"h": o + 0.5, "l": o - 0.5, "c": o} for o in own])
+    chk("swbreak 5%: the rig's one trade is bars 3 -> 8", [(x["a"], x["b"]) for x in r2["rects"]] == [(3, 8)], str(r2["rects"]))
+    chk("rect metrics on the served closes: pct = close ratio, dd = peak->trough inside the trade, cl = entry->worst close", abs(r2["rects"][0]["pct"] - (own[8] / own[3] - 1) * 100) < 1e-9 and abs(r2["rects"][0]["dd"] - (1 - 12 / 15) * 100) < 1e-9 and abs(r2["rects"][0]["cl"] - (1 - 12 / 13) * 100) < 1e-9)
     atr = _trail_atr_pct(hs, ls, cs_)
     chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
     G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}

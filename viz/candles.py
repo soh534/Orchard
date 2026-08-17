@@ -63,7 +63,7 @@ def daily_bars(ds, m, start=None, end=None):
     close is NULL (outside the name's listed life / a data gap) yields no bar — never a fabricated
     zero. o/h/l/vw fall back to the close if individually missing (a close-only day still charts)."""
     dates, NULL, sc = ds["dates"], ds["null"], ds["scales"]
-    o_, h_, l_, px_, vol_, vw_ = (dq._ints(ds, m, f) for f in ("o", "h", "l", "px", "vol", "vw"))
+    o_, h_, l_, px_, vol_, vw_ = (dq._ints(ds, m, f).tolist() for f in ("o", "h", "l", "px", "vol", "vw"))   # plain Python ints from here on: every candle value is a Python number (numpy scalars leak np.bool_ out of comparisons downstream — not JSON, not `is True`)
     first = m["first"]
     w = m["last"] - first + 1
     out = []
