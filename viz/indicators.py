@@ -288,6 +288,200 @@ class CMFFINE:
         return (self.sm / self.sv) if (self.sv > 0 and len(self.q) >= min(self.n, 5)) else None
 
 
+# ---------------------------------------------------------------- the swing family (whole-series) ------
+# trailing ATR% ("swingsatr:2b" = 2xATR, causal, per bar). Ported verbatim from the browser's
+# trailAtrPct / swingPivots / swingLines / swingBreakSeries / swingTrailSeries / swingTradeRects (the
+# parity targets). Whole-series functions, not machines: the zigzag is hindsight by nature (drawn
+# between CONFIRMED pivots), so it can only be produced over the series; the levels (ph/pl), the
+# +-1 signal, the trail stop, the marks and the trade rectangles are lookahead-free by construction —
+# each pivot is used from the bar where it became knowable (its confirmation bar).
+def _trail_atr_pct(highs, los, closes, win=63):
+    """Trailing ATR as a fraction of price per bar, strictly causal: rolling mean of TR/close over the last
+    `win` valid bars, defined once >= 5 are in (null before — no threshold, no pivot can confirm)."""
+    N = len(closes)
+    tr = [None] * N
+    prev = None
+    for i in range(N):
+        h = highs[i] if highs is not None and highs[i] is not None else closes[i]
+        l = los[i] if los is not None and los[i] is not None else closes[i]
+        c = closes[i]
+        if c is None or h is None or l is None:
+            continue
+        tr[i] = (max(h, prev) - min(l, prev)) if prev is not None else h - l
+        prev = c
+    out = [None] * N
+    q, sm = [], 0.0
+    for i in range(N):
+        if tr[i] is not None and closes[i] is not None and closes[i] > 0:
+            r = tr[i] / closes[i]; q.append(r); sm += r
+        while len(q) > win:
+            sm -= q.pop(0)
+        if len(q) >= 5:
+            out[i] = sm / len(q)
+    return out
+
+
+def _swing_pivots(highs, los, thr):
+    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf}."""
+    N = len(highs)
+    th = (lambda i: thr[i]) if isinstance(thr, list) else (lambda i: thr)
+    piv = []
+    d, hiI, hiP, loI, loP = 0, -1, None, -1, None
+    for i in range(N):
+        h, l = highs[i], los[i]
+        if h is None or l is None:
+            continue
+        t = th(i)
+        if t is None:
+            continue
+        if hiP is None:
+            hiI = loI = i; hiP = h; loP = l
+            continue
+        if d >= 0 and h >= hiP:
+            hiI, hiP = i, h
+        if d <= 0 and l <= loP:
+            loI, loP = i, l
+        if d >= 0 and hiI < i and l <= hiP * (1 - t):
+            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i}); d = -1; loI, loP = i, l
+        elif d <= 0 and loI < i and h >= loP * (1 + t):
+            piv.append({"i": loI, "px": loP, "hi": False, "conf": i}); d = 1; hiI, hiP = i, h
+    return piv
+
+
+def _swing_lines(highs, los, thr):
+    piv = _swing_pivots(highs, los, thr)
+    N = len(highs)
+    zig, ph, pl = [None] * N, [None] * N, [None] * N
+    for k in range(1, len(piv)):
+        A, B = piv[k - 1], piv[k]
+        span = (B["i"] - A["i"]) or 1
+        for i in range(A["i"], B["i"] + 1):
+            zig[i] = A["px"] + (B["px"] - A["px"]) * (i - A["i"]) / span
+    for v in piv:
+        arr = ph if v["hi"] else pl
+        for i in range(v["conf"], N):
+            arr[i] = v["px"]
+    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl}
+
+
+def _swing_break(highs, los, closes, thr):
+    sw = _swing_lines(highs, los, thr)
+    N = len(closes); out = [None] * N; s = -1
+    for i in range(N):
+        p = closes[i]
+        if p is None:
+            out[i] = s; continue
+        if sw["pl"][i] is not None and p < sw["pl"][i]:
+            s = -1
+        elif sw["ph"][i] is not None and p > sw["ph"][i]:
+            s = 1
+        out[i] = s
+    return out
+
+
+def _swing_trail(highs, los, closes, thr):
+    sw = _swing_lines(highs, los, thr)
+    N = len(closes); out = [None] * N; stopA = [None] * N
+    thr_at = (lambda i: thr[i]) if isinstance(thr, list) else (lambda i: thr)
+    s, peak, stop = -1, None, None
+    NEG = float("-inf")
+    for i in range(N):
+        p = closes[i]
+        if p is None:
+            out[i] = s; stopA[i] = stop if s == 1 else None; continue
+        if s == 1:
+            if p > peak:
+                peak = p
+            th = thr_at(i); trail = peak * (1 - th) if th is not None else None
+            f = stop if stop is not None else NEG
+            if sw["pl"][i] is not None and sw["pl"][i] > f:
+                f = sw["pl"][i]
+            if trail is not None and trail > f:
+                f = trail
+            stop = None if f == NEG else f
+            if stop is not None and p < stop:
+                s, peak, stop = -1, None, None
+        elif sw["ph"][i] is not None and p > sw["ph"][i]:
+            s, peak = 1, p
+            th = thr_at(i); f = NEG
+            if sw["pl"][i] is not None and sw["pl"][i] > f:
+                f = sw["pl"][i]
+            if th is not None and p * (1 - th) > f:
+                f = p * (1 - th)
+            stop = None if f == NEG else f
+        out[i] = s; stopA[i] = stop if s == 1 else None
+    return {"sig": out, "stop": stopA}
+
+
+def _swing_rects(sig, closes):
+    out = []; buy = None
+    for t in range(1, len(closes)):
+        if closes[t] is None or sig[t] == sig[t - 1]:
+            continue
+        if sig[t] == 1:
+            buy = {"t": t, "p": closes[t]}
+        elif buy is not None:
+            out.append({"a": buy["t"], "b": t, "p0": buy["p"], "p1": closes[t], "open": False}); buy = None
+    if buy is not None:
+        e = len(closes) - 1
+        while e > buy["t"] and closes[e] is None:
+            e -= 1
+        out.append({"a": buy["t"], "b": e, "p0": buy["p"], "p1": closes[e], "open": True})
+    return out
+
+
+def _swing_family(name, ps, cands):
+    """One of swings|swbreak|swtrail (fixed % = ps[0]) or their `atr` twins (k = ps[0] x trailing ATR%),
+    over the candle series -> {cols, marks, vlines, rects, meta}. Bar-space indices."""
+    highs = [c.get("h") for c in cands]; los = [c.get("l") for c in cands]; cl = [c.get("c") for c in cands]
+    hasHL = any(h is not None for h in highs) and any(l is not None for l in los)
+    H = highs if hasHL else cl; L = los if hasHL else cl
+    atr_mode = name.endswith("atr")
+    base = name[:-3] if atr_mode else name
+    k = float(ps[0]) if ps else (2.0 if atr_mode else 3.0)
+    thr = [(v * k if v is not None else None) for v in _trail_atr_pct(H, L, cl)] if atr_mode else k / 100.0
+    last_thr = None
+    if atr_mode:
+        for v in reversed(thr):
+            if v is not None:
+                last_thr = v; break
+    meta = {"thrLast": last_thr, "atr": atr_mode, "k": k}
+    if base == "swings":
+        sw = _swing_lines(H, L, thr)
+        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"]}, "marks": [], "vlines": [], "rects": [], "meta": meta}
+    trail = (base == "swtrail")
+    res = _swing_trail(H, L, cl, thr) if trail else None
+    sig = res["sig"] if trail else _swing_break(H, L, cl, thr)
+    marks, vlines = [], []
+    for t in range(1, len(cl)):
+        if cl[t] is None or sig[t] == sig[t - 1]:
+            continue
+        marks.append({"t": t, "v": cl[t], "dir": "up" if sig[t] == 1 else "down"})
+        vlines.append({"t": t, "dir": "up" if sig[t] == 1 else "down"})
+    rects = []
+    for tr in _swing_rects(sig, cl):                              # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them
+        pk = 0.0; dd = 0.0; cl_ = 0.0; ep = cl[tr["a"]]
+        for t2 in range(tr["a"], tr["b"] + 1):
+            v = cl[t2]
+            if v is None:
+                continue
+            if v > pk:
+                pk = v
+            elif pk > 0:
+                dd = max(dd, 1 - v / pk)
+            if ep and ep > 0:
+                cl_ = max(cl_, 1 - v / ep)
+        pct = ((cl[tr["b"]] / cl[tr["a"]] - 1) * 100) if (cl[tr["a"]] and cl[tr["b"]] and cl[tr["a"]] > 0) else None
+        rects.append(dict(tr, pct=pct, dd=dd * 100, cl=cl_ * 100))
+    cols = {"sig": sig}
+    if trail:
+        cols["stop"] = res["stop"]
+    return {"cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
+
+
+SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swbreak", "swbreakatr", "swtrail", "swtrailatr")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
+
+
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
@@ -303,15 +497,15 @@ REGISTRY = {
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
 }
-_SPEC = re.compile(r"^([a-z]+):([0-9,]*)([bd])$")   # params may be empty (vwap:b)
+_SPEC = re.compile(r"^([a-z]+):([0-9.,]*)([bd])$")   # params may be empty (vwap:b) or decimal (swingsatr:2.5b)
 
 
 def parse_spec(spec):
     """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
     m = _SPEC.match(spec.strip())
-    if not m or m.group(1) not in REGISTRY:
-        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY)})")
-    return m.group(1), [int(x) for x in m.group(2).split(",") if x], m.group(3)
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN):
+        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN)})")
+    return m.group(1), [(float(x) if "." in x else int(x)) for x in m.group(2).split(",") if x], m.group(3)
 
 
 def _feed(machine, kind, bar):
@@ -390,10 +584,16 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end)
     else:
         cands = _c.candles(ticker, res, start, end, eth)
-    cols = {}
+    cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     sessions = None
     for spec in specs:
         name, ps, unit = parse_spec(spec)
+        if name in SERIES_FN:                                    # whole-series indicators (the swing family): several columns + marks/vlines/rects, bar unit
+            r = SERIES_FN[name](name, ps, cands)
+            for k, v in r["cols"].items():
+                cols[spec + ":" + k] = v
+            marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], r["rects"], r["meta"]
+            continue
         _ctor, _kind, fan = REGISTRY[name]
         if name in WINDOWED:
             lo = max(0, int(i0)) if i0 is not None else 0
@@ -424,7 +624,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
         else:
             cols[spec] = vals
-    return {"n": len(cands), "cols": cols}
+    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
 
 
 def _selftest():
@@ -458,6 +658,18 @@ def _selftest():
     chk("CMF: valid bars only, index-aged window, min(N,5) valid needed", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] is None, str(v))
     v = _run("cmffine:2b", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
     chk("CMF fine: rolls over ALL candles (a minute-less candle = 0 flow), Σmfv/Σlit", v == [None, 0.5, -0.5], str(v))
+    # swing family, fixed 10%: wicks rise 100->110->121, then fall to 108 (a >10% drop from 121 confirms the HIGH at bar 2 on bar 3), then rise to 130 (a >10% rise from 108 confirms the LOW at bar 3 on bar 5)
+    hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]
+    piv = _swing_pivots(hs, ls, 0.10)
+    chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
+    sw = _swing_lines(hs, ls, 0.10)
+    chk("levels held from each pivot's CONFIRMATION bar: ph null before 3 then 121; pl 99 from bar 1, 107 from bar 5", sw["ph"][2] is None and sw["ph"][3] == 121 and sw["ph"][5] == 121 and sw["pl"][0] is None and sw["pl"][1] == 99 and sw["pl"][4] == 99 and sw["pl"][5] == 107)
+    sig = _swing_break(hs, ls, cs_, 0.10)
+    chk("swing break: +1 once the CLOSE exceeds the latest confirmed swing high (bar 5: 130 > 121)", sig[4] == -1 and sig[5] == 1, str(sig))
+    r = _swing_family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
+    chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["open"] is True)
+    atr = _trail_atr_pct(hs, ls, cs_)
+    chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
     sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
     v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
     chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))

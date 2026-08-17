@@ -2547,13 +2547,13 @@ const _offexS = lazyStore(                            // OFF-EXCHANGE split per 
   { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {} }),
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
-const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
 function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
@@ -2561,6 +2561,7 @@ function indSpec(d, a, b) {
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "vwap" || d.key === "rvwap") { return d.key + ":b"; }
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
+  if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") { return d.key + (d.unit === "atr" ? "atr" : "") + ":" + d.period + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
   return d.key + ":" + d.period + u;
 }
 function indRequests(a, b) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
@@ -2573,11 +2574,27 @@ function indLayer(entry, reqs, a, b) {                // a candle entry (its _ar
   const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], stat.map(r => r.spec).join(",")) : { cols: {} };
   const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
-  const col = r => (r.windowed ? st2 : st1).cols;
-  const lines = [], panes = [];
+  const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
+  const lines = [], panes = [], markers = [], vlines = [], trades = [];
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   for (const r of reqs) {
     const d = r.d, name = indLabel(d), C = col(r);
+    if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") {   // the swing family: lines + marks + day-lines + trade rectangles, all from the server (bar space)
+      const S = src(r), meta = (S.meta || {})[r.spec] || {};
+      const thrLbl = meta.atr ? d.period + "×ATR" + (meta.thrLast != null ? " → " + (meta.thrLast * 100).toFixed(1) + "%" : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved %
+      if (d.key === "swings") {
+        lines.push({ name: "swings " + thrLbl, arr: C[r.spec + ":zig"] || [], color: d.color, w: 1.2 });
+        lines.push({ name: "prior high", arr: C[r.spec + ":ph"] || [], color: "#13c08a", w: 1, dash: "5,4" });
+        lines.push({ name: "prior low", arr: C[r.spec + ":pl"] || [], color: "#f0455a", w: 1, dash: "5,4" });
+        continue;
+      }
+      const trail = d.key === "swtrail", cUp = trail ? "#7ad1ff" : "#22d3ee", cDn = trail ? "#ffb454" : "#ff4dd2";
+      if (trail) { lines.push({ name: "trail stop " + thrLbl, arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1, dash: "3,3" }); }
+      for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id }); }
+      for (const v of (S.vlines || {})[r.spec] || []) { vlines.push({ t: v.t, color: v.dir === "up" ? cUp : cDn, dash: "4,3", ind: d.id }); }
+      for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
+      continue;
+    }
     if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
     else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
@@ -2588,7 +2605,7 @@ function indLayer(entry, reqs, a, b) {                // a candle entry (its _ar
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  return { lines, panes };
+  return { lines, panes, markers, vlines, trades };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -4682,6 +4699,9 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                   : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   priceOpts.xlabels = labelArr; priceOpts.yLock = yLock; priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
+  if (ind && ind.markers && ind.markers.length) { priceOpts.markers = ind.markers; }   // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles — server-computed, bar space
+  if (ind && ind.vlines && ind.vlines.length) { priceOpts.vlines = ind.vlines; }
+  if (ind && ind.trades && ind.trades.length) { priceOpts.trades = ind.trades; }
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   _spx = plotPane($("priceChart"), a, b, priceOpts);
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
