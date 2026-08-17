@@ -522,6 +522,19 @@ def _tape(name, ps, cands, a, b):
     return out
 
 
+# ---------------------------------------------------------------- events (earnings markers + EPS bars, macro lines) ---
+def _events(name, ps, cands, ticker, group, res, eth):
+    """earn -> {earn: [t...], bars: [...]} (a group average has no filings: empty); macro -> {macro: [...]} —
+    viz/events.py lands the calendar on this candle series (fractional t in gaps)."""
+    import events as _ev
+    if name == "macro":
+        return {"macro": _ev.macro_lines(cands, res, eth)}
+    if group is not None or not ticker:
+        return {"earn": [], "bars": []}
+    return _ev.earn_events(ticker, cands, res, eth)
+
+
+EVENT_FN = {"earn": _events, "macro": _events}       # per-series event families: name -> fn(name, params, cands, ticker, group, res, eth) -> the events payload
 WINDOW_FN = {n: _tape for n in ("consol", "coil", "setup", "absorb", "wallsig", "wallrev", "shelves", "ribbon")}   # window-relative shape families: name -> fn(name, params, cands, i0, i1) -> {marks, shades, rays, ribbon, meta}
 
 
@@ -846,8 +859,8 @@ def parse_spec(spec):
     """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
     spec, _k = split_deriv(spec)
     m = _SPEC.match(spec.strip())
-    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN):
-        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN) + sorted(WINDOW_FN)})")
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN):
+        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN) + sorted(WINDOW_FN) + sorted(EVENT_FN)})")
     return m.group(1), [(float(x) if "." in x else int(x)) for x in m.group(2).split(",") if x], m.group(3)
 
 
@@ -1067,7 +1080,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     else:
         cands = _c.candles(ticker, res, start, end, eth)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
-    shades, rays, ribbon = {}, {}, {}
+    shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
     for spec_in in specs:
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
@@ -1084,6 +1097,9 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], r["rects"], r["meta"]
+            continue
+        if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
+            events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
             continue
         if name in WINDOW_FN:                                    # the tape overlays: shapes over the VISIBLE bars (the client names its range; the window is part of each definition)
             lo = max(0, int(i0)) if i0 is not None else 0
@@ -1146,7 +1162,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
         else:
             cols[spec] = vals
-    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon}
+    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
 
 
 def _selftest():

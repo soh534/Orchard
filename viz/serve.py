@@ -742,7 +742,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                             pass
                     cached = {"date": today, "ipos": ipos, "divs": divs, "earnings": earnings}
                     cf.write_text(json.dumps(cached))
-                body = json.dumps(cached).encode()
+                import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + calendar math, computed here — the panel lists, computes nothing
+                past7 = (_dt.date.fromisoformat(today) - _dt.timedelta(days=7)).isoformat(); end = (_dt.date.fromisoformat(today) + _dt.timedelta(days=45)).isoformat()
+                body = json.dumps({**cached, "macro": _ev.macro_schedule(today, past7, end)}).encode()
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
@@ -758,33 +760,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 if not tk:
                     raise RuntimeError("no ticker")
-                from paths import FIN
-                import polygon_eps as pe
-                import polygon_fetch as pf
-                import datetime as _dt
-                import time as _time
-                f = FIN / f"{tk}.json"
-                cur = json.loads(f.read_text()) if f.exists() else None
-                stale = cur is None
-                if not stale and not cur.get("q"):
-                    stale = _time.time() - f.stat().st_mtime > 86400             # EMPTY cache = Polygon has no financials for this name (e.g. foreign 6-K filers like ARM): re-check daily, NOT on every render
-                if not stale and cur.get("q") and ("ni" not in cur["q"][0] or "fp" not in cur["q"][0]):
-                    stale = True                                                 # schema upgrade: old caches lack net income/revenue or the fiscal label (fp/fy) — re-fetch once
-                if not stale:
-                    # SELF-HEALING freshness, ANNOUNCEMENT-DRIVEN (the GOOG incident, structurally): the EARN cache
-                    # knows when this company last announced. A newest cached quarter that predates the newest
-                    # announcement by more than a reporting lag = a new quarter EXISTS -> re-check daily until it
-                    # lands. The old >100-days-since-quarter-end heuristic stays only as the fallback for names
-                    # with no EARN coverage.
-                    newest = max((r.get("end") or "" for r in cur["q"]), default="")
-                    ann = _latest_announcement(tk)
-                    due = (ann and newest and (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days > 20) \
-                       or (newest and (_dt.date.today() - _dt.date.fromisoformat(newest)).days > 100)
-                    if due and _time.time() - f.stat().st_mtime > 86400:
-                        stale = True
-                if stale:
-                    f.write_text(json.dumps(pe.fetch_merged(tk, pf._key())))   # Polygon base + EDGAR XBRL fill — real filed numbers the day they exist, laggy vendor or not
-                body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
+                import fundq
+                body = json.dumps({"t": tk, **fundq.quarters(tk)}).encode()   # ONE store logic (viz/fundq.py) shared with the events layer's EPS bars
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
@@ -798,9 +775,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
-            from paths import CACHE_ROOT
-            gf = CACHE_ROOT / "guid" / f"{tk}.json"
-            body = json.dumps({"t": tk, "g": json.loads(gf.read_text()) if tk and gf.exists() else {}}).encode()
+            import fundq
+            body = json.dumps({"t": tk, "g": fundq.guidance(tk)}).encode()
             self._reply(body, code=200)
             return
         # Quarterly NET-INCOME ANATOMY (the Fund panel): operating income / interest / taxes /
@@ -819,7 +795,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cur = json.loads(ff.read_text()) if ff.exists() else None
                 schema_old = bool(cur and cur.get("q") and "da" not in cur["q"][0])   # schema upgrade: rows gained D&A — refetch once
                 newest = max((r.get("end") or "" for r in (cur or {}).get("q", [])), default="")
-                ann = _latest_announcement(tk)
+                import fundq
+                ann = fundq.latest_announcement(tk)
                 import datetime as _dt
                 gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
                 stale_by_ann = (not newest and ann) or gap > 20   # an announcement postdating the newest stored quarter by ~a reporting lag means a NEW quarter exists somewhere (8-K now, XBRL when the 10-Q lands) — recheck hourly until it arrives, never a blind timer
@@ -1160,19 +1137,6 @@ def _edges_refresher():
 
 
 _edges_last = [None]                                 # last successful refresh stamp, served by /edges
-
-
-def _latest_announcement(tk):
-    """Newest earnings-announcement date from the EARN cache (itself announcement-cadence
-    self-healing). THE single freshness event for every per-ticker store: a store whose newest
-    quarter predates the newest announcement is stale BY DEFINITION — no more per-store timers
-    guessing with mtimes (the recurring staleness bug class: sessions, markers, FIN, volumes,
-    then fundamentals all reinvented it separately)."""
-    from paths import EARN
-    try:
-        return max((e.get("d") or "" for e in json.loads((EARN / f"{tk}.json").read_text()).get("events", [])), default="")
-    except Exception:
-        return ""
 
 
 def _data_refresher():
