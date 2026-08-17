@@ -892,14 +892,17 @@
   // land a "⌀… group" chart, and the watchlist/monitor buttons must hide (a synthetic name must
   // never be offered a path into watchlist.txt).
   await step("treemap headers: click charts the ⌀ group average", async () => {
-    const selWas = selectedTicker, chartWas = _dockOpen.chart, N = dates.length;
-    const mk = vals => { const p = new Array(N).fill(null); vals.forEach((v2, k) => { p[N - vals.length + k] = v2; }); return p; };
-    INSTR["_T1"] = { t: "_T1", px: mk([50, 100, 110, 132, 132]) };
-    INSTR["_T2"] = { t: "_T2", px: mk([100, 130, 104, 104]) };
-    chartGroupAvg("rig grp", ["_T1", "_T2"], null); paint();
-    const rp = INSTR["⌀rig grp"] ? INSTR["⌀rig grp"].px : [];
-    const rigOk = rp[N - 5] == null && rp[N - 4] === 100 && Math.abs(rp[N - 3] - 120) < 1e-9
-      && Math.abs(rp[N - 2] - 120) < 1e-9 && Math.abs(rp[N - 1] - 120) < 1e-9;
+    const selWas = selectedTicker, chartWas = _dockOpen.chart;
+    // (a) The index itself is SERVER-computed now (candles.group_index — its rigged construction, 100→120→120
+    // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
+    // group through the real path must land server candles whose base bar is exactly 100 and whose header
+    // says "group avg" — the browser holds only the group's identity, never a series.
+    const two = stocks.filter(s => s.px && s.px[dates.length - 1] != null).slice(0, 2).map(s => s.t);
+    chartGroupAvg("rig grp", two, null); paint();
+    const gk = Object.keys(_candleS.map).find(k => k.startsWith("⌀rig grp|"));
+    await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
+    const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
+    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && !INSTR["⌀rig grp"].px;   // base bar 100; closes only (o/v null = unknown, not zero); no client series
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none" && $("monAdd").style.display === "none";
     // (b) the real header path in co-move (NESTED) — BOTH depths, and through the browser's own
@@ -932,11 +935,11 @@
       return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + ")" };
     };
     const d1 = clickDepth("text.sector-label"), d2 = clickDepth("text:not(.sector-label)");   // broad territory header, then a tight-core header inside one
-    delete INSTR["_T1"]; delete INSTR["_T2"]; delete INSTR["⌀rig grp"];
+    delete INSTR["⌀rig grp"];
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
     selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; paint();
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
-        (rigOk ? "rig 100→120→120, 1-member bar null" : "rig px " + [rp[N - 5], rp[N - 4], rp[N - 3], rp[N - 2]].join(",")) +
+        (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientPx=" + !!(INSTR["⌀rig grp"] && INSTR["⌀rig grp"].px)) +
         " · shown=" + rigShown + " watchHidden=" + watchHid + " · broad " + d1.note + " · tight " + d2.note);
   });
 

@@ -1,0 +1,285 @@
+"""The indicator layer (L2): every chart indicator computed ON THE SERVER, per candle, at any resolution.
+
+[[server-computes-client-renders]]: the browser asks /indicators for the same (ticker | group, res,
+window) it asked /candles for, plus a spec list, and receives one value per candle — arrays aligned to
+the candle index. It draws them; it computes nothing.
+
+THE UNIT CONTRACT: an indicator's period is either
+  - candle-width based (`b`): N candles at the shown resolution. Computed by running the indicator
+    over the candle series itself (a 20b EMA on 5m candles is a 20-candle EMA).
+  - day based (`d`): N SESSIONS. Computed over the daily session series and LANDED on each candle:
+      * a daily-family candle (1D/1W/1M) carries the value as of its LAST session (all its sessions
+        are complete — the last bucket is server-truncated at the window end);
+      * an intraday candle carries the state through the last COMPLETED session, stepped once with
+        the day's PARTIAL session up to and including this candle (running open/high/low, current
+        close) — everything known at that bar, nothing after it. A 200d EMA on a 5m chart is the
+        real 200-session EMA as it stood at that minute, never a 200-candle one, never tomorrow's.
+Every indicator is a streaming STATE MACHINE (step(bar) -> value); the unit only chooses which bars
+it eats. That is what makes the two units, the partial-session extension and warm-up one code path.
+
+Spec grammar: `name:params unit` — "ema:20b", "ema:200d", "sma:50d", "rsi:14b", "atr:14d",
+"macd:12,26,9b". Output column names are the specs (macd fans out to spec+":line|sig|hist").
+Formulas replicate the browser's (emaSeries/smaSeries/rsiSeries/atrSeries/macdSeries — the parity
+targets): EMA seeded by the SMA of the first p values, gaps carry the last value; Wilder RSI seeded on
+the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD = EMA(f)-EMA(s),
+signal = EMA(sig) of the line, hist = line - signal.
+"""
+
+import re
+
+import candles as _c
+import dataset_query as dq
+
+INTRA_IM = _c.INTRA_IM
+
+
+# ---------------------------------------------------------------- the state machines --------------
+class EMA:
+    """Seeded by the SMA of the first `p` values (null while warming); a null bar carries the last value."""
+    def __init__(self, p):
+        self.p, self.k, self.e, self.run, self.n = p, 2.0 / (p + 1), None, 0.0, 0
+
+    def copy(self):
+        o = EMA(self.p); o.e, o.run, o.n = self.e, self.run, self.n; return o
+
+    def step(self, v):
+        if v is None:
+            return self.e
+        if self.e is None:
+            self.run += v; self.n += 1
+            if self.n == self.p:
+                self.e = self.run / self.p
+            return self.e
+        self.e = v * self.k + self.e * (1 - self.k)
+        return self.e
+
+
+class SMA:
+    """Mean of the non-null values among the last `p` bars, defined once `p` bars have passed."""
+    def __init__(self, p):
+        self.p, self.buf, self.seen = p, [], 0
+
+    def copy(self):
+        o = SMA(self.p); o.buf, o.seen = list(self.buf), self.seen; return o
+
+    def step(self, v):
+        self.buf.append(v); self.seen += 1
+        if len(self.buf) > self.p:
+            self.buf.pop(0)
+        if self.seen < self.p:
+            return None
+        vals = [x for x in self.buf if x is not None]
+        return sum(vals) / len(vals) if vals else None
+
+
+class RSI:
+    """Wilder RSI: average gain/loss seeded on the first change, then (avg*(p-1)+x)/p."""
+    def __init__(self, p):
+        self.p, self.prev, self.ag, self.al, self.last = p, None, None, None, None
+
+    def copy(self):
+        o = RSI(self.p); o.prev, o.ag, o.al, o.last = self.prev, self.ag, self.al, self.last; return o
+
+    def step(self, v):
+        if v is None or self.prev is None:
+            self.prev = v if v is not None else self.prev
+            return self.last                                     # a null bar (or the very first) carries the last value
+        ch = v - self.prev
+        g, l = max(0.0, ch), max(0.0, -ch)
+        self.ag = g if self.ag is None else (self.ag * (self.p - 1) + g) / self.p
+        self.al = l if self.al is None else (self.al * (self.p - 1) + l) / self.p
+        self.last = 100.0 if self.al == 0 else 100.0 - 100.0 / (1.0 + self.ag / self.al)
+        self.prev = v
+        return self.last
+
+
+class ATR:
+    """Wilder ATR over (h, l, c): TR = max(h-l, |h-pc|, |pc-l|); seeded by the mean of the first p TRs.
+    A closes-only bar (h/l None) uses the close as its range (close-to-close), like the browser."""
+    def __init__(self, p):
+        self.p, self.pc, self.atr, self.seed = p, None, None, []
+
+    def copy(self):
+        o = ATR(self.p); o.pc, o.atr, o.seed = self.pc, self.atr, list(self.seed); return o
+
+    def step(self, bar):
+        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
+        if h is None:
+            h = c
+        if l is None:
+            l = c
+        pc = self.pc
+        if c is not None:
+            self.pc = c
+        if h is None or l is None or pc is None:
+            return self.atr
+        tr = max(h - l, abs(h - pc), abs(pc - l))
+        if self.atr is None:
+            self.seed.append(tr)
+            if len(self.seed) == self.p:
+                self.atr = sum(self.seed) / self.p
+        else:
+            self.atr = (self.atr * (self.p - 1) + tr) / self.p
+        return self.atr
+
+
+class MACD:
+    """line = EMA(f) - EMA(s); signal = EMA(sig) of the line; hist = line - signal. Three outputs."""
+    def __init__(self, f, s, sig):
+        self.f, self.s, self.sig = EMA(f), EMA(s), EMA(sig)
+
+    def copy(self):
+        o = MACD.__new__(MACD); o.f, o.s, o.sig = self.f.copy(), self.s.copy(), self.sig.copy(); return o
+
+    def step(self, v):
+        ef, es = self.f.step(v), self.s.step(v)
+        line = (ef - es) if (ef is not None and es is not None) else None
+        sg = self.sig.step(line)
+        hist = (line - sg) if (line is not None and sg is not None) else None
+        return {"line": line, "sig": sg, "hist": hist}
+
+
+# name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c dict), fan-out keys or None)
+REGISTRY = {
+    "ema":  (lambda ps: EMA(int(ps[0])), "c", None),
+    "sma":  (lambda ps: SMA(int(ps[0])), "c", None),
+    "rsi":  (lambda ps: RSI(int(ps[0])), "c", None),
+    "atr":  (lambda ps: ATR(int(ps[0])), "bar", None),
+    "macd": (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
+}
+_SPEC = re.compile(r"^([a-z]+):([0-9,]+)([bd])$")
+
+
+def parse_spec(spec):
+    """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
+    m = _SPEC.match(spec.strip())
+    if not m or m.group(1) not in REGISTRY:
+        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY)})")
+    return m.group(1), [int(x) for x in m.group(2).split(",") if x], m.group(3)
+
+
+def _feed(machine, kind, bar):
+    return machine.step(bar.get("c") if kind == "c" else bar)
+
+
+def _run(spec, bars):
+    """Run one indicator over a bar list -> list of values (or dicts for fan-out), aligned to bars."""
+    name, ps, _ = parse_spec(spec)
+    ctor, kind, _fan = REGISTRY[name]
+    m = ctor(ps)
+    return [_feed(m, kind, b) for b in bars]
+
+
+# ---------------------------------------------------------------- landing day-based on candles ------
+def _session_bars(ticker, group):
+    """The daily SESSION series (whole life, unmasked) an indicator's day-unit runs over: the record's
+    daily bars, or a group's daily index (closes only)."""
+    ds = dq._load()
+    if group is not None:
+        return _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D")
+    m = _c._rec(ds, ticker)
+    return _c.daily_bars(ds, m) if m else []
+
+
+def _day_based(spec, cands, res, sessions):
+    """Land a day-unit indicator on `cands` at resolution `res`, using the session series."""
+    name, ps, _ = parse_spec(spec)
+    ctor, kind, _fan = REGISTRY[name]
+    out = [None] * len(cands)
+    if not sessions:
+        return out
+    if res in _c.DAILY_RES:                                       # value as of the candle's LAST session (complete)
+        vals = _run(spec, sessions)
+        at = {s["di"]: v for s, v in zip(sessions, vals)}
+        for i, c in enumerate(cands):
+            out[i] = at.get(c["di"])
+        return out
+    # intraday: state through the last COMPLETED session, then one step with the day's partial session
+    by_date = {}
+    for s in sessions:
+        by_date[s["date"]] = s
+    dates = [s["date"] for s in sessions]
+    m = ctor(ps)
+    fed = 0                                                       # sessions fed so far (chronological)
+    day = None; run = None; snap = None
+    for i, c in enumerate(cands):
+        d = _c.pm._et(c["t"]).date().isoformat()
+        if d != day:                                              # a new intraday day: advance the machine through every session BEFORE it
+            day = d
+            while fed < len(dates) and dates[fed] < d:
+                _feed(m, kind, sessions[fed]); fed += 1
+            snap = m                                              # state through the last completed session
+            run = {"o": c.get("o"), "h": c.get("h"), "l": c.get("l"), "c": c.get("c")}
+        else:                                                     # extend the day's partial session with this candle
+            run = {"o": run["o"] if run["o"] is not None else c.get("o"),
+                   "h": c["h"] if run["h"] is None else (max(run["h"], c["h"]) if c.get("h") is not None else run["h"]),
+                   "l": c["l"] if run["l"] is None else (min(run["l"], c["l"]) if c.get("l") is not None else run["l"]),
+                   "c": c.get("c")}
+        trial = snap.copy()                                       # never mutate the settled state with a partial day
+        out[i] = _feed(trial, kind, run)
+    return out
+
+
+# ---------------------------------------------------------------- the service ---------------------
+def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0"):
+    """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
+    inputs -> aligned by construction). Returns {"n", "cols": {spec[:fan]: [values]}}."""
+    ds = dq._load()
+    if group is not None:
+        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end)
+    else:
+        cands = _c.candles(ticker, res, start, end, eth)
+    cols = {}
+    sessions = None
+    for spec in specs:
+        name, ps, unit = parse_spec(spec)
+        _ctor, _kind, fan = REGISTRY[name]
+        if unit == "b":
+            vals = _run(spec, cands)
+        else:
+            if sessions is None:
+                sessions = _session_bars(ticker, group)
+            vals = _day_based(spec, cands, res, sessions)
+        if fan:
+            for k in fan:
+                cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
+        else:
+            cols[spec] = vals
+    return {"n": len(cands), "cols": cols}
+
+
+def _selftest():
+    """Rigged cases with answers known by construction (no dataset): the machines' hand values,
+    warm-ups and null-gaps; the day-unit LANDING on 1W (value as of the candle's last session) and on
+    5m (state through the last completed session + the day's PARTIAL session, running high/low; never
+    the day's final close). Run: python indicators.py"""
+    import datetime as dt
+    fails = []
+    def chk(name, cond, note=""):
+        fails.append(name) if not cond else None
+        print(("PASS " if cond else "FAIL "), name, note)
+    def bars(closes): return [{"c": c, "h": c, "l": c, "o": c} for c in closes]
+    v = _run("ema:3b", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
+    v = _run("ema:2b", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
+    v = _run("ema:2b", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
+    v = _run("sma:3b", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
+    v = _run("rsi:14b", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
+    v = _run("rsi:2b", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
+    v = _run("atr:14b", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)
+    v = _run("macd:3,5,2b", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
+    sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
+    v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
+    chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))
+    def ms(day, hh, mm): return int(dt.datetime(2026, 1, day, hh, mm, tzinfo=dt.timezone(dt.timedelta(hours=-5))).timestamp() * 1000)
+    intra = [{"t": ms(16, 9, 30), "o": 20, "h": 21, "l": 19, "c": 20}, {"t": ms(16, 9, 35), "o": 20, "h": 30, "l": 19, "c": 30}]
+    v = _day_based("sma:5d", intra, "5m", sessions);      chk("5m: SMA(5d) = 4 completed sessions + the day's partial close, per candle", v == [10.0, 12.0], str(v))
+    v = _day_based("atr:2d", intra, "5m", [dict(s, o=s["c"], h=s["c"] + 1, l=s["c"] - 1) for s in sessions])
+    chk("5m: ATR(2d) partial day uses the RUNNING high/low, prev close = last completed session", v == [7.0, 11.5], str(v))
+    v = _day_based("ema:2d", intra, "5m", sessions);      chk("intraday day-based never sees the day's final close", all(x is not None for x in v) and v[0] != v[1])
+    print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
+    return not fails
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(0 if _selftest() else 1)

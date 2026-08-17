@@ -2463,6 +2463,7 @@ function lazyStore(urlOf, land, onLand, opts) {
   const settle = (key, val, args) => {
     const old = st.map[key];
     if (old && old._poll) { clearTimeout(old._poll); old._poll = null; }   // stop this key's progress poll
+    if (val && typeof val === "object") { val._args = args; }               // the entry knows what it was asked for — a dependent request (indicators for THESE candles) mirrors it exactly
     st.map[key] = val; st.seq++; if (onLand) { onLand(...args); }
   };
   st.ensure = (...args) => {
@@ -2526,18 +2527,49 @@ const ensureMonthly = tk => _monthlyS.ensure(tk);
 // ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
 // This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
+function seriesQuery(tk, res, a, b, eth) {          // the ONE addressing of a series on the server, shared by /candles and /indicators so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe
+  const s = INSTR[tk];
+  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (b ? "&end=" + b : ""); }
+  return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "");
+}
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index
-  (tk, res, a, b, eth) => {
-    const s = INSTR[tk];
-    if (s && s.synth) { return "/candles?group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (b ? "&end=" + b : ""); }
-    return "/candles?ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "");
-  },
+  (tk, res, a, b, eth) => "/candles?" + seriesQuery(tk, res, a, b, eth),
   d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [] }),
   (tk, res) => {                                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
     if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
   },
   { progress: true });
+const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list; the browser draws the arrays, computes nothing
+  (tk, res, a, b, eth, specs) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs,
+  d => ({ n: d.n, cols: d.cols || {} }),
+  () => { _stockKey = ""; redrawStock(); });
+// chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
+// server honors it (viz/indicators.py); the client never converts periods.
+const IND_SERVER = { ema: "overlay", sma: "overlay", rsi: "pane", atr: "pane", macd: "pane" };   // keys the server computes this pass; the rest of the old chip menu returns as it is ported
+function indSpec(d) {
+  const u = d.unit === "d" ? "d" : "b";
+  if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
+  return d.key + ":" + d.period + u;
+}
+function indRequests() {                              // the visible chips the server computes, with their specs (stable order -> a stable store key)
+  return activeInds.filter(d => !d.hide && IND_SERVER[d.key]).map(d => ({ d, spec: indSpec(d), kind: IND_SERVER[d.key] }));
+}
+function indLayer(entry, reqs) {                      // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading
+  if (!reqs.length) { return { lines: [], panes: [] }; }
+  const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
+  const st = _indS.ensure(A[0], A[1], A[2], A[3], A[4], reqs.map(r => r.spec).join(","));
+  if (st.loading || st.err || !st.cols) { return null; }
+  const lines = [], panes = [];
+  for (const r of reqs) {
+    const d = r.d, name = indLabel(d);
+    if (r.kind === "overlay") { lines.push({ name, arr: st.cols[r.spec] || [], color: d.color, w: 1.2 }); continue; }
+    if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: st.cols[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: st.cols[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: st.cols[r.spec + ":hist"] || [] } }); }
+    else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: st.cols[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
+    else { panes.push({ d, opts: { lines: [{ name, arr: st.cols[r.spec] || [], color: d.color, w: 1.2 }] } }); }
+  }
+  return { lines, panes };
+}
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
 // THE normalizer the single render path consumes: any /candles response (1D..1M, 1m..4h) -> the ONE
@@ -4081,9 +4113,9 @@ function barIndexOfT(bv, ts) {                     // last bar whose start-times
   while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.candles[m].t <= ts) { res = m; lo = m + 1; } else { hi = m - 1; } }
   return res;
 }
-function _intraView() {                            // the current view, clamped for data lookups (rawVa may be negative: birth-view pre-data emptiness)
+function _intraView() {                            // the current view, clamped for data lookups (rawVa may be negative: birth-view pre-data emptiness); src = the candle store entry the bars came from (dependent requests mirror it)
   const bv = _intra.bv, rawVa = _intra.view.a;
-  return { bv, rawVa, va: Math.max(0, rawVa), vb: Math.min(bv.n - 1, Math.max(0, _intra.view.b)) };
+  return { bv, src: _intra.src, rawVa, va: Math.max(0, rawVa), vb: Math.min(bv.n - 1, Math.max(0, _intra.view.b)) };
 }
 function intradayBars(t, interval) {               // sub-daily fetch/view bookkeeping: ensure the /candles window, keep _intra.view sane across landings; returns {bv,rawVa,va,vb} or {loading}
   const N = dates.length, sb = _intraEnd == null ? N - 1 : Math.min(N - 1, _intraEnd);
@@ -4613,7 +4645,7 @@ function _syncFollow() {                           // "if sync windows is checke
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
 // profiles, subpanes, SPY/QQQ companion panes, off-exchange) is DEFERRED to the next pass — where those
 // derivations move server-side — and is CLEARED here so nothing stale shows.
-function renderCandles(t, bv, inst, a, b, yLock, note) {
+function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
   _shownBv = bv;                                    // the chart's ONE bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
   const px = inst.px;
   const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
@@ -4622,7 +4654,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note) {
   const subDaily = bv.n > 0 && bv.candles[0].t != null;   // sub-daily candles carry their timestamp -> pins keep exact-bucket fidelity across bar sizes
   const pinCb = bar => togglePin({ d0: bv.dateIndexOf(bar), d1: bv.dateIndexOf(bar), ts: subDaily ? bv.candles[bar].t : null });
   const pinSpan = pinSpanFor(bv);
-  const lines = (useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }];
+  const lines = ((useCandle || useCurves) ? [] : [{ name: "price", arr: px, color: "#cfd6de", w: 1.2 }]).concat(ind ? ind.lines : []);   // overlays: the server's arrays, in bv's bar space
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                   : useCurves ? { lines, curves: { o: inst.o, h: inst.h, l: inst.l, c: px } } : { lines };
   priceOpts.xlabels = labelArr; priceOpts.yLock = yLock; priceOpts.pinSpan = pinSpan; priceOpts.onBarClick = pinCb;
@@ -4631,8 +4663,14 @@ function renderCandles(t, bv, inst, a, b, yLock, note) {
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
   _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
-  $("stockBody").querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];   // indicator layer deferred this pass
-  for (const p of BENCH_PANES) { const el = $(p.el); if (el) { el.style.display = "none"; } }
+  const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove()); _subxs = [];
+  for (const p of (ind ? ind.panes : [])) {         // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space -> the crosshair and pins ride through
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", p.d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + p.d.id; body.appendChild(svg);
+    const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb });
+    _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
+  }
+  for (const p of BENCH_PANES) { const el = $(p.el); if (el) { el.style.display = "none"; } }   // companion panes return with their own /candles next
   layoutChartPanes();
 }
 function drawStock(t, i, a, b, legs, adds) {
@@ -4675,13 +4713,14 @@ function drawStock(t, i, a, b, legs, adds) {
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     // THE one render path: every resolution (1m..4h intraday, 1D/1W/1M daily-family) fetches /candles
     // and draws whatever comes back. Resolution differences live in the fetch bookkeeping, never in rendering.
+    const reqs = indRequests();                    // the visible server-computed chips -> one /indicators request mirroring the candle entry drawn
     if (isIntraday()) {
       const r = intradayBars(t, interval);
       if (r.loading) { renderChartLoading(r.loading); }
-      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null); }
+      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, reqs)); }
     } else {
-      const bv = barsViewFromCandles(dailyFamilyCandles(t, interval, sb));
-      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
+      const st = dailyFamilyCandles(t, interval, sb), bv = barsViewFromCandles(st);
+      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, reqs)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
     }
     _stockKey = key;
   }
@@ -4739,7 +4778,7 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
-  if (["ema", "sma", "kama", "vwema"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // period counts trading DAYS, converted to the chart's bar size at draw time (overlay MAs only — subpane indicators stay in bars)
+  if (["ema", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
   if ((key === "swings" || key === "swbreak" || key === "swtrail") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
@@ -4757,7 +4796,7 @@ $("indType").addEventListener("change", () => {
   const swType = v === "swings" || v === "swbreak" || v === "swtrail";
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
   else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
-  $("indUnit").style.display = (["ema", "sma", "kama", "vwema"].includes(v) || swType) ? "" : "none";   // bars/days unit: overlay MAs; xATR/% for swings — subpane indicators (RSI/CMF) stay bar-native
+  $("indUnit").style.display = (["ema", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   $("indMode").style.display = vsK ? "" : "none";   // ratio-vs-roll mode belongs to the vs family alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
