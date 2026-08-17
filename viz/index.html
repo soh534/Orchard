@@ -2545,33 +2545,40 @@ const _offexS = lazyStore(                            // OFF-EXCHANGE split per 
   d => ({ byDate: new Map((d.candles || []).map(c => [c.date, c.offExchFrac])) }),   // landed by the candle's date (the request is windowed to the visible days; the chart's bv may be whole-history)
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });
-const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list; the browser draws the arrays, computes nothing
-  (tk, res, a, b, eth, specs) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs,
+const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
+  (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
   d => ({ n: d.n, cols: d.cols || {} }),
   () => { _stockKey = ""; redrawStock(); });
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
-// server honors it (viz/indicators.py); the client never converts periods.
-const IND_SERVER = { ema: "overlay", sma: "overlay", rsi: "pane", atr: "pane", macd: "pane" };   // keys the server computes this pass; the rest of the old chip menu returns as it is ported
-function indSpec(d) {
+// server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
+// over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
+const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_WINDOWED = new Set(["rvwap"]);
+function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
+  if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
+  if (d.key === "vwap" || d.key === "rvwap") { return d.key + ":b"; }
   return d.key + ":" + d.period + u;
 }
-function indRequests() {                              // the visible chips the server computes, with their specs (stable order -> a stable store key)
-  return activeInds.filter(d => !d.hide && IND_SERVER[d.key]).map(d => ({ d, spec: indSpec(d), kind: IND_SERVER[d.key] }));
+function indRequests(a, b) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
+  return activeInds.filter(d => !d.hide && IND_SERVER[d.key]).map(d => ({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) }));
 }
-function indLayer(entry, reqs) {                      // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading
+function indLayer(entry, reqs, a, b) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [] }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
-  const st = _indS.ensure(A[0], A[1], A[2], A[3], A[4], reqs.map(r => r.spec).join(","));
-  if (st.loading || st.err || !st.cols) { return null; }
+  const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
+  const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], stat.map(r => r.spec).join(",")) : { cols: {} };
+  const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
+  if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
+  const col = r => (r.windowed ? st2 : st1).cols;
   const lines = [], panes = [];
   for (const r of reqs) {
-    const d = r.d, name = indLabel(d);
-    if (r.kind === "overlay") { lines.push({ name, arr: st.cols[r.spec] || [], color: d.color, w: 1.2 }); continue; }
-    if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: st.cols[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: st.cols[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: st.cols[r.spec + ":hist"] || [] } }); }
-    else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: st.cols[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
-    else { panes.push({ d, opts: { lines: [{ name, arr: st.cols[r.spec] || [], color: d.color, w: 1.2 }] } }); }
+    const d = r.d, name = indLabel(d), C = col(r);
+    if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
+    if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
+    else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
+    else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
   return { lines, panes };
 }
@@ -4753,14 +4760,13 @@ function drawStock(t, i, a, b, legs, adds) {
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     // THE one render path: every resolution (1m..4h intraday, 1D/1W/1M daily-family) fetches /candles
     // and draws whatever comes back. Resolution differences live in the fetch bookkeeping, never in rendering.
-    const reqs = indRequests();                    // the visible server-computed chips -> one /indicators request mirroring the candle entry drawn
-    if (isIntraday()) {
+    if (isIntraday()) {                            // the visible server-computed chips -> /indicators requests mirroring the candle entry drawn (+ the visible bar range for window-relative ones)
       const r = intradayBars(t, interval);
       if (r.loading) { renderChartLoading(r.loading); }
-      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, reqs)); }
+      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb)); }
     } else {
       const st = dailyFamilyCandles(t, interval, sb), bv = barsViewFromCandles(st);
-      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, reqs)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
+      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
     }
     _stockKey = key;
   }

@@ -139,15 +139,128 @@ class MACD:
         return {"line": line, "sig": sg, "hist": hist}
 
 
-# name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c dict), fan-out keys or None)
+class WMA:
+    """Linearly-weighted MA (newest weighs most): null during warm-up; a window with a null carries the
+    last value (the browser's wmaSeries)."""
+    def __init__(self, p):
+        self.p, self.buf, self.last = max(1, p), [], None
+
+    def copy(self):
+        o = WMA(self.p); o.buf, o.last = list(self.buf), self.last; return o
+
+    def step(self, v):
+        self.buf.append(v)
+        if len(self.buf) > self.p:
+            self.buf.pop(0)
+        if len(self.buf) < self.p:
+            return None
+        if any(x is None for x in self.buf):
+            return self.last
+        num = sum(x * (k + 1) for k, x in enumerate(self.buf))       # oldest weight 1 … newest weight p
+        den = self.p * (self.p + 1) / 2
+        self.last = num / den
+        return self.last
+
+
+class HULL:
+    """Hull MA: WMA(2·WMA(n/2) − WMA(n), √n) — the browser's hullSeries composition, as three WMA machines."""
+    def __init__(self, n):
+        n = max(2, n)
+        self.fast, self.slow, self.out = WMA(max(1, round(n / 2))), WMA(n), WMA(max(1, round(n ** 0.5)))
+
+    def copy(self):
+        o = HULL.__new__(HULL); o.fast, o.slow, o.out = self.fast.copy(), self.slow.copy(), self.out.copy(); return o
+
+    def step(self, v):
+        f, s = self.fast.step(v), self.slow.step(v)
+        d = (2 * f - s) if (f is not None and s is not None) else None
+        return self.out.step(d)
+
+
+class KAMA:
+    """Kaufman adaptive MA (the browser's kamaSeries): efficiency ratio = |net move| / path over `p` bars
+    gates the speed between the 2-bar and 30-bar EMA constants; seeded at the first bar with `p` fully
+    priced bars behind it; a null bar (or a window with a null) carries the last value."""
+    def __init__(self, p):
+        self.p, self.hist, self.k = p, [], None                       # hist: the last p+1 values (Nones kept)
+
+    def copy(self):
+        o = KAMA(self.p); o.hist, o.k = list(self.hist), self.k; return o
+
+    def step(self, v):
+        self.hist.append(v)
+        if len(self.hist) > self.p + 1:
+            self.hist.pop(0)
+        if v is None:
+            return self.k
+        if self.k is None:
+            if len(self.hist) == self.p + 1 and all(x is not None for x in self.hist[:-1]):
+                self.k = v
+                return self.k
+            return None
+        if len(self.hist) < self.p + 1 or any(x is None for x in self.hist):
+            return self.k
+        path = sum(abs(self.hist[j] - self.hist[j - 1]) for j in range(1, len(self.hist)))
+        er = abs(v - self.hist[0]) / path if path > 0 else 0.0
+        fast, slow = 2 / 3, 2 / 31
+        sc = (er * (fast - slow) + slow) ** 2
+        self.k = self.k + sc * (v - self.k)
+        return self.k
+
+
+class VWAP:
+    """Each candle's OWN volume-weighted average price: the server candle's vw; typical price (h+l+c)/3
+    where vw is missing (a benchmark shell, a gap); the close where h/l are unknown. Stateless."""
+    def __init__(self):
+        pass
+
+    def copy(self):
+        return VWAP()
+
+    def step(self, bar):
+        vw, c = bar.get("vw"), bar.get("c")
+        if vw is not None:
+            return vw
+        if c is None:
+            return None
+        h, l = bar.get("h"), bar.get("l")
+        return (h + l + c) / 3 if (h is not None and l is not None) else c
+
+
+class RVWAP:
+    """Range VWAP: ONE number for the whole series fed — Σ(vw·v)/Σ(v) over every bar (per-bar VWAP,
+    close fallback), i.e. the average cost basis of everything that traded in the requested window.
+    Streams a running value; the client asks for the VISIBLE window and takes the last (= whole-window)
+    value as a horizontal line. Requires volume: null throughout when no bar has any."""
+    def __init__(self):
+        self.sw, self.sd = 0.0, 0.0
+
+    def copy(self):
+        o = RVWAP(); o.sw, o.sd = self.sw, self.sd; return o
+
+    def step(self, bar):
+        v, c = bar.get("v"), bar.get("c")
+        if v is None or c is None or v <= 0:
+            return (self.sd / self.sw) if self.sw > 0 else None
+        p = bar.get("vw") if bar.get("vw") is not None else c
+        self.sw += v; self.sd += p * v
+        return self.sd / self.sw
+
+
+# name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
 REGISTRY = {
-    "ema":  (lambda ps: EMA(int(ps[0])), "c", None),
-    "sma":  (lambda ps: SMA(int(ps[0])), "c", None),
-    "rsi":  (lambda ps: RSI(int(ps[0])), "c", None),
-    "atr":  (lambda ps: ATR(int(ps[0])), "bar", None),
-    "macd": (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
+    "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
+    "sma":   (lambda ps: SMA(int(ps[0])), "c", None),
+    "wma":   (lambda ps: WMA(int(ps[0])), "c", None),
+    "hull":  (lambda ps: HULL(int(ps[0])), "c", None),
+    "kama":  (lambda ps: KAMA(int(ps[0])), "c", None),
+    "rsi":   (lambda ps: RSI(int(ps[0])), "c", None),
+    "atr":   (lambda ps: ATR(int(ps[0])), "bar", None),
+    "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
+    "vwap":  (lambda ps: VWAP(), "bar", None),
+    "rvwap": (lambda ps: RVWAP(), "bar", None),
 }
-_SPEC = re.compile(r"^([a-z]+):([0-9,]+)([bd])$")
+_SPEC = re.compile(r"^([a-z]+):([0-9,]*)([bd])$")   # params may be empty (vwap:b)
 
 
 def parse_spec(spec):
@@ -221,9 +334,13 @@ def _day_based(spec, cands, res, sessions):
 
 
 # ---------------------------------------------------------------- the service ---------------------
-def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0"):
+WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
+
+
+def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
-    inputs -> aligned by construction). Returns {"n", "cols": {spec[:fan]: [values]}}."""
+    inputs -> aligned by construction). Returns {"n", "cols": {spec[:fan]: [values]}}. i0/i1: the
+    client's visible bar range, for WINDOWED specs."""
     ds = dq._load()
     if group is not None:
         cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end)
@@ -234,7 +351,13 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     for spec in specs:
         name, ps, unit = parse_spec(spec)
         _ctor, _kind, fan = REGISTRY[name]
-        if unit == "b":
+        if name in WINDOWED:
+            lo = max(0, int(i0)) if i0 is not None else 0
+            hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
+            seg = _run(spec, cands[lo:hi + 1]) if hi >= lo else []
+            val = seg[-1] if seg else None                        # the whole-window value (a running machine's last step)
+            vals = [(val if lo <= i <= hi else None) for i in range(len(cands))]
+        elif unit == "b":
             vals = _run(spec, cands)
         else:
             if sessions is None:
@@ -267,6 +390,13 @@ def _selftest():
     v = _run("rsi:2b", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
     v = _run("atr:14b", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)
     v = _run("macd:3,5,2b", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
+    v = _run("wma:3b", bars([1, 2, 3, 4]));               chk("WMA(3): 14/6 then 20/6", v[:2] == [None, None] and abs(v[2] - 14 / 6) < 1e-12 and abs(v[3] - 20 / 6) < 1e-12, str(v))
+    v = _run("hull:4b", bars([5] * 10));                  chk("Hull of a constant = the constant once warm", v[-1] == 5 and v[0] is None)
+    v = _run("kama:2b", bars([1, 2, 3, 4, 5]));           chk("KAMA seeds at the first bar with p priced bars behind it, then adapts (3, 3+4/9)", v[:2] == [None, None] and v[2] == 3 and abs(v[3] - (3 + 4 / 9)) < 1e-12, str(v))
+    v = _run("vwap:b", [{"c": 10, "h": 12, "l": 8, "vw": 10.5}, {"c": 10, "h": 12, "l": 8, "vw": None}, {"c": 10, "h": None, "l": None, "vw": None}])
+    chk("VWAP: server vw, else typical price, else close", v == [10.5, 10.0, 10.0], str(v))
+    v = _run("rvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
+    chk("range VWAP: running Σ(vw·v)/Σv; a zero-volume bar keeps the running value", v == [10.0, 17.5, 17.5], str(v))
     sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
     v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
     chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))
