@@ -87,7 +87,7 @@
     await until(() => document.querySelectorAll("#map rect").length > 10, 8000);   // let the treemap SETTLE — check 2 runs right after boot; a click into a still-transitioning treemap once charted a sector composite instead of the leaf
     const pick = () => {                              // a FULL-HISTORY leaf (trailing periods clamp at the listing date, so a young name makes the fixed-span asserts below misfire)
       const tiles = [...document.querySelectorAll("#map rect")].filter(r => (+r.getAttribute("width") || 0) > 20);
-      const full = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.px && s.px[0] != null; });
+      const full = tiles.find(r => { const d = d3.select(r).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s && s.first === 0; });   // first = the record's first day (metadata; the page holds no price arrays): 0 = listed since the calendar start
       return full || tiles[Math.floor(tiles.length / 2)] || null;
     };
     let drew = false, wantTk = null;
@@ -149,7 +149,7 @@
   // date — on a full-history name the wall coincides with index 0 and can't catch that bug.
   await step("start is a wall: ◀ and drag can't pass it", async () => {
     const ipoChip = [...document.querySelectorAll("#watchlist .wchip, #monitorlist .wchip")]
-      .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.px) ? s.px.findIndex(v => v != null) : -1 }; })
+      .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.first != null) ? s.first : -1 }; })   // first = the record's first day (metadata) — the same fact chartFloor reads
       .filter(x => x.f > 0)
       .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
     if (ipoChip) { click(ipoChip.c); paint(); }
@@ -175,7 +175,7 @@
   // not relight the nearest small preset (the shipped bug: VCX at 78d lit 3M after a 6M click — the
   // click looked dead because the window was already everything and the only feedback lied)
   await step("short history: 6M click lights Max", async () => {
-    const inst = INSTR[selectedTicker], avail = dates.length - Math.max(0, inst.px.findIndex(v => v != null));
+    const inst = INSTR[selectedTicker], avail = dates.length - Math.max(0, inst.first || 0);   // sessions since the record's first day (metadata)
     if (avail > 126) { log(true, "short history: 6M click lights Max", "no short-history name saved — skipped"); return; }
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.textContent === "6M")); paint();
     const lit = [...document.querySelectorAll("#stockPeriod button")].find(b => b.classList.contains("on"));
@@ -205,8 +205,6 @@
     $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
     for (const [box, on] of tapeWas) { if (on) { $(box).checked = true; $(box).dispatchEvent(new Event("change", { bubbles: true })); } }
     paint();
-    const inst2 = INSTR[selectedTicker]; let bLo = Infinity, bHi = -Infinity;
-    for (let k = _ssa; k <= _ssb; k++) { const hh = inst2.h[k] != null ? inst2.h[k] : inst2.px[k], ll = inst2.l[k] != null ? inst2.l[k] : inst2.px[k]; if (hh != null && hh > bHi) { bHi = hh; } if (ll != null && ll < bLo) { bLo = ll; } }
     log(m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1),
         "ledger rows == candle body width", "body " + m.body + "px vs rows " + m.heights.join("/") + "px (" + m.n + " rows) · ledger=" + JSON.stringify(window.__lastLedger) + " paneNow=" + svg.clientHeight + "x" + svg.clientWidth + " dom=" + (_lastPriceDom ? _lastPriceDom.lo.toFixed(1) + ".." + _lastPriceDom.hi.toFixed(1) : "?"));
   });
@@ -438,7 +436,7 @@
   // link covers that); close restores the treemap tab
   await step("graph view: nodes, area ∝ cap, click -> connections", async () => {
     const sl = $("slider"), slWas = sl.value;
-    sl.value = Math.max(0, dates.length - 30); sl.dispatchEvent(new Event("input", { bubbles: true }));   // a fixed HISTORICAL date: caps come from px[i], not the live snapshot
+    sl.value = Math.max(0, dates.length - 30); sl.dispatchEvent(new Event("input", { bubbles: true }));   // a fixed HISTORICAL date: caps come from the served marketcap at i, not the live snapshot
     if (_dockOpen.graph) { click($("dockGraph")); paint(); }   // normalize: the restored view may already have the graph open — the toggle would otherwise CLOSE it
     click($("dockGraph")); paint();
     const okDraw = await until(() => $("graphmap").querySelectorAll("g.gnode").length > 300, 15000);
@@ -451,8 +449,8 @@
     let ratioOK = false, note = "";
     if (recs.length >= 12) {
       const [a, b] = [recs[0], recs[10]];
-      const sA = stocks.find(s => s.t === a.t), sB = stocks.find(s => s.t === b.t);
-      const want = Math.sqrt((sA.shares * sA.px[i0]) / (sB.shares * sB.px[i0])), got = a.r / b.r;
+      const mc = deriveGet("marketcap", "sp500", i0, mapWinDays()) || {};   // the SERVED caps the graph sized from (landed: the nodes drew) — the page holds no shares×px arithmetic
+      const want = Math.sqrt(mc[a.t] / mc[b.t]), got = a.r / b.r;
       ratioOK = Math.abs(got / want - 1) < 0.05;
       note = `${gn.length} nodes · ${a.t}/${b.t} r-ratio ${got.toFixed(2)} vs √cap ${want.toFixed(2)}`;
     }
@@ -497,8 +495,8 @@
     const wasOwn = $("ownMode").value, wasView = stockView ? { a: stockView.a, b: stockView.b } : null;
     const wasSel = selectedTicker;                               // LEAVE AS FOUND: charting a different name here left the Fundamentals check fetching
     let tk = selectedTicker || _shownStock;                      // uncached XBRL for a stock the suite never opened, so its memo legitimately rebuilt
-    if (!tk || !INSTR[tk] || !INSTR[tk].px) {                    // every render and it failed twice. earlier checks (sectors view) clear the selection —
-      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);   // open one through the REAL search box rather than assuming, and pick a FULL-HISTORY member
+    if (!tk || !INSTR[tk] || INSTR[tk].synth) {                  // every render and it failed twice. earlier checks (sectors view) clear the selection —
+      const cand = stocks.find(x => x.first === 0);            // open one through the REAL search box rather than assuming, and pick a FULL-HISTORY member (first = the record's first day, metadata)
       if (cand) {
         $("search").value = cand.t;
         $("search").dispatchEvent(new Event("input", { bubbles: true }));
@@ -551,8 +549,8 @@
   await step("÷ lenses survive every overlay", async () => {
     const boxes = ["showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend"];
     const wasBox = {}, wasOwn = $("ownMode").value, wasSel = selectedTicker, wasChart = _dockOpen.chart;
-    if (!(wasSel && INSTR[wasSel] && INSTR[wasSel].px)) {                  // a lens needs a subject; pick a full-history member so no lens is starved of bars
-      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);
+    if (!(wasSel && INSTR[wasSel] && !INSTR[wasSel].synth)) {              // a lens needs a subject; pick a full-history member so no lens is starved of bars
+      const cand = stocks.find(x => x.first === 0);
       if (cand) { selectedTicker = cand.t; }
     }
     _dockOpen.chart = true; _stockKey = ""; render();
@@ -605,7 +603,7 @@
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
-    const cand = (INSTR.AMAT && INSTR.AMAT.px) ? INSTR.AMAT : stocks.find(x => x.px && x.px[0] != null && x.h && x.l);   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
+    const cand = INSTR.AMAT ? INSTR.AMAT : stocks.find(x => x.first === 0);   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
     if (cand) {
       selectedTicker = cand.t; paint();
       await awaitFrame(() => mapStamp("focus") === cand.t && document.querySelectorAll("#map .leaf").length > 3, 8000);   // the crowd is server-computed (egoGet) — wait for THIS focus's resolved frame, not a kept one
@@ -717,12 +715,13 @@
     // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
     // group through the real path must land server candles whose base bar is exactly 100 and whose header
     // says "group avg" — the browser holds only the group's identity, never a series.
-    const two = stocks.filter(s => s.px && s.px[dates.length - 1] != null).slice(0, 2).map(s => s.t);
+    const two = stocks.filter(s => s.first === 0 && s.last === dates.length - 1).slice(0, 2).map(s => s.t);   // two whole-calendar records (metadata): the server masks each by the universe and bases the average where both are members
     chartGroupAvg("rig grp", two, null); paint();
     const gk = Object.keys(_candleS.map).find(k => k.startsWith("⌀rig grp|"));
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
     const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
-    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && !INSTR["⌀rig grp"].px;   // base bar 100; closes only (o/v null = unknown, not zero); no client series
+    const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
+    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries;   // base bar 100; closes only (o/v null = unknown, not zero); no client series
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none" && $("monAdd").style.display === "none";
     // (b) the real header path in co-move (NESTED) — BOTH depths, and through the browser's own
@@ -759,7 +758,7 @@
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
     selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; paint();
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
-        (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientPx=" + !!(INSTR["⌀rig grp"] && INSTR["⌀rig grp"].px)) +
+        (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
         " · shown=" + rigShown + " watchHidden=" + watchHid + " · broad " + d1.note + " · tight " + d2.note);
   });
 
@@ -871,8 +870,8 @@
   // frame (flicker) via a scrollbar feedback loop.
   await step("Fundamentals tab: renders, sums, memoizes", async () => {
     const wasOpen = _dockOpen.fund;
-    if (!selectedTicker || !INSTR[selectedTicker] || !INSTR[selectedTicker].px) {   // ensure a SUBJECT is charted — prior checks (ego survives-no-focus, 15L) clear the selection, and with none charted the panel sits on "click a stock first" forever. Chart via the REAL search box, like the PIT check.
-      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);
+    if (!selectedTicker || !INSTR[selectedTicker] || INSTR[selectedTicker].synth) {   // ensure a SUBJECT is charted — prior checks (ego survives-no-focus, 15L) clear the selection, and with none charted the panel sits on "click a stock first" forever. Chart via the REAL search box, like the PIT check.
+      const cand = stocks.find(x => x.first === 0);
       if (cand) { $("search").value = cand.t; $("search").dispatchEvent(new Event("input", { bubbles: true })); $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); paint(); }
     }
     if (!_dockOpen.fund) { click($("dockFund")); }

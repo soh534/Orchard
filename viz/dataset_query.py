@@ -29,6 +29,9 @@ MIN_OBS = 30       # need this many observed sessions to judge liquidity
 _ds = {"mtime": None}
 _slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset mtime
 _mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
+_members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, valid for the loaded dataset mtime
+
+META_KEYS = ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays)
 
 
 def _load():
@@ -53,6 +56,7 @@ def _load():
                scales=man["scales"], null=man["null"], fields=man["fields"])
     _slice_cache.clear()
     _mask_cache.clear()
+    _members_cache.clear()
     return _ds
 
 
@@ -177,10 +181,103 @@ def slice_names(tickers):
     return _build_wire(ds, items)
 
 
-if __name__ == "__main__":   # smoke test
+def _meta(m):
+    """One record's metadata (identity facts only — never a price array): the browser's INSTR shape."""
+    d = {k: m.get(k) for k in META_KEYS}
+    d["earn"] = m.get("earn") or []
+    return d
+
+
+def members(kind="sp500", floor=50e6, i=None):
+    """The universe's MEMBERSHIP as metadata JSON — the browser holds no price matrix, so this is what it
+    boots on and asks per day. i=None: every record in the universe on at least one day (the same list a
+    slice carries) + the calendar; i=<day index>: the tickers whose membership holds ON that day (the
+    umask at i — the SAME membership every server derivation uses at that cursor). Cached per dataset."""
+    ds = _load()
+    key = ("members", kind, float(floor), None if i is None else int(i))
+    hit = _members_cache.get(key)
+    if hit is not None:
+        return hit
+    if i is None:
+        out = {"set": kind, "dates": ds["dates"], "members": [_meta(m) for m in ds["recs"] if umask(ds, m, kind, floor).any()]}
+    else:
+        i = int(i)
+        if i < 0 or i >= len(ds["dates"]):
+            raise ValueError(f"day index {i} outside the calendar (0..{len(ds['dates']) - 1})")
+        names = []
+        for m in ds["recs"]:
+            if m["first"] <= i <= m["last"] and umask(ds, m, kind, floor)[i - m["first"]]:
+                names.append(m["t"])
+        out = {"set": kind, "i": i, "names": names}
+    body = json.dumps(out).encode("utf-8")
+    _members_cache[key] = body
+    return body
+
+
+def members_named(tickers):
+    """Metadata records for specific tickers (benchmarks, watchlist / monitor names, any-name search) —
+    the dataset's identity facts about a name, no universe. A name the dataset lacks is simply absent."""
+    ds = _load()
+    want = {t.upper().replace(".", "-") for t in tickers}
+    return json.dumps({"members": [_meta(m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
+
+
+def last_close(ticker):
+    """The dataset's last non-NULL close for a name (real $), None if unknown — the raw record, no
+    universe mask (a name that left an index still trades). The portfolio panel's mark when IBKR has none."""
+    ds = _load()
+    t = ticker.upper().replace(".", "-")
+    for m in ds["recs"]:
+        if m["t"] == t:
+            px = _ints(ds, m, "px")
+            nz = np.flatnonzero(px != ds["null"])
+            return float(px[nz[-1]] / ds["scales"]["px"]) if len(nz) else None
+    return None
+
+
+if __name__ == "__main__":   # smoke test + rigged checks of the metadata / membership / last-close facts against the raw bins
+    import sys
     import time
+    fails = []
     for kind in ("sp500", "expanded", "full"):
         t0 = time.time()
         b = slice_universe(kind)
         n = json.loads(b[4:4 + struct.unpack("<I", b[:4])[0]])
         print(f"{kind:9} {len(n['members'])} names, {len(b)/1e6:.1f} MB, {time.time()-t0:.2f}s")
+        t0 = time.time()
+        mem = json.loads(members(kind))
+        print(f"{kind:9} members: {len(mem['members'])} records, {len(members(kind))/1e3:.0f} KB, {time.time()-t0:.2f}s")
+        if [m["t"] for m in mem["members"]] != [m["t"] for m in n["members"]] or mem["dates"] != n["dates"]:
+            fails.append(f"{kind}: /members records or calendar differ from the slice")
+        for k in ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "first", "last"):
+            if any(a.get(k) != b_.get(k) for a, b_ in zip(mem["members"], n["members"])):
+                fails.append(f"{kind}: metadata field {k} differs from the slice")
+    ds = _load()
+    N = len(ds["dates"])
+    for kind, i in (("sp500", N - 1), ("sp500", 0), ("expanded", N - 1), ("expanded", 1000)):   # per-day membership == the names whose masked px at i is present (the slice's own rule)
+        got = set(json.loads(members(kind, i=i))["names"])
+        want = set()
+        for m in ds["recs"]:
+            if m["first"] <= i <= m["last"]:
+                mk = umask(ds, m, kind, 50e6)
+                px = _ints(ds, m, "px")
+                if mk[i - m["first"]] and px[i - m["first"]] != ds["null"]:
+                    want.add(m["t"])
+        # a member day whose px is NULL (a data gap inside membership) is a member by the mask but has no price — the /members contract is the MASK; count both readings
+        mask_only = set(m["t"] for m in ds["recs"] if m["first"] <= i <= m["last"] and umask(ds, m, kind, 50e6)[i - m["first"]])
+        print(f"{kind:9} day {i}: {len(got)} members (mask) · {len(want)} with a price · gap-days {len(mask_only - want)}")
+        if got != mask_only:
+            fails.append(f"{kind} day {i}: /members names != umask")
+    for t in ("AAPL", "SPY", "RSP"):
+        m = next(m for m in ds["recs"] if m["t"] == t)
+        px = _ints(ds, m, "px")
+        want = float(px[px != ds["null"]][-1] / ds["scales"]["px"])
+        if last_close(t) != want:
+            fails.append(f"last_close {t}: {last_close(t)} != {want}")
+    if last_close("NOPE_X") is not None:
+        fails.append("last_close of an unknown name is not None")
+    nm = json.loads(members_named(["spy", "AAPL", "NOPE_X"]))["members"]
+    if sorted(x["t"] for x in nm) != ["AAPL", "SPY"]:
+        fails.append(f"members_named: {[x['t'] for x in nm]}")
+    print("PASS" if not fails else "FAIL: " + " | ".join(fails))
+    sys.exit(1 if fails else 0)

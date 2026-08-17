@@ -148,6 +148,30 @@ def _bench_px(ds, ticker):
     return arr
 
 
+def bench_ret(ticker, i, w):
+    """A benchmark's plain window return px[i]/px[i-w]-1 over the map's window (i-w >= 0, px[i-w] > 0,
+    px[i] present; else None) — the treemap legend's "SPY +x%" anchor, served beside the return metric
+    (the browser used to divide two entries of its own SPY array here)."""
+    ds = dq._load()
+    px = _bench_px(ds, ticker)
+    i = int(i); w = int(w)
+    if px is None or i - w < 0 or i >= len(px):
+        return None
+    a, b = px[i - w], px[i]
+    if np.isnan(a) or a <= 0 or np.isnan(b):
+        return None
+    return float(b / a - 1.0)
+
+
+def bench_ret_live(rows, ticker):
+    """The benchmark's live return last/prevClose-1 from the snapshot rows (None if the feed lacks it) —
+    the legend's live anchor, the same arithmetic as the live `return` metric."""
+    r = rows.get(ticker)
+    if not r or not r[1] or r[1] <= 0:
+        return None
+    return float(r[0] / r[1] - 1.0)
+
+
 def drawdowns(thresh=0.10):
     """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) from the dataset's
     SPY close series. A DERIVATION, computed on the server — the browser only renders the timeline

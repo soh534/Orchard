@@ -69,6 +69,10 @@
   // (LENS_LOOK 126 sessions, CLU_MIN_OVERLAP 30, PAIR_CUT): the last correlation code alive in the browser,
   // and only inside this harness. (The live / colour variants were not oracles here and are not kept.)
   const LENS_LOOK = 126, CLU_MIN_OVERLAP = 30;      // comove.LENS_LOOK / CLU_MIN_OVERLAP (the page keeps only PAIR_CUT / LENS_MIN_PEERS, for labels)
+  // The oracles' UNIVERSE is the harness's own: the decoded /universe slice + the decoded /series benchmarks
+  // (set below, before the metric checks). The page holds no price arrays any more (its INSTR records are
+  // metadata; every value it draws is served), so nothing here reads `stocks` / `INSTR` / `D`.
+  const ORC = { list: [], byT: {}, spy: null, rsp: null };
   function nullBefore(s) {                          // s._nb[i] = index of the most recent px NULL at or before i (-1 if none); lazily cached per stock
     if (s._nb) { return s._nb; }                    // used to reject any window-return that spans a data gap (delisting/relisting/reused-ticker splice)
     const px = s.px, n = px.length, nb = new Int32Array(n);
@@ -109,7 +113,7 @@
                    return any ? sum : null;
                  } },
     rsdown:    { fn: (s, i, W) => {                   // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market
-                   const spy = D.spy; if (!spy || !s.px) return null;
+                   const spy = ORC.spy; if (!spy || !s.px) return null;
                    let sum = 0, n = 0;
                    for (let j = Math.max(1, i - W + 1); j <= i; j++) {
                      const sp0 = spy[j - 1], sp1 = spy[j], p0 = s.px[j - 1], p1 = s.px[j];
@@ -124,22 +128,22 @@
   function _rsWinRet(px, i, W) { return (i - W >= 0 && px[i] != null && px[i - W] > 0) ? px[i] / px[i - W] - 1 : null; }
   let _rsCrowdCache = { key: "", ret: null };
   function _rsCrowdRets(i, W) {                      // ticker -> the crowd's window return (corr-weighted, leave-one-out by construction) for EVERY member at cursor i
-    const key = i + "|" + W + "|" + stocks.length;
+    const key = i + "|" + W + "|" + ORC.list.length;
     if (_rsCrowdCache.key === key) { return _rsCrowdCache.ret; }
     const ret = {};
-    for (const s of stocks) {
+    for (const s of ORC.list) {
       if (!s.px || s.px[i] == null) { continue; }
       const nb = egoNeighbors(s.t, i);               // the SAME neighbourhood the ÷pairwise lens / ego treemap have in force at this bar — one crowd definition in the app
       if (!nb || nb.list.length < LENS_MIN_PEERS) { continue; }   // no measurable crowd -> the metric stays null (grey tile), never "average of nothing"
       let sw = 0, sr = 0;
-      for (const x of nb.list) { const p = INSTR[x.t]; const r = p ? _rsWinRet(p.px, i, W) : null; if (r != null) { sw += x.c; sr += x.c * r; } }
+      for (const x of nb.list) { const p = ORC.byT[x.t]; const r = p ? _rsWinRet(p.px, i, W) : null; if (r != null) { sw += x.c; sr += x.c * r; } }
       if (sw > 0) { ret[s.t] = sr / sw; }
     }
     _rsCrowdCache = { key, ret };
     return ret;
   }
-  JSM.rsrsp = { fn: (s, i, W) => { const b = INSTR.RSP; if (!b || !b.px) { return null; }
-                  const rs2 = _rsWinRet(s.px, i, W), rb = _rsWinRet(b.px, i, W);
+  JSM.rsrsp = { fn: (s, i, W) => { const b = ORC.rsp; if (!b) { return null; }
+                  const rs2 = _rsWinRet(s.px, i, W), rb = _rsWinRet(b, i, W);
                   return (rs2 != null && rb != null && rb > -1) ? (1 + rs2) / (1 + rb) - 1 : null; } };
   JSM.rscrowd = { fn: (s, i, W) => { const cr = _rsCrowdRets(i, W)[s.t];
                     const rs2 = _rsWinRet(s.px, i, W);
@@ -148,11 +152,11 @@
   function egoNeighbors(t, at) {                     // ONE stock's neighbourhood AS OF bar `at` — the exact set ÷pairwise has in force at that bar
     const N = dates.length, W = LENS_LOOK, hi = Math.min(N - 1, at) - 1, lo = hi - W + 1;   // window ENDS AT at-1, matching the lens bar-for-bar: the map and the chart must never name different peers for the same date
     if (lo < 1) { return null; }
-    const ck = t + "|" + lo + "|" + hi + "|" + stocks.length;
+    const ck = t + "|" + lo + "|" + hi + "|" + ORC.list.length;
     if (_egoCache[ck]) { return _egoCache[ck]; }
-    const self = INSTR[t] || stocks.find(s => s.t === t);
+    const self = ORC.byT[t];
     if (!self || !self.px) { return null; }
-    const cand = stocks.filter(s => s.px && s.t !== t);
+    const cand = ORC.list.filter(s => s.px && s.t !== t);
     const mkt = new Float64Array(N), rself = new Float64Array(N).fill(NaN), rc = [];
     for (const s of cand) { const r = new Float64Array(N).fill(NaN); for (let i = lo; i <= hi; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } rc.push(r); }
     for (let i = lo; i <= hi; i++) { let s2 = 0, c = 0; for (const r of rc) { if (r[i] === r[i]) { s2 += r[i]; c++; } } mkt[i] = c ? s2 / c : 0; }
@@ -336,13 +340,14 @@
     const mfmOf = s => s.h.map((h, k) => { const l = s.l[k], c = s.px[k]; return (h != null && l != null && c != null && h > l) ? ((c - l) - (h - c)) / (h - l) : null; });
     const withMfm = {}; for (const t in inst) { withMfm[t] = Object.assign({}, inst[t], { mfm: mfmOf(inst[t]) }); }
     // benchmarks: feed the JS the dataset.bin SPY/RSP (not data.js's differently-rounded copies) so
-    // benchmark-relative metrics stay bit-exact vs the server. INSTR/D are mutated then restored.
+    // benchmark-relative metrics stay bit-exact vs the server (the harness's own ORC universe; the page holds no arrays).
     const bench = (await decodeURL("/series?tickers=SPY,RSP")).inst;
     const spyPx = (bench.SPY || {}).px || null, rspPx = (bench.RSP || {}).px || null;
+    ORC.list = Object.values(inst); ORC.byT = inst; ORC.spy = spyPx; ORC.rsp = rspPx;   // the oracles' universe = this decoded slice + the dataset.bin benchmarks (bit-exact vs the server's inputs)
 
     for (const c of CASES) {
       for (const [I, W] of c.cursors) {
-        if (c.name === "pe") {                                     // cross-sectional: value via the real JS fn; color via a decoded-slice reimplementation of _peSecMed (colorFn is bound to the global `stocks`)
+        if (c.name === "pe") {                                     // cross-sectional: value via the legacy JS fn; color via a decoded-slice reimplementation of the old _peSecMed
           const bySec = {};
           for (const t in inst) { const s = inst[t]; if (!(s.eps > 0)) { continue; } const p = s.px[I]; if (p == null || p <= 0) { continue; } (bySec[s.sector] = bySec[s.sector] || []).push(p / s.eps); }
           const med = {}; for (const k in bySec) { const a = bySec[k].slice().sort((x, y) => x - y); if (a.length >= 5) { med[k] = a[a.length >> 1]; } }
@@ -357,13 +362,9 @@
           log(rc.nullMis === 0 && rc.valDiff === 0, `pe:color (${set} i=${I})`, `${rc.n} · nullMis ${rc.nullMis} · valDiff ${rc.valDiff} · maxRel ${rc.maxRel.toExponential(1)}`);
           continue;
         }
-        if (c.name === "rscrowd") {                               // run the ACTUAL crowd engine on dataset.bin px: swap each stock's px to the decoded slice (INSTR shares the objects), clear the ego/crowd caches, run, restore
-          const saved = {};
-          for (const s of stocks) { saved[s.t] = s.px; if (inst[s.t]) { s.px = inst[s.t].px; } }
+        if (c.name === "rscrowd") {                               // the legacy crowd engine on dataset.bin px (the harness's own universe, ORC)
           for (const k in _egoCache) { delete _egoCache[k]; } _rsCrowdCache.key = "";
           const jv = {}; for (const t in inst) { jv[t] = JSM.rscrowd.fn(inst[t], I, W); }
-          for (const s of stocks) { s.px = saved[s.t]; }
-          for (const k in _egoCache) { delete _egoCache[k]; } _rsCrowdCache.key = "";
           const py2 = (await fetch(`/derive?name=rscrowd&set=${set}&i=${I}&w=${W}`).then(r => r.json())).values;
           const r2 = compare(jv, py2);
           log(r2.nullMis === 0 && r2.valDiff === 0, `rscrowd (${set} i=${I} w=${W})`,
@@ -371,16 +372,100 @@
           continue;
         }
         const src = (c.name === "cmf" || c.name === "netflow") ? withMfm : inst;
-        let savedSpy, savedRsp;
-        if (c.name === "rsdown") { savedSpy = D.spy; D.spy = spyPx; }
-        if (c.name === "rsrsp") { savedRsp = INSTR.RSP; INSTR.RSP = { px: rspPx }; }
         const jsVals = {}; for (const t in src) { jsVals[t] = JSM[c.name].fn(src[t], I, W); }
-        if (c.name === "rsdown") { D.spy = savedSpy; }
-        if (c.name === "rsrsp") { INSTR.RSP = savedRsp; }
         const py = (await fetch(`/derive?name=${c.name}&set=${set}&i=${I}&w=${W}`).then(r => r.json())).values;
         const r = compare(jsVals, py);
         log(r.nullMis === 0 && r.valDiff === 0, `${c.name} (${set} i=${I} w=${W})`,
           `${r.n} names · nullMis ${r.nullMis} · valDiff ${r.valDiff} · maxRel ${r.maxRel.toExponential(1)}`);
+      }
+    }
+    // ---- THE BROWSER'S PRICE MATRIX RETIRED (2026-08-18): the page decodes no /universe or /series wire any more —
+    // it boots on /members (membership + metadata) and every price fact it shows is served. The served facts that
+    // replaced the last array readers, checked against the decoded arrays (this harness's own decode — the oracle
+    // the page no longer holds): /members' calendar + records + per-day membership vs the slice; the expanded
+    // membership per day vs the expanded slice's presence (its px offsets read directly — no full decode); the
+    // legend's SPY window return beside /derive?name=return; the holdings' prices at the window end in /backtest;
+    // the quiz die's deal rule + score; the portfolio's lastClose (when the IBKR feed answers).
+    {
+      const N = Object.values(inst)[0].px.length;                // the calendar length (every decoded record spans the full date axis)
+      const mem = await fetch("/members?set=sp500").then(r => r.json());
+      const man = (await fetch("/universe?set=sp500").then(r => r.arrayBuffer()));   // the slice's manifest = the record list the page used to decode
+      const mv = new DataView(man), mlen = mv.getUint32(0, true), sman = JSON.parse(new TextDecoder().decode(new Uint8Array(man, 4, mlen)));
+      const META = ["t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "first", "last"];
+      let metaMis = 0, orderMis = 0, earnMis = 0;
+      const okDates = JSON.stringify(mem.dates) === JSON.stringify(sman.dates);
+      for (let k = 0; k < Math.max(mem.members.length, sman.members.length); k++) {
+        const a = mem.members[k], b = sman.members[k];
+        if (!a || !b || a.t !== b.t) { orderMis++; continue; }
+        for (const f of META) { if (JSON.stringify(a[f] == null ? null : a[f]) !== JSON.stringify(b[f] == null ? null : b[f])) { metaMis++; break; } }
+        if (JSON.stringify(a.earn || []) !== JSON.stringify(b.earn || [])) { earnMis++; }
+      }
+      log(okDates && orderMis === 0 && metaMis === 0 && earnMis === 0, `members:sp500 records vs the slice`, `${mem.members.length} vs ${sman.members.length} · dates ${okDates ? "identical" : "DIFFER"} · order/meta/earn mismatches ${orderMis}/${metaMis}/${earnMis}`);
+      for (const I of [2165, 1000, 0]) {                        // per-day membership = exactly the names whose masked px[I] is present in the slice
+        const day = await fetch(`/members?set=sp500&i=${I}`).then(r => r.json());
+        const js = new Set(); for (const t in inst) { if (inst[t].px[I] != null) { js.add(t); } }
+        const srv = new Set(day.names || []);
+        let miss = 0, extra = 0; for (const t of js) { if (!srv.has(t)) { miss++; } } for (const t of srv) { if (!js.has(t)) { extra++; } }
+        log(miss === 0 && extra === 0, `members:sp500 day i=${I}`, `${srv.size} served · ${js.size} with px in the slice · missing ${miss} · extra ${extra}`);
+      }
+      {                                                         // expanded: presence at day I read straight off the slice's px bins (the SAME wire the page used to decode into EXP), vs /members?set=expanded&i=
+        const eb = await fetch("/universe?set=expanded").then(r => r.arrayBuffer());
+        const ev = new DataView(eb), el = ev.getUint32(0, true), eman = JSON.parse(new TextDecoder().decode(new Uint8Array(eb, 4, el))), ebase = 4 + el, ENULL = eman.null;
+        const emeta = await fetch("/members?set=expanded").then(r => r.json());
+        log(emeta.members.length === eman.members.length && emeta.members.every((m, k) => m.t === eman.members[k].t), `members:expanded records vs the slice`, `${emeta.members.length} vs ${eman.members.length} · same order`);
+        for (const I of [2165, 1000]) {
+          const day = await fetch(`/members?set=expanded&i=${I}`).then(r => r.json());
+          const js = new Set();
+          for (const m of eman.members) { const j = I - m.first; if (j < 0 || j > m.last - m.first) { continue; } const o = m.off.px, a = new Int32Array(eb, ebase + o[0], o[1]); if (a[j] !== ENULL) { js.add(m.t); } }
+          const srv = new Set(day.names || []);
+          let miss = 0, extra = 0; for (const t of js) { if (!srv.has(t)) { miss++; } } for (const t of srv) { if (!js.has(t)) { extra++; } }
+          log(miss === 0 && extra === 0, `members:expanded day i=${I}`, `${srv.size} served · ${js.size} present in the slice · missing ${miss} · extra ${extra}`);
+        }
+      }
+      {                                                         // /members?names= = the same identity facts the /series wire carried
+        const nm = await fetch("/members?names=SPY,RSP,AAPL,NOPE_X").then(r => r.json());
+        const raw = (await decodeURL("/series?tickers=SPY,RSP,AAPL")).inst;
+        let bad = 0; for (const m of nm.members) { const r = raw[m.t]; if (!r) { bad++; continue; } for (const f of ["t", "name", "sector", "type", "shares", "mcap", "eps", "first", "last"]) { if (JSON.stringify(m[f] == null ? null : m[f]) !== JSON.stringify(r[f] == null ? null : r[f])) { bad++; break; } } }
+        log(nm.members.length === 3 && bad === 0, `members:names SPY,RSP,AAPL`, `${nm.members.length} records (NOPE_X absent) · meta mismatches ${bad}`);
+      }
+      for (const [I, W] of [[2165, 21], [1500, 252], [10, 21]]) {   // the legend's SPY anchor beside the return metric = the legacy legend arithmetic on the dataset SPY (i-w<0 -> null)
+        const py = await fetch(`/derive?name=return&set=${set}&i=${I}&w=${W}`).then(r => r.json());
+        const js = (I - W >= 0 && spyPx[I - W] > 0 && spyPx[I] != null) ? spyPx[I] / spyPx[I - W] - 1 : null;
+        const ok = (js == null) === (py.spy == null) && (js == null || Math.abs(js - py.spy) <= 1e-12);
+        log(ok, `legend:spy (i=${I} w=${W})`, `served ${py.spy} · js ${js}`);
+      }
+      {                                                         // holdings' prices at the window end: /backtest carries px[b] for every name held at b (the engine's masked universe = this slice)
+        const b = 2165, py = await fetch(`/backtest?strategy=emaTrend&W=21&a=0&b=${b}&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0`).then(r => r.json());
+        const hb = py.bt && py.bt.held[py.b], names = hb && typeof hb === "object" ? Object.keys(hb) : [];
+        let bad = 0, n = 0; for (const tk of names) { n++; const s = inst[tk]; const want = s ? s.px[py.b] : null; const got = py.bt.prices ? py.bt.prices[tk] : undefined; if (got === undefined || (want == null) !== (got == null) || (want != null && Math.abs(want - got) > 0)) { bad++; } }
+        log(!py.error && n > 0 && bad === 0 && Object.keys(py.bt.prices || {}).length === n, `holdings:prices emaTrend b=${b}`, py.error || `${n} held · ${Object.keys(py.bt.prices || {}).length} priced · mismatches ${bad}`);
+      }
+      {                                                         // the quiz die: every deal satisfies the year-of-history + live-horizon rule on the slice; the score = the raw record's last close in (cut, fwd] vs the cut
+        let ok = 0, tot = 0, det = "";
+        for (let k = 0; k < 4; k++) {
+          const hzn = [5, 21, 63, 21][k], d = await fetch(`/quiz?hzn=${hzn}`).then(r => r.json()), qz = d.quiz;
+          if (!qz) { det = "no deal: " + (d.error || "?"); break; }
+          tot++;
+          const s = inst[qz.ticker], fwd = Math.min(N - 1, qz.cut + hzn);
+          const dealOk = !!s && qz.cut >= 252 && qz.cut + hzn < N && s.px[qz.cut] != null && s.px[qz.cut - 251] != null && s.px[fwd] != null;
+          const raw = (await decodeURL("/series?tickers=" + encodeURIComponent(qz.ticker))).inst[qz.ticker];
+          let p1 = null, j = fwd; while (j > qz.cut && (p1 = raw.px[j]) == null) { j--; }
+          const want = (p1 != null && raw.px[qz.cut] > 0) ? p1 / raw.px[qz.cut] - 1 : 0;
+          const sc = await fetch(`/quiz?ticker=${qz.ticker}&cut=${qz.cut}&hzn=${hzn}`).then(r => r.json());
+          const scoreOk = sc.ret != null && Math.abs(sc.ret - want) <= 1e-12 && sc.died === (j < fwd);
+          if (dealOk && scoreOk) { ok++; } else { det += ` ${qz.ticker}@${qz.cut}${dealOk ? "" : ":deal"}${scoreOk ? "" : ":score(" + sc.ret + " vs " + want + ")"}`; }
+        }
+        log(tot === 4 && ok === tot, `quiz:deal+score ×${tot}`, `${ok}/${tot} deals within the rule and scored like the legacy client` + (det ? " ·" + det : ""));
+      }
+      {                                                         // the portfolio's lastClose (dataset_query.last_close) = the raw record's last non-null px — checked on the live positions when the IBKR feed answers (never a false pass when it doesn't: the outcome is then simply not logged)
+        const pf = await fetch("/portfolio").then(r => r.json()).catch(() => null);
+        const pos = (pf && !pf.error && pf.positions) ? pf.positions.filter(p => p.sec === "STK" && p.t) : [];
+        if (pos.length) {
+          const raw = (await decodeURL("/series?tickers=" + pos.map(p => encodeURIComponent(p.t)).join(","))).inst;
+          let bad = 0, n = 0;
+          for (const p of pos) { const r = raw[p.t]; if (!r) { continue; } n++; let want = null; for (let k = r.px.length - 1; k >= 0; k--) { if (r.px[k] != null) { want = r.px[k]; break; } } if ((want == null) !== (p.lastClose == null) || (want != null && Math.abs(want - p.lastClose) > 0)) { bad++; } }
+          log(n > 0 && bad === 0, `portfolio:lastClose ×${n}`, `${n} positions in the dataset · mismatches ${bad}`);
+        } else { console.log("PARITY NOTE portfolio:lastClose not checked — IBKR feed unavailable (" + ((pf && pf.error) || "no positions") + ")"); }
       }
     }
     // rank/List panel: server rankrows vs the faithful JS copy on the decoded slice, field by field
