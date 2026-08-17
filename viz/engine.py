@@ -1000,6 +1000,9 @@ def run(cfg):
         if rr is not None:
             U = dict(U, INSTR=dict(U["INSTR"], **{cfg["ticker"]: rr}))
     bt = backtest(U, cfg)
+    hb = bt["held"][cfg["b"]]                                    # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here (the engine's own matrix), never read from a browser array
+    names = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
+    bt["prices"] = {tk: ((U["INSTR"].get(tk) or {}).get("px") or [None] * len(U["dates"]))[cfg["b"]] for tk in names}
     led = ledger(U, bt)
     chk = check_strategy(U, strat, cfg, decisions(U, strat, cfg)["held"])
     study = None

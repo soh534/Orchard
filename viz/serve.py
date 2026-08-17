@@ -3,8 +3,10 @@
 Open via launch.bat (or run `python viz/serve.py --open`). Each load/refresh of
 http://localhost:8765 runs refresh.py's staleness check FIRST — instant when the
 data is current, ~1-2 min only when there's a genuinely new session to pull —
-then serves index.html with a fresh data.js. This is what makes opening OR
-hitting F5 always show current data; a plain file:// page can't run Python.
+then serves index.html over a fresh dataset.bin (the page fetches everything it
+shows from this server's endpoints — /members, /candles, /derive, /backtest ...).
+This is what makes opening OR hitting F5 always show current data; a plain
+file:// page can't run Python.
 """
 
 import http.server
@@ -212,6 +214,7 @@ def _ibkr_snapshot_via(c):
         summary_err = f"{type(e).__name__}: {e}"
     for p_ in pos:                                    # each stock position carries its latest daily Wilder ATR(14) (viz/indicators.py, the chart's atr:14b) — the panel's "ATRs to the stop" reads it, computes nothing
         p_["atr"] = None
+        p_["lastClose"] = None                        # + the dataset's last daily close (dataset_query.last_close): the panel's mark when IBKR sends none — the browser holds no price array to fall back on
         if p_.get("sec") == "STK" and p_.get("t"):
             try:
                 import indicators as _ind
@@ -219,6 +222,11 @@ def _ibkr_snapshot_via(c):
                 p_["atr"] = next((v for v in reversed(col) if v is not None), None)
             except Exception:
                 p_["atr"] = None
+            try:
+                import dataset_query as _dq
+                p_["lastClose"] = _dq.last_close(p_["t"])
+            except Exception:
+                p_["lastClose"] = None
     return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops,
             "orders": open_orders, "trades": trades, "transport": "oauth",
             "tradesError": trades_err, "summaryError": summary_err,
@@ -361,8 +369,36 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
+        # shows is served: /candles, /derive, /backtest, ...). /members?set=sp500|expanded[&floor=] -> the
+        # calendar + every record in the universe on at least one day (identity facts: t, name, sector,
+        # type, kind, shares, mcap, eps, earn, first, last); &i=<day> -> the tickers whose membership holds
+        # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
+        # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
+        if self.path.startswith("/members"):
+            from urllib.parse import urlparse, parse_qs
+            import dataset_query
+            q = parse_qs(urlparse(self.path).query)
+            names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()]
+            try:
+                if names:
+                    body = dataset_query.members_named(names)
+                else:
+                    kind = (q.get("set") or ["sp500"])[0]
+                    floor = float((q.get("floor") or ["50000000"])[0])
+                    i = (q.get("i") or [None])[0]
+                    body = dataset_query.members(kind, floor, None if i in (None, "") else int(i))
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self._reply(body, code=200)
+            return
         # RAW named series (benchmarks SPY/RSP, on-demand names) — raw facts straight from the
-        # dataset, unmasked, NOT part of any universe. Same compact wire as /universe.
+        # dataset, unmasked, NOT part of any universe. Same compact wire as /universe. The browser
+        # no longer decodes this (it holds no price arrays); it feeds the parity harness's JS oracles.
         # /series?tickers=SPY,RSP
         if self.path.startswith("/series"):
             from urllib.parse import urlparse, parse_qs
@@ -579,6 +615,46 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
+        # The chart QUIZ die: /quiz?hzn=21 deals a random S&P member at a random cut with a year of history
+        # and a live horizon (the browser's old draw loop, over the engine's universe matrix — masked, so
+        # the name is a member across the year); /quiz?ticker=&cut=&hzn= scores the round on the name's RAW
+        # record (last trade inside the horizon if it delisted). The browser only jumps and shows.
+        if self.path.startswith("/quiz"):
+            from urllib.parse import urlparse, parse_qs
+            import engine as _eng, random as _rnd
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                U = _eng.universe(); N = len(U["dates"])
+                hzn = int((q.get("hzn") or ["21"])[0])
+                tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+                if tk:                                                              # score
+                    cut = int((q.get("cut") or ["0"])[0])
+                    rec = _eng.raw_rec(tk)
+                    if rec is None:
+                        raise ValueError("unknown ticker " + tk)
+                    px = rec["px"]; fwd = min(N - 1, cut + hzn); j = fwd; p1 = None
+                    while j > cut:
+                        p1 = px[j]
+                        if p1 is not None:
+                            break
+                        j -= 1
+                    ret = (p1 / px[cut] - 1) if (p1 is not None and px[cut] is not None and px[cut] > 0) else 0.0
+                    self._reply(json.dumps({"ticker": tk, "cut": cut, "hzn": hzn, "ret": ret, "died": j < fwd, "last": j}).encode(), code=200)
+                    return
+                stocks = U["stocks"]; dealt = None
+                for _ in range(300):
+                    s = stocks[_rnd.randrange(len(stocks))]
+                    cut = 252 + _rnd.randrange(N - 252 - hzn)
+                    px = s["px"]
+                    if px[cut] is None or px[cut - 251] is None or px[min(N - 1, cut + hzn)] is None:   # needs a year of history and a live horizon (skips pre-IPO / delisted draws)
+                        continue
+                    dealt = {"ticker": s["t"], "cut": cut, "hzn": hzn}; break
+                self._reply(json.dumps({"quiz": dealt}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
         if self.path.startswith("/strategies"):
             import engine as _eng
@@ -649,7 +725,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
-            self._reply(json.dumps({"name": name, "set": kind, "asof": snap.get("asof"), "values": out}).encode(), code=200)
+            extra = {"spy": derivations.bench_ret_live(snap.get("rows", {}), "SPY")} if name == "return" else {}   # the legend's live SPY anchor beside the return metric
+            self._reply(json.dumps({"name": name, "set": kind, "asof": snap.get("asof"), "values": out, **extra}).encode(), code=200)
             return
         # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
         # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
@@ -694,13 +771,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self._reply(json.dumps({"name": name, **out}).encode(), code=200)
                     return
                 out = derivations.compute(name, kind, floor, i, w, job)
+                extra = {"spy": derivations.bench_ret("SPY", i, w)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME window, beside the return metric it anchors
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
-            self._reply(json.dumps({"name": name, "set": kind, "values": out}).encode(), code=200)
+            self._reply(json.dumps({"name": name, "set": kind, "values": out, **extra}).encode(), code=200)
             return
         # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
         # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>
@@ -962,14 +1040,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Redirect the bare entry URL to a uniquely-versioned one so the browser can
         # NEVER serve a cached index.html (earlier preview-server loads cached it
         # without no-store, and no-store alone wasn't dislodging it). The unique ?v=
-        # busts index.html; index.html in turn busts data.js the same way.
+        # busts index.html; the page's data all comes from no-store JSON endpoints.
         if self.path in ("/", "/index.html"):
             self.send_response(302)
             self.send_header("Location", "/index.html?v=" + str(int(time.time() * 1000)))
             self.end_headers()
             return
-        # The actual versioned page load triggers a sync; asset requests (data.js,
-        # favicon) are served straight. refresh() is cheap when data is current; the
+        # The actual versioned page load triggers a sync; asset requests (the
+        # viz/*.js scripts, favicon) are served straight. refresh() is cheap when data is current; the
         # lock serializes concurrent loads during a genuine refetch.
         if self.path.startswith("/index.html"):
             with _refresh_lock:
@@ -980,7 +1058,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def end_headers(self):
-        # Never let the browser cache index.html or data.js, so a plain F5 always
+        # Never let the browser cache index.html or the endpoints, so a plain F5 always
         # shows the freshly-synced data instead of a stale cached copy.
         self.send_header("Cache-Control", "no-store, max-age=0, must-revalidate")
         self.send_header("Pragma", "no-cache")

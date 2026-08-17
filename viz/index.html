@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>Orchard</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
-<!-- data.js RETIRED: the app boots by querying the server (/universe + /series + /drawdowns over the one dataset.bin) — see boot() at the bottom of the main script. -->
+<!-- data.js RETIRED: the app boots by querying the server (/members for the universe's membership + metadata, /drawdowns; every price fact is served — /candles, /derive, /backtest…) — see boot() at the bottom of the main script. -->
 <!-- curated subsector peer groups (GICS depth): viz/subsectors.json — ONE source, read by the browser (boot) and the server (the residual/composite indicators) -->
 
 <style>
@@ -427,13 +427,15 @@
 <div id="tip"></div>
 
 <script>
-// ONE data source: the app QUERIES the server at boot for its universe + benchmarks + derivations
-// (viz/serve.py slices/derives the single dataset.bin) — no synchronous data.js dump. These globals
-// are declared here (as `let`, not const) so the classic sidecar scripts selftest.js / parity.js still
-// resolve them in the shared global scope; boot() at the bottom of this script assigns them once the
-// fetches land, then runs the (relocated) data-dependent init + the first render. _permMon is
+// ONE data source: the app QUERIES the server at boot for its universe MEMBERSHIP + METADATA and every
+// derivation (viz/serve.py over the single dataset.bin) — the browser holds NO price matrix: an INSTR
+// record is identity facts only (t, name, sector, type, kind, shares, mcap, eps, earn, first, last), and
+// every price it shows arrives as a served number (/candles, /derive, /backtest, /portfolio, /quiz, ...).
+// These globals are declared here (as `let`, not const) so the classic sidecar scripts selftest.js /
+// parity.js still resolve them in the shared global scope; boot() at the bottom of this script assigns
+// them once the fetches land, then runs the data-dependent init + the first render. _permMon is
 // data-independent (server-synced inside boot).
-let D, stocks, dates, extras, _permWatch, BENCH, INSTR, _dayIdx;
+let D, stocks, dates, extras, _permWatch, INSTR, _dayIdx;
 const _permMon = new Set();
 // Data-freshness indicator: refresh.py stamps .data_status.json on every page load; show it so
 // "did the data update?" is a visible fact, not a guess. Green = current, amber = latest session
@@ -476,7 +478,7 @@ function renderDataStatus() {
   if (loc && loc.behind > 0) {                       // RED and loud — beats any "current" a stale status file claims
     el.innerHTML = '<span style="color:#f0455a">●</span> data → ' + loc.last + " · " + loc.behind
       + " session" + (loc.behind > 1 ? "s" : "") + " BEHIND · latest " + loc.exp + srv;
-    el.title = "data.js ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
+    el.title = "the dataset ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
       + " completed session(s) missing." + (_dsSeen === false
         ? (location.protocol === "file:"
            ? " index.html was opened directly from disk (file://), so no server is involved and nothing can refresh — launch it with launch.bat."
@@ -526,51 +528,36 @@ function _checkDataStatus() {                        // the GEV July-22 lesson: 
 }
 // renderDataStatus() / _checkDataStatus() run in boot() — they read `dates`, which loads there now.
 try { localStorage.removeItem("orchard.viz.favs"); } catch (e) {}   // retired store (S&P favorites used to live in per-origin localStorage — they silently didn't survive a port/machine change; everything goes in watchlist.txt now)
-// BENCH (index instruments the engine can "hold" but that aren't treemap boxes) + INSTR (every
-// chartable/searchable name) are built in boot() after the /universe + /series fetches land — the
-// globals are declared at the top of this script.
+// INSTR (every chartable/searchable name's METADATA record) is built in boot() after the /members
+// fetches land — the globals are declared at the top of this script.
 
-// --- EXPANDED UNIVERSE: a slice of the ONE dataset the server derives from, decoded on demand ---
-// Fetched from /universe?set=expanded (dataset_query.slice_universe over the SAME umask the
-// server's cross-sectional derivations use) — real eps, real membership, no separate static build.
-// Builds the SAME INSTR shape the app already uses, so downstream code can't tell whether a
-// (the S&P default never pays the ~100MB cost).
-let EXP = null, _expLoading = null, _expDownloading = false;   // _expDownloading: render() leaves #status to the download bar while the ~100MB stream is in flight
-function loadExpanded() {
-  if (EXP) { return Promise.resolve(EXP); }
-  if (_expLoading) { return _expLoading; }
-  // ONE source of truth: the expanded universe is a SLICE of the same dataset.bin the server derives
-  // from (/universe?set=expanded = dataset_query.slice_universe over the SAME umask the P/E medians,
-  // rscrowd, etc. use). Real eps, real membership, no separate static build — so the tiles and the
-  // server's cross-sectional derivations can never diverge (the expanded-P/E-multiplier bug's root).
-  _expLoading = (async () => {
-    _expDownloading = true;
-    // Phase A — time-to-first-byte: the server computes the slice (cold expanded umask ~4.4s) BEFORE it
-    // can send Content-Length, so poll its /progress and fill the bar over that wait (else it sits at 0).
-    const jb = _startJobBar($("status"), "preparing the expanded universe");
-    let r;
-    try { r = await fetch("/universe?set=expanded&job=" + jb.job); }   // ~100MB — STREAM it so the download shows a real bytes-received/total bar (server sends Content-Length)
-    finally { jb.stop(); }                                            // headers received => slice compute done; hand the bar to the byte stream
-    // Phase B — streaming the body: fill from real bytes-received / Content-Length.
-    const total = +(r.headers.get("Content-Length") || 0), t0 = performance.now();
-    const reader = r.body.getReader(), chunks = []; let received = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) { break; }
-      chunks.push(value); received += value.length;
-      setBar($("status"), total ? { label: "loading the expanded universe", done: received, total }
-                                 : { label: "loading the expanded universe", since: t0 });   // real progress: server bytes, not a guess
+// --- EXPANDED UNIVERSE: membership SERVED per day (/members?set=expanded&i= — dataset_query.umask at
+// that day, the SAME membership every server derivation uses at that cursor) + the universe's metadata
+// records once (/members?set=expanded, folded into INSTR — never into stocks). No price arrays: the
+// treemap's rows are the served /derive values over these members, exactly like the S&P path. The old
+// ~100 MB /universe?set=expanded stream + its decode are gone.
+let _expMeta = false, _expMetaBusy = false;         // the expanded universe's records landed into INSTR (once)
+const _expDay = {}, _expDayBusy = {};              // day index -> the member tickers on that day
+function expandedMembers(i) {                      // -> the metadata records of the expanded universe's members ON day i, or null while either piece loads (the land re-renders)
+  if (!_expMeta) {
+    if (!_expMetaBusy) {
+      _expMetaBusy = true;
+      fetch("/members?set=expanded").then(r => r.json()).then(d => {
+        _expMetaBusy = false;
+        for (const rec of (d.members || [])) { if (!INSTR[rec.t]) { INSTR[rec.t] = rec; } }   // an S&P member keeps its boot record (the same dataset record); the rest enter as chartable names
+        _expMeta = true; render();
+      }).catch(() => { _expMetaBusy = false; });
     }
-    const bytes = new Uint8Array(received); let off = 0;
-    for (const c of chunks) { bytes.set(c, off); off += c.length; }
-    _expDownloading = false;
-    setBar($("status"), null);                                       // download done; the treemap render's compute bar takes over
-    const out = _decodeSlice(bytes.buffer).inst;                     // ONE decoder, shared with boot()
-    for (const t in out) { out[t].expanded = true; if (!INSTR[t]) { INSTR[t] = out[t]; } }   // membership per day = fields present (umask); chart-only extras fold into INSTR, never stocks
-    EXP = out;
-    return out;
-  })();
-  return _expLoading;
+    return null;
+  }
+  if (!(i in _expDay)) {
+    if (!_expDayBusy[i]) {
+      _expDayBusy[i] = true;
+      fetch("/members?set=expanded&i=" + i).then(r => r.json()).then(d => { delete _expDayBusy[i]; _expDay[i] = d.names || []; render(); }).catch(() => { delete _expDayBusy[i]; });
+    }
+    return null;
+  }
+  return _expDay[i].map(t => INSTR[t]).filter(Boolean);   // (a name in the day list but not yet in INSTR can only be a dataset rebuild landing between the two fetches — the freshness chip's reload picks it up)
 }
 // ±5% one-day color saturation; scales by sqrt(window). Fixed so a given color
 // means the same severity on EVERY date -> colors are comparable across time.
@@ -619,7 +606,7 @@ document.getElementById("colorMetric").value = "return";
 // universe, cursor, window), cached, and the frame re-renders when a value lands. The
 // server owns and caches the computation; latency is a data-availability problem, never a
 // reason to compute in the client.
-const _deriveCache = {}, _deriveBusy = {};
+const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {};   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 function deriveGet(name, set, i, w) {              // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame)
   const k = name + "|" + set + "|" + i + "|" + w;
   if (k in _deriveCache) { return _deriveCache[k]; }
@@ -627,11 +614,12 @@ function deriveGet(name, set, i, w) {              // -> {ticker: value|{v,c}} o
     _deriveBusy[k] = true;
     const jb = _startJobBar($("status"), "computing on the server");   // fills #status from the server's real compute progress (concurrent size+color: whichever kicks first owns the bar; render() defers via host._jobPoll)
     fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}&job=${jb.job}`)
-      .then(r => r.json()).then(d => { delete _deriveBusy[k]; _deriveCache[k] = d.values || {}; jb.stop(); render(); })
+      .then(r => r.json()).then(d => { delete _deriveBusy[k]; _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; jb.stop(); render(); })
       .catch(() => { delete _deriveBusy[k]; jb.stop(); });
   }
   return null;
 }
+function deriveSpy(name, set, i, w) { const v = _deriveSpy[name + "|" + set + "|" + i + "|" + w]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
 const _egoSrvCache = {}, _egoSrvBusy = {};
 function egoGet(ticker, set, i) {                  // server-computed ego neighbourhood (the crowd engine, single-source with rscrowd) -> {focus,at,list:[{t,c}]} once loaded, else null
   const k = ticker + "|" + set + "|" + i;
@@ -644,7 +632,7 @@ function egoGet(ticker, set, i) {                  // server-computed ego neighb
   }
   return null;
 }
-const _liveDerCache = {}, _liveDerBusy = {};
+const _liveDerCache = {}, _liveDerBusy = {}, _liveDerSpy = {};
 function liveGet(name, set) {                      // today·LIVE metric from /derivelive (server computes from the /snapshot feed) -> {ticker: value|{v,c}}; versioned by the snapshot the client holds
   if (!_snap.rows) { return null; }               // no snapshot yet
   const k = name + "|" + set + "|" + _snap.at;
@@ -652,11 +640,12 @@ function liveGet(name, set) {                      // today·LIVE metric from /d
   if (!_liveDerBusy[k]) {
     _liveDerBusy[k] = true;
     fetch(`/derivelive?name=${encodeURIComponent(name)}&set=${set}`)
-      .then(r => r.json()).then(d => { delete _liveDerBusy[k]; _liveDerCache[k] = d.values || {}; render(); })
+      .then(r => r.json()).then(d => { delete _liveDerBusy[k]; _liveDerCache[k] = d.values || {}; _liveDerSpy[k] = d.spy == null ? null : d.spy; render(); })
       .catch(() => { delete _liveDerBusy[k]; });
   }
   return null;
 }
+function liveSpy(name, set) { if (!_snap.rows) { return null; } const v = _liveDerSpy[name + "|" + set + "|" + _snap.at]; return v == null ? null : v; }   // the served live SPY anchor beside the live return metric
 const _rankSrv = {}, _rankSrvBusy = {};
 let _rankSrvSeq = 0, _rankWant = "";                // _rankWant: the query the List is showing / waiting for RIGHT NOW — an in-flight job the user switched away from keeps computing (its result caches for the revisit) but its bar paints only while it is the wanted one
 function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | lemarows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
@@ -969,7 +958,7 @@ function renderHoldings(bt, i) {                  // basket: the current holding
   const legAt = {};                              // each name's OPEN leg at the cursor date -> its true entry day + fill (survives rebalances that kept the name)
   for (const L of bt.legs) { if (L.inIdx <= i && i <= L.outIdx) { const p = legAt[L.ticker]; if (!p || L.inIdx > p.inIdx) { legAt[L.ticker] = L; } } }
   const rows = names.map(tk => {
-    const L = legAt[tk], s = INSTR[tk], p1 = s && s.px ? s.px[i] : null, inP = L ? L.inPrice : null;
+    const L = legAt[tk], p1 = (bt.prices && bt.prices[tk] != null) ? bt.prices[tk] : null, inP = L ? L.inPrice : null;   // p1 = the served close at the panel's window end (engine.run carries it for every name held there) — no browser price array
     return { tk, w: h[tk], inDate: L ? L.inDate : null, inP, ret: (inP != null && p1 != null && inP > 0) ? p1 / inP - 1 : null };
   }).sort((x, y) => y.w - x.w || ((y.ret == null ? -9 : y.ret) - (x.ret == null ? -9 : x.ret)));
   let html = "";
@@ -1480,14 +1469,13 @@ function renderChartLoading(msg) {                 // the one loading/empty stat
   for (const p of BENCH_PANES) { const el = $(p.el); if (el) { el.style.display = "none"; } }
   layoutChartPanes();
 }
-// Wrap bv's bar-space arrays as an inst-like object so EVERY daily-branch derivation (overlays,
-// profiles, signals, VWAPs, volume) reads it exactly like today's `inst` — the _aggInst pattern, now
-// the one adapter for all resolutions. Metadata (name/sector/t/synth/extra) rides from `base`
-// (INSTR[t]); earn day-indices remap to bar indices so the markers land on the right candle.
+// Wrap bv's bar-space arrays (the SERVED candles) as the object the render path reads — c/o/h/l/vol/vw/mfm
+// in bar space — the one adapter for all resolutions. Metadata (name/sector/t/synth/extra) rides from
+// `base` (INSTR[t]); earn day-indices remap to bar indices so the markers land on the right candle.
 function instFromBv(bv, base) {
   const earn = (base && base.earn && base.earn.length)
     ? base.earn.map(g => barContaining(bv, Math.ceil(g))).filter(i => i >= 0) : null;   // the bar holding the reaction day (a W/M bucket, or the day itself)
-  return { px: bv.c, o: bv.o, h: bv.h, l: bv.l, vol: bv.v, vw: bv.vw, mfm: bv.mfm,
+  return { c: bv.c, o: bv.o, h: bv.h, l: bv.l, vol: bv.v, vw: bv.vw, mfm: bv.mfm,
            t: base ? base.t : null, name: base ? base.name : null, sector: base ? base.sector : null,
            synth: base ? base.synth : false, extra: base ? base.extra : false, earn };
 }
@@ -2125,7 +2113,7 @@ function _isLedger(src) { return src === "flow" || src === "flownet" || src === 
 function _ledgerBinStep(inst, a2, b2, nBars) {     // bin DOLLAR-step sized so one ledger row's pixel height == the CANDLE BODY's pixel width, exactly — same axis, same body formula as the renderer. Fine geometric quantization (±3%, invisible at body scale) keeps the grid still while the axis drifts a little during scrubs; y-lock makes it exact and frozen.
   let vLo = Infinity, vHi = -Infinity;             // the y-domain plotPane will fit: the visible bars' full high-low range
   for (let k = a2; k <= b2; k++) {
-    const h = (inst.h && inst.h[k] != null) ? inst.h[k] : inst.px[k], l = (inst.l && inst.l[k] != null) ? inst.l[k] : inst.px[k];
+    const h = (inst.h && inst.h[k] != null) ? inst.h[k] : inst.c[k], l = (inst.l && inst.l[k] != null) ? inst.l[k] : inst.c[k];
     if (h != null && h > vHi) { vHi = h; } if (l != null && l < vLo) { vLo = l; }
   }
   if (typeof yLock !== "undefined" && yLock && yLock.lo != null) { vLo = yLock.lo; vHi = yLock.hi; }   // frozen axis -> rows must match IT
@@ -2505,7 +2493,7 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
 function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = tradesLayer(...): the strategy's trades on this chart (null when off)   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
   _shownBv = bv;                                    // the chart's ONE bar space: every day<->bar translation (slider cursor, selection zoom, pins) goes through it
   _subxs = [];                                      // every pane drawn below (companions, subpanes) registers here for the shared crosshair
-  const px = inst.px;
+  const px = inst.c;                                // the served candles' closes, in bar space
   const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && hasHL, useCurves = vm === "curves" && hasHL;
   const labelArr = bvLabels(bv);
@@ -2667,7 +2655,9 @@ function drawStock(t, i, a, b, legs, adds) {
   } else {
     let gS = null;                                                     // the header gain covers exactly the bars the pane draws: first -> last close of the shown bar space over the window
     if (_shownBv && _shownBv.n && _shownBv.t === _shownStock) { const w = windowToBars(_shownBv, sa, sb); gS = _winGain(_shownBv.c, Math.max(0, w.a), w.b); }   // (a just-selected stock whose candles are still landing shows no gain rather than the previous stock's)
-    const gSpy = D.spy ? _winGain(D.spy, Math.max(0, sa), sb) : null;  // same window, same first->last convention — the honest side-by-side
+    let gSpy = null;                                                   // SPY over the SAME window, same first->last convention — from SPY's OWN daily candles (the one /candles service; whole history, fetched once), the honest side-by-side. Null until they land (the land redraws)
+    const stS = ensureCandles("SPY", "1D");
+    if (!stS.loading && !stS.err && stS.candles && stS.candles.length) { const bvS = barsViewFromCandles(stS), wS = windowToBars(bvS, sa, sb); gSpy = _winGain(bvS.c, Math.max(0, wS.a), wS.b); }
     $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, gS) + _gainHtml("SPY", gSpy);
   }
   const ci = Math.max(sa, Math.min(sb, i)), cb = _shownBv ? barIndexOf(_shownBv, ci, false) : -1;   // the cursor's DAY -> the shown BAR (bar space ≠ day space: a name listed after dates[0] has bar 0 at its own first day)
@@ -2871,7 +2861,7 @@ const OWN_LABEL = { rspy: "SPY", rall: "all (β)", rclu: "cluster (PIT)", rpair:
 function ownLabel(kind) { return OWN_LABEL[kind] || kind; }
 function chartOwn(t) {                             // the lens the chart's series address carries for tk: the select's pick, on a DAILY-FAMILY view of a stock — a ⌀ group has no lens (its candles are a server composite), intraday has none (a residual has no intrabar truth: the server refuses it, and the header says so instead of asking)
   const kind = ownModeKind(), s = INSTR[t];
-  return (kind && s && s.px && !s.synth && !isIntraday()) ? kind : null;
+  return (kind && s && !s.synth && !isIntraday()) ? kind : null;
 }
 function ownBadgeHtml(t, own, e) {                 // the header's ÷ badge for the lens `own` from the served candle entry `e` (null = raw). Every state is SAID: computing / error / undefined-and-why / the lens's facts. Intraday with a lens picked: the pick is parked, not silently ignored.
   const kind = ownModeKind();
@@ -2914,9 +2904,8 @@ function ownBadgeHtml(t, own, e) {                 // the header's ÷ badge for 
   return ` <span ${S} title="${title.replace(/"/g, "&quot;")}">÷ ${text} · own moves</span>`;
 }
 function ownModeKind() { const el = $("ownMode"); if (el && !el.value) { el.value = "raw"; } return el && el.value !== "raw" ? el.value : null; }   // a saved view naming a REMOVED lens (÷sector/÷subsector) leaves the select blank — land it on raw rather than showing an empty box
-function chartable(tk) {                           // can the chart show tk? A loaded record (its candles come from /candles by ticker), or a ⌀ synthetic group (identity only — its candles come from /candles?group= server-computed). The ONE predicate for "the chart can draw this" — the render gate, the panel-open rule and drawStock's guard all read it.
-  const s = tk ? INSTR[tk] : null;
-  return !!(s && (s.px || s.synth));
+function chartable(tk) {                           // can the chart show tk? A known record — a name's METADATA (its candles come from /candles by ticker), or a ⌀ synthetic group (identity only — its candles come from /candles?group= server-computed). The ONE predicate for "the chart can draw this" — the render gate, the panel-open rule and drawStock's guard all read it.
+  return !!(tk && INSTR[tk]);
 }
 function earnLine(rec, react) {                  // PURE formatter: one earnings record (an earnBarsFor row, or null) -> the crosshair hover line. Extracted from the render closure so rigged records are selftest-able. THE DOCTRINE LIVES HERE: every absence is EXPLAINED, never silently omitted (no EPS -> why; no P/E -> loss-making / split-mix / TTM incomplete) — the NOW report proved a naked marker reads as "earnings missing".
   const fmtNI = v => (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "B" : (v / 1e6).toFixed(0) + "M");
@@ -3343,9 +3332,9 @@ function loadView() {
     _applyView();
     _intraViewWant = (s.ivw && typeof s.ivw.a === "number") ? { a: s.ivw.a, b: s.ivw.b } : null;   // after _applyView — land on the remembered intraday bars once they load
   }
-  if (selectedTicker && !(INSTR[selectedTicker] && INSTR[selectedTicker].px)) {
+  if (selectedTicker && !INSTR[selectedTicker]) {
     if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking the dataset for "⌀…"
-    else { fetchTicker(selectedTicker); }           // a session-fetched extra isn't in data.js after a reload — re-fetch it (cache-first) instead of silently showing no chart
+    else { fetchTicker(selectedTicker); }           // a session-fetched extra isn't known after a reload — re-fetch its record instead of silently showing no chart
   }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
@@ -3499,11 +3488,11 @@ function chartAtCursor(tk, span, forceDaily) {     // open tk's chart AT THE TRE
 $("rankBody").addEventListener("click", e => {
   const r = e.target.closest(".rrow"); if (!r) { return; }
   const tk = r.dataset.tk, span = +r.dataset.span || 0;
-  if (INSTR[tk] && INSTR[tk].px) {
+  if (INSTR[tk]) {
     if (span) { $("showSetup").checked = true; }   // a setup row: open at THE SETUP'S OWN SCALE with the setup lens on, so the shading shows WHY it qualified
     chartAtCursor(tk, span, !!span);
   }
-  else { exitSectors(); fetchTicker(tk); }         // market-universe names aren't in data.js — fetch on demand (shows the fetching placeholder, same as search)
+  else { exitSectors(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
 $("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), mapWinDays()); } });   // find filters the table live without a full app re-render (mapWinDays: window may be synced)
@@ -3652,7 +3641,7 @@ function renderEventsPanel() {
 $("eventsBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }
 });
 $("evUniv").addEventListener("change", () => { render(); queueSave(); });
 
@@ -3671,7 +3660,6 @@ function fetchPortfolio(force) {
     .then(d => { _portBusy = false; _portAt = Date.now(); _portData = d; renderPortfolioPanel(); _portFetchUi(false); })
     .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "portfolio feed unreachable (needs the server — open via launch.bat / serve.py)" }; renderPortfolioPanel(); _portFetchUi(false); });
 }
-function _lastPx(t) { const s = INSTR[t]; if (!s || !s.px) { return null; } for (let i = s.px.length - 1; i >= 0; i--) { if (s.px[i] != null) { return s.px[i]; } } return null; }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
 function renderPortfolioPanel() {
   const el = $("portBody"), d = _portData;
@@ -3687,7 +3675,7 @@ function renderPortfolioPanel() {
     const long = p.qty > 0;
     const prot = (d.stops || []).filter(s => s.t === p.t && s.stop != null && s.action === (long ? "SELL" : "BUY")).map(s => s.stop);
     const stop = prot.length ? (long ? Math.max(...prot) : Math.min(...prot)) : null;   // trigger-first protective stop
-    const last = p.last != null ? p.last : (p.sec === "STK" ? _lastPx(p.t) : null);   // IBKR's own mark first — it covers pre/after-market AND the overnight session; our daily close only as a fallback
+    const last = p.last != null ? p.last : (p.lastClose != null ? p.lastClose : null);   // IBKR's own mark first — it covers pre/after-market AND the overnight session; the SERVED last daily close (dataset_query.last_close, attached per stock position) only as a fallback
     const atr = p.atr != null ? p.atr : null;        // the server attaches the latest daily ATR(14) per stock position (viz/indicators.py) — no client series math
     return { ...p, long, stop, last, atr, ibkrLast: p.last != null,
       uPnL: p.uPnl != null ? p.uPnl : (last != null ? (last - p.avgCost) * p.qty : null),   // prefer IBKR's own unrealized P&L (their mark, their multipliers) over our approximation
@@ -3748,7 +3736,7 @@ $("portRefresh").addEventListener("click", () => fetchPortfolio(true));
 $("portBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // fetching an off-universe holding also fills its last/ATR on the next poll
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its last/ATR/lastClose come with every /portfolio poll regardless)
 });
 setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 
@@ -3987,7 +3975,7 @@ function drawComoveView() {
   const eg = world.append("g"), ng = world.append("g"), lg = world.append("g"), hg = svg.append("g");   // hg = tooltip, SCREEN space
   const hov = _cmv.hover;
   let rp = null, rpNote = null;                    // the ÷cluster division's ACTUAL peer set,
-  if (ownModeKind() === "rclu" && selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px && !INSTR[selectedTicker].synth) {   // gold-outlined on the map (and listed in the header badge's tooltip)
+  if (ownModeKind() === "rclu" && selectedTicker && INSTR[selectedTicker] && !INSTR[selectedTicker].synth) {   // gold-outlined on the map (and listed in the header badge's tooltip)
     const ce = ensureCandles(selectedTicker, "1D", undefined, undefined, undefined, "rclu");   // the served lens metadata (the same entry the chart's 1D ÷cluster view draws)
     if (ce.loading) { rpNote = "÷cluster peers of " + selectedTicker + ": computing on the server — the rings appear when they land"; }
     else if (ce.err) { rpNote = "÷cluster peers of " + selectedTicker + ": " + ce.err; }
@@ -4093,7 +4081,8 @@ function _connEvRow(ev, showFiler) {
 function _connCompanyBlock(t) {
   const s = INSTR[t] || {};
   const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
-  const cap = s.shares && s.px && s.px[i] != null ? "$" + fmtBig(s.shares * s.px[i]) : "—";
+  const mc = mapLive() ? liveGet("marketcap", "sp500") : deriveGet("marketcap", "sp500", i, mapLive() ? 1 : mapWinDays());   // the SERVED market cap at the cursor (the treemap's own metric map — same key, same cache); null while it lands (the land re-renders)
+  const cap = (mc && mc[t] != null && mc[t] > 0) ? "$" + fmtBig(mc[t]) : "—";
   return `<div><span class="eit" data-conn="${t}">${t}</span> · ${s.name || t} <a href="#" data-chart="${t}" style="margin-left:6px">chart →</a><br><span style="color:#6b7480">${s.sector || ""} · cap ${cap}</span></div>`;
 }
 function renderConnPanel() {
@@ -4180,12 +4169,11 @@ function drawGraphView(i, env) {
   if (!W || !H) { return; }                        // parked behind another tab -> nothing to draw (fronting the tab re-renders)
   _ensureEdges();
   const gsvg = d3.select(el);
-  const snap = env.liveWin && _snap.rows ? _snap.rows : null;
+  if (!env.capVals) { return; }                    // the SERVED market caps for this cursor (marketcap over the S&P set — the treemap's own metric map) are still landing: keep the last frame, the land re-renders
   const nodes = [];
   for (const s of stocks) {                        // the loaded universe, whatever it is
-    const cap = env.liveWin ? (snap && snap[s.t] && s.shares ? s.shares * snap[s.t][0] : null)
-                            : (s.px[i] != null && s.shares ? s.shares * s.px[i] : null);
-    if (cap == null || cap <= 0) { continue; }     // PIT membership: no price at the cursor date -> no node (same rule as the treemap)
+    const cap = env.capVals[s.t];
+    if (cap == null || cap <= 0) { continue; }     // PIT membership: no served cap at the cursor date (no price / no shares) -> no node (same rule as the treemap)
     const cv = env.colorVals ? env.colorVals[s.t] : null;   // the SERVED metric value (the same map the treemap colours by; null until it lands -> a gray node, coloured on the next render)
     const cl = cv == null ? null : (env.colorKey === "pe" ? (cv.c == null ? null : cv.c) : cv);   // pe serves {v,c}: the colour is the sector-relative log-ratio c
     nodes.push({ t: s.t, s, cap, cl });
@@ -4694,18 +4682,19 @@ function render() {
 
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
+  let mapLoading = false;                          // a fetch this frame needs is in flight -> keep the last map frame, don't blank
   let _uni = stocks;                               // the treemap's universe: S&P (default) or the wider $50M set — one company is ONE entry, this just filters which set
-  let _expActive = false;                          // are we ACTUALLY rendering the expanded set (loaded), or the sp500 placeholder while it downloads? the derivation set MUST match _uni
-  if ($("mapUniverse").value === "expanded") {
-    if (EXP) { _uni = Object.values(EXP).filter(s => s.px && s.px[i] != null); _expActive = true; }   // members on THIS day = data present (the umask masked non-members to NULL), the SAME membership the server's derivations use
-    else { loadExpanded().then(() => render()); }                            // first open: fetch+decode (~1s), then re-render into the wide set — until then _uni stays sp500, so derive over sp500 too (never fire an expanded compute that races the slice download and gets thrown away)
-  }
-  let mapLoading = false;                          // a historical metric fetch is in flight -> keep the last map frame, don't blank
+  let _expActive = false;                          // are we ACTUALLY rendering the expanded set (its membership for this day landed)? the derivation set MUST match _uni
+  const expWait = $("mapUniverse").value === "expanded" && !(function () { const em = expandedMembers(i); if (em) { _uni = em; _expActive = true; } return !!em; })();   // members on THIS day = the SERVED umask at i (/members?set=expanded&i=), the SAME membership the server's derivations use; while it lands: keep the last frame — never an S&P frame in expanded clothing, never an expanded compute over the wrong set
+  if (expWait) { mapLoading = true; }
+  const uset = _expActive ? "expanded" : "sp500";
   let mapColorVals = null;                         // the SERVED color-metric values of this frame ({t: value | {v,c}}), shared with the graph view — one lookup, no client metric math anywhere
+  let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
-  if (liveWin) {                                   // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
-    const uset = _expActive ? "expanded" : "sp500";
+  if (expWait) { /* the expanded membership is landing: no values are asked for the wrong set */ }
+  else if (liveWin) {                              // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
     const sizeVals = egoSized ? null : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
+    if (showPrice) { priceVals = liveGet("price", uset); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
     else {
@@ -4719,8 +4708,8 @@ function render() {
       }
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
-    const uset = _expActive ? "expanded" : "sp500";
     const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i, colorW);
+    if (showPrice) { priceVals = deriveGet("price", uset, i, colorW); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
     else {
@@ -4739,10 +4728,10 @@ function render() {
       }
     }
   }
-  if (_expDownloading || $("status")._jobPoll) { /* a download / server-compute bar owns #status (the /progress poll fills it) */ }
-  else if (mapLoading) {                                           // fallback: a compute in flight with no active poll -> moving stripe + ticking elapsed
+  if ($("status")._jobPoll) { /* a server-compute bar owns #status (the /progress poll fills it) */ }
+  else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
-    setBar($("status"), { label: liveWin ? "fetching today's whole-market snapshot" : "computing on the server", since: _mapWaitSince });
+    setBar($("status"), { label: expWait ? "loading the expanded universe's membership" : liveWin ? "fetching today's whole-market snapshot" : "computing on the server", since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     $("status").textContent = liveWin
@@ -4817,9 +4806,8 @@ function render() {
     $("legLo").textContent = legTxt(_dom[0]);
     $("legHi").textContent = legTxt(_dom[1]);
   }
-  const spyRet = colorKey === "return"             // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market)
-    ? (liveWin ? (_snap.rows && _snap.rows.SPY && _snap.rows.SPY[1] > 0 ? _snap.rows.SPY[0] / _snap.rows.SPY[1] - 1 : null)
-               : (D.spy && i - colorW >= 0 && D.spy[i - colorW] > 0 && D.spy[i] != null ? D.spy[i] / D.spy[i - colorW] - 1 : null))
+  const spyRet = (colorKey === "return" && !expWait)   // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market) — SERVED beside the return metric's own reply (/derive · /derivelive carry `spy`), null until it lands
+    ? (liveWin ? liveSpy("return", uset) : deriveSpy("return", uset, i, colorW))
     : null;
   $("legSpy").style.display = spyRet == null ? "none" : "";
   if (spyRet != null) {
@@ -4957,8 +4945,8 @@ function render() {
         const r = d.data.row;
         tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name}<br>` +
           `<span class="muted">${r.s.sector}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? _cmv.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? _cmv.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
-          `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.s.eps > 0
-            ? (((liveWin && _snap.rows && _snap.rows[r.s.t]) ? _snap.rows[r.s.t][0] : r.s.px[i]) / r.s.eps).toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"
+          `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.peV != null
+            ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"   // the SERVER's P/E value (the same {v,c} the tile is coloured by) — never px/eps in the client
             : fmt(colorKey, r.cl)}`;
         placeTip(e);
      })
@@ -4987,7 +4975,7 @@ function render() {
        .attr("class", "val").attr("x", 4)
        .attr("y", d => fs(d) + 2 * vfs(d) + 3).attr("font-size", d => vfs(d))
        .attr("fill", d => textColor(color(d.data.row.cl)))
-       .text(d => d.data.row.s.px[i] != null ? "$" + d.data.row.s.px[i].toFixed(2) : "");
+       .text(d => { const p = priceVals ? priceVals[d.data.row.s.t] : null; return p != null ? "$" + p.toFixed(2) : ""; });   // the SERVED price at this cursor (the price metric / live last); blank until it lands
   }
   }   // end else (rows present)
   if (!mapLoading) {   // a RESOLVED treemap frame drew (not the kept-last-frame path): stamp it so the selftest can wait for THIS frame — right date/group/focus/live-ness — instead of a stale kept one, and so a STUCK redraw is caught (the counter never advances) rather than silently passing on the old picture
@@ -5005,7 +4993,7 @@ function render() {
   }
   }   // end if (dockPresent.map)
 
-  if (dockPresent.graph) { drawGraphView(i, { liveWin, colorW, colorM, colorKey, color, colorVals: mapColorVals }); }   // the graph view rides the same cursor date + color metric as the treemap
+  if (dockPresent.graph) { drawGraphView(i, { liveWin, colorW, colorM, colorKey, color, colorVals: mapColorVals, capVals: liveWin ? liveGet("marketcap", "sp500") : deriveGet("marketcap", "sp500", i, colorW) }); }   // the graph view rides the same cursor date + color metric as the treemap; its node areas are the SERVED market caps over the S&P set at that cursor (the treemap's own metric map — same key, same cache)
   if (dockPresent.comove) { drawComoveView(); }   // the co-movement map is STRUCTURE over the last ~2y — it does not ride the cursor
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
@@ -5107,8 +5095,8 @@ $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; render(); }
-  else { fetchTicker(tk); }                        // saved name not yet baked into data.js — fetch on demand
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); }
+  else { fetchTicker(tk); }                        // a saved name whose record hasn't landed — fetch on demand
 });
 $("watchAdd").addEventListener("click", e => {
   const tk = e.currentTarget.dataset.tk, mode = e.currentTarget.dataset.mode; if (!tk || !INSTR[tk]) { return; }
@@ -5135,7 +5123,7 @@ $("monitorlist").addEventListener("click", e => {  // monitor chips chart the na
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk] && INSTR[tk].px) { exitSectors(); selectedTicker = tk; render(); }
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); }
   else { fetchTicker(tk); }
 });
 $("monAdd").addEventListener("click", e => {       // same loud server-or-nothing pattern as watchAdd
@@ -5153,40 +5141,47 @@ $("monAdd").addEventListener("click", e => {       // same loud server-or-nothin
 });
 // renderWatchlist() runs in boot() — it iterates _permWatch + reads INSTR, both loaded there now
 
-// --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut ---
+// --- chart quiz: a random S&P name at a random moment, name masked, future fenced at the cut. The DIE and
+// the SCORE are the server's (/quiz over the engine's universe matrix: a member with a year of history and a
+// live horizon; the round scored on the name's raw record) — the browser only jumps and shows. ---
 const QUIZ_HZN = { "1W": 5, "1M": 21, "3M": 63 };
+let _quizBusy = false;                              // one in-flight /quiz round-trip at a time (the deal / the score)
 function startQuiz() {
-  const N = dates.length, hzn = _quiz ? _quiz.hzn : 21;
-  for (let tries = 0; tries < 300; tries++) {
-    const s = stocks[Math.floor(Math.random() * stocks.length)];
-    const cut = 252 + Math.floor(Math.random() * (N - 252 - hzn));
-    if (s.px[cut] == null || s.px[cut - 251] == null || s.px[Math.min(N - 1, cut + hzn)] == null) { continue; }   // needs a year of history and a live horizon (skips pre-IPO / delisted draws)
+  const hzn = _quiz ? _quiz.hzn : 21;
+  if (_quizBusy) { return; }
+  _quizBusy = true; $("status").textContent = "quiz: drawing…";
+  fetch("/quiz?hzn=" + hzn).then(r => r.json()).then(d => {
+    _quizBusy = false;
+    const qz = d && d.quiz;
+    if (!qz) { $("status").textContent = "quiz: " + (d && d.error ? d.error : "couldn't draw a usable stock/date (300 tries)"); return; }
+    if (!INSTR[qz.ticker]) { $("status").textContent = "quiz: " + qz.ticker + " has no record here — reload the page (the dataset moved under it)"; return; }   // the die deals from the same S&P universe the page booted on
     navPush();                                                               // quiz is a jump -> ⟨ returns to the pre-quiz view
     const span = (_quiz && _quiz.span) || curSpanDays();   // keep the user's period; reuse it across successive rounds
-    _quiz = { t: s.t, cut, hzn, revealed: false, span };
+    _quiz = { t: qz.ticker, cut: qz.cut, hzn: qz.hzn, revealed: false, span };
     exitSectors();
-    selectedTicker = s.t;
-    stockView = { a: Math.max(0, cut - span + 1), b: cut };
+    selectedTicker = qz.ticker;
+    stockView = { a: Math.max(0, qz.cut - span + 1), b: qz.cut };
     $("stockInterval").value = dailyFamilyIv(); _intra = null; _intraEnd = null; _intraDays = null; _intraViewWant = null;
     yLock = null; $("yLockBtn").classList.remove("on");
     _stockKey = ""; render();
-    quizBar(); return;
-  }
-  $("status").textContent = "quiz: couldn't draw a usable stock/date (300 tries)";
+    quizBar();
+  }).catch(e => { _quizBusy = false; $("status").textContent = "quiz: " + String(e).slice(0, 80); });
 }
 function quizGuess(dir) {                           // dir "up"/"down" = a scored guess; null = "show answer" (reveal, no score)
-  const q = _quiz; if (!q || q.revealed) { return; }
-  const inst = INSTR[q.t], fwd = Math.min(dates.length - 1, q.cut + q.hzn);
-  let p1 = null, j = fwd;
-  while (j > q.cut && (p1 = inst.px[j]) == null) { j--; }                     // delisted inside the horizon -> score on the last trade
-  const ret = (p1 != null && inst.px[q.cut] > 0) ? p1 / inst.px[q.cut] - 1 : 0;
-  q.revealed = true; q.ret = ret; q.died = j < fwd;
-  if (dir) { q.correct = (dir === "up") === (ret >= 0); _quizScore.n++; if (q.correct) { _quizScore.w++; } }
-  else { q.shown = true; }                                                   // "show answer": revealed but not scored
-  stockView = { a: Math.max(0, q.cut - (q.span || 251) + 1), b: Math.min(dates.length - 1, fwd + 10) };    // reveal the outcome; keep the quiz's period on the history side
-  _intra = null; _intraEnd = null; _intraDays = null;                          // keep the quiz's bar size (don't force 1D)
-  _stockKey = ""; render();
-  quizBar();
+  const q = _quiz; if (!q || q.revealed || _quizBusy) { return; }
+  _quizBusy = true;
+  fetch("/quiz?ticker=" + encodeURIComponent(q.t) + "&cut=" + q.cut + "&hzn=" + q.hzn).then(r => r.json()).then(d => {   // the SERVER scores the round: last close inside the horizon (the last trade if it delisted) vs the cut
+    _quizBusy = false;
+    if (_quiz !== q || d == null || d.error || d.ret == null) { $("status").textContent = "quiz: " + (d && d.error ? d.error : "score failed"); return; }
+    const fwd = Math.min(dates.length - 1, q.cut + q.hzn), ret = d.ret;
+    q.revealed = true; q.ret = ret; q.died = !!d.died;
+    if (dir) { q.correct = (dir === "up") === (ret >= 0); _quizScore.n++; if (q.correct) { _quizScore.w++; } }
+    else { q.shown = true; }                                                   // "show answer": revealed but not scored
+    stockView = { a: Math.max(0, q.cut - (q.span || 251) + 1), b: Math.min(dates.length - 1, fwd + 10) };    // reveal the outcome; keep the quiz's period on the history side
+    _intra = null; _intraEnd = null; _intraDays = null;                          // keep the quiz's bar size (don't force 1D)
+    _stockKey = ""; render();
+    quizBar();
+  }).catch(e => { _quizBusy = false; $("status").textContent = "quiz: " + String(e).slice(0, 80); });
 }
 function quizBar() {
   const el = $("quizBar"), q = _quiz;
@@ -5241,30 +5236,30 @@ function wallCaseJump() {
 $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
-let _fetchWant = null, _fetchErr = null;           // in-flight /series query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
+let _fetchWant = null, _fetchErr = null;           // in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
 function chartGroupAvg(name, mem, srcLbl) {        // a treemap group header -> a chartable synthetic instrument: the equal-weight average of the members' closes (daily-rebalanced index, base 100), COMPUTED ON THE SERVER (candles.group_candles over the universe-masked member series — the same PIT membership the treemap reads; <2 contributors is an honest null gap, never a 1-stock "average"). The browser holds only the group's IDENTITY (name, members, universe); its candles come from /candles?group= like any other candles. No volume, no real OHLC (o=h=l=c): the intrabar of an average is unknowable.
-  mem = (mem || []).filter(t => INSTR[t] && INSTR[t].px);
+  mem = (mem || []).filter(t => INSTR[t] && !INSTR[t].synth);
   if (mem.length < 2) { $("status").textContent = "⌀ " + name + ": fewer than 2 members with data"; return; }
   const key = "⌀" + name;                     // membership is a SNAPSHOT at click time — re-clicking the header after a window change rebuilds it
   const set = $("mapUniverse").value;         // the universe whose per-day membership masks the members' series on the server
   for (const k of Object.keys(_candleS.map)) { if (k.startsWith(key + "|")) { delete _candleS.map[k]; } }   // a re-click may carry a different member set: refetch, never serve the previous snapshot's candles under the same key
   INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · members-only series",
-                 sector: srcLbl ? "co-move" : name, px: null, o: null, h: null, l: null, vol: null, vw: null, mfm: null,
-                 earn: [], extra: true, synth: true, members: mem.slice(), set };
+                 sector: srcLbl ? "co-move" : name, earn: [], extra: true, synth: true, members: mem.slice(), set };
   _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
   chartAtCursor(key);
   $("status").textContent = "⌀ " + name + " — equal-weight avg of " + mem.length + ": " + mem.join(" ");
 }
-function fetchTicker(q) {                          // any-name search: the record comes from THE dataset via /series (the same wire + decoder the boot and the watchlist extras use); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
+function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
   _fetchWant = q; _fetchErr = null;
   exitSectors();                                    // searching / fetching a specific name always lands on ITS chart
   selectedTicker = q; _stockKey = ""; render();     // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   $("status").textContent = q + ": loading from the dataset…";
-  fetch("/series?tickers=" + encodeURIComponent(q))
-    .then(r => r.ok ? r.arrayBuffer() : r.json().then(e => { throw new Error(e.error || ("HTTP " + r.status)); }))
-    .then(buf => {
-      const dec = _decodeSlice(buf), rec = dec.inst[q];
-      if (!rec || !rec.px) { _fetchErr = q + ": not in the dataset (add it to watchlist.txt to be fetched on the next refresh)"; $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
+  fetch("/members?names=" + encodeURIComponent(q))
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.error) { throw new Error(d.error); }
+      const rec = (d.members || []).find(m => m.t === q);
+      if (!rec) { _fetchErr = q + ": not in the dataset (add it to watchlist.txt to be fetched on the next refresh)"; $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
       rec.extra = true;
       INSTR[q] = rec;
       if (!extras.some(s => s.t === q)) { rec.session = true; extras.push(rec); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
@@ -5283,10 +5278,9 @@ function highlight() {
   if ($("graphmap").clientWidth > 0 && graphFind(q)) { return; }
   const match = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === q);
   if (match.empty()) {
-    if (INSTR[q] && INSTR[q].px && INSTR[q].h && INSTR[q].l) { selectedTicker = q; render();   // not on the map but fully loaded (watchlist extra / off-date member) -> pin its chart
+    if (INSTR[q] && !INSTR[q].synth) { selectedTicker = q; render();   // not on the map but a known name (watchlist extra / benchmark / off-date member) -> pin its chart (its candles come from /candles)
       $("status").textContent = `${q} pinned${INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)"}`; }
-    else if (INSTR[q] && INSTR[q].px) { fetchTicker(q); }          // a benchmark SHELL (SPY/QQQ…: closes only, no OHLC/volume) -> fetch the full bars
-    else { fetchTicker(q); }                                       // unknown symbol -> pull it from Polygon on demand
+    else { fetchTicker(q); }                                       // unknown symbol -> pull its record from the dataset on demand
     return;
   }
   if (selectedTicker !== q) { selectedTicker = q; render(); }      // on-map S&P name: chart it too (keeping the current window), not just flash the box
@@ -5321,30 +5315,14 @@ tl.addEventListener("click", e => {
 });
 window.addEventListener("resize", render);
 
-// ===== BOOT — the app QUERIES the server for its data, then draws. Replaces the synchronous data.js.
-// Decode the compact wire ([u32 manifest-len][manifest JSON][int32 bins]) into INSTR-shaped records
-// (the same shape data.js used, so nothing downstream can tell the difference). =====
-function _decodeSlice(buf) {
-  const dv = new DataView(buf), mlen = dv.getUint32(0, true);
-  const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, mlen)));
-  const base = 4 + mlen, N = man.dates.length, NULL = man.null, SC = man.scales, inst = {};
-  for (const m of man.members) {
-    const rec = { t: m.t, name: m.name, sector: m.sector, type: m.type, kind: m.kind,
-                  shares: m.shares, mcap: m.mcap, eps: m.eps, earn: m.earn || [], first: m.first, last: m.last };
-    for (const fld of man.fields) {
-      const o = m.off[fld], a = new Int32Array(buf, base + o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
-      for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
-      rec[fld] = full;
-    }
-    rec.mfm = rec.h.map((h, i) => { const l = rec.l[i], c = rec.px[i]; return (h != null && l != null && c != null && h > l) ? ((c - l) - (h - c)) / (h - l) : null; });
-    inst[m.t] = rec;
-  }
-  return { inst, dates: man.dates, order: man.members.map(m => m.t) };
-}
+// ===== BOOT — the app QUERIES the server for its universe's MEMBERSHIP + METADATA (/members: the
+// calendar + one identity record per S&P member on any day; the benchmarks' records by name), then draws.
+// No price arrays arrive: every price fact on screen is a served number (/candles for the chart, /derive
+// for the map / graph / List, /backtest for the panel, /portfolio, /quiz, ...). =====
 async function boot() {
-  const [uniBuf, serBuf, dd, subs, stratMeta] = await Promise.all([
-    fetch("/universe?set=sp500").then(r => r.arrayBuffer()),      // S&P universe (PIT) + the date axis
-    fetch("/series?tickers=SPY,RSP").then(r => r.arrayBuffer()),  // benchmarks (open+close)
+  const [uni, bench, dd, subs, stratMeta] = await Promise.all([
+    fetch("/members?set=sp500").then(r => r.json()),               // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
+    fetch("/members?names=SPY,RSP").then(r => r.json()).catch(() => ({ members: [] })),   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
     fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
     fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
@@ -5352,17 +5330,14 @@ async function boot() {
   SUBSECTORS = subs.groups || {}; SUBSEC_OF = {}; for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   populateStrategySelect();
-  const uni = _decodeSlice(uniBuf);
+  if (!uni || uni.error || !uni.dates) { throw new Error("boot: /members?set=sp500 failed — " + ((uni && uni.error) || "no calendar")); }   // loud: the page cannot exist without its calendar + universe (an empty catch here is the silent-blank mode)
   dates = uni.dates;
-  stocks = uni.order.map(t => uni.inst[t]);
-  const ser = _decodeSlice(serBuf), spy = ser.inst.SPY, rsp = ser.inst.RSP;
-  extras = [];                                                    // chart-only names now load on demand (fetchTicker), not pre-baked
-  D = { stocks, dates, extras, spy: spy ? spy.px : null, spyO: spy ? spy.o : null,
-        rsp: rsp ? rsp.px : null, drawdowns: (dd && dd.drawdowns) || [], watch: [] };
+  stocks = uni.members;
+  extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked
+  D = { stocks, dates, extras, drawdowns: (dd && dd.drawdowns) || [], watch: [] };
   _permWatch = new Set();
-  BENCH = D.spy ? { SPY: { t: "SPY", o: D.spyO || D.spy, px: D.spy } } : {};   // o = SPY open (open-to-open, like the strategies)
-  INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; } Object.assign(INSTR, BENCH);
-  if (rsp) { INSTR.RSP = rsp; }                                   // benchmark: chartable/searchable + the rsrsp parity swap; never a treemap box
+  INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; }
+  for (const b of (bench.members || [])) { if (!INSTR[b.t]) { INSTR[b.t] = b; } }   // SPY / RSP: chartable + searchable identity records
   _dayIdx = new Map(dates.map((d, i) => [d, i]));
   $("slider").max = dates.length - 1; $("slider").value = dates.length - 1;
   $("bktStart").max = dates.length - 1; $("bktStart").value = 0;
@@ -5383,9 +5358,9 @@ async function boot() {
   loadView();
   render();                                                     // treemap + chart up NOW — they don't need the watchlist extras
   // Watchlist + its chart-only EXTRAS: the non-S&P names the user saved (RKLB/GLD/NBIS/...) aren't in
-  // the S&P slice, so QUERY them from the one source (/series) and fold into INSTR — the whole watchlist
-  // charts instantly, same as the old baked D.extras but queried on boot (never treemap boxes). Awaited
-  // BEFORE the sidecars so selftest.js sees a fully-loaded watchlist.
+  // the S&P set, so QUERY their records from the one source (/members?names=) and fold into INSTR — the
+  // whole watchlist charts instantly (its candles come from /candles like every name), never treemap boxes.
+  // Awaited BEFORE the sidecars so selftest.js sees a fully-loaded watchlist.
   try {
     const [wl, mn] = await Promise.all([
       fetch("/watchlist").then(r => r.json()).catch(() => ({})),
@@ -5393,10 +5368,10 @@ async function boot() {
     ]);
     if (wl.names) { _permWatch.clear(); for (const t of wl.names) { _permWatch.add(t); } }   // server file is AUTHORITATIVE — replace, don't union
     if (mn.names) { _permMon.clear(); for (const t of mn.names) { _permMon.add(t); } }
-    const want = [...new Set([..._permWatch, ..._permMon])].filter(t => !(INSTR[t] && INSTR[t].px));
+    const want = [...new Set([..._permWatch, ..._permMon])].filter(t => !INSTR[t]);
     if (want.length) {
-      const dec = _decodeSlice(await fetch("/series?tickers=" + want.map(encodeURIComponent).join(",")).then(r => r.arrayBuffer()));
-      for (const t of dec.order) { const rec = dec.inst[t]; rec.extra = true; INSTR[t] = rec; extras.push(rec); }   // chart-only: into INSTR + extras, never stocks/treemap
+      const got = await fetch("/members?names=" + want.map(encodeURIComponent).join(",")).then(r => r.json());
+      for (const rec of (got.members || [])) { rec.extra = true; INSTR[rec.t] = rec; extras.push(rec); }   // chart-only: into INSTR + extras, never stocks/treemap (a saved name the dataset lacks stays a "data loads on click" chip)
     }
     renderWatchlist(); _stockKey = ""; render();
   } catch (e) { /* watchlist offline -> S&P still fully usable */ }
