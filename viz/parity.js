@@ -225,8 +225,15 @@
         ["sp500bh", 21, 0, N - 1, {}], ["topcap", 21, 0, N - 1, {}], ["topret", 21, 0, N - 1, {}], ["topret", 63, 300, 1900, { exitStop: "a2", exitTime: "10", exitCool: "3" }],
         ["netflow", 21, 0, N - 1, {}], ["netflowMacd", 21, 0, N - 1, {}], ["netflowOsc", 21, 0, N - 1, {}], ["flowMacdRate", 63, 0, N - 1, {}],
         ["breakoutReplay", 21, 0, N - 1, {}], ["dvolGreenReplay", 21, 0, N - 1, {}], ["emaTrend", 21, 0, N - 1, {}], ["emaTrend", 63, 500, N - 1, { momN: "10", momVol: false }], ["xover", 21, 0, N - 1, {}],
+        ["swtrailAll", 21, 0, N - 1, {}], ["wildLeader", 21, 0, N - 1, {}], ["wildPlain", 21, 0, N - 1, {}], ["wildLadder", 21, 0, N - 1, {}], ["wildLadder10", 21, 0, N - 1, {}], ["wildStop", 21, 0, N - 1, {}], ["wildStop", 21, 400, 1800, {}], ["leaderPair", 21, 0, N - 1, {}],
       ];
-      const dom = { strategy: $("strategy").value, momN: $("momN").value, momVol: $("momVol").checked, exitStop: $("exitStop").value, exitTime: $("exitTime").value, exitCool: $("exitCool").value };
+      if (typeof _wildCoreEnsure === "function") {         // the JS wild core grinds asynchronously (~40s+ of crowd correlations): wait for it once, so the wild cases run against the finished JS
+        _wildCoreEnsure();
+        const t0w = performance.now();
+        while (_wildCore.state !== "done" && performance.now() - t0w < 240000) { await new Promise(r => setTimeout(r, 500)); }
+        log(_wildCore.state === "done", "engine: JS wild core ready", _wildCore.done + "/" + _wildCore.total + " names · " + ((performance.now() - t0w) / 1000).toFixed(0) + "s");
+      }
+      const dom = { strategy: $("strategy").value, momN: $("momN").value, momVol: $("momVol").checked, exitStop: $("exitStop").value, exitTime: $("exitTime").value, exitCool: $("exitCool").value, bktStart: $("bktStart").value, bktEnd: $("bktEnd").value };
       const arrEq = (x, y, tol) => { if (!x || !y || x.length !== y.length) { return { ok: false, why: "len " + (x && x.length) + " vs " + (y && y.length) }; } let mx = 0; for (let i = 0; i < x.length; i++) { const jn = x[i] == null, pn = y[i] == null; if (jn !== pn) { return { ok: false, why: "null@" + i + " js=" + x[i] + " py=" + y[i] }; } if (jn) { continue; } const r = Math.abs(x[i] - y[i]) / Math.max(1, Math.abs(x[i]), Math.abs(y[i])); if (r > mx) { mx = r; } if (r > tol) { return { ok: false, why: "@" + i + " js=" + x[i] + " py=" + y[i] }; } } return { ok: true, mx }; };
       const heldEq = (hj, hp) => { for (let i = 0; i < hj.length; i++) { const a = hj[i], b = hp[i]; if (typeof a === "string" || a == null) { if (a !== b) { return "held@" + i + " js=" + JSON.stringify(a) + " py=" + JSON.stringify(b); } continue; } if (typeof b !== "object" || !b) { return "held@" + i + " py not a basket"; } const ka = Object.keys(a), kb = Object.keys(b); if (ka.length !== kb.length) { return "held@" + i + " size " + ka.length + " vs " + kb.length; } for (const k of ka) { if (!(k in b) || Math.abs(a[k] - b[k]) > 1e-12 * Math.max(1, Math.abs(a[k]))) { return "held@" + i + " " + k + " js=" + a[k] + " py=" + b[k]; } } } return null; };
       const legEq = (lj, lp) => { if (lj.length !== lp.length) { return "legs " + lj.length + " vs " + lp.length; } for (let k = 0; k < lj.length; k++) { const A = lj[k], B = lp[k]; for (const f of ["ticker", "inIdx", "inDate", "outIdx", "outDate", "open", "stopped", "carried"]) { const av = A[f] === undefined ? (f === "carried" || f === "stopped" ? false : undefined) : A[f], bv = B[f] === undefined ? (f === "carried" || f === "stopped" ? false : undefined) : B[f]; if (av !== bv && !(av == null && bv == null)) { return "leg " + k + " " + f + " js=" + av + " py=" + bv; } } for (const f of ["inPrice", "outPrice", "ret"]) { const av = A[f], bv = B[f]; if ((av == null) !== (bv == null)) { return "leg " + k + " " + f + " js=" + av + " py=" + bv; } if (av != null && Math.abs(av - bv) > 1e-9 * Math.max(1, Math.abs(av))) { return "leg " + k + " " + f + " js=" + av + " py=" + bv; } } } return null; };
@@ -234,9 +241,10 @@
         for (const [sk, W, a, b, knobs] of cases) {
           const kn = Object.assign({ momN: "20", momVol: true, exitStop: "", exitTime: "0", exitCool: "0" }, knobs);
           $("momN").value = kn.momN; $("momVol").checked = kn.momVol; $("exitStop").value = kn.exitStop; $("exitTime").value = kn.exitTime; $("exitCool").value = kn.exitCool;
-          _btKey = ""; _decKey = ""; _ledKey = "";
+          _btKey = ""; _decKey = ""; _ledKey = ""; _checkKey = "";
+          $("bktStart").value = a; $("bktEnd").value = b;   // checkStrategy counts inside the tested window it reads from these
           const t0 = performance.now();
-          const bt = backtest(sk, W, a, b), led = ledger(bt);
+          const bt = backtest(sk, W, a, b), led = ledger(bt), chk = (typeof checkStrategy === "function") ? checkStrategy(sk, W) : null;
           const tj = performance.now() - t0;
           const url = `/backtest?strategy=${sk}&W=${W}&a=${a}&b=${b}&momN=${kn.momN}&momVol=${kn.momVol ? 1 : 0}&exitStop=${kn.exitStop}&exitTime=${kn.exitTime}&exitCool=${kn.exitCool}`;
           const t1 = performance.now();
@@ -251,14 +259,15 @@
           const dd1 = bt.dd["1y"], dd2 = P.dd["1y"], ddOk = arrEq(dd1.val, dd2.val, 1e-12).ok && arrEq(dd1.pk, dd2.pk, 0).ok;
           const ex = JSON.stringify(bt.exit || null) === JSON.stringify(P.exit || null);
           const resid = Math.abs(led.resid - L.resid) <= 1e-9 * Math.max(1, Math.abs(led.resid));
-          const ok = e1.ok && e2.ok && !h && !lg && pn.ok && evOk && ddOk && ex && resid && bt.PF === P.PF;
+          const ckOk = !chk || !py.check || ["has", "heldDays", "viol", "trades", "oneDay"].every(f => chk[f] === py.check[f]);
+          const ok = e1.ok && e2.ok && !h && !lg && pn.ok && evOk && ddOk && ex && resid && bt.PF === P.PF && ckOk;
           log(ok, `engine:${sk} W${W} [${a},${b}]${Object.keys(knobs).length ? " " + JSON.stringify(knobs) : ""}`,
               ok ? `eq[b] ${bt.eq[b].toFixed(4)} · ${bt.legs.length} legs · resid ${led.resid.toExponential(1)} · maxRel eq ${e1.mx.toExponential(1)} · js ${tj.toFixed(0)}ms py ${tp.toFixed(0)}ms`
-                 : [e1.ok ? "" : "eq " + e1.why, e2.ok ? "" : "spyEq " + e2.why, h || "", lg || "", pn.ok ? "" : "pnl " + pn.why, evOk ? "" : "ev order/count", ddOk ? "" : "dd", ex ? "" : "exit", resid ? "" : "resid " + led.resid + " vs " + L.resid, bt.PF === P.PF ? "" : "PF"].filter(Boolean).join(" · ").slice(0, 200));
+                 : [e1.ok ? "" : "eq " + e1.why, e2.ok ? "" : "spyEq " + e2.why, h || "", lg || "", pn.ok ? "" : "pnl " + pn.why, evOk ? "" : "ev order/count", ddOk ? "" : "dd", ex ? "" : "exit", resid ? "" : "resid " + led.resid + " vs " + L.resid, bt.PF === P.PF ? "" : "PF", ckOk ? "" : "check js=" + JSON.stringify(chk) + " py=" + JSON.stringify(py.check)].filter(Boolean).join(" · ").slice(0, 300));
         }
       } finally {
-        $("strategy").value = dom.strategy; $("momN").value = dom.momN; $("momVol").checked = dom.momVol; $("exitStop").value = dom.exitStop; $("exitTime").value = dom.exitTime; $("exitCool").value = dom.exitCool;
-        _btKey = ""; _decKey = ""; _ledKey = "";
+        $("strategy").value = dom.strategy; $("momN").value = dom.momN; $("momVol").checked = dom.momVol; $("exitStop").value = dom.exitStop; $("exitTime").value = dom.exitTime; $("exitCool").value = dom.exitCool; $("bktStart").value = dom.bktStart; $("bktEnd").value = dom.bktEnd;
+        _btKey = ""; _decKey = ""; _ledKey = ""; _checkKey = "";
       }
     }
   } catch (e) {
