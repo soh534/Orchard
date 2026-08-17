@@ -35,6 +35,32 @@ def _jsround(x):
 _UNI = {}
 
 
+def _rec_of(ds, m, mask):
+    """One INSTR-shaped record from a dataset member: the browser's _decodeSlice, value for value (int/scale in
+    double, NULL -> None, mask -> None), + mfm from h/l/c. mask None = the RAW full-history record."""
+    N = len(ds["dates"]); NULL = ds["null"]; SC = ds["scales"]
+    rec = {k: m.get(k) for k in ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "first", "last")}
+    rec["earn"] = m.get("earn") or []
+    first = m["first"]
+    for fld in ds["fields"]:
+        a = dq._ints(ds, m, fld).tolist(); sc = SC[fld]
+        full = [None] * N
+        for j, x in enumerate(a):
+            if x != NULL and (mask is None or mask[j]):
+                full[first + j] = x / sc
+        rec[fld] = full
+    h, l, c = rec["h"], rec["l"], rec["px"]
+    rec["mfm"] = [(((c[i] - l[i]) - (h[i] - c[i])) / (h[i] - l[i]) if (h[i] is not None and l[i] is not None and c[i] is not None and h[i] > l[i]) else None) for i in range(N)]
+    return rec
+
+
+def raw_rec(tk):
+    """The RAW (unmasked, full-history) record of one ticker — what the chart draws; None if unknown."""
+    ds = dq._load()
+    m = _c._rec(ds, tk)
+    return _rec_of(ds, m, None) if m is not None else None
+
+
 def universe(kind="sp500", floor=50e6):
     """The engine's inputs, mirroring the browser's _decodeSlice of /universe?set=<kind> + /series?tickers=SPY,RSP:
     {dates, stocks: [rec], INSTR: {t: rec}, spy: rec|None} where rec = {t, name, sector, shares, mcap, eps,
@@ -44,23 +70,7 @@ def universe(kind="sp500", floor=50e6):
     key = (ds["mtime"], kind, float(floor))
     if _UNI.get("key") == key:
         return _UNI["u"]
-    N = len(ds["dates"]); NULL = ds["null"]; SC = ds["scales"]; FIELDS = ds["fields"]
-
-    def rec_of(m, mask):
-        rec = {k: m.get(k) for k in ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "first", "last")}
-        rec["earn"] = m.get("earn") or []
-        first = m["first"]
-        for fld in FIELDS:
-            a = dq._ints(ds, m, fld).tolist(); sc = SC[fld]
-            full = [None] * N
-            for j, x in enumerate(a):
-                if x != NULL and (mask is None or mask[j]):
-                    full[first + j] = x / sc
-            rec[fld] = full
-        h, l, c = rec["h"], rec["l"], rec["px"]
-        rec["mfm"] = [(((c[i] - l[i]) - (h[i] - c[i])) / (h[i] - l[i]) if (h[i] is not None and l[i] is not None and c[i] is not None and h[i] > l[i]) else None) for i in range(N)]
-        return rec
-
+    rec_of = lambda m, mask: _rec_of(ds, m, mask)
     stocks = []
     for m in ds["recs"]:
         mask = dq.umask(ds, m, kind, floor)
@@ -711,20 +721,42 @@ def prep_xover(cfg, U):
     return Decide(lambda i: scaled[i] if scaled[i] is not None else CASH)
 
 
+def prep_signal(cfg, U):
+    """The Signal test: long the ticker while the chip's series is > 0. The series is the SERVER's own
+    indicator (viz/indicators.py, the same spec the chart draws) over the ticker's raw daily candles — the
+    chart's series (what the user sees); the browser used its own copy on the masked universe record. cfg:
+    ticker, spec (e.g. "swtrail:2b"), col (the response column, e.g. "swtrail:2b:sig"), i0/i1 (the visible
+    bar range, for window-relative specs)."""
+    tk = cfg.get("ticker"); spec = cfg.get("spec"); col = cfg.get("col") or spec
+    if not tk or not spec or tk not in U["INSTR"]:
+        return Decide(lambda i: CASH)
+    import indicators as I
+    cands = _c.candles(tk, "1D")
+    r = I.indicators([spec], ticker=tk, res="1D", i0=cfg.get("i0"), i1=cfg.get("i1"))
+    vals = r["cols"].get(col)
+    if vals is None:
+        raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")
+    N = len(U["dates"]); sig = [None] * N
+    for c, v in zip(cands, vals):
+        sig[c["di"]] = v
+    return Decide(lambda i: tk if (0 <= i < N and sig[i] is not None and sig[i] > 0) else CASH)
+
+
 STRATEGIES = {
+    "signal": {"label": "Signal test", "prep": prep_signal},
     "sp500bh": {"label": "S&P 500 buy & hold", "prep": prep_sp500bh},
-    "netflow": {"label": "Net-flow follow", "prep": prep_netflow, "warmup": lambda W: W},
-    "netflowMacd": {"label": "Net-flow + price-MACD", "prep": prep_netflow_macd, "warmup": lambda W: max(W, 35)},
-    "netflowOsc": {"label": "Net-flow + flow-MACD", "prep": prep_netflow_osc, "warmup": lambda W: W},
-    "flowMacdRate": {"label": "Net-flow + flow-MACD (rate)", "prep": prep_flow_macd_rate, "warmup": lambda W: W},
+    "netflow": {"usesW": True, "label": "Net-flow follow", "prep": prep_netflow, "warmup": lambda W: W},
+    "netflowMacd": {"usesW": True, "label": "Net-flow + price-MACD", "prep": prep_netflow_macd, "warmup": lambda W: max(W, 35)},
+    "netflowOsc": {"usesW": True, "label": "Net-flow + flow-MACD", "prep": prep_netflow_osc, "warmup": lambda W: W},
+    "flowMacdRate": {"usesW": True, "label": "Net-flow + flow-MACD (rate)", "prep": prep_flow_macd_rate, "warmup": lambda W: W},
     "topcap": {"label": "Largest market cap", "prep": prep_topcap},
-    "topret": {"label": "Highest return (window)", "prep": prep_topret, "warmup": lambda W: W},
+    "topret": {"usesW": True, "label": "Highest return (window)", "prep": prep_topret, "warmup": lambda W: W},
     "breakoutReplay": {"label": "breakout study · replay", "basket": True, "replay": "breakout_trades.js", "warmup": lambda W: 0,
                        "prep": lambda cfg, U: replay_weights(U, replay_blob("breakout_trades.js"))},
     "dvolGreenReplay": {"label": "green $vol spike · replay", "basket": True, "replay": "dvolspike_green_trades.js", "warmup": lambda W: 0,
                         "prep": lambda cfg, U: replay_weights(U, replay_blob("dvolspike_green_trades.js"))},
-    "emaTrend": {"label": "EMA trend basket", "basket": True, "knobN": True, "reb": "weekly", "prep": prep_ema_trend, "warmup": lambda W: W + 60},
-    "xover": {"label": "Aggressive EMA crossover", "basket": True, "reb": "event-driven", "prep": prep_xover, "warmup": lambda W: W + 60},
+    "emaTrend": {"usesW": True, "label": "EMA trend basket", "basket": True, "knobN": True, "reb": "weekly", "prep": prep_ema_trend, "warmup": lambda W: W + 60},
+    "xover": {"usesW": True, "label": "Aggressive EMA crossover", "basket": True, "reb": "event-driven", "prep": prep_xover, "warmup": lambda W: W + 60},
 }
 for _k, _v in STRATEGIES.items():
     _v["key"] = _k
@@ -922,13 +954,58 @@ def ensure_registry():
         import engine_wild  # noqa: F401 — registers its seven keys on import
 
 
+def warmup_of(strat, W):
+    """The earliest day a strategy can trade (its warm-up in sessions) — 0 when it declares none."""
+    f = strat.get("warmup")
+    return int(f(W)) if f else 0
+
+
+def metadata():
+    """The registry's static facts for the browser's panel: labels, flags, whether the lookback W is consumed
+    (prep arity in the browser: usesW), the basket-size knob, rebalance cadence — the browser keeps NO
+    strategy definitions of its own."""
+    ensure_registry()
+    out = {}
+    for k, st in STRATEGIES.items():
+        out[k] = {"label": st.get("label"), "basket": bool(st.get("basket")), "noReb": bool(st.get("noReb")), "fillClose": bool(st.get("fillClose")),
+                  "replay": bool(st.get("replay")), "reb": st.get("reb"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
+                  "warmup": [warmup_of(st, W) for W in (1, 5, 21, 63, 126, 252)],
+                  "ind": CHECK_IND[k][0] if k in CHECK_IND else None}
+    return out
+
+
+def normalize(cfg):
+    """The browser's window rule: a = max(warmup, bktStart), b = max(warmup, bktEnd), swapped if inverted, both
+    within the calendar — the SERVER owns the warm-up, so the request carries the raw slider values."""
+    ensure_registry()
+    strat = STRATEGIES[cfg["strategy"]]
+    N = len(dq._load()["dates"])
+    wu = warmup_of(strat, int(cfg["W"]))
+    a = max(wu, int(cfg["a"])); b = max(wu, int(cfg["b"]))
+    a = min(a, N - 1); b = min(b, N - 1)
+    if a > b:
+        a, b = b, a
+    return dict(cfg, a=a, b=b, warmup=wu)
+
+
 def run(cfg):
     """One call = decisions + backtest + ledger + the self-audit for the browser's request (JSON-ready). The
     check counts on the PRE-exit held[] (the strategy's own decisions), as the browser did."""
-    ensure_registry()
+    cfg = normalize(cfg)
     U = universe()
     strat = STRATEGIES[cfg["strategy"]]
+    if cfg["strategy"] == "signal" and cfg.get("ticker"):          # the tested name is priced on its RAW record (the chart's series), member or not
+        rr = raw_rec(cfg["ticker"])
+        if rr is not None:
+            U = dict(U, INSTR=dict(U["INSTR"], **{cfg["ticker"]: rr}))
     bt = backtest(U, cfg)
     led = ledger(U, bt)
     chk = check_strategy(U, strat, cfg, decisions(U, strat, cfg)["held"])
-    return {"bt": bt, "ledger": led, "check": chk, "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "replay", "knobN")}, "reb": strat.get("reb")}
+    study = None
+    if strat.get("replay"):                                        # a study replay's headline is the STUDY's own verdict — the blob's metadata (stats / windows / judge / sizing), never re-derived from the curve
+        blob = replay_blob(strat["replay"]) or {}
+        trs = blob.get("trades") or []
+        study = {k: v for k, v in blob.items() if k != "trades"}
+        study.update(nTrades=len(trs), firstEntry=trs[0]["entryDate"] if trs else None, lastEntry=trs[-1]["entryDate"] if trs else None)
+    return {"bt": bt, "ledger": led, "check": chk, "study": study, "warmup": cfg["warmup"], "a": cfg["a"], "b": cfg["b"], "label": strat.get("label"),
+            "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "replay", "knobN")}, "reb": strat.get("reb")}

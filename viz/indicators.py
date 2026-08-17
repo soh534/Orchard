@@ -142,6 +142,27 @@ class MACD:
         return {"line": line, "sig": sg, "hist": hist}
 
 
+class FMACD:
+    """MACD of the stock's dollar FLOW (the browser's flowMacdSeries / flowMacdRateSeries): flow per bar =
+    mfm·v·c with mfm = ((c-l)-(h-c))/(h-l) (0 when any part is missing — the browser's adLine/dailyFlow);
+    `cum` = the A/D line (cumulative flow, fMACD) else the daily rate (fRATE). Fan {line, sig, hist}."""
+    def __init__(self, f, s, sig, cum):
+        self.m, self.cum, self.acc = MACD(f, s, sig), cum, 0.0
+
+    def copy(self):
+        o = FMACD.__new__(FMACD); o.m, o.cum, o.acc = self.m.copy(), self.cum, self.acc; return o
+
+    def step(self, bar):
+        h, l, c, v = bar.get("h"), bar.get("l"), bar.get("c"), bar.get("v")
+        flow = 0.0
+        if h is not None and l is not None and c is not None and v is not None and h > l:
+            flow = (((c - l) - (h - c)) / (h - l)) * v * c
+        if self.cum:
+            self.acc += flow
+            return self.m.step(self.acc)
+        return self.m.step(flow)
+
+
 class WMA:
     """Linearly-weighted MA (newest weighs most): null during warm-up; a window with a null carries the
     last value (the browser's wmaSeries)."""
@@ -897,6 +918,8 @@ REGISTRY = {
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
+    "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist")),
+    "frate": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), False), "bar", ("line", "sig", "hist")),
     "effort": (lambda ps: EFFORT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
     "effpct": (lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
     "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
@@ -1302,6 +1325,32 @@ def _selftest():
     r2 = _swing_family("swbreak", [5], [{"h": o + 0.5, "l": o - 0.5, "c": o} for o in own])
     chk("swbreak 5%: the rig's one trade is bars 3 -> 8", [(x["a"], x["b"]) for x in r2["rects"]] == [(3, 8)], str(r2["rects"]))
     chk("rect metrics on the served closes: pct = close ratio, dd = peak->trough inside the trade, cl = entry->worst close", abs(r2["rects"][0]["pct"] - (own[8] / own[3] - 1) * 100) < 1e-9 and abs(r2["rects"][0]["dd"] - (1 - 12 / 15) * 100) < 1e-9 and abs(r2["rects"][0]["cl"] - (1 - 12 / 13) * 100) < 1e-9)
+    # the browser selftest's swing property rigs (15c ratchet / 15i identity+causality), moved here with the client swing functions
+    ownR = [100, 111, 101, 96, 113, 126, 141, 161, 181, 201, 186, 176, 161, 151]; losR = [99, 109, 95, 94, 105, 124, 139, 159, 179, 199, 183, 173, 158, 148]
+    pxR = [100, 110, 100, 95, 112, 125, 140, 160, 180, 200, 185, 175, 160, 150]
+    sbR = _swing_break(ownR, losR, pxR, 0.10); trR = _swing_trail(ownR, losR, pxR, 0.10)
+    ratchet = all(trR["stop"][i] is not None and (i == 4 or trR["stop"][i] >= trR["stop"][i - 1] - 1e-9) for i in range(4, 11))
+    chk("swing break+trail: same entry on the 111 break, the trail exits at 175 < 180 while the break rides to 150, the ratchet is monotone and sits at 200x0.9 at the peak",
+        sbR[4] == 1 and trR["sig"][4] == 1 and sbR[13] == 1 and trR["sig"][10] == 1 and trR["sig"][11] == -1 and ratchet and abs(trR["stop"][9] - 180) < 1e-9)
+    chk("break vs trail identical on the crash path (both the floor and the trail break on the same bar)", _swing_break(highs, los, px, 0.10) == _swing_trail(highs, los, px, 0.10)["sig"])
+    zz = []; pz = 100.0                                            # a constant-vol zigzag: k x trailing ATR% must equal a fixed % (identity), truncation must never change confirmed pivots (causality)
+    for n_, g_ in [(6, 1.02), (6, 0.98)] * 6:
+        for _ in range(n_):
+            pz *= g_; zz.append(pz)
+    hz = [v * 1.03 for v in zz]; lz = [v * 0.97 for v in zz]        # the wick band CONTAINS the previous close (2% steps inside +-3% wicks) -> TR = h-l = 6% of close exactly, every bar: a truly constant ATR%
+    atrz = _trail_atr_pct(hz, lz, zz); k_ = 1.5                       # 1.5 x 6% = 9% threshold, inside the ~12.6% legs
+    thrArr = [(v * k_ if v is not None else None) for v in atrz]
+    pT = _swing_pivots(hz, lz, thrArr); pF = _swing_pivots(hz, lz, atrz[-1] * k_)
+    same = [(q["i"], q["hi"]) for q in pT if q["conf"] >= 70] == [(q["i"], q["hi"]) for q in pF if q["conf"] >= 70]
+    chk("trailing swings: constant vol -> the k x ATR pivots equal the fixed-% pivots once the ATR is warm", same and len(pT) >= 6)
+    causal = True
+    for t in range(40, len(zz), 7):                                   # every truncation: the pivots confirmed by bar t-1 must be the same as in the full run
+        a2 = [(v * k_ if v is not None else None) for v in _trail_atr_pct(hz[:t], lz[:t], zz[:t])]
+        part = {(q["i"], q["hi"], q["px"]) for q in _swing_pivots(hz[:t], lz[:t], a2)}
+        full = {(q["i"], q["hi"], q["px"]) for q in pT if q["conf"] < t}
+        if not part >= full:
+            causal = False
+    chk("trailing swings are causal: no truncation changes an already-confirmed pivot", causal)
     atr = _trail_atr_pct(hs, ls, cs_)
     chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
     G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}

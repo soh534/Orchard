@@ -211,6 +211,15 @@ def _ibkr_snapshot_via(c):
         cash = _amt(s.get("totalCashValue") or s.get("totalcashvalue"))
     except Exception as e:                            # surface, don't swallow: a blank net-liq must read as "feed down", not a real $0
         summary_err = f"{type(e).__name__}: {e}"
+    for p_ in pos:                                    # each stock position carries its latest daily Wilder ATR(14) (viz/indicators.py, the chart's atr:14b) — the panel's "ATRs to the stop" reads it, computes nothing
+        p_["atr"] = None
+        if p_.get("sec") == "STK" and p_.get("t"):
+            try:
+                import indicators as _ind
+                col = _ind.indicators(["atr:14b"], ticker=p_["t"], res="1D")["cols"].get("atr:14b") or []
+                p_["atr"] = next((v for v in reversed(col) if v is not None), None)
+            except Exception:
+                p_["atr"] = None
     return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops,
             "orders": open_orders, "trades": trades, "transport": "oauth",
             "tradesError": trades_err, "summaryError": summary_err,
@@ -483,6 +492,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 derivations._progdone(job)
             return
+        # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
+        if self.path.startswith("/strategies"):
+            import engine as _eng
+            try:
+                self._reply(json.dumps(_eng.metadata()).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         # THE STRATEGY ENGINE (L3): decisions + backtest + ledger for one strategy config, over the S&P
         # point-in-time universe (viz/engine.py — the browser's engine ported line for line; the panel and
         # the chart draw the returned bt/ledger). Cached per config + dataset mtime.
@@ -497,9 +514,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ds = dataset_query._load()
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
                        "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1", "exitStop": g1("exitStop", ""), "exitTime": int(g1("exitTime", "0") or 0), "exitCool": int(g1("exitCool", "0") or 0),
-                       "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "signalExec": g1("exec", "open")}
+                       "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"),
+                       "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None}
+                _eng.ensure_registry()
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
+                cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw slider values clamp HERE, and the cache key is the effective window
                 key = (ds["mtime"], json.dumps(cfg, sort_keys=True))
                 out = _BT_CACHE.get(key)
                 if out is None:
