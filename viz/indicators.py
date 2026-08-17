@@ -831,24 +831,28 @@ def _session_bars(ticker, group):
     return _c.daily_bars(ds, m) if m else []
 
 
-def _with_bench(bars, keyf, b1, b2, r1=None, r2=None):
+def _with_bench(bars, keyf, b1, b2, r1=None, r2=None, date1=False, date2=False):
     """Copy of `bars` with bench_c / bench2_c (levels) and, when given, bench_r / bench2_r (the benchmark's
     RETURN into the bar) attached from key->value maps (None where absent). A machine prefers the return
-    stream when present (a composite's no-composite day is a NULL return, not a zero)."""
+    stream when present (a composite's no-composite day is a NULL return, not a zero). date1/date2: that
+    benchmark's maps are keyed by DATE (a composite is a daily object landed at the candle's last day),
+    else by the bar's bucket key (SPY's own candles at the same resolution)."""
     if b1 is None and b2 is None and r1 is None and r2 is None:
         return bars
     out = []
     for b in bars:
         k = keyf(b)
+        k1 = b.get("date") if date1 else k
+        k2 = b.get("date") if date2 else k
         d = dict(b)
         if b1 is not None:
-            d["bench_c"] = b1.get(k)
+            d["bench_c"] = b1.get(k1)
         if b2 is not None:
-            d["bench2_c"] = b2.get(k)
+            d["bench2_c"] = b2.get(k2)
         if r1 is not None:
-            d["bench_r"] = r1.get(k)
+            d["bench_r"] = r1.get(k1)
         if r2 is not None:
-            d["bench2_r"] = r2.get(k)
+            d["bench2_r"] = r2.get(k2)
         out.append(d)
     return out
 
@@ -938,7 +942,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 b2 = bench_map(k2, ticker, group, res, start, end, eth) if k2 else None
                 r1 = bench_map(k1, ticker, group, res, start, end, eth, rets=True) if (comp(k1) and res == "1D") else None   # daily: the composite's return stream (null days skipped, as the browser did); W/M: level ratio = the bucket return
                 r2 = bench_map(k2, ticker, group, res, start, end, eth, rets=True) if (k2 and comp(k2) and res == "1D") else None
-                vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2))
+                vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2, date1=comp(k1), date2=bool(k2 and comp(k2))))
             else:
                 if sessions is None:
                     sessions = _session_bars(ticker, group)
