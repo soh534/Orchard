@@ -2554,6 +2554,25 @@ const _indS = lazyStore(                              // THE indicator source (L
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
+const _profS = lazyStore(                             // THE profile source (L2): the volume-at-price / impact / $@VWAP profile of the visible candles (out of the minutes or sessions beneath them) and the positioning-ledger family — server-computed (viz/profiles.py) for the SAME series a candle entry holds; the browser draws the bins, computes nothing. Keyed by the visible range and the rendering parameters (nbins, $ toggle, ⇄, the ledger's dollar step)
+  (tk, res, a, b, eth, src, gran, i0, i1, nbins, dollar, inv, dstep, daily2) => "/profile?" + seriesQuery(tk, res, a, b, eth) + "&src=" + src + "&gran=" + gran + "&i0=" + i0 + "&i1=" + i1 + "&nbins=" + nbins + "&dollar=" + (dollar ? 1 : 0) + "&inv=" + (inv ? 1 : 0) + (dstep ? "&dstep=" + dstep : "") + (daily2 ? "&daily2=1" : ""),
+  d => ({ profile: d.profile || null, profile2: d.profile2 || null }),
+  () => { _stockKey = ""; redrawStock(); },
+  { progress: true });                                // minute granularity over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
+const VP_MINUTE_MAX_SESSIONS = 130;                   // fetch economy, not a mode: a minute profile over more than ~6 months of sessions is not requested (zoom in, or use the session granularity) — the same bound the old client had
+function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the server request for the profile column: {args} for _profS, or {note} when it is not requested. `src` = what to compute, `gran` = out of what: minute / both / delta ask the minutes beneath the visible candles (the fine tick-rule split IS the minute one); walls / $@VWAP use the bars the chart is made of (minutes intraday, sessions on the daily family); daily = sessions; the ledgers = full daily history through the last visible candle's day, at the client's dollar step (the pixel law: row height == candle body width — a rendering PARAMETER, the server bins)
+  const sel = $("vpSrc").value, subDaily = bv.n > 0 && bv.candles[0].t != null;
+  const lb = vpLookback(), i1 = b, i0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a);   // profile lookback: the last N candles anchored at the right edge
+  const A = (bv.src && bv.src._args) || [bv.t, bv.res];
+  if (_isLedger(sel)) {
+    const dstep = _ledgerBinStep(inst, Math.max(0, a), b, b - a + 1);
+    return { args: [A[0], A[1], A[2], A[3], A[4], sel, "session", i0, i1, 64, false, false, dstep, false] };
+  }
+  const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
+  const gran = (sel === "minute" || sel === "both" || sel === "delta" || subDaily) ? "minute" : "session";
+  if (gran === "minute" && !subDaily && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
+  return { args: [A[0], A[1], A[2], A[3], A[4], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
+}
 const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
@@ -3946,175 +3965,7 @@ function candleTick() {                            // re-ask /candles while new 
 }
 setInterval(candleTick, 60000);                    // ~1 request/min per shown ticker, only while eligible
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { candleTick(); } });
-function computeProfile(bars, nbins, dollar) {    // volume-at-price histogram + POC + 70% value area; with o/c arrays, also a buy/sell split per bin. dollar: value each bin's shares AT ITS OWN PRICE (turnover-at-price) — same shape intraday, but on long windows over big movers the POC moves to where the MONEY traded, not where the most shares churned
-  const H = bars.h, L = bars.l, V = bars.v, O = bars.o, C = bars.c, n = H.length;
-  const split = !!(O && C);                       // sign each bar by its own direction (a bar-level tick rule: up bar = buy-initiated, down = sell-initiated)
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < n; i++) { if (H[i] > hi) { hi = H[i]; } if (L[i] < lo) { lo = L[i]; } }
-  if (!isFinite(lo) || hi <= lo) { return null; }
-  const step = (hi - lo) / nbins, bins = new Float64Array(nbins); let tot = 0, totB = 0, totS = 0;
-  const binsB = split ? new Float64Array(nbins) : null, binsS = split ? new Float64Array(nbins) : null;
-  for (let i = 0; i < n; i++) {
-    const v = V[i]; if (v == null) { continue; }
-    let b0 = Math.floor((L[i] - lo) / step), b1 = Math.floor((H[i] - lo) / step);
-    if (b0 < 0) { b0 = 0; } if (b1 > nbins - 1) { b1 = nbins - 1; }
-    const w = v / (b1 - b0 + 1);                  // uniform distribution of the bar's volume across [low,high]
-    let fB = 0.5;                                 // buy fraction: up bar -> 1, down bar -> 0, flat -> tie-break on the prior close (else 50/50)
-    if (split) {
-      if (O[i] != null && C[i] != null && C[i] !== O[i]) { fB = C[i] > O[i] ? 1 : 0; }
-      else if (i > 0 && C[i] != null && C[i - 1] != null && C[i] !== C[i - 1]) { fB = C[i] > C[i - 1] ? 1 : 0; }
-      totB += v * fB; totS += v * (1 - fB);
-    }
-    for (let b = b0; b <= b1; b++) { bins[b] += w; if (split) { binsB[b] += w * fB; binsS[b] += w * (1 - fB); } }
-    tot += v;
-  }
-  if (dollar) {                                    // scale every bin by its own price BEFORE POC/VA/max — the value area then holds 70% of the DOLLARS
-    tot = totB = totS = 0;
-    for (let b = 0; b < nbins; b++) {
-      const p = lo + (b + 0.5) * step;
-      bins[b] *= p; tot += bins[b];
-      if (split) { binsB[b] *= p; binsS[b] *= p; totB += binsB[b]; totS += binsS[b]; }
-    }
-  }
-  let poc = 0; for (let b = 1; b < nbins; b++) { if (bins[b] > bins[poc]) { poc = b; } }
-  let loI = poc, hiI = poc, acc = bins[poc]; const target = tot * 0.7;   // value area = 70% of volume around the POC
-  while (acc < target && (loI > 0 || hiI < nbins - 1)) {
-    const dn = loI > 0 ? bins[loI - 1] : -1, up = hiI < nbins - 1 ? bins[hiI + 1] : -1;
-    if (up >= dn) { hiI++; acc += bins[hiI]; } else { loI--; acc += bins[loI]; }
-  }
-  let mx = 0; for (let b = 0; b < nbins; b++) { if (bins[b] > mx) { mx = bins[b]; } }
-  return { bins: Array.from(bins), binsB: binsB && Array.from(binsB), binsS: binsS && Array.from(binsS),
-           totB, totS, dollar: !!dollar,
-           lo, hi, step, nbins, poc, vaLo: loI, vaHi: hiI, maxV: mx,
-           pocPrice: lo + (poc + 0.5) * step, vahPrice: lo + (hiI + 1) * step, valPrice: lo + loI * step };
-}
 function vpLookback() { const n = parseInt($("vpBars").value, 10); return (n > 0) ? n : 0; }   // profile lookback: restrict to the last N candles (0 = whole visible window)
-function computeImpactProfile(bars, nbins, inv) {  // impact-at-OPEN profile: each candle deposits at its OPEN-price bin. Bar LENGTH = |return| per DOLLAR of volume (Amihud illiquidity — price-level INVARIANT, so it isn't amplified at higher prices); dollar vol = per-bar VWAP × shares (close as fallback). inv follows the impact pane's ⇄ toggle: depth = 1/λ, long bar = WALL. Colored like the delta profile (green = buy-side $ dominated, red = sell-side; up bar = buy).
-  const H = bars.h, L = bars.l, V = bars.v, O = bars.o, C = bars.c, VW = bars.vw, n = O.length;
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < n; i++) { const h = H[i] != null ? H[i] : C[i], l = L[i] != null ? L[i] : C[i]; if (h != null && h > hi) { hi = h; } if (l != null && l < lo) { lo = l; } }
-  if (!isFinite(lo) || hi <= lo) { return null; }
-  const step = (hi - lo) / nbins, mvB = new Float64Array(nbins), dvB = new Float64Array(nbins);   // Σ|return| and Σ dollar-volume per bin
-  const buy = new Float64Array(nbins), sell = new Float64Array(nbins);
-  for (let i = 0; i < n; i++) {
-    const v = V[i]; if (v == null || v <= 0 || O[i] == null || C[i] == null || O[i] <= 0) { continue; }
-    let b = Math.floor((O[i] - lo) / step);        // anchor the whole candle at its OPEN price — impact registers where the move began
-    if (b < 0) { b = 0; } if (b > nbins - 1) { b = nbins - 1; }
-    const dv = (VW && VW[i] != null ? VW[i] : C[i]) * v;   // dollar volume ($M): per-bar VWAP × shares (close fallback)
-    const up = C[i] > O[i] || (C[i] === O[i] && i > 0 && C[i - 1] != null && C[i] > C[i - 1]);   // tick rule: up bar = buy-initiated (same as the delta profile)
-    dvB[b] += dv; mvB[b] += Math.abs(C[i] / O[i] - 1); if (up) { buy[b] += dv; } else { sell[b] += dv; }
-  }
-  const bins = new Array(nbins).fill(0), binsB = new Array(nbins).fill(0), binsS = new Array(nbins).fill(0);
-  let mx = 0, poc = 0;
-  for (let b = 0; b < nbins; b++) {
-    if (dvB[b] > 0) {                              // λ = |return| per dollar traded; inv (depth) = dollars absorbed per unit of |return| — long bar flips meaning: vacuum <-> WALL
-      bins[b] = inv ? (mvB[b] > 0 ? dvB[b] / mvB[b] : 0) : mvB[b] / dvB[b];   // a bin whose every candle moved 0 has unmeasurable depth — shown empty, not infinite
-      binsB[b] = buy[b]; binsS[b] = sell[b];
-    }
-    if (bins[b] > mx) { mx = bins[b]; poc = b; }
-  }
-  if (mx <= 0) { return null; }
-  return { bins, binsB, binsS, lo, hi, step, nbins, poc, maxV: mx, impact: true, inv: !!inv, pocPrice: lo + (poc + 0.5) * step };
-}
-function computeVwapDollarProfile(bars, nbins) {   // turnover-at-VWAP: each candle's WHOLE dollar volume (VWAP × shares) deposits AT ITS OWN VWAP price — candle-anchored, no range smearing: the map of where the money's average prints sit. Winner-colored per level (buy vs sell dollars, bar-direction tick rule); gold POC + 70% value area of DOLLARS. Scale = the full high-low range, so it overlays the chart 1:1.
-  const H = bars.h, L = bars.l, V = bars.v, O = bars.o, C = bars.c, VW = bars.vw, n = V.length;
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < n; i++) { const h = H[i] != null ? H[i] : C[i], l = L[i] != null ? L[i] : C[i]; if (h != null && h > hi) { hi = h; } if (l != null && l < lo) { lo = l; } }
-  if (!isFinite(lo) || hi <= lo) { return null; }
-  const step = (hi - lo) / nbins, bins = new Float64Array(nbins), binsB = new Float64Array(nbins), binsS = new Float64Array(nbins);
-  let tot = 0, totB = 0, totS = 0;
-  for (let i = 0; i < n; i++) {
-    const v = V[i]; if (v == null || v <= 0) { continue; }
-    const p = (VW && VW[i] != null && VW[i] > 0) ? VW[i] : C[i];   // the candle's VWAP; close fallback where a feed lacks vw
-    if (p == null || p <= 0) { continue; }
-    let b = Math.floor((p - lo) / step); if (b < 0) { b = 0; } if (b > nbins - 1) { b = nbins - 1; }
-    const dv = p * v;
-    const up = (O[i] != null && C[i] != null && C[i] !== O[i]) ? C[i] > O[i]
-             : (i > 0 && C[i] != null && C[i - 1] != null ? C[i] > C[i - 1] : true);
-    bins[b] += dv; if (up) { binsB[b] += dv; totB += dv; } else { binsS[b] += dv; totS += dv; }
-    tot += dv;
-  }
-  let poc = 0, mx = 0; for (let b = 0; b < nbins; b++) { if (bins[b] > mx) { mx = bins[b]; poc = b; } }
-  if (mx <= 0) { return null; }
-  let loI = poc, hiI = poc, acc = bins[poc]; const target = tot * 0.7;
-  while (acc < target && (loI > 0 || hiI < nbins - 1)) {
-    const dn = loI > 0 ? bins[loI - 1] : -1, up2 = hiI < nbins - 1 ? bins[hiI + 1] : -1;
-    if (up2 >= dn) { hiI++; acc += bins[hiI]; } else { loI--; acc += bins[loI]; }
-  }
-  return { bins: Array.from(bins), binsB: Array.from(binsB), binsS: Array.from(binsS), totB, totS, dollar: true, winner: true,
-           lo, hi, step, nbins, poc, vaLo: loI, vaHi: hiI, maxV: mx,
-           pocPrice: lo + (poc + 0.5) * step, vahPrice: lo + (hiI + 1) * step, valPrice: lo + loI * step };
-}
-function computeFlowLedger(inst, sb, nbins, net, dScale) { // the positioning-ledger family, cumulative from the FIRST BAR OF DATA through the window's right edge. Every daily candle deposits its dollar volume (VWAP × shares) at its VWAP level, green if it closed up, red if down. net=false ("$ ledger (all time)"): JUST-ADDS — cumulative buy/sell effort, nothing ever removed. net="path"/"far": before depositing, the candle SPENDS its dollar budget consuming the OPPOSITE color (stop-sweep path order, or max-pain farthest-first) — only the RESIDUAL deposits at its VWAP. dScale: volume-units multiplier (1e6 for daily data.js volumes-in-millions, 1 for raw intraday shares) so every $ readout is in true dollars.
-  const H = inst.h, L = inst.l, V = inst.vol, O = inst.o, C = inst.px, VW = inst.vw;
-  const last = C.length - 1;
-  let lo = Infinity, hi = -Infinity;                // GRID over the FULL history (not just through sb): bin boundaries and the horizontal scale stay put while scrubbing the viewing date
-  for (let i = 0; i <= last; i++) { const h = H && H[i] != null ? H[i] : C[i], l = L && L[i] != null ? L[i] : C[i]; if (h != null && h > hi) { hi = h; } if (l != null && l < lo) { lo = l; } }
-  if (!isFinite(lo) || !(lo > 0) || hi <= lo) { return null; }
-  // LINEAR (constant-DOLLAR) bins: the price axis is linear, so only constant-$ bins render at a
-  // CONSTANT PIXEL THICKNESS — log bins looked 10× fatter at the top of a wide pane than the bottom
-  // (the VCX complaint). The $ step comes from the CALLER's view (≈ one candle-slot of pixels),
-  // quantized so pans/scrubs keep the grid; default ≈ 120 bins over the full range.
-  let step = (typeof nbins === "number" && nbins > 0) ? nbins : (hi - lo) / 120;   // callers pass the DOLLAR step in the nbins slot
-  nbins = Math.ceil((hi - lo) / step) + 1;
-  if (nbins > 3000) { nbins = 3000; step = (hi - lo) / (nbins - 1); }   // perf cap: off-pane bins are skipped at render, but arrays and sweeps scale with nbins
-  if (nbins < 2) { nbins = 2; step = (hi - lo) / (nbins - 1); }   // degenerate-math floor ONLY — a young stock on a short pane legitimately fits its whole history in a few rows, and forcing more (the old 8-bin floor) silently shrank the step and broke the row-height == candle-body contract
-  const bins = new Float64Array(nbins), binsB = new Float64Array(nbins), binsS = new Float64Array(nbins);
-  const peaks = new Float64Array(nbins);            // each bin's MAX value ever reached across ALL history — the stable normalization: a shelf being eaten LOOKS like shrinking instead of rescaling everything else
-  const clampB = b => Math.max(0, Math.min(nbins - 1, b));
-  const binOf = p2 => clampB(Math.floor((p2 - lo) / step));
-  let totB = 0, totS = 0, snap = null;
-  for (let i = 0; i <= last; i++) {
-    const v = V && V[i], p = (VW && VW[i] != null && VW[i] > 0) ? VW[i] : C[i];
-    if (v != null && v > 0 && p != null && p > 0) {
-      const up = (O && O[i] != null && C[i] != null && C[i] !== O[i]) ? C[i] > O[i]
-               : (i > 0 && C[i] != null && C[i - 1] != null ? C[i] > C[i - 1] : true);
-      let budget = p * v * (dScale || 1);
-      if (net === "both") {                        // 2-SIDED: every trade HAS a buyer and a seller — HALF the candle's dollars deposit LONG and half SHORT at its VWAP, no netting, no aggressor guess. The mass column is total turnover at each level; the P&L column marks BOTH cohorts against the viewing price (symmetric max-pain view).
-        const bb = binOf(p), half = budget / 2;
-        bins[bb] += budget; binsB[bb] += half; binsS[bb] += half; totB += half; totS += half;
-        if (bins[bb] > peaks[bb]) { peaks[bb] = bins[bb]; }
-        if (i === sb) { snap = { bins: Array.from(bins), binsB: Array.from(binsB), binsS: Array.from(binsS), totB, totS }; }
-        continue;
-      }
-      if (net === "far") {                         // MAX-PAIN ordering: the candle's dollars offset the opposite color at the FARTHEST price levels first, wherever they sit (no path restriction — a short from $40 can cover at $70 without price revisiting $40; the deepest-underwater capitulate first)
-        const oppo = up ? binsS : binsB, bb = binOf(p);
-        let loB = 0, hiB = nbins - 1;
-        while (budget > 0 && loB <= hiB) {
-          while (loB <= hiB && oppo[loB] <= 0) { loB++; }
-          while (hiB >= loB && oppo[hiB] <= 0) { hiB--; }
-          if (loB > hiB) { break; }
-          const b = (bb - loB >= hiB - bb) ? loB : hiB;   // whichever occupied end is farther from the candle's VWAP
-          const eat = Math.min(budget, oppo[b]);
-          oppo[b] -= eat; bins[b] -= eat; budget -= eat; if (up) { totS -= eat; } else { totB -= eat; }
-        }
-      } else if (net) {                            // PATH ordering: sweep from the OPEN toward the close-side extreme, eating the opposite color in stop-trigger order (far-side wick ignored: can't stop anyone out at prices the move never took)
-        const o = (O && O[i] != null) ? O[i] : p;
-        const ext = up ? ((H && H[i] != null) ? H[i] : Math.max(o, p)) : ((L && L[i] != null) ? L[i] : Math.min(o, p));
-        const b0 = binOf(o), b1 = binOf(ext);
-        const oppo = up ? binsS : binsB, dir = up ? 1 : -1;
-        for (let b = b0; (up ? b <= b1 : b >= b1) && budget > 0; b += dir) {
-          const eat = Math.min(budget, oppo[b]);
-          if (eat > 0) { oppo[b] -= eat; bins[b] -= eat; budget -= eat; if (up) { totS -= eat; } else { totB -= eat; } }
-        }
-      }
-      if (budget > 0) {
-        const bb = binOf(p);
-        bins[bb] += budget; if (up) { binsB[bb] += budget; totB += budget; } else { binsS[bb] += budget; totS += budget; }
-        if (bins[bb] > peaks[bb]) { peaks[bb] = bins[bb]; }
-      }
-    }
-    if (i === sb) { snap = { bins: Array.from(bins), binsB: Array.from(binsB), binsS: Array.from(binsS), totB, totS }; }   // the ledger's state AT the viewing date; the loop continues so peaks cover the whole timeline
-  }
-  if (!snap) { return null; }
-  let poc = 0, mx = 0; for (let b = 0; b < nbins; b++) { if (snap.bins[b] > mx) { mx = snap.bins[b]; poc = b; } }
-  if (mx <= 0) { return null; }
-  let refPx = null;                                  // the viewing-edge close: the mark price for the per-level P&L column (net ledgers only)
-  for (let k = sb; k >= 0 && refPx == null; k--) { if (C[k] != null) { refPx = C[k]; } }
-  return { bins: snap.bins, binsB: snap.binsB, binsS: snap.binsS, totB: snap.totB, totS: snap.totS, peaks: Array.from(peaks), dollar: true, pnl: true, both: net === "both", refPx, tag: (net === "far" ? "net·far · " : net === "both" ? "2-sided losers · " : net ? "net · " : "") + "all history",
-           lo, hi, step, nbins, poc, maxV: mx, pocPrice: null };   // pocPrice null: no gold POC line/label on the ledgers; LINEAR bins -> the renderer's plain lo+bn*step path applies, every bar the same pixel thickness
-}
-function _ledgerMode(src) { return src === "flownet" ? "path" : src === "flownetfar" ? "far" : src === "flowboth" ? "both" : false; }   // the four ledger flavors share one engine
 function _isLedger(src) { return src === "flow" || src === "flownet" || src === "flownetfar" || src === "flowboth"; }
 function _ledgerBinStep(inst, a2, b2, nBars) {     // bin DOLLAR-step sized so one ledger row's pixel height == the CANDLE BODY's pixel width, exactly — same axis, same body formula as the renderer. Fine geometric quantization (±3%, invisible at body scale) keeps the grid still while the axis drifts a little during scrubs; y-lock makes it exact and frozen.
   let vLo = Infinity, vHi = -Infinity;             // the y-domain plotPane will fit: the visible bars' full high-low range
@@ -4133,15 +3984,6 @@ function _ledgerBinStep(inst, a2, b2, nBars) {     // bin DOLLAR-step sized so o
   const raw = bw * (vHi - vLo) / Math.max(1, H - 28);                           // dollars per bw pixels on this axis — EXACT mirror of plotPane's plot height (a 50px safety floor here made rows 14% thinner than bodies on short panes)
   const lr = Math.log(1.06);
   return Math.exp(Math.round(Math.log(raw) / lr) * lr);
-}
-function _profileOf(slice, nbins) {                // vpSrc dispatch: walls -> impact λ/depth (follows ⇄), $ @ VWAP -> turnover-at-VWAP, else volume-at-price (shares, or $ per the volume pane's toggle). "$ ledger" is dispatched at the call sites — it needs full history + the window END, not a slice.
-  const src = $("vpSrc").value;
-  return src === "walls" ? computeImpactProfile(slice, nbins, _impactInv)
-       : src === "vwapd" ? computeVwapDollarProfile(slice, nbins)
-                         : computeProfile(slice, nbins, $("volDollar").checked);
-}
-function _vpDayStart(bars) {                       // first minute index for each ET date (to slice a cached window to a daily sub-range)
-  const m = {}; for (let i = 0; i < bars.t.length; i++) { const d = _etParts(bars.t[i]).date; if (m[d] === undefined) { m[d] = i; } } return m;
 }
 const _etFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 const _etOff = new Map();                          // UTC hour-bucket -> ET offset in minutes; DST flips on an hour boundary, so one Intl call covers the whole bucket
@@ -4772,8 +4614,23 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   if (ind && ind.vlines && ind.vlines.length) { priceOpts.vlines = ind.vlines; }
   if (ind && ind.trades && ind.trades.length) { priceOpts.trades = ind.trades; }
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
-  _spx = plotPane($("priceChart"), a, b, priceOpts);
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
+  if ($("showVP").checked && hasVol && b >= 0) {    // THE PROFILE COLUMN: the server's bins for the visible candles (viz/profiles.py), drawn in the right-hand gutter; a ledger's dollar step is the client's pixel law
+    const rq = profileRequest(t, bv, inst, a, b);
+    if (rq.note) { priceOpts.vpLoading = rq.note; }
+    else {
+      const pe = _profS.ensure(...rq.args);
+      if (pe.loading) { priceOpts.vpLoading = "loading profile…" + (pe.prog ? " (" + pe.prog.done + "/" + pe.prog.total + " months)" : ""); }
+      else if (pe.err) { priceOpts.vpLoading = "profile: " + pe.err; }
+      else if (pe.profile) {
+        priceOpts.profile = pe.profile; priceOpts.profile2 = pe.profile2;
+        priceOpts.profileDelta = $("vpSrc").value === "delta" || _isLedger($("vpSrc").value);   // split each bar into buy-initiated (green) / sell-initiated (red); the ledgers use the same dim-total + net-overlay reading
+        if (_isLedger($("vpSrc").value)) { window.__lastLedger = { step: pe.profile.step, nbins: pe.profile.nbins, at: window.__lbsHW, win: a + "-" + b }; }   // observability for the geometry contract check
+      }
+    }
+    priceOpts.rGutter = true;                       // split layout: profile in its own right column, all panes aligned
+  }
+  _spx = plotPane($("priceChart"), a, b, priceOpts);
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];   // the series address of the bars drawn (tk, res[, start, end, eth]) — companion panes and the off-exchange split mirror it
   let onExch = null, offexNote = null, offexProg = null;   // OFF-EXCHANGE cap (daily family): the server's per-day split, requested for the VISIBLE days (the minute months it needs are fetched cold once), landed on bv by date
   if (hasVol && !subDaily && b >= 0) {
