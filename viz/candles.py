@@ -204,14 +204,14 @@ def group_index(ds, tickers, set_kind="sp500", floor=50e6):
     return out
 
 
-def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
-    """Candles for a group index at a daily-family res: CLOSES ONLY. An average has no open, high, low
-    or volume — those are unknown, and unknown is not zero and not "= close": o/h/l/v/vw are null, so
-    the client draws the series as a line instead of fabricated dojis. 1W/1M: c = the last level of
-    the bucket (bucketed through the ONE bucketer, on the closes)."""
-    dates = ds["dates"]
+def closes_candles(dates, levels, res, start=None, end=None):
+    """CLOSES-ONLY candles for a derived daily series (a group index, an own-moves residual path): levels =
+    [(di, level)] on the dataset calendar. A derived close has no open, high, low or volume — those are
+    unknown, and unknown is not zero and not "= close": o/h/l/v/vw are null, so the client draws the
+    series as a line instead of fabricated dojis. 1W/1M: c = the last level of the bucket, through the ONE
+    bucketer with the same Monday-week / calendar-month keys every daily-family candle uses."""
     bars = []
-    for di, lvl in group_index(ds, tickers, set_kind, floor):
+    for di, lvl in levels:
         d = dates[di]
         if (start and d < start) or (end and d > end):
             continue
@@ -220,6 +220,11 @@ def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
     for c in out:
         c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
     return out
+
+
+def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
+    """Candles for a group index at a daily-family res: closes only (closes_candles)."""
+    return closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor), res, start, end)
 
 
 def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):

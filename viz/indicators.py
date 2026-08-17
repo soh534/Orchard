@@ -994,15 +994,24 @@ from pathlib import Path as _Path
 _SUBS = _Path(__file__).resolve().parent / "subsectors.json"   # ONE curated map, the browser loads the same file at boot
 
 
+def subsector_map(groups):
+    """ticker -> (group name, members) over the curated groups. A ticker in TWO groups is a curation error, not a
+    tie to break (the browser's SUBSEC_OF silently kept the LAST group; the server refuses the ambiguity)."""
+    out = {}
+    for name, members in groups.items():
+        for t in members:
+            if t in out and out[t][0] != name:
+                raise ValueError(f"subsectors.json: {t} is in two groups ({out[t][0]!r} and {name!r})")
+            out[t] = (name, members)
+    return out
+
+
 def subsector_of(ticker):
     try:
         g = _json.loads(_SUBS.read_text(encoding="utf-8")).get("groups", {})
     except Exception:
         return None, []
-    for name, members in g.items():
-        if ticker in members:
-            return name, members
-    return None, []
+    return subsector_map(g).get(ticker, (None, []))
 
 
 def sector_members(ds, sector, set_kind, floor):
