@@ -1,25 +1,27 @@
 """The CO-MOVE STRUCTURE and the OWN-MOVES lenses, server-side ([[server-computes-client-renders]]).
 
-Ports, line for line and bit-exact, the browser's
-  _cmvCompute(wa, wb)   (viz/index.html ~4421)  -> structure(U, wa, wb): the residual-correlation matrix over the
-                        S&P members that priced through [wa..wb], the average-linkage dendrogram cut at CLU_CUT
-                        (broad clusters, cName) and CLU_TIGHT (tight cores, tName), the deterministic Louvain
-                        communities on the >= PAIR_CUT graph (mName), medoid names, the drawing edges;
-  _clusterUniverse      (~3122) + _pitGrid/_pitKey -> vintages(U): the point-in-time peer vintages (a fixed grid
-                        of absolute bar indices, LENS_STRIDE apart, each a LENS_LOOK-bar clustering);
-  ownInst / _ownAllFactors / _pitInst / _pairInst (~3000-3390) -> own_series(U, tk, kind): the closes-only residual
-                        price path for kind = rspy | rall | rclu | rpair, anchored exactly as the JS anchors it.
+Ported, line for line and bit-exact, from the browser's JS (deleted from viz/index.html 2026-08-18 after the
+in-page parity harness matched every value; the recorded fixture in viz/parity.js "comove/own" pins them now):
+  _cmvCompute(wa, wb)   -> structure(U, wa, wb): the residual-correlation matrix over the S&P members that
+                        priced through [wa..wb], the average-linkage dendrogram cut at CLU_CUT (broad clusters,
+                        cName) and CLU_TIGHT (tight cores, tName), the deterministic Louvain communities on the
+                        >= PAIR_CUT graph (mName), medoid names, the drawing edges, the colored anchor angles;
+  _clusterUniverse + _pitGrid/_pitKey -> vintages(U): the point-in-time peer vintages (a fixed grid of absolute
+                        bar indices, LENS_STRIDE apart, each a LENS_LOOK-bar clustering);
+  ownInst / _ownAllFactors / _pitInst / _pairInst -> own_series(U, tk, kind): the closes-only residual price path
+                        for kind = rspy | rall | rclu | rpair, anchored exactly as the JS anchored it; served as
+                        candles through candles.candles(..., own=kind) — the ONE candle path, so /candles,
+                        /indicators and the Signal test all read the same own series.
 
-Arithmetic order is the JS's: sequential sums where the JS accumulates (np.add.accumulate, never a pairwise
+Arithmetic order is the JS's: sequential sums where the JS accumulated (np.add.accumulate, never a pairwise
 np.sum), Float32Array storage reproduced by rounding through float32 (comparisons stay in double), Math.log
 reproduced by a port of fdlibm's log (V8's ieee754::log — the UCRT log differs in the last bit on ~1% of
 inputs, measured), Number.prototype.toFixed reproduced (exact-decimal, ties away from zero).
 
-Every free parameter is the JS's, under the JS's name (the block at index.html ~3102, "no magic numbers").
-Caches: the vintages on disk under .local/cache/comove (keyed by the CONTENT of the window they cluster —
-tickers + the px slice — so a rebuilt dataset can never read a stale vintage), the structure per (dataset,
-window) on disk + memory. The JS stays in index.html as the parity ORACLE (viz/parity.js "comove/own");
-its deletion is the next increment.
+Every free parameter is the JS's, under the JS's name ("no magic numbers"). Caches: the vintages on disk under
+.local/cache/comove (keyed by the CONTENT of the window they cluster — tickers + the px slice — so a rebuilt
+dataset can never read a stale vintage), the structure per (dataset, window) on disk + memory, the own series
+per (dataset, ticker, lens) in memory.
 """
 
 import base64
@@ -868,7 +870,7 @@ def own_rclu(U, base, t, vints):
     the first residual (gaps left None). -> {px, first, betas, clu, pit} or {none}."""
     tl = pit_timeline(U, vints, t)
     if not tl:
-        return {"none": "nomember" if not any(s["t"] == t for s in U["stocks"]) else "no vintage ever clustered " + t + " with >= " + str(LENS_MIN_PEERS) + " peers"}
+        return {"none": (NOMEMBER if not any(s["t"] == t for s in U["stocks"]) else "no vintage ever clustered " + t + " with >= " + str(LENS_MIN_PEERS) + " peers")}
     px = base["px"]; N = len(px)
     rs = _simple_rets(px)
     rr = [None] * N; betaAt = [None] * N; vintOf = [-1] * N
@@ -975,16 +977,23 @@ def own_rpair(U, base, t):
 
 
 OWN_KINDS = ("rspy", "rall", "rclu", "rpair")
+NOMEMBER = "not an S&P 500 member: ÷cluster discovers peers by clustering the members-only universe (ETFs and baskets are factors, not peers), so a non-member has no peer group to divide out"   # the plain sentence the browser shows (the JS badge's wording); nothing is substituted for it
+_OWN = {}                                              # (universe, ticker, lens) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums)
 
 
 def own_series(U, tk, kind, progress=None):
     """The closes-only own-moves path of tk under lens `kind` (rspy | rall | rclu | rpair): {kind, t, px (full
     calendar, None where undefined), first, betas, + the lens's metadata (rall: use3/betaAt; rclu: clu/pit;
-    rpair: pair)} — or {kind, t, none: <why>} when the JS returns null (the browser then shows the raw closes
-    and says why). Intraday has no own-moves: the caller refuses it, this never fabricates one."""
+    rpair: pair)} — or {kind, t, none: <why>} when the lens is UNDEFINED for the name (the browser then shows
+    that reason; nothing is fabricated). Intraday has no own-moves: the caller refuses it. Memoized per
+    (universe, ticker, lens)."""
     tk = tk.upper().replace(".", "-")
     if kind not in OWN_KINDS:
         raise ValueError(f"unknown own-moves lens {kind!r} (rspy|rall|rclu|rpair)")
+    key = f"{_u_key(U)}|{tk}|{kind}"
+    hit = _OWN.get(key)
+    if hit is not None:
+        return hit
     base = base_record(U, tk)
     if base is None or not base.get("px"):
         raise ValueError(f"{tk}: not in the dataset")
@@ -997,21 +1006,42 @@ def own_series(U, tk, kind, progress=None):
     else:
         r = own_rpair(U, base, tk)
     r["kind"] = kind; r["t"] = tk
+    if len(_OWN) >= 32:
+        _OWN.pop(next(iter(_OWN)))
+    _OWN[key] = r
     return r
 
 
-def own_candles(U, tk, kind, res, start=None, end=None, progress=None):
-    """/candles?own=<kind>: the own path as CLOSES-ONLY candles through candles.closes_candles — the same
-    resampler (1W Monday-week / 1M calendar-month keys) every daily-family candle rides. Intraday res is an
-    error: dividing daily benchmarks into minute bars would fake precision. -> (rows, own_meta)."""
+def lens_universe():
+    """The ONE peer universe of every lens and of the co-move structure: engine.universe() — the S&P members'
+    survivorship-masked records + SPY (the browser's `stocks` / INSTR / BENCH.SPY)."""
+    return E.universe()
+
+
+def own_candles(tk, kind, res, start=None, end=None, progress=None, U=None):
+    """candles.candles(tk, res, own=kind): the own path as CLOSES-ONLY candles through candles.closes_candles —
+    the same resampler (1W Monday-week / 1M calendar-month keys) every daily-family candle rides — carrying the
+    stock's RAW session volume (a fact of the sessions the path rides on; o/h/l/vw stay null: a residual has
+    no intrabar truth). Intraday res is an error: dividing daily benchmarks into minute bars would fake
+    precision. An undefined lens (own_meta(...)['none']) serves NO candles."""
     if res not in _c.DAILY_RES:
         raise ValueError("own-moves are daily-family only (1D/1W/1M): a residual has no intrabar truth")
+    if U is None:
+        U = lens_universe()
     r = own_series(U, tk, kind, progress)
-    px = r.pop("px", None)
+    px = r.get("px")
     if px is None:
-        return [], r
-    rows = _c.closes_candles(U["dates"], [(i, v) for i, v in enumerate(px) if v is not None], res, start, end)
-    return rows, r
+        return []
+    base = base_record(U, r["t"])
+    return _c.closes_candles(U["dates"], [(i, v) for i, v in enumerate(px) if v is not None], res, start, end, vols=base.get("vol"))
+
+
+def own_meta(tk, kind, U=None):
+    """The lens's metadata for the header badge / crosshair (everything own_series returns but the path):
+    {kind, t, first, betas, none?, rall: use3/betaAt, rclu: clu/pit, rpair: pair}."""
+    if U is None:
+        U = lens_universe()
+    return {k: v for k, v in own_series(U, tk, kind).items() if k != "px"}
 
 
 # ================================================================ rigs (python viz/comove.py) ============
@@ -1108,6 +1138,14 @@ def _selftest():
     # (1c) the medoid rule by construction: 3 names where X correlates 0.9 with both others and they 0.5 with each other
     Cx = np.array([[1, .9, .9], [.9, 1, .5], [.9, .5, 1]])
     chk("medoid = the member with the highest mean corr (X), avg 0.9", _medoid([1, 0, 2], Cx) == (0, 0.9))
+    # (1d) Louvain ANTI-CHAINING by construction (the browser's 15n rig, moved here with the algorithm): two 3-cliques at 0.9
+    # joined by ONE 0.5 bridge must stay TWO communities — chaining was the reason the dendrogram was rejected for the lens;
+    # and the same matrix twice -> the identical partition (determinism is load-bearing: both machines must agree)
+    R6 = np.eye(6)
+    for a2, b2, v2 in [(0, 1, .9), (0, 2, .9), (1, 2, .9), (3, 4, .9), (3, 5, .9), (4, 5, .9), (2, 3, .5)]:
+        R6[a2, b2] = R6[b2, a2] = v2
+    l1 = _louvain(R6, 6, PAIR_CUT, CLU_RESOLUTION).tolist(); l2 = _louvain(R6, 6, PAIR_CUT, CLU_RESOLUTION).tolist()
+    chk("Louvain: two bridged 3-cliques stay TWO communities (no chaining), deterministic", l1[0] == l1[1] == l1[2] and l1[3] == l1[4] == l1[5] and l1[0] != l1[3] and l1 == l2, str(l1))
 
     # (2) cluster_universe + PIT timeline: 24 names, 3 factor groups of 8; group 1 = names 0-7.
     N = 400
@@ -1144,7 +1182,7 @@ def _selftest():
     # (2c) N03 (= f1 + small noise) against its seven groupmates: beta ~1; a name outside the universe -> nomember
     r4 = own_series(U2, "N03", "rclu")
     chk("N03 rclu: series exists, anchor is N03's real close, beta ~1 (its peers ARE its factor)", r4.get("px") is not None and abs(r4["betas"][0] - 1) < 0.1 and r4["px"][r4["first"] - 1] == PXl[3][r4["first"] - 1], str(r4.get("betas")))
-    chk("a name outside the members universe: nomember", own_series(_rig_universe(names, PXl, spy=path(f1)), "SPY", "rclu").get("none") == "nomember")
+    chk("a name outside the members universe: undefined, said plainly", own_series(_rig_universe(names, PXl, spy=path(f1)), "SPY", "rclu").get("none") == NOMEMBER)
 
     # (3) rpair by construction: group 1 IDENTICAL (so S's eight co-movers carry equal weights and their weighted
     # return IS the composite), S = 2 x that return -> beta 2, path flat; the series starts at bar 61: 30 sessions
@@ -1184,14 +1222,19 @@ def _selftest():
     r9 = own_series(U7, "XH", "rall")
     chk("÷all of XH: betas (1.00, 0.50), flat", r9.get("betas") == [1.0, 0.5] and all(abs(v / Xh[0] - 1) < 1e-9 for v in r9["px"] if v is not None), str(r9.get("betas")))
     chk("÷all of a name with no sector composite (SPY itself): undefined, never fabricated", own_series(U7, "SPY", "rall").get("none", "").startswith("÷all"))
-    wk = own_candles(U7, "X", "rspy", "1W")[0]
-    chk("closes-only candles through the ONE resampler: 1W buckets the own path (c only, o/h/l/v/vw None), 5 sessions per full week",
-        len(wk) > 10 and all(c["o"] is None and c["v"] is None and c["c"] is not None for c in wk) and wk[1]["di"] - wk[1]["diStart"] == 4)
+    wk = own_candles("X", "rspy", "1W", U=U7)
+    chk("closes-only candles through the ONE resampler: 1W buckets the own path (c only, o/h/l/vw None), 5 sessions per full week, v = the week's RAW volume (5 x 1.0 in the rig)",
+        len(wk) > 10 and all(c["o"] is None and c["vw"] is None and c["c"] is not None for c in wk) and wk[1]["di"] - wk[1]["diStart"] == 4 and wk[1]["v"] == 5.0 and wk[1]["c"] == r7["px"][wk[1]["di"]])
+    dy = own_candles("X", "rspy", "1D", U=U7)
+    chk("1D own candles: one per own bar, v = the day's raw volume, c = the own path", len(dy) == sum(1 for v in r7["px"] if v is not None) and all(c["v"] == 1.0 and c["c"] == r7["px"][c["di"]] for c in dy))
+    _OWN.clear()
+    chk("own_meta: the lens metadata without the path (kind/t/first, no px)", (lambda m: m["kind"] == "rspy" and m["t"] == "X" and m["first"] == 0 and "px" not in m)(own_meta("X", "rspy", U=U7)))
     try:
-        own_candles(U7, "X", "rspy", "5m"); bad = False
+        own_candles("X", "rspy", "5m", U=U7); bad = False
     except ValueError:
         bad = True
     chk("intraday own-moves = an error, never a fabrication", bad)
+    chk("an undefined lens serves NO candles (rall of SPY: no sector composite)", own_candles("SPY", "rall", "1D", U=U7) == [] and own_meta("SPY", "rall", U=U7).get("none", "").startswith("÷all"))
     # (7) the subsector map: a ticker in two groups is refused (the JS's SUBSEC_OF kept the LAST group silently)
     m = I.subsector_map({"a": ["X", "Y"], "b": ["Z"]})
     chk("subsector_map: unique tickers resolve to their group", m["X"][0] == "a" and m["Z"][0] == "b" and m["X"][1] == ["X", "Y"])
@@ -1215,5 +1258,6 @@ if __name__ == "__main__":
         t0 = time.time(); v = vintages(U, progress=lambda d, t: print(f"  vintage {d}/{t} {time.time() - t0:.1f}s") if d % 10 == 0 else None); print(f"vintages: {len(v)} in {time.time() - t0:.1f}s")
         for k in OWN_KINDS:
             t0 = time.time(); r = own_series(U, "MSFT", k); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
+            t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
         sys.exit(0)
     sys.exit(0 if _selftest() else 1)

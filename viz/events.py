@@ -206,7 +206,7 @@ def earn_events(ticker, cands, res, eth="0"):
         except Exception:
             q = []
         g = fundq.guidance(ticker)
-        close_of = {c["date"]: c["c"] for c in (cands if res == "1D" else _c.candles(ticker, "1D"))}   # the reaction day's DAILY close, whatever the shown resolution
+        close_of = {c["date"]: c["c"] for c in _c.candles(ticker, "1D")}   # the reaction day's RAW daily close, whatever the shown resolution or lens — a P/E is a real-price fact (on an own-moves chart the drawn closes are residual dollars; a P/E off them would be a fake multiple)
         claimed = set(); MAXLAG = 140
         for d in sorted(tpos):
             best = None

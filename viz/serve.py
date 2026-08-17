@@ -397,18 +397,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
-            own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only), + the lens's metadata under "own"
+            own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
             try:
                 if own is not None:
-                    import comove as _cmv, engine as _eng
+                    import comove as _cmv
                     if not tk:
                         raise RuntimeError("no ticker")
-                    if res not in _candles.DAILY_RES:
-                        raise ValueError("own-moves are daily-family only (1D/1W/1M): a residual has no intrabar truth")
-                    set_kind = (q.get("set") or ["sp500"])[0]           # the lens's peer universe = the same set/floor contract /comove and group= honour
-                    floor = float((q.get("floor") or ["50000000"])[0])
-                    rows, meta = _cmv.own_candles(_eng.universe(set_kind, floor), tk, own, res, a, b, progress=prog)
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "own": meta}).encode(), code=200)
+                    rows = _candles.candles(tk, res, a, b, eth, own=own, progress=prog)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "own": _cmv.own_meta(tk, own)}).encode(), code=200)
                     return
                 if group is not None:
                     tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
@@ -475,6 +471,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             group = (q.get("group") or [None])[0]
             i0 = (q.get("i0") or [None])[0]               # the client's VISIBLE bar range, for window-relative specs (range VWAP): the server computes over exactly those bars
             i1 = (q.get("i1") or [None])[0]
+            own = (q.get("own") or [None])[0]             # the series' own-moves lens (same address as /candles?own=): the indicators run over the OWN closes
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (CMF fine over daily-family candles) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
@@ -489,8 +486,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not tk:
                     raise RuntimeError("no ticker")
                 with _minute_lock(tk):
-                    out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, progress=prog)
+                    out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
+            except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -512,6 +511,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             i0, i1 = g1("i0"), g1("i1")
             nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"; daily2 = g1("daily2", "0") == "1"
             dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
+            own = g1("own")                               # the series' own-moves lens (same address as /candles?own=): refused — volume-at-price is a raw-price fact and cannot sit on a residual axis
             job = g1("job")                               # progress for a cold minute fetch (minute granularity over daily-family candles)
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
@@ -523,8 +523,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not tk:
                     raise RuntimeError("no ticker")
                 with _minute_lock(tk):
-                    out = _prof.profile(src, gran, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog)
+                    out = _prof.profile(src, gran, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
+            except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -588,7 +590,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # THE STRATEGY ENGINE (L3): decisions + backtest + ledger for one strategy config, over the S&P
         # point-in-time universe (viz/engine.py — the browser's engine ported line for line; the panel and
         # the chart draw the returned bt/ledger). Cached per config + dataset mtime.
-        # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0[&ticker&spec&exec]
+        # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0[&ticker&spec&col&exec&i0&i1&own]
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
             import engine as _eng
@@ -600,7 +602,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
                        "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1", "exitStop": g1("exitStop", ""), "exitTime": int(g1("exitTime", "0") or 0), "exitCool": int(g1("exitCool", "0") or 0),
                        "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"),
-                       "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None}
+                       "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None,
+                       "own": g1("own") or None}                                                        # the Signal test's chip is computed over the chart's series: raw, or its own-moves lens
                 _eng.ensure_registry()
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])

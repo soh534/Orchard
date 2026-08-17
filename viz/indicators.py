@@ -1095,14 +1095,13 @@ def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, re
 
 
 # ---------------------------------------------------------------- landing day-based on candles ------
-def _session_bars(ticker, group):
+def _session_bars(ticker, group, own=None):
     """The daily SESSION series (whole life, unmasked) an indicator's day-unit runs over: the record's
-    daily bars, or a group's daily index (closes only)."""
-    ds = dq._load()
+    daily bars (or its own-moves path under `own` — the same series the candles hold), or a group's daily
+    index (closes only)."""
     if group is not None:
-        return _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D")
-    m = _c._rec(ds, ticker)
-    return _c.daily_bars(ds, m) if m else []
+        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], "1D")
+    return _c.candles(ticker, "1D", own=own)
 
 
 def _with_bench(bars, keyf, b1, b2, r1=None, r2=None, date1=False, date2=False):
@@ -1183,22 +1182,23 @@ NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sum
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
 
 
-def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None, progress=None):
+def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None, progress=None, own=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
-    inputs -> aligned by construction). Returns {"n", "cols": {spec[:fan]: [values]}}. i0/i1: the
-    client's visible bar range, for WINDOWED specs."""
+    inputs -> aligned by construction; `own` = the series' own-moves lens, forwarded to candles.candles so
+    an indicator over an own chart is computed over the own closes). Returns {"n", "cols": {spec[:fan]:
+    [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs."""
     ds = dq._load()
     if group is not None:
         cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end)
     else:
-        cands = _c.candles(ticker, res, start, end, eth)
+        cands = _c.candles(ticker, res, start, end, eth, own=own)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
     for spec_in in specs:
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
         if nd:
-            base = indicators([spec], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1)
+            base = indicators([spec], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1, own=own)
             for k, arr in base["cols"].items():
                 for _ in range(nd):
                     arr = _diff(arr)
@@ -1232,7 +1232,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2, date1=comp(k1), date2=bool(k2 and comp(k2))))
             else:
                 if sessions is None:
-                    sessions = _session_bars(ticker, group)
+                    sessions = _session_bars(ticker, group, own)
                 b1 = bench_map(k1, ticker, group, "1D", None, None, eth, sessions_dates=True)
                 b2 = bench_map(k2, ticker, group, "1D", None, None, eth, sessions_dates=True) if k2 else None
                 r1 = bench_map(k1, ticker, group, "1D", None, None, eth, sessions_dates=True, rets=True) if comp(k1) else None
@@ -1258,7 +1258,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             lo = max(0, (int(i0) if i0 is not None else 0) - warm)
             seg = cands[lo:hi + 1]
             if res in _c.DAILY_RES and seg and group is None:     # daily family: fetch the flow-attached candles for exactly this day span (the minute months it needs)
-                fl = _c.candles(ticker, res, seg[0].get("dateStart") or seg[0]["date"], seg[-1]["date"], eth, offex=True, progress=progress)   # cold minute months report progress (the client bar)
+                fl = _c.candles(ticker, res, seg[0].get("dateStart") or seg[0]["date"], seg[-1]["date"], eth, offex=True, progress=progress, own=own)   # cold minute months report progress (the client bar)
                 by = {c["date"]: c for c in fl}
                 seg = [dict(c, mfv=(by.get(c["date"]) or {}).get("mfv"), lit=(by.get(c["date"]) or {}).get("lit"), offExchFrac=(by.get(c["date"]) or {}).get("offExchFrac")) for c in seg]
             if name == "offex":                                   # a macro-event day is never "elevated": the mechanical closing auction, not accumulation
@@ -1272,7 +1272,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             vals = _run(spec, cands)
         else:
             if sessions is None:
-                sessions = _session_bars(ticker, group)
+                sessions = _session_bars(ticker, group, own)
             vals = _day_based(spec, cands, res, sessions)
         if fan:
             for k in fan:

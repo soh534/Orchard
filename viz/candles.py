@@ -204,12 +204,15 @@ def group_index(ds, tickers, set_kind="sp500", floor=50e6):
     return out
 
 
-def closes_candles(dates, levels, res, start=None, end=None):
+def closes_candles(dates, levels, res, start=None, end=None, vols=None):
     """CLOSES-ONLY candles for a derived daily series (a group index, an own-moves residual path): levels =
-    [(di, level)] on the dataset calendar. A derived close has no open, high, low or volume — those are
-    unknown, and unknown is not zero and not "= close": o/h/l/v/vw are null, so the client draws the
-    series as a line instead of fabricated dojis. 1W/1M: c = the last level of the bucket, through the ONE
-    bucketer with the same Monday-week / calendar-month keys every daily-family candle uses."""
+    [(di, level)] on the dataset calendar. A derived close has no open, high, low or VWAP — those are
+    unknown, and unknown is not zero and not "= close": o/h/l/vw are null, so the client draws the
+    series as a line instead of fabricated dojis. Volume: null for a group index (no such thing), but an
+    own-moves path is ONE stock's sessions and their traded volume is a raw fact — `vols` (full-calendar
+    per-di, None allowed) rides along: 1D = the day's, 1W/1M = the bucket's sum over the days that
+    priced (None when none did — unknown, never 0). 1W/1M: c = the last level of the bucket, through the
+    ONE bucketer with the same Monday-week / calendar-month keys every daily-family candle uses."""
     bars = []
     for di, lvl in levels:
         d = dates[di]
@@ -219,6 +222,9 @@ def closes_candles(dates, levels, res, start=None, end=None):
     out = bars if res == "1D" else _resample(bars, _week_key if res == "1W" else _month_key)
     for c in out:
         c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
+        if vols is not None:
+            vs = [vols[i] for i in range(c.get("diStart", c["di"]), c["di"] + 1) if vols[i] is not None]
+            c["v"] = float(sum(vs)) if vs else None
     return out
 
 
@@ -256,12 +262,25 @@ def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progre
 
 
 
-def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None):
+def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None, own=None):
     """OHLCV+vw candles for a ticker at ANY resolution — the single source the client renders. Daily
     family (1D/1W/1M) from dataset.bin (unmasked full history); intraday (1m..4h) from minutes.bin. One
     response shape either way; the client asks for a res and draws what it gets, aggregating nothing.
     offex=True adds the per-candle off-exchange split (daily-family only; needs the minute fetch, so it's
-    opt-in and reports `progress`)."""
+    opt-in and reports `progress`). own=rspy|rall|rclu|rpair: the ticker's OWN-MOVES path under that lens
+    (viz/comove.py — the tide divided out) as closes-only candles carrying the raw session volume — the
+    SAME address every consumer of a series shares (/candles, /indicators, the Signal test), so an
+    indicator over an own chart is computed over the own closes; daily family only (a residual has no
+    intrabar truth — intraday + own is a ValueError)."""
+    if own is not None:
+        import comove                                          # (comove imports this module: resolved lazily, never at import time)
+        out = comove.own_candles(ticker, own, res, start, end, progress)
+        if offex and out and res in DAILY_RES:                 # the off-exchange split is a fact of the SESSIONS the own path rides on — attached from the raw daily bars, same bucket keys
+            ds = dq._load()
+            m = _rec(ds, ticker)
+            keyf = (lambda d: d) if res == "1D" else (_week_key if res == "1W" else _month_key)
+            _attach_flow(out, daily_bars(ds, m, start, end), keyf, ticker, start, end, progress)
+        return out
     if res in DAILY_RES:
         ds = dq._load()
         m = _rec(ds, ticker)

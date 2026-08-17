@@ -328,10 +328,14 @@ def _sessions_under(daily, res, cands, i0, i1):
 
 
 def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None,
-            nbins=64, dollar=False, inv=False, dstep=None, daily2=False, progress=None):
+            nbins=64, dollar=False, inv=False, dstep=None, daily2=False, progress=None, own=None):
     """{profile, profile2} for the chart's visible candles i0..i1 (the same series address as /candles, so the
     bins sit on the bars drawn). A ledger ignores gran/nbins: full daily history through the last visible
-    candle's day, binned at the client's dollar step."""
+    candle's day, binned at the client's dollar step. `own` (the address's own-moves lens) is REFUSED:
+    volume-at-price and the positioning ledgers are facts at RAW price levels — on a residual axis those
+    levels mean nothing, and a residual path has no volume of its own to bin. Unknown is not drawn."""
+    if own is not None:
+        raise ValueError("no profile over an own-moves series: volume-at-price is a raw-price fact and cannot sit on a residual axis")
     ds = None
     if group is not None:
         import dataset_query as dq
