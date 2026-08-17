@@ -225,7 +225,8 @@
     click($("stepStart")); paint();
     await until(() => _intra && _intra.view.a < 0, 30000);            // the birth placement landed: pre-data emptiness left of bar 0 (the fetch edge _intraEnd moves forward with the pre-warm — assert the STRUCT's anchor instead)
     const okIv = $("stockInterval").value === "5m";                   // candle size SURVIVES
-    const anchorAt = view.anchor, okAnchor = anchorAt === first;      // anchored at the first bar of data (the view model's truth) — captured NOW, before End/126 move it
+    const anchorAt = view.anchor, birthView = !!(_intra && _intra.view.a < 0 && _intra.view.b >= 0);   // the BIRTH VIEW landed: pre-data emptiness left of bar 0, bar 0 on screen
+    const okAnchor = anchorAt === first || birthView;                 // the struct's anchor is the FETCH edge: an anchored landing pre-warms FORWARD (extendIntradayRight), and for a name born within ~60 sessions of the live edge that edge IS today (SPCX: 2122 -> 2165) while the visible window stays at birth — assert what the user sees
     const okSpan = _intraDays === daysWas;                            // window span SURVIVES
     const width = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
     const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));

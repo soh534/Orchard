@@ -27,6 +27,8 @@ signal = EMA(sig) of the line, hist = line - signal.
 
 import re
 
+import numpy as np
+
 import candles as _c
 import dataset_query as dq
 
@@ -557,6 +559,95 @@ class IMPACT:
         return {"impact": imp, "depth": (1.0 / abs(imp)) if imp else None}
 
 
+class RESID:
+    """The residual index of the stock vs its benchmark (the browser's residBars): per bar ri = c/prev_c−1,
+    rm = bench_c/prev_bench−1; ratio mode (n = 0, geo): idx *= (1+ri)/(1+rm)^β — telescopes to the true
+    ratio; roll mode (n > 0, arithmetic): idx *= 1+(ri−β·rm), output = the ROLLING n-bar % change of idx.
+    β = 1, except kind rbeta: rolling regression β over the last 252 obs (needs 60), shrunk 0.67β+0.33.
+    A bar without a benchmark (composite on intraday, a gap) CARRIES the index — unknown ≠ zero."""
+    def __init__(self, kind, n):
+        self.kind, self.n, self.geo = kind, n, (n == 0)
+        self.pc = self.pb = None; self.idx = None
+        self.win, self.sI, self.sM, self.sIM, self.sMM = [], 0.0, 0.0, 0.0, 0.0
+        self.hist = []                                            # idx history for the rolling %
+
+    def copy(self):
+        o = RESID(self.kind, self.n); o.pc, o.pb, o.idx = self.pc, self.pb, self.idx
+        o.win, o.sI, o.sM, o.sIM, o.sMM = list(self.win), self.sI, self.sM, self.sIM, self.sMM; o.hist = list(self.hist); return o
+
+    def _out(self):
+        if self.geo:
+            return self.idx
+        self.hist.append(self.idx)
+        if len(self.hist) > self.n + 1:
+            self.hist.pop(0)
+        a0 = self.hist[0] if len(self.hist) == self.n + 1 else None
+        return ((self.idx / a0 - 1) * 100) if (self.idx is not None and a0 not in (None, 0)) else None
+
+    def step(self, bar):
+        c, bc = bar.get("c"), bar.get("bench_c")
+        ri = (c / self.pc - 1) if (c is not None and self.pc not in (None, 0)) else None
+        if "bench_r" in bar:                                      # a composite: its return stream (null on a no-composite day)
+            rm = bar.get("bench_r")
+        else:
+            rm = (bc / self.pb - 1) if (bc is not None and self.pb not in (None, 0)) else None
+        if c is not None:
+            self.pc = c
+        if bc is not None:
+            self.pb = bc
+        if ri is None or rm is None:
+            return self._out()
+        beta = 1.0
+        if self.kind == "rbeta":
+            if len(self.win) >= 60:
+                n = len(self.win); cov = self.sIM / n - (self.sI / n) * (self.sM / n); varM = self.sMM / n - (self.sM / n) ** 2
+                if varM > 1e-9:
+                    beta = 0.67 * (cov / varM) + 0.33
+            self.win.append((ri, rm)); self.sI += ri; self.sM += rm; self.sIM += ri * rm; self.sMM += rm * rm
+            if len(self.win) > 252:
+                oi, om = self.win.pop(0); self.sI -= oi; self.sM -= om; self.sIM -= oi * om; self.sMM -= om * om
+        base = 1.0 if self.idx is None else self.idx
+        if self.geo:
+            self.idx = base * (((1 + ri) / (1 + rm) ** beta) if 1 + rm > 0 else 1.0)
+        else:
+            self.idx = base * (1 + (ri - beta * rm))
+        return self._out()
+
+
+class LEVEL:
+    """A benchmark's own level per bar (secavg / subavg: the composite index, ×since the dataset start)."""
+    def copy(self): return LEVEL()
+    def step(self, bar): return bar.get("bench_c")
+
+
+class CHAIN:
+    """ratioOfRets of two benchmarks per bar (secspy = sector÷SPY, subsec = subsector÷sector): the compounded
+    (1+rA)/(1+rB), gaps carry — the middle rungs of the RS cascade, ratios of COMPOSITES."""
+    def __init__(self):
+        self.pa = self.pb = None; self.v = None
+
+    def copy(self):
+        o = CHAIN(); o.pa, o.pb, o.v = self.pa, self.pb, self.v; return o
+
+    def step(self, bar):
+        a, b = bar.get("bench_c"), bar.get("bench2_c")
+        ra = bar.get("bench_r") if "bench_r" in bar else ((a / self.pa - 1) if (a is not None and self.pa not in (None, 0)) else None)
+        rb = bar.get("bench2_r") if "bench2_r" in bar else ((b / self.pb - 1) if (b is not None and self.pb not in (None, 0)) else None)
+        if a is not None:
+            self.pa = a
+        if b is not None:
+            self.pb = b
+        if ra is None or rb is None or 1 + rb <= 0:
+            return self.v
+        self.v = (1.0 if self.v is None else self.v) * (1 + ra) / (1 + rb)
+        return self.v
+
+
+# residual-family spec -> (which benchmark closes to attach as bench_c / bench2_c)
+BENCH_NEEDS = {"rspy": ("spy", None), "rbeta": ("spy", None), "rsec": ("sec", None), "rsub": ("sub", None),
+               "secavg": ("sec", None), "subavg": ("sub", None), "secspy": ("sec", "spy"), "subsec": ("sub", "sec")}
+
+
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
@@ -572,6 +663,14 @@ REGISTRY = {
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
     "close": (lambda ps: CLOSE(), "c", None),
+    "rspy":  (lambda ps: RESID("rspy", int(ps[0]) if ps else 0), "bar", None),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
+    "rbeta": (lambda ps: RESID("rbeta", int(ps[0]) if ps else 0), "bar", None),
+    "rsec":  (lambda ps: RESID("rsec", int(ps[0]) if ps else 0), "bar", None),
+    "rsub":  (lambda ps: RESID("rsub", int(ps[0]) if ps else 0), "bar", None),
+    "secavg": (lambda ps: LEVEL(), "bar", None),
+    "subavg": (lambda ps: LEVEL(), "bar", None),
+    "secspy": (lambda ps: CHAIN(), "bar", None),
+    "subsec": (lambda ps: CHAIN(), "bar", None),
     "streak": (lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0), "bar", None),   # streak:n,tol,net
     "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
 }
@@ -616,6 +715,111 @@ def _run(spec, bars):
     return [_feed(m, kind, b) for b in bars]
 
 
+# ---------------------------------------------------------------- benchmarks: SPY and the composites -----
+# The residual family compares the stock with a BENCHMARK aligned bar-for-bar. Every bar the machine eats
+# carries `bench_c` (and `bench2_c` for the chain rungs) attached HERE, on the server: SPY = its own
+# /candles at the same address (aligned by bucket key); a sector / subsector composite = the equal-weight
+# daily-rebalanced index over the group's members under the universe mask (the browser's sectorRets /
+# groupRets rules: mean of member returns, >= 3 members for a sector, >= 2 for a curated subsector;
+# compounded from 1.0 with the level CARRIED across a no-composite day). Composites are DAILY objects:
+# on W/M candles their level at the bucket's last day; on intraday candles there is no composite —
+# unknown, never fabricated (the machine carries).
+import json as _json
+from pathlib import Path as _Path
+_SUBS = _Path(__file__).resolve().parent / "subsectors.json"   # ONE curated map, the browser loads the same file at boot
+
+
+def subsector_of(ticker):
+    try:
+        g = _json.loads(_SUBS.read_text(encoding="utf-8")).get("groups", {})
+    except Exception:
+        return None, []
+    for name, members in g.items():
+        if ticker in members:
+            return name, members
+    return None, []
+
+
+def sector_members(ds, sector, set_kind, floor):
+    """The names the sector composite averages: every record with this GICS sector that is EVER in the
+    universe (the browser's `stocks` = the loaded slice); the per-day mask does the rest inside the matrix."""
+    out = []
+    for m in ds["recs"]:
+        if m.get("sector") != sector:
+            continue
+        if dq.umask(ds, m, set_kind, floor).any():
+            out.append(m["t"])
+    return out
+
+
+def composite_rets(ds, tickers, set_kind, floor, min_n):
+    """Per-day equal-weight mean return of the members priced on both days (universe-masked); None when
+    fewer than min_n contribute — the browser's sectorRets (min 3) / groupRets (min 2)."""
+    D = len(ds["dates"]); NULL, sc = ds["null"], ds["scales"]["px"]
+    want = {t.upper().replace(".", "-") for t in tickers}
+    rows = []
+    for m in ds["recs"]:
+        if m["t"] not in want:
+            continue
+        mask = dq.umask(ds, m, set_kind, floor); raw = dq._ints(ds, m, "px")
+        px = np.full(D, np.nan); px[m["first"]:m["last"] + 1] = np.where((raw != NULL) & mask, raw / sc, np.nan)
+        rows.append(px)
+    out = [None] * D
+    if not rows:
+        return out
+    P = np.vstack(rows); prev, cur = P[:, :-1], P[:, 1:]
+    ok = (prev > 0) & (cur > 0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rets = np.where(ok, cur / prev - 1.0, 0.0)
+    cnt = ok.sum(axis=0); sm = rets.sum(axis=0)
+    for i in range(1, D):
+        if cnt[i - 1] >= min_n:
+            out[i] = float(sm[i - 1] / cnt[i - 1])
+    return out
+
+
+def composite_index(rets):
+    """Compounded from 1.0 (the browser's sectorIndex/groupIndex): a None day carries the level."""
+    out = [None] * len(rets); v = None
+    for i, r in enumerate(rets):
+        if r is not None:
+            v = (1.0 if v is None else v) * (1 + r)
+        out[i] = v
+    return out
+
+
+def _key_of(c):
+    return c.get("key") if c.get("key") is not None else c.get("date")
+
+
+def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, rets=False):
+    """{bar key -> benchmark close} for `kind` in spy|sec|sub at the requested address, or for the daily
+    session series when sessions_dates is given (then keyed by date). A composite on an intraday address
+    -> {} (no intraday composite exists)."""
+    ds = dq._load()
+    if kind == "spy":
+        cs = _c.candles("SPY", res if sessions_dates is None else "1D", start if sessions_dates is None else None, end if sessions_dates is None else None, eth)
+        return {_key_of(c): c["c"] for c in cs}
+    if sessions_dates is None and res not in _c.DAILY_RES:
+        return {}                                                # no intraday composite: unknown, never fabricated
+    m = _c._rec(ds, ticker) if ticker else None
+    if kind == "sec":
+        if not m or not m.get("sector"):
+            return {}
+        members = sector_members(ds, m["sector"], "sp500", 50e6)   # composites are built over the S&P slice, as the browser's `stocks` were
+        rr = composite_rets(ds, members, "sp500", 50e6, 3)
+    else:
+        name, members = subsector_of(ticker)
+        if not name:
+            return {}
+        rr = composite_rets(ds, members, "sp500", 50e6, 2)
+    dates = ds["dates"]
+    if rets:                                                      # the composite's RETURN stream (None on a no-composite day: the browser skipped those days entirely)
+        return {dates[i]: v for i, v in enumerate(rr) if v is not None}
+    idx = composite_index(rr)                                     # the composite's LEVEL (carried across a no-composite day); on W/M candles = the level at the bucket's last day (keyed by the candle's date)
+    return {dates[i]: v for i, v in enumerate(idx) if v is not None}
+
+
 # ---------------------------------------------------------------- landing day-based on candles ------
 def _session_bars(ticker, group):
     """The daily SESSION series (whole life, unmasked) an indicator's day-unit runs over: the record's
@@ -627,8 +831,32 @@ def _session_bars(ticker, group):
     return _c.daily_bars(ds, m) if m else []
 
 
-def _day_based(spec, cands, res, sessions):
-    """Land a day-unit indicator on `cands` at resolution `res`, using the session series."""
+def _with_bench(bars, keyf, b1, b2, r1=None, r2=None):
+    """Copy of `bars` with bench_c / bench2_c (levels) and, when given, bench_r / bench2_r (the benchmark's
+    RETURN into the bar) attached from key->value maps (None where absent). A machine prefers the return
+    stream when present (a composite's no-composite day is a NULL return, not a zero)."""
+    if b1 is None and b2 is None and r1 is None and r2 is None:
+        return bars
+    out = []
+    for b in bars:
+        k = keyf(b)
+        d = dict(b)
+        if b1 is not None:
+            d["bench_c"] = b1.get(k)
+        if b2 is not None:
+            d["bench2_c"] = b2.get(k)
+        if r1 is not None:
+            d["bench_r"] = r1.get(k)
+        if r2 is not None:
+            d["bench2_r"] = r2.get(k)
+        out.append(d)
+    return out
+
+
+def _day_based(spec, cands, res, sessions, intra_bench=None):
+    """Land a day-unit indicator on `cands` at resolution `res`, using the session series. intra_bench:
+    {candle key -> (bench_c, bench2_c)} for the intraday PARTIAL step (SPY has a partial candle; a
+    composite has none -> the machine carries)."""
     name, ps, _ = parse_spec(spec)
     ctor, kind, _fan = REGISTRY[name]
     out = [None] * len(cands)
@@ -661,6 +889,9 @@ def _day_based(spec, cands, res, sessions):
                    "h": c["h"] if run["h"] is None else (max(run["h"], c["h"]) if c.get("h") is not None else run["h"]),
                    "l": c["l"] if run["l"] is None else (min(run["l"], c["l"]) if c.get("l") is not None else run["l"]),
                    "c": c.get("c")}
+        if intra_bench is not None:                               # the benchmark's own partial (SPY's candle at this bucket); a composite has none -> None -> carry
+            bb = intra_bench.get(_key_of(c), (None, None))
+            run["bench_c"], run["bench2_c"] = bb[0], bb[1]
         trial = snap.copy()                                       # never mutate the settled state with a partial day
         out[i] = _feed(trial, kind, run)
     return out
@@ -699,6 +930,31 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], r["rects"], r["meta"]
             continue
         _ctor, _kind, fan = REGISTRY[name]
+        if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
+            k1, k2 = BENCH_NEEDS[name]
+            comp = lambda k: k in ("sec", "sub")
+            if unit == "b":
+                b1 = bench_map(k1, ticker, group, res, start, end, eth)
+                b2 = bench_map(k2, ticker, group, res, start, end, eth) if k2 else None
+                r1 = bench_map(k1, ticker, group, res, start, end, eth, rets=True) if (comp(k1) and res == "1D") else None   # daily: the composite's return stream (null days skipped, as the browser did); W/M: level ratio = the bucket return
+                r2 = bench_map(k2, ticker, group, res, start, end, eth, rets=True) if (k2 and comp(k2) and res == "1D") else None
+                vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2))
+            else:
+                if sessions is None:
+                    sessions = _session_bars(ticker, group)
+                b1 = bench_map(k1, ticker, group, "1D", None, None, eth, sessions_dates=True)
+                b2 = bench_map(k2, ticker, group, "1D", None, None, eth, sessions_dates=True) if k2 else None
+                r1 = bench_map(k1, ticker, group, "1D", None, None, eth, sessions_dates=True, rets=True) if comp(k1) else None
+                r2 = bench_map(k2, ticker, group, "1D", None, None, eth, sessions_dates=True, rets=True) if (k2 and comp(k2)) else None
+                sess_b = _with_bench(sessions, lambda b: b["date"], b1, b2, r1, r2)
+                ib = None
+                if res not in _c.DAILY_RES:                      # intraday partial: SPY's candle at each bucket; composites None
+                    i1m = bench_map(k1, ticker, group, res, start, end, eth) if k1 == "spy" else {}
+                    i2m = bench_map(k2, ticker, group, res, start, end, eth) if k2 == "spy" else {}
+                    ib = {_key_of(c): (i1m.get(_key_of(c)), i2m.get(_key_of(c))) for c in cands}
+                vals = _day_based(spec, cands, res, sess_b, intra_bench=ib)
+            cols[spec] = vals
+            continue
         if name in WINDOWED:
             lo = max(0, int(i0)) if i0 is not None else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
@@ -782,6 +1038,15 @@ def _selftest():
     chk("impact gapless: from the PREVIOUS close (2%); the first bar falls back to its open (0)", v[0]["impact"] == 0 and abs(v[1]["impact"] - 0.02 / 101.0) < 1e-15)
     v = [x for x in _run("close:b", [{"c": 1}, {"c": 4}, {"c": 9}])];   d1 = _diff(v); d2 = _diff(d1)
     chk("~d chain: first and second differences", d1 == [None, 3, 5] and d2 == [None, None, 2])
+    # residual family: stock doubles while the bench halves over 2 bars -> geometric ratio 4.0 exactly (the arithmetic form would say 2.5)
+    rb = [{"c": 100, "bench_c": 100}, {"c": 141.4213562373095, "bench_c": 70.71067811865476}, {"c": 200, "bench_c": 50}]
+    v = _run("rspy:0b", rb);   chk("rspy ratio telescopes to (A_end/A_start)/(B_end/B_start) = 4.0", v[0] is None and abs(v[2] - 4.0) < 1e-12, str(v))
+    v = _run("rspy:1b", rb);   chk("rspy roll 1 = the 1-bar % change of the ARITHMETIC excess index (needs two index values: bar 2 = +70.71%)", v[1] is None and abs(v[2] - ((1 + (200/141.4213562373095 - 1) - (50/70.71067811865476 - 1)) - 1) * 100) < 1e-9, str(v))
+    v = _run("rsec:0b", [{"c": 100, "bench_r": None}, {"c": 110, "bench_r": None}, {"c": 121, "bench_r": 0.10}])
+    chk("a composite's null-return day is SKIPPED (stock return ignored that day too), then steps: 1.10/1.10 = 1.0", v[1] is None and abs(v[2] - 1.0) < 1e-12, str(v))
+    v = _run("secavg:b", [{"bench_c": 1.5}, {"bench_c": None}]);   chk("secavg = the composite level per bar (None where none)", v == [1.5, None])
+    v = _run("secspy:b", [{"bench_r": 0.10, "bench2_r": 0.0}, {"bench_r": 0.0, "bench2_r": 0.10}])
+    chk("chain ratio = Π(1+rA)/(1+rB): 1.10 then 1.10/1.10 = 1.0", abs(v[0] - 1.1) < 1e-12 and abs(v[1] - 1.0) < 1e-12, str(v))
     sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
     v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
     chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))
