@@ -449,6 +449,141 @@
                : [okEq ? "" : `eq ${bt.eq[F.b]} vs ${F.eqB}`, okLegs ? "" : `legs ${bt.legs.length} vs ${F.legs}`, okRes ? "" : "resid", okReal ? "" : "realized", okEv ? "" : "events", okHeld ? "" : "held[b]", okChk ? "" : "check", okWin ? "" : `window ${py.warmup}/${py.a}/${py.b} vs ${F.warmup}/${F.a}/${F.b}`].filter(Boolean).join(" · "));
       }
     }
+    // ---- CO-MOVE STRUCTURE + OWN-MOVES LENSES (viz/comove.py: /comove, /candles?own=) vs the page's OWN JS
+    // (_cmvCompute, ownInst/_ownAllFactors, _pitInst over _clusterUniverse vintages, _pairInst — the oracle,
+    // still alive in index.html for exactly this). Same inputs by construction: both sides read the S&P
+    // slice the page decoded at boot (stocks/INSTR/BENCH.SPY/dates = engine.universe() on the server).
+    // Bit-exact expected: memberships/names identical, matrix/paths equal to the last bit (Math.log ported).
+    {
+      const N = dates.length;
+      const arrEq = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+      const cmpArr = (jsArr, pyArr, tol) => {           // full-calendar arrays: null pattern exact + rel tolerance (+ exact-bit count for the note)
+        const jv = {}, pv = {}; let bits = 0;
+        for (let i = 0; i < Math.max(jsArr.length, pyArr.length); i++) { jv[i] = jsArr[i] == null ? null : jsArr[i]; pv[i] = pyArr[i] == null ? null : pyArr[i]; if (jv[i] != null && pv[i] != null && jv[i] !== pv[i]) { bits++; } }
+        const r = compare(jv, pv, tol); r.bits = bits; return r;
+      };
+      const note = r => `${r.n} · nullMis ${r.nullMis} · valDiff ${r.valDiff} · maxRel ${r.maxRel.toExponential(1)} · notBitExact ${r.bits}` + (r.ex.length ? " · " + r.ex.slice(0, 3).join(" ") : "");
+      // (a) the structure over the cmPeriod presets (6M / 2Y / 3M / 1M) + a mid-history 1y window (a synced chart in 2022)
+      for (const [wa, wb, lbl] of [[N - 126, N - 1, "6M"], [N - 504, N - 1, "2Y"], [N - 63, N - 1, "3M"], [N - 21, N - 1, "1M"], [1000, 1252, "2022 1y"]]) {
+        const t0 = performance.now();
+        const js = _cmvCompute(wa, wb);
+        const tj = performance.now() - t0;
+        const t1 = performance.now();
+        const py = await fetch(`/comove?wa=${wa}&wb=${wb}`).then(r => r.json());
+        const tp = performance.now() - t1;
+        if (py.error) { log(false, `comove:structure ${lbl} [${wa},${wb}]`, py.error); continue; }
+        const M = js.M;
+        const okM = py.M === M && arrEq(py.nodes.map(n => n.t), js.nodes.map(n => n.t));
+        const okG = arrEq(py.nodes.map(n => n.gi), js.nodes.map(n => n.gi)), okT = arrEq(py.nodes.map(n => n.ti), js.nodes.map(n => n.ti)), okC = arrEq(py.nodes.map(n => n.mi), js.nodes.map(n => n.mi));
+        const okN = arrEq(py.cName, js.cName) && arrEq(py.tName, js.tName) && arrEq(py.mName, js.mName);
+        const Cpy = new Float32Array(Uint8Array.from(atob(py.C_b64), ch => ch.charCodeAt(0)).buffer);
+        let cBits = 0, cMax = 0;
+        for (let k = 0; k < M * M; k++) { if (Cpy[k] !== js.C[k]) { cBits++; const d = Math.abs(Cpy[k] - js.C[k]); if (d > cMax) { cMax = d; } } }
+        const okMat = Cpy.length === M * M && cMax <= 1e-9;
+        const okE = py.edges.length === js.edges.length && py.edges.every((e, i) => e.a === js.edges[i].a && e.b === js.edges[i].b && e.w === js.edges[i].w);
+        const anchors = js.nodes.filter(n => n.gi >= 0).length;
+        const okAx = py.nodes.every((n, i) => n.gi < 0 ? n.ax == null : (Math.abs(n.ax - js.nodes[i].ax) < 1e-9 && Math.abs(n.ay - js.nodes[i].ay) < 1e-9));   // anchors are layout (Math.cos/sin — libm may differ in the last bit): 1e-9, not bit
+        const ok = okM && okG && okT && okC && okN && okMat && okE && okAx;
+        log(ok, `comove:structure ${lbl} [${wa},${wb}]`,
+          ok ? `M ${M} · ${js.cName.length} clusters / ${js.tName.length} cores / ${js.mName.length} communities · ${js.edges.length} edges · C ${M * M} values, ${cBits} not bit-exact (max |Δ| ${cMax.toExponential(1)}) · ${anchors} anchors · js ${tj.toFixed(0)}ms / server ${tp.toFixed(0)}ms (compute ${py.ms}ms)`
+             : [okM ? "" : `M/order ${py.M} vs ${M}`, okG ? "" : "gi", okT ? "" : "ti", okC ? "" : "mi", okN ? "" : `names (${py.cName.length}/${py.tName.length}/${py.mName.length} vs ${js.cName.length}/${js.tName.length}/${js.mName.length})`, okMat ? "" : `C ${cBits} diffs max ${cMax.toExponential(1)}`, okE ? "" : `edges ${py.edges.length} vs ${js.edges.length}`, okAx ? "" : "anchors"].filter(Boolean).join(" · "));
+      }
+      // (b) the PIT vintages: every grid vintage's (tk, gid) from _clusterUniverse — ground FRESH here (localStorage
+      // bypassed: the JS keys its store by dates + universe size, the server by the window's CONTENT, so a stale
+      // store would be a JS-side artefact, not a port defect) — vs /comove?vintages=1
+      {
+        const grid = _pitGrid(N);
+        while (_pitState.busy) { await new Promise(r => setTimeout(r, 200)); }   // the app may already be grinding (a saved ÷cluster view): let it finish first
+        _pitState.loaded = true;                                                    // skip _pitLoadStore
+        for (const k in _pitVint) { delete _pitVint[k]; }
+        const t0 = performance.now();
+        _pitEnsure();
+        while (_pitHave(N) < grid.length) { await new Promise(r => setTimeout(r, 250)); }
+        while (_pitState.busy) { await new Promise(r => setTimeout(r, 100)); }
+        const tj = performance.now() - t0;
+        const t1 = performance.now();
+        const py = await fetch("/comove?vintages=1").then(r => r.json());
+        const tp = performance.now() - t1;
+        let bad = 0, empty = 0; const ex = [];
+        for (let n = 0; n < grid.length; n++) {
+          const v = grid[n], J = _pitVint[_pitKey(v - PIT_LOOK + 1, v)], P = py.vintages[n];
+          if (!J.tk.length) { empty++; }
+          const ok = P && P.v === v && arrEq(P.tk, J.tk) && arrEq(P.gid, Array.from(J.gid));
+          if (!ok) { bad++; if (ex.length < 4) { ex.push(dates[v] + (P ? ` (M ${P.tk.length} vs ${J.tk.length})` : " missing")); } }
+        }
+        log(bad === 0 && py.vintages.length === grid.length, `comove:vintages ×${grid.length} (look ${PIT_LOOK} stride ${PIT_STRIDE})`,
+          `${grid.length - bad} identical (tk + gid) · ${empty} unclusterable · js grind ${(tj / 1000).toFixed(1)}s / server ${tp.toFixed(0)}ms` + (ex.length ? " · " + ex.join(" ") : ""));
+      }
+      // (c) the four lenses on several names: served /candles?own= (1D closes) + its metadata vs the JS lens on the SAME INSTR record
+      const NAMES = ["MSFT", "NVDA", "XOM", "TSLA", "COIN", "SPY", "RKLB"];
+      const rawBase = {};                                                           // a non-member's record = the /series record (fetchTicker's), decoded here if the app hasn't loaded it
+      for (const t of NAMES) {
+        if (INSTR[t] && INSTR[t].px) { rawBase[t] = INSTR[t]; continue; }
+        const dec = await decodeURL("/series?tickers=" + t);
+        rawBase[t] = dec.inst[t] ? Object.assign(dec.inst[t], { extra: true }) : null;
+      }
+      const servedPx = rows => { const out = new Array(N).fill(null); for (const r of rows) { out[r.di] = r.c; } return out; };
+      const betaFlat = arr => { const o = {}; (arr || []).forEach((b, i) => { if (b == null) { return; } if (Array.isArray(b)) { b.forEach((v, j) => { o[i + ":" + j] = v; }); } else { o[i] = b; } }); return o; };
+      const cmpBeta = (ja, pa) => { const j = betaFlat(ja), p = betaFlat(pa); const keys = new Set([...Object.keys(j), ...Object.keys(p)]); let nm = 0, vd = 0, mx = 0; for (const k of keys) { const x = j[k], y = p[k]; if ((x == null) !== (y == null)) { nm++; continue; } if (x == null) { continue; } const rel = Math.abs(x - y) / Math.max(1, Math.abs(x), Math.abs(y)); if (rel > mx) { mx = rel; } if (rel > 1e-9) { vd++; } } return { nullMis: nm, valDiff: vd, maxRel: mx, n: keys.size }; };
+      for (const t of NAMES) {
+        const base = rawBase[t];
+        if (!base) { log(false, `own:${t}`, "not in the dataset"); continue; }
+        for (const kind of ["rspy", "rall", "rclu", "rpair"]) {
+          const t0 = performance.now();
+          let js;
+          try {
+            js = kind === "rclu" ? (_pitHave(N) ? _pitInst(base, t) : null) : kind === "rpair" ? _pairInst(base, t) : ownInst(base, kind);
+          } catch (e) { js = null; }
+          const tj = performance.now() - t0;
+          const t1 = performance.now();
+          const py = await fetch(`/candles?ticker=${encodeURIComponent(t)}&res=1D&own=${kind}`).then(r => r.json());
+          const tp = performance.now() - t1;
+          if (py.error) { log(false, `own:${kind} ${t}`, py.error); continue; }
+          if (!js) {                                                                // the JS returns null -> the server must say `none` (and serve no candles)
+            log(!!py.own.none && py.n === 0, `own:${kind} ${t}`, `js undefined · server ${py.own.none ? "none: " + py.own.none : "SERVED " + py.n + " candles"} · ${tp.toFixed(0)}ms`);
+            continue;
+          }
+          const r = cmpArr(js.px, servedPx(py.candles), 1e-9);
+          const details = [];
+          let okMeta = true;
+          if (kind === "rall") {
+            const okB = JSON.stringify(js.betas) === JSON.stringify(py.own.betas), rb = cmpBeta(_ownAllFactors(base).betaAt, py.own.betaAt);
+            okMeta = okB && rb.nullMis === 0 && rb.valDiff === 0 && py.own.use3 === _ownAllFactors(base).use3;
+            details.push(`betas ${JSON.stringify(js.betas)}${okB ? "" : " vs " + JSON.stringify(py.own.betas)} · betaAt ${rb.n} (nullMis ${rb.nullMis} valDiff ${rb.valDiff})`);
+          } else if (kind === "rclu") {
+            const P = py.own.pit, J = js.pit;
+            const okV = P.vints.length === J.vints.length && P.vints.every((v, k) => v.v === J.vints[k].v && v.date === J.vints[k].date && v.note === J.vints[k].note && arrEq(v.members, J.vints[k].members));
+            const rb = cmpBeta(J.betaAt, P.betaAt);
+            const okVo = arrEq(P.vintOf, Array.from(J.vintOf));
+            const okClu = py.own.clu.date === js.clu.date && py.own.clu.v === js.clu.v && py.own.clu.note === js.clu.note && arrEq(py.own.clu.members, js.clu.members);
+            okMeta = JSON.stringify(js.betas) === JSON.stringify(py.own.betas) && P.first === J.first && P.gaps === J.gaps && okV && okVo && okClu && rb.nullMis === 0 && rb.valDiff === 0;
+            details.push(`β ${JSON.stringify(js.betas)} · first ${J.first}${P.first === J.first ? "" : " vs " + P.first} · gaps ${J.gaps} · ${J.vints.length} vintages in force${okV ? "" : " MISMATCH"} · vintOf${okVo ? "" : " MISMATCH"} · betaAt valDiff ${rb.valDiff}/${rb.n} · newest ${js.clu.date} ${js.clu.members.length} peers (${js.clu.note})`);
+          } else if (kind === "rpair") {
+            const P = py.own.pair, J = js.pair;
+            const rb = cmpBeta(J.betaAt, P.betaAt);
+            const okN = arrEq(P.nAt, Array.from(J.nAt));
+            const okL = P.latest.length === J.latest.length && P.latest.every((z, k) => z.t === J.latest[k].t && z.c === J.latest[k].c);
+            okMeta = JSON.stringify(js.betas) === JSON.stringify(py.own.betas) && P.first === J.first && P.cut === J.cut && P.look === J.look && okN && okL && rb.nullMis === 0 && rb.valDiff === 0;
+            details.push(`β ${JSON.stringify(js.betas)} · first ${J.first}${P.first === J.first ? "" : " vs " + P.first} · nAt${okN ? "" : " MISMATCH"} · betaAt valDiff ${rb.valDiff}/${rb.n} · today ${J.latest.length} co-movers${okL ? "" : " (latest MISMATCH)"}`);
+          }
+          const ok = r.nullMis === 0 && r.valDiff === 0 && okMeta;
+          log(ok, `own:${kind} ${t}`, `px ${note(r)}` + (details.length ? " · " + details.join(" · ") : "") + ` · js ${tj.toFixed(0)}ms / server ${tp.toFixed(0)}ms`);
+        }
+      }
+      // (d) 1W/1M own candles = the JS own path bucketed by the SAME keys (Monday-week floor((epochDay+3)/7), calendar month): last close of each bucket
+      {
+        const t = "MSFT", js = ownInst(INSTR[t], "rspy");
+        for (const [res, keyOf] of [["1W", d => Math.floor((Date.parse(d) / 86400e3 + 3) / 7)], ["1M", d => d.slice(0, 7)]]) {
+          const py = await fetch(`/candles?ticker=${t}&res=${res}&own=rspy`).then(r => r.json());
+          const exp = []; let lastKey = null;
+          for (let i = 0; i < N; i++) { if (js.px[i] == null) { continue; } const k = keyOf(dates[i]); if (k === lastKey) { exp[exp.length - 1] = { date: dates[i], c: js.px[i] }; } else { exp.push({ date: dates[i], c: js.px[i] }); lastKey = k; } }
+          const ok = py.n === exp.length && py.candles.every((c, k) => c.date === exp[k].date && c.c === exp[k].c && c.o == null && c.h == null && c.v == null);
+          log(ok, `own:rspy ${t} ${res} resample`, `${py.n} candles vs ${exp.length} expected buckets · closes-only` + (ok ? " · every bucket's last own close matches" : " · MISMATCH"));
+        }
+        const bad = await fetch(`/candles?ticker=${t}&res=5m&own=rspy&start=${dates[N - 5]}&end=${dates[N - 1]}`).then(r => r.json());
+        log(!!bad.error, `own:intraday refused`, bad.error || "SERVED intraday own candles");
+      }
+    }
   } catch (e) {
     log(false, "harness", String(e && e.message || e).slice(0, 120));
   }

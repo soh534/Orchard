@@ -397,7 +397,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
+            own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only), + the lens's metadata under "own"
             try:
+                if own is not None:
+                    import comove as _cmv, engine as _eng
+                    if not tk:
+                        raise RuntimeError("no ticker")
+                    if res not in _candles.DAILY_RES:
+                        raise ValueError("own-moves are daily-family only (1D/1W/1M): a residual has no intrabar truth")
+                    set_kind = (q.get("set") or ["sp500"])[0]           # the lens's peer universe = the same set/floor contract /comove and group= honour
+                    floor = float((q.get("floor") or ["50000000"])[0])
+                    rows, meta = _cmv.own_candles(_eng.universe(set_kind, floor), tk, own, res, a, b, progress=prog)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "own": meta}).encode(), code=200)
+                    return
                 if group is not None:
                     tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
                     set_kind = (q.get("set") or ["sp500"])[0]
@@ -413,6 +425,33 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker (a duplicate request waits, then reads the months the first one just cached)
                     rows = _candles.candles(tk, res, a, b, eth, progress=prog)
                 self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
+            except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            finally:
+                derivations._progdone(job)
+            return
+        # THE CO-MOVE STRUCTURE (viz/comove.py — the browser's _cmvCompute ported): the residual-correlation
+        # matrix over [wa..wb] (base64 float32, row-major), broad clusters / tight cores / Louvain communities with
+        # medoid names, the drawing edges. The browser chooses the window (comoveWindow), the server computes.
+        # /comove?wa=<sessionIdx>&wb=<sessionIdx>[&set=sp500&floor=]   |   /comove?vintages=1 -> the PIT peer vintages
+        if self.path.startswith("/comove"):
+            from urllib.parse import urlparse, parse_qs
+            import comove as _cmv, engine as _eng, derivations
+            q = parse_qs(urlparse(self.path).query)
+            job = (q.get("job") or [None])[0]
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            try:
+                U = _eng.universe((q.get("set") or ["sp500"])[0], float((q.get("floor") or ["50000000"])[0]))
+                if (q.get("vintages") or [""])[0]:
+                    out = {"look": _cmv.PIT_LOOK, "stride": _cmv.PIT_STRIDE, "vintages": _cmv.vintages(U, prog)}
+                else:
+                    wa = int((q.get("wa") or [""])[0]); wb = int((q.get("wb") or [""])[0])
+                    out = _cmv.structure(U, wa, wb)
+                self._reply(json.dumps(out).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
