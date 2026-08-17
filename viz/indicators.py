@@ -247,6 +247,47 @@ class RVWAP:
         return self.sd / self.sw
 
 
+class CMF:
+    """Chaikin Money Flow over N candles: Σ(mfm·v)/Σv, mfm = ((c−l)−(h−c))/(h−l) from the candle's own
+    h/l/c/v (the browser's cmfSeries): only VALID bars (h>l, v>0) enter the window; the window drops
+    entries older than N bars by INDEX; defined once ≥ min(N,5) valid bars are in and Σv > 0."""
+    def __init__(self, n):
+        self.n, self.i, self.q, self.sm, self.sv = n, -1, [], 0.0, 0.0
+
+    def copy(self):
+        o = CMF(self.n); o.i, o.q, o.sm, o.sv = self.i, list(self.q), self.sm, self.sv; return o
+
+    def step(self, bar):
+        self.i += 1
+        h, l, c, v = bar.get("h"), bar.get("l"), bar.get("c"), bar.get("v")
+        if h is not None and l is not None and c is not None and v is not None and v > 0 and h > l:
+            m = ((c - l) - (h - c)) / (h - l) * v
+            self.q.append((self.i, m, v)); self.sm += m; self.sv += v
+        while self.q and self.q[0][0] <= self.i - self.n:
+            _, m, v = self.q.pop(0); self.sm -= m; self.sv -= v
+        return (self.sm / self.sv) if (self.sv > 0 and len(self.q) >= min(self.n, 5)) else None
+
+
+class CMFFINE:
+    """CMF over N candles with the money flow attributed at 1-MINUTE resolution: each candle brings its
+    (mfv, lit) minute sums (candles.py attaches them: intraday from the bucket's minutes, daily family
+    from session_flow); the window rolls over the last N CANDLES (a candle without minutes counts as
+    0 flow, like the browser's cmfFineSeries/cmfFineFromFlow); defined once ≥ min(N,5) candles are in
+    and Σ lit > 0."""
+    def __init__(self, n):
+        self.n, self.q, self.sm, self.sv = n, [], 0.0, 0.0
+
+    def copy(self):
+        o = CMFFINE(self.n); o.q, o.sm, o.sv = list(self.q), self.sm, self.sv; return o
+
+    def step(self, bar):
+        m, v = bar.get("mfv") or 0.0, bar.get("lit") or 0.0
+        self.q.append((m, v)); self.sm += m; self.sv += v
+        while len(self.q) > self.n:
+            m0, v0 = self.q.pop(0); self.sm -= m0; self.sv -= v0
+        return (self.sm / self.sv) if (self.sv > 0 and len(self.q) >= min(self.n, 5)) else None
+
+
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
@@ -259,6 +300,8 @@ REGISTRY = {
     "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
     "vwap":  (lambda ps: VWAP(), "bar", None),
     "rvwap": (lambda ps: RVWAP(), "bar", None),
+    "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
+    "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
 }
 _SPEC = re.compile(r"^([a-z]+):([0-9,]*)([bd])$")   # params may be empty (vwap:b)
 
@@ -334,10 +377,11 @@ def _day_based(spec, cands, res, sessions):
 
 
 # ---------------------------------------------------------------- the service ---------------------
+NEEDS_FLOW = {"cmffine"}   # needs the minute-attributed per-candle sums (mfv, lit): intraday candles carry them; daily-family candles get them from session_flow for the requested day range only (a cold multi-month fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
 
 
-def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None):
+def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None, progress=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
     inputs -> aligned by construction). Returns {"n", "cols": {spec[:fan]: [values]}}. i0/i1: the
     client's visible bar range, for WINDOWED specs."""
@@ -357,6 +401,18 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             seg = _run(spec, cands[lo:hi + 1]) if hi >= lo else []
             val = seg[-1] if seg else None                        # the whole-window value (a running machine's last step)
             vals = [(val if lo <= i <= hi else None) for i in range(len(cands))]
+        elif name in NEEDS_FLOW:
+            warm = int(ps[0]) if ps else 0
+            hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
+            lo = max(0, (int(i0) if i0 is not None else 0) - warm)
+            seg = cands[lo:hi + 1]
+            if res in _c.DAILY_RES and seg and group is None:     # daily family: fetch the flow-attached candles for exactly this day span (the minute months it needs)
+                fl = _c.candles(ticker, res, seg[0].get("dateStart") or seg[0]["date"], seg[-1]["date"], eth, offex=True, progress=progress)   # cold minute months report progress (the client bar)
+                by = {c["date"]: c for c in fl}
+                seg = [dict(c, mfv=(by.get(c["date"]) or {}).get("mfv"), lit=(by.get(c["date"]) or {}).get("lit")) for c in seg]
+            vals = [None] * len(cands)
+            for i, v in zip(range(lo, hi + 1), _run(spec, seg)):
+                vals[i] = v
         elif unit == "b":
             vals = _run(spec, cands)
         else:
@@ -397,6 +453,11 @@ def _selftest():
     chk("VWAP: server vw, else typical price, else close", v == [10.5, 10.0, 10.0], str(v))
     v = _run("rvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
     chk("range VWAP: running Σ(vw·v)/Σv; a zero-volume bar keeps the running value", v == [10.0, 17.5, 17.5], str(v))
+    b1 = {"h": 12, "l": 8, "c": 11, "v": 2}; b2 = {"h": 12, "l": 8, "c": 9, "v": 2}; bad = {"h": 10, "l": 10, "c": 10, "v": 5}   # mfm ±0.5, v 2 -> m ±1; `bad` (h==l) never enters
+    v = _run("cmf:2b", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
+    chk("CMF: valid bars only, index-aged window, min(N,5) valid needed", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] is None, str(v))
+    v = _run("cmffine:2b", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
+    chk("CMF fine: rolls over ALL candles (a minute-less candle = 0 flow), Σmfv/Σlit", v == [None, 0.5, -0.5], str(v))
     sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
     v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
     chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))

@@ -140,16 +140,24 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     collapse = (eth == "collapse")
     rows = pm.bars_range(ticker, start, end, rth=rth, progress=progress)
     keyf = lambda b: _intra_key(b["t"], im, collapse)
-    first = {}
+    first, flow = {}, {}
     for b in rows:
         k = keyf(b)
         if k not in first:
             first[k] = b["t"]                         # first minute in the bucket (chronological)
+        h, l, c, v = b.get("h"), b.get("l"), b.get("c"), b.get("v")   # the bucket's MINUTE-attributed money flow (CMF fine): Σ mfm_min·vol_min and Σ vol_min — the same pass that buckets the candle
+        if h is not None and l is not None and c is not None and v is not None and v > 0 and h > l:
+            f = flow.setdefault(k, [0.0, 0.0])
+            f[0] += ((c - l) - (h - c)) / (h - l) * v
+            f[1] += v
     out = pm.bucket_ohlc(rows, keyf)
     for c in out:
         c["t"] = first[c["key"]]
         c["label"] = _intra_label(c["t"])
         c["v"] = c["v"] / 1e6                         # raw shares -> millions (after bucketing; vw weighting is scale-invariant)
+        f = flow.get(c["key"])
+        c["mfv"] = (f[0] / 1e6) if f else None       # minute money-flow volume (millions) — a candle with no valid minute is unknown, not zero
+        c["lit"] = (f[1] / 1e6) if f else None       # minute (lit) volume (millions)
     return out
 
 
@@ -214,33 +222,33 @@ def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
     return out
 
 
-def _attach_offex(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):
-    """Add the off-exchange split per candle, computed on the server exactly as the old client did:
-    off-exchange = consolidated daily volume − Σ that day's LIT minute volume (RTH), aggregated to the
-    candle's day-span. Lit = session_flow (minutes.bin, RTH); consolidated = the candle's own v
-    (dataset.bin daily total). offExchFrac ∈ [0,1] is unit-agnostic (the client multiplies it by
-    whatever the volume pane displays — shares or $vol). None when the candle's days have no minute data
-    (Polygon has none, e.g. pre-2018) — the client shows no cap rather than a wrong one. Matches the old
-    _onExch / _onExchW math bit-for-bit (offExchFrac = 1 − min(1, lit/consolidated))."""
-    lit = pm.session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}]; vol = Σ RTH lit minute shares
-    lit_by_date = {r["d"]: r["vol"] for r in lit}
-    grp = {}                                                    # bucket key -> [litShares, consolidatedV(millions), any_lit]
+def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):
+    """Attach the MINUTE-derived per-candle facts a daily-family candle can't know from dataset.bin, from
+    session_flow (minutes.bin, RTH; a cold multi-month fetch reports `progress`): per session
+    (mfv = Σ mfm_min·vol_min, vol = Σ lit minute shares), summed over the candle's day-span:
+      lit         Σ lit minute volume (millions) — what the lit tape carried
+      mfv         Σ minute money-flow volume (millions) — CMF fine's numerator (1-minute attribution)
+      offExchFrac 1 − min(1, lit / consolidated): the off-exchange share of the candle's consolidated
+                  volume (dark pools, block crosses, internalized) — the old client's _onExch math
+    All None when the candle's days have no minute data (Polygon has none pre-2018): unknown, never zero."""
+    flow = pm.session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}]
+    by_date = {r["d"]: r for r in flow}
+    grp = {}                                                    # bucket key -> [litShares, mfvShares, consolidatedV(millions), any]
     for b in daily_bars_list:
-        a = grp.setdefault(keyf(b["date"]), [0.0, 0.0, False])
-        a[1] += b["v"]
-        lv = lit_by_date.get(b["date"])
-        if lv is not None:
-            a[0] += lv
-            a[2] = True
+        a = grp.setdefault(keyf(b["date"]), [0.0, 0.0, 0.0, False])
+        a[2] += b["v"]
+        r = by_date.get(b["date"])
+        if r is not None:
+            a[0] += r["vol"]; a[1] += r["mfv"]; a[3] = True
     for c in candles_list:
-        lits, vsum, any_ = grp.get(keyf(c["date"]), (0.0, 0.0, False))
-        if any_ and vsum and vsum > 0:
-            litm = lits / 1e6                                   # lit shares -> millions, same unit as v
-            c["litVol"] = litm
-            c["offExchFrac"] = max(0.0, 1.0 - min(1.0, litm / vsum))
+        lits, mfv, vsum, any_ = grp.get(keyf(c["date"]), (0.0, 0.0, 0.0, False))
+        if any_:
+            c["lit"] = lits / 1e6                               # shares -> millions, same unit as v
+            c["mfv"] = mfv / 1e6
+            c["offExchFrac"] = max(0.0, 1.0 - min(1.0, (lits / 1e6) / vsum)) if vsum and vsum > 0 else None
         else:
-            c["litVol"] = None
-            c["offExchFrac"] = None
+            c["lit"] = c["mfv"] = c["offExchFrac"] = None
+
 
 
 def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None):
@@ -261,7 +269,7 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
             keyf = _week_key if res == "1W" else _month_key
             out = _resample(bars, keyf)
         if offex:
-            _attach_offex(out, bars, keyf, ticker, start, end, progress)
+            _attach_flow(out, bars, keyf, ticker, start, end, progress)
         return out
     if res in INTRA_RES:
         if not (start and end):
