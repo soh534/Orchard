@@ -293,8 +293,8 @@
       if (SERVER.includes(opt)) {
         const ok = await awaitFrame(() => rankStamp("metric") === opt, 12000);   // landed = #rankBody stamped for THIS metric (=> _rankShow ran => real rows or a real "no names qualify", never a placeholder or stale rows)
         if (!ok) { bad.push(opt + " [stuck on " + (rankStamp("metric") || "—") + "]"); }
-      } else {   // external-feed metrics (offex/lema/setup — pieces 5b-5d, still client-side with their OWN progress): landed OR honestly progressing (determinate bar / "N/M" count), never a silent blank
-        const ok = await until(() => rankStamp("metric") === opt || $("rankProg").style.display === "block" || /\d+\s*\/\s*\d+/.test($("rankInfo").textContent), 45000);
+      } else {   // external-feed metrics (offex / lema / setup — served too, but a cold one is a real minute backfill / monthly fetch on the server): landed OR honestly progressing (the server's "N/M" job bar in #rankInfo), never a silent blank
+        const ok = await until(() => rankStamp("metric") === opt || /\d+\s*\/\s*\d+/.test($("rankInfo").textContent), 45000);
         if (!ok) { bad.push(opt + " [no frame, no progress]"); }
       }
     }
