@@ -2464,147 +2464,7 @@ const IV_ORDER = ["1m", "5m", "15m", "1h", "2h", "4h"];                         
 // reaches for isIntraday() to READ a bar is a bug: use the accessor instead.
 function isIntraday() { return INTRA_BARS.has($("stockInterval").value); }
 
-function absorbBarsView(o, c, h, l, v, a, b) {     // core absorption detector -> [{t, side}]; side −1 = pressed DOWN into the bar (buyer wall), +1 = pressed UP (seller wall)
-  const out = [];
-  const med = arr => { if (!arr.length) { return null; } const s = arr.slice().sort((x, y) => x - y); return s[(s.length - 1) >> 1]; };
-  for (let t = Math.max(a, 1); t <= b; t++) {
-    if (v[t] == null || o[t] == null || c[t] == null) { continue; }
-    const vw = [], rw = [];
-    for (let k = Math.max(0, t - 20); k < t; k++) {
-      if (v[k] != null && v[k] > 0) { vw.push(v[k]); }
-      const hh = h && h[k] != null ? h[k] : null, ll = l && l[k] != null ? l[k] : null;
-      if (hh != null && ll != null && hh > ll) { rw.push(hh - ll); }
-    }
-    const vmed = med(vw), rmed = med(rw);
-    if (!vmed || !rmed || vw.length < 10) { continue; }                      // need a real baseline behind the bar
-    if (!(v[t] >= 2 * vmed && Math.abs(c[t] - o[t]) <= 0.4 * rmed)) { continue; }
-    const v5 = [];                                                           // regime-shift guard: the bar must also beat its IMMEDIATE neighborhood — a market-wide volume step-up (e.g. the first week after the August lull) lifts the last few bars too, so it can't fake "strong volume" against a stale baseline
-    for (let k = Math.max(0, t - 5); k < t; k++) { if (v[k] != null && v[k] > 0) { v5.push(v[k]); } }
-    const vmed5 = med(v5);
-    if (!vmed5 || v5.length < 3 || v[t] < 1.5 * vmed5) { continue; }
-    let peak = true;                                                         // the wall bar must be the effort PEAK of its immediate past — if a bigger bar just printed, THAT was the event and this is its wake
-    for (let k = Math.max(0, t - 3); k < t; k++) { if (v[k] != null && v[k] > v[t]) { peak = false; break; } }
-    if (!peak) { continue; }
-    const k0 = Math.max(0, t - 5), drift = (c[t - 1] != null && c[k0] != null) ? c[t - 1] - c[k0] : 0;
-    if (Math.abs(drift) < 0.5 * rmed) { continue; }                          // no clear press into the bar -> churn, not absorption
-    const side = drift < 0 ? -1 : 1;
-    let front;                                                               // the wall must stand at the press's FRONT LINE — heavy volume after price already gave ground back is retreat churn, not defense at the frontier
-    if (side > 0) {
-      let mx = -Infinity;
-      for (let k = Math.max(0, t - 5); k < t; k++) { const hh = (h && h[k] != null) ? h[k] : c[k]; if (hh != null && hh > mx) { mx = hh; } }
-      front = ((h && h[t] != null) ? h[t] : Math.max(o[t], c[t])) >= mx - 0.5 * rmed;
-    } else {
-      let mn = Infinity;
-      for (let k = Math.max(0, t - 5); k < t; k++) { const ll = (l && l[k] != null) ? l[k] : c[k]; if (ll != null && ll < mn) { mn = ll; } }
-      front = ((l && l[t] != null) ? l[t] : Math.min(o[t], c[t])) <= mn + 0.5 * rmed;
-    }
-    if (!front) { continue; }
-    out.push({ t, side });
-  }
-  return out;
-}
-function wallSignals(o, c, h, l, v, a, b) {        // next-candle-or-nothing confirmation -> {marks, rays}: the candle right after the absorption must clear the bar's RANGE with its whole body AND close strong, or the wall is disqualified
-  const marks = [], rays = [];
-  for (const x of absorbBarsView(o, c, h, l, v, Math.max(0, a - 2), b)) {    // an absorption bar just left of the view can still confirm inside it
-    const t = x.t, ac = c[t], t1 = t + 1;
-    if (t1 > b || o[t1] == null || c[t1] == null) { continue; }
-    const zTop = (h && h[t] != null) ? h[t] : Math.max(o[t], c[t]);          // the battle ZONE: the absorption bar's full range — the wicks were fought over too
-    const zBot = (l && l[t] != null) ? l[t] : Math.min(o[t], c[t]);
-    let sig = 0;
-    if (Math.min(o[t1], c[t1]) > zTop) { sig = 1; }                          // whole body above the whole zone: a session valued beyond the battlefield
-    else if (Math.max(o[t1], c[t1]) < zBot) { sig = -1; }
-    if (!sig) { continue; }                                                  // the NEXT candle didn't clear the zone -> disqualified, no second chances
-    const hi = (h && h[t1] != null) ? h[t1] : Math.max(o[t1], c[t1]), lo2 = (l && l[t1] != null) ? l[t1] : Math.min(o[t1], c[t1]);
-    if (hi > lo2) {                                                          // close-quality vote: a long must close in the UPPER half of its own range, a short in the lower
-      const pos = (c[t1] - lo2) / (hi - lo2);
-      if (sig > 0 && pos < 0.5) { continue; }                                // cleared but got sold into the bell -> disqualified
-      if (sig < 0 && pos > 0.5) { continue; }
-    }
-    const hollow = sig > 0 ? x.side > 0 : x.side < 0;                        // broke the defending side (breakout) vs confirmed it (bounce)
-    let end = Math.min(b, t1 + 15);                                          // the wall ray runs until a close crosses back through the level (cap 15 bars)
-    for (let k = t1 + 1; k <= Math.min(b, t1 + 15); k++) {
-      if (c[k] == null) { continue; }
-      if ((sig > 0 && c[k] < ac) || (sig < 0 && c[k] > ac)) { end = k; break; }
-    }
-    rays.push({ a: t, b: end, p: ac, color: sig > 0 ? "#13c08a" : "#f0455a" });
-    const t2 = t1 + 1;                                                       // the ACTION day: the verdict is known at the confirmation close, so the tradeable arrow belongs on the next bar (enter at its open)
-    if (t2 > b || c[t2] == null) { continue; }                               // action day not on screen yet -> the arrow appears when it exists
-    if (sig > 0) { marks.push({ t: t2, abs: t, v: (l && l[t2] != null) ? l[t2] : c[t2], dir: "up", color: "#13c08a", hollow, dy: 15, r: 5.5, outline: "#e6e6e6" }); }
-    else { marks.push({ t: t2, abs: t, v: (h && h[t2] != null) ? h[t2] : c[t2], dir: "down", color: "#f0455a", hollow, dy: -15, r: 5.5, outline: "#e6e6e6" }); }
-  }
-  return { marks, rays };
-}
-function wallSignals2(o, c, h, l, v, a, b) {       // version 2 — REVERSAL: the absorption bar ITSELF decides. Its color must OPPOSE the press (green bar against a down-press, red against an up-press) = the counter-side won the battle bar; trade the bar's color. No confirmation candle -> arrow on the very next day.
-  const marks = [], rays = [];
-  for (const x of absorbBarsView(o, c, h, l, v, Math.max(0, a - 1), b)) {
-    const t = x.t;
-    if (o[t] == null || c[t] == null || c[t] === o[t]) { continue; }         // a dead-flat doji has no color, no vote
-    const green = c[t] > o[t];
-    if (green !== (x.side < 0)) { continue; }                                // color must oppose the press: green needs a down-press, red needs an up-press
-    const sig = green ? 1 : -1, ac = c[t];
-    let end = Math.min(b, t + 15);                                           // the wall ray runs until a close crosses back through the level (cap 15 bars)
-    for (let k = t + 1; k <= Math.min(b, t + 15); k++) {
-      if (c[k] == null) { continue; }
-      if ((sig > 0 && c[k] < ac) || (sig < 0 && c[k] > ac)) { end = k; break; }
-    }
-    rays.push({ a: t, b: end, p: ac, color: sig > 0 ? "#13c08a" : "#f0455a" });
-    const t2 = t + 1;                                                        // knowable at the absorption close -> act at the NEXT open
-    if (t2 > b || c[t2] == null) { continue; }
-    if (sig > 0) { marks.push({ t: t2, abs: t, v: (l && l[t2] != null) ? l[t2] : c[t2], dir: "up", color: "#13c08a", dy: 15, r: 5.5, outline: "#ffd24a" }); }
-    else { marks.push({ t: t2, abs: t, v: (h && h[t2] != null) ? h[t2] : c[t2], dir: "down", color: "#f0455a", dy: -15, r: 5.5, outline: "#ffd24a" }); }
-  }
-  return { marks, rays };
-}
 
-function setupSignals(o, c, h, l, v, a, b) {       // breakout-SETUP detector v1, from the ANET-daily / TVRD-premarket anatomy: a BOUNDED BASE (height ≤ ~1.2·rmed·√K — a random-walk-sized box, so trend legs don't qualify) + HIGHER LOWS + closing against the CEILING + up-bars OWNING the recent volume → cyan shade. The arrow fires on the break itself: a close through the ceiling on ≥1.5× volume.
-  const K = Math.max(12, Math.round((b - a + 1) / 6)), med = arr => { const s = arr.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-  const third = Math.max(4, Math.floor(K / 3)), mark = {}, capAt = {}, marks = [];
-  for (let t = Math.max(a + K - 1, 2); t <= b; t++) {
-    const rngs = [], lowsF = [], lowsL = []; let hiCap = -Infinity, vUp = 0, vAll = 0, bad = false;
-    let hi1 = -Infinity, hi2 = -Infinity, lo1 = Infinity, lo2 = Infinity;   // top-2 / bottom-2 extremes -> TRIMMED base height (one outlier bar, e.g. an earnings spike inside the base, can't disqualify it)
-    for (let k = t - K + 1; k <= t; k++) {
-      if (c[k] == null || h[k] == null || l[k] == null || v[k] == null) { bad = true; break; }
-      rngs.push(h[k] - l[k]);
-      if (h[k] > hi1) { hi2 = hi1; hi1 = h[k]; } else if (h[k] > hi2) { hi2 = h[k]; }
-      if (l[k] < lo1) { lo2 = lo1; lo1 = l[k]; } else if (l[k] < lo2) { lo2 = l[k]; }
-      if (k <= t - 2 && h[k] > hiCap) { hiCap = h[k]; }             // the ceiling must PRE-EXIST (exclude the last 2 bars)
-      if (k <= t - K + third) { lowsF.push(l[k]); }
-      else if (k > t - third) { lowsL.push(l[k]); vAll += v[k]; if (o[k] != null && c[k] >= o[k]) { vUp += v[k]; } }
-    }
-    if (bad || !isFinite(hiCap) || !rngs.length) { continue; }
-    const rmed = med(rngs);
-    if (!(rmed > 0)) { continue; }
-    const contained = (Math.min(hi2, hi1) - Math.max(lo2, lo1)) <= 1.2 * rmed * Math.sqrt(K);   // trimmed height: a BASE, not a trend leg
-    const pressing = c[t] >= hiCap - 1.2 * rmed && c[t] <= hiCap + 0.3 * rmed;   // near the ceiling AND not already through it — a name that broke days ago and ran is NOT a live setup (it's gone; the arrow had its day)
-    const notWorseLows = med(lowsL) >= med(lowsF) - 0.15 * rmed;    // the floor holds or rises (flat rectangle bases qualify too, not just ascending ones)
-    const buyers = vAll > 0 && vUp / vAll >= 0.52;                  // buyers own the recent tape (majority, not supermajority)
-    if (contained && pressing && notWorseLows && buyers) { mark[t] = true; capAt[t] = hiCap; }
-  }
-  for (let t = a + 1; t <= b; t++) {               // breakout arrow: the bar that CLOSES through a live setup's ceiling on expanded volume
-    if (!mark[t - 1] || c[t] == null || v[t] == null) { continue; }
-    const w20 = []; for (let k = Math.max(0, t - 20); k < t; k++) { if (v[k] != null) { w20.push(v[k]); } }
-    if (w20.length < 8) { continue; }
-    if (c[t] > capAt[t - 1] && v[t] >= 1.5 * med(w20)) {
-      const ta = t + 1;                            // the ACTION bar: the break is only knowable at t's CLOSE, so the arrow lands on the NEXT bar (enter at its open) — wall-signal convention, zero lookahead
-      if (ta <= b && l[ta] != null) { marks.push({ t: ta, v: l[ta], dir: "up", color: "#22d3ee", dy: 15, r: 5, outline: "#e6e6e6" }); }
-    }
-  }
-  const spans = [];
-  for (let t = a; t <= b; t++) {                   // shade the PRESSING stretch (last-third scale), not the whole base window
-    if (!mark[t]) { continue; }
-    let j = t; while (j + 1 <= b && mark[j + 1]) { j++; }
-    spans.push({ a: Math.max(a, t - third + 1), b: j, color: "#22d3ee", op: 0.10 });
-    t = j;
-  }
-  const wl = []; for (let k = Math.max(0, b - 20); k < b; k++) { if (v[k] != null) { wl.push(v[k]); } }   // live-edge state, for the List screen: press = setup active on the last bar (actionable NOW); broke = the last bar closed through a live setup's ceiling on volume (act at the NEXT open)
-  const live = { press: !!mark[b], broke: !!(mark[b - 1] && c[b] != null && capAt[b - 1] != null && c[b] > capAt[b - 1] && wl.length >= 8 && v[b] >= 1.5 * med(wl)) };
-  if (live.press) {                                // imminence: how many typical bars below the ceiling the close sits (0 = at the ceiling; negative = already peeking through)
-    const rl = []; for (let k = Math.max(a, b - K + 1); k <= b; k++) { if (h[k] != null && l[k] != null) { rl.push(h[k] - l[k]); } }
-    const rm = rl.length ? med(rl) : null;
-    live.dist = rm > 0 ? (capAt[b] - c[b]) / rm : null;
-  }
-  return { spans, marks, live };
-}
 
 
 function _winGain(arr, a2, b2) {                   // first→last non-null value over the window (PIT nulls skipped)
@@ -4131,28 +3991,22 @@ function renderRankPanel(i, W) {
   _rankAsofI = i;
   _setRankProg(0, 0);                              // default hidden; the off-exchange scan turns it on below
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
-  if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — "broke" (act at next open) above "press" (actionable now)
-    const pool = univ === "watch" ? [..._permWatch].map(t => INSTR[t]).filter(Boolean) : stocks;   // needs full history: S&P (PIT) or the watchlist
-    const seenS = new Set(), res = [];
-    for (const s of pool) {
-      if (!s || !s.px || !s.o || !s.vol || s.px[i] == null || seenS.has(s.t)) { continue; } seenS.add(s.t);
-      let hit = null;
-      for (const [span, lbl] of [[126, "6M"], [63, "3M"]]) {          // fixed evaluation scales (K=21 daily base / K=12 tighter base)
-        const a0 = Math.max(0, i - span + 1);
-        if (i - a0 < 40) { break; }                                   // not enough history
-        const r = setupSignals(s.o, s.px, s.h, s.l, s.vol, a0, i);
-        if (r.live.broke) { hit = { tag: "BROKE · " + lbl + " · buy next open?", pr: 0, span }; break; }
-        if (r.live.press && !hit) {
-          const d = r.live.dist != null ? Math.max(-0.3, r.live.dist) : 1.2;
-          hit = { tag: "press · " + lbl + " · " + d.toFixed(1) + " bar to break", pr: 1 + Math.min(3, Math.max(0, d)) / 10, span };   // imminence-sorted: closest to the ceiling first
-        }
+  if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
+    const nm = univ === "watch" ? [..._permWatch].join(",") : "";
+    const k = "setups|" + (univ === "watch" ? "watch:" + nm : "sp500") + "|" + i + "|" + W;
+    if (!(k in _rankSrv)) {
+      if (!_rankSrvBusy[k]) {
+        _rankSrvBusy[k] = true;
+        fetch("/setups?i=" + i + "&w=" + W + (nm ? "&names=" + encodeURIComponent(nm) : "")).then(r => r.json())
+          .then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.error ? { error: d.error } : (d.rows || []); _rankSrvSeq++; render(); })
+          .catch(() => { delete _rankSrvBusy[k]; });
       }
-      if (!hit) { continue; }
-      const aW = Math.max(0, i - W);
-      let dv = 0, nv = 0;
-      for (let t = aW + 1; t <= i; t++) { const v = s.vol[t], c = s.px[t]; if (v != null && c != null) { dv += ((s.vw && s.vw[t] != null) ? s.vw[t] : c) * v; nv++; } }
-      res.push({ t: s.t, name: s.name || s.t, tag: hit.tag, pr: hit.pr, span: hit.span, ret: s.px[aW] > 0 ? s.px[i] / s.px[aW] - 1 : 0, dvol: nv ? dv / nv : 0, extra: !!s.extra });
+      $("rankInfo").textContent = "screening setups on the server…"; $("rankBody").innerHTML = "";
+      return;
     }
+    const srv = _rankSrv[k];
+    if (srv.error) { $("rankInfo").textContent = "setup screen failed: " + srv.error; $("rankBody").innerHTML = ""; return; }
+    const res = srv.map(r => ({ ...r, extra: !!(INSTR[r.t] && INSTR[r.t].extra) }));
     const warn = i < dates.length - 1 ? " · ⚠ HISTORICAL — the date slider is at " + dates[i] + ", not the latest session" : "";
     _rankShow(res, "setup", "bottom", "setups live on " + dates[i] + " · " + (univ === "watch" ? "watchlist" : "S&P 500") + " · " + res.filter(r => r.pr === 0).length + " broke / " + res.filter(r => r.pr === 1).length + " pressing" + warn);
     return;
@@ -6216,37 +6070,24 @@ function quizBar() {
 $("quizBtn").addEventListener("click", startQuiz);
 
 // --- wall-signal case browser: flip through random firings anywhere in the universe ---
-let _wallCaseCache = {}, _wallLast = "";           // per-stock firing lists, scanned lazily on first visit
+let _wallLast = "";                                // the last dealt case key — the die never serves the same case twice in a row (the server honors `not=`)
 function wallCaseJump() {
   const use1 = $("showWallSig").checked, use2 = $("showWallSig2").checked;   // the die deals ONLY from the versions you have switched on — it never touches your toggles
   if (!use1 && !use2) { $("status").textContent = "wall case: turn on wall sig and/or wall sig2 first — the die deals from what you have on"; return; }
-  for (let tries = 0; tries < 60; tries++) {
-    const s = stocks[Math.floor(Math.random() * stocks.length)];
-    if (!(s.o && s.h && s.l && s.px && s.vol)) { continue; }
-    let cc = _wallCaseCache[s.t];
-    if (cc === undefined) {
-      const w1 = wallSignals(s.o, s.px, s.h, s.l, s.vol, 21, dates.length - 1);
-      const w2 = wallSignals2(s.o, s.px, s.h, s.l, s.vol, 21, dates.length - 1);
-      cc = { v1: w1.marks.map(mk => ({ t: mk.abs, dir: mk.dir, hollow: mk.hollow, ver: 1 })),
-             v2: w2.marks.map(mk => ({ t: mk.abs, dir: mk.dir, ver: 2 })) }; // centered on the absorption bar
-      _wallCaseCache[s.t] = cc;
-    }
-    const cases = (use1 ? cc.v1 : []).concat(use2 ? cc.v2 : []);
-    if (!cases.length) { continue; }
-    const cs = cases[Math.floor(Math.random() * cases.length)], key = s.t + "|" + cs.t + "|" + cs.ver;
-    if (key === _wallLast && tries < 59) { continue; }                       // don't serve the same case twice in a row
-    _wallLast = key;
+  $("status").textContent = "dealing a wall case…";
+  fetch("/wallcase?v1=" + (use1 ? 1 : 0) + "&v2=" + (use2 ? 1 : 0) + "&not=" + encodeURIComponent(_wallLast)).then(r => r.json()).then(d => {   // the deck is the server's (viz/tape.wall_cases over the universe matrix)
+    const cs = d && d.case;
+    if (!cs) { $("status").textContent = d && d.error ? "wall case: " + d.error : "no wall-signal firing found in 60 draws — press again"; return; }
+    _wallLast = cs.key;
     if (_quiz) { _quiz = null; quizBar(); }                                  // a case jump is incompatible with an open quiz round
     navPush();
-    const span = Math.round(curSpanDays()), right = Math.min(dates.length - 1, cs.t + Math.round(span * 0.35));   // keep the user's period; place the absorption bar ~2/3 in, resolution to its right
+    const span = Math.round(curSpanDays()), right = Math.min(dates.length - 1, cs.bar + Math.round(span * 0.35));   // keep the user's period; place the absorption bar ~2/3 in, resolution to its right
     const res = dailyFamilyIv();                                             // case study needs daily-sourced bars; a daily-family size is kept as-is
     exitSectors();
-    selectedTicker = s.t;
+    selectedTicker = cs.ticker;
     setView({ anchor: right >= dates.length - 1 ? "live" : right, span, res });
-    $("status").textContent = "wall case (v" + cs.ver + "): " + s.t + " · " + (cs.dir === "up" ? "LONG" : "SHORT") + " " + (cs.ver === 2 ? "reversal (bar color vs press)" : (cs.hollow ? "breakout (wall broke)" : "bounce (wall held)")) + " · absorbed " + dates[cs.t];
-    return;
-  }
-  $("status").textContent = "no wall-signal firing found in 60 draws — press again";
+    $("status").textContent = "wall case (v" + cs.ver + "): " + cs.ticker + " · " + (cs.dir === "up" ? "LONG" : "SHORT") + " " + (cs.ver === 2 ? "reversal (bar color vs press)" : (cs.hollow ? "breakout (wall broke)" : "bounce (wall held)")) + " · absorbed " + dates[cs.bar];   // after setView's render, so the deal stays readable
+  }).catch(e => { $("status").textContent = "wall case: " + String(e).slice(0, 80); });
 }
 $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJump(); });
 
