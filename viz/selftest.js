@@ -829,10 +829,10 @@
     const own = [10, 12, 11.5, 13, 14, 15, 13, 13.2, 12, 11];
     const raw = [100, 105, 102, 110, 140, 160, 120, 125, 90, 80];   // mid-trade peak 160 -> exit 90: real dd ~44% inside a losing trade
     const fake = { key: "swbreak", period: 5, id: 99991, color: "#fff" };
-    activeInds.push(fake);
+    const savedInds = activeInds.splice(0, activeInds.length, fake);   // ONLY the fake chip: a persisted chip whose overlay needs a context this rig doesn't build (a VWAP chip wants ctx.vwap) must not decide this check
     const tr = [];
-    buildOverlays({ bars: own, highs: own.map(v => v + 0.5), los: own.map(v => v - 0.5), a: 0, b: 9, marks: [], vmarks: [], trects: tr, rawBars: raw });
-    activeInds.pop();
+    try { buildOverlays({ bars: own, highs: own.map(v => v + 0.5), los: own.map(v => v - 0.5), a: 0, b: 9, marks: [], vmarks: [], trects: tr, rawBars: raw }); }
+    finally { activeInds.splice(0, activeInds.length, ...savedInds); }
     const r0 = tr[0];
     const rectOk = tr.length >= 1 && r0 && r0.a === 3 && r0.b === 8 && r0.pct != null
       && Math.abs(r0.pct - (raw[8] / raw[3] - 1) * 100) < 1e-9   // -18.2% in REAL dollars (own-space says -7.7% — the decoupling under test)
