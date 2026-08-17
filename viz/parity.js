@@ -31,7 +31,7 @@
     const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, mlen)));
     const base = 4 + mlen, N = man.dates.length, NULL = man.null, SC = man.scales, inst = {};
     for (const m of man.members) {
-      const rec = { t: m.t, name: m.name, sector: m.sector, shares: m.shares, mcap: m.mcap, eps: m.eps, first: m.first, last: m.last };
+      const rec = { t: m.t, name: m.name, sector: m.sector, type: m.type, shares: m.shares, mcap: m.mcap, eps: m.eps, first: m.first, last: m.last };
       for (const fld of man.fields) {
         const o = m.off[fld], a = new Int32Array(buf, base + o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
         for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
@@ -129,6 +129,76 @@
     };
   }
 
+  // ---- the List's other screens: the LEGACY browser loops (renderRankPanel, index.html — ported to
+  // viz/derivations.py 2026-08-17), kept HERE verbatim as oracles over the decoded dataset records ----
+  const TIERS = { nano: [0, 50e6], micro: [50e6, 300e6], small: [300e6, 2e9], large: [2e9, Infinity] };
+  function jsRedDays(spy, a, i) {                    // the rsred gate's SPY-down-day count (was counted client-side from D.spy)
+    let red = 0;
+    for (let t = a + 1; t <= i; t++) { if (spy[t - 1] > 0 && spy[t] != null && spy[t] / spy[t - 1] - 1 <= -0.005) { red++; } }
+    return red;
+  }
+  function jsMarketRow(s, a, i, tier) {              // the whole-market / cap-tier row for ONE record: the cursor day's bar (r.c, r.v in M shares, r.vw), the window-start close (base.get), ≥$2, ≥$2M/day, cap = shares × price (CS/ADRC) in the tier band
+    const c0 = s.px[a], c = s.px[i], v = s.vol[i], vw = s.vw[i];
+    if (!c0 || !c || c < 2 || !v || !vw) { return null; }      // needs both endpoints; sub-$2 shells out
+    const dv = v * vw;
+    if (dv < 2) { return null; }                                // < $2M/day traded = pump-and-dump territory, not a signal
+    if (tier) {
+      if (!(s.type === "CS" || s.type === "ADRC")) { return null; }
+      if (!s.shares) { return null; }
+      const mc = s.shares * c, [lo, hi] = TIERS[tier];
+      if (mc < lo || mc >= hi) { return null; }
+    }
+    const ret = c / c0 - 1;
+    return { ret, dvol: dv, volD: v, impact: Math.abs(ret) / dv * 1e6, depth: Math.abs(ret) > 1e-4 ? dv / Math.abs(ret) / 1e6 : null };
+  }
+  function wilderRSI(cl, n) {                        // standard Wilder RSI over a chronological close series -> the LAST value (null if too short) — the app's old helper
+    if (cl.length < n + 1) { return null; }
+    let g = 0, l = 0;
+    for (let k = 1; k <= n; k++) { const d = cl[k] - cl[k - 1]; if (d >= 0) { g += d; } else { l -= d; } }
+    g /= n; l /= n;
+    for (let k = n + 1; k < cl.length; k++) { const d = cl[k] - cl[k - 1]; g = (g * (n - 1) + Math.max(0, d)) / n; l = (l * (n - 1) + Math.max(0, -d)) / n; }
+    return l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  }
+  function jsLemaRow(s, i, a, MAN, weekly, noRSI, monthly) {   // the near-long-EMA screen for ONE name -> {dist, rsi, dvol, ret} | null (not qualifying) | "short" | "failed"; monthly = [{d:"YYYY-MM", c}] (the MONTHLY cache) for the monthly variant
+    if (!s || !s.px || s.px[i] == null || s.px[i] <= 0) { return undefined; }   // not scanned
+    let closes = null;
+    const curMonth = dates[i].slice(0, 7);
+    if (weekly) {                                    // weekly closes from the daily series up to the slider date (Monday-aligned weeks; the current week's value = px[i])
+      const wkC = [], wkId = [];
+      for (let k = 0; k <= i; k++) { if (s.px[k] == null) { continue; } const w = Math.floor((Date.parse(dates[k]) / 86400e3 + 3) / 7); if (wkId[wkId.length - 1] === w) { wkC[wkC.length - 1] = s.px[k]; } else { wkId.push(w); wkC.push(s.px[k]); } }
+      if (wkC.length < MAN) { return "short"; }
+      closes = wkC;
+    } else {
+      if (!monthly) { return "failed"; }
+      const hist = monthly.filter(r => r.d < curMonth).map(r => r.c);
+      if (hist.length < MAN - 1) { return "short"; }
+      closes = hist.concat([s.px[i]]);              // current month = the slider date's own price
+    }
+    const alpha = 2 / (MAN + 1);                     // EMA: SMA seed of the first MAN closes, then the exponential recursion forward to the slider date
+    let ma = 0; for (let k = 0; k < MAN; k++) { ma += closes[k]; } ma /= MAN;
+    for (let k = MAN; k < closes.length; k++) { ma = alpha * closes[k] + (1 - alpha) * ma; }
+    const dcl = []; for (let k = Math.max(0, i - 400); k <= i; k++) { if (s.px[k] != null) { dcl.push(s.px[k]); } }
+    const rsi = dcl.length > 15 ? wilderRSI(dcl, 14) : null;
+    const dist = s.px[i] / ma - 1;
+    if (Math.abs(dist) > 0.05) { return null; }
+    if (!noRSI && (rsi == null || rsi >= 30)) { return null; }
+    let dv = 0, nv = 0;
+    for (let t2 = Math.max(1, i - 20); t2 <= i; t2++) { const v = s.vol && s.vol[t2], c = s.px[t2]; if (v != null && c != null) { dv += ((s.vw && s.vw[t2] != null) ? s.vw[t2] : c) * v; nv++; } }
+    return { dist, rsi, dvol: nv ? dv / nv : 0, ret: s.px[a] > 0 ? s.px[i] / s.px[a] - 1 : 0 };
+  }
+  function jsOffexRow(s, a, i, flowMap) {           // off-exchange share for ONE name over (a,i]: Σ max(0, daily − lit) ÷ Σ daily; flowMap = Map(date -> [mfv, litVol]) from /cmfflow (the per-session 1-minute sums)
+    if (!s || !s.px || !s.vol || s.px[i] == null || s.px[a] == null || s.px[a] <= 0) { return null; }
+    let offEx = 0, tot = 0, dv = 0, nv = 0;
+    for (let t = a + 1; t <= i; t++) {
+      const v = s.vol[t]; if (v == null || v <= 0 || s.px[t] == null) { continue; }
+      const dsh = v * 1e6, vw = (s.vw && s.vw[t] != null) ? s.vw[t] : s.px[t];
+      tot += dsh; dv += vw * v; nv++;
+      const f = flowMap.get(dates[t]); if (f) { offEx += Math.max(0, dsh - f[1]); }
+    }
+    if (tot <= 0 || !nv) { return null; }
+    return { offex: offEx / tot, dvol: dv / nv, ret: s.px[i] / s.px[a] - 1 };
+  }
+
   // ---- checks (one per ported derivation) --------------------------------------------------
   // Each: run the ACTUAL METRICS.<name>.fn on the decoded dataset.bin slice, compare to /derive.
   const CASES = [
@@ -215,6 +285,143 @@
         const r = compare(jv, pv);
         log(r.nullMis === 0 && r.valDiff === 0, `rank:${f}.r (i=${I} w=${W})`, `${r.n} · nullMis ${r.nullMis} · valDiff ${r.valDiff} · maxRel ${r.maxRel.toExponential(1)}`);
       }
+    }
+    // rank/List: the RS·red-days gate — the served SPY-down-day count vs the legacy client count on the dataset SPY
+    for (const [I, W] of [[2165, 21], [2165, 5], [1500, 63]]) {
+      const py = await fetch(`/derive?name=rankrows&set=${set}&i=${I}&w=${W}`).then(r => r.json());
+      const jr = jsRedDays(spyPx, Math.max(0, I - W), I);
+      log(py.red === jr, `rank:red (i=${I} w=${W})`, `served ${py.red} · js ${jr}`);
+    }
+    // rank/List: WHOLE-MARKET / CAP-TIER rows (marketrows) vs the legacy loop. Two feeds of identical raw records:
+    // (1) the decoded S&P slice — every name the slice can JUDGE (both window-end closes present under the mask)
+    //     must agree on presence AND on ret/dvol/volD/impact/depth; (2) a sample of served market + tier names
+    //     (mostly non-S&P) re-read raw through /series (unmasked, as the server reads them) — the tier bands
+    //     (shares × price, CS/ADRC) and the ≥$2 / ≥$2M/day filters checked on names that actually exercise them.
+    {
+      const I = 2165, W = 21, a = Math.max(0, I - W);
+      const served = {};
+      for (const tier of [null, "nano", "micro", "small", "large"]) {
+        served[tier || "market"] = await fetch(`/derive?name=marketrows&i=${I}&w=${W}` + (tier ? `&tier=${tier}` : "")).then(r => r.json());
+      }
+      const FIELDS = ["ret", "dvol", "volD", "impact", "depth"];
+      const check = (label, recs, tier) => {         // recs: {ticker: decoded record}; judged = both endpoint closes present in the record
+        const rows = new Map(served[tier || "market"].rows.map(r => [r.t, r]));
+        let judged = 0, presMis = 0, valDiff = 0, maxRel = 0, nRows = 0; const ex = [];
+        for (const t in recs) {
+          const s = recs[t];
+          if (s.px[a] == null || s.px[I] == null) { continue; }
+          judged++;
+          const j = jsMarketRow(s, a, I, tier), p = rows.get(t) || null;
+          if (!j !== !p) { presMis++; if (ex.length < 5) { ex.push(t + (j ? ":js-only" : ":served-only")); } continue; }
+          if (!j) { continue; }
+          nRows++;
+          for (const f of FIELDS) {
+            const jn = j[f] == null, pn = p[f] == null;
+            if (jn !== pn) { valDiff++; if (ex.length < 5) { ex.push(t + "." + f + ":nullmis"); } continue; }
+            if (jn) { continue; }
+            const rel = Math.abs(j[f] - p[f]) / Math.max(1, Math.abs(j[f]), Math.abs(p[f]));
+            if (rel > maxRel) { maxRel = rel; }
+            if (rel > 1e-9) { valDiff++; if (ex.length < 5) { ex.push(t + "." + f + ":" + j[f] + "vs" + p[f]); } }
+          }
+        }
+        log(presMis === 0 && valDiff === 0, `market:${tier || "all"} ${label} (i=${I} w=${W})`, `${judged} judged · ${nRows} rows · presMis ${presMis} · valDiff ${valDiff} · maxRel ${maxRel.toExponential(1)}` + (ex.length ? " · " + ex.join(" ") : "") + ` · served ${served[tier || "market"].n}`);
+      };
+      for (const tier of [null, "nano", "micro", "small", "large"]) { check("S&P slice", inst, tier); }
+      const pick = (rows, n) => { const out = []; for (let k = 0; k < rows.length && out.length < n; k += Math.max(1, Math.floor(rows.length / n))) { if (!inst[rows[k].t]) { out.push(rows[k].t); } } return out; };
+      const sample = [...new Set([...pick(served.market.rows, 12), ...pick(served.nano.rows, 8), ...pick(served.micro.rows, 8), ...pick(served.small.rows, 8), ...pick(served.large.rows, 8)])];
+      const raw = (await decodeURL("/series?tickers=" + sample.map(encodeURIComponent).join(","))).inst;
+      for (const tier of [null, "nano", "micro", "small", "large"]) { check(`/series sample ×${Object.keys(raw).length}`, raw, tier); }
+    }
+    // rank/List: NEAR-LONG-EMA screens (lemarows) vs the legacy loop on the decoded S&P slice — all six variants;
+    // the monthly variant's history read through /monthly (the same MONTHLY cache the server computes from)
+    for (const I of [2165, 1122]) {                    // the live edge (a bull tape: the oversold variants are empty) and the June-2022 selloff (dozens of names sit on their long lines, oversold)
+      const W = 21, a = Math.max(0, I - W);
+      const monthly = (await fetch("/monthly?tickers=" + Object.keys(inst).map(encodeURIComponent).join(",")).then(r => r.json())).m || {};
+      for (const base of ["lema200w", "lema100w", "lema200m"]) {
+        for (const noRSI of [false, true]) {
+          const MAN = base === "lema100w" ? 100 : 200, weekly = base !== "lema200m";
+          const py = await fetch(`/derive?name=lemarows&set=${set}&i=${I}&w=${W}&base=${base}&rsi=${noRSI ? 0 : 1}`).then(r => r.json());
+          const rows = new Map((py.rows || []).map(r => [r.t, r]));
+          let scanned = 0, short = 0, failed = 0;
+          const jv = {}, pv = {}, jd = {}, pd = {}, jr = {}, pr = {};
+          for (const t in inst) {
+            const j = jsLemaRow(inst[t], I, a, MAN, weekly, noRSI, weekly ? null : monthly[t]);
+            if (j === undefined) { continue; }
+            scanned++;
+            if (j === "short") { short++; continue; }
+            if (j === "failed") { failed++; continue; }
+            const p = rows.get(t) || null;
+            jv[t] = j ? (noRSI ? j.dist : j.rsi) : null; pv[t] = p ? (noRSI ? p.dist : p.rsi) : null;
+            jd[t] = j ? j.dvol : null; pd[t] = p ? p.dvol : null;
+            jr[t] = j ? j.ret : null; pr[t] = p ? p.ret : null;
+          }
+          const r1 = compare(jv, pv), r2 = compare(jd, pd), r3 = compare(jr, pr);
+          const counts = scanned === py.scanned && short === py.short && failed === py.failed;
+          log(r1.nullMis === 0 && r1.valDiff === 0 && r2.valDiff === 0 && r3.valDiff === 0 && counts, `lema:${base}${noRSI ? " MA-only" : " oversold"} (i=${I})`,
+            `${rows.size} rows · value nullMis ${r1.nullMis} valDiff ${r1.valDiff} maxRel ${r1.maxRel.toExponential(1)} · dvol/ret diff ${r2.valDiff}/${r3.valDiff} · scanned/short/failed ${scanned}/${short}/${failed} vs ${py.scanned}/${py.short}/${py.failed}` + (r1.ex.length ? " · " + r1.ex.join(" ") : ""));
+        }
+      }
+    }
+    // rank/List: OFF-EXCHANGE share (offexrows) vs the legacy loop on a fixed names pool — raw records through
+    // /series (unmasked, as the server's names pool reads them), lit minute volume through /cmfflow (the same
+    // session_flow the server sums). A small pool: a cold name is a real minute fetch, warm ones are cache reads.
+    {
+      const I = 2165, W = 21, a = Math.max(0, I - W);
+      const NAMES = ["AAPL", "MSFT", "NVDA", "AMD", "TSLA", "RKLB"];
+      const py = await fetch(`/derive?name=offexrows&names=${NAMES.join(",")}&i=${I}&w=${W}`).then(r => r.json());
+      const raw = (await decodeURL("/series?tickers=" + NAMES.join(","))).inst;
+      const rows = new Map((py.rows || []).map(r => [r.t, r]));
+      const jo = {}, po = {}, jd = {}, pd = {}, jr = {}, pr = {};
+      for (const t of NAMES) {
+        const fl = await fetch(`/cmfflow?ticker=${t}&start=${dates[a]}&end=${dates[I]}&eth=0`).then(r => r.json());
+        const m = new Map(); for (const row of (fl.flow || [])) { m.set(row.d, [row.mfv, row.vol]); }
+        const j = raw[t] ? jsOffexRow(raw[t], a, I, m) : null, p = rows.get(t) || null;
+        jo[t] = j ? j.offex : null; po[t] = p ? p.offex : null;
+        jd[t] = j ? j.dvol : null; pd[t] = p ? p.dvol : null;
+        jr[t] = j ? j.ret : null; pr[t] = p ? p.ret : null;
+      }
+      const r1 = compare(jo, po), r2 = compare(jd, pd), r3 = compare(jr, pr);
+      log(r1.nullMis === 0 && r1.valDiff === 0 && r2.valDiff === 0 && r3.valDiff === 0, `offex:names ×${NAMES.length} (i=${I} w=${W})`,
+        `${rows.size} rows · offex nullMis ${r1.nullMis} valDiff ${r1.valDiff} maxRel ${r1.maxRel.toExponential(1)} · dvol/ret diff ${r2.valDiff}/${r3.valDiff}` + (r1.ex.length ? " · " + r1.ex.join(" ") : ""));
+    }
+    // rank/List: OFF-EXCHANGE on a CAP TIER (offexrows&tier=) — the pool is new-by-design (the tier's top-150 market
+    // rows by cursor-day $vol), so it is pinned by construction: served n == min(150, marketrows(tier).n), every served
+    // ticker ∈ marketrows(tier), and the served set IS the top-150 by dvol; the shared row math is then checked on a
+    // sample of those tier names raw (/series + /cmfflow) through the same jsOffexRow oracle.
+    {
+      const I = 2165, W = 21, a = Math.max(0, I - W), TIER = "large", TOPN = 150;
+      const mk = await fetch(`/derive?name=marketrows&i=${I}&w=${W}&tier=${TIER}`).then(r => r.json());
+      const py = await fetch(`/derive?name=offexrows&tier=${TIER}&i=${I}&w=${W}`).then(r => r.json());
+      const top = new Set(mk.rows.slice().sort((x, y) => y.dvol - x.dvol).slice(0, TOPN).map(r => r.t));
+      const rows = new Map((py.rows || []).map(r => [r.t, r]));
+      const notTop = [...rows.keys()].filter(t => !top.has(t));
+      const nOK = py.n === Math.min(TOPN, mk.n);
+      log(nOK && notTop.length === 0, `offex:tier ${TIER} pool (i=${I} w=${W})`, `served n ${py.n} vs min(150, ${mk.n}) · ${rows.size} rows · not-in-top-150: ${notTop.length}` + (notTop.length ? " " + notTop.slice(0, 5).join(" ") : ""));
+      const sample = [...rows.keys()].filter((t, k) => k % Math.max(1, Math.floor(rows.size / 12)) === 0).slice(0, 12);
+      const raw = sample.length ? (await decodeURL("/series?tickers=" + sample.map(encodeURIComponent).join(","))).inst : {};
+      const jo = {}, po = {}, jd = {}, pd = {}, jr = {}, pr = {};
+      for (const t of sample) {
+        const fl = await fetch(`/cmfflow?ticker=${encodeURIComponent(t)}&start=${dates[a]}&end=${dates[I]}&eth=0`).then(r => r.json());
+        const m = new Map(); for (const row of (fl.flow || [])) { m.set(row.d, [row.mfv, row.vol]); }
+        const j = raw[t] ? jsOffexRow(raw[t], a, I, m) : null, p = rows.get(t) || null;
+        jo[t] = j ? j.offex : null; po[t] = p ? p.offex : null;
+        jd[t] = j ? j.dvol : null; pd[t] = p ? p.dvol : null;
+        jr[t] = j ? j.ret : null; pr[t] = p ? p.ret : null;
+      }
+      const r1 = compare(jo, po), r2 = compare(jd, pd), r3 = compare(jr, pr);
+      log(sample.length > 0 && r1.nullMis === 0 && r1.valDiff === 0 && r2.valDiff === 0 && r3.valDiff === 0, `offex:tier ${TIER} rows ×${sample.length} (i=${I} w=${W})`,
+        `offex nullMis ${r1.nullMis} valDiff ${r1.valDiff} maxRel ${r1.maxRel.toExponential(1)} · dvol/ret diff ${r2.valDiff}/${r3.valDiff}` + (r1.ex.length ? " · " + r1.ex.join(" ") : ""));
+    }
+    // rank/List: an EMPTY names list (a watchlist with no names) is an EMPTY pool on every served List
+    // derivation — never the S&P universe under the watchlist label (names= is sent blank; the server keeps blanks).
+    {
+      const I = 2165, W = 21;
+      const rr = await fetch(`/derive?name=rankrows&names=&i=${I}&w=${W}`).then(r => r.json());
+      const lr = await fetch(`/derive?name=lemarows&names=&i=${I}&w=${W}&base=lema200w&rsi=0`).then(r => r.json());
+      const orr = await fetch(`/derive?name=offexrows&names=&i=${I}&w=${W}`).then(r => r.json());
+      const nR = Object.keys(rr.values || {}).length;
+      log(nR === 0 && !rr.error && lr.scanned === 0 && (lr.rows || []).length === 0 && orr.n === 0 && (orr.rows || []).length === 0,
+        `rank:empty names= (i=${I} w=${W})`, `rankrows ${nR} rows · lemarows scanned ${lr.scanned} rows ${(lr.rows || []).length} · offexrows n ${orr.n} rows ${(orr.rows || []).length}` + (rr.error || lr.error || orr.error ? " · " + (rr.error || lr.error || orr.error) : ""));
     }
     // THE STRATEGY ENGINE (L3): /backtest against a RECORDED FIXTURE. The JS engine that used to be the oracle
     // is gone (viz/engine.py + engine_wild.py replaced it after 21 configs matched it bit-exact in this very

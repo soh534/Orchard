@@ -23,8 +23,7 @@ HERE = Path(__file__).resolve().parent
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
-_min_locks, _min_locks_guard = {}, Lock()   # per-ticker minute-fetch locks (see _minute_lock): /candles, /cmfflow, /offexflow
-_caps_lock = Lock()                         # /caps: one market-cap sweep at a time
+_min_locks, _min_locks_guard = {}, Lock()   # per-ticker minute-fetch locks (see _minute_lock): /candles, /cmfflow, /derive?name=offexrows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
 _snap_lock = Lock()                         # /snapshot: one whole-market snapshot fetch at a time
 _snap_cache = {"t": 0.0, "data": None}      # 55s in-memory cache (parsed {asof, rows}) for the today-LIVE views
@@ -624,19 +623,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/derive"):
             from urllib.parse import urlparse, parse_qs
             import derivations
-            q = parse_qs(urlparse(self.path).query)
+            q = parse_qs(urlparse(self.path).query, keep_blank_values=True)   # blanks kept: an EMPTY names= is an empty pool (a watchlist with no names), never the universe
             name = (q.get("name") or [""])[0]
-            kind = (q.get("set") or ["sp500"])[0]
-            floor = float((q.get("floor") or ["50000000"])[0])
-            i = int((q.get("i") or ["0"])[0])
-            w = int((q.get("w") or ["0"])[0])
-            job = (q.get("job") or [None])[0]
-            names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()] or None
+            kind = (q.get("set") or [""])[0] or "sp500"
+            floor = float((q.get("floor") or ["50000000"])[0] or "50000000")
+            i = int((q.get("i") or ["0"])[0] or "0")
+            w = int((q.get("w") or ["0"])[0] or "0")
+            job = (q.get("job") or [""])[0] or None
+            names = [t for t in q["names"][0].split(",") if t.strip()] if "names" in q else None   # None = no names list (the set= universe); [] = an explicit empty list
+            tier = (q.get("tier") or [""])[0] or None
             try:
-                if name == "rankrows":                    # universe (set) OR an explicit names list (watchlist)
-                    out = derivations.rankrows(kind, floor, i, w, names, job)
-                else:
-                    out = derivations.compute(name, kind, floor, i, w, job)
+                if name == "rankrows":                    # the List's general rows: universe (set) OR an explicit names list (watchlist); + the window's SPY-red-day count (the rsred gate)
+                    res = derivations.rankrows(kind, floor, i, w, names, job)
+                    self._reply(json.dumps({"name": name, "set": kind, "values": res["rows"], "red": res["red"]}).encode(), code=200)
+                    return
+                if name == "marketrows":                  # the whole US market / one cap tier over the window (dataset.bin, every name)
+                    out = derivations.marketrows(i, w, tier)
+                    self._reply(json.dumps({"name": name, **out}).encode(), code=200)
+                    return
+                if name == "lemarows":                    # near-long-EMA screens: &base=lema200m|lema200w|lema100w &rsi=1|0
+                    base = (q.get("base") or [""])[0]
+                    rsi = (q.get("rsi") or ["1"])[0] == "1"
+                    out = derivations.lemarows(kind, floor, i, w, names, base, rsi, job)
+                    self._reply(json.dumps({"name": name, **out}).encode(), code=200)
+                    return
+                if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (per-name minutes under the minute lock)
+                    out = derivations.offexrows(kind, floor, i, w, names, tier, job, _minute_lock)
+                    self._reply(json.dumps({"name": name, **out}).encode(), code=200)
+                    return
+                out = derivations.compute(name, kind, floor, i, w, job)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
@@ -674,69 +689,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         names.append(s)
             body = json.dumps({"names": sorted(set(names))}).encode()
             self._reply(body, code=200)
-            return
-        # Market-cap map for the whole market (ticker -> market_cap). Polygon only exposes
-        # market_cap on the PER-TICKER detail endpoint, so this sweeps ~13k names on 16
-        # threads once (~2-3 min) and caches to disk for 30 days. Powers the cap-tier lists.
-        if self.path.startswith("/caps"):
-            import polygon_fetch as pf
-            from paths import AGGS
-            from concurrent.futures import ThreadPoolExecutor
-            f = AGGS.parent / "market_caps.json"
-            try:
-                with _caps_lock:                     # one builder at a time; late requests wait, then read the file
-                    if not (f.exists() and (time.time() - f.stat().st_mtime) < 30 * 86400):
-                        key = pf._key()
-                        names, url = [], "https://api.polygon.io/v3/reference/tickers?market=stocks&active=true&limit=1000"
-                        while url:
-                            d = pf._get(url, key)
-                            names += [r["ticker"] for r in (d.get("results") or []) if r.get("type") in ("CS", "ADRC")]
-                            url = d.get("next_url")
-                        def one(tk):
-                            try:
-                                r = pf._get(f"https://api.polygon.io/v3/reference/tickers/{tk}", key).get("results") or {}
-                                return (tk, r.get("market_cap"))
-                            except Exception:
-                                return (tk, None)
-                        with ThreadPoolExecutor(max_workers=16) as ex:
-                            caps = {tk: mc for tk, mc in ex.map(one, names) if mc}
-                        f.write_text(json.dumps({"n": len(caps), "caps": caps}))
-                body = f.read_bytes()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            return
-        # Whole-market daily bars for ONE session (grouped aggregates, ~12k names) — powers
-        # the Rank panel's market universe over the CHOSEN window: fixed completed sessions,
-        # not a live feed. Completed sessions cache to disk permanently.
-        if self.path.startswith("/grouped"):
-            import re as _re
-            import datetime as _dt
-            from urllib.parse import urlparse, parse_qs
-            import polygon_fetch as pf
-            from paths import AGGS
-            ds = (parse_qs(urlparse(self.path).query).get("date") or [""])[0]
-            try:
-                if not _re.match(r"^\d{4}-\d{2}-\d{2}$", ds):
-                    raise RuntimeError("bad date")
-                gdir = AGGS.parent / "grouped"
-                gdir.mkdir(exist_ok=True)
-                f = gdir / f"{ds}.json"
-                if f.exists():
-                    body = f.read_bytes()
-                else:
-                    rows = pf._grouped(ds, pf._key())
-                    out = [{"t": r.get("T"), "c": r.get("c"), "v": r.get("v"), "vw": r.get("vw")}
-                           for r in rows if r.get("T") and r.get("c")]
-                    body = json.dumps({"date": ds, "rows": out}).encode()
-                    today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
-                    if ds < today:                   # a completed session never changes -> permanent cache
-                        f.write_bytes(body)
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
             return
         # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
         # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
@@ -909,37 +861,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=500)
             return
-        # ~30y of COMPLETED monthly closes for the ultra-long MAs (kohtaro 200-month screen).
-        # Yahoo chart api (split-adjusted quote.close — the same adjustment convention as Polygon;
-        # NOT adjclose, whose dividend adjustment would deflate a 16-year MA on any yielder).
-        # Polygon's plan caps at 10y so it cannot serve this. Disk-cached; refetch after ~3 days.
+        # ~30y of COMPLETED monthly closes (viz/monthly.py — the ONE reader the served near-200-month-EMA
+        # screen computes from). A raw-FACTS endpoint: /monthly?ticker=AAPL (one series) or
+        # /monthly?tickers=AAPL,MSFT ({ticker: series}); the parity harness feeds its JS oracle from here.
         if self.path.startswith("/monthly"):
             from urllib.parse import urlparse, parse_qs
-            import datetime as _dt
-            import time as _time
-            import urllib.request as _ur
-            tk = (parse_qs(urlparse(self.path).query).get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            import monthly
+            q = parse_qs(urlparse(self.path).query)
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            many = [t for t in (q.get("tickers") or [""])[0].upper().replace(".", "-").split(",") if t.strip()]
             try:
-                if not tk:
-                    raise RuntimeError("no ticker")
-                from paths import MONTHLY
-                f = MONTHLY / f"{tk}.json"
-                if not f.exists() or _time.time() - f.stat().st_mtime > 3 * 86400:
-                    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{tk}?interval=1mo&range=30y"
-                    d = json.loads(_ur.urlopen(_ur.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30).read())
-                    res = (d.get("chart", {}).get("result") or [{}])[0]
-                    ts, cl = res.get("timestamp") or [], ((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
-                    cm = _dt.date.today().strftime("%Y-%m")
-                    rows = []
-                    for i in range(min(len(ts), len(cl))):
-                        if cl[i] is None:
-                            continue
-                        ds = _dt.datetime.fromtimestamp(ts[i], _dt.timezone.utc).strftime("%Y-%m")
-                        if ds >= cm:
-                            continue                     # drop the CURRENT partial month — the screen substitutes the app's own live price
-                        rows.append({"d": ds, "c": cl[i]})
-                    f.write_text(json.dumps({"m": rows}))
-                body = json.dumps({"t": tk, **json.loads(f.read_text())}).encode()
+                if many:
+                    body = json.dumps({"m": monthly.closes_many(many)}).encode()
+                else:
+                    body = json.dumps({"t": tk, "m": monthly.closes(tk)}).encode()
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
@@ -957,9 +892,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)
             return
-        # Per-SESSION 1-minute money-flow sums for CMF (fine) on daily/weekly/monthly charts:
-        # (date, Σ MFM_min·vol, Σ vol) — the browser rolls the window over these, so the fine CMF
-        # is exact 1-minute attribution WITHOUT shipping raw minutes (a Max view is ~4KB, not ~120MB).
+        # Per-SESSION 1-minute sums (date, Σ MFM_min·vol, Σ vol) — a raw-FACTS endpoint over the minute
+        # cache (researchv2/polygon_minute.session_flow). The browser derives nothing from it any more
+        # (CMF-fine / off-exchange are served by /indicators and /derive?name=offexrows); it feeds the
+        # parity harness's off-exchange JS oracle with the same lit-volume facts the server computes from.
         if self.path.startswith("/cmfflow"):
             from urllib.parse import urlparse, parse_qs
             import derivations
@@ -980,28 +916,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(body, code=500)
             finally:
                 derivations._progdone(job)
-            return
-        # Off-exchange scan for names OUTSIDE data.js (cap-tier List): per session, the LIT minute
-        # volume (session_flow) AND the CONSOLIDATED daily total (daily_volume). The browser sums
-        # them into off-exchange% = Σ max(0, daily - lit) / Σ daily -- same math as the S&P path,
-        # but the daily denominator comes from here since these tickers aren't in data.js.
-        if self.path.startswith("/offexflow"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper()
-            a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
-            eth = (q.get("eth") or ["0"])[0] == "1"
-            try:
-                import polygon_minute
-                with _minute_lock(tk):
-                    lit = polygon_minute.session_flow(tk, a, b, rth=not eth)   # [{d, mfv, vol}]
-                    daily = polygon_minute.daily_volume(tk, a, b)              # {d: consolidated shares}
-                rows = [{"d": r["d"], "lit": r["vol"], "daily": daily.get(r["d"], 0)} for r in lit]
-                body = json.dumps({"ticker": tk, "flow": rows}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
             return
         # Redirect the bare entry URL to a uniquely-versioned one so the browser can
         # NEVER serve a cached index.html (earlier preview-server loads cached it
@@ -1106,7 +1020,7 @@ READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain befo
 def _writes_in_flight():
     """Work a reload must NEVER cut: file writes — a refresh (data files), a saved-list POST, a
     minute-cache append (a per-ticker minute lock is held exactly while /candles, /cmfflow or
-    /offexflow may be writing minutes.bin). Reads are not here: a GET that is computing or
+    /derive?name=offexrows may be writing minutes.bin). Reads are not here: a GET that is computing or
     streaming is idempotent — the browser simply asks again — so reads only DELAY a reload
     (READ_GRACE), never veto it. The old gate waited for `active == 0`, i.e. for reads too, and a
     continuously-polled slow endpoint (the Portfolio dock's /portfolio against IBKR's gateway in

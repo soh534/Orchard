@@ -11,6 +11,7 @@ Each metric is ported to match the JS `METRICS.<name>` semantics OP-FOR-OP on id
 (viz/parity.js, /?parity=1) confirms bit-identical agreement with the code it replaces.
 """
 
+import datetime as _dt
 import math
 
 import numpy as np
@@ -499,18 +500,15 @@ def _rank_rsred(px, spy, a, i):
     return ((dnS / dnN) if dnN >= 3 else None), ((upS / upN) if upN >= 3 else None)
 
 
-def _rankrows(ds, kind, floor, i, w, names=None, job=None):
-    """The rank/List panel's general per-name row (window (a,i], a=max(0,i-w)). Over a universe
-    (kind/floor) by default, or over an explicit `names` set (the watchlist) served unmasked from the
-    complete dataset. Returns {ticker: {ret,dvol,vol,impact,depth,cmf,rsred,rsup,dshift,vshift,dsurge,vsurge}}."""
-    a = max(0, i - w)
-    dates = ds["dates"]
-    spy = _bench_px(ds, "SPY")
-    want = {t.upper().replace(".", "-") for t in names} if names else None
-    out = {}
-    pool = []                                                 # build the member pool first, so /progress has a real total to fill against
+def _pool(ds, kind, floor, names=None):
+    """The List's member pool as (record, per-window mask) pairs: a universe (kind/floor, masked by
+    umask — the same membership the /universe slice serves) or an explicit `names` set (the watchlist:
+    the name's own full raw series, unmasked). Built up front so /progress has a real total. names=None
+    = the universe; names=[] = an explicit EMPTY list (an empty watchlist) -> an empty pool, never the universe."""
+    want = {t.upper().replace(".", "-") for t in names} if names is not None else None
+    pool = []
     for m in ds["recs"]:
-        if want is not None:                                   # named pool (watchlist): the name's own full raw series, unmasked
+        if want is not None:
             if m["t"] not in want:
                 continue
             mask = np.ones(m["last"] - m["first"] + 1, dtype=bool)
@@ -519,6 +517,30 @@ def _rankrows(ds, kind, floor, i, w, names=None, job=None):
             if not mask.any():
                 continue
         pool.append((m, mask))
+    return pool
+
+
+def _red_days(spy, a, i):
+    """The window's SPY-down days (day return <= -0.5%) — the RS·red-days gate's count. Line for line
+    the browser's old count: spy[t-1] > 0, spy[t] present, spy[t]/spy[t-1]-1 <= -0.005."""
+    if spy is None:
+        return 0
+    red = 0
+    for t in range(a + 1, i + 1):
+        if spy[t - 1] > 0 and (not np.isnan(spy[t])) and spy[t] / spy[t - 1] - 1.0 <= -0.005:
+            red += 1
+    return red
+
+
+def _rankrows(ds, kind, floor, i, w, names=None, job=None):
+    """The rank/List panel's general per-name row (window (a,i], a=max(0,i-w)). Over a universe
+    (kind/floor) by default, or over an explicit `names` set (the watchlist) served unmasked from the
+    complete dataset. Returns {ticker: {ret,dvol,vol,impact,depth,cmf,rsred,rsup,dshift,vshift,dsurge,vsurge}}."""
+    a = max(0, i - w)
+    dates = ds["dates"]
+    spy = _bench_px(ds, "SPY")
+    out = {}
+    pool = _pool(ds, kind, floor, names)
     N = len(pool)
     for k in range(N):
         if (k & 31) == 0:
@@ -592,18 +614,321 @@ _rankrows_cache = {}
 
 def rankrows(kind="sp500", floor=50e6, i=None, w=0, names=None, job=None):
     """Public entry for the rank/List panel rows — universe (kind) or a names list (watchlist),
-    cached + versioned to the dataset. Served by /derive?name=rankrows (&set= or &names=)."""
+    cached + versioned to the dataset. Served by /derive?name=rankrows (&set= or &names=).
+    Returns {"rows": {ticker: row}, "red": the window's SPY-down-day count (the rsred gate)}."""
     ds = dq._load()
     i = int(i)
     w = int(w)
-    key = ("rankrows", tuple(sorted(names)) if names else kind, float(floor), i, w, ds["mtime"])
+    key = ("rankrows", tuple(sorted(names)) if names is not None else kind, float(floor), i, w, ds["mtime"])
     if key in _rankrows_cache:
         return _rankrows_cache[key]
     try:
-        out = _rankrows(ds, kind, floor, i, w, names, job)
+        rows = _rankrows(ds, kind, floor, i, w, names, job)
     finally:
         _progdone(job)
+    out = {"rows": rows, "red": _red_days(_bench_px(ds, "SPY"), max(0, i - w), i)}
     _rankrows_cache[key] = out
+    return out
+
+
+# --- the List panel's remaining screens, ported 2026-08-17 from renderRankPanel's browser loops (the
+# whole-market / cap-tier rows, the near-long-EMA screens, off-exchange share) — line for line, so the
+# parity harness (viz/parity.js "rank:*") holds them bit-exact against the JS copies it keeps as oracles.
+# Every one reads THE dataset (dataset.bin, the complete US market): the old browser paths pulled the
+# same facts from side caches (/grouped per-day files, the /caps sweep, /offexflow's Polygon daily) —
+# two sources of one fact. Now one.
+
+CAP_TIERS = {"nano": (0.0, 50e6), "micro": (50e6, 300e6), "small": (300e6, 2e9), "large": (2e9, math.inf)}   # [lo, hi) $ market cap
+OFFEX_TIER_N = 150   # off-exchange% on a cap tier ranks the TOP-N most-liquid names: per-name minutes bound the count, and thin names are noise anyway (the VCX lesson)
+_list_cache = {}     # (name, params..., ds mtime) -> served payload
+
+
+def _day_val(ds, m, field, i):
+    """One record's field on global day i in real units (px $, vol millions), or None outside the
+    record's window / on a NULL day — the per-day read the whole-market rows use (two days of 24k
+    names: no full-axis expansion)."""
+    if i < m["first"] or i > m["last"]:
+        return None
+    x = dq._ints(ds, m, field)[i - m["first"]]
+    if x == ds["null"]:
+        return None
+    return float(x / ds["scales"][field])
+
+
+def _marketrows(ds, i, w, tier=None):
+    """The whole US market (optionally one cap tier) over the window: every name with a bar on both
+    the window's ends, >= $2 and >= $2M/day traded on the cursor day, ret/dvol/volD/impact/depth from
+    the two endpoint bars. Cap tiers are STOCK tiers (CS/ADRC — what the old caps sweep listed), cap =
+    shares x px[i], the treemap's marketcap derivation (one definition of market cap)."""
+    a = max(0, i - w)
+    lo, hi = CAP_TIERS[tier] if tier else (0.0, math.inf)
+    rows = []
+    for m in ds["recs"]:
+        c = _day_val(ds, m, "px", i)                          # r.c  (the cursor day's close)
+        c0 = _day_val(ds, m, "px", a)                         # base.get(r.t)  (the window start's close)
+        v = _day_val(ds, m, "vol", i)                         # r.v  (millions of shares)
+        vw = _day_val(ds, m, "vw", i)
+        if not c0 or not c or c < 2 or not v or not vw:       # needs both endpoints; sub-$2 shells out
+            continue
+        dv = v * vw                                           # $M traded on the day
+        if dv < 2:                                            # < $2M/day traded = pump-and-dump territory, not a signal
+            continue
+        if tier:
+            if m.get("type") not in ("CS", "ADRC"):
+                continue
+            sh = m.get("shares")
+            if not sh:
+                continue                                      # unknown share count -> no cap -> not in any tier
+            mc = sh * c
+            if mc < lo or mc >= hi:
+                continue
+        ret = c / c0 - 1.0
+        ar = abs(ret)
+        rows.append({"t": m["t"], "name": m.get("name") or m["t"], "ret": ret, "dvol": dv, "volD": v,
+                     "impact": ar / dv * 1e6, "depth": (dv / ar / 1e6) if ar > 1e-4 else None})
+    return {"rows": rows, "n": len(rows), "a": ds["dates"][a], "b": ds["dates"][i]}
+
+
+def marketrows(i, w, tier=None):
+    """Public entry: /derive?name=marketrows&i=&w=[&tier=nano|micro|small|large]."""
+    ds = dq._load()
+    i, w = int(i), int(w)
+    if tier and tier not in CAP_TIERS:
+        raise ValueError(f"unknown cap tier {tier!r}")
+    key = ("marketrows", i, w, tier or "", ds["mtime"])
+    if key not in _list_cache:
+        _list_cache[key] = _marketrows(ds, i, w, tier)
+    return _list_cache[key]
+
+
+_week_ids_cache = {}
+
+
+def _week_ids(ds):
+    """Monday-aligned week id per date-axis index: floor((days since epoch + 3) / 7) — the browser's
+    old formula (Date.parse(d)/86400e3 + 3)/7, and aggDaily's week key."""
+    k = ds["mtime"]
+    if k not in _week_ids_cache:
+        ep = _dt.date(1970, 1, 1)
+        _week_ids_cache.clear()
+        _week_ids_cache[k] = [((_dt.date.fromisoformat(d) - ep).days + 3) // 7 for d in ds["dates"]]
+    return _week_ids_cache[k]
+
+
+def _wilder_rsi(cl, n):
+    """Standard Wilder RSI over a chronological close list -> the LAST value (None if too short).
+    index.html's wilderRSI line for line: SMA seed of the first n changes, then (avg*(n-1)+x)/n."""
+    if len(cl) < n + 1:
+        return None
+    g = 0.0
+    l = 0.0
+    for k in range(1, n + 1):
+        d = cl[k] - cl[k - 1]
+        if d >= 0:
+            g += d
+        else:
+            l -= d
+    g /= n
+    l /= n
+    for k in range(n + 1, len(cl)):
+        d = cl[k] - cl[k - 1]
+        g = (g * (n - 1) + max(0.0, d)) / n
+        l = (l * (n - 1) + max(0.0, -d)) / n
+    return 100.0 if l == 0 else 100.0 - 100.0 / (1.0 + g / l)
+
+
+def _lemarows(ds, kind, floor, i, w, names, base, no_rsi, job):
+    """NEAR-LONG-EMA screens: price within +-5% of the N-month / N-week EXPONENTIAL moving average
+    (alpha = 2/(N+1), SMA-seeded); the RSI variants also require daily Wilder RSI(14) < 30. Point-in-time
+    at the cursor: the in-progress month/week's close IS the cursor day's price. Weekly closes from the
+    dataset's own daily series (Monday-aligned weeks); monthly history from the MONTHLY cache (Yahoo 30y)
+    plus the cursor price as the current month. base: lema200m | lema200w | lema100w."""
+    import monthly
+    from indicators import EMA
+    a = max(0, i - w)
+    dates = ds["dates"]
+    MAN = 100 if base == "lema100w" else 200
+    weekly = base != "lema200m"
+    pool = _pool(ds, kind, floor, names)
+    scanned_pool = []                                          # pass 1: the names actually SCANNED (a price at the cursor) — the monthly history is fetched for these only, never for the pool's delisted ex-members (each of those was a doomed Yahoo call per key)
+    for m, mask in pool:
+        px = _real_full(ds, m, mask, "px")
+        pi = px[i]
+        if np.isnan(pi) or pi <= 0:
+            continue
+        scanned_pool.append((m, mask, px, pi))
+    N = len(scanned_pool)
+    mon = None
+    if not weekly:                                             # the monthly history: fetched/refreshed for the scanned names up front (parallel; the bar fills as names land)
+        mon = monthly.closes_many([m["t"] for m, _, _, _ in scanned_pool], progress=lambda d, t: _prog(job, d, t))
+    wk = _week_ids(ds)
+    cur_month = dates[i][:7]
+    rows = []
+    scanned = failed = short = 0
+    for k in range(N):
+        if (k & 15) == 0:
+            _prog(job, k, N)
+        m, mask, px, pi = scanned_pool[k]
+        scanned += 1
+        if weekly:                                             # weekly closes from the daily series up to the cursor (the current week's value = px[i])
+            wkC = []
+            last_id = None
+            for k2 in range(0, i + 1):
+                if np.isnan(px[k2]):
+                    continue
+                wid = wk[k2]
+                if last_id == wid:
+                    wkC[-1] = px[k2]
+                else:
+                    wkC.append(px[k2])
+                    last_id = wid
+            if len(wkC) < MAN:
+                short += 1
+                continue
+            closes = wkC
+        else:
+            st = mon.get(m["t"])
+            if st is None:
+                failed += 1
+                continue
+            hist = [r["c"] for r in st if r["d"] < cur_month]
+            if len(hist) < MAN - 1:
+                short += 1
+                continue
+            closes = hist + [float(pi)]                        # current month = the cursor day's own price
+        ema = EMA(MAN)                                         # SMA seed of the first MAN closes, then the exponential recursion to the cursor
+        ma = None
+        for c in closes:
+            ma = ema.step(float(c))
+        dcl = [float(px[k2]) for k2 in range(max(0, i - 400), i + 1) if not np.isnan(px[k2])]
+        rsi = _wilder_rsi(dcl, 14) if len(dcl) > 15 else None
+        dist = pi / ma - 1.0
+        if abs(dist) > 0.05:                                   # core near-EMA condition: within +-5% of the long MA
+            continue
+        if (not no_rsi) and (rsi is None or rsi >= 30):        # RSI variants also require daily-oversold; the "MA only" variants drop this
+            continue
+        vol = _real_full(ds, m, mask, "vol")
+        vw = _real_full(ds, m, mask, "vw")
+        dv = 0.0
+        nv = 0
+        for t2 in range(max(1, i - 20), i + 1):
+            v, c = vol[t2], px[t2]
+            if (not np.isnan(v)) and (not np.isnan(c)):
+                dv += (vw[t2] if not np.isnan(vw[t2]) else c) * v
+                nv += 1
+        rows.append({"t": m["t"], "name": m.get("name") or m["t"], "dist": float(dist), "rsi": rsi,
+                     "dvol": (dv / nv) if nv else 0.0, "ret": float(pi / px[a] - 1.0) if px[a] > 0 else 0.0})
+    return {"rows": rows, "scanned": scanned, "failed": failed, "short": short, "man": MAN,
+            "tf": "month" if not weekly else "week", "asof": dates[i]}
+
+
+def lemarows(kind="sp500", floor=50e6, i=None, w=0, names=None, base="lema200w", rsi=True, job=None):
+    """Public entry: /derive?name=lemarows&base=lema200m|lema200w|lema100w&rsi=1|0&i=&w=(&set= | &names=)."""
+    ds = dq._load()
+    i, w = int(i), int(w)
+    if base not in ("lema200m", "lema200w", "lema100w"):
+        raise ValueError(f"unknown near-EMA screen {base!r}")
+    key = ("lemarows", tuple(sorted(names)) if names is not None else kind, float(floor), i, w, base, bool(rsi), ds["mtime"])
+    if key in _list_cache:
+        return _list_cache[key]
+    try:
+        out = _lemarows(ds, kind, floor, i, w, names, base, not rsi, job)
+    finally:
+        _progdone(job)
+    _list_cache[key] = out
+    return out
+
+
+def _offexrows(ds, pool, i, w, job, lock):
+    """OFF-EXCHANGE share over the window, each stock vs ITSELF: sum max(0, daily - lit) / sum daily over
+    (a, i], daily = the dataset's consolidated session volume, lit = the session's 1-minute volume
+    (researchv2/polygon_minute.session_flow, RTH). A session without minutes counts in the denominator
+    only (the old browser loop's null handling). `lock(tk)` = serve.py's per-ticker minute lock (the
+    minute cache is a shared write)."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from candles import pm
+    a = max(0, i - w)
+    dates = ds["dates"]
+    da, db = dates[a], dates[i]
+    cands = []
+    for m, mask in pool:
+        px = _real_full(ds, m, mask, "px")
+        if np.isnan(px[i]) or np.isnan(px[a]) or px[a] <= 0:
+            continue
+        cands.append((m, mask, px))
+    N = len(cands)
+
+    def flow_of(tk):
+        with lock(tk):
+            rows = pm.session_flow(tk, da, db, rth=True)
+        return {r["d"]: r["vol"] for r in rows}
+
+    flows = {}
+    done = 0
+    _prog(job, 0, N)
+    with ThreadPoolExecutor(max_workers=6) as ex:                # I/O-bound cold (a real minute backfill), cache reads warm
+        futs = {ex.submit(flow_of, m["t"]): m["t"] for m, _, _ in cands}
+        for fut in as_completed(futs):
+            tk = futs[fut]
+            try:
+                flows[tk] = fut.result()
+            except Exception:
+                flows[tk] = None
+            done += 1
+            _prog(job, done, N)
+    rows = []
+    failed = 0
+    for m, mask, px in cands:
+        fm = flows.get(m["t"])
+        if fm is None:
+            failed += 1
+            continue
+        vol = _real_full(ds, m, mask, "vol")
+        vw = _real_full(ds, m, mask, "vw")
+        offEx = tot = dv = 0.0
+        nv = 0
+        for t in range(a + 1, i + 1):
+            v = vol[t]
+            if np.isnan(v) or v <= 0 or np.isnan(px[t]):
+                continue
+            dsh = v * 1e6
+            vwt = vw[t] if not np.isnan(vw[t]) else px[t]
+            tot += dsh
+            dv += vwt * v
+            nv += 1
+            f = fm.get(dates[t])
+            if f is not None:
+                offEx += max(0.0, dsh - f)                      # off-exchange = consolidated daily minus what the lit minutes captured (clamped on minute>daily quirk days)
+        if tot <= 0 or not nv:
+            continue
+        rows.append({"t": m["t"], "name": m.get("name") or m["t"], "offex": offEx / tot, "dvol": dv / nv,
+                     "ret": float(px[i] / px[a] - 1.0)})
+    return {"rows": rows, "n": N, "failed": failed, "a": da, "b": db}
+
+
+def offexrows(kind="sp500", floor=50e6, i=None, w=0, names=None, tier=None, job=None, lock=None):
+    """Public entry: /derive?name=offexrows&i=&w=(&set= | &names= | &tier=): the S&P (PIT), the watchlist,
+    or a cap tier's TOP-N most-liquid names (the tier's market rows by cursor-day $vol — the same pool
+    marketrows serves)."""
+    ds = dq._load()
+    i, w = int(i), int(w)
+    if tier and tier not in CAP_TIERS:
+        raise ValueError(f"unknown cap tier {tier!r}")
+    key = ("offexrows", ("tier", tier) if tier else (tuple(sorted(names)) if names is not None else kind), float(floor), i, w, ds["mtime"])
+    if key in _list_cache:
+        return _list_cache[key]
+    if lock is None:
+        lock = lambda tk: __import__("threading").Lock()
+    try:
+        if tier:
+            top = sorted(marketrows(i, w, tier)["rows"], key=lambda r: -r["dvol"])[:OFFEX_TIER_N]
+            pool = _pool(ds, kind, floor, [r["t"] for r in top])
+        else:
+            pool = _pool(ds, kind, floor, names)
+        out = _offexrows(ds, pool, i, w, job, lock)
+    finally:
+        _progdone(job)
+    _list_cache[key] = out
     return out
 
 
