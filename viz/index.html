@@ -2554,7 +2554,7 @@ const _indS = lazyStore(                              // THE indicator source (L
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
-const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
 function indSpec(d, a, b) {
@@ -2566,16 +2566,27 @@ function indSpec(d, a, b) {
   if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") { return d.key + (d.unit === "atr" ? "atr" : "") + ":" + d.period + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
   if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0) + "b"; }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
   if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0) + "b"; }   // return from the previous close in gapless painting, else from the open
-  if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0) + (d.unit === "b" ? "b" : "d"); }   // ratio (0) or rolling n-bar %; DAY unit by default: the daily relationship vs the benchmark, the same line at every bar size (a partial session steps SPY's own partial candle; a composite carries)
-  if (IND_COMPOSITE.has(d.key)) { return d.key + ":" + (d.unit === "b" ? "b" : "d"); }
+  if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0) + (d.unit === "d" ? "d" : "b"); }   // ratio (0) or rolling n-BAR %: bars of this view by default (the labels say bars; the ratio's level is the same either way — it telescopes); DAYS as the option = the daily relationship landed on the candles
+  if (IND_COMPOSITE.has(d.key)) { return d.key + ":" + (d.unit === "d" ? "d" : "b"); }
   if (d.key === "deriv") {                          // a derivative CHAIN: the source chip's spec + "~d" (the server differences it); price = close:b
     const src = d.src === "price" ? null : activeInds.find(x => x.id === d.src);
     return (src ? indSpec(src, a, b) : "close:b") + "~d";
   }
   return d.key + ":" + d.period + u;
 }
+const RSPEC_HS = [5, 10, 21, 42, 63, 126, 252];      // the spectrum's horizons: a week to a year, log-spaced, in bars of THIS view
 function indRequests(a, b) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
-  return activeInds.filter(d => !d.hide && IND_SERVER[d.key]).map(d => ({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) }));
+  const out = [];
+  for (const d of activeInds) {
+    if (d.hide || !IND_SERVER[d.key]) { continue; }
+    if (d.key === "rspec") {                          // the SPECTRUM = the rolling residual at every horizon at once: seven specs from one chip, one heat pane
+      const bench = d.bench || "rsec", u = d.unit === "d" ? "d" : "b";   // horizons are BARS OF THIS VIEW by design (5b..252b: a week to a year on daily, 5 weeks..5 years on weekly) — bar-for-bar at the shown resolution unless the chip says days
+      for (const h of RSPEC_HS) { out.push({ d, spec: bench + ":" + h + u, kind: "heat", windowed: false, h, u }); }
+      continue;
+    }
+    out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
+  }
+  return out;
 }
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [] }; }
@@ -2587,8 +2598,20 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
   const lines = [], panes = [], markers = [], vlines = [], trades = [];
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
+  const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
   for (const r of reqs) {
     const d = r.d, name = indLabel(d), C = col(r);
+    if (r.kind === "heat") {                          // rspec: rows = horizons (server rolling residuals), x = time, color = value — green = leading
+      if (!heat.has(d.id)) {
+        if (!(paneWeights["ind" + d.id] >= 1.6)) { paneWeights["ind" + d.id] = 2.4; }   // 7 rows need real height: a floor, not a default
+        const bench = d.bench || "rsec", sgrp = bench === "rsub" ? SUBSEC_OF[bv.t] : null;
+        const bn = sgrp ? "vs " + sgrp : bench === "rsub" ? "vs subsector" : ({ rspy: "vs SPY", rbeta: "vs mkt β", rsec: "vs sector" })[bench];
+        const pane = { d, opts: { heat: { name: bn + " spectrum — rolling ± vs benchmark by horizon (bars) · green = leading", rows: [] } } };
+        heat.set(d.id, pane); panes.push(pane);
+      }
+      heat.get(d.id).opts.heat.rows.push({ label: r.h + r.u, arr: C[r.spec] || [] });   // "5b" = 5 candles of this view; "5d" = 5 sessions
+      continue;
+    }
     if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") {   // the swing family: lines + marks + day-lines + trade rectangles, all from the server (bar space)
       const S = src(r), meta = (S.meta || {})[r.spec] || {};
       const thrLbl = meta.atr ? d.period + "×ATR" + (meta.thrLast != null ? " → " + (meta.thrLast * 100).toFixed(1) + "%" : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved %
@@ -4893,7 +4916,7 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
-  if (["rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec"].includes(key) && $("indUnit").value === "b") { d.unit = "b"; }   // the residual family defaults to DAYS (the daily relationship); bars = bar-for-bar at the shown resolution   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
+  if (["rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // the residual family: bars of the view by default (roll n BARS, the spectrum's 5b..252b); days = the daily relationship landed on the candles   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
   if ((key === "swings" || key === "swbreak" || key === "swtrail") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
@@ -4910,8 +4933,8 @@ $("indType").addEventListener("change", () => {
   $("indPeriodLbl").textContent = p || "";
   const swType = v === "swings" || v === "swbreak" || v === "swtrail";
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
-  else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; if (IND_RESID.has(v) || IND_COMPOSITE.has(v)) { $("indUnit").value = "d"; } }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset); the residual family presents DAYS first (the daily relationship)
-  $("indUnit").style.display = (["ema", "sma", "kama", "vwema", "rsi", "atr", "macd", "rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
+  else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
+  $("indUnit").style.display = (["ema", "sma", "kama", "vwema", "rsi", "atr", "macd", "rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   $("indMode").style.display = vsK ? "" : "none";   // ratio-vs-roll mode belongs to the vs family alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
