@@ -77,7 +77,7 @@ def universe(kind="sp500", floor=50e6):
         INSTR["SPY"] = {"t": "SPY", "o": spy["o"], "px": spy["px"]}   # the browser's BENCH.SPY: open + close ONLY (no h/l — an ATR stop on SPY uses close-to-close ranges there, so here too)
     if rsp is not None:
         INSTR["RSP"] = rsp
-    u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY")}
+    u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY"), "kind": kind, "floor": float(floor)}   # identity for downstream caches (engine_wild core)
     _UNI.clear(); _UNI.update(key=key, u=u)
     return u
 
@@ -851,9 +851,84 @@ def ledger(U, bt):
     return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, "nLegs": len(legs), "nOpen": sum(1 for L in legs if L["open"])}
 
 
+def _same_hold(a, b):
+    """Membership-equal (ignores weight drift): the browser's sameHold."""
+    if a is b or a == b:
+        return True
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    return set(a.keys()) == set(b.keys())
+
+
+def _strat_lens(desc, W):
+    if desc.get("mode") == "strat":
+        return [max(1, _jsround(W / 8)), max(2, _jsround(W / 3)), max(1, _jsround(W / 10))]
+    return [12, 26, 9]
+
+
+def _strat_hist(desc, stock, W):
+    """The histogram series a flow/price-MACD strategy decides on (the browser's stratHist)."""
+    f, s_, sg = _strat_lens(desc, W)
+    if desc["key"] == "macd":
+        return macd_series(stock["px"], f, s_, sg)["hist"]
+    n = len(stock["px"]); P = [0.0] * (n + 1); fl = [0.0] * n
+    for k in range(n):
+        m, v, p = stock["mfm"][k], stock["vol"][k], stock["px"][k]
+        flow = m * v * p if (m is not None and v is not None and p is not None) else 0.0
+        fl[k] = flow; P[k + 1] = P[k] + flow
+    line = P[1:] if desc["key"] == "fmacd" else fl
+    return macd_series(line, f, s_, sg)["hist"] if desc["key"] in ("fmacd", "frate") else None
+
+
+CHECK_IND = {                                                   # strategies with a self-audit: (the signal they decide on, holdOk(hist, k))
+    "netflowMacd": ({"key": "macd", "mode": "classic"}, lambda h, k: h[k] is not None and h[k] >= 0),
+    "netflowOsc": ({"key": "fmacd", "mode": "strat"}, lambda h, k: not hist_rolled_over(h, k)),
+    "flowMacdRate": ({"key": "frate", "mode": "strat"}, lambda h, k: not hist_rolled_over(h, k)),
+}
+
+
+def check_strategy(U, strat, cfg, held):
+    """The panel's self-audit (the browser's checkStrategy): held days vs the strategy's own signal, trade
+    count, one-day churn — counted inside the tested window."""
+    INSTR = U["INSTR"]; N = len(U["dates"]); W = cfg["W"]
+    ind = CHECK_IND.get(strat["key"]); has = ind is not None
+    desc, holdOk = ind if has else (None, None)
+    wA = max(0, int(cfg["a"])); wB = min(N - 1, int(cfg["b"]))
+    heldDays = viol = trades = oneDay = 0; runStart = wA; cache = {}
+    for i in range(wA, wB + 1):
+        cur = held[i]; prev = held[i - 1] if i > 0 else CASH
+        changed = (not _same_hold(cur, prev)) if strat.get("basket") else (cur != prev)
+        if changed:
+            if prev != CASH:
+                trades += 1
+                if not strat.get("basket") and i - runStart <= 1:
+                    oneDay += 1
+            if cur != CASH:
+                runStart = i
+        if has and i >= 1 and cur and cur != CASH:
+            heldDays += 1
+            if cur not in cache:
+                cache[cur] = _strat_hist(desc, INSTR[cur], W) if cur in INSTR else None
+            hist = cache[cur]
+            if hist is None or not holdOk(hist, i - 1):
+                viol += 1
+    return {"has": has, "heldDays": heldDays, "viol": viol, "trades": trades, "oneDay": oneDay, "desc": desc, "lens": _strat_lens(desc, W) if has else None}
+
+
+def ensure_registry():
+    """The wild composites / leaderPair / swtrailAll live in engine_wild.py, which imports THIS module — so
+    they are pulled in lazily (once), never at import time; after this the registry is whole."""
+    if "wildLeader" not in STRATEGIES:
+        import engine_wild  # noqa: F401 — registers its seven keys on import
+
+
 def run(cfg):
-    """One call = decisions + backtest + ledger for the browser's request (JSON-ready)."""
+    """One call = decisions + backtest + ledger + the self-audit for the browser's request (JSON-ready). The
+    check counts on the PRE-exit held[] (the strategy's own decisions), as the browser did."""
+    ensure_registry()
     U = universe()
+    strat = STRATEGIES[cfg["strategy"]]
     bt = backtest(U, cfg)
     led = ledger(U, bt)
-    return {"bt": bt, "ledger": led}
+    chk = check_strategy(U, strat, cfg, decisions(U, strat, cfg)["held"])
+    return {"bt": bt, "ledger": led, "check": chk, "label": strat.get("label"), "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "replay", "knobN")}, "reb": strat.get("reb")}
