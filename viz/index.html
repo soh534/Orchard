@@ -3,7 +3,6 @@
 <title>Orchard</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <!-- data.js RETIRED: the app boots by querying the server (/universe + /series + /drawdowns over the one dataset.bin) — see boot() at the bottom of the main script. -->
-<script>document.write('<scr' + 'ipt src="macro.js?v=' + Date.now() + '"></scr' + 'ipt>');</script>
 <!-- curated subsector peer groups (GICS depth): viz/subsectors.json — ONE source, read by the browser (boot) and the server (the residual/composite indicators) -->
 
 <script>document.write('<scr' + 'ipt src="breakout_trades.js?v=' + Date.now() + '"></scr' + 'ipt>');</script><!-- optional: the breakout study's replay trades; 404 is fine (strategy just sits flat) -->
@@ -368,7 +367,7 @@
     </span>
     <span class="hgrp"><span class="glbl">events</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="mark earnings-announcement dates (EDGAR 8-K item 2.02) with a dashed vertical line through every pane — daily view only"><input type="checkbox" id="showEarn"> earnings</label>
-      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines: F = FOMC decision (2pm, on the candle), X = monthly options expiration, W = quad witching + S&P quarterly rebalance (Mar/Jun/Sep/Dec), R = Russell reconstitution (last Fri of June — the year's biggest volume day), M = month-end rebalance (last business day; May/Nov add MSCI semi-annual, Feb/Aug MSCI quarterly, Mar/Jun/Sep quarter-end, Dec year-end), C/J = CPI & jobs report (from macro.js). Hover any line for its name."><input type="checkbox" id="showMacro"> macro</label>
+      <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="market-wide event lines: F = FOMC decision (2pm, on the candle), X = monthly options expiration, W = quad witching + S&P quarterly rebalance (Mar/Jun/Sep/Dec), R = Russell reconstitution (last Fri of June — the year's biggest volume day), M = month-end rebalance (last business day; May/Nov add MSCI semi-annual, Feb/Aug MSCI quarterly, Mar/Jun/Sep quarter-end, Dec year-end), C/J = CPI & jobs report (viz/macro.json, landed by the server). Hover any line for its name."><input type="checkbox" id="showMacro"> macro</label>
     </span>
     <span class="hgrp"><span class="glbl">tape</span>
       <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="shade the quietest stretches OF THE CURRENT VIEW, at the current bar size — scale-relative: window = ~1/8 of the visible span; a stretch qualifies when its range is in the bottom third of the view's ranges AND price ends within half that range of where it started. Zoom out for big bases, zoom in for the lulls inside them."><input type="checkbox" id="showConsol"> consol</label>
@@ -2442,7 +2441,7 @@ const _offexS = lazyStore(                            // OFF-EXCHANGE split per 
   { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {} }),
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
 const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b"], ["showSetup", () => "setup:b"], ["showAbsorb", () => "absorb:b"], ["showWallSig", () => "wallsig:b"], ["showWallSig2", () => "wallrev:b"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon:b"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
@@ -2501,20 +2500,28 @@ function indRequests(a, b) {                          // the visible chips the s
     out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
   }
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
+  if ($("showEarn").checked) { out.push({ d: null, spec: "earn:b", kind: "events", windowed: false }); }    // earnings markers + EPS bars, landed on these candles by the server (viz/events.py)
+  if ($("showMacro").checked) { out.push({ d: null, spec: "macro:b", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
   return out;
 }
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
-  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [] }; }
+  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [] }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
   const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], stat.map(r => r.spec).join(",")) : { cols: {} };
   const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
-  const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [];
+  const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [];
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
   for (const r of reqs) {
+    if (r.kind === "events") {                        // earnings / macro: the server's positions on this series (fractional t = the gap before a candle)
+      const ev = ((src(r).events || {})[r.spec]) || {};
+      if (ev.earn) { earn.push(...ev.earn); earnBars.push(...(ev.bars || [])); }
+      if (ev.macro) { macro.push(...ev.macro); }
+      continue;
+    }
     if (r.kind === "tape") {                          // the tape overlays: shades / arrows / rays / ribbon over the visible bars, server-computed (viz/tape.py), bar space
       const S = src(r);
       shades.push(...((S.shades || {})[r.spec] || [])); markers.push(...((S.marks || {})[r.spec] || [])); ribbon.push(...((S.ribbon || {})[r.spec] || []));
@@ -2595,7 +2602,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon };
+  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -4071,50 +4078,6 @@ function setupSignals(o, c, h, l, v, a, b) {       // breakout-SETUP detector v1
   return { spans, marks, live };
 }
 
-let _macroCache = null;                            // market-wide event lines on the daily axis: [{t: x, color, letter}], computed once
-function macroLines() {
-  if (_macroCache) { return _macroCache; }
-  const out = [], DI = new Map(dates.map((d, i) => [d, i]));
-  const bis = ds => { let lo = 0, hi = dates.length; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };   // first trading day >= ds
-  const M = window.MACRO_EVENTS || {};
-  const add = (list, color, letter, midSession, label) => {   // midSession (FOMC 2pm): line ON the candle; pre-open releases: line in the gap before it
-    for (const ds of (list || [])) {
-      const k = DI.get(ds);
-      if (k != null) { out.push({ t: midSession ? k : k - 0.5, color, letter, label }); }
-      else { const r = bis(ds); if (r > 0 && r < dates.length) { out.push({ t: r - 0.5, color, letter, label }); } }   // weekend/holiday (e.g. FOMC 2020-03-15, a Sunday) -> gap before the next session
-    }
-  };
-  add(M.fomc, "#ffb454", "F", true, "FOMC decision");
-  add(M.cpi, "#7ad1ff", "C", false, "CPI release");
-  add(M.jobs, "#ff7ac8", "J", false, "jobs report");
-  const y0 = +dates[0].slice(0, 4), y1 = +dates[dates.length - 1].slice(0, 4);
-  const sessionOnOrBefore = (y, m, day) => {      // that calendar day, or the prior trading day if it's a weekend/market holiday (e.g. Good Friday 2025-04-18)
-    let k = DI.get(y + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0")), tries = 0;
-    while (k == null && tries++ < 5) { const d2 = new Date(Date.UTC(y, m, day - tries)); k = DI.get(d2.toISOString().slice(0, 10)); }
-    return k;
-  };
-  for (let y = y0; y <= y1; y++) {
-    for (let m = 0; m < 12; m++) {                 // 3rd Friday each month = options expiration; Mar/Jun/Sep/Dec = quad witching + S&P quarterly rebalance (far heavier volume) -> its own "W"
-      const wd1 = new Date(Date.UTC(y, m, 1)).getUTCDay();
-      const k = sessionOnOrBefore(y, m, 15 + ((5 - wd1 + 7) % 7));
-      if (k == null) { continue; }
-      const q = (m === 2 || m === 5 || m === 8 || m === 11);
-      out.push(q ? { t: k, color: "#c08cff", letter: "W", label: "quad witching + S&P quarterly rebalance" }
-                 : { t: k, color: "#8a93a0", letter: "X", label: "monthly options expiration" });
-    }
-    for (let m = 0; m < 12; m++) {                 // last business day of each month = MONTH-END rebalance (funds reset to month-end weights, worked through the day via dark pools/blocks -> off-exchange, session-wide not auction). May & Nov add the MSCI semi-annual review; Feb & Aug the MSCI quarterly; Mar/Jun/Sep the quarter-end; Dec the year-end.
-      const mk = sessionOnOrBefore(y, m, new Date(Date.UTC(y, m + 1, 0)).getUTCDate());   // last calendar day of month m -> nearest trading day on/before
-      if (mk == null) { continue; }
-      const lb = m === 11 ? "year-end rebalance" : (m === 4 || m === 10) ? "month-end + MSCI semi-annual rebalance" : (m === 2 || m === 5 || m === 8) ? "quarter-end rebalance" : (m === 1 || m === 7) ? "month-end + MSCI quarterly rebalance" : "month-end rebalance";
-      out.push({ t: mk, color: "#56b6c2", letter: "M", label: lb });
-    }
-    const jun30dow = new Date(Date.UTC(y, 5, 30)).getUTCDay();   // Russell reconstitution = last Friday of June: the whole Russell index family rebalances at the close -> typically the single biggest volume day of the year -> "R"
-    const rk = sessionOnOrBefore(y, 5, 30 - ((jun30dow - 5 + 7) % 7));
-    if (rk != null) { out.push({ t: rk, color: "#22d3ee", letter: "R", label: "Russell reconstitution" }); }
-  }
-  _macroCache = out.sort((p, q) => p.t - q.t);
-  return _macroCache;
-}
 
 function _winGain(arr, a2, b2) {                   // first→last non-null value over the window (PIT nulls skipped)
   let p0 = null, p1 = null;
@@ -4195,8 +4158,9 @@ function drawSectorPanes(a, b) {
   const want = [["SPY", "S&P 500"], ...SECTOR_ETFS];
   // pass 1 — each pane's candles from the ONE /candles service at the shared window's bar size, + its window gain
   const rows = want.map(([tk, name]) => {
-    const r = { tk, name, bv: null, a: 0, b: 0, g: null, wait: null };
+    const r = { tk, name, bv: null, a: 0, b: 0, g: null, wait: null, st: null };
     const st = intra ? ensureCandles(...secCandleArgs(tk, interval, sa, sb)) : dailyFamilyCandles(tk, interval, sb);
+    r.st = st;                                       // the pane's candle entry (its _args = the series address the macro lines are requested on)
     if (st.err) { r.wait = "candles failed: " + st.err; }
     else if (st.loading) { r.wait = "fetching " + (intra ? "minute" : "daily") + " bars…" + (st.prog ? " " + st.prog.done + "/" + st.prog.total + " months" : ""); }
     else {
@@ -4223,7 +4187,7 @@ function drawSectorPanes(a, b) {
   stack.innerHTML = ""; _subxs = []; _spx = null; _svx = null; _shownBv = null;
   const secRows = rows.slice(1).sort((x, y) => ((y.ex != null ? y.ex : -1e9) - (x.ex != null ? x.ex : -1e9)));   // rotation read: leaders first, laggards last
   const vm = $("viewMode").value, candleFam = vm === "candles" || vm === "hollow" || vm === "gapless", useCurves = vm === "curves";
-  const macro = (!intra && $("showMacro").checked) ? macroLines() : null;
+  const macroOn = !intra && $("showMacro").checked;   // macro lines per pane: the server lands the calendar on EACH pane's own series (viz/events.py); null while loading
   for (const r of [rows[0], ...secRows]) {
     const pane = document.createElement("div"); pane.className = "secpane"; stack.appendChild(pane);
     const hdr = document.createElement("div"); hdr.className = "sechdr";
@@ -4243,7 +4207,8 @@ function drawSectorPanes(a, b) {
     const opts = candleFam ? { lines: [], candles: { o: src.o, h: src.h, l: src.l, c: src.c, vw: src.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }
                : useCurves ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
                            : { lines: [{ name: r.tk, arr: src.c, color: "#cfd6de", w: 1.2 }] };
-    const macroB = macro ? macro.map(ev => ({ ...ev, t: barIndexOf(bv, Math.ceil(ev.t), false) })).filter(ev => ev.t >= 0) : null;   // day-indexed events -> the bar containing the day, in THIS pane's bar space
+    let macroB = null;
+    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], "macro:b"); macroB = (me.events && me.events["macro:b"]) ? me.events["macro:b"].macro : null; }
     opts.xlabels = src.xlabels; opts.macro = macroB; opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
     plotPane(psvg, src.a, src.b, opts);
     if (src.v) {
@@ -4314,6 +4279,9 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
   if (ind && ind.rays && ind.rays.length) { priceOpts.rays = ind.rays; }
   if (ind && ind.shelves && ind.shelves.length) { priceOpts.shelves = ind.shelves; }
+  const evEarn = (ind && ind.earn && ind.earn.length) ? ind.earn : null, evMacro = (ind && ind.macro && ind.macro.length) ? ind.macro : null;   // event day-lines through every pane; letters + EPS bars on the price pane only
+  if (evEarn) { priceOpts.earn = evEarn; priceOpts.earnLabel = true; priceOpts.earnBars = ind.earnBars; }
+  if (evMacro) { priceOpts.macro = evMacro; priceOpts.macroLabel = true; }
   if (ind && ind.ribbon && ind.ribbon.length) { priceOpts.ribbon = ind.ribbon; }
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
@@ -4342,7 +4310,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
     else if (ox.err) { offexNote = "err"; }
     else if (ox.byDate) { const va = volArr(inst.vol, inst.vw, px); onExch = va.map((v, i) => { const f = ox.byDate.get(bv.candles[i].date); return (v != null && f != null) ? v * (1 - f) : null; }); }
   }
-  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg }) : null;
+  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
   // INDEX COMPANION PANES (SPY / QQQ): the index's OWN candles at the same resolution and window (the same
   // series address with the ticker swapped), aligned bar-for-bar to the stock's bars by the server's bucket
@@ -4371,7 +4339,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   for (const p of (ind ? ind.panes : [])) {         // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space -> the crosshair and pins ride through
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", p.d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + p.d.id; body.appendChild(svg);
-    const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb });
+    const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb, earn: evEarn, macro: evMacro });
     _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
   }
   layoutChartPanes();
@@ -5132,29 +5100,6 @@ function chartInst(t) {                            // the chart's INSTRUMENT: me
   }
   return base;
 }
-const _finS = lazyStore(                         // ticker -> {q:[{end,eps},...]}: quarterly diluted EPS (FIN cache via /fin), lazy like the full-history overlay — feeds the EPS bars at the earnings markers
-  t => "/fin?ticker=" + encodeURIComponent(t),
-  o => (o && o.q) ? o : { q: [] },
-  t => { if (_shownStock === t) { _stockKey = ""; render(); } });   // bars appear in place once the quarters land
-const _finQ = _finS.map;
-const _ensureFin = t => { _finS.ensure(t); };
-const _guidS = lazyStore(                        // ticker -> {filed_date: {action, revenue, ...}}: LLM-extracted per-release guidance (read-only /guidance cache; populated offline by researchv2/guidance.py). Empty {} = never extracted -> the hover simply has no guidance line.
-  t => "/guidance?ticker=" + encodeURIComponent(t),
-  o => (o && o.g) ? o.g : {},
-  t => { const g = _guidS.map[t]; if (_shownStock === t && g && !g.err && Object.keys(g).length) { _stockKey = ""; render(); } });
-const _guidQ = _guidS.map;
-const _ensureGuid = t => { _guidS.ensure(t); };
-function _guidFor(t, reactDate) {                // the guidance stated at THIS announcement: filed the reaction day or up to 4 days before it (overnight release -> next-session reaction; weekends)
-  const g = _guidQ[t];
-  if (!g || g.loading || g.err) { return null; }
-  let best = null;
-  for (const k in g) {
-    const dd = (Date.parse(reactDate) - Date.parse(k)) / 86400e3;
-    if (dd >= 0 && dd <= 4 && g[k] && (!best || k > best.k)) { best = { k, ...g[k] }; }   // action==null records COUNT: "extracted, company stated none" ≠ "never extracted" (unknown ≠ zero)
-  }
-  if (best && !best.action) { return { none: true }; }   // the release was read and contains no company-level guidance (GOOG/AAPL famously guide nothing) — say so, don't stay silent
-  return best;
-}
 function earnLine(rec, react) {                  // PURE formatter: one earnings record (an earnBarsFor row, or null) -> the crosshair hover line. Extracted from the render closure so rigged records are selftest-able. THE DOCTRINE LIVES HERE: every absence is EXPLAINED, never silently omitted (no EPS -> why; no P/E -> loss-making / split-mix / TTM incomplete) — the NOW report proved a naked marker reads as "earnings missing".
   const fmtNI = v => (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "B" : (v / 1e6).toFixed(0) + "M");
   const rs = react != null ? " · reaction " + (react >= 0 ? "+" : "") + (react * 100).toFixed(1) + "%" : "";
@@ -5179,40 +5124,6 @@ function earnLine(rec, react) {                  // PURE formatter: one earnings
     guid = " · guidance" + yr + " " + g.action + what;
   }
   return "Earnings" + (rec.fq ? " " + rec.fq : "") + eps + rev + ni + pe + guid + rs;
-}
-function earnBarsFor(inst, t) {                  // join each earnings marker to the quarter it ANNOUNCED: the latest UNCLAIMED fiscal end before the announcement -> [{t: markerX, eps, ni}]; null while loading / no data. TWO GUARDS make a silently-wrong bar impossible (the GOOG incident: FIN lacked Q1-2026, so the April marker re-showed Q4's EPS): (1) a quarter can be announced ONCE — chronological markers claim quarters, no reuse; (2) a real announcement follows its quarter within ~5-8 weeks (10-Q) / up to ~120d (foreign 20-F annuals) — past 140d the quarter on file is the WRONG one, so show NO bar (an honest gap), never a duplicate.
-  if (!inst.earn || !inst.earn.length) { return null; }
-  _ensureFin(t); _ensureGuid(t);
-  const f = _finQ[t];
-  if (!f || f.loading || !f.q || !f.q.length) { return null; }
-  const out = [], claimed = new Set(), MAXLAG = 140 * 86400e3;
-  for (const g of [...inst.earn].sort((x, y) => x - y)) {
-    const d = dates[Math.ceil(g)];
-    if (!d) { continue; }
-    let best = null;                                 // claim by PERIOD (any real field), not eps-only: a quarter whose EPS is unknowable (the NOW split-mix -> nulled at origin) still carries real NI/revenue, and the hover must EXPLAIN the EPS gap rather than leave a naked marker that reads as "missing earnings"
-    for (const r of f.q) { if (r.end && r.end < d && (r.eps != null || r.ni != null) && !claimed.has(r.end) && (!best || r.end > best.end)) { best = r; } }
-    if (best && Date.parse(d) - Date.parse(best.end) <= MAXLAG) {
-      claimed.add(best.end);
-      let pe = null, ttm = null, mix = false;        // TTM P/E at the reaction-day close: the multiple the market paid once it digested THIS report. Needs 4 real consecutive quarters (no annualizing a single quarter) and positive TTM — else no P/E, never a guess. ttm is kept even when <= 0 so the hover can SAY WHY there is no P/E (a silent omission reads as a bug — the BE case).
-      const four = best.eps == null ? [] : f.q.filter(r => r.end && r.end <= best.end && r.eps != null).sort((x, y) => y.end.localeCompare(x.end)).slice(0, 4);   // anchor quarter's EPS unknowable -> TTM unknowable (without this gate the filter silently skips it and sums the PRIOR four — a stale TTM presented as current)
-      if (four.length === 4 && Date.parse(four[0].end) - Date.parse(four[3].end) < 300 * 86400e3) {   // the 4 ends span ~9 months when consecutive; a wider span means missing quarters -> no TTM
-        const sh = four.filter(r => r.ni != null && Math.abs(r.eps) > 0.02).map(r => r.ni / r.eps);   // implied diluted shares per quarter (NI/EPS)
-        mix = sh.length >= 2 && (Math.max(...sh) / Math.min(...sh) > 2 || Math.min(...sh) <= 0);      // quarters on DIFFERENT share bases (mid-year split): their sum is meaningless — no TTM, and the hover says why
-        if (!mix) {
-          ttm = four.reduce((s, r) => s + r.eps, 0);
-          const px = (inst._raw || inst).px[Math.ceil(g)];   // the REAL price: own-moves dollars are synthetic, and synthetic-$ / real-EPS would print a fake multiple
-          if (ttm > 0 && px > 0) { pe = px / ttm; }
-        }
-      }
-      const gd = _guidFor(t, d);                     // the guidance stated in THIS release (LLM-extracted, source-verified; null when never extracted or when a number failed verification — absent over doubtful)
-      out.push({ t: g, eps: best.eps, ni: best.ni != null ? best.ni : null, rev: best.rev != null ? best.rev : null,
-                 fq: best.fp ? best.fp + (best.fy ? " FY" + best.fy : "") : null,   // the COMPANY'S fiscal label as filed (ARM's March quarter = their Q4 FY2026) — absent when the filings don't say, never derived from the calendar month
-                 pe, ttm, mix,
-                 guid: gd && gd.verified !== false ? gd : null,
-                 gap: best.eps == null ? "no commensurable filed EPS — filings straddle a split" : null });   // ni / rev = the quarter's net income / revenue (dollars); gap = why there is no EPS bar
-    }
-  }
-  return out.length ? out : null;
 }
 function chartFloor(t) {                         // the stock's FIRST bar (global day index) — the dataset's `first` for the record, UNMASKED (the universe mask nulls values, it never moves `first`), delivered synchronously on every INSTR record by the wire; the same fact /candles' first candle reflects. For a name INSTR doesn't hold, any landed daily-family candle entry answers (a W/M first candle's diStart IS the first day); else 1D is asked for and null means not yet known
   const s = INSTR[t];
@@ -5917,7 +5828,7 @@ $("rankBody").addEventListener("click", e => {
 for (const id of ["rankMetric", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
 $("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), mapWinDays()); } });   // find filters the table live without a full app re-render (mapWinDays: window may be synced)
 
-// ===== Events panel: upcoming schedule — macro (from macro.js) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
+// ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
 // ===== Fund panel: quarterly NET-INCOME ANATOMY for the selected stock — the universal
 // income-statement decomposition (EDGAR XBRL via /fundamentals). Stacked contributions per
@@ -6017,20 +5928,7 @@ function renderEventsPanel() {
   const past10 = new Date(Date.now() - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
   const end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
   const past7 = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight
-  const ev = [], M = window.MACRO_EVENTS || {};
-  for (const [k, col, lbl] of [["fomc", "#e0a52e", "FOMC decision (14:00 ET)"], ["cpi", "#7ad1ff", "CPI release (08:30 ET)"], ["jobs", "#7ad1ff", "jobs report (08:30 ET)"]]) {
-    for (const d of (M[k] || [])) { if (d >= past7 && d <= end) { ev.push({ date: d, badge: k.toUpperCase(), color: col, label: lbl, past: d < today }); } }
-  }
-  for (const d of (M.fomc || [])) {                 // FOMC MINUTES: released three weeks after each decision (14:00 ET) — computed from the decision dates, no extra data needed
-    const md = new Date(Date.parse(d + "T12:00:00Z") + 21 * 86400e3).toISOString().slice(0, 10);
-    if (md >= past7 && md <= end) { ev.push({ date: md, badge: "MIN", color: "#c9a227", label: "FOMC minutes (14:00 ET) — from the " + d + " meeting", past: md < today }); }
-  }
-  const nowD = new Date();
-  for (let mo = 0; mo < 3; mo++) {                  // OpEx: 3rd Friday, pure calendar math
-    const m0 = new Date(Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth() + mo, 1));
-    const ds = new Date(Date.UTC(m0.getUTCFullYear(), m0.getUTCMonth(), 1 + ((5 - m0.getUTCDay() + 7) % 7) + 14)).toISOString().slice(0, 10);
-    if (ds >= today && ds <= end) { ev.push({ date: ds, badge: "OPEX", color: "#8a93a0", label: "monthly options expiration" }); }
-  }
+  const ev = ((_evData && _evData.macro) || []).map(e => ({ ...e }));   // the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx) is the server's (viz/events.py macro_schedule) — the panel lists it
   const cal = {};                                   // CONFIRMED upcoming earnings (Nasdaq calendar, server day-cached) keyed by ticker; earliest date wins
   for (const r of ((_evData && _evData.earnings) || [])) { if (r.t && r.date && (!cal[r.t] || r.date < cal[r.t].date)) { cal[r.t] = r; } }
   const evU = $("evUniv").value;                    // swappable scope, like the List's universe selector
