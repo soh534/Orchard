@@ -409,6 +409,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 derivations._progdone(job)
             return
+        # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
+        # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
+        # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).
+        if self.path.startswith("/indicators"):
+            from urllib.parse import urlparse, parse_qs
+            import indicators as _ind
+            import re as _re
+            q = parse_qs(urlparse(self.path).query)
+            specs = [s for s in _re.split(r",(?=[a-z]+:)", (q.get("ind") or [""])[0]) if s.strip()]   # macd:12,26,9b holds commas — split only on commas that start a new name:params token
+            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            res = (q.get("res") or ["1D"])[0]
+            a = (q.get("start") or [None])[0]
+            b = (q.get("end") or [None])[0]
+            eth = (q.get("eth") or ["0"])[0]
+            group = (q.get("group") or [None])[0]
+            try:
+                if not specs:
+                    raise RuntimeError("no indicator specs (ind=)")
+                if group is not None:
+                    g = {"tickers": [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()],
+                         "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0])}
+                    out = _ind.indicators(specs, group=g, res=res, start=a, end=b)
+                    self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
+                    return
+                if not tk:
+                    raise RuntimeError("no ticker")
+                with _minute_lock(tk):
+                    out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth)
+                self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
         # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
         if self.path.startswith("/drawdowns"):

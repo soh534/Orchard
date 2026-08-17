@@ -270,8 +270,50 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
     raise ValueError(f"candles(): unknown res {res!r}")
 
 
-if __name__ == "__main__":   # smoke
+def _selftest():
+    """Rigged group-index construction (answers known by construction; no dataset needed): two
+    members with returns mean(+10%,+30%)=+20% then mean(+20%,-20%)=0 -> the index reads 100->120->120
+    from a base bar of 100, and a NULL (never a 1-stock 'average') where only one member has data;
+    plus a late joiner and a mid-history null. Run: python candles.py --test"""
+    import numpy as np
+    fails = []
+    def chk(name, cond):
+        fails.append(name) if not cond else None
+        print(("PASS " if cond else "FAIL "), name)
+    orig_ints, orig_umask = dq._ints, dq.umask
+    try:
+        def rec(t, first, vals):
+            return {"t": t, "first": first, "last": first + len(vals) - 1, "_vals": vals}
+        # (a) the selftest.js construction: T1 = 50,100,110,132,132 ; T2 = -,100,130,104,104
+        ds = {"dates": [f"d{i}" for i in range(5)], "null": -1, "scales": {"px": 1},
+              "recs": [rec("T1", 0, [50, 100, 110, 132, 132]), rec("T2", 1, [100, 130, 104, 104])]}
+        dq._ints = lambda ds_, m, f: np.array(m["_vals"], dtype=np.int64)
+        dq.umask = lambda ds_, m, kind, floor: np.ones(m["last"] - m["first"] + 1, dtype=bool)
+        out = dict(group_index(ds, ["T1", "T2"], "sp500", 0))
+        chk("d0 has ONE priced member -> no index (null, never a 1-stock average)", 0 not in out)
+        chk("base 100 at d1 (first date with 2 contributors on the NEXT step), 120 at d2, 120 at d3, 120 at d4",
+            out.get(1) == 100.0 and abs(out[2] - 120) < 1e-9 and abs(out[3] - 120) < 1e-9 and abs(out[4] - 120) < 1e-9)
+        # (b) late joiner + a mid-history null in one member
+        ds = {"dates": [f"d{i}" for i in range(6)], "null": -1, "scales": {"px": 1},
+              "recs": [rec("A", 0, [10, 11, 12, 12, 13, 14]), rec("B", 0, [20, 22, 22, 24, -1, 30]), rec("C", 3, [5, 5, 6])]}
+        out = dict(group_index(ds, ["A", "B", "C"], "sp500", 0))
+        exp = {0: 100.0, 1: 110.0}
+        exp[2] = exp[1] * (1 + (1 / 11 + 0) / 2); exp[3] = exp[2] * (1 + (0 + 2 / 22) / 2)
+        exp[4] = exp[3] * (1 + (1 / 12 + 0) / 2); exp[5] = exp[4] * (1 + (1 / 13 + 1 / 5) / 2)   # d4: B null -> A,C ; d5: B's prev null -> A,C
+        chk("late joiner + mid-history null: hand-computed compounding at every date", all(abs(out[k] - v) < 1e-9 for k, v in exp.items()) and len(out) == 6)
+        chk("a single member -> no index at all", group_index(ds, ["A"], "sp500", 0) == [])
+        cw = group_candles(ds, ["A", "B", "C"], "sp500", 0, "1D")
+        chk("group candles are CLOSES ONLY: o/h/l/v/vw null, c present", all(c["o"] is None and c["h"] is None and c["v"] is None and c["c"] is not None for c in cw))
+    finally:
+        dq._ints, dq.umask = orig_ints, orig_umask
+    print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
+    return not fails
+
+
+if __name__ == "__main__":   # smoke, or --test for the rigged group-index cases
     import sys
+    if "--test" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
     tk = sys.argv[1] if len(sys.argv) > 1 else "AAPL"
     for r in DAILY_RES:
         cs = candles(tk, r, start="2026-01-01", end="2026-08-14")
