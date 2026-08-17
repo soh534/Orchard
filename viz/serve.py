@@ -375,6 +375,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # unmasked full history; minutes.bin intraday) via one bucketer. The browser asks for a res and
         # renders what it gets, aggregating nothing — this collapses the four client render forks.
         # /candles?ticker=AAPL&res=1D|1W|1M|1m|5m|15m|1h|2h|4h&start=YYYY-MM-DD&end=YYYY-MM-DD&eth=0|1|collapse
+        # (the per-candle off-exchange split is an INDICATOR now — /indicators&ind=offex:20b — not a candle flag)
         if self.path.startswith("/candles"):
             from urllib.parse import urlparse, parse_qs
             import candles as _candles, derivations
@@ -384,8 +385,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             a = (q.get("start") or [None])[0]
             b = (q.get("end") or [None])[0]
             eth = (q.get("eth") or ["0"])[0]
-            offex = (q.get("offex") or ["0"])[0] == "1"   # add the per-candle off-exchange split (needs the minute fetch)
-            job = (q.get("job") or [None])[0]             # progress for the cold minute fetch -> /progress fills a real bar
+            job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
             try:
@@ -402,7 +402,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not tk:
                     raise RuntimeError("no ticker")
                 with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker (a duplicate request waits, then reads the months the first one just cached)
-                    rows = _candles.candles(tk, res, a, b, eth, offex=offex, progress=prog)
+                    rows = _candles.candles(tk, res, a, b, eth, progress=prog)
                 self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)

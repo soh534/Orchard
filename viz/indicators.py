@@ -296,6 +296,84 @@ class CMFFINE:
         return (self.sm / self.sv) if (self.sv > 0 and len(self.q) >= min(self.n, 5)) else None
 
 
+class EFFORT:
+    """Volume EFFORT (the browser's effortSeries): this bar's volume (shares, or dollars = v·vw with `dollar`)
+    vs the MEDIAN of the prior n valid volumes — bar space, so it adapts to any granularity; defined once 8
+    are in (median = sorted[floor(k/2)])."""
+    def __init__(self, n, dollar):
+        self.n, self.dollar, self.buf = n, bool(dollar), []
+
+    def copy(self):
+        o = EFFORT(self.n, self.dollar); o.buf = list(self.buf); return o
+
+    def step(self, bar):
+        v = bar.get("v")
+        if self.dollar and v is not None:
+            p = bar.get("vw") if bar.get("vw") is not None else bar.get("c")
+            v = v * p if p is not None else None
+        if v is None:
+            return None
+        out = None
+        if len(self.buf) >= 8:
+            m = sorted(self.buf)[len(self.buf) // 2]
+            out = (v / m) if m > 0 else None
+        self.buf.append(v)
+        if len(self.buf) > self.n:
+            self.buf.pop(0)
+        return out
+
+
+class EFFPCT:
+    """Volume RARITY (the browser's effortPct): the percentile of this bar's volume among the prior ≤ n valid
+    volumes (how RARE, vs EFFORT's how BIG); needs 20; Math.round half-up."""
+    def __init__(self, n, dollar):
+        self.n, self.dollar, self.buf = n, bool(dollar), []
+
+    def copy(self):
+        o = EFFPCT(self.n, self.dollar); o.buf = list(self.buf); return o
+
+    def step(self, bar):
+        v = bar.get("v")
+        if self.dollar and v is not None:
+            p = bar.get("vw") if bar.get("vw") is not None else bar.get("c")
+            v = v * p if p is not None else None
+        if v is None:
+            return None
+        out = None
+        if len(self.buf) >= 20:
+            below = sum(1 for x in self.buf if x < v)
+            out = _jsround(below / len(self.buf) * 100)
+        self.buf.append(v)
+        if len(self.buf) > self.n:
+            self.buf.pop(0)
+        return out
+
+
+class OFFEX:
+    """The off-exchange share per candle (offExchFrac, attached from the minutes) and whether it is ELEVATED
+    for this name (the browser's _offexHot): >= 1.4x its own median over the prior ≤ n valid shares AND
+    >= +8pp absolute, needs 8 prior; a macro-event day (rebalance / witching / OpEx ... the mechanical
+    closing auction) is never hot. -> {frac, hot}."""
+    def __init__(self, n):
+        self.n, self.buf = n, []
+
+    def copy(self):
+        o = OFFEX(self.n); o.buf = list(self.buf); return o
+
+    def step(self, bar):
+        p = bar.get("offExchFrac")
+        if p is None:
+            return {"frac": None, "hot": False}
+        hot = False
+        if len(self.buf) >= 8 and not bar.get("macroDay"):
+            m = sorted(self.buf)[len(self.buf) >> 1]
+            hot = bool(p >= m * 1.4 and p - m >= 0.08)
+        self.buf.append(p)
+        if len(self.buf) > self.n:
+            self.buf.pop(0)
+        return {"frac": p, "hot": hot}
+
+
 # ---------------------------------------------------------------- the swing family (whole-series) ------
 # trailing ATR% ("swingsatr:2b" = 2xATR, causal, per bar). Ported verbatim from the browser's
 # trailAtrPct / swingPivots / swingLines / swingBreakSeries / swingTrailSeries / swingTradeRects (the
@@ -819,6 +897,9 @@ REGISTRY = {
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
+    "effort": (lambda ps: EFFORT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
+    "effpct": (lambda ps: EFFPCT(int(ps[0]), int(ps[1]) if len(ps) > 1 else 0), "bar", None),
+    "offex":  (lambda ps: OFFEX(int(ps[0])), "bar", ("frac", "hot")),
     "close": (lambda ps: CLOSE(), "c", None),
     "kalman": (lambda ps: KALMAN(int(ps[0])), "c", None),
     "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
@@ -1066,7 +1147,7 @@ def _day_based(spec, cands, res, sessions, intra_bench=None):
 
 
 # ---------------------------------------------------------------- the service ---------------------
-NEEDS_FLOW = {"cmffine"}   # needs the minute-attributed per-candle sums (mfv, lit): intraday candles carry them; daily-family candles get them from session_flow for the requested day range only (a cold multi-month fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
+NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sums (mfv, lit): intraday candles carry them; daily-family candles get them from session_flow for the requested day range only (a cold multi-month fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
 
 
@@ -1147,7 +1228,11 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             if res in _c.DAILY_RES and seg and group is None:     # daily family: fetch the flow-attached candles for exactly this day span (the minute months it needs)
                 fl = _c.candles(ticker, res, seg[0].get("dateStart") or seg[0]["date"], seg[-1]["date"], eth, offex=True, progress=progress)   # cold minute months report progress (the client bar)
                 by = {c["date"]: c for c in fl}
-                seg = [dict(c, mfv=(by.get(c["date"]) or {}).get("mfv"), lit=(by.get(c["date"]) or {}).get("lit")) for c in seg]
+                seg = [dict(c, mfv=(by.get(c["date"]) or {}).get("mfv"), lit=(by.get(c["date"]) or {}).get("lit"), offExchFrac=(by.get(c["date"]) or {}).get("offExchFrac")) for c in seg]
+            if name == "offex":                                   # a macro-event day is never "elevated": the mechanical closing auction, not accumulation
+                import events as _ev
+                md = {int(math.ceil(e["t"])) for e in _ev.macro_lines(cands, res, eth)}
+                seg = [dict(c, macroDay=(i in md)) for i, c in zip(range(lo, hi + 1), seg)]
             vals = [None] * len(cands)
             for i, v in zip(range(lo, hi + 1), _run(spec, seg)):
                 vals[i] = v
