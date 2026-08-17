@@ -186,6 +186,8 @@
   // broke this in a different way
   await step("ledger rows == candle body width", async () => {
     const vpWas = $("showVP").checked, srcWas = $("vpSrc").value;
+    const tapeWas = TAPE_BOXES.map(([box]) => [box, $(box).checked]);   // the measure counts green/red rects in the right gutter as LEDGER ROWS — the trend ribbon / absorb shades paint the same colours across the pane, so a persisted tape toggle would fail the geometry check for the wrong reason: park them, restore after
+    for (const [box, on] of tapeWas) { if (on) { $(box).checked = false; $(box).dispatchEvent(new Event("change", { bubbles: true })); } }
     $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
     $("vpSrc").value = "flownet"; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const svg = $("priceChart");
@@ -200,7 +202,9 @@
     let m = measure();                               // layout shifts (the VP toggle moves pane heights) can leave one stale-height frame — poll to the STEADY state, fail only if it never settles (a user's next repaint sees the settled frame)
     await until(() => { m = measure(); return m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1); }, 3000);
     $("vpSrc").value = srcWas; $("vpSrc").dispatchEvent(new Event("change", { bubbles: true }));
-    $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
+    for (const [box, on] of tapeWas) { if (on) { $(box).checked = true; $(box).dispatchEvent(new Event("change", { bubbles: true })); } }
+    paint();
     const inst2 = INSTR[selectedTicker]; let bLo = Infinity, bHi = -Infinity;
     for (let k = _ssa; k <= _ssb; k++) { const hh = inst2.h[k] != null ? inst2.h[k] : inst2.px[k], ll = inst2.l[k] != null ? inst2.l[k] : inst2.px[k]; if (hh != null && hh > bHi) { bHi = hh; } if (ll != null && ll < bLo) { bLo = ll; } }
     log(m.body != null && m.h != null && m.heights.length === 1 && Math.abs(m.h - m.body) <= Math.max(1, m.body * 0.1),
@@ -501,23 +505,6 @@
         (pivOk&&sigOk&&wick&&lvlOk) ? "pivots+states+wick-fidelity+conf-gating exact" : ("piv=" + piv.slice(0,60) + " | sig=" + sig.slice(0,40) + " | wickGuard=" + wick + " | lvl=" + lvlOk));
   });
 
-  // 15c — trade-outcome rectangles: buy->sell pairing pinned on the SAME rigged path (one closed
-  // losing trade known by construction), plus an open-trade rig (still long at the data edge -> a
-  // dashed mark-to-market rect) and a null-tail rig (the edge walks back to the last real close).
-  await step("swing-break trade rectangles rigged", async () => {
-    const highs=[101,102,103,130,104,103,102,102,103,104,113,131,132, 95];
-    const los=[ 99,100,101,105, 96, 95, 94, 90, 95, 96, 99,100,120, 80];
-    const px =[100,101,102,112,100, 99, 98,101,100,102,110,131,125, 85];
-    const tr = swingTradeRects(swingBreakSeries(highs, los, px, 10), px);
-    const closedOk = tr.length === 1 && tr[0].a === 11 && tr[0].b === 13 && tr[0].p0 === 131 && tr[0].p1 === 85 && !tr[0].open;   // bought at the 131 break-close, sold at the 85 breakdown-close: -35.1%
-    const tr2 = swingTradeRects([-1,-1,1,1,1], [10,11,12,13,14]);
-    const openOk = tr2.length === 1 && tr2[0].a === 2 && tr2[0].b === 4 && tr2[0].p0 === 12 && tr2[0].p1 === 14 && tr2[0].open === true;   // still long -> spans to the edge, mark-to-market
-    const tr3 = swingTradeRects([-1,1,1,1,1], [10,12,13,null,null]);
-    const tailOk = tr3.length === 1 && tr3[0].b === 2 && tr3[0].p1 === 13 && tr3[0].open === true;   // null tail: the open edge sits on the last REAL close, never a null
-    log(closedOk && openOk && tailOk, "swing-break trade rectangles rigged",
-        (closedOk && openOk && tailOk) ? "closed 131->85 · open-to-edge · null-tail exact" : ("closed=" + closedOk + " open=" + openOk + " tail=" + tailOk + " tr=" + JSON.stringify(tr).slice(0, 80)));
-  });
-
   // 15i — trailing (k x ATR) swings: the adaptive threshold must be (a) IDENTICAL to the fixed-% detector
   // when volatility is constant (the identity that proves the plumbing adds nothing of its own), (b) causal —
   // truncating the series never changes already-confirmed pivots, and (c) actually adaptive — a calm->wild
@@ -808,39 +795,6 @@
     log(exact && diverge && pctOk && thin && chainOk && gapOk && medOk, "vs-ratio: geometric exactness + percentile",
         (exact && diverge && pctOk && thin && chainOk && gapOk && medOk) ? "telescopes exact · 2x-vs-half: geo 4.0, arith 2.5 · pct 99/100 · thin-sample refused · cascade rung exact + gap-carry · medoid by matrix"
         : ("exact=" + exact + " diverge=" + diverge + " pct=" + JSON.stringify(pc) + " thin=" + thin + " chain=" + chainOk + " gap=" + gapOk + " med=" + JSON.stringify(md)));
-  });
-
-  // 15e — own-moves chart, rigged: a FLAT benchmark must leave the price EXACTLY untouched (identity
-  // by construction), and the trade rectangles must judge %/drawdown on the RAW closes while the
-  // denoised series picks the flips ("swing break on the noiseless should determine buy and sell
-  // points, but gains should be based on the actual prices").
-  await step("own-moves + real-price rects rigged", async () => {
-    const N = dates.length;
-    const saveSpy = BENCH.SPY;
-    BENCH.SPY = { px: new Array(N).fill(100) };
-    const rig = ownInst({ ...INSTR[stocks[0].t] || stocks[0], t: "__RIGOWN" }, "rspy");
-    BENCH.SPY = saveSpy;
-    const base = INSTR[stocks[0].t] || stocks[0];
-    let maxDiff = 0;
-    for (let i = 0; i < N; i++) { if (base.px[i] != null && rig && rig.px[i] != null) { maxDiff = Math.max(maxDiff, Math.abs(base.px[i] - rig.px[i])); } }
-    // rigged rects THROUGH the shared builder: own closes flip the trade, raw closes judge it.
-    // Hand-traced under swbreak(5%, wicks ±0.5): HI@12.5 confirms at i2 -> close 13 buys at i3;
-    // LO@12.5 confirms at i7 -> close 12 sells at i8. (The first fixture never completed a trade —
-    // the check failed with "pct ?%", which is a fixture bug, not a code bug: trace before you rig.)
-    const own = [10, 12, 11.5, 13, 14, 15, 13, 13.2, 12, 11];
-    const raw = [100, 105, 102, 110, 140, 160, 120, 125, 90, 80];   // mid-trade peak 160 -> exit 90: real dd ~44% inside a losing trade
-    const fake = { key: "swbreak", period: 5, id: 99991, color: "#fff" };
-    const savedInds = activeInds.splice(0, activeInds.length, fake);   // ONLY the fake chip: a persisted chip whose overlay needs a context this rig doesn't build (a VWAP chip wants ctx.vwap) must not decide this check
-    const tr = [];
-    try { buildOverlays({ bars: own, highs: own.map(v => v + 0.5), los: own.map(v => v - 0.5), a: 0, b: 9, marks: [], vmarks: [], trects: tr, rawBars: raw }); }
-    finally { activeInds.splice(0, activeInds.length, ...savedInds); }
-    const r0 = tr[0];
-    const rectOk = tr.length >= 1 && r0 && r0.a === 3 && r0.b === 8 && r0.pct != null
-      && Math.abs(r0.pct - (raw[8] / raw[3] - 1) * 100) < 1e-9   // -18.2% in REAL dollars (own-space says -7.7% — the decoupling under test)
-      && r0.dd != null && Math.abs(r0.dd - (1 - 90 / 160) * 100) < 1e-9   // dd 43.75%: peak 160 (i5) -> trough 90 (i8), known by construction
-      && r0.cl != null && Math.abs(r0.cl - (1 - 90 / 110) * 100) < 1e-9;  // cost loss 18.2%: entry 110 (i3) -> worst close 90 (i8, the exit bar; i9's 80 is OUTSIDE the trade) — below-cost, distinct from dd's 43.75%
-    log(maxDiff === 0 && rectOk, "own-moves + real-price rects rigged",
-        "flat-benchmark maxDiff " + maxDiff + " · rect pct " + (r0 && r0.pct != null ? r0.pct.toFixed(1) : "?") + "% dd " + (r0 && r0.dd != null ? r0.dd.toFixed(1) : "?") + "% cost " + (r0 && r0.cl != null ? r0.cl.toFixed(1) : "?") + "%");
   });
 
   // 15f — Co-move: open via the REAL dock button; the pane must front, compute, and start drawing.

@@ -2021,20 +2021,6 @@ function swingTrailSeries(highs, los, closes, thrPct) {
   }
   return { sig: out, stop: stopA };
 }
-function swingTradeRects(sig, closes) {           // buy-flip -> sell-flip spans for the trade rectangles: PURE (sig + closes -> rects) so
-  const out = []; let buy = null;                 // rigged sequences can pin it. p0/p1 are the FLIP closes — the same prices the ▲/▼ marks sit
-  for (let t = 1; t < closes.length; t++) {       // on — so the rectangle IS the outcome of the marked trade, not a re-derivation that could drift.
-    if (closes[t] == null || sig[t] === sig[t - 1]) { continue; }
-    if (sig[t] === 1) { buy = { t, p: closes[t] }; }
-    else if (buy != null) { out.push({ a: buy.t, b: t, p0: buy.p, p1: closes[t], open: false }); buy = null; }
-  }
-  if (buy != null) {                              // still long: the span runs to the last bar, mark-to-market (drawn with a dashed edge)
-    let e = closes.length - 1;
-    while (e > buy.t && closes[e] == null) { e--; }
-    out.push({ a: buy.t, b: e, p0: buy.p, p1: closes[e], open: true });
-  }
-  return out;
-}
 function _chipThr(d, highs, los, closes) {           // a swings/swbreak chip's threshold in the CALLER's bar space: "atr" unit = k x trailing ATR
   if (d.unit === "atr") {                          // (per-bar, causal); default/legacy = the fixed percent the chip has always meant
     const atr = trailAtrPct(highs || closes, los || closes, closes);
@@ -2042,63 +2028,6 @@ function _chipThr(d, highs, los, closes) {           // a swings/swbreak chip's 
     return atr.map(v => v == null ? null : v * k);
   }
   return d.period;
-}
-function _chipThrLabel(d, thrParam) {              // the DUK law: an adaptive threshold SHOWS its current resolved % ("2xATR -> 6.8%")
-  if (d.unit !== "atr") { return d.period + "%"; }
-  let last = null;
-  if (Array.isArray(thrParam)) { for (let i = thrParam.length - 1; i >= 0; i--) { if (thrParam[i] != null) { last = thrParam[i]; break; } } }
-  return d.period + "\u00d7ATR" + (last != null ? " \u2192 " + (last * 100).toFixed(1) + "%" : "");
-}
-function buildOverlays(ctx) {
-  const lines = [], bars = ctx.bars, a = ctx.a, b = ctx.b;
-  const rp = d => d.unit === "d" ? Math.max(2, Math.round(d.period / (ctx.daysPerBar || 1))) : d.period;   // period in TRADING DAYS -> this chart's bars (500d on weekly = 100 bars). The DUK lesson: a period that silently changes meaning with bar size reads as a broken line.
-  const pn = d => d.unit === "d" ? d.period + "d→" + rp(d) : d.period;                                     // the label SHOWS the conversion — never invisible
-  for (const d of activeInds) {
-    if (d.hide) { continue; }                      // hidden chip: nothing drawn on any pane, the faded chip itself is the toggle back
-    if (d.key === "ema") { lines.push({ name: "EMA" + pn(d), arr: emaDisplay(bars, rp(d)), color: d.color, w: 1.3 }); }
-    else if (d.key === "sma") { lines.push({ name: "SMA" + pn(d), arr: smaSeries(bars, rp(d)), color: d.color, w: 1.3 }); }
-    else if (d.key === "vwema") { lines.push({ name: "VWEMA" + pn(d), arr: vwemaDisplay(bars, ctx.vols, ctx.vwap ? ctx.vwap() : null, rp(d)), color: d.color, w: 1.3 }); }
-    else if (d.key === "kama") { lines.push({ name: "KAMA" + pn(d), arr: kamaSeries(bars, rp(d)), color: d.color, w: 1.3 }); }
-    else if (d.key === "hull") { const hn = Math.max(4, Math.round((b - a + 1) / 8)); lines.push({ name: "Hull·" + hn, arr: hullSeries(bars, hn), color: d.color, w: 1.3 }); }   // window-relative
-    else if (d.key === "kalman") { lines.push({ name: "Kalman" + d.period, arr: kalmanSeries(bars, d.period), color: d.color, w: 1.3 }); }
-    else if ((d.key === "swbreak" || d.key === "swtrail") && ctx.marks) {   // (threshold resolution shared with the swings branch below via _chipThr)
-      const thrP = _chipThr(d, ctx.highs, ctx.los, bars);   // the chip's ▲/▼ + dotted day-lines, emitted HERE so every path (daily, intraday, weekly/monthly)
-      const trail = d.key === "swtrail";           // gets them from the same code — the daily-only version of this was exactly the per-path
-      const res = trail ? swingTrailSeries(ctx.highs, ctx.los, bars, thrP) : null;   // divergence the one-time-state refactor exists to prevent
-      const sig = trail ? res.sig : swingBreakSeries(ctx.highs, ctx.los, bars, thrP);
-      const cUp = trail ? "#7ad1ff" : "#22d3ee", cDn = trail ? "#ffb454" : "#ff4dd2";   // the trail variant wears its own colors so both chips on one chart stay tellable-apart
-      if (trail) { lines.push({ name: "trail stop " + _chipThrLabel(d, thrP), arr: res.stop, color: "#ffb454", w: 1, dash: "3,3" }); }   // a stop you can't see is a stop you can't reason about; the line is the RATCHET made visible
-      for (let t = 1; t < bars.length; t++) {
-        if (bars[t] == null || sig[t] === sig[t - 1]) { continue; }
-        const up = sig[t] === 1;
-        ctx.marks.push({ t, v: bars[t], dir: up ? "up" : "down", color: up ? cUp : cDn, ind: d.id });
-        ctx.vmarks.push({ t, color: up ? cUp : cDn, dash: "4,3", ind: d.id });
-      }
-      if (ctx.trects) { for (const tr of swingTradeRects(sig, bars)) {   // buy->sell outcome rectangles, same shared-builder guarantee as the marks.
-        const R = ctx.rawBars || bars;
-        const pr = (ctx.rawBars && R[tr.a] > 0 && R[tr.b] > 0) ? (R[tr.b] / R[tr.a] - 1) * 100 : null;   // in ÷benchmark dollars is a hedged-pair return, not what buying the stock books
-        let pk = 0, dd = 0, cl = 0;                // dd = max drawdown INSIDE the trade (peak-to-trough); cl = max loss below the PURCHASE price
-        const ep = R[tr.a];                        // (cost basis) — the overhang flavor: how far underwater the position itself went
-        for (let t2 = tr.a; t2 <= tr.b; t2++) { const v = R[t2]; if (v == null) { continue; } if (v > pk) { pk = v; } else if (pk > 0) { dd = Math.max(dd, 1 - v / pk); } if (ep > 0) { cl = Math.max(cl, 1 - v / ep); } }
-        ctx.trects.push({ ...tr, ind: d.id, pct: pr, dd: dd * 100, cl: cl * 100 });
-      } }
-    }
-    else if (d.key === "swings") {
-      const thrP = _chipThr(d, ctx.highs || bars, ctx.los || bars, bars);
-      const sw = swingLines(ctx.highs || bars, ctx.los || bars, thrP);   // wick arrays when the path supplies them; threshold fixed-% or trailing k x ATR
-      lines.push({ name: "swings " + _chipThrLabel(d, thrP), arr: sw.zig, color: d.color, w: 1.2 });
-      lines.push({ name: "prior high", arr: sw.ph, color: "#13c08a", w: 1, dash: "5,4" });   // the most recent CONFIRMED local max, held until superseded — green = the level a breakOUT crosses
-      lines.push({ name: "prior low", arr: sw.pl, color: "#f0455a", w: 1, dash: "5,4" });
-    }
-    else if (d.key === "vwap") { lines.push({ name: "bar VWAP", arr: ctx.vwap(), color: d.color, w: 1.3 }); }
-    else if (d.key === "rvwap") { const rv = ctx.rvwap(); if (rv != null) { lines.push({ name: "range VWAP " + fmtNum(rv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, rv), color: d.color, w: 1.3, dash: "6,3" }); } }
-    else if (d.key === "nvwap") { const nv = ctx.nvwap(); if (nv != null) { lines.push({ name: "net $VWAP " + fmtNum(nv), arr: rangeVwapLine(bars.length, Math.max(0, a), b, nv), color: d.color, w: 1.3, dash: "2,3" }); } }
-    else if (d.key === "poly") { pushPoly(lines, bars, d.period, d.color); }
-    // rspy/rbeta/rsec moved OFF the price pane: the overlay was rebased to the view's left edge, so its
-    // level and every price-crossing changed as you panned — "starts at the same y at beginning doesn't
-    // provide me any meaning". They render as a SUBPANE now (rolling %, zero-anchored) in buildSubpanes.
-  }
-  return lines;
 }
 function basketLegs(held, a, b, PF, fills) {           // per-NAME holding legs inside a basket: a leg opens when the name enters the weights, closes when it drops out
   PF = PF || "o";
@@ -2410,41 +2339,6 @@ function pickIndColor() {                          // first color NOT worn by an
   for (const c of IND_COLORS) { if (!used.has(c)) { return c; } }
   return IND_COLORS[_indColorI++ % IND_COLORS.length];   // >10 live chips: palette exhausted, cycling is the only option left
 }
-function cmfSeries(inst, N) {
-  const n = inst.px.length, out = new Array(n).fill(null), C = inst.px, H = inst.h, L = inst.l, V = inst.vol;
-  let sm = 0, sv = 0; const q = [];
-  for (let i = 0; i < n; i++) {
-    const h = H && H[i], l = L && L[i], c = C[i], v = V && V[i];
-    if (h != null && l != null && c != null && v != null && v > 0 && h > l) {
-      const m = ((c - l) - (h - c)) / (h - l) * v;
-      q.push([i, m, v]); sm += m; sv += v;
-    }
-    while (q.length && q[0][0] <= i - N) { const o = q.shift(); sm -= o[1]; sv -= o[2]; }
-    if (sv > 0 && q.length >= Math.min(N, 5)) { out[i] = sm / sv; }
-  }
-  return out;
-}
-function cmfFineSeries(min, agg, N) {        // CMF over N DISPLAYED candles, but the money flow ATTRIBUTED at 1-MINUTE resolution. A big-volume small-green bucket that was really heavy selling then light buying reads NEGATIVE here where the coarse-bar CMF reads positive (the coarse bar lets the close's position claim credit for volume that traded against it). Σ(MFM_min·vol_min)/Σvol_min over the minutes in the last N buckets — bucket edges ARE candle edges, so the window is exactly N candles wide. RTH minutes as fetched (eth toggle honored upstream).
-  const n = agg.n, bMfv = new Float64Array(n), bVol = new Float64Array(n);
-  for (let j = 0; j < n; j++) {              // collapse each bucket's minutes to (Σ mfm·vol, Σ vol) once
-    const m0 = agg.mi[j], m1 = (j + 1 < n ? agg.mi[j + 1] : min.t.length);
-    let sM = 0, sV = 0;
-    for (let k = m0; k < m1; k++) {
-      const h = min.h[k], l = min.l[k], c = min.c[k], v = min.v[k];
-      if (h == null || l == null || c == null || v == null || v <= 0 || h <= l) { continue; }
-      sM += ((c - l) - (h - c)) / (h - l) * v; sV += v;
-    }
-    bMfv[j] = sM; bVol[j] = sV;
-  }
-  const out = new Array(n).fill(null);
-  let sm = 0, sv = 0; const q = [];
-  for (let j = 0; j < n; j++) {              // roll the window over BUCKETS — same N-candle window as conventional CMF, only the intrabar attribution differs
-    q.push(j); sm += bMfv[j]; sv += bVol[j];
-    while (q.length > N) { const o = q.shift(); sm -= bMfv[o]; sv -= bVol[o]; }
-    if (sv > 0 && q.length >= Math.min(N, 5)) { out[j] = sm / sv; }
-  }
-  return out;
-}
 // CMF (fine) for DAILY/WEEKLY/MONTHLY charts, from the server's per-SESSION 1-minute sums
 // (Σ MFM·vol, Σ vol per session). Same 1-minute attribution as the intraday path — a daily
 // candle is just its sessions' minutes aggregated — so the indicator is seamless across every
@@ -2548,9 +2442,10 @@ const _offexS = lazyStore(                            // OFF-EXCHANGE split per 
   { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {} }),
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
+const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b"], ["showSetup", () => "setup:b"], ["showAbsorb", () => "absorb:b"], ["showWallSig", () => "wallsig:b"], ["showWallSig2", () => "wallrev:b"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon:b"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
@@ -2605,20 +2500,27 @@ function indRequests(a, b) {                          // the visible chips the s
     }
     out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
   }
+  for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
   return out;
 }
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
-  if (!reqs.length) { return { lines: [], panes: [] }; }
+  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [] }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
   const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], stat.map(r => r.spec).join(",")) : { cols: {} };
   const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
-  const lines = [], panes = [], markers = [], vlines = [], trades = [];
+  const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [];
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
   for (const r of reqs) {
+    if (r.kind === "tape") {                          // the tape overlays: shades / arrows / rays / ribbon over the visible bars, server-computed (viz/tape.py), bar space
+      const S = src(r);
+      shades.push(...((S.shades || {})[r.spec] || [])); markers.push(...((S.marks || {})[r.spec] || [])); ribbon.push(...((S.ribbon || {})[r.spec] || []));
+      (r.spec.startsWith("shelves:") ? shelves : rays).push(...((S.rays || {})[r.spec] || []));   // shelves are dotted cost-basis rays to the right edge; wall rays run until price closes back through — plotPane draws them differently
+      continue;
+    }
     const d = r.d, name = indLabel(d), C = col(r);
     if (r.kind === "heat") {                          // rspec: rows = horizons (server rolling residuals), x = time, color = value — green = leading
       if (!heat.has(d.id)) {
@@ -2693,7 +2595,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  return { lines, panes, markers, vlines, trades };
+  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -2801,68 +2703,6 @@ function wilderRSI(cl, n) {                          // standard Wilder RSI over
   for (let k = n + 1; k < cl.length; k++) { const d = cl[k] - cl[k - 1]; g = (g * (n - 1) + Math.max(0, d)) / n; l = (l * (n - 1) + Math.max(0, -d)) / n; }
   return l === 0 ? 100 : 100 - 100 / (1 + g / l);
 }
-function cmfFineFromFlow(map, barDays, N) {          // barDays[j] = [d0, d1) global-date indices covered by displayed bar j
-  const n = barDays.length, bMfv = new Float64Array(n), bVol = new Float64Array(n);
-  for (let j = 0; j < n; j++) {
-    let sm = 0, sv = 0;
-    for (let k = barDays[j][0]; k < barDays[j][1]; k++) { const f = map.get(dates[k]); if (f) { sm += f[0]; sv += f[1]; } }
-    bMfv[j] = sm; bVol[j] = sv;
-  }
-  const out = new Array(n).fill(null);
-  let sm = 0, sv = 0; const q = [];
-  for (let j = 0; j < n; j++) {
-    q.push(j); sm += bMfv[j]; sv += bVol[j];
-    while (q.length > N) { const o = q.shift(); sm -= bMfv[o]; sv -= bVol[o]; }
-    if (sv > 0 && q.length >= Math.min(N, 5)) { out[j] = sm / sv; }
-  }
-  return out;
-}
-function atrNSeries(inst, N) {               // Wilder ATR(N) from H/L/C — same math as the Portfolio pane's ATR(14), any period
-  const n = inst.px.length, out = new Array(n).fill(null), px = inst.px, H = inst.h, L = inst.l;
-  let atr = null; const seed = [];
-  for (let i = 1; i < n; i++) {
-    const h = (H && H[i] != null) ? H[i] : px[i], l = (L && L[i] != null) ? L[i] : px[i], pc = px[i - 1];   // closes-only series (÷ own-moves): the close IS the bar — a close-to-close range beats an empty pane
-    if (h == null || l == null || pc == null) { out[i] = atr; continue; }
-    const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(pc - l));
-    if (atr == null) { seed.push(tr); if (seed.length === N) { atr = seed.reduce((x, y) => x + y) / N; } }
-    else { atr = (atr * (N - 1) + tr) / N; }
-    out[i] = atr;
-  }
-  return out;
-}
-function emaDisplay(arr, period) {           // CHART-OVERLAY EMA: seeded at the first value and drawn from bar 0 (TradingView-style) — a 200 EMA shows across the whole view even when fewer than 200 bars of history exist (weekly Max, intraday windows, newly-listed names); early values are still converging toward the true EMA. Strategies keep emaSeries below (frozen convention — their backtests must not shift).
-  const k = 2 / (period + 1), out = new Array(arr.length).fill(null);
-  let e = null;
-  for (let i = 0; i < arr.length; i++) {
-    const v = arr[i];
-    if (v == null) { out[i] = e; continue; }
-    e = e == null ? v : v * k + e * (1 - k);
-    out[i] = e;
-  }
-  return out;
-}
-function _daysPerBar(res) {                          // trading SESSIONS per bar of a resolution — the days-unit conversion ("1D"=1, "1W"=5, "1M"=21, "5m"=5/390 of a session)
-  if (res === "1W") { return 5; }
-  if (res === "1M") { return 21; }
-  const m = /^(\d+)m$/.exec(res || "");
-  if (m) { return +m[1] / 390; }
-  const h = /^(\d+)h$/.exec(res || "");
-  if (h) { return +h[1] * 60 / 390; }
-  return 1;                                          // "1D" and anything unrecognized: one session per bar
-}
-function vwemaDisplay(closes, vols, vws, period) {   // VOLUME-WEIGHTED EMA: each bar's weight = volume × (1−α)^age — the EMA's recency decay AND the bar's business, multiplied. Computed as the ratio of two plain EMAs (num = EMA of volume×price, den = EMA of volume; the α cancels in the ratio, leaving pure v·decay weights). Price = the bar's own vwap where known (intra-bar volume weighting), close otherwise. Constant volume ⇒ collapses to the ordinary EMA exactly. Chart-overlay convention like emaDisplay: seeded at the first bar, drawn from bar 0.
-  const k = 2 / (period + 1), out = new Array(closes.length).fill(null);
-  let num = null, den = null;
-  for (let i = 0; i < closes.length; i++) {
-    const p = (vws && vws[i] != null) ? vws[i] : closes[i];
-    if (p == null) { out[i] = num != null && den > 0 ? num / den : null; continue; }   // gap: carry the last value
-    const v = (vols && vols[i] != null && vols[i] > 0) ? vols[i] : 0;                  // volume-less bar: zero weight — it decays the past but adds no vote
-    if (num == null) { num = v * p; den = v; }
-    else { num = v * p * k + num * (1 - k); den = v * k + den * (1 - k); }
-    out[i] = den > 0 ? num / den : null;
-  }
-  return out;
-}
 function emaSeries(arr, period) {            // EMA, classic convention: seeded with the SMA of the first `period` values, null during warm-up (StockCharts/TradingView style — the line starts once it's meaningful, never drawn while converging)
   const k = 2 / (period + 1), out = new Array(arr.length).fill(null);
   let e = null, run = 0, n = 0;
@@ -2955,9 +2795,6 @@ function polySeries(arr, period) {               // TRAILING local quadratic: ea
   }
   return out;
 }
-function pushPoly(lines, srcArr, period, color) {
-  lines.push({ name: "POLY" + period, arr: polySeries(srcArr, period), color, w: 1.4 });
-}
 function barVwap(inst) {                         // each candle's OWN volume-weighted average price: Polygon's per-bar vw; typical price (H+L+C)/3 where vw is missing (benchmarks, gaps)
   const px = inst.px, h = inst.h, l = inst.l, vw = inst.vw, n = px.length, out = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
@@ -3018,19 +2855,6 @@ function impactSeries(inst) {                      // per-candle impact = |retur
     out[t] = (c / base - 1) / dv;                  // RETURN / dollar-volume
   }
   return out;
-}
-function shelfRays(o, c, vw, vol, a, b) {          // heavy-volume "shelves": a horizontal dotted ray at each unusual-volume bar's VWAP — where a big cohort transacted, i.e. their average COST BASIS. Green = the heavy bar closed up (buyers aggressive -> accumulation shelf), red = closed down (distribution). Opacity ~ how unusual the volume; only the ~8 heaviest in view are drawn so a busy stretch doesn't become a fence.
-  const eff = effortSeries(vol, a, b), cand = [];
-  for (let t = a; t <= b; t++) {
-    const e = eff[t]; if (e == null || e < 3) { continue; }         // >=3x the trailing-20 median = the same bars that earn the gold volume rim
-    const p = (vw && vw[t] != null) ? vw[t] : (c[t] != null ? c[t] : null);   // the bar's VWAP = cohort cost basis (close fallback where vw is absent)
-    if (p == null) { continue; }
-    cand.push({ t, e, p, up: candleColUp(c, o, t) });
-  }
-  cand.sort((x, y) => y.e - x.e);                                   // heaviest first
-  const keep = cand.slice(0, 8), emax = keep.length ? keep[0].e : 3, span = (emax - 3) || 1;
-  return keep.map(k => ({ a: k.t, b, p: k.p, color: k.up ? "#13c08a" : "#f0455a",
-    op: Math.min(0.85, 0.35 + 0.5 * Math.min(1, (k.e - 3) / span)) }));   // heavier volume -> more opaque
 }
 function effortPct(arr, t) {                       // percentile of bar t's volume among the prior ~250 bars (how RARE, vs effortSeries' how BIG)
   const v = arr[t]; if (v == null) { return null; }
@@ -3596,28 +3420,7 @@ function chainDaily(kind, sector, grp) {           // the DAILY series for the c
     : (grp && sector ? ratioOfRets(i => groupRets(grp)[i], i => sectorRets(sector)[i], N) : new Array(N).fill(null));
   _chainCache[ck] = out; return out;
 }
-function sampleAggDaily(arr, agg, sb) {            // daily cumulative series -> weekly/monthly buckets by sampling each bucket's last day (exact)
-  const out = new Array(agg.n).fill(null);
-  for (let j = 0; j < agg.n; j++) {
-    const last = (j + 1 < agg.n ? agg.si[j + 1] - 1 : Math.min(sb, arr.length - 1));
-    out[j] = (last >= 0 && last < arr.length) ? arr[last] : null;
-  }
-  return out;
-}
 let _uniSet = null;                                // "what's inside the subsector?" — the hoverable answer. Members come from viz/subsectors.js
-function benchTip(kind, grp, sector) {             // (hand-curated, deliberately cross-sector); only names in the S&P universe CONTRIBUTE, and
-  if (kind === "rspy") { return "stock ÷ SPY — both daily closes, compounded geometrically (exact shape at any bar size)"; }   // point-in-time: a name counts only while in the index.
-  if (kind === "rbeta") { return "β-residual — stock return − β × benchmark return per bar; β = rolling 252-bar estimate, shrunk toward 1"; }
-  if (kind === "rsub" || kind === "sub") {
-    if (!grp) { return null; }
-    if (!_uniSet) { _uniSet = new Set(stocks.map(s => s.t)); }
-    const mem = SUBSECTORS[grp] || [], inU = mem.filter(t => _uniSet.has(t)), outU = mem.filter(t => !_uniSet.has(t));
-    return grp + " — equal-weight of " + inU.length + " S&P members, point-in-time (a name counts only while in the index): " + inU.join(" · ")
-      + (outU.length ? "   ·   listed but NOT contributing (outside the S&P universe): " + outU.join(" · ") : "");
-  }
-  const n = sector ? stocks.filter(s => s.sector === sector).length : 0;
-  return sector ? sector + " — equal-weight of all " + n + " names ever in the universe's " + sector + " sector, point-in-time (each day averages only that day's index members)" : null;
-}
 function residPct(arr) {                           // where the CURRENT ratio sits in its trailing ~2y distribution — the gold/silver reading
   let last = null;                                 // ("stretched or normal at a glance"); scale-invariant, so the geometric index's arbitrary
   for (let i = arr.length - 1; i >= 0; i--) { if (arr[i] != null) { last = i; break; } }   // anchor constant cancels out of the rank
@@ -3644,21 +3447,7 @@ function groupRets(g) {                            // equal-weight daily return 
   for (let i = 1; i < N; i++) { if (cnt[i] >= 2) { out[i] = sum[i] / cnt[i]; } }   // >=2: a "composite" of one name is just that name
   _grpRetCache[g] = out; return out;
 }
-function groupIndex(g) {                           // the subsector composite compounded — sectorIndex's twin
-  if (_grpIdxCache[g]) { return _grpIdxCache[g]; }
-  const r = groupRets(g), out = new Array(r.length).fill(null);
-  let v = null;
-  for (let i = 0; i < r.length; i++) { if (r[i] != null) { v = (v == null ? 1 : v) * (1 + r[i]); out[i] = v; } else { out[i] = v; } }
-  _grpIdxCache[g] = out; return out;
-}
 const _secIdxCache = {};
-function sectorIndex(sec) {                        // the equal-weight sector composite COMPOUNDED into an index: 1.0 at the dataset start, so the
-  if (_secIdxCache[sec]) { return _secIdxCache[sec]; }   // level reads "×since 2018-01" — a FIXED anchor (never moves when you pan), viewable directly
-  const r = sectorRets(sec), out = new Array(r.length).fill(null);
-  let v = null;
-  for (let i = 0; i < r.length; i++) { if (r[i] != null) { v = (v == null ? 1 : v) * (1 + r[i]); out[i] = v; } else { out[i] = v; } }
-  _secIdxCache[sec] = out; return out;
-}
 function residRoll(idx, n) {                       // cumulative residual index -> ROLLING n-bar out/underperformance in % — anchor-free, so its
   const out = new Array(idx.length).fill(null);    // value never depends on where the window happens to start ("starts at the same y at beginning
   for (let i = 0; i < idx.length; i++) {           // doesn't provide me any meaning"); zero durably means "keeping pace with the benchmark"
@@ -3668,14 +3457,6 @@ function residRoll(idx, n) {                       // cumulative residual index 
   return out;
 }
 function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
-function residAggDaily(inst, kind, agg, sb, geo) {
-  const d = residSeries(inst, kind, geo), out = new Array(agg.n).fill(null);
-  for (let j = 0; j < agg.n; j++) {
-    const last = (j + 1 < agg.n ? agg.si[j + 1] - 1 : Math.min(sb, d.length - 1));
-    out[j] = (last >= 0 && last < d.length) ? d[last] : null;
-  }
-  return out;
-}
 function wmaSeries(arr, period) {                  // linearly-weighted MA (newest weighs most); null during warm-up, carries through data gaps
   const out = new Array(arr.length).fill(null); let last = null;
   for (let i = period - 1; i < arr.length; i++) {
@@ -4042,13 +3823,6 @@ function togglePin(cand) {
   _pin = (_pin && _pin.d0 === cand.d0 && _pin.d1 === cand.d1 && _pin.ts === cand.ts) ? null : cand;
   _stockKey = ""; redrawStock();
 }
-function _pinSpanDay() { return _pin ? [_pin.d0, _pin.d1] : null; }
-function _pinSpanAgg(agg) {                        // the weekly/monthly bars containing the pinned days
-  if (!_pin) { return null; }
-  let j0 = null, j1 = null;
-  for (let k = 0; k < agg.si.length; k++) { if (agg.si[k] <= _pin.d0) { j0 = k; } if (agg.si[k] <= _pin.d1) { j1 = k; } }
-  return j0 == null ? null : [j0, j1 == null ? j0 : j1];
-}
 let _impactInv = false, _impactLog = true;         // impact pane inverted (depth = 1/impact) instead of Amihud illiquidity; in depth mode, log (outlier-comparable) or linear (true proportions) heights — both toggled by clicking the pane legend, persisted
 function intradayFetchArgs(t, interval) {          // the ONE window computation: which day-window of candles the chart asks the server for (also the refresh tick's source of truth — never a second copy of this math)
   const N = dates.length, sb = _intraEnd == null ? N - 1 : Math.min(N - 1, _intraEnd);
@@ -4155,21 +3929,6 @@ const IV_ORDER = ["1m", "5m", "15m", "1h", "2h", "4h"];                         
 // reaches for isIntraday() to READ a bar is a bug: use the accessor instead.
 function isIntraday() { return INTRA_BARS.has($("stockInterval").value); }
 
-function trendRibbonView(c, a, b) {                // trend-state ribbon, window-RELATIVE and Hull-driven: green = the ~span/8 Hull MA is RISING, red = FALLING, blank = flat (slope inside the deadband). Hull turns with ~1 bar of lag at this scale, so flips arrive early — the cost is an occasional head-fake at sharp V-turns.
-  const N = Math.max(5, Math.round((b - a + 1) / 8));
-  const e = hullSeries(c, N), out = [];
-  for (let t = Math.max(a, 3); t <= b; t++) {
-    if (c[t] == null || e[t] == null || e[t - 3] == null) { continue; }
-    const mv = [];                                 // typical bar-to-bar move, for the slope deadband (scale-relative at any bar size)
-    for (let k = Math.max(1, t - 20); k < t; k++) { if (c[k] != null && c[k - 1] != null) { mv.push(Math.abs(c[k] - c[k - 1])); } }
-    if (mv.length < 10) { continue; }
-    const S = mv.sort((x, y) => x - y)[(mv.length - 1) >> 1];
-    const sl = e[t] - e[t - 3];
-    if (Math.abs(sl) < 0.5 * S) { continue; }      // the Hull barely moved -> no trend, blank
-    out.push({ t, up: sl > 0 });
-  }
-  return out;
-}
 function absorbBarsView(o, c, h, l, v, a, b) {     // core absorption detector -> [{t, side}]; side −1 = pressed DOWN into the bar (buyer wall), +1 = pressed UP (seller wall)
   const out = [];
   const med = arr => { if (!arr.length) { return null; } const s = arr.slice().sort((x, y) => x - y); return s[(s.length - 1) >> 1]; };
@@ -4208,9 +3967,6 @@ function absorbBarsView(o, c, h, l, v, a, b) {     // core absorption detector -
     out.push({ t, side });
   }
   return out;
-}
-function absorbSpansView(o, c, h, l, v, a, b) {    // absorption bars as shaded columns; green = buyer wall candidate, red = seller wall
-  return absorbBarsView(o, c, h, l, v, a, b).map(x => ({ a: x.t, b: x.t, color: x.side < 0 ? "#13c08a" : "#f0455a", op: 0.16 }));
 }
 function wallSignals(o, c, h, l, v, a, b) {        // next-candle-or-nothing confirmation -> {marks, rays}: the candle right after the absorption must clear the bar's RANGE with its whole body AND close strong, or the wall is disqualified
   const marks = [], rays = [];
@@ -4263,64 +4019,6 @@ function wallSignals2(o, c, h, l, v, a, b) {       // version 2 — REVERSAL: th
     else { marks.push({ t: t2, abs: t, v: (h && h[t2] != null) ? h[t2] : c[t2], dir: "down", color: "#f0455a", dy: -15, r: 5.5, outline: "#ffd24a" }); }
   }
   return { marks, rays };
-}
-function consolSpansView(c, h, l, a, b) {          // scale-RELATIVE consolidations: the quietest stretches OF THE CURRENT VIEW, at the current bar size
-  const K = Math.max(5, Math.round((b - a + 1) / 8));   // detection window = ~1/8 of what you're looking at
-  const rng = {}, vals = [];
-  for (let t = a + K - 1; t <= b; t++) {
-    let hi = -Infinity, lo = Infinity, ok = 0;
-    for (let k = t - K + 1; k <= t; k++) {
-      const hv = (h && h[k] != null) ? h[k] : (c ? c[k] : null), lv = (l && l[k] != null) ? l[k] : (c ? c[k] : null);
-      if (hv != null && lv != null) { if (hv > hi) { hi = hv; } if (lv < lo) { lo = lv; } ok++; }
-    }
-    if (ok >= K - 2 && c[t] != null && c[t] > 0 && hi > lo) { rng[t] = (hi - lo) / c[t]; vals.push(rng[t]); }
-  }
-  if (vals.length < 12) { return []; }
-  const q33 = vals.slice().sort((x, y) => x - y)[Math.floor(vals.length / 3)];   // "tight" = bottom third of THIS view's ranges
-  const mark = {};
-  for (const ts in rng) {
-    const t = +ts;
-    if (rng[t] > q33) { continue; }
-    if (c[t - K + 1] == null || Math.abs(c[t] / c[t - K + 1] - 1) > 0.5 * rng[t]) { continue; }   // and going nowhere: net move under half the range
-    mark[t] = true;
-  }
-  const spans = [];
-  for (let t = a + K - 1; t <= b; t++) {           // merge qualifying window-ends into stretches covering their full windows
-    if (!mark[t]) { continue; }
-    let j = t; while (j + 1 <= b && mark[j + 1]) { j++; }
-    const s0 = Math.max(a, t - K + 1);
-    if (spans.length && s0 <= spans[spans.length - 1].b + 1) { spans[spans.length - 1].b = j; }
-    else { spans.push({ a: s0, b: j }); }
-    t = j;
-  }
-  return spans;
-}
-function coilSpansView(c, h, l, v, a, b) {         // CONTRACTION detector (the VCP signature): VOLUME and RANGE both shrinking together over a scale-relative window — the coil that precedes a break. Median of the window's last third ≤ 0.7× its first third, on BOTH series.
-  const K = Math.max(9, Math.round((b - a + 1) / 8));   // window-relative, like consol/trend: zoom out for big bases, in for micro-coils
-  const med = arr => { const s = arr.slice().sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-  const third = Math.max(3, Math.floor(K / 3)), mark = {};
-  for (let t = a + K - 1; t <= b; t++) {
-    const rF = [], rL = [], vF = [], vL = [];
-    for (let k = t - K + 1; k <= t; k++) {
-      if (c[k] == null || h[k] == null || l[k] == null || v[k] == null) { continue; }
-      const rng = h[k] - l[k];
-      if (k <= t - K + third) { rF.push(rng); vF.push(v[k]); }
-      else if (k > t - third) { rL.push(rng); vL.push(v[k]); }
-    }
-    if (rF.length < 2 || rL.length < 2) { continue; }
-    const rf = med(rF), vf = med(vF);
-    if (rf > 0 && vf > 0 && med(rL) <= 0.7 * rf && med(vL) <= 0.7 * vf) { mark[t] = true; }
-  }
-  const spans = [];
-  for (let t = a + K - 1; t <= b; t++) {           // merge qualifying window-ends into stretches covering their full windows
-    if (!mark[t]) { continue; }
-    let j = t; while (j + 1 <= b && mark[j + 1]) { j++; }
-    const s0 = Math.max(a, t - K + 1);
-    if (spans.length && s0 <= spans[spans.length - 1].b + 1) { spans[spans.length - 1].b = j; }
-    else { spans.push({ a: s0, b: j, color: "#e0a52e", op: 0.10 }); }   // amber, vs consol's blue
-    t = j;
-  }
-  return spans;
 }
 
 function setupSignals(o, c, h, l, v, a, b) {       // breakout-SETUP detector v1, from the ANET-daily / TVRD-premarket anatomy: a BOUNDED BASE (height ≤ ~1.2·rmed·√K — a random-walk-sized box, so trend legs don't qualify) + HIGHER LOWS + closing against the CEILING + up-bars OWNING the recent volume → cyan shade. The arrow fires on the break itself: a close through the ceiling on ≥1.5× volume.
@@ -4613,6 +4311,10 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   if (ind && ind.markers && ind.markers.length) { priceOpts.markers = ind.markers; }   // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles — server-computed, bar space
   if (ind && ind.vlines && ind.vlines.length) { priceOpts.vlines = ind.vlines; }
   if (ind && ind.trades && ind.trades.length) { priceOpts.trades = ind.trades; }
+  if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
+  if (ind && ind.rays && ind.rays.length) { priceOpts.rays = ind.rays; }
+  if (ind && ind.shelves && ind.shelves.length) { priceOpts.shelves = ind.shelves; }
+  if (ind && ind.ribbon && ind.ribbon.length) { priceOpts.ribbon = ind.ribbon; }
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
   if ($("showVP").checked && hasVol && b >= 0) {    // THE PROFILE COLUMN: the server's bins for the visible candles (viz/profiles.py), drawn in the right-hand gutter; a ledger's dollar step is the client's pixel law
