@@ -2553,7 +2553,7 @@ const _indS = lazyStore(                              // THE indicator source (L
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
-const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
 function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
@@ -2562,12 +2562,18 @@ function indSpec(d, a, b) {
   if (d.key === "vwap" || d.key === "rvwap") { return d.key + ":b"; }
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
   if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") { return d.key + (d.unit === "atr" ? "atr" : "") + ":" + d.period + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
+  if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0) + "b"; }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
+  if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0) + "b"; }   // return from the previous close in gapless painting, else from the open
+  if (d.key === "deriv") {                          // a derivative CHAIN: the source chip's spec + "~d" (the server differences it); price = close:b
+    const src = d.src === "price" ? null : activeInds.find(x => x.id === d.src);
+    return (src ? indSpec(src, a, b) : "close:b") + "~d";
+  }
   return d.key + ":" + d.period + u;
 }
 function indRequests(a, b) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
   return activeInds.filter(d => !d.hide && IND_SERVER[d.key]).map(d => ({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) }));
 }
-function indLayer(entry, reqs, a, b) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
+function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [] }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
@@ -2602,6 +2608,26 @@ function indLayer(entry, reqs, a, b) {                // a candle entry (its _ar
       _normCmfColors();
       if (!cmfPane) { cmfPane = { d, opts: { lines: [], refs: [0] } }; panes.push(cmfPane); }
       cmfPane.opts.lines.push({ name: (d.key === "cmf" ? "CMF" : "CMF fine ") + d.period, arr: C[r.spec] || [], color: d.color, w: 1.2 });
+    }
+    else if (d.key === "streak") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0] } }); }
+    else if (d.key === "deriv") {                    // change per BAR of the source's column around a zero line; a fanned source (MACD) differences its histogram
+      const src = d.src === "price" ? null : activeInds.find(x => x.id === d.src);
+      const key = src && src.key === "macd" ? r.spec.replace("~d", ":hist~d") : (src && (src.key === "swings") ? r.spec.replace("~d", ":zig~d") : r.spec);
+      panes.push({ d, opts: { lines: [{ name, arr: C[key] || C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0] } });
+    }
+    else if (d.key === "impact") {                   // magnitude bars colored like the candles; ⇄ inverts to DEPTH (server column), log/linear heights — rendering choices over server values
+      const raw = C[r.spec + ":impact"] || [], depth = C[r.spec + ":depth"] || [], O = bv.o, Cc = bv.c;
+      let imp, hn, hs, invBase = null;
+      if (_impactInv) {
+        const win = []; for (let t = Math.max(0, a); t <= b; t++) { if (depth[t] != null && depth[t] > 0) { win.push(depth[t]); } }
+        win.sort((x, y) => x - y);
+        if (_impactLog) { invBase = win.length ? win[0] / 2 : 1; imp = depth.map(v => v == null ? null : Math.log10(v / invBase)); hn = "1/impact · $-vol / |return| (depth · log)"; hs = "1/impact"; }
+        else { imp = depth; hn = "1/impact · $-vol / |return| (depth · linear)"; hs = "1/impact"; }
+      } else { imp = raw.map(v => v == null ? null : v * 1e6); hn = "impact · |return| / $-vol (Amihud)"; hs = "impact"; }
+      const opts = { hist: imp.map(v => v == null ? null : Math.abs(v)), histCol: imp.map((v, t) => v == null ? null : (candleColUp(Cc, O, t) ? "#13c08a" : "#f0455a")),
+                     histEffort: bv.v ? effortSeries(volArr(bv.v, bv.vw, bv.c), Math.max(0, a), b) : null, histSigned: _impactInv ? depth : imp, histName: hn, histShort: hs, histToggle: true };
+      if (_impactInv && _impactLog && invBase != null) { opts.yfmt = v => fmtNum(Math.pow(10, v) * invBase); }
+      panes.push({ d, opts });
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
@@ -4791,10 +4817,10 @@ function drawStock(t, i, a, b, legs, adds) {
     if (isIntraday()) {                            // the visible server-computed chips -> /indicators requests mirroring the candle entry drawn (+ the visible bar range for window-relative ones)
       const r = intradayBars(t, interval);
       if (r.loading) { renderChartLoading(r.loading); }
-      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb)); }
+      else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv)); }
     } else {
       const st = dailyFamilyCandles(t, interval, sb), bv = barsViewFromCandles(st);
-      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
+      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
     }
     _stockKey = key;
   }

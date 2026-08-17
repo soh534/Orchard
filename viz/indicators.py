@@ -482,6 +482,81 @@ def _swing_family(name, ps, cands):
 SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swbreak", "swbreakatr", "swtrail", "swtrailatr")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
 
 
+class CLOSE:
+    """The close itself as a spec ("close:b") — the base of a derivative chain (close:b~d = change per bar)."""
+    def copy(self): return CLOSE()
+    def step(self, v): return v
+
+
+class STREAK:
+    """Candle-streak state machine (the browser's streakSeries): +1 while long, -1 while out. `n` same-
+    colour candles flip the state; up to `tol` OPPOSITE candles are skipped without resetting the count.
+    `net` (mode 1) = a candle is green if close >= PREVIOUS close (hollow/gapless painting), else close >=
+    open — the same rule the chart paints with, so the signal never disagrees with the candles shown."""
+    def __init__(self, n, tol, net):
+        self.n, self.tol, self.net = n, tol, bool(net)
+        self.state, self.g, self.r, self.gs, self.rs, self.pc = -1, 0, 0, 0, 0, None
+
+    def copy(self):
+        o = STREAK(self.n, self.tol, self.net); o.state, o.g, o.r, o.gs, o.rs, o.pc = self.state, self.g, self.r, self.gs, self.rs, self.pc; return o
+
+    def step(self, bar):
+        c, o = bar.get("c"), bar.get("o")
+        if c is None:
+            return self.state
+        if self.net:
+            up = (c >= self.pc) if self.pc is not None else ((c >= o) if o is not None else None)
+        else:
+            up = (c >= o) if o is not None else None
+        self.pc = c
+        if up is None:
+            return self.state
+        if up:
+            self.g += 1; self.rs += 1
+            if self.rs > self.tol:
+                self.r = 0; self.rs = 0
+        else:
+            self.r += 1; self.gs += 1
+            if self.gs > self.tol:
+                self.g = 0; self.gs = 0
+        if self.g >= self.n:
+            self.state = 1; self.g = self.r = self.gs = self.rs = 0
+        elif self.r >= self.n:
+            self.state = -1; self.g = self.r = self.gs = self.rs = 0
+        return self.state
+
+
+class IMPACT:
+    """Per-candle price impact λ = |return| / dollar volume (Amihud illiquidity — price-level invariant),
+    dollar volume = per-bar VWAP × shares (close fallback); return from the OPEN (mode 0) or from the
+    previous close (mode 1 = gapless painting). Two outputs: impact (signed return / $vol, the browser's
+    impactSeries) and depth = 1/|impact| (dollars absorbed per unit |return|; the ⇄ view) — both served,
+    the client only chooses which to draw."""
+    def __init__(self, gapless):
+        self.gapless, self.pc = bool(gapless), None
+
+    def copy(self):
+        o = IMPACT(self.gapless); o.pc = self.pc; return o
+
+    def step(self, bar):
+        c, v, o, vw = bar.get("c"), bar.get("v"), bar.get("o"), bar.get("vw")
+        pc = self.pc
+        if c is not None:
+            self.pc = c
+        if c is None or v is None or v <= 0:
+            return {"impact": None, "depth": None}
+        base = o
+        if self.gapless and pc is not None:
+            base = pc
+        if base is None or base <= 0:
+            return {"impact": None, "depth": None}
+        dv = (vw if vw is not None else c) * v
+        if dv <= 0:
+            return {"impact": None, "depth": None}
+        imp = (c / base - 1) / dv
+        return {"impact": imp, "depth": (1.0 / abs(imp)) if imp else None}
+
+
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
@@ -496,12 +571,33 @@ REGISTRY = {
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
+    "close": (lambda ps: CLOSE(), "c", None),
+    "streak": (lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0), "bar", None),   # streak:n,tol,net
+    "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
 }
 _SPEC = re.compile(r"^([a-z]+):([0-9.,]*)([bd])$")   # params may be empty (vwap:b) or decimal (swingsatr:2.5b)
 
 
+def split_deriv(spec):
+    """'ema:20b~d~d' -> ('ema:20b', 2): a spec may carry a chain of `~d` suffixes = repeated first differences
+    (change per bar) of the base spec's column — the browser's derivative chip, composable server-side."""
+    base, k = spec.strip(), 0
+    while base.endswith("~d"):
+        base = base[:-2]; k += 1
+    return base, k
+
+
+def _diff(arr):
+    out = [None] * len(arr)
+    for i in range(1, len(arr)):
+        if arr[i] is not None and arr[i - 1] is not None:
+            out[i] = arr[i] - arr[i - 1]
+    return out
+
+
 def parse_spec(spec):
     """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
+    spec, _k = split_deriv(spec)
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN):
         raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN)})")
@@ -586,7 +682,15 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         cands = _c.candles(ticker, res, start, end, eth)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     sessions = None
-    for spec in specs:
+    for spec_in in specs:
+        spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
+        if nd:
+            base = indicators([spec], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1)
+            for k, arr in base["cols"].items():
+                for _ in range(nd):
+                    arr = _diff(arr)
+                cols[spec_in + k[len(spec):]] = arr
+            continue
         name, ps, unit = parse_spec(spec)
         if name in SERIES_FN:                                    # whole-series indicators (the swing family): several columns + marks/vlines/rects, bar unit
             r = SERIES_FN[name](name, ps, cands)
@@ -670,6 +774,14 @@ def _selftest():
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["open"] is True)
     atr = _trail_atr_pct(hs, ls, cs_)
     chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
+    G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}
+    v = _run("streak:2,1,0b", [G, R, G, R, R, R]);          chk("streak(2, skip 1): +1 on the 2nd green with one red skipped, -1 after two reds", v == [-1, -1, 1, 1, -1, -1], str(v))
+    v = _run("streak:2,0,0b", [G, R, G, G]);                chk("streak strict: an opposite candle resets the count", v == [-1, -1, -1, 1], str(v))
+    v = _run("impact:0b", [{"o": 100, "c": 101, "v": 2, "vw": 100.5}]);   chk("impact = (c/o−1)/(vw·v); depth = 1/|impact|", abs(v[0]["impact"] - 0.01 / 201.0) < 1e-15 and abs(v[0]["depth"] - 201.0 / 0.01) < 1e-9)
+    v = _run("impact:1b", [{"o": 100, "c": 100, "v": 1, "vw": 100}, {"o": 100, "c": 102, "v": 1, "vw": 101}])
+    chk("impact gapless: from the PREVIOUS close (2%); the first bar falls back to its open (0)", v[0]["impact"] == 0 and abs(v[1]["impact"] - 0.02 / 101.0) < 1e-15)
+    v = [x for x in _run("close:b", [{"c": 1}, {"c": 4}, {"c": 9}])];   d1 = _diff(v); d2 = _diff(d1)
+    chk("~d chain: first and second differences", d1 == [None, 3, 5] and d2 == [None, None, 2])
     sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
     v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
     chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))
