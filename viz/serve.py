@@ -22,6 +22,7 @@ import refresh   # same directory
 HERE = Path(__file__).resolve().parent
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
+_BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _min_locks, _min_locks_guard = {}, Lock()   # per-ticker minute-fetch locks (see _minute_lock): /candles, /cmfflow, /offexflow
 _caps_lock = Lock()                         # /caps: one market-cap sweep at a time
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
@@ -481,6 +482,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
                 derivations._progdone(job)
+            return
+        # THE STRATEGY ENGINE (L3): decisions + backtest + ledger for one strategy config, over the S&P
+        # point-in-time universe (viz/engine.py — the browser's engine ported line for line; the panel and
+        # the chart draw the returned bt/ledger). Cached per config + dataset mtime.
+        # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0[&ticker&spec&exec]
+        if self.path.startswith("/backtest"):
+            from urllib.parse import urlparse, parse_qs
+            import engine as _eng
+            import dataset_query
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                ds = dataset_query._load()
+                cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
+                       "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1", "exitStop": g1("exitStop", ""), "exitTime": int(g1("exitTime", "0") or 0), "exitCool": int(g1("exitCool", "0") or 0),
+                       "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "signalExec": g1("exec", "open")}
+                if cfg["strategy"] not in _eng.STRATEGIES:
+                    raise RuntimeError("unknown strategy " + cfg["strategy"])
+                key = (ds["mtime"], json.dumps(cfg, sort_keys=True))
+                out = _BT_CACHE.get(key)
+                if out is None:
+                    out = json.dumps(_eng.run(cfg)).encode()
+                    if len(_BT_CACHE) > 24:
+                        _BT_CACHE.pop(next(iter(_BT_CACHE)))
+                    _BT_CACHE[key] = out
+                self._reply(out, code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
         # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
         # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
