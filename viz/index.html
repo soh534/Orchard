@@ -882,9 +882,9 @@ function placeTip(e) {                        // show #tip near the cursor, flip
 function fmt(metricKey, v) {
   if (v == null) return "—";
   if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
-  if (metricKey === "marketcap") return "$" + d3.format(".3~s")(v).replace("G", "B");
-  if (metricKey === "dollarvol") return "$" + d3.format(".3~s")(v * 1e6).replace("G", "B");
-  if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + d3.format(".3~s")(Math.abs(v) * 1e6).replace("G", "B");
+  if (metricKey === "marketcap") return "$" + fmtBig(v);
+  if (metricKey === "dollarvol") return "$" + fmtBig(v * 1e6);
+  if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + fmtBig(Math.abs(v) * 1e6);
   if (metricKey === "cmf") return d3.format("+.2f")(v);
   if (metricKey === "pe") return v.toFixed(1) + "x";
   if (metricKey === "rsdown") return (v * 100).toFixed(2) + "%/red day";   // unsigned positive — the legend adds its own +/- (same convention as return)
@@ -1603,8 +1603,9 @@ function macdLens(d) {                         // resolve (fast,slow,signal) for
   if (d.mode === "strat") { const W = +$("stratWindow").value; return [Math.max(1, Math.round(W / 8)), Math.max(2, Math.round(W / 3)), Math.max(1, Math.round(W / 10))]; }
   return [12, 26, 9];                          // classic
 }
-const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(".2~s")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
-const fmtDollar = v => fmtNum(v).replace("G", "B");   // SI "G" reads wrong on money — billions are B
+const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(",.1f")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
+const fmtBig = v => Math.abs(v) >= 1e12 ? d3.format(",.2f")(v / 1e12) + "T" : Math.abs(v) >= 1e9 ? d3.format(",.2f")(v / 1e9) + "B" : Math.abs(v) >= 1e6 ? d3.format(",.1f")(v / 1e6) + "M" : d3.format(",.0f")(v);   // dollar MAGNITUDES (market cap, $-volume, net flow): T / B / M as finance writes them, full digits below a million — never "k"
+const fmtDollar = fmtNum;                          // (kept name) dollars print like any number: full digits, no SI
 function candleNet() { const v = $("viewMode").value; return v === "hollow" || v === "gapless"; }   // in these views candles are colored by close-vs-PREVIOUS-close (net move); volume + impact follow suit
 function volArr(v, vw, c) {                        // volume-pane series: shares (M), or DOLLAR volume ($M = M-shares × per-bar VWAP, close fallback) when $vol is on — turnover, comparable across price eras
   if (!$("volDollar").checked || !v) { return v; }
@@ -4823,7 +4824,7 @@ function _connEvRow(ev, showFiler) {
 function _connCompanyBlock(t) {
   const s = INSTR[t] || {};
   const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
-  const cap = s.shares && s.px && s.px[i] != null ? "$" + d3.format(".3~s")(s.shares * s.px[i]).replace("G", "B") : "—";
+  const cap = s.shares && s.px && s.px[i] != null ? "$" + fmtBig(s.shares * s.px[i]) : "—";
   return `<div><span class="eit" data-conn="${t}">${t}</span> · ${s.name || t} <a href="#" data-chart="${t}" style="margin-left:6px">chart →</a><br><span style="color:#6b7480">${s.sector || ""} · cap ${cap}</span></div>`;
 }
 function renderConnPanel() {
@@ -5126,7 +5127,7 @@ function drawGraphView(i, env) {
   g.append("circle").attr("r", n => n.r.toFixed(1))
     .attr("fill", n => n.cl == null ? "#39424e" : env.color(n.cl))
     .attr("stroke", "#0d1117").attr("stroke-width", 0.6).attr("vector-effect", "non-scaling-stroke").style("cursor", "pointer")   // hairline stays a hairline at 24× instead of becoming a fat ring
-    .on("mousemove", (e, n) => { graphFocus(n.t); tip.innerHTML = `<b>${n.t}</b> &middot; ${n.s.name}<br><span class="muted">${n.s.sector}</span><br>cap $${d3.format(".3~s")(n.cap).replace("G", "B")}<br>${env.colorM.label}: ${fmtCl(n)}`; placeTip(e); })
+    .on("mousemove", (e, n) => { graphFocus(n.t); tip.innerHTML = `<b>${n.t}</b> &middot; ${n.s.name}<br><span class="muted">${n.s.sector}</span><br>cap $${fmtBig(n.cap)}<br>${env.colorM.label}: ${fmtCl(n)}`; placeTip(e); })
     .on("mouseleave", () => { graphFocus(null); tip.style.opacity = 0; })
     .on("click", (e, n) => { tip.style.opacity = 0; openConn({ type: "company", t: n.t }); });
   _graphNodes = [];
@@ -5134,7 +5135,7 @@ function drawGraphView(i, env) {
     n.el = this;
     n.lblFill = textColor(n.cl == null ? "#39424e" : env.color(n.cl));
     n.valTxt = fmtCl(n);
-    n.capTxt = "$" + d3.format(".3~s")(n.cap).replace("G", "B");
+    n.capTxt = "$" + fmtBig(n.cap);
     _graphNodes.push(n);
   });
   if (_graphFit) {                                 // frame the fresh layout: fit by CAMERA, never by squeezing positions
@@ -5597,7 +5598,34 @@ function render() {
     if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
     return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
   });
-  d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.sub ? 11 : 15).round(true)(root);
+  const layout = d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.sub ? 11 : 15).round(true);
+  layout(root);
+  // HONEST AREAS: d3 allocates the OUTER rectangles by value, then carves headers (paddingTop) and borders
+  // (paddingInner/Outer) out of each — so a small territory loses a bigger share of its box to its header
+  // and a small tile a bigger share to its border, and the pixel area you SEE stops being the value that
+  // IS (the ego map's "area = co-move weight" reads ~20% off for the smallest crowd tile; the selftest's
+  // area-vs-weight check caught it, intermittently, as the crowd's composition changed). Fix at the layout:
+  // a fixed-point pass — measure each leaf's drawn area against its value share of the total drawn area,
+  // scale its layout value by the shortfall, re-lay; three rounds converge to ~1% (integer rounding). The
+  // data values themselves are untouched (labels/readouts print them); only the layout weights bend.
+  {
+    const leaves = root.leaves().filter(L => L.data.row);
+    const val = new Map(leaves.map(L => [L, L.data.value]));   // the TRUE value each tile must represent
+    let tot = 0; for (const L of leaves) { tot += val.get(L); }
+    if (tot > 0 && leaves.length > 1) {
+      for (let pass = 0; pass < 3; pass++) {
+        let drawn = 0; for (const L of leaves) { drawn += Math.max(0, L.x1 - L.x0) * Math.max(0, L.y1 - L.y0); }
+        if (!(drawn > 0)) { break; }
+        for (const L of leaves) {
+          const a = Math.max(0, L.x1 - L.x0) * Math.max(0, L.y1 - L.y0), target = val.get(L) / tot * drawn;
+          L.data._lay = (L.data._lay != null ? L.data._lay : val.get(L)) * (a > 0 ? Math.min(4, Math.max(0.25, target / a)) : 1);   // bounded step: a degenerate 0-area tile cannot explode
+        }
+        root.sum(d => d._lay != null ? d._lay : (d.value || 0));   // re-sum with the bent layout weights (d3.hierarchy.sum keeps the children order the sort above fixed)
+        layout(root);
+      }
+      for (const L of leaves) { delete L.data._lay; }
+    }
+  }
 
   svg.selectAll("*").remove();
 
