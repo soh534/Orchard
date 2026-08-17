@@ -448,6 +448,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 derivations._progdone(job)
             return
+        # PROFILES (L2): the volume-at-price / impact / $-at-VWAP profile of the VISIBLE candles i0..i1, out of
+        # the minutes or the sessions beneath them, and the positioning-ledger family (full daily history through
+        # the last visible candle's day, binned at the client's dollar step). Same series address as /candles.
+        # /profile?<series>&src=vol|walls|vwapd|flow|flownet|flownetfar|flowboth&gran=minute|session&i0&i1&nbins&dollar&inv&dstep&daily2
+        if self.path.startswith("/profile"):
+            from urllib.parse import urlparse, parse_qs
+            import profiles as _prof
+            import derivations
+            q = parse_qs(urlparse(self.path).query)
+            g1 = lambda k, d=None: (q.get(k) or [d])[0]
+            tk = (g1("ticker", "")).upper().replace(".", "-").strip()
+            res, a, b, eth, group = g1("res", "1D"), g1("start"), g1("end"), g1("eth", "0"), g1("group")
+            src, gran = g1("src", "vol"), g1("gran", "session")
+            i0, i1 = g1("i0"), g1("i1")
+            nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"; daily2 = g1("daily2", "0") == "1"
+            dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
+            job = g1("job")                               # progress for a cold minute fetch (minute granularity over daily-family candles)
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            try:
+                if group is not None:
+                    g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000"))}
+                    out = _prof.profile(src, gran, group=g, res=res, start=a, end=b, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
+                    self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
+                    return
+                if not tk:
+                    raise RuntimeError("no ticker")
+                with _minute_lock(tk):
+                    out = _prof.profile(src, gran, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog)
+                self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            finally:
+                derivations._progdone(job)
+            return
         # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
         # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
         if self.path.startswith("/drawdowns"):
