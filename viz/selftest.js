@@ -137,7 +137,7 @@
   // fall back to the left-anchored [0, span-1] — there is no calendar to their left); End returns to the live edge
   await step("start then End key", async () => {
     click($("stepStart")); paint();
-    const cin = chartInst(selectedTicker), first = cin.px.findIndex(v => v != null);
+    const first = chartFloor(selectedTicker);   // the stock's FIRST BAR per the app's own law: the candle store's first candle (never INSTR's membership-masked series)
     const atStart = range().includes("→ " + dates[first]);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
     key("End"); paint();
     log(atStart && range().includes(dates[dates.length - 1].slice(5)), "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + dates[first] + ")");
@@ -155,7 +155,7 @@
     if (ipoChip) { click(ipoChip.c); paint(); }
     click($("stepStart")); paint();
     const atWall = range();
-    const first = chartInst(selectedTicker).px.findIndex(v => v != null);
+    const first = chartFloor(selectedTicker);
     const rightAnchored = atWall.includes("→ " + dates[first]);   // the wall view = first candle at the RIGHT edge — no exceptions
     click($("stepBack")); paint();
     const stepHeld = range() === atWall;
@@ -486,38 +486,19 @@
     log(ok, "earnLine: gap/loss/mix/guidance/none all explained", ok ? "5 rigged records exact" : ("gap=" + gap.slice(0, 60) + " | loss=" + loss.slice(0, 40) + " | mix=" + mix.slice(0, 40) + " | guid=" + guid.slice(0, 80) + " | none=" + none.slice(0, 40)));
   });
 
-  // 15i2 — point-in-time ÷cluster. The two properties the construction EXISTS for, and neither can be
-  // established by looking at one chart: (A) a bar's value is the same no matter what window is on
-  // screen —
-  // and (B) no bar's value uses anything from after it. The pure rolling fit is pinned by construction
-  // first (peers flat => the residual IS the stock; stock == 2x peers => beta 2 and residual 0), then
-  // the real series is moved under four wildly different windows and must not shift one digit.
-  await step("PIT ÷cluster: pan-stable + causal", async () => {
-    const N = 400, look = 126, mk = () => ({ b: new Array(N).fill(null), r: new Array(N).fill(null) });
-    const rsA = new Array(N).fill(null), rpA = new Array(N).fill(null);
-    for (let i = 1; i < N; i++) { rsA[i] = ((i * 37) % 11 - 5) / 200; rpA[i] = 0; }        // peers dead flat
-    const oA = mk(); _pitFit(rsA, rpA, 200, N - 1, look, 30, oA.b, oA.r);
-    let flatOk = true;
-    for (let t = 200; t < N; t++) { if (oA.r[t] !== rsA[t] || oA.b[t] !== 0) { flatOk = false; } }
-    const rsB = new Array(N).fill(null), rpB = new Array(N).fill(null);
-    for (let i = 1; i < N; i++) { rpB[i] = ((i * 53) % 17 - 8) / 400; rsB[i] = 2 * rpB[i]; }   // the stock IS 2x its peers
-    const oB = mk(); _pitFit(rsB, rpB, 200, N - 1, look, 30, oB.b, oB.r);
-    let twoOk = true;
-    for (let t = 200; t < N; t++) { if (Math.abs(oB.b[t] - 2) > 1e-12 || Math.abs(oB.r[t]) > 1e-12) { twoOk = false; } }
-    const keepS = rsB[300], keepP = rpB[300];                                              // bar 300 may not enter its OWN fit
-    const before = oB.b[300];
-    rsB[300] = 500; rpB[300] = -500;
-    const oC = mk(); _pitFit(rsB, rpB, 300, 300, look, 30, oC.b, oC.r);
-    rsB[300] = keepS; rpB[300] = keepP;
-    const selfOk = oC.b[300] === before;
-
+  // 15i — ÷ cluster (PIT) through the REAL select: the SERVED own series lands and draws as a closes-only LINE
+  // (never candles: a residual has no intrabar truth), the header badge names the lens with its facts (β · peers
+  // @ vintage date), the crosshair discloses the peer vintage in force at the hovered bar, and PANNING cannot
+  // change a value: the browser holds ONE served series per (ticker, res, lens) — moving the window re-reads the
+  // same entry (same object, same numbers), it never re-asks per window. (Causality — no bar sees its future, the
+  // rolling fit strictly past — is the SERVER's property now, pinned by construction in `python viz/comove.py`:
+  // peers flat => the residual IS the stock; stock == 2x peers => beta 2 / residual 0; the flat-path rigs.)
+  await step("÷cluster (PIT): served line, badge, crosshair, pan-stable", async () => {
     const wasOwn = $("ownMode").value, wasView = stockView ? { a: stockView.a, b: stockView.b } : null;
     const wasSel = selectedTicker;                               // LEAVE AS FOUND: charting a different name here left the Fundamentals check fetching
     let tk = selectedTicker || _shownStock;                      // uncached XBRL for a stock the suite never opened, so its memo legitimately rebuilt
-                                                                 // every render and it failed twice. earlier checks (sectors view) clear the selection —
-                                                                 // open one through the REAL search box rather than assuming one is up
-    if (!tk || !INSTR[tk] || !INSTR[tk].px) {                    // box rather than assuming, and pick a FULL-HISTORY member so the vintage grid is complete
-      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);
+    if (!tk || !INSTR[tk] || !INSTR[tk].px) {                    // every render and it failed twice. earlier checks (sectors view) clear the selection —
+      const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l);   // open one through the REAL search box rather than assuming, and pick a FULL-HISTORY member
       if (cand) {
         $("search").value = cand.t;
         $("search").dispatchEvent(new Event("input", { bubbles: true }));
@@ -525,64 +506,48 @@
         paint(); tk = selectedTicker || cand.t;
       }
     }
+    if ($("stockInterval").value !== "1D") { $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change", { bubbles: true })); paint(); }   // a daily-family view: the lens applies (intraday parks it, by design)
     $("ownMode").value = "rclu"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
-    await until(() => { const i = chartInst(tk); return i && i.pit && !_pitState.busy; }, 90000);   // the vintage grid is a ONE-TIME cost, then localStorage-cached
-    const inst = chartInst(tk);
-    let panOk = false, causOk = false, note = "no PIT series (universe/membership?)";
-    if (inst && inst.pit) {
-      const NB = dates.length, bars = [200, 700, 1300, 1900, NB - 1];
-      // BOTH probes below were TAUTOLOGIES in the first version and could not fail for ANY implementation:
-      // the pan check re-read chartInst's memo (index.html:5178 — a key with no window in it, never
-      // invalidated, so _pitInst ran ONCE and four "different windows" compared an object to itself), and
-      // the causality check re-derived the very bounds _pitInst used to fill vintOf. Replaced with (1) a
-      // memo WIPE before every read, so each snapshot is a genuine recompute, and (2) corrupting the
-      // FUTURE and demanding the past not move — which is the property, measured instead of restated.
-      const wipe = () => { for (const k in _pitSeries) { delete _pitSeries[k]; } _stockKey = ""; };
-      const snapAt = list => { wipe(); const i2 = chartInst(tk); return list.map(b => { const p = i2.px[b]; return p == null ? "null" : p.toPrecision(17); }).join("|"); };
-      const base0 = snapAt(bars);
-      panOk = true;
-      for (const v of [{ a: 0, b: 300 }, { a: 900, b: 1100 }, { a: NB - 40, b: NB - 1 }, { a: 1500, b: 2100 }]) {
-        stockView = { a: v.a, b: v.b }; paint();
-        if (snapAt(bars) !== base0) { panOk = false; }
+    const ekey = () => _candleS.key(tk, "1D", undefined, undefined, undefined, "rclu");
+    await until(() => { const e = _candleS.map[ekey()]; return e && !e.loading; }, 90000);   // the vintage grid is a one-time server cost (disk-cached), then the lens is ~0.2s
+    paint();
+    const e0 = _candleS.map[ekey()];
+    let ok = false, note = "no served entry";
+    if (e0 && e0.err) { note = "server: " + e0.err; }
+    else if (e0 && e0.own && e0.own.none) { note = "lens undefined for " + tk + ": " + e0.own.none; }
+    else if (e0 && e0.candles && e0.candles.length) {
+      const bv = _shownBv, isLine = !!(bv && bv.src === e0 && bv.h.every(v => v == null) && bv.c.some(v => v != null));   // the pane draws THIS entry, closes only
+      const badge = $("stockTk").textContent, badgeOk = /cluster \(PIT/.test(badge) && /peers @/.test(badge) && /own moves/.test(badge);
+      const pc = $("priceChart"), r = pc.getBoundingClientRect();
+      pc.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width * 0.6, clientY: r.top + r.height * 0.5 }));
+      const hov = ($("tip").innerHTML || ""), hovOk = /peers @/.test(hov) && /β/.test(hov);   // the crosshair names the vintage in force + the beta fitted from its past
+      pc.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true, view: window }));
+      const dis = e0.candles.filter(c => c.di % 400 === 0).map(c => c.di), snap0 = dis.map(di => e0.candles.find(c => c.di === di).c.toPrecision(17)).join("|");
+      let panOk = true;
+      for (const v of [{ a: 0, b: 300 }, { a: 900, b: 1100 }, { a: dates.length - 40, b: dates.length - 1 }, { a: 1500, b: 2100 }]) {
+        stockView = { a: v.a, b: v.b }; _stockKey = ""; paint();
+        const e1 = _candleS.map[ekey()];
+        const snap1 = e1 && e1.candles ? dis.map(di => { const c = e1.candles.find(x => x.di === di); return c ? c.c.toPrecision(17) : "n"; }).join("|") : "gone";
+        if (e1 !== e0 || snap1 !== snap0 || !_shownBv || _shownBv.src !== e0) { panOk = false; }
       }
-      const CUT = Math.min(NB - 60, 1800), pastB = bars.filter(b => b < CUT), futB = bars.filter(b => b >= CUT);
-      const basePast = snapAt(pastB), baseFut = snapAt(futB);
-      const src = INSTR[tk], savePx = src.px.slice();                      // the SAME base chartInst reads, or the corruption would be a no-op and the probe would pass blind
-      let ownPast = null, ownFut = null;
-      try {                                                                // every restore rides a FINALLY: a suite that corrupts prices must not be ABLE to leave them
-        for (let i = CUT; i < NB; i++) { if (src.px[i] != null) { src.px[i] *= 1.5; } }   // corrupted when an assertion throws (this repo already ate a watchlist entry once)
-        ownPast = snapAt(pastB); ownFut = snapAt(futB);
-      } finally { src.px = savePx; }
-      let peer = null, peerPast = null;                                    // a PEER's future must not leak backwards either (the composite is the other half of the fit)
-      if (inst.clu && inst.clu.members) { peer = inst.clu.members.find(m => INSTR[m] && INSTR[m].px) || null; }
-      if (peer) {
-        const sp = INSTR[peer].px.slice();
-        try {
-          for (let i = CUT; i < NB; i++) { if (INSTR[peer].px[i] != null) { INSTR[peer].px[i] *= 1.5; } }
-          peerPast = snapAt(pastB);
-        } finally { INSTR[peer].px = sp; }
-      }
-      const restored = snapAt(pastB) === basePast && snapAt(futB) === baseFut;   // leave the universe EXACTLY as found — a suite that corrupts data must prove it put it back
-      const liveProbe = ownFut !== baseFut;                                // the corruption must actually MOVE something, or "the past didn't change" proves nothing
-      causOk = ownPast === basePast && liveProbe && (peer ? peerPast === basePast : true) && restored && pastB.length >= 3;
-      note = "pan-stable over 4 recomputes=" + panOk + " · future×1.5 from " + dates[CUT] + ": past frozen=" + (ownPast === basePast) + " (peer " + (peer || "none") + "=" + (peer ? peerPast === basePast : "n/a") + "), probe live=" + liveProbe + ", restored=" + restored + " · " + inst.pit.vints.length + " vintages from " + dates[inst.pit.first];
+      ok = isLine && badgeOk && hovOk && panOk;
+      note = "line=" + isLine + " · badge=" + badgeOk + " (" + (badge.match(/÷ [^·]*·[^·]*/) || [""])[0].trim().slice(0, 40) + ") · crosshair=" + hovOk + " · pan-stable over 4 windows=" + panOk + " · " + e0.candles.length + " served bars, " + (e0.own.pit ? e0.own.pit.vints.length + " vintages from " + dates[e0.own.pit.first] : "");
     }
     if (wasView) { stockView = wasView; }
     $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
     if (selectedTicker !== wasSel) { selectedTicker = wasSel; _stockKey = ""; }   // put the chart back on whatever the run had open
     paint();
-    const ok = flatOk && twoOk && selfOk && panOk && causOk;
-    log(ok, "PIT ÷cluster: pan-stable + causal",
-        ok ? "flat-peers identity · 2x-peers beta 2 / residual 0 · own bar excluded · " + note
-           : ("flat=" + flatOk + " 2x=" + twoOk + " selfExcluded=" + selfOk + " · " + note));
+    log(ok, "÷cluster (PIT): served line, badge, crosshair, pan-stable", note);
   });
 
-  // 15i3 — ÷ lenses are CLOSES-ONLY instruments (o/h/l undefined by design: a residual has no honest
-  // intrabar extremes). Every overlay that reads intrabar range must therefore be GATED, or it derefs
-  // undefined and takes the entire draw down with it. This shipped in ea2be8e: coil + ANY ÷ lens threw
-  // "Cannot read properties of undefined" and left the chart blank, and the suite was structurally
-  // blind to it because the baseline forces ownMode=raw for the whole run. So: turn every range-reading
-  // overlay ON at once, then walk EVERY ÷ option and demand a clean draw from each.
+  // 15i3 — ÷ lenses are CLOSES-ONLY series (o/h/l null by design: a residual has no honest intrabar extremes).
+  // Every overlay that reads intrabar range must therefore cope, or it derefs null and takes the entire draw
+  // down with it (this shipped in ea2be8e: coil + ANY ÷ lens threw and left the chart blank; the suite was
+  // structurally blind to it because the baseline forces ownMode=raw for the whole run). So: turn every
+  // range-reading overlay ON at once, then walk EVERY ÷ option through the REAL select and demand, for each,
+  // that its served entry lands (candles or a stated `none`), the chart draws (no throw, no abort), and the
+  // header badge names the lens. (No client lookahead probe any more: the lenses are computed on the server —
+  // their causality is pinned there, `python viz/comove.py`.)
   await step("÷ lenses survive every overlay", async () => {
     const boxes = ["showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend"];
     const wasBox = {}, wasOwn = $("ownMode").value, wasSel = selectedTicker, wasChart = _dockOpen.chart;
@@ -595,39 +560,35 @@
     const errs2 = [];
     const onE = e => errs2.push(String(e.message || e.error).slice(0, 70));
     window.addEventListener("error", onE);
-    const bad = [], opts = [...$("ownMode").options].map(o => o.value).filter(v => v !== "raw");
+    const bad = [], opts = [...$("ownMode").options].map(o => o.value).filter(v => v !== "raw"), tkL = selectedTicker, resL = $("stockInterval").value;
+    let served = 0;
     for (const v of opts) {
       $("ownMode").value = v; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
       let threw = null;
       try { _stockKey = ""; render(); } catch (e) { threw = String(e.message || e).slice(0, 44); }
-      if (threw) { bad.push(v + " THREW: " + threw); }
-      else if (!_stockKey.length) { bad.push(v + " no draw (drawStock aborted)"); }   // _stockKey is set at the END of the redraw block, so an abort leaves it empty
-      else {                                        // NO LOOKAHEAD, per lens: corrupt the FUTURE and the past must not move. ÷all shipped a full-sample
-        const tkL = selectedTicker, NB = dates.length, CUT = Math.min(NB - 60, 1800);   // fit (2019 bars drawn with 2025's betas) until 2026-08-09 — this is what keeps it dead
-        const wipeL = () => { for (const k in _ownCache) { delete _ownCache[k]; } for (const k in _pitSeries) { delete _pitSeries[k]; } for (const k in _pairSeries) { delete _pairSeries[k]; } _stockKey = ""; };
-        const snapL = list => { wipeL(); const i2 = chartInst(tkL); return list.map(b => i2.px[b] == null ? "n" : i2.px[b].toPrecision(15)).join("|"); };
-        const pastL = [300, 900, 1400, 1799].filter(b => b < CUT), futL = [1801, NB - 1].filter(b => b >= CUT);
-        const b0 = snapL(pastL), f0 = snapL(futL);
-        const srcL = INSTR[tkL], saveL = srcL.px.slice();
-        let p1 = null, f1 = null;
-        try {
-          for (let i = CUT; i < NB; i++) { if (srcL.px[i] != null) { srcL.px[i] *= 1.5; } }
-          p1 = snapL(pastL); f1 = snapL(futL);
-        } finally { srcL.px = saveL; }               // restore rides a finally — never the happy path
-        if (p1 !== b0) { bad.push(v + " LOOKAHEAD: future moved the past"); }
-        else if (f1 === f0) { bad.push(v + " probe blind: corrupting the future changed nothing"); }
-        else if (snapL(pastL) !== b0) { bad.push(v + " data not restored"); }
-        wipeL();
-      }
+      if (threw) { bad.push(v + " THREW: " + threw); continue; }
+      const k = _candleS.key(tkL, resL, undefined, undefined, undefined, v);
+      await until(() => { const e = _candleS.map[k]; return e && !e.loading; }, 60000);
+      const e = _candleS.map[k];
+      if (!e) { bad.push(v + " never asked the server"); continue; }
+      if (e.err) { bad.push(v + " server error: " + e.err); continue; }
+      try { _stockKey = ""; render(); } catch (e2) { threw = String(e2.message || e2).slice(0, 44); }
+      if (threw) { bad.push(v + " THREW on the landed series: " + threw); continue; }
+      if (!_stockKey.length) { bad.push(v + " no draw (drawStock aborted)"); continue; }   // _stockKey is set at the END of the redraw block, so an abort leaves it empty
+      const badge = $("stockTk").textContent;
+      if (!badge.includes("÷ " + ownLabel(v).split(" ")[0])) { bad.push(v + " badge missing (" + badge.slice(-40) + ")"); continue; }
+      if (e.own && e.own.none) { if (!badge.includes("undefined")) { bad.push(v + " undefined but the badge does not say so"); } continue; }
+      if (!(e.candles && e.candles.length && _shownBv && _shownBv.src === e)) { bad.push(v + " served " + (e.candles || []).length + " bars but the pane draws another entry"); continue; }
+      served++;
     }
     window.removeEventListener("error", onE);
     for (const id of boxes) { if ($(id) && $(id).checked !== wasBox[id]) { click($(id)); } }
     $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
     selectedTicker = wasSel; _dockOpen.chart = wasChart; _stockKey = ""; paint();
-    const ok = !bad.length && !errs2.length;
-    log(ok, "÷ lenses: every overlay draws, no lens sees its future",
-        ok ? opts.length + " lenses × " + boxes.length + " overlays clean · future×1.5 left every past bar frozen in all " + opts.length
-           : (bad.join(" · ") || "uncaught: " + errs2[0]).slice(0, 88));
+    const ok = !bad.length && !errs2.length && served >= 3;
+    log(ok, "÷ lenses: every overlay draws on every served lens",
+        ok ? opts.length + " lenses × " + boxes.length + " overlays clean · " + served + " served series drawn as lines, badges named" + (served < opts.length ? " (" + (opts.length - served) + " undefined for " + tkL + ", said so)" : "")
+           : (bad.join(" · ") || "uncaught: " + errs2[0]).slice(0, 96));
   });
 
   // 15i3 — ego treemap: the two properties it shipped without. (a) NO-FOCUS must not throw: an ego
@@ -644,7 +605,7 @@
     catch (e) { threw = e.message; }
     const noFocusOk = threw === null && tiles0 === 0;
     let orderOk = false, note = "no ego crowd to order";
-    const cand = stocks.find(x => x.px && x.px[0] != null && x.h && x.l && egoNeighbors(x.t, dates.length - 1) && egoNeighbors(x.t, dates.length - 1).list.length >= 6);
+    const cand = (INSTR.AMAT && INSTR.AMAT.px) ? INSTR.AMAT : stocks.find(x => x.px && x.px[0] != null && x.h && x.l);   // a name with a rich crowd (AMAT: ~13 loose + ~35 tight co-movers); the crowd itself is SERVER-computed (egoGet) — awaited below, never re-derived here
     if (cand) {
       selectedTicker = cand.t; paint();
       await awaitFrame(() => mapStamp("focus") === cand.t && document.querySelectorAll("#map .leaf").length > 3, 8000);   // the crowd is server-computed (egoGet) — wait for THIS focus's resolved frame, not a kept one
@@ -686,29 +647,36 @@
         (threw ? "THREW with no focus: " + threw : "no-focus renders " + tiles0 + " tiles") + " · " + note);
   });
 
-  // 15d — co-move medoid: the matrix votes ("don't depend on pre-information like msft as biggest market cap")
-  await step("co-move medoid: the matrix votes", async () => {
-    const mC = new Float32Array([1, 0.9, 0.5, 0.9, 1, 0.1, 0.5, 0.1, 1]);   // medoid: node0 avg (0.9+0.5)/2=0.70 beats node1 0.50 and node2 0.30
-    const md = cmvMedoid([0, 1, 2], mC, 3);
-    const medOk = md.med === 0 && Math.abs(md.avg - 0.7) < 1e-6;
-    log(medOk, "co-move medoid: the matrix votes", medOk ? "node0 avg 0.70 wins" : JSON.stringify(md));
-  });
-
   // 15f — Co-move: open via the REAL dock button; the pane must front, compute, and start drawing.
   // Bounded and tolerant of slow machines: settling with nodes on screen already proves the pipeline
   // (compute -> cluster -> layout -> draw); full settle is not awaited.
-  await step("co-move pane computes and draws", async () => {
+  await step("co-move pane: served structure lands and draws, medoid law", async () => {
     const was = _dockOpen.comove;
     if (!was) { click($("dockComove")); paint(); }
-    let ok = false;                                // PASSIVE poll — until()'s paint() re-renders the whole app every 250ms, which SLOWS the compute
+    let ok = false;                                // PASSIVE poll — until()'s paint() re-renders the whole app every 250ms, which SLOWS the layout
     const t0c = Date.now();                        // it waits for (the check raced its own timeout: the note showed the condition satisfied moments late)
     while (Date.now() - t0c < 120000) {
       if (_cmv && _cmv.state !== "idle" && _cmv.state !== "queued" && $("comovemap").querySelectorAll("circle").length > 300) { ok = true; break; }
       await new Promise(r => setTimeout(r, 400));
     }
-    const note = "state " + (_cmv ? _cmv.state : "?") + " · " + $("comovemap").querySelectorAll("circle").length + " nodes · M=" + (_cmv ? _cmv.M : "?") + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
+    // the SERVED structure obeys the medoid law ("don't depend on pre-information like msft as biggest market cap": a group is named by the
+    // member with the highest mean correlation to its groupmates — nothing but the matrix votes): re-derive the medoid of every named broad
+    // cluster from the served float32 matrix and compare with the served name (a spot re-derivation IN A TEST, over served data)
+    let medOk = false, medNote = "no structure";
+    if (ok && _cmv.C && _cmv.nodes && _cmv.cName && _cmv.cName.length) {
+      const M = _cmv.M, C = _cmv.C; medOk = true; let checked = 0;
+      _cmv.cName.forEach((nm, gi) => {
+        const g = _cmv.nodes.filter(p => p.gi === gi).map(p => p.k);
+        let med = g[0], avg = -2;
+        for (const k of g) { let sum = 0; for (const j of g) { if (j !== k) { sum += C[k * M + j]; } } const a = g.length > 1 ? sum / (g.length - 1) : 0; if (a > avg) { avg = a; med = k; } }
+        const nmT = nm.split(" group · ")[0], nmA = parseFloat(nm.split(" · ")[1]);   // "CRM group · 0.71 (9)" — the served medoid + its 2-place mean; the test sums in node order (the server in merge order), so the mean is compared to a half-unit of the printed precision, the ticker exactly
+        if (nmT !== _cmv.nodes[med].t || !(Math.abs(nmA - avg) < 0.006) || !nm.endsWith("(" + g.length + ")")) { medOk = false; } checked++;
+      });
+      medNote = checked + " cluster names = their medoids";
+    }
+    const note = "state " + (_cmv ? _cmv.state : "?") + " · " + $("comovemap").querySelectorAll("circle").length + " nodes · M=" + (_cmv ? _cmv.M : "?") + " · " + Math.round((Date.now() - t0c) / 1000) + "s · " + medNote;
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
-    log(ok, "co-move pane computes and draws", note);
+    log(ok && medOk, "co-move pane: served structure lands and draws, medoid law", note);
   });
 
   // 15g — empirical-subsector treemap: the REAL chip toggles cluster dividers inside the GICS
@@ -833,26 +801,20 @@
         "follows chart=" + follows + " (MSFT " + msft.length + " tiles, AMAT " + amat.length + ") · per-bar crowd=" + perBar + " (" + past.length + " at an earlier cursor) · " + note2);
   });
 
-  // 15m — relative-strength color metrics. rsrsp is pinned by IDENTITIES on real data (RSP vs itself
-  // must be EXACTLY 0; the metric must equal the hand-computed geometric ratio to 1e-12 — not "close",
-  // the formula is exact arithmetic). rscrowd is pinned on its honesty edge: a name with no crowd
-  // ≥ PAIR_CUT gets NULL (the tile drops, per the app's null-color convention), never a fake average.
-  await step("RS metrics: rsrsp exact, rscrowd honest nulls", async () => {
-    const N = dates.length, i2 = N - 1, W2 = 21, rsp = INSTR.RSP;
-    let ok = false, note = "RSP not loaded (extras)";
-    if (rsp && rsp.px && rsp.px[i2] != null) {
-      const s = stocks.find(x => x.px && x.px[i2] != null && x.px[i2 - W2] > 0);
-      const rS = s.px[i2] / s.px[i2 - W2] - 1, rB = rsp.px[i2] / rsp.px[i2 - W2] - 1;
-      const exact = Math.abs(METRICS.rsrsp.fn(s, i2, W2) - ((1 + rS) / (1 + rB) - 1)) < 1e-12;
-      const self0 = METRICS.rsrsp.fn(rsp, i2, W2) === 0;
-      const lone = stocks.find(x => { if (!x.px || x.px[i2] == null) { return false; } const nb = egoNeighbors(x.t, i2); return !nb || nb.list.length < LENS_MIN_PEERS; });
-      const loneNull = lone ? METRICS.rscrowd.fn(lone, i2, W2) === null : true;
-      const inMenu = [...$("colorMetric").options].some(o => o.value === "rsrsp") && [...$("colorMetric").options].some(o => o.value === "rscrowd");
-      const pct = fmt("rscrowd", 0.1234) === "12.3%";
-      ok = exact && self0 && loneNull && inMenu && pct;
-      note = "exact=" + exact + " selfZero=" + self0 + " noCrowdNull=" + loneNull + (lone ? " (" + lone.t + ")" : " (none found)") + " menu=" + inMenu + " fmt=" + pct;
-    }
-    log(ok, "RS metrics: rsrsp exact, rscrowd honest nulls", note);
+  // 15m — relative-strength colour metrics are SERVED (/derive rsrsp / rscrowd — bit-exact vs the legacy JS in
+  // /?parity=1). Here: the controls offer them, the format is a percent, and the served rscrowd frame is HONEST at
+  // its edge — a name with no crowd ≥ PAIR_CUT is NULL in the frame (the tile drops, per the null-colour
+  // convention), never a fake average; and every served value is a finite ratio.
+  await step("RS metrics: served, offered, honest nulls", async () => {
+    const N = dates.length, i2 = N - 1, W2 = 21;
+    const inMenu = [...$("colorMetric").options].some(o => o.value === "rsrsp") && [...$("colorMetric").options].some(o => o.value === "rscrowd");
+    const pct = fmt("rscrowd", 0.1234) === "12.3%";
+    const cr = (await fetch(`/derive?name=rscrowd&set=sp500&i=${i2}&w=${W2}`).then(r => r.json())).values || {};
+    const rr = (await fetch(`/derive?name=rsrsp&set=sp500&i=${i2}&w=${W2}`).then(r => r.json())).values || {};
+    const vals = Object.values(cr), nulls = vals.filter(v => v == null).length, fin = vals.every(v => v == null || (Number.isFinite(v) && v > -1));
+    const rvals = Object.values(rr).filter(v => v != null), rfin = rvals.length > 100 && rvals.every(v => Number.isFinite(v) && v > -1);
+    const ok = inMenu && pct && vals.length > 100 && nulls > 0 && fin && rfin;
+    log(ok, "RS metrics: served, offered, honest nulls", "menu=" + inMenu + " fmt=" + pct + " · rscrowd " + vals.length + " names, " + nulls + " with no crowd (null) · rsrsp " + rvals.length + " values, finite=" + rfin);
   });
 
   // 15n — pairwise communities ("238 grey are meaningless"). Pins the four properties that make the
@@ -862,19 +824,17 @@
   // changes the shape" at the grouping level, and the two machines must agree); (c) the mode must
   // explain STRICTLY more of the universe than the dendrogram it sits beside (that is its reason to
   // exist); (d) the treemap partition conserves leaves.
-  await step("communities: anti-chain rig, deterministic, explains more", async () => {
-    const R = new Float32Array(36); const set2 = (i3, j3, v3) => { R[i3 * 6 + j3] = v3; R[j3 * 6 + i3] = v3; };
-    for (let k = 0; k < 6; k++) { R[k * 6 + k] = 1; }
-    set2(0, 1, .9); set2(0, 2, .9); set2(1, 2, .9); set2(3, 4, .9); set2(3, 5, .9); set2(4, 5, .9); set2(2, 3, .5);
-    const rig = _cmvLouvain(R, 6, 0.38, 1.0);
-    const antiChain = rig[0] === rig[1] && rig[1] === rig[2] && rig[3] === rig[4] && rig[4] === rig[5] && rig[0] !== rig[3];
-    let det = true, explains = false, note = "co-move not computed";
-    if (_cmv && _cmv.C && _cmv.mName) {
-      const a1 = _cmvLouvain(_cmv.C, _cmv.M, PAIR_CUT, CLU_RESOLUTION), a2 = _cmvLouvain(_cmv.C, _cmv.M, PAIR_CUT, CLU_RESOLUTION);
-      for (let k = 0; k < _cmv.M; k++) { if (a1[k] !== a2[k]) { det = false; } }
+  await step("communities: deterministic, explains more, conserves leaves", async () => {
+    // (the anti-chain rig — two 3-cliques joined by one bridge stay TWO communities — is pinned where the Louvain
+    // lives now: `python viz/comove.py`; determinism is checked HERE on the served structure: the same window
+    // asked twice must come back identical — the pane's window and a fresh fetch of it)
+    let det = false, explains = false, note = "co-move not computed";
+    if (_cmv && _cmv.C && _cmv.mName && _cmv.wa != null) {
+      const again = await fetch(`/comove?wa=${_cmv.wa}&wb=${_cmv.wb}`).then(r => r.json());
+      det = !again.error && again.M === _cmv.M && again.nodes.every((n, k) => n.mi === _cmv.nodes[k].mi && n.gi === _cmv.nodes[k].gi) && again.mName.join("|") === _cmv.mName.join("|");
       const dg = _cmv.nodes.filter(p => p.gi < 0).length, cg = _cmv.nodes.filter(p => p.mi < 0).length;
       explains = cg < dg;
-      note = "rig split=" + antiChain + " · deterministic=" + det + " · unexplained " + dg + "→" + cg + " · " + _cmv.mName.length + " communities";
+      note = "deterministic (served twice)=" + det + " · unexplained " + dg + "→" + cg + " · " + _cmv.mName.length + " communities";
     }
     const wasG2 = $("mapGroup").value;
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
@@ -885,7 +845,7 @@
     const s1 = document.querySelectorAll("#map .leaf").length;
     $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input")); paint();
     const conserved = _cmv && _cmv.mName ? s1 === s0 : true;   // still-computing fallback draws sectors; conservation only claimable once communities exist
-    log(antiChain && det && explains && conserved, "communities: anti-chain rig, deterministic, explains more",
+    log(det && explains && conserved, "communities: deterministic, explains more, conserves leaves",
         note + " · leaves " + s0 + "→" + s1 + " conserved=" + conserved);
   });
 

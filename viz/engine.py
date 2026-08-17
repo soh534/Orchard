@@ -723,16 +723,17 @@ def prep_xover(cfg, U):
 
 def prep_signal(cfg, U):
     """The Signal test: long the ticker while the chip's series is > 0. The series is the SERVER's own
-    indicator (viz/indicators.py, the same spec the chart draws) over the ticker's raw daily candles — the
-    chart's series (what the user sees); the browser used its own copy on the masked universe record. cfg:
-    ticker, spec (e.g. "swtrail:2b"), col (the response column, e.g. "swtrail:2b:sig"), i0/i1 (the visible
-    bar range, for window-relative specs)."""
-    tk = cfg.get("ticker"); spec = cfg.get("spec"); col = cfg.get("col") or spec
+    indicator (viz/indicators.py, the same spec the chart draws) over the ticker's daily candles — the
+    chart's series (what the user sees): raw, or under the chart's own-moves lens when cfg.own names one
+    (candles.candles(own=) — "the signal reads what the chart shows"; the P&L still prices the REAL stock).
+    cfg: ticker, spec (e.g. "swtrail:2b"), col (the response column, e.g. "swtrail:2b:sig"), i0/i1 (the
+    visible bar range, for window-relative specs), own (rspy|rall|rclu|rpair or None)."""
+    tk = cfg.get("ticker"); spec = cfg.get("spec"); col = cfg.get("col") or spec; own = cfg.get("own") or None
     if not tk or not spec or tk not in U["INSTR"]:
         return Decide(lambda i: CASH)
     import indicators as I
-    cands = _c.candles(tk, "1D")
-    r = I.indicators([spec], ticker=tk, res="1D", i0=cfg.get("i0"), i1=cfg.get("i1"))
+    cands = _c.candles(tk, "1D", own=own)
+    r = I.indicators([spec], ticker=tk, res="1D", i0=cfg.get("i0"), i1=cfg.get("i1"), own=own)
     vals = r["cols"].get(col)
     if vals is None:
         raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")

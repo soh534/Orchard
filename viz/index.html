@@ -350,7 +350,7 @@
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
-    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — divide every bar (O/H/L/C/VWAP) by the benchmark's cumulative return index, anchored at the stock's FIRST bar: the price path with the tide removed. What remains is the stock's own movement — every indicator (swings, swing break, EMA, Signal test) operates on the tide-free candles. Daily/weekly/monthly views; intraday stays raw. Volume stays raw; P/E readouts use the REAL price."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
+    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (viz/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
@@ -584,141 +584,26 @@ function textColor(fill) {
   return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255 > 0.55 ? "#0d0f12" : "#e6e6e6";
 }
 
-// --- METRIC PROVIDERS (computed on the fly; the renderer is metric-blind) ---
-function nullBefore(s) {                          // s._nb[i] = index of the most recent px NULL at or before i (-1 if none); lazily cached per stock
-  if (s._nb) { return s._nb; }                    // used to reject any window-return that spans a data gap (delisting/relisting/reused-ticker splice)
-  const px = s.px, n = px.length, nb = new Int32Array(n);
-  let last = -1;
-  for (let i = 0; i < n; i++) { if (px[i] == null) { last = i; } nb[i] = last; }
-  s._nb = nb; return nb;
-}
-// live: (s, row) variants power the "today · LIVE" window — row = /snapshot's
-// [last, prevClose, dayVolShares, dayO, dayH, dayL, dayC, dayVWAP] (day OHLC null outside RTH).
+// --- METRICS: the treemap / graph / List metric REGISTRY — labels and shape flags only. Every VALUE is the
+// SERVER's (viz/derivations.py via /derive for the cursor date, /live for today · LIVE); the browser looks
+// values up and draws. signed = a diverging colour scale (center 0); inv = green end LOW (P/E); winFree =
+// point-in-time (the window length has no effect — the date slider still does). (The client metric
+// functions that once lived here — window returns, CMF/net-flow sums, RS on red days, the P/E sector norm,
+// the pairwise crowd — were retired with the graph view's last client lookup, 2026-08-18.)
 const METRICS = {
-  marketcap: { label: "Market cap", signed: false,
-               fn: (s, i, W) => s.px[i] != null ? s.shares * s.px[i] : null,
-               live: (s, r) => r && s.shares ? s.shares * r[0] : null },
-  return:    { label: "Return (window)", signed: true,
-               fn: (s, i, W) => (i - W >= 0 && s.px[i] != null && s.px[i-W] != null && s.px[i-W] > 0
-                                 && nullBefore(s)[i] < i - W)   // no return across a data gap: a foreign/delisted leg must not splice onto the window
-                                ? s.px[i] / s.px[i-W] - 1 : null,
-               live: (s, r) => r && r[1] > 0 ? r[0] / r[1] - 1 : null },   // last trade vs yesterday's close — works pre/after-hours too
-  price:     { label: "Price", signed: false,
-               fn: (s, i, W) => s.px[i],
-               live: (s, r) => r && r[0] },
-  dollarvol: { label: "Dollar volume (window)", signed: false,
-               fn: (s, i, W) => {
-                 if (!s.vol) return null;
-                 let sum = 0, any = false;
-                 for (let j = Math.max(0, i - W + 1); j <= i; j++) {
-                   if (s.vol[j] != null && s.px[j] != null) { sum += s.vol[j] * s.px[j]; any = true; }
-                 }
-                 return any ? sum : null;            // $millions traded over the window
-               },
-               live: (s, r) => r && r[2] ? r[2] * (r[7] || r[0]) / 1e6 : null },   // today's accumulated shares × day VWAP -> $M
-  cmf:       { label: "Money flow (CMF, window)", signed: true,
-               fn: (s, i, W) => {                   // sum(MFM*vol)/sum(vol) over window, -1..+1
-                 if (!s.mfm || !s.vol) return null;
-                 let mfv = 0, v = 0;
-                 for (let j = Math.max(0, i - W + 1); j <= i; j++) {
-                   if (s.mfm[j] != null && s.vol[j] != null) { mfv += s.mfm[j] * s.vol[j]; v += s.vol[j]; }
-                 }
-                 return v > 0 ? mfv / v : null;
-               },
-               live: (s, r) => (r && r[4] != null && r[5] != null && r[6] != null && r[4] > r[5])
-                               ? ((r[6] - r[5]) - (r[4] - r[6])) / (r[4] - r[5]) : null },   // today = ONE bar, so CMF reduces to its money-flow multiplier (day OHLC needed -> RTH only)
-  netflow:   { label: "Net flow ($, window)", signed: true,
-               fn: (s, i, W) => {                   // sum(MFM*vol*price) over window = A/D in $millions
-                 if (!s.mfm || !s.vol) return null;
-                 let sum = 0, any = false;
-                 for (let j = Math.max(0, i - W + 1); j <= i; j++) {
-                   if (s.mfm[j] != null && s.vol[j] != null && s.px[j] != null) {
-                     sum += s.mfm[j] * s.vol[j] * s.px[j]; any = true;
-                   }
-                 }
-                 return any ? sum : null;
-               },
-               live: (s, r) => (r && r[2] && r[4] != null && r[5] != null && r[6] != null && r[4] > r[5])
-                               ? ((r[6] - r[5]) - (r[4] - r[6])) / (r[4] - r[5]) * r[2] * r[0] / 1e6 : null },
-  rsdown:    { label: "RS on red days (vs SPY)", signed: true,
-               fn: (s, i, W) => {                   // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction — check their up-day behavior before reading it as accumulation.
-                 const spy = D.spy; if (!spy || !s.px) return null;
-                 let sum = 0, n = 0;
-                 for (let j = Math.max(1, i - W + 1); j <= i; j++) {
-                   const sp0 = spy[j - 1], sp1 = spy[j], p0 = s.px[j - 1], p1 = s.px[j];
-                   if (sp0 == null || sp1 == null || p0 == null || p1 == null || sp0 <= 0 || p0 <= 0) continue;
-                   const sr = sp1 / sp0 - 1;
-                   if (sr <= -0.005) { sum += (p1 / p0 - 1) - sr; n++; }
-                 }
-                 return n >= 3 ? sum / n : null;     // needs ≥3 red days in the window
-               },
-               live: () => null },                   // needs ≥3 completed red days — meaningless inside one live session
-  pe:        { label: "P/E (ttm)", signed: true, inv: true, winFree: true,
-               // ONE P/E entry, two faces: the VALUE everywhere (tile, hover, size) is the raw ttm
-               // P/E; the COLOR is log2(P/E ÷ that day's SECTOR-median P/E) — green = cheap FOR ITS
-               // SECTOR, red = rich, gray = at the norm (a 12× bank and a 35× software name can both
-               // sit neutral; an absolute color scale can't say that). Loss-makers null; sector norms
-               // need ≥5 positive-P/E members. Current-TTM EPS: exact today, approximate on
-               // historical slider days (EPS is not point-in-time).
-               fn: (s, i, W) => (s.eps > 0 && s.px[i] != null) ? s.px[i] / s.eps : null,
-               live: (s, r) => (s.eps > 0 && r) ? r[0] / s.eps : null,
-               colorFn: (s, i, W) => { if (!(s.eps > 0) || s.px[i] == null) { return null; } const m = _peSecMed("i" + i, t => t.px[i])[s.sector]; return m > 0 ? Math.log2((s.px[i] / s.eps) / m) : null; },
-               liveColor: (s, r) => { if (!(s.eps > 0) || !r || !_snap.rows) { return null; } const m = _peSecMed("live" + _snap.at, t => (_snap.rows[t.t] ? _snap.rows[t.t][0] : null))[s.sector]; return m > 0 ? Math.log2((r[0] / s.eps) / m) : null; } },
+  marketcap: { label: "Market cap", signed: false, winFree: true },
+  return:    { label: "Return (window)", signed: true },
+  price:     { label: "Price", signed: false, winFree: true },
+  dollarvol: { label: "Dollar volume (window)", signed: false },
+  cmf:       { label: "Money flow (CMF, window)", signed: true },
+  netflow:   { label: "Net flow ($, window)", signed: true },
+  rsdown:    { label: "RS on red days (vs SPY)", signed: true },     // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction
+  pe:        { label: "P/E (ttm)", signed: true, inv: true, winFree: true },   // ONE P/E entry, two faces (both served as {v,c}): the VALUE everywhere is the raw ttm P/E; the COLOR is log2(P/E ÷ that day's SECTOR-median P/E) — green = cheap FOR ITS SECTOR, red = rich, gray = at the norm; loss-makers null
+  rsrsp:     { label: "RS vs RSP (window)", signed: true },          // (1+r_stock)/(1+r_RSP) − 1: equal weight asks "did you beat the TYPICAL stock"
+  rscrowd:   { label: "RS vs crowd (window)", signed: true },        // vs the stock's own pairwise CROWD (126 sessions of correlation ending at the cursor — the standing ÷pairwise definition), returns measured over the map's window W
 };
-// winFree: point-in-time metrics — the window length has NO effect on them (the date slider still does)
-METRICS.marketcap.winFree = true; METRICS.price.winFree = true;
 const _winTitle = document.getElementById("window").title;   // base tooltip, restored when the selector matters again
-let _peSecCache = { key: "", med: {} };
-function _peSecMed(key, priceOf) {                 // sector -> median P/E for one frame (memoized: the metric fn runs per stock, the norms once)
-  if (_peSecCache.key === key) { return _peSecCache.med; }
-  const by = {};
-  for (const s of stocks) {
-    if (!(s.eps > 0)) { continue; }
-    const p = priceOf(s);
-    if (p == null || p <= 0) { continue; }
-    (by[s.sector] = by[s.sector] || []).push(p / s.eps);
-  }
-  const med = {};
-  for (const k in by) { const a = by[k].sort((x, y) => x - y); if (a.length >= 5) { med[k] = a[a.length >> 1]; } }
-  _peSecCache = { key, med };
-  return med;
-}
-// ===== RELATIVE STRENGTH color metrics ("the best way to see this is through the treemap") =====
-// Both are the GEOMETRIC ratio of window returns, (1+r_stock)/(1+r_bench) − 1: signed, 0 = matched
-// fetched as an extra) because cap-weighted SPY mostly asks "did you keep up with mega-cap tech",
-// where equal weight asks "did you beat the TYPICAL stock"; and the stock's own pairwise CROWD for
-// leadership within a group. NOTE the two windows in rscrowd are different on purpose: WHO the crowd
-// is comes from LENS_LOOK sessions of correlation ending at the cursor (the standing ÷pairwise
-// definition), WHAT it returned is measured over the map's color window W.
-function _rsWinRet(px, i, W) { return (i - W >= 0 && px[i] != null && px[i - W] > 0) ? px[i] / px[i - W] - 1 : null; }
-let _rsCrowdCache = { key: "", ret: null };
-function _rsCrowdRets(i, W) {                      // ticker -> the crowd's window return (corr-weighted, leave-one-out by construction) for EVERY member at cursor i
-  const key = i + "|" + W + "|" + stocks.length;
-  if (_rsCrowdCache.key === key) { return _rsCrowdCache.ret; }
-  const ret = {};
-  for (const s of stocks) {
-    if (!s.px || s.px[i] == null) { continue; }
-    const nb = egoNeighbors(s.t, i);               // the SAME neighbourhood the ÷pairwise lens / ego treemap have in force at this bar — one crowd definition in the app
-    if (!nb || nb.list.length < LENS_MIN_PEERS) { continue; }   // no measurable crowd -> the metric stays null (grey tile), never "average of nothing"
-    let sw = 0, sr = 0;
-    for (const x of nb.list) { const p = INSTR[x.t]; const r = p ? _rsWinRet(p.px, i, W) : null; if (r != null) { sw += x.c; sr += x.c * r; } }
-    if (sw > 0) { ret[s.t] = sr / sw; }
-  }
-  _rsCrowdCache = { key, ret };
-  return ret;
-}
-METRICS.rsrsp = { label: "RS vs RSP (window)", signed: true,
-                  fn: (s, i, W) => { const b = INSTR.RSP; if (!b || !b.px) { return null; }
-                    const rs2 = _rsWinRet(s.px, i, W), rb = _rsWinRet(b.px, i, W);
-                    return (rs2 != null && rb != null && rb > -1) ? (1 + rs2) / (1 + rb) - 1 : null; },
-                  live: (s, r) => { const b = _snap.rows && _snap.rows.RSP;   // live: today's move vs RSP's today move, same two-quote basis
-                    if (!r || !b || !(r[1] > 0) || !(b[1] > 0)) { return null; }
-                    return (r[0] / r[1]) / (b[0] / b[1]) - 1; } };
-METRICS.rscrowd = { label: "RS vs crowd (window)", signed: true,
-                    fn: (s, i, W) => { const cr = _rsCrowdRets(i, W)[s.t];
-                      const rs2 = _rsWinRet(s.px, i, W);
-                      return (cr != null && rs2 != null && cr > -1) ? (1 + rs2) / (1 + cr) - 1 : null; },
-                    live: () => null };            // the crowd needs completed sessions; live day-moves would compare against a crowd measured elsewhen
+let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
 for (const [k, m] of Object.entries(METRICS)) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
     const o = document.createElement("option"); o.value = k; o.textContent = m.label;
@@ -892,7 +777,7 @@ function fmt(metricKey, v) {
 }
 
 // --- STRATEGY ENGINE: ON THE SERVER (viz/engine.py + engine_wild.py). The browser names a strategy config
-// (/backtest?strategy&W&a&b&momN&momVol&exitStop&exitTime&exitCool[&ticker&spec&col&exec&i0&i1]) and DRAWS the
+// (/backtest?strategy&W&a&b&momN&momVol&exitStop&exitTime&exitCool[&ticker&spec&col&exec&i0&i1&own]) and DRAWS the
 // returned bt (held / equity / legs / adds / fills / drawdowns) + the ledger reconstructed from the legs + the
 // self-audit; it computes nothing. The registry's labels / flags / warm-ups arrive from /strategies at boot.
 const CASH = "$CASH";
@@ -900,8 +785,8 @@ const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252]
 function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N (a knob the server reads from the request)
 let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
-  (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
-    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") : ""),
+  (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1, own) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
+    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, study: d.study || null, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); });
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
@@ -916,12 +801,13 @@ function signalCfg() {                              // the Signal test's subject
   const d = activeInds.find(x => x.id === signalIndId);
   if (!selectedTicker || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
   const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b);
-  return { tk: selectedTicker, spec, col: signalCol(d, spec), ex: signalExec, i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null };
+  return { tk: selectedTicker, spec, col: signalCol(d, spec), ex: signalExec, i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
+           own: chartOwn(selectedTicker) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
 }
 function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
   const sc = sk === "signal" ? signalCfg() : null;
   return [sk, W, a, b, MOM_N(), $("momVol").checked ? 1 : 0, $("exitStop").value, +$("exitTime").value || 0, +$("exitCool").value || 0,
-          sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null];
+          sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null, sc ? sc.own : null];
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
   const st = STRATEGIES[sk]; if (!st || !st.warmup) { return 0; }
@@ -1258,6 +1144,7 @@ function pickIndColor() {                          // first color NOT worn by an
 function lazyStore(urlOf, land, onLand, opts) {
   const useProg = !!(opts && opts.progress);   // opt-in: send a job id, poll /progress while in flight, fill the entry's .prog so a slow fetch shows a REAL bar (not a fake sweep) — the candle / indicator / profile stores' cold minute-month fetches
   const st = { map: {}, seq: 0 };
+  st.key = (...args) => args.map(x => x == null ? "" : x).join("|").replace(/\|+$/, "");   // the entry's address: absent TRAILING slots do not change it (ensure(tk, res) and ensure(tk, res, undefined, undefined, undefined, undefined) name the same series — a slot only counts once something rides in it)
   const settle = (key, val, args) => {
     const old = st.map[key];
     if (old && old._poll) { clearTimeout(old._poll); old._poll = null; }   // stop this key's progress poll
@@ -1265,7 +1152,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     st.map[key] = val; st.seq++; if (onLand) { onLand(...args); }
   };
   st.ensure = (...args) => {
-    const key = args.join("|");
+    const key = st.key(...args);
     const hit = st.map[key];
     if (hit) { return hit; }
     const entry = { loading: true };
@@ -1292,7 +1179,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     return entry;
   };
   st.refresh = (...args) => {                        // re-fetch a LANDED entry in the background (new bars may exist server-side); the old value keeps rendering until the new one settles
-    const key = args.join("|"), old = st.map[key];
+    const key = st.key(...args), old = st.map[key];
     if (!old || old.loading || old.err || old._refreshing) { return; }
     old._refreshing = true;
     fetch(urlOf(...args)).then(r => r.json())
@@ -1308,21 +1195,24 @@ function lazyStore(urlOf, land, onLand, opts) {
 // ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
 // This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
-function seriesQuery(tk, res, a, b, eth) {          // the ONE addressing of a series on the server, shared by /candles and /indicators so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe
+function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the daily-family series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
   if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (b ? "&end=" + b : ""); }
-  return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "");
+  return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "") + (own ? "&own=" + own : "");
 }
-const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index
-  (tk, res, a, b, eth) => "/candles?" + seriesQuery(tk, res, a, b, eth),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [] }),
-  (tk, res) => {                                       // re-render when candles land (or a background refresh brings newer bars)
+// THE SERIES ADDRESS = six slots (tk, res, start, end, eth, own), always passed in their positions so a
+// dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
+const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res[,,,,own]) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
+  (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
+  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], own: d.own || null }),
+  (tk, res, a, b, eth, own) => {                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
+    if (own === "rclu" && _dockOpen.comove) { drawComoveView(); }   // the co-move pane draws the focus name's ÷cluster peer rings from this entry: repaint the pane that asked, the moment it lands
     if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
   },
   { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
-  (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
+  (tk, res, a, b, eth, own, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
   d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
@@ -1331,7 +1221,7 @@ const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
 const _profS = lazyStore(                             // THE profile source (L2): the volume-at-price / impact / $@VWAP profile of the visible candles (out of the minutes or sessions beneath them) and the positioning-ledger family — server-computed (viz/profiles.py) for the SAME series a candle entry holds; the browser draws the bins, computes nothing. Keyed by the visible range and the rendering parameters (nbins, $ toggle, ⇄, the ledger's dollar step)
-  (tk, res, a, b, eth, src, gran, i0, i1, nbins, dollar, inv, dstep, daily2) => "/profile?" + seriesQuery(tk, res, a, b, eth) + "&src=" + src + "&gran=" + gran + "&i0=" + i0 + "&i1=" + i1 + "&nbins=" + nbins + "&dollar=" + (dollar ? 1 : 0) + "&inv=" + (inv ? 1 : 0) + (dstep ? "&dstep=" + dstep : "") + (daily2 ? "&daily2=1" : ""),
+  (tk, res, a, b, eth, own, src, gran, i0, i1, nbins, dollar, inv, dstep, daily2) => "/profile?" + seriesQuery(tk, res, a, b, eth, own) + "&src=" + src + "&gran=" + gran + "&i0=" + i0 + "&i1=" + i1 + "&nbins=" + nbins + "&dollar=" + (dollar ? 1 : 0) + "&inv=" + (inv ? 1 : 0) + (dstep ? "&dstep=" + dstep : "") + (daily2 ? "&daily2=1" : ""),
   d => ({ profile: d.profile || null, profile2: d.profile2 || null }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });                                // minute granularity over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
@@ -1340,14 +1230,15 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
   const sel = $("vpSrc").value, subDaily = bv.n > 0 && bv.candles[0].t != null;
   const lb = vpLookback(), i1 = b, i0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a);   // profile lookback: the last N candles anchored at the right edge
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];
+  if (A[5]) { return { note: "no profile on an own-moves chart: volume-at-price and the ledgers are RAW-price facts — they cannot sit on a residual axis (switch the ÷ lens to price)" }; }   // the server refuses the same request; the column says why instead of asking
   if (_isLedger(sel)) {
     const dstep = _ledgerBinStep(inst, Math.max(0, a), b, b - a + 1);
-    return { args: [A[0], A[1], A[2], A[3], A[4], sel, "session", i0, i1, 64, false, false, dstep, false] };
+    return { args: [A[0], A[1], A[2], A[3], A[4], A[5], sel, "session", i0, i1, 64, false, false, dstep, false] };
   }
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
   const gran = (sel === "minute" || sel === "both" || sel === "delta" || subDaily) ? "minute" : "session";
   if (gran === "minute" && !subDaily && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
-  return { args: [A[0], A[1], A[2], A[3], A[4], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
+  return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
 }
 const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
@@ -1392,13 +1283,13 @@ function indRequests(a, b) {                          // the visible chips the s
 }
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
-  const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
+  const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
   const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
   reqs = reqs.filter(r => r.kind !== "flow");
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
-  const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], stat.map(r => r.spec).join(",")) : { cols: {} };
-  const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
-  const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
+  const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], stat.map(r => r.spec).join(",")) : { cols: {} };
+  const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
+  const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
   const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
@@ -1528,6 +1419,7 @@ function barsViewFromCandles(cd) {
   return bv;
 }
 function bvLabels(bv) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { out[k] = bv.labelAt(k); } return out; }   // x-axis labels for plotPane, in bar space
+function bvDayCol(bv, arr) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = arr[bv.dateIndexOf(k)]; out[k] = v == null ? null : v; } return out; }   // a full-calendar (day-indexed) served column -> this bv's bar space (a W/M bar reads the value at its LAST day)
 function pinSpanFor(bv) {                          // the pinned column mapped into THIS bv's bar space -> [a,b] (plotPane's shape) or null. Sub-daily candles carry their timestamp: a pin with an exact bucket highlights the bar CONTAINING it at this bar size (same key math as the server's bucketer); a day-pin maps through the date index.
   if (!_pin || !bv.n) { return null; }
   if (_pin.ts != null && bv.candles[0].t != null) {
@@ -1566,17 +1458,17 @@ function windowToBars(bv, sa, sb) {                // global-day window -> bar-s
   return { a, b };
 }
 const _dfCut = {};                                 // tk|res -> {key, timer}: the pending truncated-series request per ticker+res (replaced on every window change, so a scrub fetches once it SETTLES, not per day-step)
-function dailyFamilyCandles(tk, res, sb) {         // the daily-family entry to DRAW for a window ending at day sb: the whole-history candles (one fetch per ticker+res), unless sb falls MID-bucket (a W/M week/month still in progress at the cursor) — then the server-truncated-at-sb candles (/candles&end=), so the last bar holds nothing after sb (no bar sees its future; the old aggDaily truncated the same way). Whole history draws until the truncated entry lands (its in-progress bucket is simply not shown yet — windowToBars excludes bars ending after sb).
-  const whole = ensureCandles(tk, res);
+function dailyFamilyCandles(tk, res, sb, own) {    // the daily-family entry to DRAW for a window ending at day sb (own = the lens the series is seen through, or null): the whole-history candles (one fetch per ticker+res+lens), unless sb falls MID-bucket (a W/M week/month still in progress at the cursor) — then the server-truncated-at-sb candles (/candles&end=), so the last bar holds nothing after sb (no bar sees its future; the old aggDaily truncated the same way). Whole history draws until the truncated entry lands (its in-progress bucket is simply not shown yet — windowToBars excludes bars ending after sb).
+  const whole = ensureCandles(tk, res, undefined, undefined, undefined, own || undefined);
   if (res === "1D" || whole.loading || whole.err || !whole.candles.length) { return whole; }
   const bar = barContaining(barsViewFromCandles(whole), sb);
   if (bar < 0 || whole.candles[bar].di <= sb) { return whole; }   // sb IS a bucket end (or beyond the data): whole history is exact
-  const key = tk + "|" + res + "||" + dates[sb], cut = _candleS.map[key];   // the lazyStore key ensureCandles(tk, res, undefined, dates[sb]) produces
+  const key = _candleS.key(tk, res, undefined, dates[sb], undefined, own || undefined), cut = _candleS.map[key];   // the lazyStore key ensureCandles(tk, res, undefined, dates[sb], undefined, own) produces
   if (cut) { return (cut.loading || cut.err) ? whole : cut; }
-  const slot = _dfCut[tk + "|" + res] || (_dfCut[tk + "|" + res] = { key: null, timer: null });
+  const slot = _dfCut[tk + "|" + res + "|" + (own || "")] || (_dfCut[tk + "|" + res + "|" + (own || "")] = { key: null, timer: null });
   if (slot.key !== key) {                          // a NEW end for this ticker+res: (re)start the settle timer — a drag through weeks fetches one truncated series when it stops, not one per day-step
     slot.key = key; clearTimeout(slot.timer);
-    slot.timer = setTimeout(() => { if (slot.key === key) { ensureCandles(tk, res, undefined, dates[sb]); } }, 200);   // onLand redraws; the entry then wins on the next frame
+    slot.timer = setTimeout(() => { if (slot.key === key) { ensureCandles(tk, res, undefined, dates[sb], undefined, own || undefined); } }, 200);   // onLand redraws; the entry then wins on the next frame
   }
   return whole;
 }
@@ -1591,7 +1483,7 @@ function renderChartLoading(msg) {                 // the one loading/empty stat
 // Wrap bv's bar-space arrays as an inst-like object so EVERY daily-branch derivation (overlays,
 // profiles, signals, VWAPs, volume) reads it exactly like today's `inst` — the _aggInst pattern, now
 // the one adapter for all resolutions. Metadata (name/sector/t/synth/extra) rides from `base`
-// (chartInst); earn day-indices remap to bar indices so the markers land on the right candle.
+// (INSTR[t]); earn day-indices remap to bar indices so the markers land on the right candle.
 function instFromBv(bv, base) {
   const earn = (base && base.earn && base.earn.length)
     ? base.earn.map(g => barContaining(bv, Math.ceil(g))).filter(i => i >= 0) : null;   // the bar holding the reaction day (a W/M bucket, or the day itself)
@@ -2044,7 +1936,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (_earnInfo[t]) { html += ` <span style="color:#b9a6ff">· ${_earnInfo[t]}</span>`; }   // earnings ride the DEFAULT hover, ONCE (the per-marker <title> popup that fought this box is gone; _earnInfo carries EPS · NI · P/E · reaction)
       if (opts.candles || opts.curves) { const c = opts.candles || opts.curves; if (c.o[t] != null) { html += `<br>O ${fmtNum(c.o[t])} · H ${fmtNum(c.h[t])} · L ${fmtNum(c.l[t])} · C ${fmtNum(c.c[t])}` + (c.vw && c.vw[t] != null ? ` · <span style="color:#e0a52e">vwap ${fmtNum(c.vw[t])}</span>` : ""); } }
       for (const L of lines) { if (L.arr[t] != null) { html += `<br><span style="color:${L.color}">${L.name}: ${fmtNum(L.arr[t])}</span>`; } }
-      if (opts.pit && opts.pit.vintOf && opts.pit.vintOf[t] >= 0) {   // WHICH peer set was in force at THIS bar, and the beta fitted from its past
+      if (opts.pit && opts.pit.vintOf && opts.pit.vintOf[t] != null && opts.pit.vintOf[t] >= 0) {   // WHICH peer set was in force at THIS bar, and the beta fitted from its past (served metadata, bar-mapped)
         const vt = opts.pit.vints[opts.pit.vintOf[t]], bt = opts.pit.betaAt[t];
         html += `<br><span style="color:#9aa3ad">peers @ ${vt.date} \u00b7 ${vt.members.length} names \u00b7 \u03b2 ${bt == null ? "\u2014" : bt.toFixed(2)}${vt.note === "cluster" ? "" : " \u00b7 " + vt.note}</span>`;
       }
@@ -2080,44 +1972,6 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   }).on("mouseleave", () => { tip.style.opacity = 0; });
   return x;
 }
-// ---- residual (market-stripped) price indices: what the stock did ON ITS OWN ----
-// rspy: daily return minus SPY's (β=1)  ·  rbeta: minus rolling-β×SPY (252d, shrunk toward 1)
-// rsec: minus the equal-weight return of the stock's own sector. Compounded into an index
-// (1.0 at the first valid day); the price pane rebases it to the view's left edge for overlay.
-let _secRetCache = {};
-function _dRet(arr, i) { return (arr[i] != null && arr[i - 1] != null && arr[i - 1] > 0) ? arr[i] / arr[i - 1] - 1 : null; }
-function sectorRets(sec) {                        // equal-weight daily return of a sector (PIT: only names trading that day)
-  if (_secRetCache[sec]) { return _secRetCache[sec]; }
-  const N = dates.length, sum = new Float64Array(N), cnt = new Int32Array(N);
-  for (const s of stocks) {
-    if (s.sector !== sec) { continue; }
-    for (let i = 1; i < N; i++) { const r = _dRet(s.px, i); if (r != null) { sum[i] += r; cnt[i]++; } }
-  }
-  const out = new Array(N).fill(null);
-  for (let i = 1; i < N; i++) { if (cnt[i] >= 3) { out[i] = sum[i] / cnt[i]; } }
-  _secRetCache[sec] = out; return out;
-}
-// Residual index over ANY bar series. bars = the displayed closes; benchRet(i) = the
-// benchmark's return INTO bar i, aligned BAR-FOR-BAR. Nothing here knows about days: the same
-// code runs on daily, weekly/monthly and intraday candles. β's 60/252 are SAMPLE sizes (bars),
-// not calendar spans — the estimator only cares how many observations it has.
-// The DAILY residual (the original meaning), cached per stock+kind.
-let _uniSet = null;                                // "what's inside the subsector?" — the hoverable answer. Members come from viz/subsectors.js
-// Weekly/monthly: the residual is a CUMULATIVE INDEX, so aggregating it is just SAMPLING it at
-// each bucket's last day — exact, no recomputation, no benchmark re-aggregation.
-const _grpRetCache = {}, _grpIdxCache = {};
-function groupRets(g) {                            // equal-weight daily return of a CURATED subsector (viz/subsectors.js) — sectorRets for a hand-picked member list
-  if (_grpRetCache[g]) { return _grpRetCache[g]; }
-  const want = new Set(SUBSECTORS[g] || []), N = dates.length, sum = new Float64Array(N), cnt = new Int32Array(N);
-  for (const s of stocks) {
-    if (!want.has(s.t)) { continue; }
-    for (let i = 1; i < N; i++) { const r = _dRet(s.px, i); if (r != null) { sum[i] += r; cnt[i]++; } }
-  }
-  const out = new Array(N).fill(null);
-  for (let i = 1; i < N; i++) { if (cnt[i] >= 2) { out[i] = sum[i] / cnt[i]; } }   // >=2: a "composite" of one name is just that name
-  _grpRetCache[g] = out; return out;
-}
-const _secIdxCache = {};
 function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
 function indLabel(d) {                            // chip + pane label
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
@@ -2581,7 +2435,7 @@ function drawSectorPanes(a, b) {
                : useCurves ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
                            : { lines: [{ name: r.tk, arr: src.c, color: "#cfd6de", w: 1.2 }] };
     let macroB = null;
-    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], "macro:b"); macroB = (me.events && me.events["macro:b"]) ? me.events["macro:b"].macro : null; }
+    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro:b"); macroB = (me.events && me.events["macro:b"]) ? me.events["macro:b"].macro : null; }
     opts.xlabels = src.xlabels; opts.macro = macroB; opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
     plotPane(psvg, src.a, src.b, opts);
     if (src.v) {
@@ -2628,7 +2482,7 @@ function _syncFollow() {                           // "if sync windows is checke
   _syncFollowT = setTimeout(() => { if (syncOn()) { render(); } }, 350);
 }
 // THE ONE render path (this pass: candles + volume only). Draw a barsView (bv, from /candles at ANY
-// resolution) into the price + volume panes — resolution-blind. `inst` = instFromBv(bv, chartInst):
+// resolution) into the price + volume panes — resolution-blind. `inst` = instFromBv(bv, INSTR[t]):
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
 // profiles, subpanes, SPY/QQQ companion panes, off-exchange) is DEFERRED to the next pass — where those
 // derivations move server-side — and is CLEARED here so nothing stale shows.
@@ -2636,14 +2490,16 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
   if (!tc || tc.hide || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
   const at = g => barContaining(bv, g), markers = [], vlines = [], trades = [];
+  const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
+  const lv = (bar, real) => (ownS ? bv.c[bar] : real);
   for (const L of (legs || [])) {
     const ai = at(L.inIdx), bi = L.open ? bv.n - 1 : at(L.outIdx);
     if (ai < 0) { continue; }
-    markers.push({ t: ai, v: L.inPrice, dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" });
-    if (!L.open && bi >= 0) { markers.push({ t: bi, v: L.outPrice, dir: "down", color: "#ff4dd2" }); vlines.push({ t: bi, color: "#ff4dd2", dash: "4,3" }); }
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: L.inPrice, p1: L.outPrice, pct: L.ret != null ? L.ret * 100 : null, open: !!L.open }); }
+    markers.push({ t: ai, v: lv(ai, L.inPrice), dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" });
+    if (!L.open && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); vlines.push({ t: bi, color: "#ff4dd2", dash: "4,3" }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.ret != null ? L.ret * 100 : null, open: !!L.open }); }
   }
-  for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: A2.v, dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" }); } }
+  for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" }); } }
   return { markers, vlines, trades };
 }
 function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = tradesLayer(...): the strategy's trades on this chart (null when off)   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
@@ -2672,6 +2528,9 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   if (evMacro) { priceOpts.macro = evMacro; priceOpts.macroLabel = true; }
   if (ind && ind.ribbon && ind.ribbon.length) { priceOpts.ribbon = ind.ribbon; }
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
+  const ownM = bv.src && bv.src.own;                // an own-moves series: the served lens metadata rides into the crosshair — per-bar peer vintage / co-mover count + the beta fitted from its past (day-indexed on the server; mapped onto this bv's bars — presentation)
+  if (ownM && ownM.pit && ownM.pit.vintOf) { priceOpts.pit = { vints: ownM.pit.vints, vintOf: bvDayCol(bv, ownM.pit.vintOf), betaAt: bvDayCol(bv, ownM.pit.betaAt) }; }
+  if (ownM && ownM.pair && ownM.pair.nAt) { priceOpts.pair = { cut: ownM.pair.cut, nAt: bvDayCol(bv, ownM.pair.nAt), betaAt: bvDayCol(bv, ownM.pair.betaAt) }; }
   const hasVol = !!(inst.vol && inst.vol.some(v => v != null));   // a series with NO volume at all (a ⌀ group average) gets no volume pane — unknown is not zero
   if ($("showVP").checked && hasVol && b >= 0) {    // THE PROFILE COLUMN: the server's bins for the visible candles (viz/profiles.py), drawn in the right-hand gutter; a ledger's dollar step is the client's pixel law
     const rq = profileRequest(t, bv, inst, a, b);
@@ -2733,13 +2592,15 @@ function drawStock(t, i, a, b, legs, adds) {
   if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
-  const inst = chartInst(t); if (!inst || !chartable(t)) { return; }   // metadata + daily context (name/earn/sector); the CANDLES the panes draw come only from /candles via renderCandles
+  const inst = INSTR[t]; if (!inst || !chartable(t)) { return; }   // metadata (name/sector/earn/eps); the CANDLES the panes draw come only from /candles via renderCandles — raw, or through the chart's own-moves lens (the SERVER divides the tide out; the entry carries the lens's metadata)
   if (inst.synth && isIntraday()) { $("stockInterval").value = "1D"; $("status").textContent = t + ": a group average is built from daily closes — intraday bars n/a (weekly/monthly aggregation works)"; }   // loud reset, never a silent fetch-and-fail for "⌀…" minutes
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
+  const own = chartOwn(t), interval = $("stockInterval").value;    // the lens on the series address (null = raw): the select's pick, on a daily-family view of a stock
+  const ownE = own ? ensureCandles(t, interval, undefined, undefined, undefined, own) : null;   // the whole-history own entry (the same one dailyFamilyCandles draws): its .own = the badge's facts
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
     : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, daily-rebalanced, index base 100. Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
-      + (inst.own ? ` <span style="color:#ffd24a" title="own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.${inst.own === "rclu" ? _pitBadgeTitle(inst) : inst.own === "rpair" ? _pairBadgeTitle(inst) : ""}">÷ ${inst.own === "rall" ? "all (β " + (inst.betas || []).join("/") + ")" : inst.own === "rclu" ? _pitBadge(inst) : inst.own === "rpair" ? _pairBadge(inst) : "SPY"} · own moves</span>` : "");
+      + ownBadgeHtml(t, own, ownE);
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.members ? "\n" + inst.members.join(" ") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt/monitor.txt — "⌀…" is not a ticker any server can resolve
@@ -2760,8 +2621,7 @@ function drawStock(t, i, a, b, legs, adds) {
                       : "add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures (NOT SAVED), never a silent local-only save.";
   }
   const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
-  const vm = $("viewMode").value;
-  const interval = $("stockInterval").value;    // "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday
+  const vm = $("viewMode").value;                // interval: "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday (read above, with the lens)
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
   const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
@@ -2773,8 +2633,11 @@ function drawStock(t, i, a, b, legs, adds) {
       if (r.loading) { renderChartLoading(r.loading); }
       else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv), tradesLayer(r.bv, legs, adds)); }
     } else {
-      const st = dailyFamilyCandles(t, interval, sb), bv = barsViewFromCandles(st);
-      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv), tradesLayer(bv, legs, adds)); }   // else: candles loading -> keep last frame (dataset.bin resample is fast)
+      const st = dailyFamilyCandles(t, interval, sb, own), bv = barsViewFromCandles(st);
+      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv), tradesLayer(bv, legs, adds)); }
+      else if (st.err) { renderChartLoading("candles: " + st.err); }                          // the server said no (a plain sentence) — the pane says it, never a stale frame
+      else if (own && st.own && st.own.none) { renderChartLoading("÷ " + ownLabel(own) + " is undefined for " + t + ": " + st.own.none + " — pick another lens, or price"); }   // the lens has nothing to draw for this name: said in the pane, nothing substituted
+      else if (own && st.loading) { renderChartLoading("÷ " + ownLabel(own) + ": computing " + t + "'s own moves on the server…"); }   // (raw candles: loading -> keep last frame; the dataset.bin resample is fast — a lens is a real compute)
     }
     _stockKey = key;
   }
@@ -2993,493 +2856,67 @@ $("stockPeriod").addEventListener("click", e => {                            // 
 });
 const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126, "1Y": 252 };   // time-machine stride in trading days ("page" = one full visible span) — the SAME rungs as the treemap/co-move window selects (126 = their "6 months"), so every view's time controls speak one ladder
 let _startPending = null;                          // "start" pressed before the stock's candles landed: land it the moment they do (the candle store's landing hook), at the TRUE first bar. INSTR NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that); the chart shows the STOCK's whole life because its candles come from /candles UNMASKED (the TSLA report: "start" once landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle) — so the stock's first bar is read from the candle store, never from INSTR.
-const _ownCache = {};
-function _benchRets(kind, inst) {                  // the benchmark's DAILY return stream for the own-moves division
-  if (kind === "rspy") { const spy = BENCH.SPY && BENCH.SPY.px; return spy ? dates.map((_, i) => _dRet(spy, i)) : null; }
-  return null;                                     // ÷sector / ÷subsector removed 2026-08-09: both DECLARED the peer group (GICS label / our hand-written subsectors.js) AND assumed beta=1, so the dose was as unmeasured as the grouping. ÷cluster discovers the group and fits the dose; ÷all still uses these two as FACTORS, but at fitted betas.
+// ---- OWN-MOVES: the ÷ lenses live on the SERVER (viz/comove.py — ÷SPY, ÷all(β) hierarchical factor stack, ÷cluster
+// point-in-time peer vintages, ÷pairwise per-bar neighbourhood; every free parameter under its JS name there, "no
+// magic numbers"). The browser puts the lens on the series ADDRESS (seriesQuery ... &own=) and draws what comes
+// back: closes-only candles carrying the raw session volume, plus the lens's metadata (betas / peers / vintages)
+// for the header badge and the crosshair. The client JS lenses (ownInst / _ownAllFactors / _pitInst / _pairInst,
+// the vintage grinder, egoNeighbors) were deleted 2026-08-18 after the in-page parity harness matched them bit for
+// bit; viz/parity.js "comove/own" pins the served values as a recorded fixture.
+// The three thresholds the browser still PRINTS (labels only — the values that decide anything are the server's):
+const LENS_MIN_PEERS = 3;                          // ÷pairwise crosshair: fewer co-movers than this and the bar was left blank (comove.LENS_MIN_PEERS)
+const CLU_TIGHT = 0.50;                            // the treemap's ego band label "moves nearly together (≥ 0.50)" (comove.CLU_TIGHT)
+const PAIR_CUT = 0.38;                             // the treemap's ego band label / status "co-moves (≥ 0.38)" (comove.PAIR_CUT)
+const OWN_LABEL = { rspy: "SPY", rall: "all (β)", rclu: "cluster (PIT)", rpair: "pairwise" };
+function ownLabel(kind) { return OWN_LABEL[kind] || kind; }
+function chartOwn(t) {                             // the lens the chart's series address carries for tk: the select's pick, on a DAILY-FAMILY view of a stock — a ⌀ group has no lens (its candles are a server composite), intraday has none (a residual has no intrabar truth: the server refuses it, and the header says so instead of asking)
+  const kind = ownModeKind(), s = INSTR[t];
+  return (kind && s && s.px && !s.synth && !isIntraday()) ? kind : null;
 }
-function _ownAllFactors(base) {                    // the HIERARCHICAL factor stack:
-  const N = base.px.length;                        // f1 = market, f2 = sector beyond market, f3 = subsector beyond sector, each removed at the stock's
-  const spy = BENCH.SPY && BENCH.SPY.px;           // own FITTED beta (÷subsector assumes beta=1 and measurably under-removes: PLTR kept 0.27 to SPY)
-  if (!spy) { return null; }
-  const rs = new Array(N).fill(null), f1 = new Array(N).fill(null), f2 = new Array(N).fill(null), f3 = new Array(N).fill(null);
-  const sec = base.sector ? sectorRets(base.sector) : null;
-  const grp = SUBSEC_OF[base.t] ? groupRets(SUBSEC_OF[base.t]) : null;
-  for (let i = 1; i < N; i++) {
-    const a = base.px[i - 1], b = base.px[i];
-    rs[i] = (a > 0 && b > 0) ? b / a - 1 : null;
-    const m = _dRet(spy, i);
-    f1[i] = m;
-    f2[i] = (sec && sec[i] != null && m != null) ? sec[i] - m : null;
-    f3[i] = (grp && grp[i] != null && sec && sec[i] != null) ? grp[i] - sec[i] : null;
+function ownBadgeHtml(t, own, e) {                 // the header's ÷ badge for the lens `own` from the served candle entry `e` (null = raw). Every state is SAID: computing / error / undefined-and-why / the lens's facts. Intraday with a lens picked: the pick is parked, not silently ignored.
+  const kind = ownModeKind();
+  if (!kind) { return ""; }
+  const S = 'style="color:#ffd24a"', M = 'style="color:#8a93a0"';
+  if (!own) {
+    if (INSTR[t] && INSTR[t].synth) { return ` <span ${M} title="a ⌀ group average is a server composite — the ÷ lenses divide one stock's path; the pick applies again on a stock">÷ ${ownLabel(kind)} · n/a on a group</span>`; }
+    return ` <span ${M} title="own-moves are daily-family only: a residual has no intrabar truth, so the server refuses to divide minute bars. The lens applies again on 1D/1W/1M bars — nothing is being hidden">÷ ${ownLabel(kind)} · off intraday (raw bars)</span>`;
   }
-  // ROLLING OLS betas via KxK normal equations fitted STRICTLY on the trailing LENS_LOOK bars ending at
-  // i-1 (f3 absent -> 2 factors). This replaces a FULL-SAMPLE fit that applied betas estimated from all
-  // history to every bar — a genuine lookahead: a 2019 bar was drawn using 2025's relationships, so the
-  // chart claimed to show what you could have seen when you could not have seen it. The sums are kept
-  // incrementally (add bar i-1, drop bar i-1-LOOK), so this costs one KxK solve per bar.
-  const use3 = f3.some(v => v != null);
-  const F = use3 ? [f1, f2, f3] : [f1, f2], K = F.length;
-  const A = Array.from({ length: K }, () => new Float64Array(K)), Y = new Float64Array(K);
-  let n = 0;
-  const acc = (i, sign) => {                       // add (sign +1) or remove (sign -1) one bar from the window's normal equations
-    if (i < 1 || i >= N || rs[i] == null || F.some(f => f[i] == null)) { return; }
-    n += sign;
-    for (let a2 = 0; a2 < K; a2++) { Y[a2] += sign * F[a2][i] * rs[i]; for (let b2 = 0; b2 < K; b2++) { A[a2][b2] += sign * F[a2][i] * F[b2][i]; } }
-  };
-  const solve = () => {                            // gaussian elimination on a COPY (K<=3); null when the window is rank-deficient or too thin
-    if (n < LENS_MIN_FIT_ALL) { return null; }
-    const M2 = A.map((row, i2) => [...row, Y[i2]]);
-    for (let c = 0; c < K; c++) {
-      let piv = c; for (let r2 = c + 1; r2 < K; r2++) { if (Math.abs(M2[r2][c]) > Math.abs(M2[piv][c])) { piv = r2; } }
-      [M2[c], M2[piv]] = [M2[piv], M2[c]];
-      if (Math.abs(M2[c][c]) < 1e-12) { return null; }
-      for (let r2 = 0; r2 < K; r2++) { if (r2 === c) { continue; } const f = M2[r2][c] / M2[c][c]; for (let c2 = c; c2 <= K; c2++) { M2[r2][c2] -= f * M2[c][c2]; } }
-    }
-    return M2.map((row, i2) => row[K] / row[i2]);
-  };
-  const resid = new Array(N).fill(null), betaAt = new Array(N).fill(null);
-  let last = null, any = false;
-  for (let i = 1; i < N; i++) {
-    acc(i - 1, +1); acc(i - 1 - LENS_LOOK, -1);    // the window is [i-LOOK, i-1] — bar i itself NEVER enters its own fit
-    const beta = solve();
-    if (beta == null || rs[i] == null) { continue; }
-    betaAt[i] = beta; last = beta; any = true;
-    let v = rs[i];
-    for (let a2 = 0; a2 < K; a2++) { if (F[a2][i] != null) { v -= beta[a2] * F[a2][i]; } }
-    resid[i] = v;
-  }
-  if (!any) { return null; }                       // never enough past to fit honestly anywhere
-  return { resid, beta: last, betaAt, use3 };      // `beta` = the LATEST fit, which is what the badge names (per-bar betas live in betaAt)
-}
-function ownInst(base, kind) {                     // every bar divided by the benchmark's
-  const ck = base.t + "|" + kind;                  // cumulative index, ANCHORED at the stock's first bar (fixed — never the viewport). What remains
-  if (_ownCache[ck]) { return _ownCache[ck]; }     // is the path the stock walked ON ITS OWN; the common tide never happened.
-  if (!base.px) { return null; }
-  const N = base.px.length, first = base.px.findIndex(v => v != null);
-  if (first < 0) { return null; }
-  let scale;
-  if (kind === "rall") {                           // fitted multi-factor: the own path compounds the residual returns directly
-    const fa = _ownAllFactors(base);
-    if (!fa) { return null; }
-    const P = new Float64Array(N);
-    let v = 1;
-    for (let i = 0; i < N; i++) { if (i > first && fa.resid[i] != null) { v *= (1 + fa.resid[i]); } P[i] = v; }
-    scale = i => (base.px[i] > 0 ? base.px[first] * P[i] / base.px[i] : 1);
-    var _betas = fa.beta.map(x => +x.toFixed(2));
+  if (!e || e.loading) { return ` <span ${S} title="the server is computing ${t}'s own moves under this lens">÷ ${ownLabel(own)} · computing…</span>`; }
+  if (e.err) { return ` <span style="color:#f0455a" title="${e.err}">÷ ${ownLabel(own)} · error: ${e.err}</span>`; }
+  const o = e.own || {};
+  if (o.none) { return ` <span ${S} title="the lens is UNDEFINED for this name — ${o.none}. Nothing is drawn in its place (no raw closes in a ÷ costume).">÷ ${ownLabel(own)} · undefined — ${o.none}</span>`; }
+  const base = "own-moves chart: the tide removed, anchored at the first bar. $ values are synthetic; P/E readouts use the real price.";
+  let text, title = base;
+  if (own === "rall") {
+    text = "all (β " + (o.betas || []).join("/") + ")";
+    title += " ÷ ALL: the hierarchical factor stack — SPY, the sector beyond the market" + (o.use3 ? ", the curated subsector beyond the sector" : " (no curated subsector for this name: two factors)") + " — each removed at the stock's own ROLLING fitted beta (126-session window ending the bar before; null under 60 bars). β shown = the latest fit, in that order.";
+  } else if (own === "rclu") {
+    const c = o.clu, p = o.pit || {};
+    text = "cluster (PIT " + (p.look || 126) + "d) β" + (o.betas || [""])[0] + " · " + (c ? c.members.length + " peers @ " + c.date.slice(2) : "?");
+    title += " POINT-IN-TIME peers: every bar uses the newest clustering vintage measured STRICTLY BEFORE it — a " + p.look + "-session lens re-struck every " + p.stride + " sessions. Panning therefore cannot change a single value, and no bar sees its own future."
+      + " Vintages in force: " + (p.vints || []).length + " · series starts " + dates[p.first] + (p.gaps ? " · " + p.gaps + " bar(s) with no measurable peer composite (drawn as gaps)" : "")
+      + (c ? " · latest vintage " + c.date + " (" + c.note + "): " + c.members.join(" ") : "")
+      + " — BOUND: the universe clustered at every vintage is TODAY'S S&P 500 membership, so names that have since left the index are missing from old vintages. That is survivorship, and it is a property of the dataset, not of this construction.";
+  } else if (own === "rpair") {
+    const p = o.pair || { latest: [], cut: PAIR_CUT, look: 126 }, n = p.latest.length, top = p.latest.slice(0, 14).map(x => x.t + " " + x.c.toFixed(2)).join(" ");
+    text = "pairwise ≥" + p.cut.toFixed(2) + " · " + n + " co-mover" + (n === 1 ? "" : "s") + " today · β" + (o.betas || ["?"])[0];
+    title += " ÷ PAIRWISE: this stock's OWN neighbourhood, not a cluster. A name joins only by correlating ≥ " + p.cut.toFixed(2)
+      + " with THIS STOCK over the trailing " + p.look + " sessions ending the day before the bar — no chaining, so an unrelated name can never arrive via a mutual friend."
+      + " Peers are WEIGHTED BY their correlation, so a name drifting across the cut contributes ~0 instead of jerking the line, and stronger evidence counts for more."
+      + " Membership is re-struck EVERY BAR: hover any bar for the count in force there. A bar with fewer than " + LENS_MIN_PEERS + " co-movers is drawn as a GAP, never guessed."
+      + " Series starts " + dates[p.first] + ". Today: " + (top || "none") + "."
+      + " — BOUNDS: the candidate universe is TODAY'S S&P 500 membership (survivorship, same as every other lens here), and the " + p.cut.toFixed(2)
+      + " cut is a JUDGMENT inherited from the map's edge threshold — it decides what gets subtracted, so it is the first thing a sensitivity sweep should test.";
   } else {
-    const br = _benchRets(kind, base);
-    if (!br) { return null; }
-    const B = new Float64Array(N);
-    let b = 1;
-    for (let i = 0; i < N; i++) { const r = br[i]; if (r != null) { b *= (1 + r); } B[i] = b; }
-    scale = i => B[first] / B[i];
+    text = "SPY";
+    title += " ÷ SPY: every close divided by SPY's cumulative return index, anchored at the stock's first bar (beta assumed 1 — the dose is not fitted here; ÷all fits it).";
   }
-  const map = arr => arr ? arr.map((v, i) => v == null ? null : v * scale(i)) : arr;
-  // CLOSES ONLY: the tide is divided out of daily closes, so a residual has no knowable intrabar
-  // heights seem to be very wide"), and they inflated the trailing ATR on ÷ charts. o/h/l/vw are
-  // explicitly ABSENT (not raw — the spread would smuggle the unscaled wicks back in); every reader
-  // falls back to closes, and the chart renders a close line.
-  const o = { ...base, px: map(base.px), o: undefined, h: undefined, l: undefined, vw: undefined, own: kind, _raw: base };
-  if (typeof _betas !== "undefined") { o.betas = _betas; }
-  _ownCache[ck] = o; return o;
-}
-// ---- point-in-time (PIT) cluster peers --------------------------------------------------------
-// The peer group is a property of the PAST, never of what you happen to be looking at. Vintages are
-// struck on a fixed grid of ABSOLUTE bar indices; bar t uses the newest vintage that ENDED BEFORE t.
-// So panning can never change a drawn value ("on a particular bar, the value should be based on the
-// window look-back... all the values should be the same no matter what window i'm looking at") and no
-// bar can see its own future — the discipline the trailing-ATR threshold already follows, applied one
-// level up: to WHO the peers are. The old window-keyed lens re-ground itself on every drag; it is gone.
-// ===== THE LENS PARAMETERS, in ONE place — every free choice the ÷ lenses and the clustering make.
-// "no magic numbers": each value below is either DERIVED from a calendar fact or is a stated JUDGMENT
-// with its reason. The judgments are unmeasured — that is the honest status, and the sensitivity study
-// (does a conclusion survive LOOK 63/126/252 and CUT 0.15/0.20/0.30?) is what would retire them.
-const SESSIONS_PER_YEAR = 252;                     // NYSE trading days per year — the one calendar FACT here; everything time-shaped is derived from it
-const LENS_LOOK = SESSIONS_PER_YEAR / 2;           // 126 = HALF A YEAR: long enough for a beta to be more than noise, short enough to still describe the current regime. JUDGMENT.
-const LENS_STRIDE = SESSIONS_PER_YEAR / 12;        // 21 = ONE MONTH between peer vintages: membership is re-struck monthly. JUDGMENT (compute cost vs staleness).
-const LENS_MIN_PEERS = 3;                          // fewest PEERS a vintage must find before it may speak for a stock (the composite is a mean — two names is an anecdote). JUDGMENT.
-const LENS_MIN_FIT = 30;                           // fewest past bars that may produce a beta — below this the bar stays NULL (unknown is not zero). JUDGMENT.
-const LENS_MIN_FIT_ALL = 60;                       // the 3-factor stack needs more samples than the 1-factor fit before it may speak. JUDGMENT.
-const CLU_CUT = 0.80;                              // average-linkage cut at DISTANCE 0.80 = average residual correlation 0.20 — "co-moves at all". JUDGMENT.
-const CLU_TIGHT = 0.50;                            // second cut of the SAME dendrogram at correlation 0.50 — "moves nearly together". JUDGMENT.
-const CLU_RESOLUTION = 1.0;                        // community-detection resolution for the pairwise-graph grouping: higher splits finer, 1.0 = plain modularity. JUDGMENT — goes into any sensitivity sweep beside PAIR_CUT.
-const CLU_EDGE = 0.38;                             // pairwise correlation drawn as an edge on the co-move map. DISPLAY ONLY — no computed value depends on it.
-const LADDER_SLOTS = 12;                           // Livermore ladder: concurrent position slots. Below ~10-15 names the book is luck-dominated (measured: random-seed spread exceeded the signal); wildStop averages ~9 qualified. JUDGMENT.
-const LADDER_REF = 0.10;                           // the reference rung width — the picture's 10%. A name whose entry 2xATR equals this gets a FULL slot; wilder names get proportionally SMALLER blocks (risk per rung constant by construction), calmer names cap at the slot. JUDGMENT.
-const PAIR_CUT = 0.38;                             // ÷pairwise: fewest correlation a name needs to MSFT-specifically before it may join MSFT's peer set. Inherited from the map's edge threshold, where it was cosmetic — HERE IT IS LOAD-BEARING (it decides what gets subtracted from your prices), so it is the first thing the sensitivity study should sweep. JUDGMENT.
-const CLU_MIN_OVERLAP = 30;                        // fewest shared sessions before two names may be correlated at all. JUDGMENT.
-const CLU_MIN_GROUP = 3;                           // fewest members before a dendrogram group is drawn as a cluster. DISPLAY ONLY.
-const CLU_BLOB_SHARE = 0.18;                       // a "cluster" holding more than this share of the universe is the market itself wearing a cluster's clothes -> greyed as "other". DISPLAY ONLY.
-const PIT_LOOK = LENS_LOOK, PIT_STRIDE = LENS_STRIDE, PIT_LSKEY = "orchard.pitVint.v1";
-const _pitVint = {};                               // "<startDate>|<endDate>" -> { tk:[...], gid:Int32Array }. Keyed by DATES, so appending sessions
-const _pitSeries = {}, _pitPend = {};              // leaves every existing vintage valid — only the newest one is ever added.
-const _pitState = { busy: false, done: 0, total: 0, loaded: false };
-function _clusterUniverse(wa, wb) {                // TICKER-INDEPENDENT: one run serves every name, which is what makes a ~100-vintage grid affordable
-  const TW = wb - wa;                              // (the old per-ticker entry point redid this identical universe work for each stock you charted)
-  const keep = [], R = [], full = [];
-  for (const st of stocks) {                       // S&P MEMBERS ONLY: extras (KORU, DRAM, VOO...) are ETFs/baskets — factors, not peers
-    if (!st.px) { continue; }
-    const r = new Float64Array(TW); let fin = 0;
-    for (let i = wa + 1; i <= wb; i++) { const a = st.px[i - 1], b = st.px[i]; const v = (a > 0 && b > 0) ? Math.log(b / a) : NaN; r[i - wa - 1] = v; if (isFinite(v)) { fin++; } }
-    if (fin >= Math.min(40, TW * 0.8)) { keep.push(st.t); R.push(r); full.push(fin === TW); }
-  }
-  const M = keep.length;
-  if (M < 20) { return null; }
-  const mkt = new Float64Array(TW);                // market factor = the cross-sectional mean move; what survives it is co-movement, not beta-to-the-tape
-  for (let d = 0; d < TW; d++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = R[k][d]; if (isFinite(v)) { s2 += v; c++; } } mkt[d] = c ? s2 / c : 0; }
-  const Z = [], NF = [];
-  for (let k = 0; k < M; k++) {
-    const o = new Float64Array(TW), m = new Uint8Array(TW); let mu = 0, c = 0;
-    for (let d = 0; d < TW; d++) { const v = R[k][d]; if (isFinite(v)) { o[d] = v - mkt[d]; m[d] = 1; mu += o[d]; c++; } }
-    mu /= c || 1; let sd = 0;
-    for (let d = 0; d < TW; d++) { if (m[d]) { sd += (o[d] - mu) * (o[d] - mu); } }
-    sd = Math.sqrt(sd / (c || 1)) || 1;
-    for (let d = 0; d < TW; d++) { o[d] = m[d] ? (o[d] - mu) / sd : 0; }
-    Z.push(o); NF.push(m);
-  }
-  const DM = new Float32Array(M * M);
-  for (let a = 0; a < M; a++) {
-    const za = Z[a], ma = NF[a], fa = full[a];
-    for (let b = a + 1; b < M; b++) {
-      const zb = Z[b]; let dot = 0, n2;
-      if (fa && full[b]) { for (let d = 0; d < TW; d++) { dot += za[d] * zb[d]; } n2 = TW; }   // fast path: both series complete over the window (the usual case) — no mask to accumulate
-      else { const mb = NF[b]; n2 = 0; for (let d = 0; d < TW; d++) { dot += za[d] * zb[d]; n2 += ma[d] & mb[d]; } }
-      const dd = 1 - (n2 >= CLU_MIN_OVERLAP ? Math.max(-1, Math.min(1, dot / n2)) : 0);   // too little overlap to judge -> distance 1, i.e. never a peer
-      DM[a * M + b] = dd; DM[b * M + a] = dd;
-    }
-  }
-  const alive = new Uint8Array(M).fill(1), size = new Int32Array(M).fill(1);
-  const mem = Array.from({ length: M }, (_, k) => [k]);
-  const bJ = new Int32Array(M).fill(-1), bD = new Float64Array(M).fill(Infinity);   // per-row nearest neighbour, MEMOIZED: the naive loop rescanned the whole
-  const rowBest = a => {                                                            // M x M matrix on every merge (~58M comparisons, 466ms of the 690ms).
-    let j = -1, d = CLU_CUT;                                                        // Same greedy average-linkage answer, ~20x less work — verified
-    for (let b = 0; b < M; b++) { if (b !== a && alive[b] && DM[a * M + b] < d) { d = DM[a * M + b]; j = b; } }   // identical partitions on 23 ticker x window cases.
-    bJ[a] = j; bD[a] = j >= 0 ? d : Infinity;
-  };
-  for (let a = 0; a < M; a++) { rowBest(a); }
-  for (;;) {
-    let ba = -1, bd = Infinity;
-    for (let a = 0; a < M; a++) { if (alive[a] && bJ[a] >= 0 && bD[a] < bd) { bd = bD[a]; ba = a; } }
-    if (ba < 0) { break; }                         // nothing left below the cut — the partition is final
-    const bb = bJ[ba], na = size[ba], nb = size[bb];
-    for (let k = 0; k < M; k++) {                  // Lance-Williams average-linkage update
-      if (!alive[k] || k === ba || k === bb) { continue; }
-      const dd = (na * DM[ba * M + k] + nb * DM[bb * M + k]) / (na + nb);
-      DM[ba * M + k] = dd; DM[k * M + ba] = dd;
-    }
-    mem[ba] = mem[ba].concat(mem[bb]); mem[bb] = null; size[ba] = na + nb; alive[bb] = 0;
-    rowBest(ba);
-    for (let k = 0; k < M; k++) {
-      if (!alive[k] || k === ba) { continue; }
-      if (bJ[k] === ba || bJ[k] === bb) { rowBest(k); }                                              // their neighbour merged or moved — recompute honestly
-      else if (DM[k * M + ba] < Math.min(bD[k], CLU_CUT)) { bD[k] = DM[k * M + ba]; bJ[k] = ba; }    // the Math.min with the CUT is load-bearing: a row with NO
-    }                                                                                                // neighbour below the cut carries Infinity, and without the
-  }                                                                                                  // clamp this cheap update accepted ANY distance — which
-  const gid = new Int32Array(M).fill(-1);                                                            // chained the entire universe into one 485-name blob.
-  let g = 0;
-  for (let k = 0; k < M; k++) { if (alive[k] && mem[k]) { for (const j of mem[k]) { gid[j] = g; } g++; } }
-  return { tk: keep, gid, M, groups: g };
-}
-function _pitGrid(N) {                             // vintage END indices, anchored at index 0 so appending sessions never MOVES an existing vintage
-  const out = [];
-  for (let v = PIT_LOOK - 1; v < N - 1; v += PIT_STRIDE) { out.push(v); }
-  return out;
-}
-function _pitFP() { return dates.length + "|" + dates[0] + "|" + stocks.length; }   // the inputs that DECIDE a vintage: calendar shape + universe size
-function _pitKey(wa, wb) { return dates[wa] + "|" + dates[wb] + "|" + stocks.length; }   // a cached vintage self-validates against the calendar AND the universe it was measured on
-function _pitLoadStore() {
-  if (_pitState.loaded) { return; }
-  _pitState.loaded = true;
-  try {
-    const raw = localStorage.getItem(PIT_LSKEY); if (!raw) { return; }
-    const j = JSON.parse(raw);
-    if (j.look !== PIT_LOOK || j.stride !== PIT_STRIDE) { return; }   // the lens changed -> the old vintages mean something else; recompute
-    for (const k in j.v) { _pitVint[k] = { tk: j.v[k].tk, gid: Int32Array.from(j.v[k].g) }; }
-  } catch (e) { /* private mode or corrupt entry: compute in memory instead */ }
-}
-function _pitSaveStore() {
-  try {
-    const v = {};
-    for (const k in _pitVint) { v[k] = { tk: _pitVint[k].tk, g: Array.from(_pitVint[k].gid) }; }
-    localStorage.setItem(PIT_LSKEY, JSON.stringify({ look: PIT_LOOK, stride: PIT_STRIDE, v }));
-  } catch (e) { $("status").textContent = "\u00f7 cluster (PIT): vintages ready but NOT saved to disk (storage full) \u2014 they will be recomputed after a refresh"; }
-}
-function _pitTimeline(t, N) {                      // the stock's peer set at each vintage: leave-one-out, and CARRIED FORWARD when a vintage cannot
-  const out = [];                                  // cluster it (an older peer set is still causal; a newer one never is)
-  let prev = null;
-  for (const v of _pitGrid(N)) {
-    const U = _pitVint[_pitKey(v - PIT_LOOK + 1, v)];
-    if (!U) { break; }                             // the grid is ground oldest-first, so a hole means "not computed yet" — the series is a valid PREFIX
-    let members = null, note = "cluster";
-    const ti = U.tk.indexOf(t);
-    if (ti >= 0) {
-      const g = U.gid[ti], mem = [];
-      for (let k = 0; k < U.tk.length; k++) { if (U.gid[k] === g && k !== ti) { mem.push(U.tk[k]); } }
-      if (mem.length >= LENS_MIN_PEERS) { members = mem; }      // >= 4 names counting the stock itself — fewer is not a group, it is an accident
-    }
-    if (!members && prev) { members = prev.members; note = "carried from " + prev.date; }
-    if (members) { out.push({ v, date: dates[v], members, note }); prev = { members, date: dates[v] }; }
-  }
-  return out;
-}
-function _pitFit(rs, rp, a, b, look, minN, betaOut, rrOut) {   // PURE rolling OLS: beta fitted on [t-look, t-1] (STRICTLY past), residual return at t.
-  for (let t = a; t <= b; t++) {                               // Extracted so rigged cases can pin it — peers flat => residual is the stock exactly;
-    let sxy = 0, sxx = 0, n = 0;                               // stock == k x peers => beta k and residual 0.
-    for (let i = Math.max(1, t - look); i < t; i++) {
-      const x = rp[i], y = rs[i];
-      if (x == null || y == null) { continue; }
-      sxy += x * y; sxx += x * x; n++;
-    }
-    if (n < minN) { continue; }                                // too little past to fit -> the bar stays null (unknown is not zero)
-    const beta = sxx > 1e-12 ? sxy / sxx : 0;                  // peers did not move at all -> nothing of this bar belongs to them
-    betaOut[t] = beta;
-    if (rs[t] != null && rp[t] != null) { rrOut[t] = rs[t] - beta * rp[t]; }
-  }
-}
-// ===== ÷ PAIRWISE: the stock's own NEIGHBOURHOOD, re-struck every single bar =====
-// have nothing to do with each other, which is how MSFT collects 54 "peers" (187 in the 2020 panic).
-// A neighbourhood cannot chain: every member earns its place against THIS STOCK, pairwise. And because
-// only one ROW of the correlation matrix is needed, it rolls incrementally (add the entering bar, drop
-// the leaving one) — O(members) per bar, so per-bar membership is CHEAPER than the monthly vintage grid
-// it replaces, no cache and no cold grind. Causality is unchanged: every window ends at i-1.
-// Peers are WEIGHTED BY CORRELATION rather than counted in/out, so a name drifting across the cut
-// contributes ~0 instead of making the composite jump, and 0.53 evidence outranks 0.39 evidence.
-const _pairSeries = {}, _egoCache = {};
-function egoNeighbors(t, at) {                     // ONE stock's neighbourhood AS OF bar `at` — the exact set ÷pairwise has in force at that bar
-  const N = dates.length, W = LENS_LOOK, hi = Math.min(N - 1, at) - 1, lo = hi - W + 1;   // window ENDS AT at-1, matching the lens bar-for-bar: the map and the chart must never name different peers for the same date
-  if (lo < 1) { return null; }
-  const ck = t + "|" + lo + "|" + hi + "|" + stocks.length;
-  if (_egoCache[ck]) { return _egoCache[ck]; }
-  const self = INSTR[t] || stocks.find(s => s.t === t);
-  if (!self || !self.px) { return null; }
-  const cand = stocks.filter(s => s.px && s.t !== t);
-  const mkt = new Float64Array(N), rself = new Float64Array(N).fill(NaN), rc = [];
-  for (const s of cand) { const r = new Float64Array(N).fill(NaN); for (let i = lo; i <= hi; i++) { const a = s.px[i - 1], b = s.px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } } rc.push(r); }
-  for (let i = lo; i <= hi; i++) { let s2 = 0, c = 0; for (const r of rc) { if (r[i] === r[i]) { s2 += r[i]; c++; } } mkt[i] = c ? s2 / c : 0; }
-  for (let i = lo; i <= hi; i++) { const a = self.px[i - 1], b = self.px[i]; if (a > 0 && b > 0) { rself[i] = b / a - 1 - mkt[i]; } }
-  const out = [];
-  for (let k = 0; k < cand.length; k++) {
-    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, n = 0;
-    for (let i = lo; i <= hi; i++) {
-      const x = rself[i], v = rc[k][i];
-      if (x !== x || v !== v) { continue; }
-      const y = v - mkt[i];
-      sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; n++;
-    }
-    if (n < CLU_MIN_OVERLAP) { continue; }
-    const cov = n * sxy - sx * sy, vx = n * sxx - sx * sx, vy = n * syy - sy * sy;
-    const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
-    if (c2 >= PAIR_CUT) { out.push({ t: cand[k].t, c: c2 }); }
-  }
-  out.sort((a, b) => b.c - a.c);
-  const res = { focus: t, at: hi, lo, list: out, wlbl: dates[lo] + " → " + dates[hi] };
-  _egoCache[ck] = res; return res;
-}
-function _pairInst(base, t) {
-  const N = base.px.length, W = LENS_LOOK;
-  const rs = new Array(N).fill(null);
-  for (let i = 1; i < N; i++) { const a = base.px[i - 1], b = base.px[i]; if (a > 0 && b > 0) { rs[i] = b / a - 1; } }
-  const peers = [], praw = [];                     // candidate universe: S&P members other than the stock itself (leave-one-out is structural here)
-  for (const st of stocks) { if (st.px && st.t !== t) { peers.push(st.t); praw.push(st.px); } }
-  const M = peers.length;
-  if (M < 20) { return null; }
-  const mkt = new Float64Array(N);                 // market factor = the cross-sectional mean move; correlations are measured on what SURVIVES it, so "co-moves" never just means "both are stocks"
-  const rk = [];                                   // per-peer RAW returns (the composite subtracts the real tide, market included — the beta sets the dose)
-  for (let k = 0; k < M; k++) {
-    const px = praw[k], r = new Float64Array(N).fill(NaN);
-    for (let i = 1; i < N; i++) { const a = px[i - 1], b = px[i]; if (a > 0 && b > 0) { r[i] = b / a - 1; } }
-    rk.push(r);
-  }
-  for (let i = 1; i < N; i++) { let s2 = 0, c = 0; for (let k = 0; k < M; k++) { const v = rk[k][i]; if (v === v) { s2 += v; c++; } } mkt[i] = c ? s2 / c : 0; }
-  const Sx = new Float64Array(M), Sy = new Float64Array(M), Sxx = new Float64Array(M), Syy = new Float64Array(M), Sxy = new Float64Array(M), nn = new Int32Array(M);
-  const acc = (i, sign) => {                       // add/remove ONE bar from every pair's running sums; a pair only counts a bar where BOTH names traded
-    if (i < 1 || i >= N || rs[i] == null) { return; }
-    const x = rs[i] - mkt[i];
-    for (let k = 0; k < M; k++) {
-      const v = rk[k][i]; if (v !== v) { continue; }
-      const y = v - mkt[i];
-      Sx[k] += sign * x; Sy[k] += sign * y; Sxx[k] += sign * x * x; Syy[k] += sign * y * y; Sxy[k] += sign * x * y; nn[k] += sign;
-    }
-  };
-  const rp = new Array(N).fill(null), nAt = new Int16Array(N), wsum = new Float64Array(M);
-  let latest = null;
-  for (let i = 1; i < N; i++) {
-    acc(i - 1, +1); acc(i - 1 - W, -1);             // the window is [i-W, i-1]: bar i never helps choose its own peers
-    let sw = 0, sr = 0, cnt = 0, top = null;
-    for (let k = 0; k < M; k++) {
-      const n2 = nn[k];
-      if (n2 < CLU_MIN_OVERLAP) { wsum[k] = 0; continue; }
-      const cov = n2 * Sxy[k] - Sx[k] * Sy[k], vx = n2 * Sxx[k] - Sx[k] * Sx[k], vy = n2 * Syy[k] - Sy[k] * Sy[k];
-      const c2 = (vx > 1e-18 && vy > 1e-18) ? cov / Math.sqrt(vx * vy) : 0;
-      const w = c2 >= PAIR_CUT ? c2 : 0;            // below the bar contributes NOTHING; at the bar it contributes almost nothing (no flicker on a name straddling it)
-      wsum[k] = w;
-      if (w > 0) { cnt++; const rv = rk[k][i]; if (rv === rv) { sw += w; sr += w * rv; } }
-    }
-    nAt[i] = cnt;
-    if (cnt >= LENS_MIN_PEERS && sw > 0) { rp[i] = sr / sw; }   // fewer than LENS_MIN_PEERS co-movers -> the bar has NO measurable crowd, and stays null rather than guessing
-    if (i === N - 1) {                              // remember the newest neighbourhood for the badge, with its evidence
-      top = [];
-      for (let k = 0; k < M; k++) { if (wsum[k] > 0) { top.push({ t: peers[k], c: wsum[k] }); } }
-      top.sort((a2, b2) => b2.c - a2.c);
-      latest = top;
-    }
-  }
-  const rr = new Array(N).fill(null), betaAt = new Array(N).fill(null);
-  _pitFit(rs, rp, 1, N - 1, W, LENS_MIN_FIT, betaAt, rr);   // the SAME rolling OLS the other PIT lenses use — one fit routine, one causality guarantee
-  let first = -1;
-  for (let i = 1; i < N; i++) { if (rr[i] != null) { first = i; break; } }
-  if (first < 1) { return null; }
-  const px = new Array(N).fill(null);
-  let v = base.px[first - 1];
-  px[first - 1] = v;
-  for (let i = first; i < N; i++) { if (rr[i] != null) { v *= (1 + rr[i]); px[i] = v; } }   // a bar with no measurable crowd is LEFT NULL (the line breaks) — never carried flat
-  let lb = null;
-  for (let i = N - 1; i >= 0; i--) { if (betaAt[i] != null) { lb = betaAt[i]; break; } }
-  return { ...base, px, o: undefined, h: undefined, l: undefined, vw: undefined,
-           own: "rpair", _raw: base, betas: [lb == null ? "?" : +lb.toFixed(2)],
-           pair: { cut: PAIR_CUT, look: W, first, nAt, betaAt, latest: latest || [] } };
-}
-function _pitInst(base, t) {                       // the drawn series: residual daily returns compounded, anchored on a REAL price
-  const N = base.px.length, tl = _pitTimeline(t, N);
-  if (!tl.length) { return null; }
-  const rs = new Array(N).fill(null);
-  for (let i = 1; i < N; i++) { const a = base.px[i - 1], b = base.px[i]; if (a > 0 && b > 0) { rs[i] = b / a - 1; } }
-  const rr = new Array(N).fill(null), betaAt = new Array(N).fill(null), vintOf = new Int32Array(N).fill(-1);
-  for (let k = 0; k < tl.length; k++) {
-    const seg = tl[k], a = seg.v + 1, b = (k + 1 < tl.length ? tl[k + 1].v : N - 1);   // a vintage governs the bars STRICTLY AFTER its own window
-    if (a > b) { continue; }
-    const insts = seg.members.map(m => INSTR[m]).filter(x => x && x.px);
-    if (insts.length < 2) { continue; }
-    const rp = new Array(N).fill(null);            // this vintage's peer composite, back far enough to fit beta at the segment's first bar
-    for (let i = Math.max(1, a - PIT_LOOK); i <= b; i++) {
-      let s2 = 0, c = 0;
-      for (const x of insts) { const p0 = x.px[i - 1], p1 = x.px[i]; if (p0 > 0 && p1 > 0) { s2 += p1 / p0 - 1; c++; } }
-      if (c >= 2) { rp[i] = s2 / c; }
-    }
-    _pitFit(rs, rp, a, b, PIT_LOOK, LENS_MIN_FIT, betaAt, rr);
-    for (let i = a; i <= b; i++) { vintOf[i] = k; }
-  }
-  let first = -1;
-  for (let i = 1; i < N; i++) { if (rr[i] != null) { first = i; break; } }
-  if (first < 1) { return null; }
-  const px = new Array(N).fill(null);
-  let v = base.px[first - 1];                      // anchored on the real price of the bar before the first residual — the level is a real dollar figure
-  px[first - 1] = v;
-  let gaps = 0;
-  for (let i = first; i < N; i++) {
-    if (rr[i] != null) { v *= (1 + rr[i]); px[i] = v; }
-    else if (base.px[i] != null) { gaps++; }       // a bar whose tide we cannot strip is LEFT NULL (the line breaks) rather than carried flat
-  }
-  let lb = null;
-  for (let i = N - 1; i >= 0; i--) { if (betaAt[i] != null) { lb = betaAt[i]; break; } }
-  const last = tl[tl.length - 1];
-  return { ...base, px, o: undefined, h: undefined, l: undefined, vw: undefined,   // closes only — a residual has no honest intrabar extremes
-           own: "rclu", _raw: base, betas: [lb == null ? "?" : +lb.toFixed(2)],
-           clu: { members: last.members, date: last.date, note: last.note, v: last.v },
-           pit: { look: PIT_LOOK, stride: PIT_STRIDE, first, gaps, vints: tl, vintOf, betaAt } };
-}
-function _pitPlaceholder(base, why) {               // while the first vintages grind: the RAW closes as a line, never candles (a shape swap mid-compute
-  const k = base.t + "|" + base.px.length + "|" + (why || "");   // is exactly the flicker that got rejected), badge and status both saying what is missing
-  if (!_pitPend[k]) { _pitPend[k] = { ...base, o: undefined, h: undefined, l: undefined, vw: undefined, own: "rclu", pitPending: why || "grinding" }; }
-  return _pitPend[k];                              // why="nomember": there is nothing to wait for, and saying "measuring…" forever would be a lie
-}
-function _pitHave(N) {                             // how many LEADING vintages of the grid are ready (the series is always a valid oldest-first prefix)
-  let have = 0;
-  for (const v of _pitGrid(N)) { if (_pitVint[_pitKey(v - PIT_LOOK + 1, v)]) { have++; } else { break; } }
-  return have;
-}
-function _pitEnsure() {                            // grind the missing vintages OLDEST-FIRST, one per tick so the UI keeps breathing; then persist
-  _pitLoadStore();
-  const N = dates.length, grid = _pitGrid(N);
-  const missing = grid.filter(v => !_pitVint[_pitKey(v - PIT_LOOK + 1, v)]);
-  _pitState.total = grid.length; _pitState.done = grid.length - missing.length;
-  if (!missing.length || _pitState.busy) { return; }
-  _pitState.busy = true;
-  const step = () => {
-    if (!missing.length) {
-      _pitState.busy = false; _pitSaveStore();
-      $("status").textContent = "\u00f7 cluster (PIT): " + _pitState.total + " peer vintages ready \u00b7 cached, so this is a one-time cost";
-      _stockKey = ""; render(); return;
-    }
-    const budget = performance.now() + 220;        // BATCH to a time budget, not one-per-tick: a BACKGROUND tab throttles setTimeout to ~1/second, so
-    let last = null;                               // per-tick grinding crawled to 1 vintage/sec there (caught while verifying in an unfronted pane)
-    while (missing.length && performance.now() < budget) {
-      const v = missing.shift(), wa = v - PIT_LOOK + 1;
-      const U = _clusterUniverse(wa, v);
-      _pitVint[_pitKey(wa, v)] = U ? { tk: U.tk, gid: U.gid } : { tk: [], gid: new Int32Array(0) };
-      _pitState.done++; last = v;
-    }
-    $("status").textContent = "\u00f7 cluster (PIT): measuring peer vintage " + _pitState.done + "/" + _pitState.total + (last != null ? " (" + dates[last] + ")" : "") + " \u2014 the chart fills in as they land";
-    _stockKey = ""; render();                      // the line grows left-to-right while it works; bars already drawn never change
-    setTimeout(step, 0);
-  };
-  setTimeout(step, 0);
-}
-function _pitBadge(inst) {                         // what the ÷ badge says for this mode
-  if (inst.pitPending === "nomember") { return "cluster (PIT) \u00b7 NO peer group \u2014 " + inst.t + " is outside the members-only universe \u00b7 showing raw closes"; }
-  if (inst.pitPending) { return "cluster (PIT) \u00b7 measuring vintages " + _pitState.done + "/" + _pitState.total + "\u2026"; }
-  const c = inst.clu, part = inst.pit && _pitState.busy ? " \u00b7 " + _pitState.done + "/" + _pitState.total : "";
-  return "cluster (PIT " + PIT_LOOK + "d) \u03b2" + (inst.betas || [""])[0] + " \u00b7 " + (c ? c.members.length + " peers @ " + c.date.slice(2) : "?") + part;
-}
-function _pitBadgeTitle(inst) {
-  if (inst.pitPending === "nomember") { return " \u00f7 cluster discovers peers by clustering the S&P 500 members only (ETFs and baskets are factors, not peers), so a non-member has no peer group to divide out. The RAW closes are drawn instead \u2014 nothing is being hidden or waited for."; }
-  if (!inst.pit) { return " Peer vintages are still being measured \u2014 the RAW close line is showing meanwhile (never candles: the shape must not swap under you)."; }
-  const c = inst.clu, p = inst.pit;
-  return " POINT-IN-TIME peers: every bar uses the newest clustering vintage measured STRICTLY BEFORE it \u2014 a " + p.look
-    + "-session lens re-struck every " + p.stride + " sessions. Panning therefore cannot change a single value, and no bar sees its own future."
-    + " Vintages in force: " + p.vints.length + " \u00b7 series starts " + dates[p.first] + (p.gaps ? " \u00b7 " + p.gaps + " bar(s) with no measurable peer composite (drawn as gaps)" : "")
-    + " \u00b7 latest vintage " + c.date + " (" + c.note + "): " + c.members.join(" ")
-    + " \u2014 BOUND: the universe clustered at every vintage is TODAY'S S&P 500 membership, so names that have since left the index are missing from old vintages. That is survivorship, and it is a property of the dataset, not of this construction.";
-}
-function _pairBadge(inst) {                        // the badge names TODAY's neighbourhood and says so — the per-bar count lives in the crosshair, because membership here changes every session
-  const p = inst.pair, n = p.latest.length;
-  return "pairwise ≥" + p.cut.toFixed(2) + " · " + n + " co-mover" + (n === 1 ? "" : "s") + " today · β" + (inst.betas || ["?"])[0];
-}
-function _pairBadgeTitle(inst) {
-  const p = inst.pair, top = p.latest.slice(0, 14).map(x => x.t + " " + x.c.toFixed(2)).join(" ");
-  return " ÷ PAIRWISE: this stock's OWN neighbourhood, not a cluster. A name joins only by correlating ≥ " + p.cut.toFixed(2)
-    + " with THIS STOCK over the trailing " + p.look + " sessions ending the day before the bar — no chaining, so an unrelated name can never arrive via a mutual friend."
-    + " Peers are WEIGHTED BY their correlation, so a name drifting across the cut contributes ~0 instead of jerking the line, and stronger evidence counts for more."
-    + " Membership is re-struck EVERY BAR: hover any bar for the count in force there. A bar with fewer than " + LENS_MIN_PEERS + " co-movers is drawn as a GAP, never guessed."
-    + " Series starts " + dates[p.first] + ". Today: " + (top || "none") + "."
-    + " — BOUNDS: the candidate universe is TODAY'S S&P 500 membership (survivorship, same as every other lens here), and the " + p.cut.toFixed(2)
-    + " cut is a JUDGMENT inherited from the map's edge threshold — it decides what gets subtracted, so it is the first thing a sensitivity sweep should test.";
+  return ` <span ${S} title="${title.replace(/"/g, "&quot;")}">÷ ${text} · own moves</span>`;
 }
 function ownModeKind() { const el = $("ownMode"); if (el && !el.value) { el.value = "raw"; } return el && el.value !== "raw" ? el.value : null; }   // a saved view naming a REMOVED lens (÷sector/÷subsector) leaves the select blank — land it on raw rather than showing an empty box
 function chartable(tk) {                           // can the chart show tk? A loaded record (its candles come from /candles by ticker), or a ⌀ synthetic group (identity only — its candles come from /candles?group= server-computed). The ONE predicate for "the chart can draw this" — the render gate, the panel-open rule and drawStock's guard all read it.
   const s = tk ? INSTR[tk] : null;
   return !!(s && (s.px || s.synth));
-}
-function chartInst(t) {                            // the chart's INSTRUMENT: metadata (name/sector/earn/eps) + the daily context the ÷ lenses divide (INSTR = the survivorship-masked member series; the CANDLES the panes draw come from /candles, not from here). The ÷ lenses' client math is the deferred indicator layer — it moves server-side with the rest.
-  const base = INSTR[t];
-  const kind = ownModeKind();
-  if (base && base.px && kind && !isIntraday()) {  // intraday stays raw: dividing daily benchmarks into minute bars would fake precision; a synthetic group has no client series to divide (its candles are server-computed)
-    if (kind === "rclu") {                         // POINT-IN-TIME peers: a FIXED piece of history. No stockView anywhere in this branch — that
-      const N = base.px.length;                    // absence IS the feature; the old branch keyed everything on the viewed window and re-ground
-      _pitEnsure();                                // the whole curve on every drag.
-      const have = _pitHave(N);
-      const ck = "pit|" + t + "|" + _pitFP() + "|" + N + "|" + have;   // `have` in the key: a growing prefix is a new series, a pan is not
-      if (_pitSeries[ck]) { return _pitSeries[ck]; }
-      const own = have ? _pitInst(base, t) : null;
-      if (own) { _pitSeries[ck] = own; return own; }
-      const noMember = have && !stocks.some(x => x.t === t);
-      if (noMember) { $("status").textContent = t + " is not an S&P 500 member \u2014 \u00f7 cluster measures peers over a members-only universe, so it has no peer group"; }
-      return _pitPlaceholder(base, noMember ? "nomember" : "grinding");
-    }
-    if (kind === "rpair") {                          // the stock's own neighbourhood, re-struck per bar. No vintage grid, no cache to warm — the whole
-      const N = base.px.length;                      // series is one incremental pass, so the key is just identity + data shape (no window: panning cannot touch it)
-      const ck = "pair|" + t + "|" + _pitFP() + "|" + N + "|" + PAIR_CUT;
-      if (_pairSeries[ck]) { return _pairSeries[ck]; }
-      const own = _pairInst(base, t);
-      if (own) { _pairSeries[ck] = own; return own; }
-      $("status").textContent = t + ": ÷ pairwise found no co-mover above " + PAIR_CUT.toFixed(2) + " anywhere in its history — showing raw closes (32 of ~495 names have no genuine co-mover in a typical window; that is a fact about the name, not a failure)";
-      return base;
-    }
-    const own = ownInst(base, kind);
-    if (own) { return own; }
-  }
-  return base;
 }
 function earnLine(rec, react) {                  // PURE formatter: one earnings record (an earnBarsFor row, or null) -> the crosshair hover line. Extracted from the render closure so rigged records are selftest-able. THE DOCTRINE LIVES HERE: every absence is EXPLAINED, never silently omitted (no EPS -> why; no P/E -> loss-making / split-mix / TTM incomplete) — the NOW report proved a naked marker reads as "earnings missing".
   const fmtNI = v => (Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "B" : (v / 1e6).toFixed(0) + "M");
@@ -3518,7 +2955,7 @@ function chartFloor(t) {                         // the stock's FIRST bar (globa
 }
 function dataFloor() {                           // the shown stock's first bar of data — from its candles, never from the membership-masked INSTR (sectors mode: SPY & the ETFs are full-history, floor = 0). Unknown (candles still landing) reads as the calendar start; the render that needs the wall is waiting on the same candles, so nothing is drawn against the provisional value
   if (typeof sectorsMode !== "undefined" && sectorsMode) { return 0; }
-  const f = selectedTicker ? chartFloor(selectedTicker) : null;   // RAW candles, never chartInst(): a ÷ lens's warm-up nulls must not move the time-wall (the stock's life is the stock's; the division is a view of it)
+  const f = selectedTicker ? chartFloor(selectedTicker) : null;   // RAW candles, never the ÷ entry: a ÷ lens's warm-up nulls must not move the time-wall (the stock's life is the stock's; the division is a view of it)
   return f == null ? 0 : Math.max(0, f);
 }
 function bEdgeMin(span, lim) {
@@ -4337,206 +3774,37 @@ function _ensureEdges() {                          // lazy one-shot: the server 
 let _graphSim = { key: "", pos: new Map() };
 
 // --- CO-MOVEMENT MAP: the residual-correlation clustering as a dock tab ---------------------------
-// Structure over the last ~2 years: daily log
-// returns, the MARKET FACTOR removed (each day's equal-weight mean subtracted), pairwise residual
-// correlation, clusters by weighted label propagation, positions by an anchored force layout with a
-// per-step displacement cap (uncapped, the layout oscillated into a hairball — measured, not assumed).
-// Static by design: it does NOT ride the cursor — it answers "who moves with whom", not "when".
-// Compute is lazy (first open), chunked so the app never freezes, cached per session.
+// The STRUCTURE is the SERVER's (viz/comove.py, /comove?wa&wb):
+// daily log returns over the window, the MARKET FACTOR removed (each day's equal-weight mean subtracted),
+// pairwise residual correlation, average-linkage clusters at two cuts (broad / tight cores) + Louvain
+// communities on the pairwise graph, medoid names, the drawing edges, the colored anchor angles. The browser
+// CHOOSES the window (comoveWindow), fetches the structure, and does only RENDERING here: the anchored force
+// layout with a per-step displacement cap (uncapped, the layout oscillated into a hairball — measured, not
+// assumed), the screen fit, hover / find / zoom. Static by design: it does NOT ride the cursor — it answers
+// "who moves with whom", not "when". (The JS twin of the structure — _cmvCompute / cmvMedoid / _cmvLouvain —
+// was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
 let _cmv = { key: "", state: "idle", nodes: null, C: null, M: 0, iter: 0, hover: -1 };
 let _mapSub = false;                               // treemap empirical subsectors: divide each GICS sector by the co-move clusters (the Finviz industry level, but measured from the tape; persisted)
 const CMV_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];   // validated (CVD-safe on the dark surface) — fixed order, never cycled
-function cmvMedoid(g, C, M) {                      // PURE: the member with the highest mean correlation to its groupmates — the group's measured
-  let med = g[0], avg = -2;
-  for (const k of g) {
-    let s = 0;
-    for (const j of g) { if (j !== k) { s += C[k * M + j]; } }
-    const a = g.length > 1 ? s / (g.length - 1) : 0;
-    if (a > avg) { avg = a; med = k; }
-  }
-  return { med, avg };
-}
-function _cmvLouvain(C, M, cut, res) {
-  const adj = Array.from({ length: M }, () => new Map());   // drove this: 238 of 495 names sat in "other" while 213 of them had real co-movers (median 6 each,
-  let m2 = 0;                                     // 3790 grey-to-grey edges vs 552 into colored clusters) — average-linkage demands a name clear the bar
-  for (let a = 0; a < M; a++) {                   // against a WHOLE group's average, so locally-tied names fall out. Modularity admits by ACTUAL ties and
-    for (let b = a + 1; b < M; b++) {             // resists chaining (a community needs MORE internal weight than chance — one bridge cannot fuse two groups).
-      const w = C[a * M + b];                     // Determinism is load-bearing: fixed visit order, ties to the lowest community id, strict-gain moves only —
-      if (w >= cut) { adj[a].set(b, w); adj[b].set(a, w); m2 += 2 * w; }   // the same window must give the SAME partition on both machines, every run.
-    }
-  }
-  const out = new Int32Array(M).fill(-1);
-  if (!m2) { return out; }
-  let members = [], A = [], selfW = [];           // current super-graph: members per node, adjacency, self-loop weight
-  for (let k = 0; k < M; k++) { members.push([k]); A.push(adj[k]); selfW.push(0); }
-  for (;;) {
-    const n = A.length, deg = new Float64Array(n), comm = new Int32Array(n);
-    for (let k = 0; k < n; k++) { let d = selfW[k]; for (const w of A[k].values()) { d += w; } deg[k] = d; comm[k] = k; }
-    const commDeg = Float64Array.from(deg);
-    let movedAny = false, moved = true, guard = 0;
-    while (moved && guard++ < 200) {
-      moved = false;
-      for (let k = 0; k < n; k++) {               // FIXED ascending order — no randomness, ever
-        if (!A[k].size) { continue; }
-        const cur = comm[k];
-        commDeg[cur] -= deg[k];
-        const wTo = new Map(); wTo.set(cur, 0);
-        for (const [j, w] of A[k]) { const c = comm[j]; wTo.set(c, (wTo.get(c) || 0) + w); }
-        let best = cur, bestGain = (wTo.get(cur) || 0) - res * deg[k] * commDeg[cur] / m2;
-        const cands = [...wTo.keys()].sort((x, y) => x - y);   // ties break to the LOWEST community id — deterministic
-        for (const c of cands) {
-          if (c === cur) { continue; }
-          const g = wTo.get(c) - res * deg[k] * commDeg[c] / m2;
-          if (g > bestGain + 1e-12) { bestGain = g; best = c; }
-        }
-        comm[k] = best; commDeg[best] += deg[k];
-        if (best !== cur) { moved = true; movedAny = true; }
-      }
-    }
-    if (!movedAny) { break; }                     // no move at this level -> the partition is final
-    const remap = new Map(); let nc = 0;          // aggregate communities into super-nodes (ids compacted in first-seen = ascending order)
-    for (let k = 0; k < n; k++) { if (!remap.has(comm[k])) { remap.set(comm[k], nc++); } }
-    const nm = Array.from({ length: nc }, () => []), nA = Array.from({ length: nc }, () => new Map()), nSelf = new Float64Array(nc);
-    for (let k = 0; k < n; k++) {
-      const c = remap.get(comm[k]);
-      nm[c].push(...members[k]); nSelf[c] += selfW[k];
-      for (const [j, w] of A[k]) {
-        const cj = remap.get(comm[j]);
-        if (cj === c) { nSelf[c] += w / 2; }      // internal edge counted from both ends -> /2
-        else { nA[c].set(cj, (nA[c].get(cj) || 0) + w); }
-      }
-    }
-    members = nm; A = nA; selfW = Array.from(nSelf);
-    if (members.length === n) { break; }          // aggregation made no progress -> stop
-  }
-  members.sort((x, y) => y.length - x.length);    // size-desc ids, so community 0 is the biggest — stable ordering for naming
-  members.forEach((g, ci) => { for (const k of g) { out[k] = ci; } });
-  return out;
-}
-function _cmvCompute(wa, wb) {                     // heavy part 1: residual correlation matrix over [wa..wb] (typed arrays, ~1-2s once)
-  const T = wb - wa;
-  const keep = [], rows = [];
-  const uni = stocks.slice();                     // S&P MEMBERS ONLY — extras (watchlist ETFs and foreign names) are out of the clustering entirely, same rule as the ÷cluster benchmark ("just sp500 companies")
-  const gate = Math.max(40, Math.min(126, Math.floor(T * 0.8)));   // enough of THIS window to correlate honestly (2y window -> the old 126; a 6M window -> ~100)
-  for (const s of uni) {
-    if (!s.px || !s.shares) { continue; }
-    const r = new Float64Array(T); let fin = 0;
-    for (let i = wa + 1; i <= wb; i++) {
-      const a = s.px[i - 1], b = s.px[i];
-      if (a > 0 && b > 0) { r[i - wa - 1] = Math.log(b / a); fin++; } else { r[i - wa - 1] = NaN; }
-    }
-    if (fin >= gate) { keep.push(s); rows.push(r); }
-  }
-  const M = keep.length;
-  const mkt = new Float64Array(T);
-  for (let t = 0; t < T; t++) { let sm = 0, c = 0; for (let k = 0; k < M; k++) { const v = rows[k][t]; if (isFinite(v)) { sm += v; c++; } } mkt[t] = c ? sm / c : 0; }
-  const Z = [], NF = [];
-  for (let k = 0; k < M; k++) {
-    const r = rows[k], o = new Float64Array(T), m = new Uint8Array(T);
-    let mu = 0, c = 0;
-    for (let t = 0; t < T; t++) { if (isFinite(r[t])) { o[t] = r[t] - mkt[t]; m[t] = 1; mu += o[t]; c++; } }
-    mu /= c; let sd = 0;
-    for (let t = 0; t < T; t++) { if (m[t]) { sd += (o[t] - mu) * (o[t] - mu); } }
-    sd = Math.sqrt(sd / c) || 1;
-    for (let t = 0; t < T; t++) { o[t] = m[t] ? (o[t] - mu) / sd : 0; }
-    Z.push(o); NF.push(m);
-  }
-  const C = new Float32Array(M * M);
-  for (let a = 0; a < M; a++) {
-    C[a * M + a] = 1;
-    const za = Z[a], ma = NF[a];
-    for (let b = a + 1; b < M; b++) {
-      const zb = Z[b], mb = NF[b];
-      let dot = 0, n2 = 0;
-      for (let t = 0; t < T; t++) { dot += za[t] * zb[t]; n2 += ma[t] & mb[t]; }
-      const cc = n2 >= 40 ? Math.max(-1, Math.min(1, dot / n2)) : 0;   // thin overlap refuses to vote (and the divisor is a NUMBER — the boolean-matmul lesson)
-      C[a * M + b] = cc; C[b * M + a] = cc;
-    }
-  }
-  // clusters: TRUE average-linkage hierarchical clustering (Lance-Williams), cut at 1-corr = 0.80 —
-  // the label-propagation stand-in smeared travel/pharma/defense into mega-blobs ("looks much better
-  // than the one in the app"); this is the same algorithm the offline scipy pass ran, ported.
-  const DM = new Float32Array(M * M);
-  for (let a = 0; a < M; a++) { for (let b = 0; b < M; b++) { DM[a * M + b] = 1 - C[a * M + b]; } }
-  const alive = new Uint8Array(M).fill(1), size = new Int32Array(M).fill(1);
-  const members = Array.from({ length: M }, (_, k) => [k]);
-  let tightM = null;                               // the TIGHT partition: a second cut of the SAME dendrogram at avg-corr 0.50. Average-linkage
-  for (let step = 0; step < M - 1; step++) {       // min-distance is monotone non-decreasing, so the FIRST merge past 0.50 marks the cut exactly.
-    let ba = -1, bb = -1, bd = CLU_CUT;               // never merge past the cut — stopping early IS the cut
-    for (let a = 0; a < M; a++) {
-      if (!alive[a]) { continue; }
-      for (let b = a + 1; b < M; b++) { if (alive[b] && DM[a * M + b] < bd) { bd = DM[a * M + b]; ba = a; bb = b; } }
-    }
-    if (tightM == null && (ba < 0 || bd > CLU_TIGHT)) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
-    if (ba < 0) { break; }
-    const na = size[ba], nb2 = size[bb];
-    for (let k = 0; k < M; k++) {                  // Lance-Williams average-linkage update into slot ba
-      if (!alive[k] || k === ba || k === bb) { continue; }
-      const d = (na * DM[ba * M + k] + nb2 * DM[bb * M + k]) / (na + nb2);
-      DM[ba * M + k] = d; DM[k * M + ba] = d;
-    }
-    members[ba] = members[ba].concat(members[bb]); members[bb] = null;
-    size[ba] = na + nb2; alive[bb] = 0;
-  }
-  if (tightM == null) { tightM = []; for (let k = 0; k < M; k++) { if (alive[k] && members[k]) { tightM.push(members[k].slice()); } } }
-  const clusters = [];
-  for (let k = 0; k < M; k++) { if (alive[k] && members[k].length >= CLU_MIN_GROUP) { clusters.push(members[k]); } }
-  clusters.sort((x, y) => y.length - x.length);
-  // the mega-blob rule from the offline map: if the biggest cluster holds >18% of names it is the
-  // rate-sensitive defensive mass — gray it as "other", color the NEXT eight (travel, pharma, defense
-  // and friends become visible territories instead of footnotes)
-  let colorable = clusters;
-  let blobNote = null;
-  if (clusters.length && clusters[0].length > M * CLU_BLOB_SHARE) { blobNote = clusters[0]; colorable = clusters.slice(1); }
-  // Naming: the group's representative is EARNED FROM THE MATRIX \u2014 the medoid, the member with the
-  // highest mean correlation to its groupmates. It was the biggest MARKET CAP until 2026-08-07
-  // ("don't depend on pre-information like msft as biggest market cap... the one which has highest
-  // correlation with the group"): 'IBM group' meant IBM-was-the-biggest, not IBM-was-the-center.
-  // The label carries its own evidence: "CRM group \u00b7 0.71 (9)" = 9 names averaging 0.71 to CRM.
-  const cId = new Int16Array(M).fill(-1), cName = [];
-  colorable.slice(0, CMV_COLORS.length).forEach((g, gi) => {
-    const { med, avg } = cmvMedoid(g, C, M);
-    cName.push(keep[med].t + " group \u00b7 " + avg.toFixed(2) + " (" + g.length + ")");
-    for (const k of g) { cId[k] = gi; }
+const CMV_KEEP = 6;                                // served structures kept in the browser (each carries an M×M float32 matrix, ~1MB): the pane's window, the treemap's, a few scrub positions under `sync windows` — older ones dropped
+const _cmvS = lazyStore(                           // THE co-move source: /comove?wa=&wb= per window (the server caches per dataset+window on disk); C_b64 = the row-major float32 matrix bytes -> a Float32Array, exactly the typed array the JS built
+  (wa, wb) => "/comove?wa=" + wa + "&wb=" + wb,
+  d => ({ M: d.M, T: d.T, gate: d.gate, nodes: d.nodes, edges: d.edges, C: new Float32Array(Uint8Array.from(atob(d.C_b64), ch => ch.charCodeAt(0)).buffer), cName: d.cName, tName: d.tName, mName: d.mName, ncol: d.ncol, ms: d.ms }),
+  (wa, wb) => { if (_cmv.wa === wa && _cmv.wb === wb && !_cmv.nodes) { _cmvSeed(); } _cmvRepaint(); });   // the pane that asked adopts it the moment it lands (nothing else could have re-keyed it meanwhile — a window change replaces _cmv wholesale)
+function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
+function _cmvSeed() {                              // adopt the served structure for _cmv's window as this pane's LAYOUT state: nodes seeded at the server's anchor angles (colored clusters on a circle) — the gray nodes at random angles near the middle (Math.random is presentation, not a derivation), then the force layout settles them. false while it is still in flight / errored (the pane says which)
+  const e = _cmvS.ensure(_cmv.wa, _cmv.wb);
+  if (e.loading) { _cmv.err = null; return false; }
+  if (e.err) { _cmv.err = e.err; return false; }
+  const nodes = e.nodes.map(p => {
+    const th = p.ax == null ? Math.random() * 2 * Math.PI : null;
+    const ax = p.ax != null ? p.ax : Math.cos(th) * 60, ay = p.ay != null ? p.ay : Math.sin(th) * 60;
+    return { t: p.t, k: p.k, gi: p.gi, ti: p.ti, mi: p.mi, mcap: p.mcap, ax, ay, x: ax + (Math.random() - 0.5) * 110, y: ay + (Math.random() - 0.5) * 110 };
   });
-  const tId = new Int16Array(M).fill(-1), tName = [];   // tight cores (avg-corr \u2265 0.50), medoid-named the same way; pairs count (a 2-name core is real)
-  tightM.filter(g => g.length >= 2).sort((x, y) => y.length - x.length).forEach(g => {
-    const { med, avg } = cmvMedoid(g, C, M);
-    tName.push(keep[med].t + " group \u00b7 " + avg.toFixed(2) + " (" + g.length + ")");
-    const ti = tName.length - 1;
-    for (const k of g) { tId[k] = ti; }
-  });
-  // edges for DRAWING: strong pairs + every node top-2 (nobody floats unexplained)
-  const eSet = new Set();
-  for (let a = 0; a < M; a++) { for (let b = a + 1; b < M; b++) { if (C[a * M + b] >= CLU_EDGE) { eSet.add(a * M + b); } } }
-  for (let k = 0; k < M; k++) {
-    const ord = [];
-    for (let j = 0; j < M; j++) { if (j !== k) { ord.push(j); } }
-    ord.sort((x, y) => C[k * M + y] - C[k * M + x]);
-    for (const j of ord.slice(0, 2)) { eSet.add(Math.min(k, j) * M + Math.max(k, j)); }
-  }
-  const edges = [...eSet].map(x => ({ a: Math.floor(x / M), b: x % M, w: C[x] }));
-  const mRaw = _cmvLouvain(C, M, PAIR_CUT, CLU_RESOLUTION);   // COMMUNITIES on the pairwise graph — the third grouping, from ties rather than group averages
-  const mId = new Int16Array(M).fill(-1), mName = [];
-  {
-    const by = new Map();
-    for (let k = 0; k < M; k++) { if (mRaw[k] >= 0) { if (!by.has(mRaw[k])) { by.set(mRaw[k], []); } by.get(mRaw[k]).push(k); } }
-    [...by.values()].filter(g => g.length >= CLU_MIN_GROUP).sort((x, y) => y.length - x.length).forEach(g => {
-      const { med, avg } = cmvMedoid(g, C, M);
-      mName.push(keep[med].t + " group · " + avg.toFixed(2) + " (" + g.length + ")");   // medoid-named, same law as every grouping: never market cap
-      const mi = mName.length - 1;
-      for (const k of g) { mId[k] = mi; }
-    });
-  }
-  // anchored init: colored clusters on a circle, gray near the middle
-  const nodes = keep.map((s, k) => {
-    const gi = cId[k];
-    const th = gi >= 0 ? 2 * Math.PI * gi / Math.max(1, Math.min(colorable.length, CMV_COLORS.length)) : Math.random() * 2 * Math.PI;
-    const rr = gi >= 0 ? 430 : 60;
-    return { t: s.t, s, k, gi, ti: tId[k], mi: mId[k], ax: Math.cos(th) * rr, ay: Math.sin(th) * rr,
-             x: Math.cos(th) * rr + (Math.random() - 0.5) * 110, y: Math.sin(th) * rr + (Math.random() - 0.5) * 110 };
-  });
-  return { nodes, edges, C, M, cName, tName, mName };
+  Object.assign(_cmv, { nodes, edges: e.edges, C: e.C, M: e.M, cName: e.cName, tName: e.tName, mName: e.mName, state: "settling", iter: 0, shaped: false, screen: null, err: null });
+  const keys = Object.keys(_cmvS.map);             // bound the store: the newest CMV_KEEP windows stay
+  for (const k of keys.slice(0, Math.max(0, keys.length - CMV_KEEP))) { if (!_cmvS.map[k].loading) { delete _cmvS.map[k]; } }
+  return true;
 }
 function _cmvTick(st) {                            // heavy part 2: the layout, a few capped iterations per frame — the pane draws itself settling
   const n = st.nodes, M = n.length;
@@ -4591,18 +3859,17 @@ function comoveWindow() {                          // ONE window rule for every 
   }
   return { wa, wb, wlbl, key: "v4|" + wa + "|" + wb + "|" + dates.length + "|" + stocks.length };   // version bump = recompute on upgrade (v4: members-only universe)
 }
-function comoveEnsure() {                          // membership for the current window: compute if stale (async, pan-debounced). Returns "ready"
-  const w = comoveWindow();                        // (nodes match the window) / "stale" (old nodes drawable, new window pending settle) / "computing".
-  if (_cmv.key === w.key) { _cmv.pendKey = null; return _cmv.nodes ? "ready" : "computing"; }
-  const repaint = () => { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } };   // render() reaches both panes; the pane alone repaints itself
+function comoveEnsure() {                          // the structure for the current window: FETCH if stale (the server computes; pan-debounced). Returns "ready"
+  const w = comoveWindow();                        // (nodes match the window) / "stale" (old nodes drawable, new window pending settle) / "computing" (in flight or errored — the pane says which).
+  if (_cmv.key === w.key) { _cmv.pendKey = null; if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? "ready" : "computing"; }
   if (!_cmv.nodes || (_cmv.pendKey === w.key && Date.now() - _cmv.pendAt >= 600)) {   // first ever, or the new window has been stable ~0.6s
     _cmv = { key: w.key, state: "queued", wa: w.wa, wb: w.wb, wlbl: w.wlbl, nodes: null, iter: 0, hover: -1 };
-    setTimeout(() => { const r = _cmvCompute(_cmv.wa, _cmv.wb); Object.assign(_cmv, r, { state: "settling" }); repaint(); }, 30);
-    return "computing";
+    _cmvSeed();                                    // adopts a landed entry at once; otherwise the store fetches and its onLand seeds + repaints
+    return _cmv.nodes ? "ready" : "computing";
   }
-  if (_cmv.pendKey !== w.key) {                    // a PAN mid-flight: keep the old result on screen, settle-check shortly — recomputing per pan frame would thrash
+  if (_cmv.pendKey !== w.key) {                    // a PAN mid-flight: keep the old result on screen, settle-check shortly — refetching per pan frame would thrash
     _cmv.pendKey = w.key; _cmv.pendAt = Date.now();
-    setTimeout(repaint, 700);
+    setTimeout(_cmvRepaint, 700);
   }
   return "stale";
 }
@@ -4611,10 +3878,10 @@ function drawComoveView() {
   if (!W || !H) { return; }                        // parked behind another tab
   comoveEnsure();
   const svg = d3.select(el);
-  if (!_cmv.nodes) {                               // queued/computing and nothing drawable yet (compute + repaint are comoveEnsure's job now)
+  if (!_cmv.nodes) {                               // in flight / errored and nothing drawable yet (fetch + repaint are the store's job) — the pane SAYS which
     svg.selectAll("*").remove();
-    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", "#9aa3ad").attr("font-size", 12)
-       .text("computing residual correlations (~2s)\u2026");
+    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", _cmv.err ? "#f0455a" : "#9aa3ad").attr("font-size", 12)
+       .text(_cmv.err ? "co-move structure: " + _cmv.err : "computing residual correlations on the server (" + (_cmv.wlbl || "") + ")…");
     return;
   }
   if (_cmv.nodes && !_cmv.shaped) {                // reshape the layout to THIS pane's aspect, once: anchors become an ellipse filling the pane instead of a square crushed into it
@@ -4642,7 +3909,7 @@ function drawComoveView() {
     for (let k = 0; k < M; k++) {
       sx[k] = Math.max(8, Math.min(W - 8, ox + (n[k].x - xlo) * sc));
       sy[k] = Math.max(top + 4, Math.min(H - 8, oy + (n[k].y - ylo) * sc));
-      sr[k] = Math.max(1.8, Math.min(11, 2.6 + 1.35 * Math.log10((n[k].s.mcap || 1e9) / 1e9)) * pScale);
+      sr[k] = Math.max(1.8, Math.min(11, 2.6 + 1.35 * Math.log10((n[k].mcap || 1e9) / 1e9)) * pScale);
     }
     const done = _cmv.state === "done";
     for (let pass = 0; pass < (done ? 40 : 4); pass++) {   // full relaxation once settled; a light touch while it is still moving
@@ -4720,10 +3987,12 @@ function drawComoveView() {
   const eg = world.append("g"), ng = world.append("g"), lg = world.append("g"), hg = svg.append("g");   // hg = tooltip, SCREEN space
   const hov = _cmv.hover;
   let rp = null, rpNote = null;                    // the ÷cluster division's ACTUAL peer set,
-  if (ownModeKind() === "rclu" && selectedTicker) {   // gold-outlined on the map (and listed in the header badge's tooltip)
-    const ci = chartInst(selectedTicker);
-    if (ci && ci.own === "rclu" && ci.clu) { rp = { t: selectedTicker, set: new Set(ci.clu.members), n: ci.clu.members.length, date: ci.clu.date }; }   // the peer set IN FORCE (newest vintage) — the chip names its date, so the rings never imply this map's window
-    else if (ci && ci.pitPending) { rpNote = "÷cluster peer vintages still being measured — the rings appear when they land"; }
+  if (ownModeKind() === "rclu" && selectedTicker && INSTR[selectedTicker] && INSTR[selectedTicker].px && !INSTR[selectedTicker].synth) {   // gold-outlined on the map (and listed in the header badge's tooltip)
+    const ce = ensureCandles(selectedTicker, "1D", undefined, undefined, undefined, "rclu");   // the served lens metadata (the same entry the chart's 1D ÷cluster view draws)
+    if (ce.loading) { rpNote = "÷cluster peers of " + selectedTicker + ": computing on the server — the rings appear when they land"; }
+    else if (ce.err) { rpNote = "÷cluster peers of " + selectedTicker + ": " + ce.err; }
+    else if (ce.own && ce.own.clu) { rp = { t: selectedTicker, set: new Set(ce.own.clu.members), n: ce.own.clu.members.length, date: ce.own.clu.date }; }   // the peer set IN FORCE (newest vintage) — the chip names its date, so the rings never imply this map's window
+    else if (ce.own && ce.own.none) { rpNote = "÷cluster peers of " + selectedTicker + ": none — " + ce.own.none.split(":")[0]; }   // the server's plain reason (its first clause fits the chip)
   }
   const nb = new Set();
   if (hov >= 0) { for (const e of _cmv.edges) { if (e.a === hov) { nb.add(e.b); } if (e.b === hov) { nb.add(e.a); } } }
@@ -4917,7 +4186,8 @@ function drawGraphView(i, env) {
     const cap = env.liveWin ? (snap && snap[s.t] && s.shares ? s.shares * snap[s.t][0] : null)
                             : (s.px[i] != null && s.shares ? s.shares * s.px[i] : null);
     if (cap == null || cap <= 0) { continue; }     // PIT membership: no price at the cursor date -> no node (same rule as the treemap)
-    const cl = env.liveWin ? (env.colorM.liveColor || env.colorM.live)(s, snap ? snap[s.t] : null) : (env.colorM.colorFn || env.colorM.fn)(s, i, env.colorW);
+    const cv = env.colorVals ? env.colorVals[s.t] : null;   // the SERVED metric value (the same map the treemap colours by; null until it lands -> a gray node, coloured on the next render)
+    const cl = cv == null ? null : (env.colorKey === "pe" ? (cv.c == null ? null : cv.c) : cv);   // pe serves {v,c}: the colour is the sector-relative log-ratio c
     nodes.push({ t: s.t, s, cap, cl });
   }
   if (!nodes.length) { gsvg.selectAll("*").remove(); return; }
@@ -5431,10 +4701,12 @@ function render() {
     else { loadExpanded().then(() => render()); }                            // first open: fetch+decode (~1s), then re-render into the wide set — until then _uni stays sp500, so derive over sp500 too (never fire an expanded compute that races the slice download and gets thrown away)
   }
   let mapLoading = false;                          // a historical metric fetch is in flight -> keep the last map frame, don't blank
+  let mapColorVals = null;                         // the SERVED color-metric values of this frame ({t: value | {v,c}}), shared with the graph view — one lookup, no client metric math anywhere
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (liveWin) {                                   // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
     const uset = _expActive ? "expanded" : "sp500";
     const sizeVals = egoSized ? null : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
+    mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
     else {
       for (const s of _uni) {
@@ -5449,6 +4721,7 @@ function render() {
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const uset = _expActive ? "expanded" : "sp500";
     const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i, colorW);
+    mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
     else {
       for (const s of _uni) {
@@ -5664,7 +4937,7 @@ function render() {
   }
   if (_mapSub && !giOf) {                          // STATUS only (the control is the labeled `group` select on the pane bar — "when you write a ui
     const tg = svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 10).attr("fill", "#ffb454")
-       .text("co-move grouping: clustering…");     // it should be human-friendly": a tiny overlay on busy tiles disqualified as a control)
+       .text(_cmv.err ? "co-move grouping: " + _cmv.err : "co-move grouping: computing on the server…");     // it should be human-friendly": a tiny overlay on busy tiles disqualified as a control). An errored fetch says so — never "computing" forever
     const bb = tg.node().getBBox();
     svg.insert("rect", () => tg.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85);
   } else if (_mapSub && giOf) {                    // the window the clusters were measured over — stated, never implicit
@@ -5732,7 +5005,7 @@ function render() {
   }
   }   // end if (dockPresent.map)
 
-  if (dockPresent.graph) { drawGraphView(i, { liveWin, colorW, colorM, colorKey, color }); }   // the graph view rides the same cursor date + color metric as the treemap
+  if (dockPresent.graph) { drawGraphView(i, { liveWin, colorW, colorM, colorKey, color, colorVals: mapColorVals }); }   // the graph view rides the same cursor date + color metric as the treemap
   if (dockPresent.comove) { drawComoveView(); }   // the co-movement map is STRUCTURE over the last ~2y — it does not ride the cursor
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
