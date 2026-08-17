@@ -2548,17 +2548,19 @@ const _offexS = lazyStore(                            // OFF-EXCHANGE split per 
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
   d => ({ n: d.n, cols: d.cols || {} }),
-  () => { _stockKey = ""; redrawStock(); });
+  () => { _stockKey = ""; redrawStock(); },
+  { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
-const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
-const IND_WINDOWED = new Set(["rvwap"]);
+const IND_SERVER = { ema: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
 function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "vwap" || d.key === "rvwap") { return d.key + ":b"; }
+  if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
   return d.key + ":" + d.period + u;
 }
 function indRequests(a, b) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
@@ -2573,11 +2575,17 @@ function indLayer(entry, reqs, a, b) {                // a candle entry (its _ar
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols;
   const lines = [], panes = [];
+  let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   for (const r of reqs) {
     const d = r.d, name = indLabel(d), C = col(r);
     if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
     else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
+    else if (d.key === "cmf" || d.key === "cmffine") {
+      _normCmfColors();
+      if (!cmfPane) { cmfPane = { d, opts: { lines: [], refs: [0] } }; panes.push(cmfPane); }
+      cmfPane.opts.lines.push({ name: (d.key === "cmf" ? "CMF" : "CMF fine ") + d.period, arr: C[r.spec] || [], color: d.color, w: 1.2 });
+    }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
   return { lines, panes };

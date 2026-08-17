@@ -416,6 +416,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             import indicators as _ind
             import re as _re
+            import derivations
             q = parse_qs(urlparse(self.path).query)
             specs = [s for s in _re.split(r",(?=[a-z]+:)", (q.get("ind") or [""])[0]) if s.strip()]   # macd:12,26,9b holds commas — split only on commas that start a new name:params token
             tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
@@ -426,22 +427,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             group = (q.get("group") or [None])[0]
             i0 = (q.get("i0") or [None])[0]               # the client's VISIBLE bar range, for window-relative specs (range VWAP): the server computes over exactly those bars
             i1 = (q.get("i1") or [None])[0]
+            job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (CMF fine over daily-family candles) -> /progress fills a real bar
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 if not specs:
                     raise RuntimeError("no indicator specs (ind=)")
                 if group is not None:
                     g = {"tickers": [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()],
                          "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0])}
-                    out = _ind.indicators(specs, group=g, res=res, start=a, end=b, i0=i0, i1=i1)
+                    out = _ind.indicators(specs, group=g, res=res, start=a, end=b, i0=i0, i1=i1, progress=prog)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
                 with _minute_lock(tk):
-                    out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1)
+                    out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, progress=prog)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            finally:
+                derivations._progdone(job)
             return
         # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
         # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
