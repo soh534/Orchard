@@ -2434,11 +2434,6 @@ const _candleS = lazyStore(                           // THE candle source: dail
     if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
   },
   { progress: true });
-const _offexS = lazyStore(                            // OFF-EXCHANGE split per candle (daily family): the server's offExchFrac (1 − lit minute volume / consolidated), computed in candles._attach_offex over minutes.bin — a separate store because it needs the minute months (a cold multi-month fetch reports /progress), so the candles draw now and the amber cap lands when it does
-  (tk, res, a, b, eth) => "/candles?" + seriesQuery(tk, res, a, b, eth) + "&offex=1",
-  d => ({ byDate: new Map((d.candles || []).map(c => [c.date, c.offExchFrac])) }),   // landed by the candle's date (the request is windowed to the visible days; the chart's bv may be whole-history)
-  () => { _stockKey = ""; redrawStock(); },
-  { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
   d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
@@ -2500,18 +2495,33 @@ function indRequests(a, b) {                          // the visible chips the s
     out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
   }
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
+  const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (daily family: the minute months for the visible days, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
+  out.push({ d: null, spec: "effort:20," + dl + "b", kind: "vol", windowed: false });
+  out.push({ d: null, spec: "effpct:250," + dl + "b", kind: "vol", windowed: false });
+  if (!isIntraday()) { out.push({ d: null, spec: "offex:20b", kind: "flow", windowed: true }); }
   if ($("showEarn").checked) { out.push({ d: null, spec: "earn:b", kind: "events", windowed: false }); }    // earnings markers + EPS bars, landed on these candles by the server (viz/events.py)
   if ($("showMacro").checked) { out.push({ d: null, spec: "macro:b", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
   return out;
 }
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
-  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [] }; }
+  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth]) — always passed in their five slots so the spec lands in its own
+  const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
+  reqs = reqs.filter(r => r.kind !== "flow");
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
   const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], stat.map(r => r.spec).join(",")) : { cols: {} };
   const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
+  const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
+  const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
+  for (const r of reqs) { if (r.kind === "vol") { if (r.spec.startsWith("effort:")) { vol.effort = col(r)[r.spec] || null; } else if (r.spec.startsWith("effpct:")) { vol.effpct = col(r)[r.spec] || null; } } }
+  if (st3) {
+    if (st3.loading) { vol.offexNote = "loading"; vol.offexProg = st3.prog || null; }
+    else if (st3.err) { vol.offexNote = "err"; }
+    else if (st3.cols) { vol.offexFrac = st3.cols["offex:20b:frac"] || null; vol.offexHot = st3.cols["offex:20b:hot"] || null; }
+  }
+  reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [];
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
@@ -2596,13 +2606,13 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         else { imp = depth; hn = "1/impact · $-vol / |return| (depth · linear)"; hs = "1/impact"; }
       } else { imp = raw.map(v => v == null ? null : v * 1e6); hn = "impact · |return| / $-vol (Amihud)"; hs = "impact"; }
       const opts = { hist: imp.map(v => v == null ? null : Math.abs(v)), histCol: imp.map((v, t) => v == null ? null : (candleColUp(Cc, O, t) ? "#13c08a" : "#f0455a")),
-                     histEffort: bv.v ? effortSeries(volArr(bv.v, bv.vw, bv.c), Math.max(0, a), b) : null, histSigned: _impactInv ? depth : imp, histName: hn, histShort: hs, histToggle: true };
+                     histEffort: vol.effort, histSigned: _impactInv ? depth : imp, histName: hn, histShort: hs, histToggle: true };   // the volume pane's effort (server EFFORT machine, the pane's own unit) tints the impact bars the same way
       if (_impactInv && _impactLog && invBase != null) { opts.yfmt = v => fmtNum(Math.pow(10, v) * invBase); }
       panes.push({ d, opts });
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro };
+  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -2827,18 +2837,6 @@ function rsiSeries(arr, p) {                 // Wilder's RSI
 }
 const fmtNum = v => Math.abs(v) >= 1000 ? d3.format(".2~s")(v) : (Math.abs(v) >= 10 ? d3.format(".1f")(v) : d3.format(".2f")(v));
 const fmtDollar = v => fmtNum(v).replace("G", "B");   // SI "G" reads wrong on money — billions are B
-function effortSeries(arr, a, b) {                 // volume vs the MEDIAN of the prior 20 bars of the same series — bar-space, so it adapts to any granularity (daily/weekly/5m...)
-  const out = new Array(arr.length).fill(null), buf = [];
-  for (let t = 0; t <= b; t++) {
-    const v = arr[t]; if (v == null) { continue; }
-    if (buf.length >= 8 && t >= a) {               // need a real sample before calling anything "unusual"
-      const s = [...buf].sort((x, y) => x - y), m = s[Math.floor(s.length / 2)];
-      if (m > 0) { out[t] = v / m; }
-    }
-    buf.push(v); if (buf.length > 20) { buf.shift(); }
-  }
-  return out;
-}
 function candleNet() { const v = $("viewMode").value; return v === "hollow" || v === "gapless"; }   // in these views candles are colored by close-vs-PREVIOUS-close (net move); volume + impact follow suit
 function volArr(v, vw, c) {                        // volume-pane series: shares (M), or DOLLAR volume ($M = M-shares × per-bar VWAP, close fallback) when $vol is on — turnover, comparable across price eras
   if (!$("volDollar").checked || !v) { return v; }
@@ -2862,12 +2860,6 @@ function impactSeries(inst) {                      // per-candle impact = |retur
     out[t] = (c / base - 1) / dv;                  // RETURN / dollar-volume
   }
   return out;
-}
-function effortPct(arr, t) {                       // percentile of bar t's volume among the prior ~250 bars (how RARE, vs effortSeries' how BIG)
-  const v = arr[t]; if (v == null) { return null; }
-  let n = 0, below = 0;
-  for (let k = t - 1; k >= 0 && n < 250; k--) { if (arr[k] != null) { n++; if (arr[k] < v) { below++; } } }
-  return n >= 20 ? Math.round(below / n * 100) : null;
 }
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
@@ -2962,19 +2954,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.vlines) { for (const vl of opts.vlines) { if (vl.t < a || vl.t > b) { continue; } const vx = x(vl.t); svg.append("line").attr("x1", vx).attr("x2", vx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", vl.color).attr("stroke-width", vl.dash ? 1 : 1.2).attr("stroke-dasharray", vl.dash || null).attr("opacity", vl.dash ? 0.65 : 0.7); } }   // buy/sell day-lines (dash = earnings-style dotted)
   if (opts.earn) { for (const t of opts.earn) { if (t < a || t > b) { continue; } const ex = x(t); svg.append("line").attr("x1", ex).attr("x2", ex).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", "#9b8cff").attr("stroke-width", 1).attr("stroke-dasharray", "4,3").attr("opacity", 0.4); } }   // earnings day-line: subtle, UNDER the candles (orientation only) — the "E" + EPS bar are drawn on a TOP layer (after the candles) so candles can't hide them
   if (opts.macro) { for (const ev of opts.macro) { if (ev.t < a || ev.t > b) { continue; } const mx = x(ev.t); svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", pt).attr("y2", H0 - pb).attr("stroke", ev.color).attr("stroke-width", 1).attr("stroke-dasharray", "2,3").attr("opacity", 0.5); if (opts.macroLabel) { const mt = svg.append("text").attr("x", mx).attr("y", pt + 8).attr("text-anchor", "middle").attr("fill", ev.color).attr("font-size", 9).text(ev.letter); if (ev.label) { mt.style("cursor", "help").append("title").text(ev.label); } } } }   // market-wide events: F=FOMC (on the candle), C/J=CPI/jobs (gap before), X=OpEx, W=quad witching+rebalance, R=Russell recon — letters at the top (hover for the name), earnings "E" stays at the bottom
-  const _eff = bars ? effortSeries(bars.arr, a, b) : null;   // unusual-volume tint: >=2x prior-20-bar median brightens, >=3x gets a gold rim (works at every granularity)
-  let _offexPct = null, _offexHot = null;           // volume pane: off-exchange share per bar + whether it's ELEVATED vs the name's own baseline (self-normalized so structurally-dark names don't false-trigger; rebalance days excluded)
-  if (bars && bars.onExch) {
-    _offexPct = bars.arr.map((v, t) => (v != null && bars.onExch[t] != null && v > 0) ? Math.max(0, (v - bars.onExch[t]) / v) : null);
-    const macroDay = new Set((opts.macro || []).map(ev => Math.ceil(ev.t)));   // Russell/witching/OpEx off-exchange is the mechanical closing auction, not accumulation
-    _offexHot = _offexPct.map((p, t) => {
-      if (p == null || macroDay.has(t)) { return false; }
-      const prior = []; for (let k = t - 1; k >= 0 && prior.length < 20; k--) { if (_offexPct[k] != null) { prior.push(_offexPct[k]); } }
-      if (prior.length < 8) { return false; }
-      prior.sort((x, y) => x - y); const med = prior[prior.length >> 1];
-      return p >= med * 1.4 && p - med >= 0.08;      // >=40% above its own median AND >=+8pp absolute: "trading darker than usual for this name"
-    });
-  }
+  const _eff = bars ? (bars.effort || null) : null;   // unusual-volume tint: >=2x the prior-20-bar median brightens, >=3x gets a gold rim — the server's EFFORT column in the pane's own unit (bar space, any granularity)
+  const _offexHot = bars ? (bars.offexHot || null) : null;   // off-exchange share ELEVATED vs the name's own baseline (server OFFEX machine: self-normalized, macro days excluded)
   if (bars) { const bw = Math.max(1, Math.min(_slot * 0.62, 13)), bwW = Math.max(1, Math.round(bw)), oc = bars.oc;   // same integer width + edges as the candle bodies, so volume bars line up under their candles; oc = {o,c} -> color by candle direction
     for (let t = a; t <= b; t++) { const vv = bars.arr[t]; if (vv == null) { continue; }
       let col = bars.color, op = 1;
@@ -3332,7 +3313,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         }
         const e = _eff ? _eff[t] : null;
         if (e != null) {                             // effort readout: size vs the prior-20-bar median + rarity vs the prior year of bars
-          const pctl = effortPct(bars.arr, t);
+          const pctl = bars.effpct ? bars.effpct[t] : null;
           const hot = e >= 2;
           html += ` · <span style="color:${e >= 3 ? "#ffd24a" : hot ? "#e6e6e6" : "#9aa3ad"}">${e.toFixed(1)}× usual${pctl != null ? ` (${pctl}th pctile)` : ""}</span>`;
         }
@@ -4302,15 +4283,11 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind) {   // ind = indLaye
   }
   _spx = plotPane($("priceChart"), a, b, priceOpts);
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];   // the series address of the bars drawn (tk, res[, start, end, eth]) — companion panes and the off-exchange split mirror it
-  let onExch = null, offexNote = null, offexProg = null;   // OFF-EXCHANGE cap (daily family): the server's per-day split, requested for the VISIBLE days (the minute months it needs are fetched cold once), landed on bv by date
-  if (hasVol && !subDaily && b >= 0) {
-    const d0 = dates[bv.dayStartOf(Math.max(0, a))], d1 = dates[bv.dateIndexOf(b)];
-    const ox = _offexS.ensure(bv.t, bv.res, d0, d1, undefined);
-    if (ox.loading) { offexNote = "loading"; offexProg = ox.prog || null; }
-    else if (ox.err) { offexNote = "err"; }
-    else if (ox.byDate) { const va = volArr(inst.vol, inst.vw, px); onExch = va.map((v, i) => { const f = ox.byDate.get(bv.candles[i].date); return (v != null && f != null) ? v * (1 - f) : null; }); }
-  }
-  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: volArr(inst.vol, inst.vw, px), onExch, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro }) : null;
+  const V = (ind && ind.vol) || {};                  // the volume pane's server-computed derivations (effort tint, rarity readout, the off-exchange split + its "elevated" flag) — the layer carries them; the pane draws
+  const va = volArr(inst.vol, inst.vw, px);
+  const onExch = V.offexFrac ? va.map((v, i) => (v != null && V.offexFrac[i] != null) ? v * (1 - V.offexFrac[i]) : null) : null;   // on-exchange (lit) portion; the amber cap is the rest
+  const offexNote = V.offexNote || null, offexProg = V.offexProg || null;
+  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
   // INDEX COMPANION PANES (SPY / QQQ): the index's OWN candles at the same resolution and window (the same
   // series address with the ticker swapped), aligned bar-for-bar to the stock's bars by the server's bucket
