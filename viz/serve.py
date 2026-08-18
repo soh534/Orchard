@@ -761,12 +761,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = derivations.marketrows(i, w, tier)
                     self._reply(json.dumps({"name": name, **out}).encode(), code=200)
                     return
-                if name == "lemarows":                    # near-long-EMA screens: &base=lema200m|lema200w|lema100w &rsi=1|0
-                    base = (q.get("base") or [""])[0]
-                    rsi = (q.get("rsi") or ["1"])[0] == "1"
-                    out = derivations.lemarows(kind, floor, i, w, names, base, rsi, job)
-                    self._reply(json.dumps({"name": name, **out}).encode(), code=200)
-                    return
                 if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (per-name minutes under the minute lock)
                     out = derivations.offexrows(kind, floor, i, w, names, tier, job, _minute_lock)
                     self._reply(json.dumps({"name": name, **out}).encode(), code=200)
@@ -982,28 +976,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=500)
             return
-        # ~30y of COMPLETED monthly closes (viz/monthly.py — the ONE reader the served near-200-month-EMA
-        # screen computes from). A raw-FACTS endpoint: /monthly?ticker=AAPL (one series) or
-        # /monthly?tickers=AAPL,MSFT ({ticker: series}); the parity harness feeds its JS oracle from here.
-        if self.path.startswith("/monthly"):
-            from urllib.parse import urlparse, parse_qs
-            import monthly
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
-            many = [t for t in (q.get("tickers") or [""])[0].upper().replace(".", "-").split(",") if t.strip()]
-            try:
-                if many:
-                    body = json.dumps({"m": monthly.closes_many(many)}).encode()
-                else:
-                    body = json.dumps({"t": tk, "m": monthly.closes(tk)}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            return
-        # Company-relationship edges (EDGAR 8-K co-mentions, researchv2/edges.py) for the
-        # Graph view: pair-level rollup {a, b, n, last, q, dir}. The store refreshes itself
-        # (background thread, hourly incremental) — "the app already knows" is the contract.
         if self.path.startswith("/edges"):
             try:
                 import edges as ed
