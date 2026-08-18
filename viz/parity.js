@@ -270,41 +270,6 @@
     const ret = c / c0 - 1;
     return { ret, dvol: dv, volD: v, impact: Math.abs(ret) / dv * 1e6, depth: Math.abs(ret) > 1e-4 ? dv / Math.abs(ret) / 1e6 : null };
   }
-  function wilderRSI(cl, n) {                        // standard Wilder RSI over a chronological close series -> the LAST value (null if too short) — the app's old helper
-    if (cl.length < n + 1) { return null; }
-    let g = 0, l = 0;
-    for (let k = 1; k <= n; k++) { const d = cl[k] - cl[k - 1]; if (d >= 0) { g += d; } else { l -= d; } }
-    g /= n; l /= n;
-    for (let k = n + 1; k < cl.length; k++) { const d = cl[k] - cl[k - 1]; g = (g * (n - 1) + Math.max(0, d)) / n; l = (l * (n - 1) + Math.max(0, -d)) / n; }
-    return l === 0 ? 100 : 100 - 100 / (1 + g / l);
-  }
-  function jsLemaRow(s, i, a, MAN, weekly, noRSI, monthly) {   // the near-long-EMA screen for ONE name -> {dist, rsi, dvol, ret} | null (not qualifying) | "short" | "failed"; monthly = [{d:"YYYY-MM", c}] (the MONTHLY cache) for the monthly variant
-    if (!s || !s.px || s.px[i] == null || s.px[i] <= 0) { return undefined; }   // not scanned
-    let closes = null;
-    const curMonth = dates[i].slice(0, 7);
-    if (weekly) {                                    // weekly closes from the daily series up to the slider date (Monday-aligned weeks; the current week's value = px[i])
-      const wkC = [], wkId = [];
-      for (let k = 0; k <= i; k++) { if (s.px[k] == null) { continue; } const w = Math.floor((Date.parse(dates[k]) / 86400e3 + 3) / 7); if (wkId[wkId.length - 1] === w) { wkC[wkC.length - 1] = s.px[k]; } else { wkId.push(w); wkC.push(s.px[k]); } }
-      if (wkC.length < MAN) { return "short"; }
-      closes = wkC;
-    } else {
-      if (!monthly) { return "failed"; }
-      const hist = monthly.filter(r => r.d < curMonth).map(r => r.c);
-      if (hist.length < MAN - 1) { return "short"; }
-      closes = hist.concat([s.px[i]]);              // current month = the slider date's own price
-    }
-    const alpha = 2 / (MAN + 1);                     // EMA: SMA seed of the first MAN closes, then the exponential recursion forward to the slider date
-    let ma = 0; for (let k = 0; k < MAN; k++) { ma += closes[k]; } ma /= MAN;
-    for (let k = MAN; k < closes.length; k++) { ma = alpha * closes[k] + (1 - alpha) * ma; }
-    const dcl = []; for (let k = Math.max(0, i - 400); k <= i; k++) { if (s.px[k] != null) { dcl.push(s.px[k]); } }
-    const rsi = dcl.length > 15 ? wilderRSI(dcl, 14) : null;
-    const dist = s.px[i] / ma - 1;
-    if (Math.abs(dist) > 0.05) { return null; }
-    if (!noRSI && (rsi == null || rsi >= 30)) { return null; }
-    let dv = 0, nv = 0;
-    for (let t2 = Math.max(1, i - 20); t2 <= i; t2++) { const v = s.vol && s.vol[t2], c = s.px[t2]; if (v != null && c != null) { dv += ((s.vw && s.vw[t2] != null) ? s.vw[t2] : c) * v; nv++; } }
-    return { dist, rsi, dvol: nv ? dv / nv : 0, ret: s.px[a] > 0 ? s.px[i] / s.px[a] - 1 : 0 };
-  }
   function jsOffexRow(s, a, i, flowMap) {           // off-exchange share for ONE name over (a,i]: Σ max(0, daily − lit) ÷ Σ daily; flowMap = Map(date -> [mfv, litVol]) from /cmfflow (the per-session 1-minute sums)
     if (!s || !s.px || !s.vol || s.px[i] == null || s.px[a] == null || s.px[a] <= 0) { return null; }
     let offEx = 0, tot = 0, dv = 0, nv = 0;
@@ -532,36 +497,6 @@
       const raw = (await decodeURL("/series?tickers=" + sample.map(encodeURIComponent).join(","))).inst;
       for (const tier of [null, "nano", "micro", "small", "large"]) { check(`/series sample ×${Object.keys(raw).length}`, raw, tier); }
     }
-    // rank/List: NEAR-LONG-EMA screens (lemarows) vs the legacy loop on the decoded S&P slice — all six variants;
-    // the monthly variant's history read through /monthly (the same MONTHLY cache the server computes from)
-    for (const I of [2165, 1122]) {                    // the live edge (a bull tape: the oversold variants are empty) and the June-2022 selloff (dozens of names sit on their long lines, oversold)
-      const W = 21, a = Math.max(0, I - W);
-      const monthly = (await fetch("/monthly?tickers=" + Object.keys(inst).map(encodeURIComponent).join(",")).then(r => r.json())).m || {};
-      for (const base of ["lema200w", "lema100w", "lema200m"]) {
-        for (const noRSI of [false, true]) {
-          const MAN = base === "lema100w" ? 100 : 200, weekly = base !== "lema200m";
-          const py = await fetch(`/derive?name=lemarows&set=${set}&i=${I}&w=${W}&base=${base}&rsi=${noRSI ? 0 : 1}`).then(r => r.json());
-          const rows = new Map((py.rows || []).map(r => [r.t, r]));
-          let scanned = 0, short = 0, failed = 0;
-          const jv = {}, pv = {}, jd = {}, pd = {}, jr = {}, pr = {};
-          for (const t in inst) {
-            const j = jsLemaRow(inst[t], I, a, MAN, weekly, noRSI, weekly ? null : monthly[t]);
-            if (j === undefined) { continue; }
-            scanned++;
-            if (j === "short") { short++; continue; }
-            if (j === "failed") { failed++; continue; }
-            const p = rows.get(t) || null;
-            jv[t] = j ? (noRSI ? j.dist : j.rsi) : null; pv[t] = p ? (noRSI ? p.dist : p.rsi) : null;
-            jd[t] = j ? j.dvol : null; pd[t] = p ? p.dvol : null;
-            jr[t] = j ? j.ret : null; pr[t] = p ? p.ret : null;
-          }
-          const r1 = compare(jv, pv), r2 = compare(jd, pd), r3 = compare(jr, pr);
-          const counts = scanned === py.scanned && short === py.short && failed === py.failed;
-          log(r1.nullMis === 0 && r1.valDiff === 0 && r2.valDiff === 0 && r3.valDiff === 0 && counts, `lema:${base}${noRSI ? " MA-only" : " oversold"} (i=${I})`,
-            `${rows.size} rows · value nullMis ${r1.nullMis} valDiff ${r1.valDiff} maxRel ${r1.maxRel.toExponential(1)} · dvol/ret diff ${r2.valDiff}/${r3.valDiff} · scanned/short/failed ${scanned}/${short}/${failed} vs ${py.scanned}/${py.short}/${py.failed}` + (r1.ex.length ? " · " + r1.ex.join(" ") : ""));
-        }
-      }
-    }
     // rank/List: OFF-EXCHANGE share (offexrows) vs the legacy loop on a fixed names pool — raw records through
     // /series (unmasked, as the server's names pool reads them), lit minute volume through /cmfflow (the same
     // session_flow the server sums). A small pool: a cold name is a real minute fetch, warm ones are cache reads.
@@ -617,11 +552,10 @@
     {
       const I = 2165, W = 21;
       const rr = await fetch(`/derive?name=rankrows&names=&i=${I}&w=${W}`).then(r => r.json());
-      const lr = await fetch(`/derive?name=lemarows&names=&i=${I}&w=${W}&base=lema200w&rsi=0`).then(r => r.json());
       const orr = await fetch(`/derive?name=offexrows&names=&i=${I}&w=${W}`).then(r => r.json());
       const nR = Object.keys(rr.values || {}).length;
-      log(nR === 0 && !rr.error && lr.scanned === 0 && (lr.rows || []).length === 0 && orr.n === 0 && (orr.rows || []).length === 0,
-        `rank:empty names= (i=${I} w=${W})`, `rankrows ${nR} rows · lemarows scanned ${lr.scanned} rows ${(lr.rows || []).length} · offexrows n ${orr.n} rows ${(orr.rows || []).length}` + (rr.error || lr.error || orr.error ? " · " + (rr.error || lr.error || orr.error) : ""));
+      log(nR === 0 && !rr.error && orr.n === 0 && (orr.rows || []).length === 0,
+        `rank:empty names= (i=${I} w=${W})`, `rankrows ${nR} rows · offexrows n ${orr.n} rows ${(orr.rows || []).length}` + (rr.error || orr.error ? " · " + (rr.error || orr.error) : ""));
     }
     // THE STRATEGY ENGINE (L3): /backtest against a RECORDED FIXTURE. The JS engine that used to be the oracle
     // is gone (viz/engine.py + engine_wild.py replaced it after 21 configs matched it bit-exact in this very

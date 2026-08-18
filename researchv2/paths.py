@@ -21,8 +21,7 @@ FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV (minutes.bin + manifest): volume profile / intraday candles
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 FIN = CACHE_ROOT / "fin"       # quarterly diluted EPS per ticker, from Polygon financials (-> P/E)
-MONTHLY = CACHE_ROOT / "monthly"  # ~30y of monthly closes per ticker (Yahoo chart api; split-adjusted) — ONLY for ultra-long MAs (the kohtaro screens); Polygon's plan caps at 10y so it can't serve a 200-month MA
 FUNDA = CACHE_ROOT / "funda"   # quarterly net-income anatomy per ticker (EDGAR XBRL: oi/interest/tax/other residual) — the Fund panel
 DAYS = LOCAL / "days"          # THE DAY STORE: the whole US market, one binary file per session ({date}.bin, see daystore.py) — the ONE price source dataset.bin is built from; owned by ingest.py
-for _d in (REF, FLOW, MINUTE, EARN, FIN, MONTHLY, FUNDA, DAYS):
+for _d in (REF, FLOW, MINUTE, EARN, FIN, FUNDA, DAYS):
     _d.mkdir(parents=True, exist_ok=True)

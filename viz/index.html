@@ -309,7 +309,7 @@
 </div>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
-    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option><option value="lema200m">near 200-mo EMA · oversold</option><option value="lema200w">near 200-wk EMA · oversold</option><option value="lema100w">near 100-wk EMA · oversold</option><option value="lema200m0">near 200-mo EMA (MA only)</option><option value="lema200w0">near 200-wk EMA (MA only)</option><option value="lema100w0">near 100-wk EMA (MA only)</option></select>
+    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M/day on the cursor day). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
@@ -669,7 +669,7 @@ function liveGet(name, set) {                      // today·LIVE metric from /d
 function liveSpy(name, set) { if (!_snap.rows) { return null; } const v = _liveDerSpy[name + "|" + set + "|" + _snap.at]; return v == null ? null : v; }   // the served live SPY anchor beside the live return metric
 const _rankSrv = {}, _rankSrvBusy = {};
 let _rankSrvSeq = 0, _rankWant = "";                // _rankWant: the query the List is showing / waiting for RIGHT NOW — an in-flight job the user switched away from keeps computing (its result caches for the revisit) but its bar paints only while it is the wanted one
-function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | lemarows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
+function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
   const qs = Object.entries(params).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");   // "" is sent (names= = an EMPTY watchlist -> the server's empty pool, never the universe); only null/undefined are omitted
   const k = name + "?" + qs;
   _rankWant = k;
@@ -1198,9 +1198,9 @@ function lazyStore(urlOf, land, onLand, opts) {
   };
   return st;
 }
-// (The per-name flow / monthly stores that fed the List's browser-side off-exchange and near-EMA loops are
-// gone: those screens are SERVED now — /derive?name=offexrows | lemarows | marketrows, viz/derivations.py —
-// through the one rankSrvGet path; the browser draws the rows.)
+// (The per-name flow / monthly stores that fed the List's browser-side loops are gone: the off-exchange and
+// whole-market screens are SERVED now — /derive?name=offexrows | marketrows, viz/derivations.py — through the
+// one rankSrvGet path and the browser draws the rows; the near-EMA screens were removed outright.)
 // THE client candle provider (L1 foundation): fetch /candles at a resolution, cache, and hand it to the
 // ONE render path. The browser ASKS the server for candles and renders them — it aggregates NOTHING.
 // This is what collapses the four render forks (daily / weekly-monthly / intraday / sectors) into one
@@ -3384,11 +3384,10 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
                 : metric === "dshift" ? "p" + Math.floor(r.dshift) + (r.dshR != null ? " · " + r.dshR.toFixed(1) + "×" : "") + " · $" + fmtNum(r.dvol) + "M/d"
                 : metric === "cmf" ? (r.cmf >= 0 ? "+" : "") + r.cmf.toFixed(2)
                 : metric === "offex" ? (r.offex * 100).toFixed(1) + "% off-exch"
-                : metric.startsWith("lema") ? ((r.dist >= 0 ? "+" : "") + (r.dist * 100).toFixed(1) + "% vs EMA · RSI " + (r.rsi != null ? r.rsi.toFixed(0) : "—"))
                 : metric === "setup" ? r.tag
                 : metric === "rsred" ? ((r.rsd >= 0 ? "+" : "") + (r.rsd * 100).toFixed(2) + "%/red · up " + (r.rsu == null ? "—" : (r.rsu >= 0 ? "+" : "") + (r.rsu * 100).toFixed(2) + "%"))
                 : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
-  const vw2 = (metric === "setup" || metric === "rsred") ? 190 : (["vsurge", "dsurge", "vshift", "dshift"].includes(metric) || metric.startsWith("lema")) ? 150 : metric === "offex" ? 100 : 82;   // the setup tag / RS pair / spike & shift triples / near-EMA dist+RSI need room; off-exchange shows "42.3% off-exch"
+  const vw2 = (metric === "setup" || metric === "rsred") ? 190 : ["vsurge", "dsurge", "vshift", "dshift"].includes(metric) ? 150 : metric === "offex" ? 100 : 82;   // the setup tag / RS pair / spike & shift triples / near-EMA dist+RSI need room; off-exchange shows "42.3% off-exch"
   $("rankBody").innerHTML = rows.map(r =>
     `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.t}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
     `<span style="color:#6b7480;width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
@@ -3396,7 +3395,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
     `<span style="width:${vw2}px;display:inline-block;text-align:right${metric === "setup" && r.pr === 0 ? ";color:#22d3ee" : ""}">${fmtV(r)}</span>` +
     `<span style="width:66px;display:inline-block;text-align:right;color:${r.ret >= 0 ? "#13c08a" : "#f0455a"}">${(r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1)}%</span>` +
     `<span style="width:84px;display:inline-block;text-align:right;color:#6b7480">$${fmtNum(r.dvol)}M</span></div>`).join("")
-    || `<div style="padding:10px;color:#6b7480">${q ? "no match for " + q : ["lema200m", "lema200w", "lema100w"].includes(metric) ? "no names qualify — nothing is sitting within ±5% of its long-term EMA AND daily-oversold (RSI&lt;30). Normal when the market is near highs; this screen lights up in selloffs." : "no names qualify"}</div>`;
+    || `<div style="padding:10px;color:#6b7480">${q ? "no match for " + q : "no names qualify"}</div>`;
   $("rankBody").setAttribute("data-metric", metric);   // stamp the frame the selftest waits on — which metric these rows are FOR, the cursor date, the count — so a check can't pass on the previous metric's kept rows or a "computing…" placeholder, and a stuck rebuild is caught (the counter never advances)
   $("rankBody").setAttribute("data-asof", dates[_rankAsofI] || "");
   $("rankBody").setAttribute("data-rows", rows.length);
@@ -3441,24 +3440,13 @@ function renderRankPanel(i, W) {
   const poolQ = wOnly ? { names: [..._permWatch].join(",") } : { set: "sp500" };   // the served pool: the S&P (PIT, masked) or the watchlist by names (each name's own full history)
   const extraOf = t => !!(INSTR[t] && INSTR[t].extra);
   const hist = i < dates.length - 1;
-  if ((univ === "market" || tier) && !metric.startsWith("lema") && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: every name in THE dataset with a bar on both window ends, ≥$2 and ≥$2M/day on the cursor day (viz/derivations.marketrows; cap tiers = shares × price, CS/ADRC). RS-red-days / spikes / shifts / CMF / off-exchange / near-EMA need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
+  if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: every name in THE dataset with a bar on both window ends, ≥$2 and ≥$2M/day on the cursor day (viz/derivations.marketrows; cap tiers = shares × price, CS/ADRC). RS-red-days / spikes / shifts / CMF / off-exchange / near-EMA need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
     const srv = rankSrvGet("marketrows", { i, w: W, tier }, "computing the whole-market rows");
     if (!srv) { inFlight(); return; }
     if (srv.error) { failed("whole-market rows", srv.error); return; }
     const rows = (metric === "impact" || metric === "depth") ? srv.rows.filter(r => r.dvol >= MINDV) : srv.rows;
     const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + srv.b + ", not the latest session" : "";
     _rankShow(rows, metric, dir, srv.a + " → " + srv.b + " · " + (tier ? tier + " cap" : "whole US market") + " (" + srv.n + " names ≥$2, ≥$2M/day)" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M" : "") + warn);
-    return;
-  }
-  if (metric.startsWith("lema")) {   // NEAR-LONG-EMA screens (keys "lema…"): price within ±5% of the N-MONTH / N-WEEK EXPONENTIAL moving average (EMA, α=2/(N+1)). The RSI variants ALSO require daily RSI(14) < 30 ("fallen TO a long support line, short-term oversold"); the "· MA only" variants (metric ends in "0") DROP the RSI filter and surface every name sitting on the line regardless of momentum. Daily RSI deliberately: the same-timeframe reading is DEGENERATE (verified: at the Oct-2022 generational low, 28 names had weekly RSI<30 and 89 sat near their 200w MA — overlap ZERO, because weekly-capitulated names are 30-50% BELOW the long MA). Windows: 200-month & 200-week (the ultra-long lines, rarely touched in a bull market) and 100-week (~2y — a line pullbacks actually reach inside an uptrend, so it fires more). Point-in-time at the slider date: the in-progress month/week's close IS the slider date's price (zero lookahead); monthly history from the server's MONTHLY cache (Yahoo 30y — Polygon caps at 10y), weekly from the dataset's own daily series. SERVED: viz/derivations.lemarows.
-    const noRSI = metric.endsWith("0"), base = noRSI ? metric.slice(0, -1) : metric;   // base "lema200m"/"lema200w"/"lema100w"; the "0" suffix = MA proximity only, no oversold filter
-    const srv = rankSrvGet("lemarows", { ...poolQ, i, w: W, base, rsi: noRSI ? 0 : 1 }, base === "lema200m" ? "loading monthly history" : "computing the near-EMA screen");
-    if (!srv) { inFlight(); return; }
-    if (srv.error) { failed("near-EMA screen", srv.error); return; }
-    const res = srv.rows.map(r => ({ ...r, [metric]: noRSI ? r.dist : r.rsi, extra: extraOf(r.t) }));   // RSI variants rank by oversold-ness; MA-only variants rank by distance from the line
-    const warnK = hist ? " · ⚠ HISTORICAL — slider at " + dates[i] + ", not the latest session" : "";
-    _rankShow(res, metric, dir, dates[i] + " · within ±5% of the " + srv.man + "-" + srv.tf + " EMA" + (noRSI ? "" : " · daily RSI(14) < 30") + " · " + (univ === "watch" ? "watchlist" : univ === "sp" ? "S&P 500" : "S&P 500 (whole-market / cap-tier N/A — near-EMA needs each name's own history)") + " · " + res.length + " match / " + srv.scanned
-      + (srv.failed ? " · " + srv.failed + " unavailable" : "") + (srv.short ? " · " + srv.short + " too young (<" + srv.man + " " + srv.tf + "s)" : "") + warnK);
     return;
   }
   if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
@@ -3480,6 +3468,7 @@ function renderRankPanel(i, W) {
   if (metric === "rsred" && srv.red < 3) {         // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly (the count is the server's, from the same SPY series the rows use).
     $("rankInfo").textContent = dates[a] + " → " + dates[i] + " · only " + srv.red + " SPY-down day" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red days needs ≥3";
     $("rankBody").innerHTML = `<div style="padding:10px;color:#6b7480">widen the treemap window (top bar) — 1M+ usually has enough red days; this window has ${srv.red}</div>`;
+    $("rankBody").setAttribute("data-metric", metric); $("rankBody").setAttribute("data-asof", dates[i] || "");   // a RESOLVED frame for this metric (an honest "too few red days"), stamped like every other — never read as "still computing"
     return;
   }
   const cand = [];
