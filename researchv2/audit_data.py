@@ -5,13 +5,20 @@ Philosophy (no oracle exists for market data, so): internal consistency, cross-f
 agreement, physical invariants, temporal continuity — and when a value fails, it must be
 ABSENT AND LOUD in the app, never silently wrong.
 
+Audits THE ONE SOURCE: viz/dataset.bin (through dataset_reader — the same decode the server's
+engine runs on) plus the day store's completeness (ingest.store_status). The population the
+per-bar checks walk is the S&P universe (PIT) + the watchlist extras — the names the app puts
+in front of a human; the whole-market tail (penny stocks with 1:1000 reverse splits) is where
+"jumps" are the norm and would drown the registry.
+
 Incident registry -> check:
   BNY/META/GEN/WTW/CTRA/IR ticker-reuse splices (2026-07)   -> continuity
-  half-synced 97-stock data.js (2026-07-21)                 -> collapse
-  frozen preliminary volumes, 26-47% undercount (2026-07)   -> freshness (settling is fixed in refresh; staleness shows here)
+  half-synced 97-stock data.js (2026-07-21)                 -> collapse (now: the S&P slice of the dataset)
+  frozen preliminary volumes, 26-47% undercount (2026-07)   -> freshness (settling is fixed in ingest; staleness shows here)
   BE filer XBRL scale error, EPS -100/379.63 (2026-07-21)   -> eps_plausible
   BKNG split-mixed ttm (pre/post-split quarters summed)     -> eps_splitmix
   GOOG vendor-lag EPS (same number two quarters)            -> fin_freshness
+  laptop cold start: build read a missing session (2026-08-18) -> store (the day store is complete)
 
 Exit code 1 on any FAIL. Writes viz/.data_audit.json for /datastatus surfacing.
 """
@@ -22,17 +29,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DATAJS = ROOT / "viz" / "data.js"
 OUT = ROOT / "viz" / ".data_audit.json"
 
 
-def _load_datajs():
-    txt = DATAJS.read_text(encoding="utf-8")
-    return json.loads(txt[txt.index("{"):txt.rindex("}") + 1])
-
-
 # Adjudicated continuity events: every splice-signature jump the audit flags must be judged ONCE —
-# either it is bad data (goes to SPLICE_REPAIRS in polygon_build) or a REAL market event recorded
+# either it is bad data (goes to SPLICE_REPAIRS in dataset_meta) or a REAL market event recorded
 # here with its reason. A jump in neither registry FAILS the audit until a human adjudicates it.
 CONTINUITY_KNOWN = {
     ("FRC", "2023-03-13"): "First Republic collapse -62% (real crash, SVB contagion)",
@@ -51,7 +52,8 @@ def run():
     """Returns (fails, warns, lines). Fast (~10s) — safe after every rebuild."""
     from paths import FIN
     from sp500_universe import universe
-    import polygon_fetch as pf
+    import dataset_reader as dr
+    import ingest
 
     lines, fails, warns = [], 0, 0
 
@@ -64,7 +66,12 @@ def run():
         lines.append((level, name, msg))
         print(f"  [{level}] {name}: {msg}")
 
-    d = _load_datajs()
+    # -- store: the day store is complete against its calendar (the cold-start class: a build must never reach for a missing session)
+    st = ingest.store_status()
+    rec("FAIL" if st["missing"] or not st["expected"] else "OK", "store",
+        f"{st['present']}/{st['expected']} sessions present" + (f", missing {st['missing'][:4]}" if st["missing"] else "") + (", NO CALENDAR" if not st["expected"] else ""))
+
+    d = dr.load()
     dates, stocks, extras = d["dates"], d["stocks"], d.get("extras", [])
     N = len(dates)
 
@@ -74,13 +81,13 @@ def run():
     mis = [s["t"] for s in stocks + extras for arr in ("px", "o", "h", "l", "vol") if len(s.get(arr) or []) != N]
     rec("FAIL" if mis else "OK", "structure.arrays", f"{len(set(mis))} names misaligned" + (f": {sorted(set(mis))[:6]}" if mis else ""))
 
-    # -- collapse: the artifact itself must carry (nearly) the whole universe (the half-synced data incident)
+    # -- collapse: the dataset must carry (nearly) the whole S&P universe (the mid-sync incident: a build that lost a quarter of it)
     uni = len(universe())
     frac = len(stocks) / max(1, uni)
-    rec("FAIL" if frac < 0.75 else "OK", "collapse", f"{len(stocks)}/{uni} universe names in data.js ({frac:.0%})")
+    rec("FAIL" if frac < 0.75 else "OK", "collapse", f"{len(stocks)}/{uni} universe names in the dataset's S&P slice ({frac:.0%})")
 
     # -- freshness: the newest bar is the latest expected completed session
-    target = str(pf.latest_expected_session())
+    target = str(ingest.latest_expected_session())
     rec("OK" if dates[-1] >= target else "WARN", "freshness", f"data through {dates[-1]} (expected {target})")
 
     # -- ohlc coherence: l <= o,c <= h within rounding tolerance (0.5%)
@@ -169,8 +176,9 @@ def run():
             stale.append(f"{f.stem}({newest})")
     rec("WARN" if stale else "OK", "fin_freshness", f"{len(stale)} name(s) pricing P/E off a >140-day-old quarter" + (f": {stale[:5]}" if stale else ""))
 
+    fp = dr.fingerprint()
     try:
-        OUT.write_text(json.dumps({"fails": fails, "warns": warns,
+        OUT.write_text(json.dumps({"fails": fails, "warns": warns, "dataset": {"fingerprint": fp[0], "built": fp[1], "through": dates[-1]},
                                    "checks": [{"level": lv, "name": nm, "msg": m} for lv, nm, m in lines]}))
     except OSError:
         pass

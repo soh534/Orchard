@@ -2,7 +2,7 @@
 
 The 8-K with item 2.02 ("Results of Operations and Financial Condition") is filed when
 a company reports earnings. We capture the filing date AND the SEC acceptanceDateTime
-(genuine UTC) per event, cache to the shared cache, and let polygon_build turn
+(genuine UTC) per event, cache to the local cache, and let build_dataset turn
 each into a fractional "reaction" position: the release happens OUTSIDE trading hours
 (before the open or after the close), so it belongs in the GAP between two candles, just
 before the first session that opens on the news. acceptanceDateTime -> ET tells us which
@@ -172,7 +172,7 @@ def fetch(ticker, cik):
 
 def main():
     """Sweep the universe; refetch only names whose cache is DUE (see _is_current). Returns the
-    number actually refetched, so serve.py's hourly sweep knows whether data.js needs a rebuild."""
+    number actually refetched, so serve.py's hourly sweep knows whether the dataset needs a rebuild (a refetch moves the EARN cache past it)."""
     cm = cik_map()
     done, err, fetched = 0, 0, 0
     for n, (t, cik) in enumerate(sorted(cm.items()), 1):

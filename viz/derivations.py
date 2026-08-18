@@ -175,7 +175,7 @@ def bench_ret_live(rows, ticker):
 def drawdowns(thresh=0.10):
     """SPY drawdown episodes (peak -> trough, where the decline reaches >= thresh) from the dataset's
     SPY close series. A DERIVATION, computed on the server — the browser only renders the timeline
-    bands. Faithful port of researchv2/polygon_build.drawdowns. Returns [{s, t, dep}] = peak date,
+    bands. Faithful port of the retired data.js builder's drawdowns(). Returns [{s, t, dep}] = peak date,
     trough date, trough depth (negative, 3dp). Cached to the dataset mtime."""
     ds = dq._load()
     key = ("drawdowns", float(thresh), ds["mtime"])

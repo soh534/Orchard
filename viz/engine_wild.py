@@ -22,6 +22,7 @@ and buyF of all seven keys agree bit for bit.
 import hashlib
 import math
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -43,7 +44,11 @@ PAIR_CUT = 0.38
 CLU_MIN_OVERLAP = 30
 W126 = 126                      # JS 921 `const W = 126` — the r126 window (numerically LENS_LOOK, named apart as the JS names it)
 
-CACHE_DIR = E.HERE.parent / ".local" / "cache" / "engine"
+_RESEARCH = E.HERE.parent / "researchv2"                                     # `paths` lives there (the local root follows ORCHARD_LOCAL)
+if str(_RESEARCH) not in sys.path:
+    sys.path.insert(0, str(_RESEARCH))
+from paths import CACHE_ROOT
+CACHE_DIR = CACHE_ROOT / "engine"
 DISK_CACHE = True               # the selftest's rigs flip this off; production keeps the core on disk
 _MEMO = {}                      # core key -> core dict (one process, one universe at a time)
 

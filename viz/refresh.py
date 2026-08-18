@@ -1,33 +1,25 @@
-"""Refresh the market-explorer data — POLYGON only, no yahoo.
+"""Keep the market data current — the ORCHESTRATOR, and the one writer of the data status.
 
-Raw prices live in the per-machine .local cache (per-ticker daily aggs + the whole-market grouped
-day files); researchv2/build_dataset.py assembles THE dataset the server slices (viz/dataset.bin +
-manifest) from them. serve.py runs this before serving index.html and every 5 minutes.
+The pipeline (each stage owns its own truth):
+  ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
+  build_dataset.build()  viz/dataset.bin from the store, when the store or a fact cache moved past it
+  audit_data.run()       the data audit's verdict (viz/.data_audit.json)
+serve.py calls main() on every page load and every 5 minutes. main() never blocks: it starts ONE
+background worker (sync -> build -> audit) if none is running, then writes the status. A cold machine
+and a machine one session behind take the same path — the worker just has more to do, and the status
+shows real counts while it does.
 
-Behavior:
-  - if the cache is behind the latest US session, PULL the missing days from Polygon
-    (incremental: SPY sets the calendar, grouped-daily fills the universe — and each grouped
-    response is SAVED to the grouped cache, so the whole market advances, not just the S&P);
-  - if Polygon can't be reached (offline / not posted yet), serve the cached data and
-    mark the target so we don't retry it until a newer session appears;
-  - if the dataset is older than the cache or than its builder (an out-of-band fetch, a
-    backfill run, a code change), rebuild it (no network);
-  - otherwise serve what's there. All open-time reads are local unless a NEW session
-    is genuinely available.
-
-The dataset rebuild covers ~24k names and takes minutes, so it runs on a BACKGROUND thread: the
-page load that noticed new sessions is never blocked on it, the builder commits atomically and
-the server hot-reloads on the blob's mtime, so the browser's next query simply sees the new
-sessions. Until it lands the status says so ("building"): the freshness chip reports what the
-BROWSER can actually read (the dataset's last session), never the cache's — a "current" that
-the chart can't show yet is the false-pass this file exists to prevent.
-
-data.js (the retired browser dump) is still rebuilt alongside, because audit_data and the
-research scripts read it — they move onto dataset.bin next; then that rebuild goes.
+STATUS IS DERIVED, NEVER ASSERTED (viz/.data_status.json, served by /datastatus): every write reads
+what IS — the store's completeness (ingest.store_status), the dataset's actual through-date, the
+worker's current phase and progress, the last error with its message and time — and it is written at
+every transition INCLUDING failures. A failure in sync or build lands in the status as failed-with-why;
+the worker ends; the next call (5 min, or a page load) starts a fresh one, so the retry is the cadence.
+Nothing here raises to the caller: an exception is a status, not a crash.
 """
 
 import datetime as _dt
 import json as _json
+import os as _os
 import sys
 import threading
 import time as _time
@@ -35,43 +27,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-BUILDER = ROOT / "researchv2" / "polygon_build.py"
 DS_BUILDER = ROOT / "researchv2" / "build_dataset.py"
 DS_BIN = HERE / "dataset.bin"
-MARKER = HERE / ".last_refresh"
-STATUS = HERE / ".data_status.json"            # last refresh outcome, surfaced to the browser (/datastatus)
-RETRY_COOLDOWN = _dt.timedelta(minutes=2)      # after a just-closed session isn't posted YET, re-attempt after this -- not "once per day"
-RESETTLE_MARKER = HERE / ".last_resettle"      # throttle for the recent-tail re-settle (main() runs on every F5)
-RESETTLE_COOLDOWN = _dt.timedelta(hours=1)     # late off-exchange volume finalizes within ~1-2 days; an hourly re-check catches it without re-hitting Polygon every page load
-RESETTLE_WINDOW = 7                            # sessions of tail to re-pull & overwrite (settles within ~1-2; 7 is safe margin)
-sys.path.insert(0, str(ROOT / "researchv2"))   # so `import polygon_build / polygon_fetch` works
+STATUS = HERE / ".data_status.json"            # the derived status, surfaced to the browser (/datastatus)
+AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit_data.run)
+RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
+sys.path.insert(0, str(ROOT / "researchv2"))   # ingest / build_dataset / audit_data live there
 
-
-def rebuild_datajs():
-    import polygon_build
-    polygon_build.main()
-    try:                                           # data audit after EVERY rebuild — the selftest of data: every past
-        import audit_data                          # incident (splices, collapse, BE eps, split-mix, vendor lag) is a
-        fails, warns, _ = audit_data.run()         # permanent check; verdict lands in .data_audit.json for /datastatus
-        print(f"data audit: {fails} FAIL, {warns} WARN")
-    except Exception as e:
-        print(f"data audit skipped ({str(e)[:120]})", flush=True)
-
-
-def datajs_stale():
-    dj = HERE / "data.js"
-    if not dj.exists():
-        return True
-    djm = dj.stat().st_mtime
-    if BUILDER.stat().st_mtime > djm:            # builder code changed -> rebuild
-        return True
-    import polygon_fetch as pf                   # cache advanced out-of-band (a direct polygon_fetch run, or the other machine's synced cache)? SPY.json is the calendar anchor -- rewritten on every new session, so a newer SPY.json than data.js means the cache is ahead of the browser file.
-    spy = pf.CACHE / "SPY.json"
-    return spy.exists() and spy.stat().st_mtime > djm
-
-
-# --- the dataset (viz/dataset.bin): what the browser actually reads ---
-_ds_build = {"lock": threading.Lock(), "running": False, "started": None, "error": None}
+_UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
+_w = {"lock": threading.Lock(), "thread": None, "phase": None, "prog": None, "started": None,
+      "sync": None, "build": None, "error": None, "last_ok": None, "status_written": 0.0}
 
 
 def dataset_through():
@@ -84,160 +49,308 @@ def dataset_through():
         return None
 
 
+def _newest_mtime(d, keep=None):
+    """Newest file mtime under a fact directory (scandir: cheap even for the 24k-file ref cache); `keep(name)`
+    narrows it to the files that ARE facts (the day store's ledgers are bookkeeping, not data)."""
+    newest = 0.0
+    try:
+        with _os.scandir(d) as it:
+            for e in it:
+                if keep is not None and not keep(e.name):
+                    continue
+                try:
+                    m = e.stat().st_mtime
+                except OSError:
+                    continue
+                if m > newest:
+                    newest = m
+    except OSError:
+        pass
+    return newest
+
+
+def _is_store_fact(name):
+    """A session file or the calendar: what the dataset is built from. settle.json / splits.json are
+    bookkeeping that changes on every pass — a rebuild trigger on them would rebuild every 5 minutes."""
+    return name.endswith(".bin") or name == "calendar.json"
+
+
 def dataset_stale():
-    """The dataset must be rebuilt when: it doesn't exist; its builder changed; the raw cache moved
-    past it (SPY.json = the calendar anchor, rewritten on every new session; the newest grouped day
-    file = the whole market's edge, advanced by the daily fetch, the settle re-pull or a backfill)."""
+    """The dataset must be rebuilt when: it doesn't exist; its builder changed; the DAY STORE moved past it
+    (a fetched / re-settled / split-patched session file, or the calendar); or a FACT CACHE it bakes in
+    moved past it (earnings dates, EPS, reference metadata). Judged by mtimes so an out-of-band change is
+    caught the same way as one made here."""
     if not DS_BIN.exists():
         return True
     bm = DS_BIN.stat().st_mtime
     if DS_BUILDER.stat().st_mtime > bm:
         return True
-    import polygon_fetch as pf
-    spy = pf.CACHE / "SPY.json"
-    if spy.exists() and spy.stat().st_mtime > bm:
-        return True
-    from paths import GROUPED
-    newest = max((p.stat().st_mtime for p in GROUPED.glob("*.json")), default=0)
-    return newest > bm
+    from paths import DAYS, EARN, FIN, REF
+    return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN), _newest_mtime(FIN), _newest_mtime(REF)) > bm
 
 
-def rebuild_dataset_async():
-    """Rebuild dataset.bin on a background thread — one build at a time (a second request while one
-    runs is a no-op; the next refresh pass re-evaluates staleness against the finished build)."""
-    with _ds_build["lock"]:
-        if _ds_build["running"]:
-            return False
-        _ds_build.update(running=True, started=_dt.datetime.now(), error=None)
+def _worker():
+    """sync -> (build -> audit if the store is complete and the dataset is stale). Every transition writes
+    the status; any exception becomes the status' error and ends this pass."""
+    import ingest
+    try:
+        _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
+        write_status()
 
-    def _run():
+        def prog(done, total):
+            _w["prog"] = (done, total)
+            if _time.time() - _w["status_written"] >= 1.0:      # live counts for the chip, at most once a second
+                write_status()
+        rep = ingest.sync(progress=prog)
+        if rep.get("busy"):
+            return
+        _w["sync"] = rep
+        if rep.get("errors"):
+            _w["error"] = {"where": "sync", "msg": "; ".join(rep["errors"][:3])[:300], "when": _dt.datetime.now().isoformat(timespec="seconds")}
+        elif (_w["error"] or {}).get("where") == "sync":
+            _w["error"] = None                                     # THIS pass's sync is the truth about sync: a clean one retires the last one's error (a build error waits for the next build)
+        st = ingest.store_status()
+        if st["missing"] or not st["present"]:
+            return                                             # not buildable yet: the status says how far along the store is
+        if not dataset_stale():
+            if not rep.get("errors"):
+                _w["error"] = None
+                _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+            return
+        _w.update(phase="build", prog=None)
+        write_status()
         t0 = _time.time()
-        try:
-            import build_dataset
-            build_dataset.main()
-            print(f"dataset rebuilt in {_time.time() - t0:.0f}s (through {dataset_through()})", flush=True)
+        import build_dataset
+        r = build_dataset.build()
+        _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
+        print(f"dataset rebuilt in {_time.time() - t0:.0f}s (through {r['through']}, {r['names']} names)", flush=True)
+        _w["error"] = None if not rep.get("errors") else _w["error"]
+        _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+        _w.update(phase="audit")
+        write_status()
+        try:                                                   # the data audit after EVERY rebuild — the selftest of data
+            import audit_data
+            fails, warns, _ = audit_data.run()
+            print(f"data audit: {fails} FAIL, {warns} WARN", flush=True)
         except Exception as e:
-            _ds_build["error"] = str(e)[:200]
-            print(f"dataset rebuild FAILED: {e}", flush=True)
-        finally:
-            with _ds_build["lock"]:
-                _ds_build["running"] = False
-
-    threading.Thread(target=_run, name="dataset-rebuild", daemon=True).start()
-    return True
-
-
-def _load_marker():
-    """(target_iso, last_attempt_dt). Tolerates the legacy bare-date marker (-> retry allowed)."""
-    if not MARKER.exists():
-        return None, None
-    txt = MARKER.read_text().strip()
-    if "|" in txt:
-        t, ts = txt.split("|", 1)
-        try:
-            return t, _dt.datetime.fromisoformat(ts)
-        except ValueError:
-            return t, None
-    return txt, None
-
-
-def _save_marker(target, when):
-    MARKER.write_text(f"{target.isoformat()}|{when.isoformat(timespec='seconds')}")
-
-
-def _write_status(through, target, checked, state, note="", cache_through=None):
-    """Surfaced to the browser (/datastatus) so the data's freshness is VISIBLE, not guessed.
-    `through` = the DATASET's last session (what the browser can read); `cache_through` = the raw
-    cache's, which runs ahead while a rebuild is pending/running (state 'building')."""
-    try:
-        STATUS.write_text(_json.dumps({"through": str(through), "target": target.isoformat(),
-                                       "checked": checked.isoformat(timespec="seconds"),
-                                       "state": state, "note": note,
-                                       "cache_through": str(cache_through) if cache_through is not None else None,
-                                       "building": bool(_ds_build["running"])}))
-    except OSError:
-        pass
-
-
-def _resettle_due(now):
-    if not RESETTLE_MARKER.exists():
-        return True
-    try:
-        return now - _dt.datetime.fromisoformat(RESETTLE_MARKER.read_text().strip()) >= RESETTLE_COOLDOWN
-    except ValueError:
-        return True
-
-
-def _save_resettle(now):
-    try:
-        RESETTLE_MARKER.write_text(now.isoformat(timespec="seconds"))
-    except OSError:
-        pass
+            print(f"data audit skipped ({str(e)[:120]})", flush=True)
+    except Exception as e:
+        _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
+        print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
+    finally:
+        _w.update(phase=None, prog=None)
+        write_status()
 
 
 def main():
-    import polygon_fetch as pf
-    target = pf.latest_expected_session()
-    last = pf.cache_last_date()
-    now = _dt.datetime.now()
-    mtarget, mtime = _load_marker()
-    # Skip the network pull ONLY when we just tried this exact target within the cooldown. The old
-    # code wrote the target and never retried it that day, so a refresh AFTER Polygon finally posted
-    # the session did nothing. Time-throttling means a refresh keeps retrying until the data lands.
-    cooling = (mtarget == target.isoformat() and mtime is not None and now - mtime < RETRY_COOLDOWN)
+    """Start the worker if none runs; write the status. Never blocks, never raises."""
+    with _w["lock"]:
+        t = _w["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_worker, name="data-refresh", daemon=True)
+            _w["thread"] = t
+            t.start()
+    write_status()
 
-    err = None
-    if last is not None and last < target and not cooling:
-        print(f"cache behind ({last} < {target}); pulling new sessions from Polygon...", flush=True)
-        try:
-            new_last = pf.update_to(target)
-            if new_last is None or new_last < target:   # not posted yet -> record the TIME, retry after the cooldown
-                _save_marker(target, now)
-            rebuild_datajs()
-            print(f"refreshed from Polygon (now through {new_last}); opening.")
-        except Exception as e:
-            err = str(e)[:200]
-            _save_marker(target, now)                   # throttle hard errors too, but still retry after the cooldown
-            print(f"Polygon refresh failed ({e}); serving cached data.", flush=True)
-    elif datajs_stale():
-        print("rebuilding data.js from the Polygon cache (no refetch)...", flush=True)
-        rebuild_datajs()
+
+def note_error(where, e):
+    """A failure seen by a caller (serve.py's page-load / refresher paths) lands in the status, not a log line."""
+    _w["error"] = {"where": where, "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
+    write_status()
+
+
+def status(now=None, store=None, through=_UNSET):
+    """DERIVE the status from real state. `store`/`through` are injectable for the rig; production reads them."""
+    import ingest
+    now = now or _dt.datetime.now()
+    try:
+        st = store if store is not None else ingest.store_status()
+    except Exception as e:                                     # even the store's own read failing is a status
+        st = {"expected": 0, "present": 0, "missing": [], "through": None, "calendar_through": None, "target": str(ingest.latest_expected_session())}
+        _w["error"] = {"where": "store", "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
+    through = dataset_through() if through is _UNSET else through
+    target = st["target"]
+    phase, prog, err = _w["phase"], _w["prog"], _w["error"]
+    missing = len(st["missing"]) if isinstance(st["missing"], list) else int(st["missing"])
+    holes = list(st["missing"])[:3] if isinstance(st["missing"], list) else []      # NAME the sessions the store lacks (a hole blocks every build until it lands)
+    abandoned = list(st.get("splits_abandoned") or [])                             # a split whose adjustment never showed: that history may be un-adjusted
+    d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
+         "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
+                   "through": st["through"], "calendar_through": st.get("calendar_through"), "splits_abandoned": abandoned},
+         "activity": phase or "idle", "progress": {"done": prog[0], "total": prog[1]} if prog else None,
+         "error": err, "retry_s": RETRY_S, "last_ok": _w["last_ok"], "started": _w["started"]}
+    if phase == "sync":
+        d["state"] = "syncing"
+        k, n = (prog or (0, 0))
+        d["note"] = (f"{k} of {n} sessions" if n else "checking the calendar") + (" (first-time setup)" if through is None else "")
+    elif phase in ("build", "audit"):
+        d["state"] = "building"
+        d["note"] = f"building the dataset through {st['through']}" + (f" (dataset now through {through})" if through else " (first build)")
+    elif err:
+        d["state"] = "failed"
+        d["note"] = f"{err['where']} failed: {err['msg']} — retries every {RETRY_S // 60} min"
+    elif through is None:
+        d["state"] = "behind"
+        d["note"] = "no dataset yet" + (f" — the store holds {st['present']} of {st['expected']} sessions" if st["expected"] else " — the store is empty")
+    elif str(through) >= str(target):
+        d["state"] = "current"
+        d["note"] = ""
+    elif st["through"] and str(st["through"]) > str(through) and not missing:
+        d["state"] = "behind"
+        d["note"] = f"the store is through {st['through']}; the dataset rebuilds next pass"
     else:
-        print("data ready (Polygon); opening.")
+        d["state"] = "waiting"
+        d["note"] = (f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
+                     if missing else f"{target} not posted by Polygon yet")
+    if abandoned:
+        d["note"] = (d["note"] + " — " if d["note"] else "") + f"{len(abandoned)} split(s) never re-based by Polygon ({', '.join(abandoned[:5])}): that history may be un-adjusted"
+    try:
+        a = _json.loads(AUDIT.read_text())
+        d["audit"] = {"fails": a.get("fails"), "warns": a.get("warns")}
+    except (OSError, ValueError):
+        d["audit"] = None
+    return d
 
-    # Re-settle the recent tail: late off-exchange volume finalizes AFTER the close, so a freshly
-    # captured daily bar is a preliminary undercount until re-pulled (see resettle_recent). Throttled
-    # so an F5-heavy session doesn't re-hit grouped-daily every load; rebuilds only if a bar changed.
-    if err is None and _resettle_due(now):
+
+_status_lock = threading.Lock()                # the worker and main() both write: one replace at a time (Windows can't replace over a file another thread is replacing)
+
+
+def write_status():
+    """Write the derived status atomically; a write failure is printed, never raised."""
+    try:
+        body = _json.dumps(status())
+        with _status_lock:
+            tmp = STATUS.with_suffix(".json.tmp")
+            tmp.write_text(body)
+            _os.replace(tmp, STATUS)
+            _w["status_written"] = _time.time()
+    except Exception as e:
+        print(f"status write failed: {e}", flush=True)
+
+
+def _selftest():
+    """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
+    failure lands as failed with its message; a store read failure is itself a status."""
+    global STATUS
+    fails = []
+    now = _dt.datetime(2026, 8, 18, 18, 0, 0)
+    base = {"expected": 2167, "present": 2167, "missing": [], "through": "2026-08-17", "calendar_through": "2026-08-17", "target": "2026-08-17"}
+    saved = dict(_w)
+    real_status = STATUS
+    STATUS = HERE / ".data_status.selftest.json"                  # the rig must never overwrite the live status file
+    try:
+        _w.update(phase=None, prog=None, error=None, last_ok=None, started=None)
+        # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
+        _w.update(phase="sync", prog=(0, 2167))
+        s = status(now, store=dict(base, present=0, missing=["x"] * 2167, through=None), through=None)
+        if s["state"] != "syncing" or s["progress"] != {"done": 0, "total": 2167} or "first-time setup" not in s["note"] or s["through"] is not None:
+            fails.append(f"syncing-from-zero: {s['state']} {s['progress']} {s['note']}")
+        _w.update(prog=(1500, 2167))
+        s = status(now, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), through=None)
+        if s["state"] != "syncing" or s["note"] != "1500 of 2167 sessions (first-time setup)" or s["store"]["missing"] != 667:
+            fails.append(f"syncing k/N: {s['note']} {s['store']}")
+        # one session behind, syncing 0/1: NOT first-time
+        _w.update(prog=(0, 1))
+        s = status(now, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
+        if s["state"] != "syncing" or "first-time" in s["note"]:
+            fails.append(f"syncing 1: {s['note']}")
+        # building
+        _w.update(phase="build", prog=None)
+        s = status(now, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
+        if s["state"] != "building" or "through 2026-08-18" not in s["note"] or s["through"] != "2026-08-17":
+            fails.append(f"building: {s}")
+        s = status(now, store=base, through=None)
+        if s["state"] != "building" or "first build" not in s["note"]:
+            fails.append(f"first build: {s['note']}")
+        # current
+        _w.update(phase=None)
+        s = status(now, store=base, through="2026-08-17")
+        if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
+            fails.append(f"current: {s}")
+        # waiting: target closed, calendar has no bar yet
+        s = status(now, store=dict(base, target="2026-08-18"), through="2026-08-17")
+        if s["state"] != "waiting" or "2026-08-18 not posted" not in s["note"]:
+            fails.append(f"waiting: {s['state']} {s['note']}")
+        # behind: store ahead of the dataset, idle
+        s = status(now, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
+        if s["state"] != "behind":
+            fails.append(f"behind: {s['state']} {s['note']}")
+        # ...but a store with a HOLE cannot rebuild: 'waiting', naming the missing sessions (never a promised rebuild)
+        s = status(now, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), through="2026-08-14")
+        if s["state"] != "waiting" or "2026-08-15" not in s["note"] or "rebuilds next pass" in s["note"] or s["store"]["missing_first"] != ["2026-08-15"]:
+            fails.append(f"hole: {s['state']} {s['note']} {s['store']}")
+        # an abandoned split is named in the note (a data fact, not a ledger footnote)
+        s = status(now, store=dict(base, splits_abandoned=["XYZ"]), through="2026-08-17")
+        if s["state"] != "current" or "XYZ" not in s["note"] or s["store"]["splits_abandoned"] != ["XYZ"]:
+            fails.append(f"abandoned split not surfaced: {s['state']} {s['note']}")
+        # failed: an error recorded, idle -> failed with the message + cadence
+        _w["error"] = {"where": "build", "msg": "StoreIncomplete: missing 3 sessions", "when": now.isoformat()}
+        s = status(now, store=base, through="2026-08-17")
+        if s["state"] != "failed" or "StoreIncomplete: missing 3 sessions" not in s["note"] or "5 min" not in s["note"]:
+            fails.append(f"failed: {s['state']} {s['note']}")
+        # ...but while a new pass is syncing, the chip shows the activity (the error stays attached)
+        _w.update(phase="sync", prog=(0, 3))
+        s = status(now, store=base, through="2026-08-17")
+        if s["state"] != "syncing" or s["error"] is None:
+            fails.append(f"syncing-with-error: {s['state']} {s['error']}")
+        _w.update(phase=None, error=None)
+        # a raised failure inside the worker lands as failed with the message
+        import ingest
+        real_sync = ingest.sync
+        ingest.sync = lambda progress=None: (_ for _ in ()).throw(RuntimeError("Polygon 503 (rigged)"))
         try:
-            n = pf.resettle_recent(RESETTLE_WINDOW)
-            _save_resettle(now)
-            if n:
-                print(f"re-settled {n} recent daily bars (late off-exchange volume); rebuilding.", flush=True)
-                rebuild_datajs()
-        except Exception as e:
-            print(f"re-settle skipped ({str(e)[:120]})", flush=True)
-
-    # THE dataset the browser reads: rebuild (in the background) whenever the raw cache or the builder
-    # moved past it — new sessions, re-settled bars, a backfill, a code change. Staleness is judged by
-    # mtimes so an out-of-band change is caught the same way as one made here.
-    if dataset_stale() and rebuild_dataset_async():
-        print("dataset.bin is behind the cache; rebuilding in the background (the chart shows the new sessions when it lands).", flush=True)
-
-    cache_through = pf.cache_last_date()
-    through = dataset_through()                     # what the browser can actually read
-    building = _ds_build["running"]
-    if err is not None:
-        _write_status(through, target, now, "error", err, cache_through)
-    elif _ds_build["error"]:
-        _write_status(through, target, now, "error", "dataset rebuild failed: " + _ds_build["error"], cache_through)
-    elif through is not None and str(through) >= target.isoformat():
-        _write_status(through, target, now, "current", "", cache_through)
-    elif building or (cache_through is not None and through is not None and str(cache_through) > str(through)):
-        _write_status(through, target, now, "building", f"dataset rebuilding to {cache_through}", cache_through)
-    else:
-        _write_status(through, target, now, "waiting", f"{target} not posted by Polygon yet", cache_through)
+            _worker()
+        finally:
+            ingest.sync = real_sync
+        s = status(now, store=base, through="2026-08-17")
+        if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync":
+            fails.append(f"raised failure: {s['state']} {s['note']} {s['error']}")
+        # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
+        # target is merely unposted (store incomplete -> the worker returns before build) -> the state is 'waiting', not 'failed'
+        _w["error"] = {"where": "sync", "msg": "2026-08-18: HTTP 502", "when": now.isoformat()}
+        real_sync, real_store = ingest.sync, ingest.store_status
+        ingest.sync = lambda progress=None: {"errors": [], "changed": False}
+        ingest.store_status = lambda root=None, target=None: dict(base, missing=["2026-08-18"], target="2026-08-18")
+        try:
+            _worker()
+        finally:
+            ingest.sync, ingest.store_status = real_sync, real_store
+        s = status(now, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
+        if s["state"] != "waiting" or s["error"] is not None:
+            fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
+        # note_error from a caller
+        _w["error"] = None
+        note_error("page-load", ValueError("boom"))
+        s = status(now, store=base, through="2026-08-17")
+        if s["state"] != "failed" or "ValueError: boom" not in s["note"]:
+            fails.append(f"note_error: {s['note']}")
+        # the status file itself: JSON, atomic write, has the derived keys
+        _w["error"] = None
+        write_status()
+        j = _json.loads(STATUS.read_text())
+        for k in ("state", "through", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
+            if k not in j:
+                fails.append(f"status file lacks {k}")
+    finally:
+        _w.clear(); _w.update(saved)
+        try:
+            STATUS.unlink()
+        except OSError:
+            pass
+        STATUS = real_status
+    print("refresh status selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
+    return not fails
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
+    if "--status" in sys.argv:
+        print(_json.dumps(status(), indent=1))
+        sys.exit(0)
     main()
+    t = _w["thread"]
+    if t is not None:
+        while t.is_alive():                                     # the CLI waits for the pass so its output is complete
+            _time.sleep(0.5)
+    print(_json.dumps(status(), indent=1))

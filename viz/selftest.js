@@ -942,6 +942,32 @@
         "controls hidden=" + hidden + " · tabs stay=" + tabsStay + " · dock +" + Math.round(gained) + "px · saved=" + saved + " · restores=" + restored);
   });
 
+  // 16e — the data chip renders the DERIVED status shapes honestly (refresh.status()): first-time setup with real
+  // counts, building, current, failed-with-why (never "rebuilding" after a failure), and the live /datastatus
+  // answer itself must be one of those states. Rigged through the same renderer the poll feeds (_dsSeen), then
+  // the real status is restored.
+  await step("data chip: setup / building / current / failed states render from the status shape", async () => {
+    const el = $("dataStatus"), saved = _dsSeen, bad = [];
+    const now = new Date().toISOString().slice(0, 19), last = dates[dates.length - 1];
+    const base = { target: last, checked: now, retry_s: 300, error: null, progress: null, audit: null };
+    const render = d => { _dsSeen = d; renderDataStatus(); return el.textContent; };
+    let t = render(Object.assign({}, base, { state: "syncing", through: null, progress: { done: 1234, total: 2167 }, store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
+    if (!/first-time setup — 1234 of 2167 sessions/.test(t)) { bad.push("setup: " + t); }
+    t = render(Object.assign({}, base, { state: "syncing", through: last, progress: { done: 0, total: 1 }, store: { expected: 2168, present: 2167, missing: 1, through: last } }));
+    if (!/data → .* · syncing 0 of 1 session/.test(t) || /first-time/.test(t)) { bad.push("syncing 1: " + t); }
+    t = render(Object.assign({}, base, { state: "building", through: last, store: { expected: 2168, present: 2168, missing: 0, through: "2099-01-01" } }));
+    if (!/building the dataset \(through 2099-01-01\)/.test(t)) { bad.push("building: " + t); }
+    t = render(Object.assign({}, base, { state: "current", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    if (!t.startsWith("● data → " + last) || /rebuild|FAILED|setup/.test(t)) { bad.push("current: " + t); }
+    t = render(Object.assign({}, base, { state: "failed", through: last, error: { where: "build", msg: "StoreIncomplete: missing 3 sessions", when: now }, store: { expected: 2170, present: 2167, missing: 3, through: last } }));
+    if (!/FAILED: StoreIncomplete: missing 3 sessions · retries every 5 min/.test(t) || /rebuilding/.test(t)) { bad.push("failed: " + t); }
+    const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
+    const okLive = live && ["current", "waiting", "syncing", "building", "behind", "failed"].includes(live.state) && live.store && typeof live.store.expected === "number";
+    if (!okLive) { bad.push("live /datastatus not a derived status: " + JSON.stringify(live).slice(0, 80)); }
+    _dsSeen = live || saved; renderDataStatus();
+    log(!bad.length, "data chip: setup / building / current / failed states render from the status shape", bad.length ? bad.join(" | ") : "live=" + (live && live.state) + " store " + (live && live.store && live.store.present) + "/" + (live && live.store && live.store.expected));
+  });
+
   // 17 — no uncaught errors anywhere in the run. DRAIN FIRST: late /derive · /ego · /derivelive · rankrows
   // callbacks and the chart's rAF/700ms backstop fire AFTER the last check — so run this AFTER they have had a
   // chance to throw, or a real async error escapes the assertion (the audit's false-pass). This drain also

@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 import time
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -59,7 +60,11 @@ CMV_COLORS_N = 8                            # len(CMV_COLORS): at most eight nam
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 PIT_LOOK, PIT_STRIDE = LENS_LOOK, LENS_STRIDE
 
-CACHE_DIR = E.HERE.parent / ".local" / "cache" / "comove"
+_RESEARCH = E.HERE.parent / "researchv2"                                     # `paths` lives there (the local root follows ORCHARD_LOCAL)
+if str(_RESEARCH) not in sys.path:
+    sys.path.insert(0, str(_RESEARCH))
+from paths import CACHE_ROOT
+CACHE_DIR = CACHE_ROOT / "comove"
 DISK_CACHE = True                           # the rigs flip this off
 _seqsum = EW._seqsum
 

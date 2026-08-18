@@ -498,25 +498,46 @@ function renderDataStatus() {
     el.innerHTML = '<span style="color:#6b7480">●</span> data ' + (loc ? "→ " + loc.last : "—");
     return;
   }
-  const dot = ({ current: "#13c08a", waiting: "#ffb454", building: "#ffb454", error: "#f0455a" })[d.state] || "#6b7480";
+  // The status is DERIVED by refresh.py from real state (the store's completeness, the dataset's actual
+  // through-date, the worker's phase + progress, the last error) — the chip renders it as-is: never
+  // "rebuilding" after a failure, never "current" for sessions the chart can't show.
+  const dot = ({ current: "#13c08a", waiting: "#ffb454", building: "#ffb454", syncing: "#ffb454", behind: "#ffb454", failed: "#f0455a" })[d.state] || "#6b7480";
+  const st = d.store || {}, pr = d.progress;
   let msg = "data —";
-  if (d.through && d.through !== "None") {
+  if (d.state === "syncing") {                       // the store is being completed: real counts (a cold machine = "first-time setup — k of N")
+    const kn = pr && pr.total ? pr.done + " of " + pr.total + " session" + (pr.total > 1 ? "s" : "") : "checking the calendar";
+    const bar = pr && pr.total ? ' <span style="display:inline-block;width:60px;height:6px;background:#2a3140;border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * pr.done / pr.total) + '%;height:6px;background:#ffb454;border-radius:3px"></span></span>' : "";
+    msg = ((!d.through || d.through === "None") ? "first-time setup — " : "data → " + d.through + " · syncing ") + kn + bar;
+  } else if (d.state === "building") {
+    msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
+  } else if (d.state === "failed") {
+    msg = "FAILED: " + ((d.error && d.error.msg) ? d.error.msg.slice(0, 90) : "unknown") + " · retries every " + Math.round((d.retry_s || 300) / 60) + " min" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
+  } else if (d.through && d.through !== "None") {
     msg = "data → " + d.through;                   // the DATASET's last session — what this page can actually read
-    if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
-    if (d.state === "building") { msg += " · rebuilding to " + (d.cache_through || d.target); }   // the raw cache is ahead; the dataset build is running — the new sessions appear when it lands (the 5-min poll picks it up)
-    if (d.state === "error") { msg += " · fetch error"; }
+    if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
+    else if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
+    if (st.splits_abandoned && st.splits_abandoned.length) { msg += " · " + st.splits_abandoned.length + " split" + (st.splits_abandoned.length > 1 ? "s" : "") + " un-adjusted (" + st.splits_abandoned.slice(0, 3).join(", ") + ")"; }
+    if (d.state === "behind") { msg += " · store through " + (st.through || "?") + " — rebuild pending"; }
     msg += " · checked " + ageTxt;                   // an AGE, never a bare HH:MM — "22:43" read identically six days later
+  } else if (d.state === "behind") {
+    msg = "no dataset yet — store " + (st.present || 0) + " of " + (st.expected || "?") + " sessions";
   }
   el.innerHTML = '<span style="color:' + dot + '">●</span> ' + msg;
-  el.title = "market data through " + (d.through || "?") + (d.target ? " (latest expected " + d.target + ")" : "")
-    + " — server last checked Polygon at " + (d.checked || "?").replace("T", " ") + " (" + ageTxt + ")"
-    + (d.note ? " — " + d.note : "") + ". Refresh the page to re-check.";
+  el.title = "market data through " + (d.through || "none") + (d.target ? " (latest expected " + d.target + ")" : "")
+    + (st.expected ? " — day store " + st.present + "/" + st.expected + " sessions" + (st.missing ? " (" + st.missing + " missing)" : "") : "")
+    + " — status derived " + (d.checked || "?").replace("T", " ") + " (" + ageTxt + ")"
+    + (d.note ? " — " + d.note : "") + (d.error ? " — last error (" + d.error.where + " @ " + d.error.when + "): " + d.error.msg : "")
+    + (d.audit ? " — data audit: " + d.audit.fails + " FAIL / " + d.audit.warns + " WARN" : "") + ". Refresh the page to re-check.";
 }
 let _lastInputTs = Date.now();                       // for the auto-pickup below: reload out from under the user only when idle
 for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = Date.now(); }, { passive: true, capture: true }); }
-function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices data.js moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
+let _dsFast = null;                                  // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
+function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   fetch("/datastatus").then(r => r.json()).then(d => {
     _dsSeen = d; renderDataStatus();
+    const busy = d.state === "syncing" || d.state === "building";
+    if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
+    if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
     const loadedEnd = (typeof dates !== "undefined" && dates.length) ? dates[dates.length - 1] : null;
     if (loadedEnd && d.through && d.through !== "None" && String(d.through) > loadedEnd) {
       const atEdge = +$("slider").value >= dates.length - 1, idle = Date.now() - _lastInputTs > 90e3;
@@ -3742,7 +3763,7 @@ setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "vis
 
 // ---------- Graph view: the loaded universe as force-packed circles, area ∝ market cap ----------
 // A sibling of the treemap, not a replacement: same PIT universe (no index hardcoding — the view is
-// "whatever data.js ships", so it scales when the universe outgrows the S&P), same slider date, same
+// "whatever the dataset ships", so it scales when the universe outgrows the S&P), same slider date, same
 // color metric, same click hand-off. EDGE-READY BY DESIGN: GRAPH_EDGES = [{a, b, w}] (tickers,
 // weight 0..1). Today it is empty; when relationship extraction lands (filings scraping), edges become
 // forceLink springs that pull related companies together and draw as lines — the sector clustering
@@ -5083,7 +5104,7 @@ window.addEventListener("keydown", e => {
 // --- watchlist chips (chart-only names outside the S&P) ---
 function renderWatchlist() {
   const seen = new Set(), items = [];
-  for (const t of _permWatch) { if (!seen.has(t)) { seen.add(t); const inst = INSTR[t]; items.push({ t, tip: (inst ? (inst.name || t) : t + " — data loads on click") + (inst && inst.extra ? " — not in the S&P 500" : ""), saved: true }); } }   // the saved watchlist (watchlist.txt): rendered even if the name isn't baked into data.js yet (added since the last rebuild) — clicking fetches it
+  for (const t of _permWatch) { if (!seen.has(t)) { seen.add(t); const inst = INSTR[t]; items.push({ t, tip: (inst ? (inst.name || t) : t + " — data loads on click") + (inst && inst.extra ? " — not in the S&P 500" : ""), saved: true }); } }   // the saved watchlist (watchlist.txt): rendered even if the name isn't in the dataset yet (added since the last rebuild) — clicking fetches it
   for (const s of extras) { if (!seen.has(s.t) && s.session && !_permMon.has(s.t)) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — SESSION ONLY, NOT SAVED: click the chart's ☆ to keep it", saved: false }); } }   // session-fetched chips only (s.session) — a baked extra REMOVED from the watchlist, or a monitor-list name, must not sneak in as a dashed chip
   items.sort((a, b) => a.t.localeCompare(b.t));   // alphabetical
   $("watchlist").innerHTML = items.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${s.t}</span>`).join("");
@@ -5330,7 +5351,19 @@ async function boot() {
   SUBSECTORS = subs.groups || {}; SUBSEC_OF = {}; for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   populateStrategySelect();
-  if (!uni || uni.error || !uni.dates) { throw new Error("boot: /members?set=sp500 failed — " + ((uni && uni.error) || "no calendar")); }   // loud: the page cannot exist without its calendar + universe (an empty catch here is the silent-blank mode)
+  if (!uni || uni.error || !uni.dates) {                        // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
+    const why = (uni && uni.error) || "no calendar";
+    const map = $("map");
+    if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:#c9d1dc;font-size:14px;line-height:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:#8b96a8">asking the server what it is doing…</span></div>'; }
+    const tick = () => fetch("/datastatus").then(r => r.json()).then(d => {
+      _dsSeen = d; renderDataStatus();
+      const w = $("bootWaitStatus"), el = $("dataStatus");
+      if (w && el) { w.innerHTML = el.innerHTML + (d.note ? " — " + d.note : ""); }
+      if (d.through && d.through !== "None") { location.reload(); }   // the dataset exists now: boot for real
+    }).catch(() => { _dsSeen = false; renderDataStatus(); });
+    tick(); setInterval(tick, 5000);
+    throw new Error("boot: /members?set=sp500 failed — " + why);   // still loud in the console: the page cannot exist without its calendar + universe
+  }
   dates = uni.dates;
   stocks = uni.members;
   extras = [];                                                    // chart-only names load on demand (fetchTicker), not pre-baked

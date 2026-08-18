@@ -62,21 +62,37 @@ Or from a terminal: `python viz/serve.py --open`
 
 ## Data & how it's built
 
-The data layer is **`researchv2/polygon_build.py`** — it assembles `data.js` from a
-local **Polygon** cache (`researchv2/_polycache/`, downloaded once; no yahoo):
-- daily OHLCV per ticker — Polygon aggregates, **including delisted names**,
-- name / shares / market cap / sector — Polygon reference,
-- point-in-time S&P 500 membership — `data/sp500_changes.csv` via `sp500_universe.py`,
-- S&P 500 drawdown episodes for the timeline (computed from SPY, not hardcoded).
+The data layer is three stages, each owning its own truth (all per-machine, under the
+gitignored `.local/`; `ORCHARD_LOCAL` relocates it):
+- **`researchv2/ingest.py`** — the single owner of "the local **day store** is complete
+  from 2018-01-01 through the newest session": on every launch and every 5 minutes it
+  computes the trading calendar (SPY's bars are the anchor), diffs it against the store,
+  fetches only the missing sessions (whole-market Polygon grouped daily, one atomic binary
+  file per session — `researchv2/daystore.py`, dataset.bin's own scaled-int32 format),
+  re-settles the recent tail (late off-exchange volume) and keeps the whole market
+  split-adjusted (Polygon's splits feed → the moved names' rows re-based). A cold machine
+  is ~2,160 missing sessions; one session behind is 1 — the same path.
+- **`researchv2/build_dataset.py`** — assembles **`viz/dataset.bin`** (+ manifest) from
+  the day store: every US-listed name (~24k), splice-repaired prices + per-day S&P
+  membership (`data/sp500_changes.csv` via `sp500_universe.py`) + metadata (Polygon
+  reference, EDGAR earnings dates, EPS). Refuses honestly (`StoreIncomplete`) when the
+  store lacks a session. Universes (S&P / $50M expanded / full) are FILTERS the server
+  applies at query time — nothing is baked in.
+- **`viz/refresh.py`** — the orchestrator serve.py runs: sync → build → audit on a
+  background worker, and the ONE writer of `.data_status.json` (`/datastatus`), which is
+  DERIVED from real state (store completeness, the dataset's through-date, the worker's
+  phase/progress, the last error) at every transition — the chip says "first-time setup —
+  k of N sessions", "building", "data → X" or "FAILED: why", never a hopeful guess.
 
-It's **survivorship-free**: the universe is every ticker that was an S&P member at any
-point in-window (~658, incl. ~155 delisted), and each is **masked to its true membership
+It's **survivorship-free**: the S&P universe is every ticker that was a member at any
+point in-window (~658, incl. ~155 delisted), each **masked to its true membership
 window**, so the treemap and strategies only ever see the real constituents on each date.
 
-The cache + `data.js` are **gitignored / regenerable**. On a fresh machine, put your key
-in `.env` (`POLYGON_API_KEY=...`), run **`python researchv2/polygon_fetch.py`** and
-**`polygon_ref.py`** to download the cache, then open via `launch.bat`/`serve.py`.
-`refresh.py` pulls any new session from Polygon on open — or serves the cache if it can't.
+Everything under `.local/` and `viz/dataset.bin` is **regenerable**. On a fresh machine,
+put your key in `.env` (`POLYGON_API_KEY=...`) and open via `launch.bat`: the server
+provisions the day store itself (~7 min at 8 parallel fetches) and builds the dataset;
+`researchv2/fetch_all_ref.py` fills the reference metadata (names / types / market caps)
+for the whole market by hand for now.
 
 **Honest caveats:**
 - **Market cap** uses *latest-known* shares × past price — approximate historically

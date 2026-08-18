@@ -1,10 +1,10 @@
 """Local server that auto-syncs the market-explorer data on every page load.
 
 Open via launch.bat (or run `python viz/serve.py --open`). Each load/refresh of
-http://localhost:8765 runs refresh.py's staleness check FIRST — instant when the
-data is current, ~1-2 min only when there's a genuinely new session to pull —
-then serves index.html over a fresh dataset.bin (the page fetches everything it
-shows from this server's endpoints — /members, /candles, /derive, /backtest ...).
+http://localhost:8765 kicks refresh.main() FIRST — non-blocking: it starts the data
+worker if none runs and writes the derived status — then serves index.html; the page fetches everything it shows from this server's
+endpoints (/members, /candles, /derive, /backtest ...) over dataset.bin, which the
+data worker keeps current (refresh.py: ingest.sync -> build -> audit, in the background).
 This is what makes opening OR hitting F5 always show current data; a plain
 file:// page can't run Python.
 """
@@ -272,7 +272,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         # Any request means the browser is alive: refresh the heartbeat, cancel a
         # pending /bye fuse, and track in-flight work so the watchdog never exits
-        # mid-refresh or mid-fetch (a killed data.js/cache write would corrupt it).
+        # mid-refresh or mid-fetch (a killed store/dataset write must never be cut).
         with _hb_lock:
             _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
@@ -338,8 +338,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
-        # Data freshness, surfaced so the browser can SHOW it (data through X, checked Y, state).
-        # refresh.main() writes .data_status.json on every page load; this just serves it back.
+        # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
+        # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
+        # writes at every transition; served back as-is.
         if self.path.startswith("/datastatus"):
             f = HERE / ".data_status.json"
             body = f.read_bytes() if f.exists() else json.dumps({"state": "unknown"}).encode()
@@ -1052,9 +1053,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/index.html"):
             with _refresh_lock:
                 try:
-                    refresh.main()
+                    refresh.main()                            # non-blocking: starts the data worker if none runs, writes the derived status
                 except Exception as e:
-                    print("refresh failed, serving existing data:", e)
+                    refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
         super().do_GET()
 
     def end_headers(self):
@@ -1227,7 +1228,7 @@ def _watchdog(server):
     Exit when the /bye fuse expires (tab closed) or on prolonged heartbeat silence
     (150s — safely above Chrome/Edge's 1-per-minute background-tab timer throttle),
     or if the browser never connects at all within 5 min. Never exits while a
-    request/refresh is in flight (a killed write would corrupt data.js/cache).
+    request/refresh is in flight (a killed write must never be cut).
     A big gap between loop ticks means the machine slept — grace, not exit."""
     prev = time.time()
     while True:
@@ -1271,13 +1272,15 @@ _edges_last = [None]                                 # last successful refresh s
 
 def _data_refresher():
     """Self-refreshing market data — the GEV July-22 lesson: the −8% session of the year's biggest
-    earnings story sat posted at Polygon for hours while data.js ended a day earlier, because the
+    earnings story sat posted at Polygon for hours while the data ended a day earlier, because the
     staleness check only ran on PAGE LOAD (and the already-open page needed a SECOND reload after
-    that). Every 5 minutes: the same refresh.main() a page load runs — a no-op on local files when
-    current, a pull+rebuild the moment a new session posts (refresh.py's own 2-min cooldown paces
-    the retries while Polygon hasn't posted yet), with the hourly volume re-settle riding along.
-    Completed sessions now land minutes after the close with no human in the loop; the browser's
-    /datastatus poll picks them up (auto-reload at the live edge, a loud chip otherwise)."""
+    that). Every 5 minutes: the same refresh.main() a page load runs — it starts the data worker
+    (ingest.sync -> dataset build -> audit) if none is running: a no-op when current, a fetch+rebuild
+    the moment a new session posts (ingest's own cooldowns pace the retries while Polygon hasn't posted
+    yet), the hourly volume re-settle and the split re-basing riding along; a failed pass is retried by
+    this cadence and says so in the status meanwhile. Completed sessions land minutes after the close
+    with no human in the loop; the browser's /datastatus poll picks them up (auto-reload at the live
+    edge, a loud chip otherwise)."""
     cycle = 0
     while True:
         time.sleep(300)
@@ -1286,13 +1289,13 @@ def _data_refresher():
             with _refresh_lock:
                 refresh.main()
         except Exception as e:
-            print(f"auto-refresh failed (retrying next cycle): {str(e)[:100]}")
-        if cycle % 12 == 0:                          # HOURLY: sweep for names DUE a new earnings announcement (EARN caches used to never expire — the missing GEV July-22 marker). Only due names hit EDGAR (~a handful/day); any refetch -> rebuild so the markers land in data.js without a human.
+            refresh.note_error("auto-refresh", e)     # recorded in the status, never swallowed; the thread lives on and retries next cycle
+        if cycle % 12 == 0:                          # HOURLY: sweep for names DUE a new earnings announcement (EARN caches used to never expire — the missing GEV July-22 marker). Only due names hit EDGAR (~a handful/day); a refetch moves the EARN cache past the dataset, so the next refresh.main() rebuilds it (dataset_stale watches the fact caches) and the markers land without a human.
             try:
                 import earnings as _ea
                 if _ea.main():
                     with _refresh_lock:
-                        refresh.rebuild_datajs()
+                        refresh.main()
             except Exception as e:
                 print(f"earnings sweep failed (next hour): {str(e)[:100]}")
 
@@ -1332,6 +1335,11 @@ def _serve():
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(0.6, lambda: _open_browser(open_url)).start()
     print(f"Orchard {'worker' if worker else 'server'} at http://localhost:{PORT}/  (Ctrl-C to stop)")
+    try:                                              # the data pipeline starts with the server (a cold machine begins its first-time setup at launch, not at the first page load), and the derived status replaces whatever a previous worker last wrote
+        with _refresh_lock:
+            refresh.main()
+    except Exception as e:
+        refresh.note_error("startup refresh", e)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

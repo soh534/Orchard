@@ -283,7 +283,7 @@ _DAILY_CACHE = {}   # (ticker, start, end) -> {date: consolidated_daily_shares}
 def daily_volume(ticker, start, end, key=None):
     """Per-session CONSOLIDATED daily volume {date: shares} from Polygon's daily aggregate
     (adjusted). This is the full tape total (lit + off-exchange) -- the denominator for
-    off-exchange% on names OUTSIDE data.js (the cap-tier scan), where the browser has no stored
+    off-exchange% on names outside the S&P slice (the cap-tier scan), where the browser has no stored
     daily. One call covers the whole window (window-independent). Settled for days >=1-2 old."""
     ck = (ticker, start, end)
     if ck in _DAILY_CACHE:
