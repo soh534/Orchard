@@ -267,8 +267,21 @@ def core(U, progress=None):
             tmp = fpath.with_suffix(".tmp.npz")
             np.savez(tmp, **{k: c[k] for k in _NPZ_KEYS})
             os.replace(tmp, fpath)                            # atomic: a reader never sees a half-written core
+            _prune_core_cache()
     _MEMO.clear(); _MEMO[key] = c
     return c
+
+
+CORE_DISK_KEEP = 4                                    # the key carries the dataset mtime, so every daily rebuild strands the previous core (84 MB): size-bounded, newest kept — enough for the sp500/expanded kinds of the current dataset
+
+
+def _prune_core_cache():
+    files = sorted(CACHE_DIR.glob("wildcore_*.npz"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for f in files[CORE_DISK_KEEP:]:
+        try:
+            f.unlink()
+        except Exception:
+            pass
 
 
 # ================================================================ _wildPrep (JS 969-1117) ===============
