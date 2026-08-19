@@ -527,7 +527,44 @@
         + (cleared ? " · cleared when it landed" : ` · NEVER cleared — still "${stuck.slice(0, 70)}"`));
   });
 
+  // and the price pane down 26px, so every wait began and ended with a jolt). Every busy host is a RESERVED
+  // one-line slot and the bar is one line, so the content below sits at the same pixel idle, busy and after.
+  await step("a wait does not move the UI: the bar fills a reserved line", async () => {
+    const wasTk = selectedTicker, wasSide = $("sideBusy").textContent;
+    selectedTicker = stocks.length ? stocks[0].t : "SPY"; _dockOpen.chart = true; _stockKey = ""; paint();
+    const top = el => el ? Math.round(el.getBoundingClientRect().top) : null;
+    const hrow = $("stockHead").querySelector(".hrow"), price = $("priceChart"), head = $("sideHead");
+    const idle = [top(hrow), top(price), top(head)];
+    setBar($("stockBusy"), { label: "waiting: bars", since: performance.now() });
+    $("sideBusy").textContent = "recomputing — the numbers below are still the previous window";
+    const busy = [top(hrow), top(price), top(head)];
+    setBar($("stockBusy"), null); $("sideBusy").textContent = wasSide;
+    const after = [top(hrow), top(price), top(head)];
+    selectedTicker = wasTk; _stockKey = ""; paint();
+    const still = idle.join() === busy.join() && busy.join() === after.join();
+    log(still, "a wait does not move the UI: the bar fills a reserved line",
+        still ? `header row / price pane / strategy HUD at ${idle.join("/")}px idle, busy and after` : `MOVED: idle ${idle.join("/")} · busy ${busy.join("/")} · after ${after.join("/")}`);
+  });
 
+  // closed opened the chart, the dock rebuilt by parking and re-homing every panel, and the ledger jumped to the
+  // top). A dock rebuild must give every scrolled box its position back.
+  await step("a dock rebuild keeps every panel's scroll", async () => {
+    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight; let before = 0, after = 0, rebuilt = false, rows = 0;
+    if (!panelOpen) { click($("dockStrat")); }
+    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
+    _panelList = "ledger"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
+    await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
+    rows = document.querySelectorAll("#tradesList .trow").length;
+    sc.scrollTop = 300; before = sc.scrollTop;
+    const key0 = _dockKey; _dockOpen.events = !_dockOpen.events; paint();            // any open-set change -> dockSync rebuilds the tree
+    rebuilt = _dockKey !== key0; after = sc.scrollTop;
+    _dockOpen.events = !_dockOpen.events; _panelList = wasList; _listKey = "";
+    $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; }                     // leave the right stack on the tab it was on (a later check reads the strategy panel's visibility)
+    paint();
+    log(rebuilt && before > 0 && after === before, "a dock rebuild keeps every panel's scroll",
+        (rebuilt ? "dock rebuilt" : "dock did NOT rebuild (check inconclusive)") + ` · ${rows} ledger rows · scroll ${before} -> ${after}`);
+  });
 
 
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
