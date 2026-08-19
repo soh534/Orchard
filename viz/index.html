@@ -1495,7 +1495,7 @@ function dailyFamilyCandles(tk, res, sb, own) {    // the daily-family entry to 
 // stays up (no flicker); the bar is the cue, and it carries the server's real counts wherever the compute
 // reports them (lazyStore's job poll fills .prog) and an honest elapsed second-counter otherwise.
 const CHART_DEPS = [["bars", () => _candleS], ["chip", () => _indS], ["volume profile", () => _profS]];
-let _chartBusySince = 0;
+let _chartBusySince = 0, _chartBusyFor = "";   // the elapsed counter belongs to ONE series: a ticker switch mid-wait starts a fresh count
 function chartBusy(tk, res) {
   const pre = tk + "|" + res, out = [];
   for (const [what, get] of CHART_DEPS) {
@@ -1509,8 +1509,8 @@ function chartBusy(tk, res) {
   }
   const host = document.getElementById("stockBusy");
   if (!host) { return; }
-  if (!out.length) { _chartBusySince = 0; setBar(host, null); return; }
-  if (!_chartBusySince) { _chartBusySince = performance.now(); }
+  if (!out.length) { _chartBusySince = 0; _chartBusyFor = ""; setBar(host, null); return; }
+  if (!_chartBusySince || _chartBusyFor !== pre) { _chartBusySince = performance.now(); _chartBusyFor = pre; }
   const withCounts = out.find(o => o.prog && o.prog.total);       // a server that reports counts wins the bar; otherwise the bar is honest-elapsed
   const label = "waiting: " + out.map(o => o.what + (o.spec ? " " + o.spec : "")).join(" · ");
   setBar(host, withCounts ? { label, done: withCounts.prog.done, total: withCounts.prog.total } : { label, since: _chartBusySince });
