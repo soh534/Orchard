@@ -558,7 +558,7 @@
         `rank:empty names= (i=${I} w=${W})`, `rankrows ${nR} rows · offexrows n ${orr.n} rows ${(orr.rows || []).length}` + (rr.error || orr.error ? " · " + (rr.error || orr.error) : ""));
     }
     // THE STRATEGY ENGINE (L3): /backtest against a RECORDED FIXTURE. The JS engine that used to be the oracle
-    // is gone (viz/engine.py + engine_wild.py replaced it after 21 configs matched it bit-exact in this very
+    // is gone (viz/strategy.py + strategy_wild.py replaced it after 21 configs matched it bit-exact in this very
     // harness, 2026-08-17: eq/held/legs/ledger/drawdowns/self-audit, incl. the ladders' Math.pow == UCRT pow);
     // these numbers were recorded from that server on that day. A change here means either the engine changed
     // or dataset history was REVISED (fixed windows [a,b] never grow) — re-record deliberately, never nudge.

@@ -13,11 +13,17 @@ i.e. the same compact encoding the browser already decodes, restricted + univers
 
 import json
 import struct
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+_RESEARCH = Path(__file__).resolve().parent.parent / "researchv2"   # dataset_meta (the display-sector derivation) lives here
+if str(_RESEARCH) not in sys.path:
+    sys.path.insert(0, str(_RESEARCH))
+import dataset_meta as _dm
 
 HERE = Path(__file__).resolve().parent
 BIN = HERE / "dataset.bin"
@@ -31,7 +37,7 @@ _slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset
 _mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
 _members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, valid for the loaded dataset mtime
 
-META_KEYS = ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays)
+META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "type", "kind", "shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
 
 
 def _load():
@@ -51,9 +57,11 @@ def _load():
         time.sleep(0.2)                                          # the builder is mid-commit: manifest replaced, blob not yet
     else:
         raise RuntimeError(f"dataset.bin ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
+    for m in man["members"]:                                     # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
+        m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"))
     _ds.clear()
     _ds.update(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"],
-               scales=man["scales"], null=man["null"], fields=man["fields"])
+               scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
     _slice_cache.clear()
     _mask_cache.clear()
     _members_cache.clear()
@@ -130,7 +138,7 @@ def _build_wire(ds, items):
     blob = bytearray()
     members = []
     for m, mask in items:
-        rec = {k: m[k] for k in ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "earn", "first", "last")}
+        rec = {k: m.get(k) for k in META_KEYS}
         rec["off"] = {}
         for fld in FIELDS:
             a = _ints(ds, m, fld).copy()
@@ -249,7 +257,7 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
         print(f"{kind:9} members: {len(mem['members'])} records, {len(members(kind))/1e3:.0f} KB, {time.time()-t0:.2f}s")
         if [m["t"] for m in mem["members"]] != [m["t"] for m in n["members"]] or mem["dates"] != n["dates"]:
             fails.append(f"{kind}: /members records or calendar differ from the slice")
-        for k in ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "first", "last"):
+        for k in [k for k in META_KEYS if k != "earn"]:
             if any(a.get(k) != b_.get(k) for a, b_ in zip(mem["members"], n["members"])):
                 fails.append(f"{kind}: metadata field {k} differs from the slice")
     ds = _load()

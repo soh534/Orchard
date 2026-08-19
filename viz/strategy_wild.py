@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-import engine as E
+import strategy as E
 import dataset_query as dq
 import indicators as I
 
@@ -48,7 +48,7 @@ _RESEARCH = E.HERE.parent / "researchv2"                                     # `
 if str(_RESEARCH) not in sys.path:
     sys.path.insert(0, str(_RESEARCH))
 from paths import CACHE_ROOT
-CACHE_DIR = CACHE_ROOT / "engine"
+CACHE_DIR = CACHE_ROOT / "strategy"
 DISK_CACHE = True               # the selftest's rigs flip this off; production keeps the core on disk
 _MEMO = {}                      # core key -> core dict (one process, one universe at a time)
 
@@ -845,7 +845,7 @@ def _selftest():
         bt = E.backtest(U4, cfg(key)); led = E.ledger(U4, bt)
         assert abs(led["resid"]) < 1e-9, f"T4 {key} ledger"
     print("T4 52-name gate/ladder rig: ok (gate = P2 exactly; entry 161; ladder adds 168/177/187, stop 211; resting stop 210; trail 213)")
-    print("engine_wild selftest: ALL OK")
+    print("strategy_wild selftest: ALL OK")
 
 
 if __name__ == "__main__":

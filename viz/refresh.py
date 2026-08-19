@@ -85,8 +85,8 @@ def dataset_stale():
     bm = DS_BIN.stat().st_mtime
     if DS_BUILDER.stat().st_mtime > bm:
         return True
-    from paths import DAYS, EARN, FIN, REF
-    return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN), _newest_mtime(FIN), _newest_mtime(REF)) > bm
+    from paths import DAYS, EARN, QUARTERS, REF
+    return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN), _newest_mtime(QUARTERS), _newest_mtime(REF)) > bm
 
 
 def _worker():

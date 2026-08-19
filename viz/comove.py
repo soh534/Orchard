@@ -37,8 +37,8 @@ from pathlib import Path
 import numpy as np
 
 import candles as _c
-import engine as E
-import engine_wild as EW
+import strategy as E
+import strategy_wild as EW
 import indicators as I
 
 # ---- THE LENS PARAMETERS (index.html ~3102-3117), same names, same values ------------------------------
@@ -139,12 +139,12 @@ def v8_log(x):
 
 
 def _px_matrix(recs):
-    """M x N float64 of px, NaN where the browser has null (engine_wild._matrix)."""
+    """M x N float64 of px, NaN where the browser has null (strategy_wild._matrix)."""
     return EW._matrix(recs, "px")
 
 
 def _u_key(U):
-    """The universe's identity for the memory caches (engine_wild's core key: dataset mtime + kind/floor + shape)."""
+    """The universe's identity for the memory caches (strategy_wild's core key: dataset mtime + kind/floor + shape)."""
     return EW._core_key(U)
 
 
@@ -413,7 +413,7 @@ def _struct_key(U, wa, wb):
 
 
 def structure(U, wa, wb):
-    """index.html _cmvCompute(wa, wb), over engine.universe()'s stocks in order: the residual-correlation
+    """index.html _cmvCompute(wa, wb), over strategy.universe()'s stocks in order: the residual-correlation
     matrix C over [wa..wb] (float32-valued), the broad clusters (cName/gi), tight cores (tName/ti), Louvain
     communities (mName/mi), medoid names, the drawing edges, and the anchor angles the layout starts from
     (only the colored nodes' — the gray nodes' angles are Math.random() in the JS: presentation, not a
@@ -494,7 +494,9 @@ def structure(U, wa, wb):
     for k in range(M):
         gi = cId[k]
         th = 2 * math.pi * gi / ncol if gi >= 0 else None
-        nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": keep[k].get("mcap"),   # mcap: a stored fact the pane sizes dots by (n[k].s.mcap)
+        pxb = keep[k]["px"][wb] if wb < len(keep[k]["px"]) else None       # the window-end close (None while the name is masked out)
+        mcap = (keep[k]["shares"] * pxb) if (keep[k].get("shares") and pxb) else None   # market cap = shares × close at the window end — COMPUTED (the same derivation the treemap uses), never a stored snapshot; the pane sizes dots by it
+        nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": mcap,
                       "ax": (math.cos(th) * 430) if th is not None else None, "ay": (math.sin(th) * 430) if th is not None else None})
     out = {"wa": wa, "wb": wb, "T": T, "gate": gate, "M": M, "nodes": nodes, "edges": edges,
            "cName": cName, "tName": tName, "mName": mName, "ncol": ncol,
@@ -680,7 +682,7 @@ def _pit_fit_1(rs, rp, a, b, look, minN):
     """index.html _pitFit for ONE series over t in [a..b]: beta = sxy/sxx over the STRICTLY PAST window
     [max(1,t-look), t-1] (both non-null; sequential sums; 0 when sxx <= 1e-12), written only when n >= minN;
     rr[t] = rs[t] - beta*rp[t] where both are numbers. -> (betaAt, rr) full-length lists.
-    (engine_wild._pit_fit is the all-names matrix variant of the same fit, without the beta series.)"""
+    (strategy_wild._pit_fit is the all-names matrix variant of the same fit, without the beta series.)"""
     N = len(rs)
     RS = np.array([np.nan if v is None else v for v in rs], dtype=np.float64)
     RP = np.array([np.nan if v is None else v for v in rp], dtype=np.float64)
@@ -919,7 +921,7 @@ def own_rpair(U, base, t):
     against every other member (window [i-LENS_LOOK, i-1], market = the leave-self-out equal-weight mean),
     Pearson correlation, weights = c2 where c2 >= PAIR_CUT (else 0), the correlation-weighted peer return when
     >= LENS_MIN_PEERS co-movers, _pitFit, the anchored path. -> {px, first, betas, pair} or {none}.
-    (engine_wild._crowd_pass runs the same rolling sums for leaderPair, but with the ALL-names market — the
+    (strategy_wild._crowd_pass runs the same rolling sums for leaderPair, but with the ALL-names market — the
     JS's _pairInst subtracts the market of the peers only, so the numbers differ and it is not reused.)"""
     px = base["px"]; N = len(px)
     rs = _simple_rets(px)
@@ -1018,7 +1020,7 @@ def own_series(U, tk, kind, progress=None):
 
 
 def lens_universe():
-    """The ONE peer universe of every lens and of the co-move structure: engine.universe() — the S&P members'
+    """The ONE peer universe of every lens and of the co-move structure: strategy.universe() — the S&P members'
     survivorship-masked records + SPY (the browser's `stocks` / INSTR / BENCH.SPY)."""
     return E.universe()
 
@@ -1062,7 +1064,7 @@ def _rig_dates(N):
 
 
 def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None):
-    """A hand-built universe: names x N prices (None allowed) -> the U shape engine.universe() returns."""
+    """A hand-built universe: names x N prices (None allowed) -> the U shape strategy.universe() returns."""
     M, N = len(names), len(PX[0])
     dates = dates or _rig_dates(N)
     stocks = []

@@ -50,7 +50,7 @@ CONTINUITY_KNOWN = {
 
 def run():
     """Returns (fails, warns, lines). Fast (~10s) — safe after every rebuild."""
-    from paths import FIN
+    from paths import QUARTERS
     from sp500_universe import universe
     import dataset_reader as dr
     import ingest
@@ -129,7 +129,7 @@ def run():
 
     # -- eps plausibility: filed eps must imply a sane share count (BE filer scale-error class)
     bad_eps = []
-    fin_files = list(FIN.glob("*.json"))
+    fin_files = list(QUARTERS.glob("*.json"))
     for f in fin_files:
         try:
             rows = json.loads(f.read_text()).get("q", [])
@@ -144,7 +144,7 @@ def run():
                 bad_eps.append(f"{f.stem}@{x.get('end')}={eps}")
             elif ni is not None and abs(eps) >= 0.05 and abs(ni) >= 2e7 and (eps > 0) != (ni > 0):
                 bad_eps.append(f"{f.stem}@{x.get('end')} SIGN eps={eps} vs ni={ni:,.0f}")   # YTD differencing across a SPLIT flips signs (NFLX -17.14 on +$2.4B)
-    rec("FAIL" if bad_eps else "OK", "eps_plausible", f"{len(bad_eps)} implausible eps quarter(s) in {len(fin_files)} FIN files" + (f": {bad_eps[:5]}" if bad_eps else ""))
+    rec("FAIL" if bad_eps else "OK", "eps_plausible", f"{len(bad_eps)} implausible eps quarter(s) in {len(fin_files)} QUARTERS files" + (f": {bad_eps[:5]}" if bad_eps else ""))
 
     # -- eps split-mix: implied share count must be CONTINUOUS across a ttm window (BKNG class —
     #    summing pre- and post-split as-reported quarters fabricates the ttm)

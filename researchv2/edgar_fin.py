@@ -1,4 +1,5 @@
-"""Quarterly fundamentals (diluted EPS, net income, revenue) straight from EDGAR XBRL.
+"""Quarterly fundamentals straight from EDGAR XBRL — THE one source: diluted EPS, net income, revenue and the
+net-income anatomy (operating income, D&A, interest, tax, other) per fiscal quarter, one companyfacts fetch per name.
 
 WHY: Polygon's financials product LAGS filings by weeks-to-months for some names (the GOOG
 incident: Q1 was announced Apr 30, the 10-Q was on EDGAR days later, Polygon still lacked it
@@ -30,6 +31,14 @@ _CONCEPTS = {   # metric -> taxonomy/tag candidates, first hit wins per fact-per
             ("us-gaap", "NetIncomeLoss"), ("us-gaap", "ProfitLoss"), ("ifrs-full", "ProfitLoss")],
     "rev": [("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax"), ("us-gaap", "Revenues"),
             ("us-gaap", "SalesRevenueNet"), ("ifrs-full", "Revenue"), ("ifrs-full", "RevenueFromContractsWithCustomers")],
+    "oi":   [("us-gaap", "OperatingIncomeLoss"), ("ifrs-full", "ProfitLossFromOperatingActivities")],
+    "intx": [("us-gaap", "InterestExpense"), ("us-gaap", "InterestIncomeExpenseNet"),
+             ("us-gaap", "InterestExpenseNonoperating"), ("ifrs-full", "FinanceCosts")],   # cost sign: + = expense
+    "tax":  [("us-gaap", "IncomeTaxExpenseBenefit"), ("ifrs-full", "IncomeTaxExpenseContinuingOperations")],
+    "dac":  [("us-gaap", "DepreciationDepletionAndAmortization"), ("us-gaap", "DepreciationAmortizationAndAccretionNet"),
+             ("us-gaap", "DepreciationAndAmortization"), ("ifrs-full", "DepreciationAndAmortisationExpense")],   # COMBINED D&A where a filer tags it as one number
+    "dep":  [("us-gaap", "Depreciation")],           # ...else the sum of the two separate tags (GEV's shape)
+    "amo":  [("us-gaap", "AmortizationOfIntangibleAssets"), ("us-gaap", "AmortizationOfIntangibleAssetsExcludingGoodwill")],
     "sh":  [("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding"),            # diluted share count — used ONLY to VALIDATE eps facts, never emitted
             ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"),
             ("ifrs-full", "WeightedAverageShares"), ("ifrs-full", "AdjustedWeightedAverageShares")],
@@ -200,27 +209,69 @@ def _fiscal_for(fx):
     return {e: (lbl, fy) for e, (lbl, fy, _fd) in per.items()}
 
 
-def fetch_one(ticker):
-    """{"q": [{end, eps, ni, rev, fp, fy}, ...]} newest-first — same shape as polygon_eps.fetch_one."""
+def eps_plausible(row):
+    """A quarter's eps + ni must imply a sane share count (the BE filer scale-error implied 230K shares), |eps|
+    must be < 400 (BKNG's ~$90 quarters are the legitimate extreme), and eps must not contradict NI's sign (YTD
+    differencing across a SPLIT: NFLX -17.14 on +$2.4B). ONE detector, used by the store writer AND the manifest's
+    TTM (a poisoned cache can't reach a P/E). True when eps is null (nothing to judge)."""
+    eps, ni = row.get("eps"), row.get("ni")
+    if eps is None:
+        return True
+    if abs(eps) > 400:
+        return False
+    if ni is not None and abs(eps) >= 0.02:
+        implied = abs(ni / eps)
+        if not (1e6 <= implied <= 5e10):
+            return False
+        if abs(eps) >= 0.05 and abs(ni) >= 2e7 and (eps > 0) != (ni > 0):
+            return False
+    return True
+
+
+def quarters(ticker):
+    """THE quarterly-fundamentals record for one name, from ONE companyfacts fetch (EDGAR is the origin: the
+    company's own tagged filing, the day it exists — Polygon's financials lag filings by weeks-to-months and
+    skip 6-K filers; the old FIN cache blended both and a press-release overlay, three roads to one field).
+    {"q": [{end, fp, fy, rev, ni, eps, oi, da, intx, tax, other}, ...]} newest-first, up to 12 quarters:
+      - eps: diluted, span-sanitized (scale-error repair / drop), differencing-commensurability-guarded, and
+        gated by eps_plausible — an implausible value is NULLED (honest gap over a plausible-wrong P/E)
+      - anatomy: other = ni − (oi − intx − tax) BY CONSTRUCTION (the stack always sums to NI); rows lacking
+        oi or ni carry null anatomy (the panel skips them; the EPS bar / P/E still get eps)
+    Every repair/drop prints — artifacts are LOUD, never silent."""
     cik = cik_for(ticker)
     if cik is None:
         return {"q": []}
     fx = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")).get("facts") or {}
     span = {m: _facts_for(fx, m) for m in _CONCEPTS}
     span["eps"] = _sanitize_eps(ticker, span["eps"], span["nix"], span["sh"])   # nix = EPS-definition numerator (validation only)
-    per = {m: _quarterly(span[m], sharesfrom=span["nix"] if m == "eps" else None) for m in ("eps", "ni", "rev")}   # nix spans validate DIFFERENCED eps (the NOW split-mix)
+    per = {m: _quarterly(span[m], sharesfrom=span["nix"] if m == "eps" else None)
+           for m in ("eps", "ni", "rev", "oi", "intx", "tax", "dac", "dep", "amo")}
     fisc = _fiscal_for(fx)
-    ends = sorted(set(per["eps"]) | set(per["ni"]) | set(per["rev"]), reverse=True)[:12]
-    return {"q": [{"end": e, "eps": per["eps"].get(e), "ni": per["ni"].get(e), "rev": per["rev"].get(e),
-                   "fp": fisc.get(e, (None, None))[0], "fy": fisc.get(e, (None, None))[1]} for e in ends]}
+    rows = []
+    for e in sorted(set(per["eps"]) | set(per["ni"]) | set(per["rev"]) | set(per["oi"]), reverse=True)[:12]:
+        ni, oi = per["ni"].get(e), per["oi"].get(e)
+        row = {"end": e, "fp": fisc.get(e, (None, None))[0], "fy": fisc.get(e, (None, None))[1],
+               "rev": per["rev"].get(e), "ni": ni, "eps": per["eps"].get(e),
+               "oi": None, "da": None, "intx": None, "tax": None, "other": None}
+        if ni is not None and oi is not None:       # the anatomy needs both anchors; else the stack cannot sum honestly
+            intx = per["intx"].get(e) or 0.0
+            tax = per["tax"].get(e) or 0.0
+            da = per["dac"].get(e)                    # combined tag wins; else Depreciation + AmortizationOfIntangibleAssets (never both paths — that would double-count)
+            if da is None and (per["dep"].get(e) is not None or per["amo"].get(e) is not None):
+                da = (per["dep"].get(e) or 0.0) + (per["amo"].get(e) or 0.0)
+            row.update(oi=oi, da=da, intx=intx, tax=tax, other=ni - (oi - intx - tax))
+        if not eps_plausible(row):
+            print(f"  !! {ticker} {e}: derived eps {row['eps']} implausible against ni {ni} — nulled (honest gap)")
+            row["eps"] = None
+        rows.append(row)
+    return {"q": rows}
 
 
 if __name__ == "__main__":
     import sys
     for t in (sys.argv[1:] or ["GOOG", "ARM", "AAPL"]):
-        q = fetch_one(t)["q"]
-        print(f"\n{t}: {len(q)} quarters")
+        q = quarters(t)["q"]
+        print(f"\n{t}: {len(q)} quarters   (identity: ni = oi - intx - tax + other)")
         for r in q[:6]:
-            ni = f"{r['ni'] / 1e9:8.2f}B" if r["ni"] is not None else "       —"
-            rv = f"{r['rev'] / 1e9:8.2f}B" if r["rev"] is not None else "       —"
-            print(f"  {r['end']}  eps {r['eps'] if r['eps'] is not None else '—':>6}  ni {ni}  rev {rv}")
+            b = lambda v: f"{v / 1e9:7.2f}B" if v is not None else "      -"
+            print(f"  {r['fp'] or '??'} FY{r['fy'] or '????'} {r['end']}  eps {r['eps'] if r['eps'] is not None else '-':>6}  rev={b(r['rev'])} ni={b(r['ni'])} = oi={b(r['oi'])} - int={b(r['intx'])} - tax={b(r['tax'])} + other={b(r['other'])}  da={b(r['da'])}")
