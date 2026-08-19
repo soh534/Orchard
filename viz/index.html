@@ -86,6 +86,8 @@
           background: #15181d; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
+  #sideHead { min-height: 110px; }                 /* THE PANEL'S SKELETON IS FIXED (2026-08-20): the readout block reserves the tallest settled HUD (label · P&L · check · exits · notes = 110px measured), so a strategy with a 3-line readout, a 5-line one, and the blank states all leave the equity chart, drawdowns and trades at the same pixel — switching strategies must not move the panel */
+  #chartLegend { min-height: 15px; }              /* the legend line is reserved too: blank states empty it, they must not collapse it */
   #sideBusy { height: 15px; line-height: 15px; font-size: 11px; color: #e0a52e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
   #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
   #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
@@ -161,7 +163,7 @@
   #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
   #splitter:hover { background: #3a4452; }
   #sidePnl { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 1px 0 2px; }
-  #side h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #cfd6de; }
+  #side h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #cfd6de; min-height: 18px; line-height: 18px; }   /* a header line is the same height with or without the list-toggle buttons in it (a single-name strategy's "Trades (N)" vs a basket's holdings/ledger toggle) — no 1px jolt below it on a strategy switch */
   .ddrow { padding: 2px 0; border-top: 1px solid #20242b; }
   .ddrow .k { color: #9aa3ad; }
   .ddrow .v { float: right; font-variant-numeric: tabular-nums; }
@@ -400,7 +402,7 @@
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
     <div class="bktrow" id="lookbackRow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
-    <div class="bktrow" id="momRow" style="display:none" title="basket controls. 12-1 momentum: rank by the lookback return ending 1 month ago, top N equal-weight, monthly. EMA trend: rank by normalized slow-EMA slope (slow=lookback, fast=1/3, slope gate ~13%/yr, no entries >3 vol-units above trend), top N inverse-vol-weighted, weekly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
+    <div class="bktrow" id="momRow" style="visibility:hidden" title="basket controls. 12-1 momentum: rank by the lookback return ending 1 month ago, top N equal-weight, monthly. EMA trend: rank by normalized slow-EMA slope (slow=lookback, fast=1/3, slope gate ~13%/yr, no entries >3 vol-units above trend), top N inverse-vol-weighted, weekly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
     <div class="bktrow" id="exitRow" title="exit layer on top of the strategy (single-name strategies only). Stop-loss fills INTRADAY at the stop price — or at the open if it gapped through (gaps are not protected). Time stop: not profitable after N days -> exit next open. Cooldown: days before the same stopped name may be re-bought."><span class="bklbl">exits</span><select id="exitStop"><option value="">no stop</option><option value="f7">stop 7%</option><option value="f8">stop 8%</option><option value="f10">stop 10%</option><option value="a2">ATR×2</option><option value="a3">ATR×3</option><option value="t10">trail 10%</option><option value="t15">trail 15%</option></select><select id="exitTime"><option value="">no time</option><option value="10">10d flat</option><option value="21">21d flat</option></select><select id="exitCool"><option value="0">cool 0</option><option value="3">cool 3</option><option value="5" selected>cool 5</option><option value="10">cool 10</option></select></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
@@ -4268,7 +4270,9 @@ function render() {
   // A VISIBLE KNOB THE STRATEGY IGNORES IS A LIE ("if you saw the ui yourself, you wouldn't think it would
   // make sense"): each panel row appears only when the selected strategy actually CONSUMES it. Lookback by
   // prep ARITY — prep(W) uses it, prep() doesn't — so a future strategy gets the row right automatically.
-  $("lookbackRow").style.display = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : !!STRATEGIES[sk].usesW)) ? "" : "none";
+  // A KNOB THE STRATEGY IGNORES IS NOT SHOWN — and (2026-08-20, no jitter) its ROW KEEPS ITS SPACE: visibility, not
+  // display, so switching strategies never moves the readout, the equity chart, the drawdowns or the trades below.
+  $("lookbackRow").style.visibility = (stratActive && (sk === "signal" ? indUsesW(activeInds.find(d => d.id === signalIndId)) : !!STRATEGIES[sk].usesW)) ? "" : "hidden";
   const showSide = panelOpen;                    // the panel opens with NO strategy too — the selector lives inside it now, so "none" must be reachable
   if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
@@ -4283,9 +4287,9 @@ function render() {
   $("dockStrat").classList.toggle("on", dockPresent.strategy);
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
-  $("momRow").style.display = (isBasket && STRATEGIES[sk].knobN) ? "" : "none";   // basket-size select only for the strategies that READ it (mom121/emaTrend) — the frozen composites take no knobs
-  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.display = (STRATEGIES[sk] && STRATEGIES[sk].volTarget) ? "" : "none"; }   // the vol-target checkbox belongs to its OWNER alone
-  $("exitRow").style.display = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "none";
+  $("momRow").style.visibility = (isBasket && STRATEGIES[sk].knobN) ? "" : "hidden";   // basket-size select only for the strategies that READ it (mom121/emaTrend) — the frozen composites take no knobs (row space kept: no jitter)
+  const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.visibility = (STRATEGIES[sk] && STRATEGIES[sk].volTarget) ? "" : "hidden"; }   // the vol-target checkbox belongs to its OWNER alone
+  $("exitRow").style.visibility = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "hidden";
   if (!stratActive && sk !== "none") { $("strategy").value = "none"; }   // a saved pick the registry no longer knows -> the honest empty state   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
   // EACH WINDOW OWNS ITS SLIDER (2026-08-20): [a,bEnd] is the PANEL's window — it does not bound the map's
@@ -4648,15 +4652,17 @@ function render() {
   // CLOBBERED by a dangling `else` in the same pass, so scrubbing the window read "no strategy — pick one above"
   // while a run was in flight (loading rendered as absent — 2026-08-19, traced live). One state, one owner.
   //   ready       a settled run for this config is drawn
-  //   recomputing a settled run for THIS strategy is on screen and a new window/config is in flight: KEEP it,
-  //               dim it, and name the window being computed (seamless, and it cannot read as settled)
-  //   computing   nothing of this strategy is on screen yet: the honest waiting state
+  //   recomputing a settled run is on screen and a new run is in flight: KEEP it, dim it, and NAME what is
+  //               being computed and whose numbers are still showing (the same strategy's previous window, or
+  //               the previous strategy's — the chart keeps its last frame across a ticker switch the same way;
+  //               allowed only because it is loud: a kept result can never read as settled
+  //   computing   nothing is on screen yet: the honest waiting state
   //   failed / nothing / empty
   const panelState = !stratActive ? "empty"
                    : (E && E.err) ? "failed"
                    : (E && E.empty) ? "nothing"
                    : bt ? "ready"
-                   : (_btShownSk === sk) ? "recomputing"
+                   : _btShownSk ? "recomputing"
                    : "computing";
   const panelBlank = msg => {                    // ONE wipe path for every non-drawing state (was two near-identical copies)
     $("sideHead").innerHTML = `<div style="font-size:12px;padding:2px 0">${msg}</div>`;
@@ -4666,9 +4672,9 @@ function render() {
   };
   if (dockPresent.strategy && panelState !== "ready") {
     $("side").classList.toggle("recomputing", panelState === "recomputing");
-    $("sideBusy").textContent = panelState === "recomputing"
-      ? `recomputing ${dates[a]} → ${dates[bEnd]} — the numbers below are still the previous window`
-      : "";
+    $("sideBusy").textContent = panelState !== "recomputing" ? ""
+      : _btShownSk === sk ? `recomputing ${dates[a]} → ${dates[bEnd]} — the numbers below are still the previous window`
+      : `computing ${STRATEGIES[sk].label} on the server — the numbers below are still ${STRATEGIES[_btShownSk] ? STRATEGIES[_btShownSk].label : _btShownSk}'s`;
     if (panelState === "failed") { panelBlank(`<span style="color:#f0455a">backtest failed: ${E.err}</span>`); }
     else if (panelState === "nothing") { panelBlank('<span class="muted">Signal test — pin a stock and pick a signal chip</span>'); }
     else if (panelState === "computing") { panelBlank('<b style="color:#e0a52e">computing on the server…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>'); }
@@ -4746,7 +4752,7 @@ $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); }
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); pulseTile(tk); }   // chart it, and show WHERE it is on the map (the search's pulse)
   else { fetchTicker(tk); }                        // a saved name whose record hasn't landed — fetch on demand
 });
 $("watchAdd").addEventListener("click", e => {
@@ -4774,7 +4780,7 @@ $("monitorlist").addEventListener("click", e => {  // monitor chips chart the na
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); }
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); pulseTile(tk); }   // same pulse on the map as the watchlist / the search
   else { fetchTicker(tk); }
 });
 $("monAdd").addEventListener("click", e => {       // same loud server-or-nothing pattern as watchAdd
@@ -4934,7 +4940,10 @@ function highlight() {
     return;
   }
   if (selectedTicker !== q) { selectedTicker = q; render(); }      // on-map S&P name: chart it too (keeping the current window), not just flash the box
-  const m2 = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === q);   // re-select after render (the treemap nodes were rebuilt)
+  pulseTile(q);
+}
+function pulseTile(q) {
+  const m2 = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === q);
   if (m2.empty()) { return; }
   m2.raise();
   const rect = m2.select("rect");
