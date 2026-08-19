@@ -976,19 +976,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=500)
             return
-        if self.path.startswith("/edges"):
-            try:
-                import edges as ed
-                body = json.dumps({"edges": ed.aggregate(), "at": _edges_last[0]}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                body = json.dumps({"error": str(e)}).encode()
-                self._reply(body, code=500)
-            return
-        # Per-SESSION 1-minute sums (date, Σ MFM_min·vol, Σ vol) — a raw-FACTS endpoint over the minute
-        # cache (researchv2/polygon_minute.session_flow). The browser derives nothing from it any more
-        # (CMF-fine / off-exchange are served by /indicators and /derive?name=offexrows); it feeds the
-        # parity harness's off-exchange JS oracle with the same lit-volume facts the server computes from.
         if self.path.startswith("/cmfflow"):
             from urllib.parse import urlparse, parse_qs
             import derivations
@@ -1221,27 +1208,6 @@ def _watchdog(server):
             return
 
 
-def _edges_refresher():
-    """Hourly incremental pull of new 8-K co-mention edges (researchv2/edges.py) — the
-    'app already knows' contract: a relationship disclosed in an official filing shows up
-    on the graph without anyone asking. Cursor-based, so each cycle only touches filings
-    newer than the last run (seconds of work on a quiet day). Failures are logged and the
-    next cycle retries — the server must never die for the edges' sake."""
-    while True:
-        try:
-            import edges as ed
-            n = ed.refresh(log=lambda *a: None)
-            _edges_last[0] = time.strftime("%Y-%m-%d %H:%M")
-            if n:
-                print(f"edges: +{n} new co-mention events (through {_edges_last[0]})")
-        except Exception as e:
-            print(f"edges refresh failed (will retry next cycle): {str(e)[:100]}")
-        time.sleep(3600)
-
-
-_edges_last = [None]                                 # last successful refresh stamp, served by /edges
-
-
 def _data_refresher():
     """Self-refreshing market data — the GEV July-22 lesson: the −8% session of the year's biggest
     earnings story sat posted at Polygon for hours while the data ended a day earlier, because the
@@ -1299,8 +1265,6 @@ def _serve():
             Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()   # supervisor gone -> don't leak
     if "--watchdog" in sys.argv:                      # OPT-IN only. Edge puts idle tabs to SLEEP (timers suspend -> heartbeat dies), so the --open auto-exit once killed the server overnight; default is stay up until replaced.
         Thread(target=_watchdog, args=(server,), daemon=True).start()
-    if "--no-edges" not in sys.argv:                  # on by default: the graph's edges keep themselves fresh
-        Thread(target=_edges_refresher, daemon=True).start()
     if "--no-autorefresh" not in sys.argv:            # on by default: completed sessions land minutes after the close, no page load needed
         Thread(target=_data_refresher, daemon=True).start()
     if "--open" in sys.argv and not worker:           # a lone process opens its own browser; under a supervisor the parent already did (a reload must not pop a new window)
