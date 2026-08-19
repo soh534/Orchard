@@ -104,7 +104,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
     cal = pd.to_datetime(dates)
     sp = set(spu.universe())                                                   # dash-form, survivorship-free S&P (kept for in_sp + any delisted member)
     comm = set(COMMODITIES)
-    meta = spu._MEMBERS.copy()
+    meta = spu.members_frame().copy()
     meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False)
     meta = meta.set_index("sym")
     sp_now = set(meta.index)
@@ -211,7 +211,7 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
     assert (col + '"]') not in src and ("'" + col + "']") not in src, "build_dataset indexes the CSV name column"
     man = json.loads(Path(manifest).read_text())
     recs = man["members"]
-    meta = spu._MEMBERS.copy(); meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False); meta = meta.set_index("sym")
+    meta = spu.members_frame().copy(); meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False); meta = meta.set_index("sym")
     rng = random.Random(7)
     picks = rng.sample(recs, min(sample, len(recs))) + [r for r in recs if r["t"] in ("AAPL", "SPCX", "BRK-B", "GLD")]
     fails = []

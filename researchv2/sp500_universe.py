@@ -33,30 +33,53 @@ def _snapshots():
     return members, sorted(snaps), snaps
 
 
-_MEMBERS, _DATES, _SNAPS = _snapshots()
-_TODAY = frozenset(_MEMBERS["Symbol"].map(_norm))
+_CACHE = {}
+
+
+def _load():
+    """Read the store's mirror ON FIRST USE, not at import. A module that read a store file at IMPORT time made
+    import ORDER a hidden dependency: on a machine whose mirror had not been written yet, every importer died
+    (the cold rig caught this — build_dataset could not even be imported). The mirror has exactly one writer,
+    ingest.ensure_members_mirror(), which every launch runs before anything derives from it; a reader that
+    arrives first fails LOUDLY and says who writes it, instead of a bare FileNotFoundError from pandas."""
+    if not _CACHE:
+        if not (DATA / "sp500_members.csv").exists():
+            raise RuntimeError(f"the S&P membership mirror is not in the store yet ({DATA}) — "
+                               "researchv2/ingest.ensure_members_mirror() copies data/sp500_*.csv there; "
+                               "the server runs it at launch, before anything reads it")
+        m, d, s = _snapshots()
+        _CACHE.update(members=m, dates=d, snaps=s, today=frozenset(m["Symbol"].map(_norm)))
+    return _CACHE
+
+
+def members_frame():
+    """The curated members table (Symbol / Security / GICS Sector / CIK ...) — the ONE accessor; callers do not
+    reach for a module global that may not be loaded yet."""
+    return _load()["members"]
 
 
 def members_asof(d):
+    c = _load()
     d = pd.Timestamp(d)
-    i = np.searchsorted(_DATES, d, side="right")
-    return _TODAY if i >= len(_DATES) else _SNAPS[_DATES[i]]
+    i = np.searchsorted(c["dates"], d, side="right")
+    return c["today"] if i >= len(c["dates"]) else c["snaps"][c["dates"][i]]
 
 
 def universe(start="2018-01-01", end=None):
     """Every ticker that was a member at any point in [start, end]."""
+    c = _load()
     end = pd.Timestamp(end or pd.Timestamp.today())
     out = set(members_asof(end))
-    for d in _DATES:
+    for d in c["dates"]:
         if d >= pd.Timestamp(start):
-            out |= set(_SNAPS[d])
+            out |= set(c["snaps"][d])
     out |= set(members_asof(start))
     return sorted(out)
 
 
 if __name__ == "__main__":
     u = universe()
-    gone = [t for t in u if t not in _TODAY]
+    gone = [t for t in u if t not in _load()["today"]]
     print(f"survivorship-free universe (2018->now): {len(u)} tickers")
     print(f"  current members: {len(_TODAY)}")
     print(f"  former/delisted (in-window but not current): {len(gone)}")

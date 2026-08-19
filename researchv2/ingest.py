@@ -43,6 +43,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
         pass
 
 import daystore as ds
+import factstore as fs
 import polygon_fetch as pf
 from paths import DAYS, REF, MEMBERS, fact_file, fact_ticker
 
@@ -233,15 +234,16 @@ def _record(raw, active, now):
             "fetched": now.isoformat(timespec="seconds")}
 
 
-def _mirror_members(root):
+def ensure_members_mirror(root=None):
     """0. THE CURATED FILES: data/sp500_members.csv + data/sp500_changes.csv (git — S&P membership, its add/remove
     history, GICS; the one source nobody sells) are MIRRORED into the store, sha-stamped, so every reader (the build,
     sp500_universe, the studies) reads the store and never the repo file — the same source -> store road as a vendor
     payload. Re-copied only when the repo file changed (a refreshed membership list lands with the next pass)."""
     import hashlib
     import shutil
+    root = Path(root or DAYS)
     src = Path(__file__).resolve().parent.parent / "data"
-    dst = Path(root).parent / "cache" / "members" if Path(root) != Path(DAYS) else MEMBERS
+    dst = root.parent / "cache" / "members" if root != Path(DAYS) else MEMBERS
     dst.mkdir(parents=True, exist_ok=True)
     meta = _read_json(dst / "meta.json", {})
     changed = False
@@ -286,10 +288,11 @@ def edgar_status(universe=None):
     and quarterly filings."""
     from paths import EARN, QUARTERS
     import earnings
-    u = [t for t in (universe if universe is not None else fact_universe()) if earnings.cik_of(t) is not None]   # a name without a filer id (a fund, a foreign listing) has no EDGAR facts to expect — it is not "missing"
-    ep = sum(1 for t in u if fact_file(EARN, t).exists())
-    qp = sum(1 for t in u if fact_file(QUARTERS, t).exists())
-    return {"expected": len(u), "earn_present": ep, "earn_missing": len(u) - ep, "quarters_present": qp, "quarters_missing": len(u) - qp}
+    u = [t for t in (universe if universe is not None else fact_universe()) if earnings.cik_of(t) is not None]   # a name without a filer id (a fund, a foreign listing) has no EDGAR facts to expect - it is not "missing"
+    e, q = fs.status(EARN, u), fs.status(QUARTERS, u)
+    return {"expected": len(u), "earn_present": e["present"], "earn_missing": e["missing"],
+            "quarters_present": q["present"], "quarters_missing": q["missing"],
+            "missing_first": (e["missing_first"] or q["missing_first"])}
 
 
 def facts_status(root=None, ref=None):
@@ -299,23 +302,17 @@ def facts_status(root=None, ref=None):
     root = Path(root or DAYS)
     ref = Path(ref or REF)
     idx = _read_json(root / "tickers.json", {"sessions": 0, "tickers": []})
-    expected = idx["tickers"]
-    present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json")} if ref.exists() else set()
-    missing = [t for t in expected if t not in present]
-    return {"expected": len(expected), "present": len(expected) - len(missing), "missing": len(missing),
-            "missing_first": missing[:3], "index_sessions": idx["sessions"]}
+    return dict(fs.status(Path(ref), idx["tickers"]), index_sessions=idx["sessions"])
 
 
 def _fetch_ref(fetch, t, ref, now):
-    """One name's reference record: fetch -> atomic file (per-writer temp name: the server and a script may both write)."""
+    """One name's reference record, through the fact-store contract (factstore): a name Polygon knows nothing
+    about (neither endpoint returns a result) is an ABSENCE - stored once, counted as present, never re-asked."""
     raw, active = fetch.reference(t)
     rec = _record(raw, active, now)
-    ref.mkdir(parents=True, exist_ok=True)
-    f = fact_file(ref, t)
-    tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(rec))
-    os.replace(tmp, f)
-    return rec
+    if not raw:
+        return fs.write_absent(ref, t, "polygon-unknown", rec, now)
+    return fs.write(ref, t, rec, now)
 
 
 def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
@@ -372,10 +369,15 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
 
 
 def _due(stamp, now, cooldown):
+    """Is `stamp` older than `cooldown`? Tolerant of a stamp that carries a zone (naive local is the store
+    convention, but a parser whose failure ABORTS a whole sync step must never be the brittle part)."""
     if not stamp:
         return True
     try:
-        return (now - dt.datetime.fromisoformat(stamp)).total_seconds() >= cooldown
+        t = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        if t.tzinfo is not None:
+            t = t.astimezone().replace(tzinfo=None)
+        return (now - t).total_seconds() >= cooldown
     except ValueError:
         return True
 
@@ -403,7 +405,7 @@ def _sync(progress, root, fetch, now, target, ref_root):
            "changed": False, "aborted": False, "started": now.isoformat(timespec="seconds")}
     ds.clean_temps(root)
     try:
-        if _mirror_members(root):
+        if ensure_members_mirror(root):
             rep["changed"] = True                                     # a refreshed membership list -> the dataset rebuilds (in_sp / gics)
     except Exception as e:
         rep["errors"].append(f"members mirror: {str(e)[:160]}")

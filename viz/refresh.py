@@ -151,6 +151,11 @@ def _worker():
 
 def main():
     """Start the worker if none runs; write the status. Never blocks, never raises."""
+    try:
+        import ingest
+        ingest.ensure_members_mirror()             # the curated S&P files are mirrored into the store BEFORE anything derives a status from them (on a cold machine the first status threw: edgar_status -> fact_universe reads a mirror the sync's own step 0 had not written yet)
+    except Exception as e:
+        note_error("members mirror", e)
     with _w["lock"]:
         t = _w["thread"]
         if t is None or not t.is_alive():

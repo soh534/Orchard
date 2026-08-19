@@ -62,12 +62,14 @@ def ensure_quarters(tk, now=None):
     a reporting lag), daily while EDGAR has no facts for the name (a 6-K filer without XBRL, a brand-new listing),
     and once on a schema upgrade. Atomic, per-writer temp name. Returns (record, fetched_now)."""
     import datetime as dt
-    import os
     import time as _t
+    import factstore as fs
     from paths import QUARTERS, fact_file
     import earnings
     f = fact_file(QUARTERS, tk)
     cur = json.loads(f.read_text()) if f.exists() else None
+    if fs.is_absent(cur):                                       # EDGAR will never serve this filer (merged / dissolved / a fund): the absence IS the answer
+        return cur, False
     stale = cur is None
     if not stale and not cur.get("q"):
         stale = _t.time() - f.stat().st_mtime > 86400
@@ -82,19 +84,21 @@ def ensure_quarters(tk, now=None):
             stale = True
     if not stale:
         return cur, False
-    rec = quarters(tk)
-    rec["fetched"] = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(rec))
-    os.replace(tmp, f)
-    return rec, True
+    try:
+        rec = quarters(tk)
+    except Exception as e:
+        if fs.terminal(e):                                      # companyfacts 404: this filer has no XBRL and never will
+            return fs.write_absent(QUARTERS, tk, "edgar-404", {"q": []}, now), True
+        raise
+    return fs.write(QUARTERS, tk, rec, now), True
 
 
 def sweep_quarters(tickers, progress=None, abort_after=5):
     """Make the QUARTERS store complete for `tickers` (the ingest's fact universe) and refresh the due names — the
     same contract as the other stores: expected − current = the work, atomic files, consecutive failures abort."""
+    import factstore as fs
     from paths import QUARTERS, fact_file
-    rep = {"expected": len(tickers), "fetched": 0, "errors": 0, "aborted": False}
+    rep = {"expected": len(tickers), "fetched": 0, "absent": 0, "errors": 0, "aborted": False}
     todo = [t for t in tickers]                                 # ensure_quarters decides per name (most are current: a cheap check)
     total = len(todo)
     if progress is not None:
@@ -102,9 +106,11 @@ def sweep_quarters(tickers, progress=None, abort_after=5):
     consecutive = 0
     for n, t in enumerate(todo, 1):
         try:
-            _, did = ensure_quarters(t)
+            rec, did = ensure_quarters(t)
             if did:
                 rep["fetched"] += 1
+                if fs.is_absent(rec):
+                    rep["absent"] += 1                         # stored once - NOT an error, and it must never abort the pass
                 import time as _t
                 _t.sleep(0.12)                                 # stay well under SEC's 10 req/s
             consecutive = 0
