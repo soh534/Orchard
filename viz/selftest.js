@@ -462,6 +462,73 @@
         + (ok1 ? " · marks cleared when it landed" : " · marks never cleared"));
   });
 
+  // the PANEL's window: they may not bound the map's scrubber and may not move its cursor. Traced before the
+  // fix: picking a strategy shrank the map's range to the strategy's warm-up, and moving the end handle dragged
+  // the treemap's date from 2026-08-18 to 2025-06-06. The reverse direction was already law here ("the slider is
+  // the MAP's cursor only" — the panel reads its own window end); this pins the mirror image, both ways.
+  await step("each window owns its slider: strategy handles never move the map", async () => {
+    const wasSk = $("strategy").value, sl = $("slider"), wasI = sl.value, wasOpen = panelOpen;
+    const bs = $("bktStart"), be = $("bktEnd"), wasBs = bs.value, wasBe = be.value;
+    if (!panelOpen) { click($("dockStrat")); paint(); }
+    sl.value = Math.floor(dates.length * 0.55); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
+    const parked = sl.value, fullRange = sl.min === "0" && +sl.max === dates.length - 1;
+    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const afterPick = sl.value, rangeAfterPick = sl.min === "0" && +sl.max === dates.length - 1;
+    bs.value = Math.min(+bs.max - 300, +bs.value + 300); bs.dispatchEvent(new Event("input", { bubbles: true })); bs.dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const afterStart = sl.value;
+    be.value = Math.max(+be.min + 50, +be.value - 700); be.dispatchEvent(new Event("input", { bubbles: true })); be.dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const afterEnd = sl.value, rangeAfterEnd = sl.min === "0" && +sl.max === dates.length - 1;
+    // the reverse direction, pinned in the same breath: moving the MAP must not move the panel's window
+    const bsBefore = bs.value, beBefore = be.value;
+    sl.value = Math.max(0, +sl.value - 40); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
+    const panelHeld = bs.value === bsBefore && be.value === beBefore;
+    bs.value = wasBs; bs.dispatchEvent(new Event("change", { bubbles: true }));
+    be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true }));
+    $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true }));
+    if (!wasOpen && panelOpen) { click($("dockStrat")); }
+    paint();
+    const still = afterPick === parked && afterStart === parked && afterEnd === parked;
+    const ranges = fullRange && rangeAfterPick && rangeAfterEnd;
+    log(still && ranges && panelHeld, "each window owns its slider: strategy handles never move the map",
+        (still ? `map stayed at ${dates[+parked]} through pick/start/end` : `map MOVED: ${dates[+parked]} -> pick ${dates[+afterPick]} / start ${dates[+afterStart]} / end ${dates[+afterEnd]}`)
+        + (ranges ? " · full calendar reachable throughout" : " · the map's range was clamped to the strategy window")
+        + (panelHeld ? " · moving the map left the panel's window alone" : " · MOVING THE MAP MOVED THE PANEL"));
+  });
+
+  // stands on several server requests (bars, every indicator chip, the profile, the own-moves lens) and only
+  // the bars had a loading state, so a pending chip updated the chart silently seconds later. The wait here is
+  // RIGGED — /candles replies are held 2.5s inside the page — because a wait that depends on how warm the
+  // server's caches happen to be is not a test: the first run of this suite warmed them, and two "it doesn't
+  // work" readings during development were measuring a warm path.
+  await step("any wait shows a bar: the chart names what it is waiting on", async () => {
+    const wasTk = selectedTicker, realFetch = window.fetch;
+    const fresh = stocks.length ? stocks[stocks.length - 1].t : "SPY";   // a name nothing else in the suite charts: its candles are certain to be fetched
+    let during = "", bar = false, cleared = false, asked = false, stuck = "";
+    try {
+      window.fetch = function (u) {                                       // hold the candle replies: the wait exists by construction. Armed BEFORE the first paint, so the fresh name's very first candle request is the held one — the rig must not depend on which bar size the previous check left behind (armed after the pick, it only bit when the period click changed the resolution)
+        const pr = realFetch.apply(this, arguments);
+        return (typeof u === "string" && u.indexOf("/candles") === 0) ? pr.then(r => new Promise(res => setTimeout(() => res(r), 2500))) : pr;
+      };
+      selectedTicker = fresh; _dockOpen.chart = true; _stockKey = ""; paint();
+      const btn = [...document.querySelectorAll("#stockPeriod button")].find(b => b.textContent.trim() === "2Y");
+      if (btn) { btn.click(); }
+      asked = await until(() => !!($("stockBusy") && $("stockBusy").querySelector(".pbar")), 4000);
+      bar = !!($("stockBusy") && $("stockBusy").querySelector(".pbar"));
+      during = $("stockBusy") ? $("stockBusy").textContent.trim() : "";
+      cleared = await until(() => $("stockBusy").textContent.trim() === "", 60000);   // the held bars + whatever chips ride on them (the off-exchange chip is a real ~10s compute cold; a worker mid-reload reads the store for up to ~40s before answering) — a slow server must fail THIS line's reading, never masquerade as a bar that does not clear
+      stuck = cleared ? "" : $("stockBusy").textContent.trim();                       // on failure the message NAMES the dependency it was still waiting on
+    } finally {
+      window.fetch = realFetch;
+      selectedTicker = wasTk; _stockKey = ""; paint();
+    }
+    log(asked && bar && /waiting/.test(during) && cleared, "any wait shows a bar: the chart names what it is waiting on",
+        (bar ? `bar up during the rigged wait: "${during.slice(0, 46)}"` : "NO bar while the chart waited")
+        + (cleared ? " · cleared when it landed" : ` · NEVER cleared — still "${stuck.slice(0, 70)}"`));
+  });
+
+
+
 
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
   // These are the exact failure modes that shipped as real incidents: a naked marker reading as

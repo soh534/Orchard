@@ -872,13 +872,28 @@ def ledger(U, bt):
             for k in ks:
                 if legs[k]["inIdx"] < i <= legs[k]["outIdx"]:
                     pnl[k] += c; break
+    # `held[i][tk]` IS that share — the book is carried as weights — so the share is exact, and the cash is that
+    # share x the portfolio ON THAT DAY: a strategy that always buys 8% reads 8% every time while the cash grows
+    # with the portfolio. `cost` is in the ledger's own unit (a share of the starting stake, like `pnl`), so the
+    # panel renders it in dollars against the same start box and it stays summable with everything else there.
+    def _wt(i, tk):
+        h = held[i] if 0 <= i < len(held) else None
+        if isinstance(h, dict):
+            return float(h.get(tk) or 0.0)
+        return 1.0 if h == tk else 0.0
+
     ev = []
     if bt.get("adds"):
         for di, lst in bt["adds"].items():
             for a2 in lst:
-                ev.append({"idx": int(di), "kind": "add", "tk": a2["tk"], "date": dates[int(di)], "price": a2["price"], "frac": a2["frac"], "stage": a2["stage"]})
+                i2 = int(di)
+                dw = max(0.0, _wt(i2, a2["tk"]) - _wt(i2 - 1, a2["tk"]))   # a staged buy commits the INCREMENT in weight, not the whole position
+                ev.append({"idx": i2, "kind": "add", "tk": a2["tk"], "date": dates[i2], "price": a2["price"], "frac": a2["frac"], "stage": a2["stage"],
+                           "w": dw, "cost": dw * eq[i2]})
     for k, L in enumerate(legs):
-        ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "date": L["inDate"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried"))})
+        wIn = _wt(L["inIdx"], L["ticker"])
+        ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "date": L["inDate"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried")),
+                   "w": wIn, "cost": wIn * eq[L["inIdx"]]})
         if not L["open"]:
             ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "date": L["outDate"], "price": L["outPrice"], "leg": k, "ret": L["ret"], "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"]})
     ev.sort(key=lambda x: (-x["idx"], 0 if x["kind"] == "sell" else 1, x["tk"]))   # newest first; sells before buys on a day; then ticker
