@@ -65,12 +65,15 @@
   #tlmarker { position: absolute; top: 0; height: 100%; width: 1px;
               background: #e6e6e6; pointer-events: none; }
   /* ONE reusable progress indicator (setBar): determinate fills to a real fraction; indeterminate
-     runs a moving stripe so "progressing vs stuck" is always visible. */
-  .pbar { position: relative; height: 4px; border-radius: 3px; background: #20242b; overflow: hidden; margin: 2px 0; }
-  .pbar-fill { position: absolute; top: 0; left: 0; height: 100%; background: #e0a52e; border-radius: 3px; transition: width .15s; }
+     runs a moving stripe so "progressing vs stuck" is always visible. ONE LINE, the fill BEHIND the label:
+     a bar must never change the height of the row it lives in (a wait that reflows the pane reads as
+     jitter — 2026-08-20: the chart's bar pushed the header and the price pane down 26px on every wait),
+     so every host reserves one 15px line and the bar fits it exactly. */
+  .pbar { position: relative; height: 15px; line-height: 15px; border-radius: 3px; background: #20242b; overflow: hidden; }
+  .pbar-fill { position: absolute; top: 0; left: 0; height: 100%; background: rgba(224,165,46,.35); border-radius: 3px; transition: width .15s; }
   .pbar-fill.indet { width: 34%; animation: pbar-slide 1.05s ease-in-out infinite; }
   @keyframes pbar-slide { 0% { left: -34%; } 100% { left: 100%; } }
-  .pbar-label { font-size: 11px; color: #8a93a0; }
+  .pbar-label { position: relative; display: block; padding: 0 6px; font-size: 11px; color: #c9d1d9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .leaf text { font-family: sans-serif; pointer-events: none; paint-order: stroke; }
   .sector-label { font: 10px sans-serif; fill: #cfd6de; font-weight: 600;
                   text-transform: uppercase; letter-spacing: .04em; }   /* glyphs are hit-testable: header text is the ⌀-average click target (pointer-events:none here silently ate every human click while synthetic-dispatch checks passed) */
@@ -83,8 +86,7 @@
           background: #15181d; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
-  #sideBusy { font-size: 11px; color: #e0a52e; padding: 0 0 3px; }
-  #sideBusy:empty { display: none; }
+  #sideBusy { height: 15px; line-height: 15px; font-size: 11px; color: #e0a52e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
   #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
   #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
   #sideDD { flex: 1 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
@@ -118,8 +120,7 @@
   #dockBar button:hover:not(:disabled) { color: #e6e6e6; }
   #dockBar button:disabled { opacity: .4; cursor: default; }
   #stockHead { padding: 4px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
-  #stockBusy { font-size: 11px; }
-  #stockBusy:empty { display: none; }
+  #stockBusy { height: 15px; font-size: 11px; }   /* a RESERVED line in the chart header: the bar fills it, never grows it */
   #stockHead .hrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; }
   #stockHead .tkn { font-weight: 600; font-size: 14px; flex: 0 0 185px; max-width: 185px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* fixed slot: a long company name must never shove the controls around */
   #stockHead .hgrp { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #232a33; border-radius: 5px; padding: 1px 7px; }
@@ -721,8 +722,8 @@ function setBar(host, o) {
     const tail = o.total != null ? " · " + (o.done || 0) + "/" + o.total
                : pct != null ? " · " + Math.round(pct * 100) + "%"
                : elapsed != null ? " · " + elapsed + "s" : "";
-    host.innerHTML = `<div class="pbar"><div class="pbar-fill${pct == null ? " indet" : ""}"${pct != null ? ` style="width:${(pct * 100).toFixed(1)}%"` : ""}></div></div>`
-                   + `<div class="pbar-label">${(o.label || "")}${tail}</div>`;
+    host.innerHTML = `<div class="pbar"><div class="pbar-fill${pct == null ? " indet" : ""}"${pct != null ? ` style="width:${(pct * 100).toFixed(1)}%"` : ""}></div>`
+                   + `<span class="pbar-label">${(o.label || "")}${tail}</span></div>`;   // one line: the fill runs behind the text, so the bar never changes its host's height
   };
   paint();
   if (o.since != null && o.frac == null && o.total == null) { host._barTick = setInterval(paint, 1000); }   // elapsed counter ticks so the wait visibly moves
@@ -4121,9 +4122,12 @@ function dockSync(open) {                          // rebuild the DOM tree when 
   _dockKey = key; dockLayout = dockBuild(open); renderDock();
 }
 function renderDock() {
+  const scrolled = [];                             // WHERE YOU WERE IN A LIST IS PANEL STATE: moving a node loses its scroll position (a browser fact), so every scrolled box is recorded before parking and restored after re-homing (2026-08-20: a ledger click that opened the chart rebuilt the dock and threw the ledger back to the top)
+  for (const el of $("dock").querySelectorAll("*")) { if (el.scrollTop > 0 || el.scrollLeft > 0) { scrolled.push([el, el.scrollTop, el.scrollLeft]); } }
   for (const id in DOCK_EL) { const el = DOCK_EL[id](); if (el) { $("dockPark").appendChild(el); } }   // park every panel, then re-home the live ones (moving preserves their state + handlers)
   const dock = $("dock"); dock.innerHTML = "";
   dock.appendChild(dockNode(dockLayout));
+  for (const [el, t, l] of scrolled) { el.scrollTop = t; el.scrollLeft = l; }
 }
 function dockNode(node) {
   if (node.t === "stack") { return dockStack(node); }
