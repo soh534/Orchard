@@ -31,7 +31,7 @@
     const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, mlen)));
     const base = 4 + mlen, N = man.dates.length, NULL = man.null, SC = man.scales, inst = {};
     for (const m of man.members) {
-      const rec = { t: m.t, name: m.name, sector: m.sector, type: m.type, shares: m.shares, mcap: m.mcap, eps: m.eps, first: m.first, last: m.last };
+      const rec = { t: m.t, name: m.name, sector: m.sector, type: m.type, shares: m.shares, issuer_primary: m.issuer_primary, eps: m.eps, first: m.first, last: m.last };
       for (const fld of man.fields) {
         const o = m.off[fld], a = new Int32Array(buf, base + o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
         for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
@@ -81,7 +81,7 @@
     s._nb = nb; return nb;
   }
   const JSM = {
-    marketcap: { fn: (s, i, W) => (s.px[i] != null && s.shares != null) ? s.shares * s.px[i] : null },   // an UNKNOWN share count is null (2026-08-19: unknown ≠ zero — the legacy `null * px = 0` coercion was the JS's, not the truth's)
+    marketcap: { fn: (s, i, W, inst) => (s.px[i] != null && s.shares != null && !(s.issuer_primary && s.issuer_primary !== s.t && inst && inst[s.issuer_primary] && inst[s.issuer_primary].px[i] != null)) ? s.shares * s.px[i] : null },   // 2026-08-19: a sibling share class carries no cap on days its issuer's primary listing trades (one tile per company)   // an UNKNOWN share count is null (2026-08-19: unknown ≠ zero — the legacy `null * px = 0` coercion was the JS's, not the truth's)
     return:    { fn: (s, i, W) => (i - W >= 0 && s.px[i] != null && s.px[i-W] != null && s.px[i-W] > 0
                                    && nullBefore(s)[i] < i - W)   // no return across a data gap: a foreign/delisted leg must not splice onto the window
                                   ? s.px[i] / s.px[i-W] - 1 : null },
@@ -337,7 +337,7 @@
           continue;
         }
         const src = (c.name === "cmf" || c.name === "netflow") ? withMfm : inst;
-        const jsVals = {}; for (const t in src) { jsVals[t] = JSM[c.name].fn(src[t], I, W); }
+        const jsVals = {}; for (const t in src) { jsVals[t] = JSM[c.name].fn(src[t], I, W, inst); }   // inst: the issuer rule looks up a sibling's primary listing
         const py = (await fetch(`/derive?name=${c.name}&set=${set}&i=${I}&w=${W}`).then(r => r.json())).values;
         const r = compare(jsVals, py);
         log(r.nullMis === 0 && r.valDiff === 0, `${c.name} (${set} i=${I} w=${W})`,

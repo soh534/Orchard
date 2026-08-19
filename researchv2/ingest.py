@@ -44,7 +44,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 
 import daystore as ds
 import polygon_fetch as pf
-from paths import DAYS, REF, fact_file, fact_ticker
+from paths import DAYS, REF, MEMBERS, fact_file, fact_ticker
 
 START = "2018-01-01"
 ANCHOR = "SPY"                                  # the calendar anchor
@@ -233,6 +233,65 @@ def _record(raw, active, now):
             "fetched": now.isoformat(timespec="seconds")}
 
 
+def _mirror_members(root):
+    """0. THE CURATED FILES: data/sp500_members.csv + data/sp500_changes.csv (git — S&P membership, its add/remove
+    history, GICS; the one source nobody sells) are MIRRORED into the store, sha-stamped, so every reader (the build,
+    sp500_universe, the studies) reads the store and never the repo file — the same source -> store road as a vendor
+    payload. Re-copied only when the repo file changed (a refreshed membership list lands with the next pass)."""
+    import hashlib
+    import shutil
+    src = Path(__file__).resolve().parent.parent / "data"
+    dst = Path(root).parent / "cache" / "members" if Path(root) != Path(DAYS) else MEMBERS
+    dst.mkdir(parents=True, exist_ok=True)
+    meta = _read_json(dst / "meta.json", {})
+    changed = False
+    for fn in ("sp500_members.csv", "sp500_changes.csv"):
+        f = src / fn
+        if not f.exists():
+            continue
+        sha = hashlib.sha1(f.read_bytes()).hexdigest()
+        if meta.get(fn) != sha or not (dst / fn).exists():
+            tmp = dst / (fn + ".tmp")
+            shutil.copyfile(f, tmp)
+            os.replace(tmp, dst / fn)
+            meta[fn] = sha
+            changed = True
+    if changed:
+        meta["mirrored"] = dt.datetime.now().isoformat(timespec="seconds")
+        _write_json(dst / "meta.json", meta)
+    return changed
+
+
+def fact_universe():
+    """The names whose EDGAR facts the ingest OWNS (earnings dates, quarterly filings): the survivorship-free S&P
+    universe (every point-in-time member) + the watchlist and monitor names — what the cross-sectional views read
+    (the S&P treemap's P/E, the EPS bars of every chartable saved name). EDGAR payloads are heavy (a large filer's
+    companyfacts runs to megabytes), so the whole 24k-name market is NOT swept: a name outside this set is fetched on
+    view (edgar_fin.ensure_quarters through viz/fundq) — the same writer, a different trigger."""
+    import sp500_universe as spu
+    names = set(spu.universe())
+    here = Path(__file__).resolve().parent
+    for fn in ("watchlist.txt", "monitor.txt"):
+        p = here / fn
+        if p.exists():
+            for line in p.read_text(encoding="utf-8").splitlines():
+                s = line.split("#", 1)[0].strip().upper().replace(".", "-")
+                if s:
+                    names.add(s)
+    return sorted(names)
+
+
+def edgar_status(universe=None):
+    """What IS for the EDGAR stores over the fact universe (derived): expected, present, missing for earnings dates
+    and quarterly filings."""
+    from paths import EARN, QUARTERS
+    import earnings
+    u = [t for t in (universe if universe is not None else fact_universe()) if earnings.cik_of(t) is not None]   # a name without a filer id (a fund, a foreign listing) has no EDGAR facts to expect — it is not "missing"
+    ep = sum(1 for t in u if fact_file(EARN, t).exists())
+    qp = sum(1 for t in u if fact_file(QUARTERS, t).exists())
+    return {"expected": len(u), "earn_present": ep, "earn_missing": len(u) - ep, "quarters_present": qp, "quarters_missing": len(u) - qp}
+
+
 def facts_status(root=None, ref=None):
     """What IS for the reference facts (derived): expected = the store's ticker union, present = records on disk,
     missing = the diff. Staleness (active records older than FACTS_REFRESH_DAYS) is judged inside the sync pass,
@@ -343,6 +402,11 @@ def _sync(progress, root, fetch, now, target, ref_root):
     rep = {"target": str(target), "fetched": 0, "unposted": [], "errors": [], "resettled": 0, "splits": [],
            "changed": False, "aborted": False, "started": now.isoformat(timespec="seconds")}
     ds.clean_temps(root)
+    try:
+        if _mirror_members(root):
+            rep["changed"] = True                                     # a refreshed membership list -> the dataset rebuilds (in_sp / gics)
+    except Exception as e:
+        rep["errors"].append(f"members mirror: {str(e)[:160]}")
 
     # 1. THE CALENDAR: extend when the newest expected weekday is past its end (or it has never been fetched).
     cal = calendar(root)
@@ -426,11 +490,35 @@ def _sync(progress, root, fetch, now, target, ref_root):
     #    aborted pass (the network is down).
     st = store_status(root, target)
     rep["facts"] = None
+    rep["earn"] = None
+    rep["quarters"] = None
     if present and not st["missing"] and not rep["aborted"]:
         try:
             rep["facts"] = _sync_facts(fetch, root, ref_root, now, progress, rep, sorted(fresh))
         except Exception as e:
             rep["errors"].append(f"facts: {str(e)[:160]}")
+    # 6./7. THE EDGAR FACTS for the fact universe (S&P point-in-time members + watchlist + monitor): earnings
+    #    dates, then quarterly filings — after the reference records (they are where the CIK comes from), never
+    #    on an aborted pass; each store under the same contract (expected − present = the work, atomic files,
+    #    due-driven refresh, consecutive failures abort). Only the real fetcher does this (a rig's fake has no EDGAR).
+    if present and not st["missing"] and not rep["aborted"] and rep["facts"] is not None and isinstance(fetch, Polygon):
+        try:
+            import earnings
+            import edgar_fin
+            u = fact_universe()
+            rep["earn"] = earnings.sweep(u, progress=progress)
+            if rep["earn"].get("fetched"):
+                rep["changed"] = True
+            if rep["earn"].get("aborted"):
+                rep["aborted"] = True
+            if not rep["aborted"]:
+                rep["quarters"] = edgar_fin.sweep_quarters(u, progress=progress)
+                if rep["quarters"].get("fetched"):
+                    rep["changed"] = True
+                if rep["quarters"].get("aborted"):
+                    rep["aborted"] = True
+        except Exception as e:
+            rep["errors"].append(f"edgar: {str(e)[:160]}")
     rep.update(expected=st["expected"], present=st["present"], missing=len(st["missing"]), through=st["through"],
                finished=dt.datetime.now().isoformat(timespec="seconds"))
     return rep

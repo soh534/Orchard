@@ -496,8 +496,8 @@ function renderDataStatus() {
   let msg = "data —";
   const fx = d.facts || {};
   if (d.state === "syncing") {                       // the store is being completed: real counts (a cold machine = "first-time setup — k of N"); the phase says WHICH store: sessions, then reference facts
-    const unit = pr && pr.phase === "facts" ? " reference fact" : " session";
-    const kn = pr && pr.total ? pr.done + " of " + pr.total + unit + (pr.total > 1 ? "s" : "") : "checking the calendar";
+    const unit = !pr ? "" : pr.phase === "facts" ? " reference fact" + (pr.total > 1 ? "s" : "") : (!pr.phase || pr.phase === "sessions") ? " session" + (pr.total > 1 ? "s" : "") : " " + pr.phase;   // sessions · reference facts · earnings dates · quarterly filings — the phase names itself
+    const kn = pr && pr.total ? pr.done + " of " + pr.total + unit : "checking the calendar";
     const bar = pr && pr.total ? ' <span style="display:inline-block;width:60px;height:6px;background:#2a3140;border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * pr.done / pr.total) + '%;height:6px;background:#ffb454;border-radius:3px"></span></span>' : "";
     msg = ((!d.through || d.through === "None" || (pr && pr.phase === "facts" && !fx.present)) ? "first-time setup — " : "data → " + d.through + " · syncing ") + kn + bar;
   } else if (d.state === "building") {
@@ -507,6 +507,7 @@ function renderDataStatus() {
   } else if (d.through && d.through !== "None") {
     msg = "data → " + d.through;                   // the DATASET's last session — what this page can actually read
     if (d.state === "waiting" && fx.missing) { msg += " · reference facts missing for " + fx.missing + " of " + fx.expected + " names" + (fx.missing_first && fx.missing_first.length ? " (" + fx.missing_first.join(", ") + (fx.missing > fx.missing_first.length ? "…" : "") + ")" : ""); }   // prices current, facts not: sizes/types/names unknown for those — NOT "current"
+    else if (d.state === "waiting" && d.edgar && (d.edgar.earn_missing || d.edgar.quarters_missing)) { msg += " · EDGAR facts missing: " + d.edgar.earn_missing + " earnings-date, " + d.edgar.quarters_missing + " quarterly-filing records of " + d.edgar.expected + " names"; }
     else if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
     else if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
     if (st.splits_abandoned && st.splits_abandoned.length) { msg += " · " + st.splits_abandoned.length + " split" + (st.splits_abandoned.length > 1 ? "s" : "") + " un-adjusted (" + st.splits_abandoned.slice(0, 3).join(", ") + ")"; }
@@ -4547,7 +4548,7 @@ function render() {
      .attr("fill", d => color(d.data.row.cl))
      .on("mousemove", (e, d) => {
         const r = d.data.row;
-        tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name || "(no reference record)"}<br>` +
+        tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name || "(no reference record)"}${r.s.issuer_primary && r.s.issuer_primary !== r.s.t ? ` <span class="muted">(a share class of ${r.s.issuer_primary} — the company's cap sits on that tile)</span>` : ""}<br>` +
           `<span class="muted">${r.s.sector}${r.s.sector_src === "sic" ? " (SIC-mapped)" : r.s.sector_src === "none" ? " (no classification)" : ""}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? _cmv.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? _cmv.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.peV != null
             ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"   // the SERVER's P/E value (the same {v,c} the tile is coloured by) — never px/eps in the client

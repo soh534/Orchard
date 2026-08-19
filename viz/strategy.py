@@ -39,7 +39,7 @@ def _rec_of(ds, m, mask):
     """One INSTR-shaped record from a dataset member: the browser's _decodeSlice, value for value (int/scale in
     double, NULL -> None, mask -> None), + mfm from h/l/c. mask None = the RAW full-history record."""
     N = len(ds["dates"]); NULL = ds["null"]; SC = ds["scales"]
-    rec = {k: m.get(k) for k in ("t", "name", "sector", "sector_src", "gics", "sic", "type", "kind", "shares", "eps", "first", "last")}
+    rec = {k: m.get(k) for k in ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "first", "last")}
     rec["earn"] = m.get("earn") or []
     first = m["first"]
     for fld in ds["fields"]:
@@ -548,13 +548,19 @@ def prep_flow_macd_rate(cfg, U):
 
 def prep_topcap(cfg, U):
     stocks = U["stocks"]
-    known = [s for s in stocks if s.get("shares") is not None]     # a name without a share count cannot be ranked by market cap: it is EXCLUDED and the exclusion is REPORTED (run() -> notes), never silently ranked as nothing
-    U["_notes"] = U.get("_notes", []) + ([f"largest market cap: {len(stocks) - len(known)} of {len(stocks)} names have no share count and are excluded"] if len(known) < len(stocks) else [])
+    known = [s for s in stocks if s.get("shares") is not None]     # ranked by COMPANY cap: a name without a share count is EXCLUDED and said so; a sibling class of a multi-class issuer is not a second company — its primary carries the cap on the days the primary trades
+    sib = sum(1 for s in stocks if s.get("issuer_primary") and s["issuer_primary"] != s["t"])
+    noshares = len(stocks) - len(known)
+    U["_notes"] = U.get("_notes", []) + ([f"largest market cap: {noshares} of {len(stocks)} names have no share count and are excluded"] if noshares else []) + ([f"{sib} sibling share class(es) ranked through their primary listing"] if sib else [])
+    by_t = U["INSTR"]
     def decide(i):
         g = None; G = -math.inf
         for s in known:
             if s["px"][i] is None:
                 continue
+            ip = s.get("issuer_primary")
+            if ip and ip != s["t"] and ip in by_t and by_t[ip]["px"][i] is not None:
+                continue                                           # the primary trades today: it carries the company's cap
             mc = s["shares"] * s["px"][i]
             if mc > G:
                 G = mc; g = s["t"]

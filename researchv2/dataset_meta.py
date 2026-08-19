@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from paths import EARN, QUARTERS
+from paths import EARN, QUARTERS, fact_file
 
 ET = ZoneInfo("America/New_York")               # earnings acceptanceDateTime is UTC; the 4pm close cutoff is Eastern
 HERE = Path(__file__).resolve().parent
@@ -142,6 +142,44 @@ def company_shares(weighted, cls):
     return weighted or cls or None
 
 
+def issuer_groups(members):
+    """{cik: [member records]} for issuers with MORE THAN ONE common/ADR listing in the dataset (type CS or ADRC,
+    kind stock, a CIK): the candidates for one-company sizing. Everything else is its own issuer."""
+    by = {}
+    for m in members:
+        cik = m.get("cik")
+        if cik and m.get("kind", "stock") == "stock" and m.get("type") in ("CS", "ADRC"):
+            by.setdefault(cik, []).append(m)
+    return {cik: ms for cik, ms in by.items() if len(ms) > 1}
+
+
+def issuer_primaries(members, liquidity):
+    """{ticker: primary ticker} — THE issuer derivation (company-level market cap, with no double count):
+    listings that share a CIK are one company; among an issuer's common/ADR listings the PRIMARY is the MOST TRADED
+    one (`liquidity` = TOTAL dollar volume over the listing's life, computed from the dataset by the caller —
+    GOOGL over GOOG, BRK-B over BRK-A, BBD over BBDO's preferred ADR; tie -> alphabetical; the class share count is
+    no discriminator: Polygon leaves it null on many commons and fills it on their preferreds). The primary carries
+    the company's market cap on every day it trades; a sibling class sizes as unknown on those days ("a class of
+    <primary>") and carries the cap itself only on days the primary has no price (a renamed or re-listed issuer: the
+    old ticker and the new share a CIK but never trade together). Preferreds, warrants, units, funds never carry an
+    issuer's cap. A name without a CIK, or alone under its CIK, is its own primary."""
+    out = {}
+    for cik, ms in issuer_groups(members).items():
+        p = sorted(ms, key=lambda m: (-(liquidity.get(m["t"]) or 0.0), m["t"]))[0]["t"]
+        for m in ms:
+            out[m["t"]] = p
+    return out
+
+
+def carries_cap(m, primary_px_at_i):
+    """Does listing m carry its issuer's market cap on this day? True unless it is a sibling class whose primary
+    listing has a price that day (then the primary carries it). `primary_px_at_i` = the primary's close at i, or None."""
+    ip = m.get("issuer_primary")
+    if not ip or ip == m["t"]:
+        return True
+    return primary_px_at_i is None
+
+
 def display_sector(gics, sic, kind="stock"):
     """THE display-sector derivation (sector, src): the ONE place two classification FACTS become one label.
     gics (S&P's own, from the CSV) where we have it — src "gics"; else our SIC-range mapping (_sic_sector) —
@@ -193,7 +231,7 @@ def _reaction_anchor(ev):
 def _earn_pos(t, dates):
     """Earnings 8-K 2.02 events -> fractional x = (reaction-session index) - 0.5: the line sits in the overnight
     GAP just before the first session that trades on the news (next session if after-close, that session if pre-open)."""
-    ef = EARN / f"{t}.json"
+    ef = fact_file(EARN, t)
     if not ef.exists():
         return []
     obj = json.loads(ef.read_text())

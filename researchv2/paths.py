@@ -21,8 +21,12 @@ REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per 
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV (minutes.bin + manifest): volume profile / intraday candles
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
+DERIVED = LOCAL / "derived"    # REBUILT FROM THE STORE, NEVER A SOURCE: the dataset (the per-name view the server slices) and the derived caches — disposable, per machine (state-vs-data: a derived artifact does not live beside the code)
+DATASET_BIN = DERIVED / "dataset.bin"
+DATASET_MAN = DERIVED / "dataset_manifest.json"
+MEMBERS = CACHE_ROOT / "members"  # the curated S&P membership + GICS CSVs (git: data/sp500_*.csv), MIRRORED into the store by the ingest (sha-stamped) so every reader reads the store, never the repo file
 DAYS = LOCAL / "days"          # THE DAY STORE: the whole US market, one binary file per session ({date}.bin, see daystore.py) — the ONE price source dataset.bin is built from; owned by ingest.py
-for _d in (REF, MINUTE, EARN, QUARTERS, DAYS):
+for _d in (REF, MINUTE, EARN, QUARTERS, DAYS, DERIVED, MEMBERS):
     _d.mkdir(parents=True, exist_ok=True)
 
 

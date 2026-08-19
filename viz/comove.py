@@ -63,8 +63,8 @@ PIT_LOOK, PIT_STRIDE = LENS_LOOK, LENS_STRIDE
 _RESEARCH = E.HERE.parent / "researchv2"                                     # `paths` lives there (the local root follows ORCHARD_LOCAL)
 if str(_RESEARCH) not in sys.path:
     sys.path.insert(0, str(_RESEARCH))
-from paths import CACHE_ROOT
-CACHE_DIR = CACHE_ROOT / "comove"
+from paths import DERIVED
+CACHE_DIR = DERIVED / "comove"                      # .local/derived: disposable, rebuilt from the store
 DISK_CACHE = True                           # the rigs flip this off
 _seqsum = EW._seqsum
 
@@ -496,7 +496,10 @@ def structure(U, wa, wb):
         gi = cId[k]
         th = 2 * math.pi * gi / ncol if gi >= 0 else None
         pxb = keep[k]["px"][wb] if wb < len(keep[k]["px"]) else None       # the window-end close (None while the name is masked out)
-        mcap = (keep[k]["shares"] * pxb) if (keep[k].get("shares") and pxb) else None   # market cap = shares × close at the window end — COMPUTED (the same derivation the treemap uses), never a stored snapshot; the pane sizes dots by it
+        ip = keep[k].get("issuer_primary")
+        pm = U["INSTR"].get(ip) if (ip and ip != keep[k]["t"]) else None
+        sib = bool(pm and wb < len(pm["px"]) and pm["px"][wb] is not None)   # a sibling class whose primary trades at the window end: the primary's dot carries the company's cap
+        mcap = (keep[k]["shares"] * pxb) if (keep[k].get("shares") and pxb and not sib) else None   # market cap = shares × close at the window end — COMPUTED (the same derivation the treemap uses), never a stored snapshot; the pane sizes dots by it
         nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": mcap,
                       "ax": (math.cos(th) * 430) if th is not None else None, "ay": (math.sin(th) * 430) if th is not None else None})
     out = {"wa": wa, "wb": wb, "T": T, "gate": gate, "M": M, "excluded": {"noshares": noshares}, "nodes": nodes, "edges": edges,

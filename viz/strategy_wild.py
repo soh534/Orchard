@@ -47,8 +47,8 @@ W126 = 126                      # JS 921 `const W = 126` — the r126 window (nu
 _RESEARCH = E.HERE.parent / "researchv2"                                     # `paths` lives there (the local root follows ORCHARD_LOCAL)
 if str(_RESEARCH) not in sys.path:
     sys.path.insert(0, str(_RESEARCH))
-from paths import CACHE_ROOT
-CACHE_DIR = CACHE_ROOT / "strategy"
+from paths import DERIVED
+CACHE_DIR = DERIVED / "strategy"                    # .local/derived: disposable, rebuilt from the store
 DISK_CACHE = True               # the selftest's rigs flip this off; production keeps the core on disk
 _MEMO = {}                      # core key -> core dict (one process, one universe at a time)
 

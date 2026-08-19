@@ -8,18 +8,19 @@ each into a fractional "reaction" position: the release happens OUTSIDE trading 
 before the first session that opens on the news. acceptanceDateTime -> ET tells us which
 gap (after-close => next session; before-open => that session).
 
-CIK map = current S&P members (data/sp500_members.csv); delisted names aren't in it.
+CIK = the reference record's (Polygon, `ref/` — ONE road for the filer id; the CSV's CIK column and the SEC ticker
+map are not read). The universe swept is the ingest's fact universe (S&P point-in-time members + the watchlist and
+monitor names); the ingest calls sweep() on every pass — due-driven, so steady state is a handful of fetches a day.
 SEC rules: identifying User-Agent, <10 req/s.
 """
 
 import json
+import os
 import time
 import urllib.request
 from pathlib import Path
 
-import pandas as pd
-
-from paths import EARN
+from paths import EARN, REF, fact_file
 
 ROOT = Path(__file__).resolve().parent.parent
 UA = {"User-Agent": "Orchard Research owner2@example.invalid"}
@@ -30,10 +31,25 @@ def _get(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30).read()
 
 
-def cik_map():
-    """{normalized-symbol: cik} for current S&P members (dots -> dashes to match the price universe)."""
-    m = pd.read_csv(ROOT / "data" / "sp500_members.csv")
-    return {str(s).replace(".", "-").strip(): int(c) for s, c in zip(m["Symbol"], m["CIK"]) if pd.notna(c)}
+def cik_of(ticker):
+    """The SEC filer id of a name from ITS REFERENCE RECORD (ref/, Polygon) — the one road; None when the record
+    is absent or Polygon knows no CIK (a fund, a foreign listing without SEC filings, an unknown symbol)."""
+    f = fact_file(REF, ticker)
+    if not f.exists():
+        return None
+    try:
+        c = json.loads(f.read_text()).get("cik")
+        return int(c) if c else None
+    except (ValueError, TypeError, OSError):
+        return None
+
+
+def latest_announcement(tk):
+    """Newest earnings-announcement date from the EARN store ('' when unknown)."""
+    try:
+        return max((e.get("d") or "" for e in json.loads(fact_file(EARN, tk).read_text()).get("events", [])), default="")
+    except Exception:
+        return ""
 
 
 def _collect(rec, out):
@@ -126,7 +142,7 @@ def _is_current(ticker):
     announces every ~91 days; once the newest cached event is >80 days old, a new one may exist —
     re-check EDGAR, throttled to once a day (file mtime) until it lands. Steady state: a handful
     of names come due each day, ~one fetch each."""
-    p = EARN / f"{ticker}.json"
+    p = fact_file(EARN, ticker)
     if not p.exists():
         return False
     try:
@@ -165,31 +181,55 @@ def fetch(ticker, cik):
     for ev in sorted(events, key=lambda e: e["d"]):
         if ev["d"] >= START and ev["d"] not in seen:
             seen.add(ev["d"]); uniq.append(ev)
-    out = {"events": uniq}
-    (EARN / f"{ticker}.json").write_text(json.dumps(out))
+    out = {"events": uniq, "fetched": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    f = fact_file(EARN, ticker)
+    tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp")          # atomic, per-writer temp name
+    tmp.write_text(json.dumps(out))
+    os.replace(tmp, f)
     return out
 
 
+def sweep(tickers, progress=None, abort_after=5):
+    """Make the EARN store complete for `tickers` (the ingest's fact universe) and refresh the names that are DUE
+    (see _is_current): expected − current = the work; each fetch an atomic file; consecutive failures abort the pass.
+    Returns {"expected", "present", "missing", "nocik", "fetched", "errors"} — the ingest folds it into the status."""
+    todo = [t for t in tickers if not _is_current(t)]
+    rep = {"expected": len(tickers), "fetched": 0, "errors": 0, "nocik": 0, "aborted": False}
+    total = len(todo)
+    if progress is not None:
+        progress(0, total, "earnings dates")
+    consecutive = 0
+    for n, t in enumerate(todo, 1):
+        cik = cik_of(t)
+        if cik is None:
+            rep["nocik"] += 1                              # no filer id on record: nothing to ask EDGAR for (a fund, a foreign listing) — counted, not hidden
+        else:
+            try:
+                fetch(t, cik)
+                rep["fetched"] += 1
+                consecutive = 0
+                time.sleep(0.12)                           # stay well under SEC's 10 req/s
+            except Exception as e:
+                rep["errors"] += 1
+                consecutive += 1
+                if rep["errors"] <= 3:
+                    print(f"  earnings {t} (CIK {cik}) failed: {str(e)[:100]}", flush=True)
+                if consecutive >= abort_after:
+                    rep["aborted"] = True
+                    break
+        if progress is not None:
+            progress(n, total, "earnings dates")
+    present = sum(1 for t in tickers if fact_file(EARN, t).exists())
+    rep.update(present=present, missing=len(tickers) - present)
+    return rep
+
+
 def main():
-    """Sweep the universe; refetch only names whose cache is DUE (see _is_current). Returns the
-    number actually refetched, so serve.py's hourly sweep knows whether the dataset needs a rebuild (a refetch moves the EARN cache past it)."""
-    cm = cik_map()
-    done, err, fetched = 0, 0, 0
-    for n, (t, cik) in enumerate(sorted(cm.items()), 1):
-        if _is_current(t):
-            done += 1
-            continue
-        try:
-            fetch(t, cik)
-            done += 1; fetched += 1
-            time.sleep(0.12)                                 # stay well under SEC's 10 req/s
-        except Exception as e:
-            err += 1
-            print(f"  {t} (CIK {cik}) failed: {e}")
-        if n % 100 == 0:
-            print(f"  {n}/{len(cm)} ...", flush=True)
-    print(f"done: {done}/{len(cm)} tickers cached to {EARN} ({fetched} refetched, {err} errors)")
-    return fetched
+    """CLI: sweep the ingest's fact universe once."""
+    import ingest
+    r = sweep(ingest.fact_universe(), progress=lambda d, t, ph: print(f"  {d}/{t}", flush=True) if t and d % 50 == 0 else None)
+    print(f"done: {r}")
+    return r["fetched"]
 
 
 if __name__ == "__main__":
