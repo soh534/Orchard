@@ -885,11 +885,12 @@ def ledger(U, bt):
     ev = []
     if bt.get("adds"):
         for di, lst in bt["adds"].items():
+            i2 = int(di); nth = {}
             for a2 in lst:
-                i2 = int(di)
-                dw = max(0.0, _wt(i2, a2["tk"]) - _wt(i2 - 1, a2["tk"]))   # a staged buy commits the INCREMENT in weight, not the whole position
-                ev.append({"idx": i2, "kind": "add", "tk": a2["tk"], "date": dates[i2], "price": a2["price"], "frac": a2["frac"], "stage": a2["stage"],
-                           "w": dw, "cost": dw * eq[i2]})
+                tk = a2["tk"]; k = nth.get(tk, 0); nth[tk] = k + 1
+                dw = bt["buyF"][i2][tk][k]["dw"]   # the engine's own record of this add: dollars spent / the book at the last close (strategy_wild writes adds and buyF together, same order) — NOT held[i]-held[i-1], which carries the touch day's drift (measured: +3.1% median / +12.5% mean overstatement over 558 adds)
+                ev.append({"idx": i2, "kind": "add", "tk": tk, "date": dates[i2], "price": a2["price"], "frac": a2["frac"], "stage": a2["stage"],
+                           "w": dw, "cost": dw * eq[i2 - 1]})
     for k, L in enumerate(legs):
         wIn = _wt(L["inIdx"], L["ticker"])
         ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "date": L["inDate"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried")),

@@ -81,6 +81,6 @@ if __name__ == "__main__":
     u = universe()
     gone = [t for t in u if t not in _load()["today"]]
     print(f"survivorship-free universe (2018->now): {len(u)} tickers")
-    print(f"  current members: {len(_TODAY)}")
+    print(f"  current members: {len(_load()['today'])}")
     print(f"  former/delisted (in-window but not current): {len(gone)}")
     print(f"  examples gone: {sorted(gone)[:25]}")
