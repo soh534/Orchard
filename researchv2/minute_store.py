@@ -36,7 +36,7 @@ NULL32 = -2147483648
 NULL64 = -9223372036854775808
 _NULL = {f: (NULL64 if DT[f] == "<i8" else NULL32) for f in FIELDS}
 
-_WLOCK = threading.Lock()                              # serialize blob appends (threaded server, single worker)
+_WLOCK = threading.RLock()                             # ONE lock for the manifest's readers AND its writer (threaded server, single worker): Windows cannot os.replace a file another thread is holding open to read — an unlocked reader in a concurrent request made a writer's swap fail with WinError 5 and the whole /indicators request 500 (2026-08-20, two off-exchange chips of a cold ETF in flight at once). Re-entrant: the writer loads the manifest inside its own hold
 _man = None
 _man_mtime = None
 
@@ -46,17 +46,19 @@ def _seg_key(ticker, y, m):
 
 
 def _load_man():
-    """The manifest, cached and reloaded when the file changes on disk."""
+    """The manifest, cached and reloaded when the file changes on disk. Under the store lock: no reader holds
+    the file open while the writer swaps it."""
     global _man, _man_mtime
-    if not MAN.exists():
-        if _man is None:
-            _man = {"segments": {}}
+    with _WLOCK:
+        if not MAN.exists():
+            if _man is None:
+                _man = {"segments": {}}
+            return _man
+        mt = MAN.stat().st_mtime
+        if _man is None or _man_mtime != mt:
+            _man = json.loads(MAN.read_text())
+            _man_mtime = mt
         return _man
-    mt = MAN.stat().st_mtime
-    if _man is None or _man_mtime != mt:
-        _man = json.loads(MAN.read_text())
-        _man_mtime = mt
-    return _man
 
 
 def _write_man(man):
