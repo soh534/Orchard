@@ -89,7 +89,6 @@
   #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
   #sideDD { flex: 1 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
   #sideTrades { flex: 2 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
-  #markLegend { font-size: 11px; color: #9aa3ad; margin: 2px 0 4px; }
   #vsplit { flex: 0 0 6px; cursor: row-resize; background: #1b1f25; display: none; }
   #vsplit:hover { background: #3a4452; }
   #stockpane { flex: 1 1 auto; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
@@ -119,6 +118,8 @@
   #dockBar button:hover:not(:disabled) { color: #e6e6e6; }
   #dockBar button:disabled { opacity: .4; cursor: default; }
   #stockHead { padding: 4px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+  #stockBusy { font-size: 11px; }
+  #stockBusy:empty { display: none; }
   #stockHead .hrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 22px; }
   #stockHead .tkn { font-weight: 600; font-size: 14px; flex: 0 0 185px; max-width: 185px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* fixed slot: a long company name must never shove the controls around */
   #stockHead .hgrp { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #232a33; border-radius: 5px; padding: 1px 7px; }
@@ -327,6 +328,7 @@
 </div>
 <div id="stockpane">
   <div id="stockHead">
+   <div id="stockBusy"></div><!-- ANY wait the chart is under shows a bar here: bars, chips, profile, lens -->
    <div class="hrow">
     <span id="stockTk" class="tkn"></span>
     <span id="quizBar" style="display:none;align-items:center;gap:5px;font-size:12px"></span>
@@ -394,7 +396,6 @@
   <div id="sideTop">
   <div id="sideHead"></div>
   <div id="sideBusy"></div><!-- the panel is recomputing: names the window being computed, so the STALE numbers below can never read as settled -->
-  <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
     <div class="bktrow" id="lookbackRow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
@@ -933,6 +934,8 @@ let _ledShow = 400, _ledCap = 10000;
 function renderLedger(E) {                     // the served ledger: every buy/sell/add and the result rebuilt from them, reconciled on the server (resid printed either way)
   const bt = E.bt, L = E.ledger, CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
   const money = v => (v >= 0 ? "+$" : "−$") + Math.round(Math.abs(v) * _ledCap).toLocaleString("en-US");   // DOLLARS on the starting stake — the same summable
+  const cost = e => (e.w == null || !(e.w > 0)) ? ""                        // what the buy COMMITTED: the share of the portfolio it took, and that share in cash on THAT day's book (server: viz/strategy.ledger)
+    : `<b>${(e.w * 100).toFixed(1)}%</b> of book · <b>$${Math.round(e.cost * _ledCap).toLocaleString("en-US")}</b> · `;
   const okResid = Math.abs(L.resid) < 1e-9;        // arithmetic as share-of-start, but nobody misreads −$1,585 as a position weight (the DDOG −16.2% incident)
   $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`
     + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
@@ -946,14 +949,14 @@ function renderLedger(E) {                     // the served ledger: every buy/s
     + `<div class="muted">showing the newest ${CAP} of ${L.ev.length} events (down to ${shown.length ? shown[shown.length - 1].date : "—"})</div></div>`;
   for (const e of shown) {
     if (e.kind === "add") {
-      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="ladder rung ${e.stage}: the position EARNED this block by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled slot, filled at the touch day close (v1). Click: center this day."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.tk}</span>`
-        + `<span class="pnl muted">+${(e.frac * 100).toFixed(0)}% · $${fmtP(e.price)}</span><div class="tmeta">${e.date} · rung ${e.stage}</div></div>`;
+      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="staged buy ${e.stage}: the position EARNED this increment by reaching the next level — ${(e.frac * 100).toFixed(0)}% of the vol-scaled block, filled at the touch day close (v1). Click: center this day."><span class="tk" style="color:#7ad1ff">ADD</span> <span class="tk">${e.tk}</span>`
+        + `<span class="pnl muted">${cost(e)}$${fmtP(e.price)}</span><div class="tmeta">${e.date} · increment ${e.stage}</div></div>`;
     } else if (e.kind === "buy") {
       html += e.carried
         ? `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="already long when the backtest window opens — the TRUE entry was an earlier break outside this window; the ledger accounts it from the window's first day at that day's price. Widen the start slider to see the real BUY. Click: center this day in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
-          + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date} · held before window</div></div>`
+          + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date} · held before window</div></div>`
         : `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this buy day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:#22d3ee">BUY</span> <span class="tk">${e.tk}</span>`
-          + `<span class="pnl muted">${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
+          + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
     } else {
       const up = e.pnl >= 0;
       const eqAt = bt.eq[e.idx];
@@ -1484,6 +1487,35 @@ function dailyFamilyCandles(tk, res, sb, own) {    // the daily-family entry to 
   }
   return whole;
 }
+// several server requests — the bars, every indicator chip, the volume profile, the own-moves lens — and only
+// the bars had a loading state, so a pending chip updated the chart silently seconds later (measured: changing
+// the period with the off-exchange chip on left `ind:NVDA|1W|...|offex:20b` in flight ~9s with nothing on
+// screen). This is store-generic on purpose: every lazyStore entry is addressed by the series it belongs to
+// (ticker|res|...), so a NEW dependency added later is covered without being remembered here. The last frame
+// stays up (no flicker); the bar is the cue, and it carries the server's real counts wherever the compute
+// reports them (lazyStore's job poll fills .prog) and an honest elapsed second-counter otherwise.
+const CHART_DEPS = [["bars", () => _candleS], ["chip", () => _indS], ["volume profile", () => _profS]];
+let _chartBusySince = 0;
+function chartBusy(tk, res) {
+  const pre = tk + "|" + res, out = [];
+  for (const [what, get] of CHART_DEPS) {
+    const st = get(); const m = (st && st.map) || {};
+    for (const k in m) {
+      const e = m[k];
+      if (!e || !e.loading || k.indexOf(pre) !== 0) { continue; }
+      const parts = k.split("|");
+      out.push({ what, spec: what === "chip" ? (parts[6] || "") : "", prog: e.prog || null });
+    }
+  }
+  const host = document.getElementById("stockBusy");
+  if (!host) { return; }
+  if (!out.length) { _chartBusySince = 0; setBar(host, null); return; }
+  if (!_chartBusySince) { _chartBusySince = performance.now(); }
+  const withCounts = out.find(o => o.prog && o.prog.total);       // a server that reports counts wins the bar; otherwise the bar is honest-elapsed
+  const label = "waiting: " + out.map(o => o.what + (o.spec ? " " + o.spec : "")).join(" · ");
+  setBar(host, withCounts ? { label, done: withCounts.prog.done, total: withCounts.prog.total } : { label, since: _chartBusySince });
+}
+
 function renderChartLoading(msg) {                 // the one loading/empty state for the chart panes (candles not here yet — a real message, never a stale frame)
   _shownBv = null;
   _spx = plotPane($("priceChart"), 0, 0, { lines: [], vpLoading: msg });
@@ -2652,6 +2684,7 @@ function drawStock(t, i, a, b, legs, adds) {
     }
     _stockKey = key;
   }
+  chartBusy(t, interval);                        // AFTER the frame issued its requests (before them nothing is in flight yet, and nothing re-renders during the wait); the bar ticks itself and each store's onLand redraws, which clears it
   if (isIntraday()) {                            // the visible-window readout: always know exactly what you're looking at
     if (_intra) {
       const bv = _intra.bv, va = Math.max(0, _intra.view.a), vb = Math.min(bv.n - 1, _intra.view.b);
@@ -3211,7 +3244,7 @@ $("tradesList").addEventListener("click", e => {
   selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
   $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
   lastA = +row.dataset.i; lastB = +row.dataset.o;                           // keep fix-period width consistent
-  _snapEnd = false; $("slider").value = row.dataset.o;                      // land on the exit -> HUD shows the trade's realized P&L
+  $("slider").value = row.dataset.o;                                        // land on the exit -> HUD shows the trade's realized P&L
   const N = dates.length, ti = +row.dataset.i, to = +row.dataset.o;         // aim the STOCK CHART at the trade too: its span + context padding
   const pad = Math.max(5, Math.round((to - ti) * 0.35), Math.ceil((30 - (to - ti)) / 2));   // >=30 visible bars so a 1-day trade still has context
   stockView = { a: Math.max(0, ti - pad), b: Math.min(N - 1, to + pad) };
@@ -3223,7 +3256,7 @@ function zoomBack() {                                  // restore the window + s
   $("bktStart").value = _preZoom.a; $("bktEnd").value = _preZoom.b;
   lastA = _preZoom.a; lastB = _preZoom.b;
   $("slider").min = 0; $("slider").max = dates.length - 1;   // un-clamp first, else value pins to the zoomed range
-  _snapEnd = false; $("slider").value = _preZoom.i; selectedTicker = _preZoom.tk;
+  $("slider").value = _preZoom.i; selectedTicker = _preZoom.tk;
   stockView = _preZoom.sv !== undefined ? _preZoom.sv : null;               // restore the stock-chart view (and interval) from before the trade-zoom
   if (_preZoom.iv) { $("stockInterval").value = _preZoom.iv; }
   _preZoom = null;
@@ -3244,7 +3277,7 @@ function populateStrategySelect() {                // the strategy picker lists 
 }
 populateStrategySelect();
 // bktStart/bktEnd ranges + lastB are set in boot() once `dates` has loaded.
-let _snapEnd = false, lastA = 0, lastB = 0;   // _snapEnd: jump scrubber to end; lastA/B: window before this move (for "fix period")
+let lastA = 0, lastB = 0;                     // the window before this move (for "fix period")
 function dateToIdx(str) {                       // snap a calendar date to the nearest trading-day index (on or before)
   if (!str) { return null; }
   if (str <= dates[0]) { return 0; }
@@ -3275,7 +3308,7 @@ function onBkt(which, now) {
   }
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;
   $("bktStartDate").value = dates[lastA]; $("bktEndDate").value = dates[lastB];   // live date feedback during the drag (render also sets these, but it's deferred while dragging)
-  _snapEnd = true; _bktRender(now);
+  _bktRender(now);                              // NB: no cursor snap — the map's scrubber is the map's (each window owns its own slider)
 }
 $("bktStart").addEventListener("input", () => onBkt("start"));
 $("bktEnd").addEventListener("input", () => onBkt("end"));
@@ -4251,7 +4284,8 @@ function render() {
   $("exitRow").style.display = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "none";
   if (!stratActive && sk !== "none") { $("strategy").value = "none"; }   // a saved pick the registry no longer knows -> the honest empty state   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
-  // backtest window [a,bEnd] from the start/end sliders; bound the main scrubber to it
+  // EACH WINDOW OWNS ITS SLIDER (2026-08-20): [a,bEnd] is the PANEL's window — it does not bound the map's
+  // scrubber and never moves its cursor (the opt-in sync-windows switch is the one coupling, and it says so).
   let a = 0, bEnd = dates.length - 1;
   if (stratActive) {
     const warmup = warmupOf(sk, stratW);         // earliest day the strategy can trade — the SERVER's rule (metadata per W; the served bt echoes the effective window)
@@ -4259,15 +4293,12 @@ function render() {
     a = Math.max(warmup, +$("bktStart").value); bEnd = Math.max(warmup, +$("bktEnd").value);
     if (a > bEnd) { const t = a; a = bEnd; bEnd = t; }
     $("bktStart").value = a; $("bktEnd").value = bEnd;
-    $("slider").min = a; $("slider").max = bEnd;
     $("bktStartDate").value = dates[a]; $("bktEndDate").value = dates[bEnd];
     $("bktStartDate").min = $("bktEndDate").min = dates[warmup];
     $("bktStartDate").max = $("bktEndDate").max = dates[dates.length - 1];
-  } else {
-    $("slider").min = 0; $("slider").max = dates.length - 1;
   }
-  if (_snapEnd) { $("slider").value = bEnd; _snapEnd = false; }   // window changed -> cursor to the end
-  const i = Math.max(a, Math.min(bEnd, +$("slider").value));
+  $("slider").min = 0; $("slider").max = dates.length - 1;       // the map reaches the WHOLE calendar, strategy or no strategy
+  const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
   $("slider").value = i;
 
   // individual-stock chart: the clicked stock, else the strategy's held stock
@@ -4643,21 +4674,6 @@ function render() {
     }
   }
   if (stratActive && bt) {
-    const h = bt.held[i], hPrev = i > 0 ? bt.held[i - 1] : CASH;
-    const border = (tk, col) => {
-      const m = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === tk);
-      if (!m.empty()) { m.raise(); m.select("rect").attr("stroke", col).attr("stroke-width", 3); }
-    };
-    if (dockPresent.map) {                                                 // borders only matter when the treemap is visible
-      if (bt.basket) {                                                     // light up the whole basket: entered=cyan, held=gold, dropped=magenta
-        const cur = (typeof h === "object" && h) ? h : {}, prev = (typeof hPrev === "object" && hPrev) ? hPrev : {};
-        for (const tk in cur) { border(tk, (tk in prev) ? "#ffd24a" : "#22d3ee"); }
-        for (const tk in prev) { if (!(tk in cur)) { border(tk, "#ff4dd2"); } }
-      } else {
-        if (h !== CASH) { border(h, h !== hPrev ? "#22d3ee" : "#ffd24a"); }   // bought=cyan, holding=gold
-        if (h !== hPrev && hPrev !== CASH) { border(hPrev, "#ff4dd2"); }      // sold=magenta
-      }
-    }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
       $("side").classList.remove("recomputing"); $("sideBusy").textContent = "";   // settled: the dim + the "previous window" line go with it
       _btShownSk = sk;                           // what is DRAWN right now — the next window change keeps it on screen instead of blanking
