@@ -2,8 +2,23 @@
 
 Universe = THE COMPLETE MARKET — every ticker that appears in the day store (∪ survivorship-free S&P
 members ∪ the commodity-ETF set, for safety). No floor, no candidate screen: the dataset IS the whole
-universe. For each name: splice-repaired prices (px/o/h/l/vol/vw) + a per-day in_sp flag + full
-metadata (name, sector, shares, mcap, eps, type, kind, earnings). **No universe mask is baked in** —
+universe. For each name: splice-repaired prices (px/o/h/l/vol/vw) + a per-day in_sp flag + the per-name
+facts, EACH FROM EXACTLY ONE SOURCE (the manifest is a VIEW of the store: no field has two roads, no
+stored derivation):
+    field    source                                   note
+    name     Polygon reference (ref/)                 every name, S&P included — the CSV's Security column is not read
+    type     Polygon reference (ref/)                 fetched, never asserted
+    shares   Polygon reference (ref/)                 weighted (company-level, incl. non-float); today's count
+    sic      Polygon reference (ref/)                 the SEC code; the display sector is DERIVED by the server
+    gics     data/sp500_members.csv                   only names the CSV lists (S&P now); null elsewhere — a real unknown
+    kind     the commodity-ETF list (COMMODITIES)     "commodity" | "stock"
+    eps      QUARTERS store (EDGAR XBRL)              TTM diluted, dataset_meta._eps_ttm — a derivation kept for /members speed
+    earn     EARN store (EDGAR 8-K 2.02)              event positions on the date axis (dataset_meta._earn_pos)
+    in_sp    data/sp500_*.csv via sp500_universe      point-in-time membership per day
+  market cap is NOT a field: shares × close is computed per day by the server (derivations), never copied.
+  A name without a ref record keeps null name/type/shares/sic and is counted (`missing_ref` in the manifest) —
+  unknown ≠ zero, and never a default. The provenance rig (`--selftest`) asserts every row of this table.
+**No universe mask is baked in** —
 the SERVER applies every universe filter (S&P via in_sp; $50M via computed dollar-volume; full) at
 QUERY time, so a floor change costs nothing on the data side.
 
@@ -96,6 +111,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
     PX = FIELDS.index("px")
     blob = bytearray()
     out = []
+    missing_ref = 0                                                            # names without a Polygon reference record (their name/type/shares/sic are null)
     t0 = time.time()
     for n, t in enumerate(names):
         i = have.get(t)
@@ -118,17 +134,24 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
             for j in range(first, last + 1):
                 if t in member_by_day[j]:
                     insp[j - first] = 1
-        ref = json.loads((REF / f"{t}.json").read_text()) if (REF / f"{t}.json").exists() else {}
-        if t in sp_now:
-            name, sector, typ = str(meta.at[t, "Security"]), str(meta.at[t, "GICS Sector"]), "CS"
-        else:
-            name = ref.get("name") or t
-            typ = ref.get("type")
-            sector = "Commodities" if t in comm else dm._sic_sector(ref.get("sic"))
-        shares, mcap = ref.get("shares"), ref.get("mcap")
-        rec = {"t": t, "name": name, "sector": sector, "type": typ,
+        # ONE SOURCE PER FIELD (the provenance table in the module docstring; the rig asserts it):
+        #   name / type / shares / sic  <- Polygon reference (ref/), for EVERY name, S&P included — never the CSV's
+        #                                  Security column, never an asserted type
+        #   gics                        <- the S&P CSV, only for names it lists (a real unknown elsewhere)
+        #   sector                      <- NOT a fact: the server derives the display sector from (gics, sic) in ONE
+        #                                  function (dataset_meta.display_sector), provenance visible; commodity ETFs
+        #                                  are their own kind, not a sector
+        #   market cap                  <- NOT stored: shares × close is computed per day, everywhere
+        # A missing ref record is a real unknown: every field null, and it is COUNTED (missing_ref), never defaulted.
+        ref = json.loads((REF / f"{t}.json").read_text()) if (REF / f"{t}.json").exists() else None
+        if ref is None:
+            missing_ref += 1
+            ref = {}
+        shares = ref.get("shares")
+        rec = {"t": t, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"),
+               "gics": str(meta.at[t, "GICS Sector"]) if t in sp_now else None,
                "kind": "commodity" if t in comm else "stock",
-               "shares": float(shares) if shares else None, "mcap": float(mcap) if mcap else None,
+               "shares": float(shares) if shares else None,
                "eps": dm._eps_ttm(t), "earn": dm._earn_pos(t, dates), "first": first, "last": last, "off": {}}
         win = np.ascontiguousarray(rows[first:last + 1])
         for k, fld in enumerate(FIELDS):
@@ -148,19 +171,71 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
     out_bin, out_manifest = Path(out_bin), Path(out_manifest)
     btmp, mtmp = out_bin.with_suffix(".bin.tmp"), out_manifest.with_suffix(".json.tmp")
     btmp.write_bytes(blob)
+    coverage = {"missing_ref": missing_ref,                                     # honest coverage counts: the status/chip read these, nothing defaults
+                "shares": sum(1 for r in out if r["shares"] is not None), "type": sum(1 for r in out if r["type"] is not None),
+                "gics": sum(1 for r in out if r["gics"] is not None), "sic": sum(1 for r in out if r["sic"] is not None),
+                "eps": sum(1 for r in out if r["eps"] is not None)}
     mtmp.write_text(json.dumps({"dates": dates, "fields": FIELDS, "scales": SCALES, "null": NULL, "blob_len": len(blob),
-                                "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "members": out}))
+                                "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "coverage": coverage, "members": out}))
     os.replace(mtmp, out_manifest)
     os.replace(btmp, out_bin)
-    log(f"wrote {out_bin.name} ({len(blob) / 1e6:.1f} MB) + {out_manifest.name} ({len(out)} names, through {dates[-1]})")
-    return {"names": len(out), "through": dates[-1], "blob_len": len(blob)}
+    log(f"wrote {out_bin.name} ({len(blob) / 1e6:.1f} MB) + {out_manifest.name} ({len(out)} names, through {dates[-1]}; "
+        f"ref missing {missing_ref}, shares {coverage['shares']}, type {coverage['type']}, gics {coverage['gics']}, sic {coverage['sic']}, eps {coverage['eps']})")
+    return {"names": len(out), "through": dates[-1], "blob_len": len(blob), "coverage": coverage}
 
 
 def main():
     return build()
 
 
+def _provenance_selftest(manifest=MANOUT, sample=400):
+    """THE PROVENANCE RIG — one source per field, asserted on the built manifest, not believed:
+      name / type / shares / sic  == the ref/ record's fields (or null when there is no record), for EVERY sampled name
+      gics                        == the CSV's GICS Sector for names the CSV lists, null for every other name
+      no market cap, no sector    in the manifest (both are derivations: computed per day / at load)
+      the CSV's Security column   is not read anywhere in this module (the undeclared road provably absent)
+      coverage counts             agree with the records
+    Fails loudly with the first offending name; PASS otherwise."""
+    import random
+    src = Path(__file__).read_text(encoding="utf-8")
+    col = "Secur" + "ity"                                                      # the CSV's name column, spelled so this line doesn't match itself
+    assert (col + '"]') not in src and ("'" + col + "']") not in src, "build_dataset indexes the CSV name column"
+    man = json.loads(Path(manifest).read_text())
+    recs = man["members"]
+    meta = spu._MEMBERS.copy(); meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False); meta = meta.set_index("sym")
+    rng = random.Random(7)
+    picks = rng.sample(recs, min(sample, len(recs))) + [r for r in recs if r["t"] in ("AAPL", "SPCX", "BRK-B", "GLD")]
+    fails = []
+    for r in picks:
+        t = r["t"]
+        if "mcap" in r or "sector" in r:
+            fails.append(f"{t}: manifest carries a derived field ({'mcap' if 'mcap' in r else 'sector'})")
+        rf = REF / f"{t}.json"
+        ref = json.loads(rf.read_text()) if rf.exists() else {}
+        want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"),
+                "shares": float(ref["shares"]) if ref.get("shares") else None}
+        for k, v in want.items():
+            if r.get(k) != v:
+                fails.append(f"{t}: {k} = {r.get(k)!r}, ref says {v!r}")
+        g = str(meta.at[t, "GICS Sector"]) if t in meta.index else None
+        if r.get("gics") != g:
+            fails.append(f"{t}: gics = {r.get('gics')!r}, CSV says {g!r}")
+    cov = man.get("coverage") or {}
+    for k in ("shares", "type", "gics", "sic", "eps"):
+        n = sum(1 for r in recs if r.get(k) is not None)
+        if cov.get(k) != n:
+            fails.append(f"coverage[{k}] = {cov.get(k)}, records say {n}")
+    if fails:
+        for f in fails[:10]:
+            print("FAIL", f)
+        raise SystemExit(f"provenance selftest: {len(fails)} failure(s)")
+    print(f"provenance selftest: PASS ({len(picks)} names checked; coverage {cov})")
+
+
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        _provenance_selftest()
+        sys.exit(0)
     try:
         main()
     except ingest.StoreIncomplete as e:

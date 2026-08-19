@@ -64,7 +64,7 @@ def _recover_gaps(cik, all8k, events):
     filenames are both per-company whim."""
     import re as _re
     import datetime as _dt
-    from pr_eps import press_exhibit, _strip
+    from edgar_text import press_exhibit, _strip
     PAT = _re.compile(r"reports?\s+(?:record\s+)?(?:first|second|third|fourth)[-\s]quarter"
                       r"|quarterly\s+(?:financial\s+)?results|reports?\s+q[1-4]\b", _re.I)
     day = lambda s: _dt.date.fromisoformat(s)

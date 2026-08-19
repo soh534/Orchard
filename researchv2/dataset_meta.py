@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from paths import EARN, FIN
+from paths import EARN, QUARTERS
 
 ET = ZoneInfo("America/New_York")               # earnings acceptanceDateTime is UTC; the 4pm close cutoff is Eastern
 HERE = Path(__file__).resolve().parent
@@ -45,43 +45,30 @@ SPLICE_REPAIRS = {
 
 
 def _eps_ttm(t):
-    """TTM diluted EPS: the 4 most recent quarters from the FIN cache. Null unless
-    all 4 are present (partial sums fabricate P/Es). CURRENT ttm -- historical
-    slider days price today's earnings, not point-in-time ones.
-
-    PLAUSIBILITY GATE (independent of the extractor's own validation, so a poisoned
-    cache or a vendor-side error can't reach a P/E): a quarter with both eps and ni
-    must imply a sane share count (ni/eps within 1M..50B shares — the BE incident's
-    -100 fact implied 230K shares), and no |eps| may exceed 400 (BKNG's ~$90 quarters
-    are the legitimate extreme). Any violation -> the whole ttm is honestly ABSENT and
-    the build says so out loud; a wrong P/E must never render silently."""
-    f = FIN / f"{t}.json"
+    """TTM diluted EPS: the 4 most recent quarters from the QUARTERS store (EDGAR XBRL, one source). Null unless
+    all 4 are present (partial sums fabricate P/Es). CURRENT ttm -- historical slider days price today's
+    earnings, not point-in-time ones. Plausibility: edgar_fin.eps_plausible, THE one detector (the store writer
+    already nulls implausible quarters; this re-check means a poisoned cache can't reach a P/E either) -- any
+    violation -> the whole ttm is honestly ABSENT and the build says so out loud."""
+    from edgar_fin import eps_plausible
+    f = QUARTERS / f"{t}.json"
     if not f.exists():
         return None
     rows = json.loads(f.read_text()).get("q", [])[:4]
     q = []
     for x in rows:
-        eps, ni = x.get("eps"), x.get("ni")
-        if eps is None:
+        if x.get("eps") is None:
             continue
-        if abs(eps) > 400:
-            print(f"  !! {t} {x.get('end')}: EPS {eps} beyond plausibility — ttm suppressed (fix the FIN cache)")
+        if not eps_plausible(x):
+            print(f"  !! {t} {x.get('end')}: EPS {x['eps']} vs NI {x.get('ni')} implausible -- ttm suppressed (fix the QUARTERS store)")
             return None
-        if ni is not None and abs(eps) >= 0.02:
-            implied = abs(ni / eps)
-            if not (1e6 <= implied <= 5e10):
-                print(f"  !! {t} {x.get('end')}: EPS {eps} vs NI {ni} implies {implied:,.0f} shares — ttm suppressed (fix the FIN cache)")
-                return None
-            if abs(eps) >= 0.05 and abs(ni) >= 2e7 and (eps > 0) != (ni > 0):
-                print(f"  !! {t} {x.get('end')}: EPS {eps} sign contradicts NI {ni:,.0f} (split-broken differencing) — ttm suppressed")
-                return None
-        q.append(eps)
+        q.append(x["eps"])
     if len(q) < 4:
         return None
     imp = [abs(x["ni"] / x["eps"]) for x in rows
            if x.get("eps") is not None and x.get("ni") is not None and abs(x["eps"]) >= 0.02]
     if len(imp) >= 2 and max(imp) / min(imp) > 3:  # share-count BREAK inside the ttm (a split): summing as-reported
-        print(f"  !! {t}: implied share count jumps x{max(imp) / min(imp):.0f} inside the ttm (split?) — ttm suppressed until share-normalized EPS is built")
+        print(f"  !! {t}: implied share count jumps x{max(imp) / min(imp):.0f} inside the ttm (split?) -- ttm suppressed until share-normalized EPS is built")
         return None                                # pre- and post-split quarters fabricates the ttm (the BKNG case)
     return round(sum(q), 4)
 
@@ -146,6 +133,22 @@ def _watchlist():
         if s:
             out.append(s)
     return out
+
+
+def display_sector(gics, sic, kind="stock"):
+    """THE display-sector derivation (sector, src): the ONE place two classification FACTS become one label.
+    gics (S&P's own, from the CSV) where we have it — src "gics"; else our SIC-range mapping (_sic_sector) —
+    src "sic" (a heuristic wearing the same 11 names, so the label is honest only WITH its src); a commodity
+    ETF is its own kind — src "kind"; nothing known -> "Other" — src "none". Computed when the dataset loads
+    (dataset_query._load) so the manifest stores the two facts, never the label."""
+    if kind == "commodity":
+        return "Commodities", "kind"
+    if gics:
+        return gics, "gics"
+    if sic:
+        sec = _sic_sector(sic)
+        return sec, ("sic" if sec != "Other" else "none")
+    return "Other", "none"
 
 
 def _sic_sector(sic):

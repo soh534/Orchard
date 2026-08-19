@@ -372,8 +372,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
         # shows is served: /candles, /derive, /backtest, ...). /members?set=sp500|expanded[&floor=] -> the
-        # calendar + every record in the universe on at least one day (identity facts: t, name, sector,
-        # type, kind, shares, mcap, eps, earn, first, last); &i=<day> -> the tickers whose membership holds
+        # calendar + every record in the universe on at least one day (identity facts: t, name, sector +
+        # sector_src, gics, sic, type, kind, shares, eps, earn, first, last — no market cap: computed per
+        # day by /derive); &i=<day> -> the tickers whose membership holds
         # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
         # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
         if self.path.startswith("/members"):
@@ -471,7 +472,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /comove?wa=<sessionIdx>&wb=<sessionIdx>[&set=sp500&floor=]   |   /comove?vintages=1 -> the PIT peer vintages
         if self.path.startswith("/comove"):
             from urllib.parse import urlparse, parse_qs
-            import comove as _cmv, engine as _eng, derivations
+            import comove as _cmv, strategy as _eng, derivations
             q = parse_qs(urlparse(self.path).query)
             job = (q.get("job") or [None])[0]
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
@@ -574,7 +575,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /setups?i=<dayIdx>&w=<window>[&names=A,B,C]
         if self.path.startswith("/setups"):
             from urllib.parse import urlparse, parse_qs
-            import engine as _eng, tape as _tape
+            import strategy as _eng, tape as _tape
             q = parse_qs(urlparse(self.path).query)
             try:
                 U = _eng.universe()
@@ -593,7 +594,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # (viz/tape.wall_cases over the universe matrix); the browser only jumps to the dealt bar. /wallcase?v1=1&v2=1&not=<lastKey>
         if self.path.startswith("/wallcase"):
             from urllib.parse import urlparse, parse_qs
-            import engine as _eng, tape as _tape, random as _rnd
+            import strategy as _eng, tape as _tape, random as _rnd
             q = parse_qs(urlparse(self.path).query)
             try:
                 U = _eng.universe(); N = len(U["dates"])
@@ -622,7 +623,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # record (last trade inside the horizon if it delisted). The browser only jumps and shows.
         if self.path.startswith("/quiz"):
             from urllib.parse import urlparse, parse_qs
-            import engine as _eng, random as _rnd
+            import strategy as _eng, random as _rnd
             q = parse_qs(urlparse(self.path).query)
             try:
                 U = _eng.universe(); N = len(U["dates"])
@@ -658,19 +659,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
         if self.path.startswith("/strategies"):
-            import engine as _eng
+            import strategy as _eng
             try:
                 self._reply(json.dumps(_eng.metadata()).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
         # THE STRATEGY ENGINE (L3): decisions + backtest + ledger for one strategy config, over the S&P
-        # point-in-time universe (viz/engine.py — the browser's engine ported line for line; the panel and
+        # point-in-time universe (viz/strategy.py — the browser's engine ported line for line; the panel and
         # the chart draw the returned bt/ledger). Cached per config + dataset mtime.
         # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0[&ticker&spec&col&exec&i0&i1&own]
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
-            import engine as _eng
+            import strategy as _eng
             import dataset_query
             q = parse_qs(urlparse(self.path).query)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
@@ -737,7 +738,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             job = (parse_qs(urlparse(self.path).query).get("job") or [""])[0]
             self._reply(json.dumps(derivations.get_progress(job) or {}).encode(), code=200)
             return
-        # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/engine),
+        # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
         # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
         if self.path.startswith("/derive"):
@@ -913,9 +914,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)
             return
-        # Quarterly diluted EPS rows for the earnings bars: FIN cache (8 quarters,
-        # newest first), fetch-on-miss. Delete a ticker's FIN json to
-        # force a refresh after new filings (the cache never expires on its own).
+        # Quarterly fundamentals rows (the earnings bars' diluted EPS + the anatomy): the QUARTERS store,
+        # EDGAR XBRL, one source, announcement-driven freshness (viz/fundq.py).
         if self.path.startswith("/fin"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
@@ -953,25 +953,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 if not tk:
                     raise RuntimeError("no ticker")
-                from paths import FUNDA
-                ff = FUNDA / f"{tk}.json"
-                cur = json.loads(ff.read_text()) if ff.exists() else None
-                schema_old = bool(cur and cur.get("q") and "da" not in cur["q"][0])   # schema upgrade: rows gained D&A — refetch once
-                newest = max((r.get("end") or "" for r in (cur or {}).get("q", [])), default="")
                 import fundq
-                ann = fundq.latest_announcement(tk)
                 import datetime as _dt
+                rec = fundq.quarters(tk)                  # the SAME store the EPS bars and P/E read — the anatomy rides in the same rows
+                ann = fundq.latest_announcement(tk)
+                newest = max((r.get("end") or "" for r in rec.get("q", [])), default="")
                 gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
-                stale_by_ann = (not newest and ann) or gap > 20   # an announcement postdating the newest stored quarter by ~a reporting lag means a NEW quarter exists somewhere (8-K now, XBRL when the 10-Q lands) — recheck hourly until it arrives, never a blind timer
-                if schema_old or not ff.exists() or (stale_by_ann and time.time() - ff.stat().st_mtime > 3600):
-                    import fundamentals as fu
-                    ff.write_text(json.dumps(fu.fetch_one(tk)))
-                    cur = json.loads(ff.read_text())
-                    newest = max((r.get("end") or "" for r in cur.get("q", [])), default="")
-                    gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
                 body = json.dumps({"t": tk, "announced": ann or None,
-                                   "awaitingXbrl": bool(gap > 50),   # announced quarter (ends ~2-6 weeks before its announcement) still missing from companyfacts: the numbers exist only in the 8-K until the 10-Q files — SAY so, don't end a quarter short silently
-                                   **json.loads(ff.read_text())}).encode()
+                                   "awaitingXbrl": bool(gap > 50),   # an announced quarter (ends ~2-6 weeks before its announcement) not yet in companyfacts
+                                   **rec}).encode()
                 self._reply(body)
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=500)

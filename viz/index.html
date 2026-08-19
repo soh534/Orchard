@@ -776,7 +776,7 @@ function fmt(metricKey, v) {
   return d3.format(".2f")(v);
 }
 
-// --- STRATEGY ENGINE: ON THE SERVER (viz/engine.py + engine_wild.py). The browser names a strategy config
+// --- STRATEGY ENGINE: ON THE SERVER (viz/strategy.py + strategy_wild.py). The browser names a strategy config
 // (/backtest?strategy&W&a&b&momN&momVol&exitStop&exitTime&exitCool[&ticker&spec&col&exec&i0&i1&own]) and DRAWS the
 // returned bt (held / equity / legs / adds / fills / drawdowns) + the ledger reconstructed from the legs + the
 // self-audit; it computes nothing. The registry's labels / flags / warm-ups arrive from /strategies at boot.
@@ -3528,7 +3528,7 @@ function renderFundPanel() {
     banner += `<div style="margin:3px 0 5px;font-size:11px;color:#ffb454">● a newer quarter was announced ${st.announced || ""} — its income-statement XBRL arrives with the 10-Q filing (checked hourly, appears automatically)</div>`;
   }
   if (st.err) { head.textContent = t + " · unavailable (" + st.err + ")"; body.innerHTML = ""; return; }
-  const rows = (st.q || []).slice().reverse();      // chronological
+  const rows = (st.q || []).filter(r => r.oi != null && r.ni != null).slice().reverse();      // chronological; only quarters whose stack can sum (the store keeps eps-only rows for the P/E and the EPS bars)
   if (!rows.length) {                               // foreign 6-K filers file no quarterly income-statement XBRL
     head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${t}</b> · no quarterly XBRL (foreign 6-K filers file none)` + banner;
     body.innerHTML = ""; return;
@@ -4542,8 +4542,8 @@ function render() {
      .attr("fill", d => color(d.data.row.cl))
      .on("mousemove", (e, d) => {
         const r = d.data.row;
-        tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name}<br>` +
-          `<span class="muted">${r.s.sector}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? _cmv.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? _cmv.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
+        tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name || "(no reference record)"}<br>` +
+          `<span class="muted">${r.s.sector}${r.s.sector_src === "sic" ? " (SIC-mapped)" : r.s.sector_src === "none" ? " (no classification)" : ""}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? _cmv.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? _cmv.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.peV != null
             ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"   // the SERVER's P/E value (the same {v,c} the tile is coloured by) — never px/eps in the client
             : fmt(colorKey, r.cl)}`;

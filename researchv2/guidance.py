@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 
 from paths import CACHE_ROOT
-from pr_eps import _get, _strip, _day, press_exhibit  # noqa: F401 (_day re-exported pattern)
+from edgar_text import _get, _strip, _day, press_exhibit  # noqa: F401 (_day re-exported pattern)
 
 CACHE = CACHE_ROOT / "guid"           # {ticker}.json: {announce_date: {action, revenue, ..., verified}}
 CACHE.mkdir(parents=True, exist_ok=True)

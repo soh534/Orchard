@@ -3,13 +3,13 @@ studies were written against — the retired data.js dump's `window.MARKET_DATA`
 
     D = {"dates": [...], "stocks": [rec], "extras": [rec], "spy": [close], "spyO": [open], "watch": [...],
          "drawdowns": [{s, t, dep}]}
-    rec = {t, name, sector, shares, mcap, eps, earn, first, last, px, o, h, l, vol, vw, mfm}
+    rec = {t, name, sector, gics, sic, shares, eps, earn, first, last, px, o, h, l, vol, vw, mfm}
       stocks = the survivorship-free S&P universe, PIT-masked (a member's arrays are None outside its
                membership days — dataset_query.umask("sp500")), full-calendar Python lists, values =
                stored int / scale (px/o/h/l/vw in $, vol in MILLIONS of shares), mfm from h/l/c;
       extras = the watchlist names outside the S&P, RAW (unmasked) full history.
 
-Decoding is viz/engine.universe / raw_rec — the very records the server's engine runs on — so a study
+Decoding is viz/strategy.universe / raw_rec — the very records the server's engine runs on — so a study
 reads exactly what the app computes with. `fingerprint()` identifies the snapshot read (a study is only
 reproducible against the dataset it saw).
 """
@@ -26,7 +26,7 @@ if str(VIZ) not in sys.path:
 if str(ROOT / "researchv2") not in sys.path:
     sys.path.insert(0, str(ROOT / "researchv2"))
 
-import engine                                   # noqa: E402  (viz/engine.py: universe(), raw_rec())
+import strategy as engine                       # noqa: E402  (viz/strategy.py: universe(), raw_rec())
 import dataset_query as dq                      # noqa: E402
 import derivations                              # noqa: E402  (spy drawdown bands)
 import dataset_meta as dm                       # noqa: E402  (the watchlist)

@@ -39,7 +39,7 @@ def _rec_of(ds, m, mask):
     """One INSTR-shaped record from a dataset member: the browser's _decodeSlice, value for value (int/scale in
     double, NULL -> None, mask -> None), + mfm from h/l/c. mask None = the RAW full-history record."""
     N = len(ds["dates"]); NULL = ds["null"]; SC = ds["scales"]
-    rec = {k: m.get(k) for k in ("t", "name", "sector", "type", "kind", "shares", "mcap", "eps", "first", "last")}
+    rec = {k: m.get(k) for k in ("t", "name", "sector", "sector_src", "gics", "sic", "type", "kind", "shares", "eps", "first", "last")}
     rec["earn"] = m.get("earn") or []
     first = m["first"]
     for fld in ds["fields"]:
@@ -63,7 +63,7 @@ def raw_rec(tk):
 
 def universe(kind="sp500", floor=50e6):
     """The engine's inputs, mirroring the browser's _decodeSlice of /universe?set=<kind> + /series?tickers=SPY,RSP:
-    {dates, stocks: [rec], INSTR: {t: rec}, spy: rec|None} where rec = {t, name, sector, shares, mcap, eps,
+    {dates, stocks: [rec], INSTR: {t: rec}, spy: rec|None} where rec = {t, name, sector, gics, sic, shares, eps,
     earn, first, last, px, o, h, l, vol, vw, mfm} — full-calendar Python lists (None outside the mask), values
     = stored int / scale (the same double the browser gets). Cached per dataset mtime."""
     ds = dq._load()
@@ -87,7 +87,7 @@ def universe(kind="sp500", floor=50e6):
         INSTR["SPY"] = {"t": "SPY", "o": spy["o"], "px": spy["px"]}   # the browser's BENCH.SPY: open + close ONLY (no h/l — an ATR stop on SPY uses close-to-close ranges there, so here too)
     if rsp is not None:
         INSTR["RSP"] = rsp
-    u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY"), "kind": kind, "floor": float(floor)}   # identity for downstream caches (engine_wild core)
+    u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY"), "kind": kind, "floor": float(floor)}   # identity for downstream caches (strategy_wild core)
     _UNI.clear(); _UNI.update(key=key, u=u)
     return u
 
@@ -764,7 +764,7 @@ for _k, _v in STRATEGIES.items():
 
 
 def register(key, strat):
-    """The wild composites / leaderPair / swtrailAll / signal register from their own modules (engine_wild.py,
+    """The wild composites / leaderPair / swtrailAll / signal register from their own modules (strategy_wild.py,
     engine_signal.py) — one registry, one engine."""
     strat["key"] = key
     STRATEGIES[key] = strat
@@ -949,10 +949,10 @@ def check_strategy(U, strat, cfg, held):
 
 
 def ensure_registry():
-    """The wild composites / leaderPair / swtrailAll live in engine_wild.py, which imports THIS module — so
+    """The wild composites / leaderPair / swtrailAll live in strategy_wild.py, which imports THIS module — so
     they are pulled in lazily (once), never at import time; after this the registry is whole."""
     if "wildLeader" not in STRATEGIES:
-        import engine_wild  # noqa: F401 — registers its seven keys on import
+        import strategy_wild  # noqa: F401 — registers its seven keys on import
 
 
 def warmup_of(strat, W):

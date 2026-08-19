@@ -20,8 +20,7 @@ REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per 
 FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV (minutes.bin + manifest): volume profile / intraday candles
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
-FIN = CACHE_ROOT / "fin"       # quarterly diluted EPS per ticker, from Polygon financials (-> P/E)
-FUNDA = CACHE_ROOT / "funda"   # quarterly net-income anatomy per ticker (EDGAR XBRL: oi/interest/tax/other residual) — the Fund panel
+QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
 DAYS = LOCAL / "days"          # THE DAY STORE: the whole US market, one binary file per session ({date}.bin, see daystore.py) — the ONE price source dataset.bin is built from; owned by ingest.py
-for _d in (REF, FLOW, MINUTE, EARN, FIN, FUNDA, DAYS):
+for _d in (REF, FLOW, MINUTE, EARN, QUARTERS, DAYS):
     _d.mkdir(parents=True, exist_ok=True)
