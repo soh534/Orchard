@@ -37,7 +37,7 @@ _slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset
 _mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
 _members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, valid for the loaded dataset mtime
 
-META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "type", "kind", "shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
+META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
 
 
 def _load():

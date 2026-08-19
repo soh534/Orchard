@@ -69,7 +69,9 @@ def _m_marketcap(ds, m, mask, i, w):                        # winFree: px[i] != 
     px = _real_full(ds, m, mask, "px")
     if np.isnan(px[i]):
         return None
-    sh = m.get("shares") or 0                               # match the JS coercion: null shares (delisted, unknown count) -> 0, not None
+    sh = m.get("shares")
+    if not sh:                                              # UNKNOWN share count (a delisted name, no reference record) -> null, never a real 0.0 (the tile drops as unknown, the count is reported)
+        return None
     return float(sh * px[i])
 
 

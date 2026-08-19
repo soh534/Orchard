@@ -36,9 +36,15 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail a build/sync under a redirected stdout (cp1252): utf-8, replace
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import daystore as ds
 import polygon_fetch as pf
-from paths import DAYS
+from paths import DAYS, REF, fact_file, fact_ticker
 
 START = "2018-01-01"
 ANCHOR = "SPY"                                  # the calendar anchor
@@ -52,6 +58,7 @@ SPLITS_MARGIN_DAYS = 3                          # re-ask a little behind the cur
 SPLITS_GIVEUP = 48                              # hourly attempts (~2 trading days) before a split whose adjustment never shows in Polygon's series is abandoned (in the ledger AND the status)
 SPLIT_SETTLE_DAYS = 3                           # a session file fetched this many days after a split's execution date is trusted to be re-based (Polygon can lag by a day)
 ABORT_AFTER = 5                                 # consecutive fetch failures that end this pass (network down: don't hammer 2,000 calls)
+FACTS_REFRESH_DAYS = 30                         # an ACTIVE name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
 
 _lock = threading.Lock()                        # one sync at a time per process
 _unposted = {}                                  # (root, date) -> last attempt: a session Polygon had no bars for yet
@@ -85,6 +92,29 @@ class Polygon:
     def splits(self, since):
         """Split records with execution_date >= since: [{ticker, execution_date, split_from, split_to, id}]."""
         return self._pages(f"https://api.polygon.io/v3/reference/splits?execution_date.gte={since}&limit=1000&order=asc&sort=execution_date")
+
+    def reference(self, ticker):
+        """One name's reference facts (dash-form ticker in, e.g. BRK-B): the detail endpoint for a live listing; a
+        delisted name 404s there, so its name/type come from the list endpoint with active=false (no share count
+        or SIC in the list view -> null: a real unknown). Returns Polygon's raw result dict ({} when unknown) +
+        whether the detail endpoint answered (active)."""
+        import urllib.error
+        poly = ticker.replace("-", ".")
+        try:
+            r = pf._get(f"https://api.polygon.io/v3/reference/tickers/{poly}", self.key).get("results") or {}
+        except urllib.error.HTTPError as e:
+            if e.code != 404:                          # 404 = not a live listing (delisted, or a warrant/unit/preferred suffix the detail endpoint doesn't serve): ask the list view
+                raise
+            r = {}
+        if r:
+            return r, True
+        try:
+            rs = pf._get(f"https://api.polygon.io/v3/reference/tickers?ticker={poly}&active=false&limit=1", self.key).get("results") or []
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            rs = []
+        return (rs[0] if rs else {}), False            # {} = Polygon knows nothing about this symbol: an honest all-null record, written once (never re-asked)
 
     def series(self, ticker):
         """One name's full adjusted daily history START..today -> {date: bar} (the authoritative post-split values)."""
@@ -169,6 +199,119 @@ class StoreIncomplete(Exception):
         self.missing = list(missing)
 
 
+def _tickers_index(root, fresh=()):
+    """The store's ticker union (DASH form, e.g. BRK-B — the app's/ref's spelling), kept in tickers.json beside the
+    day files and extended incrementally with the sessions that just landed; recomputed from every day file when
+    it is missing or out of step with the store (a converted store, a deleted index)."""
+    root = Path(root or DAYS)
+    present = ds.sessions_present(root)
+    idx = _read_json(root / "tickers.json", {"sessions": 0, "tickers": []})
+    if idx["sessions"] + len(fresh) != len(present) or not idx["tickers"]:
+        tk = {t.replace(".", "-") for t in ds.all_tickers(root, present)}     # the slow path: every header once
+    else:
+        tk = set(idx["tickers"])
+        for d in fresh:
+            try:
+                _, dtk, _ = ds.read_day(d, root)
+                tk.update(t.replace(".", "-") for t in dtk)
+            except FileNotFoundError:
+                pass
+    idx = {"sessions": len(present), "through": present[-1] if present else None, "tickers": sorted(tk)}
+    _write_json(root / "tickers.json", idx)
+    return idx["tickers"]
+
+
+def _record(raw, active, now):
+    """THE reference record — one source (Polygon reference), the raw facts the dataset derives from and nothing else:
+    name, type, weighted_shares (Polygon's company-level count across every class, incl. non-float — populated for
+    ~6k issuers), class_shares (this listing's own count — the whole for a single-class issuer or a fund), cik, sic,
+    active (the detail endpoint answered), fetched. The dataset's `shares` is DERIVED from the two counts by ONE
+    function (dataset_meta.company_shares): weighted when Polygon computed it, else the listing's own count."""
+    return {"name": raw.get("name"), "type": raw.get("type"),
+            "weighted_shares": raw.get("weighted_shares_outstanding"), "class_shares": raw.get("share_class_shares_outstanding"),
+            "cik": raw.get("cik"), "sic": raw.get("sic_code"), "active": bool(active),
+            "fetched": now.isoformat(timespec="seconds")}
+
+
+def facts_status(root=None, ref=None):
+    """What IS for the reference facts (derived): expected = the store's ticker union, present = records on disk,
+    missing = the diff. Staleness (active records older than FACTS_REFRESH_DAYS) is judged inside the sync pass,
+    where reading every stamp once is cheap; here only the cheap set arithmetic."""
+    root = Path(root or DAYS)
+    ref = Path(ref or REF)
+    idx = _read_json(root / "tickers.json", {"sessions": 0, "tickers": []})
+    expected = idx["tickers"]
+    present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json")} if ref.exists() else set()
+    missing = [t for t in expected if t not in present]
+    return {"expected": len(expected), "present": len(expected) - len(missing), "missing": len(missing),
+            "missing_first": missing[:3], "index_sessions": idx["sessions"]}
+
+
+def _fetch_ref(fetch, t, ref, now):
+    """One name's reference record: fetch -> atomic file (per-writer temp name: the server and a script may both write)."""
+    raw, active = fetch.reference(t)
+    rec = _record(raw, active, now)
+    ref.mkdir(parents=True, exist_ok=True)
+    f = fact_file(ref, t)
+    tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(rec))
+    os.replace(tmp, f)
+    return rec
+
+
+def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
+    """5. THE FACTS: make the reference store complete for every name the day store knows (and refresh the active
+    names' records after FACTS_REFRESH_DAYS) — the same contract prices got: expected − present = the work,
+    a few in flight, one atomic file each, resumable, progress in real counts, consecutive failures abort the pass."""
+    tickers = _tickers_index(root, fresh)
+    present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json")} if ref.exists() else set()
+    missing = [t for t in tickers if t not in present]
+    stale = []
+    for t in tickers:                                                 # once per pass: every stamp (the status never does this)
+        if t in present:
+            try:
+                r = json.loads(fact_file(ref, t).read_text())
+            except (OSError, ValueError):
+                stale.append(t)                                       # unreadable -> re-fetch
+                continue
+            if r.get("active", True) and _due(r.get("fetched"), now, FACTS_REFRESH_DAYS * 86400):
+                stale.append(t)                                       # a delisted name never changes: fetched once, never again
+    todo = missing + stale
+    fx = {"expected": len(tickers), "present": len(tickers) - len(missing), "missing": len(missing), "stale": len(stale),
+          "fetched": 0, "errors": 0}
+    total = len(todo)
+    if progress is not None:
+        progress(0, total, "facts")
+    if todo:
+        done = 0
+        consecutive = 0
+        with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
+            futs = {ex.submit(_fetch_ref, fetch, t, ref, now): t for t in todo}
+            for f in as_completed(futs):
+                t = futs[f]
+                try:
+                    f.result()
+                    fx["fetched"] += 1
+                    consecutive = 0
+                except Exception as e:
+                    fx["errors"] += 1
+                    if fx["errors"] <= 3:
+                        rep["errors"].append(f"ref {t}: {str(e)[:120]}")
+                    consecutive += 1
+                    if consecutive >= ABORT_AFTER and not rep["aborted"]:
+                        rep["aborted"] = True
+                        for g in futs:
+                            g.cancel()
+                done += 1
+                if progress is not None:
+                    progress(done, total, "facts")
+        if fx["fetched"]:
+            rep["changed"] = True
+    fx["present"] = sum(1 for t in tickers if fact_file(ref, t).exists())
+    fx["missing"] = len(tickers) - fx["present"]
+    return fx
+
+
 def _due(stamp, now, cooldown):
     if not stamp:
         return True
@@ -179,18 +322,22 @@ def _due(stamp, now, cooldown):
 
 
 # ---------------------------------------------------------------- sync ------------------------------------------
-def sync(progress=None, root=None, fetch=None, now=None, target=None):
-    """Make the store complete through the newest expected session; return the report. Never raises for
-    data/network trouble (the report's `errors` carries it); a concurrent call returns {"busy": True}."""
+def sync(progress=None, root=None, fetch=None, now=None, target=None, ref=None):
+    """Make the store complete through the newest expected session AND the reference facts complete for every
+    name it knows; return the report. `progress(done, total, phase)` with phase "sessions" | "facts". Never raises
+    for data/network trouble (the report's `errors` carries it); a concurrent call returns {"busy": True}."""
     if not _lock.acquire(blocking=False):
         return {"busy": True}
     try:
-        return _sync(progress, Path(root or DAYS), fetch, now or dt.datetime.now(), target or latest_expected_session())
+        root = Path(root or DAYS)
+        if ref is None:                                             # the reference store lives beside the day store: <local>/days <-> <local>/cache/ref (a rig's temp root gets its own)
+            ref = REF if root == Path(DAYS) else root.parent / "cache" / "ref"
+        return _sync(progress, root, fetch, now or dt.datetime.now(), target or latest_expected_session(), Path(ref))
     finally:
         _lock.release()
 
 
-def _sync(progress, root, fetch, now, target):
+def _sync(progress, root, fetch, now, target, ref_root):
     root.mkdir(parents=True, exist_ok=True)
     fetch = fetch or Polygon()
     rep = {"target": str(target), "fetched": 0, "unposted": [], "errors": [], "resettled": 0, "splits": [],
@@ -216,7 +363,7 @@ def _sync(progress, root, fetch, now, target):
     total = len(todo)
     done = 0
     if progress is not None:
-        progress(0, total)
+        progress(0, total, "sessions")
     fresh = set()
     if todo:
         consecutive = 0
@@ -242,7 +389,7 @@ def _sync(progress, root, fetch, now, target):
                             g.cancel()
                 done += 1
                 if progress is not None:
-                    progress(done, total)
+                    progress(done, total, "sessions")
         rep["unposted"].sort()
 
     # 3. RE-SETTLE the recent tail (hourly): late off-exchange prints revise a session's volume upward for
@@ -274,7 +421,16 @@ def _sync(progress, root, fetch, now, target):
         except Exception as e:
             rep["errors"].append(f"splits: {str(e)[:160]}")
 
+    # 5. THE FACTS: the reference record of every name the store knows — once the sessions are complete (the
+    #    expected set is the store's ticker union, which is not final until the sessions are), never on an
+    #    aborted pass (the network is down).
     st = store_status(root, target)
+    rep["facts"] = None
+    if present and not st["missing"] and not rep["aborted"]:
+        try:
+            rep["facts"] = _sync_facts(fetch, root, ref_root, now, progress, rep, sorted(fresh))
+        except Exception as e:
+            rep["errors"].append(f"facts: {str(e)[:160]}")
     rep.update(expected=st["expected"], present=st["present"], missing=len(st["missing"]), through=st["through"],
                finished=dt.datetime.now().isoformat(timespec="seconds"))
     return rep
@@ -530,6 +686,17 @@ class _Fake:
         self.calls.append(("series", ticker))
         return {d: self.bar(ticker, d) for d in self.sessions}
 
+    def reference(self, ticker):
+        self.calls.append(("ref", ticker))
+        if self.fail_after is not None and len([c for c in self.calls if c[0] == "ref"]) > self.fail_after:
+            raise RuntimeError("network down (rigged)")
+        pt = ticker.replace("-", ".")
+        j = self.tickers.index(pt) + 1 if pt in self.tickers else 0
+        if ticker == "CCC":                                           # rigged delisted: only the list view answers (name/type, no shares)
+            return {"name": "C Corp (delisted)", "type": "CS"}, False
+        return {"name": f"{ticker} Inc.", "type": "CS" if ticker != "SPY" else "ETF", "weighted_shares_outstanding": 1e6 * j,
+                "share_class_shares_outstanding": 1e6 * j, "cik": f"{j:010d}", "sic_code": "7372"}, True
+
 
 def _selftest():
     import shutil
@@ -544,7 +711,7 @@ def _selftest():
         # (a) empty store -> exactly the calendar's sessions are requested, all land
         fk = _Fake(S)
         prog = []
-        rep = sync(progress=lambda d, t: prog.append((d, t)), root=root, fetch=fk, now=now, target=tgt)
+        rep = sync(progress=lambda d, t, ph: prog.append((d, t)) if ph == "sessions" else None, root=root, fetch=fk, now=now, target=tgt)
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if got != S:
             fails.append(f"empty store requested {len(got)} sessions, not the calendar's {len(S)}")
@@ -736,8 +903,75 @@ def _selftest():
                 fails.append("a concurrent sync did not report busy")
         finally:
             _lock.release()
+
+        # ---- THE FACTS (the reference store under the same contract) — a fresh root, sessions first
+        td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td/cache/ref
+        root2 = td2 / "days"
+        ref2 = td2 / "cache" / "ref"                                  # sync() derives it from the root: <local>/days <-> <local>/cache/ref
+        fk = _Fake(S)
+        n0 = dt.datetime(2020, 1, 17, 18, 0, 0)
+        # (f0) sessions incomplete -> facts are NOT attempted (the expected set is not final yet)
+        fk.unposted = {S[-1]}
+        rep = sync(root=root2, fetch=fk, now=n0, target=tgt)
+        if [c for c in fk.calls if c[0] == "ref"] or rep["facts"] is not None:
+            fails.append("facts were fetched while the sessions were incomplete")
+        # (f1) sessions complete -> exactly the store's ticker union is requested (dash form), records land
+        fk.unposted = set()
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=CAL_COOLDOWN + 1), target=tgt)
+        asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
+        if asked != ["AAA", "BBB", "CCC", "DDD-E", "SPY"]:
+            fails.append(f"facts requested {asked}, not the store's ticker union in dash form")
+        fs = facts_status(root2, ref2)
+        if not (fs["expected"] == 5 and fs["present"] == 5 and fs["missing"] == 0):
+            fails.append(f"facts_status after a complete pass: {fs}")
+        if not (rep["facts"] and rep["facts"]["fetched"] == 5 and rep["facts"]["missing"] == 0):
+            fails.append(f"facts report after a complete pass: {rep['facts']}")
+        rc = json.loads(fact_file(ref2, "CCC").read_text())
+        ra = json.loads(fact_file(ref2, "DDD-E").read_text())
+        if not (rc["active"] is False and rc["weighted_shares"] is None and rc["name"] == "C Corp (delisted)"):
+            fails.append(f"a delisted name's record is not an honest unknown: {rc}")
+        if not (ra["weighted_shares"] == 4e6 and ra["type"] == "CS" and ra["cik"] == "0000000004" and ra["fetched"]):
+            fails.append(f"DDD-E's record is wrong: {ra}")
+        # (f2) two records deleted -> the next pass asks for exactly those two
+        fact_file(ref2, "AAA").unlink(); fact_file(ref2, "SPY").unlink()
+        fk.calls.clear()
+        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=2 * CAL_COOLDOWN), target=tgt)
+        asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
+        if asked != ["AAA", "SPY"]:
+            fails.append(f"a store missing two records asked for {asked}")
+        # (f3) an interrupted pass (the fetcher dies after 1 record) leaves complete files only; the next pass asks for the rest
+        for t in ("AAA", "BBB", "CCC"):
+            fact_file(ref2, t).unlink()
+        fk.calls.clear(); fk.fail_after = 1
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=3 * CAL_COOLDOWN), target=tgt)
+        landed = sorted(f.stem for f in ref2.glob("*.json"))
+        if len(landed) != 3 or any(f.suffix == ".tmp" for f in ref2.iterdir()):
+            fails.append(f"an interrupted facts pass left {landed} + temps {[f.name for f in ref2.glob('*.tmp')]}")
+        fk.fail_after = None; fk.calls.clear()
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=4 * CAL_COOLDOWN), target=tgt)
+        asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
+        want = sorted(t for t in ("AAA", "BBB", "CCC") if t not in landed)
+        if asked != want or facts_status(root2, ref2)["missing"] != 0:
+            fails.append(f"after the interruption the next pass asked for {asked}, expected {want}; status {facts_status(root2, ref2)}")
+        # (f4) staleness: an ACTIVE record older than FACTS_REFRESH_DAYS is re-fetched; a delisted one never is
+        for t, days in (("AAA", FACTS_REFRESH_DAYS + 10), ("CCC", FACTS_REFRESH_DAYS + 10), ("BBB", 3)):
+            r = json.loads(fact_file(ref2, t).read_text())
+            r["fetched"] = (n0 - dt.timedelta(days=days)).isoformat(timespec="seconds")
+            fact_file(ref2, t).write_text(json.dumps(r))
+        fk.calls.clear()
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=5 * CAL_COOLDOWN), target=tgt)
+        asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
+        if asked != ["AAA"] or rep["facts"]["stale"] != 1:
+            fails.append(f"staleness pass asked for {asked} (stale {rep['facts']['stale']}), expected AAA only (BBB fresh, CCC delisted)")
+        # (f5) the record shape: exactly the one-source fields, nothing else (no mcap, no sic_desc)
+        if set(json.loads(fact_file(ref2, "AAA").read_text())) != {"name", "type", "weighted_shares", "class_shares", "cik", "sic", "active", "fetched"}:
+            fails.append(f"reference record fields: {sorted(json.loads(fact_file(ref2, 'AAA').read_text()))}")
     finally:
         shutil.rmtree(td, ignore_errors=True)
+        try:
+            shutil.rmtree(td2, ignore_errors=True)
+        except NameError:
+            pass
     print("ingest selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 
@@ -750,9 +984,9 @@ if __name__ == "__main__":
         sys.exit(0)
     t0 = time.time()
 
-    def _p(d, t):
+    def _p(d, t, phase):
         if t and (d % 25 == 0 or d == t):
-            print(f"  {d}/{t}  {d / max(1e-9, time.time() - t0):.1f}/s", flush=True)
+            print(f"  {phase} {d}/{t}  {d / max(1e-9, time.time() - t0):.1f}/s", flush=True)
     r = sync(progress=_p)
     print(json.dumps(r, indent=1))
     print(f"{time.time() - t0:.0f}s")

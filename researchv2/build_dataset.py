@@ -8,7 +8,8 @@ stored derivation):
     field    source                                   note
     name     Polygon reference (ref/)                 every name, S&P included — the CSV's Security column is not read
     type     Polygon reference (ref/)                 fetched, never asserted
-    shares   Polygon reference (ref/)                 weighted (company-level, incl. non-float); today's count
+    shares   Polygon reference (ref/)                 COMPANY-LEVEL: weighted_shares if Polygon computed it, else class_shares (dataset_meta.company_shares); today's count
+    class_shares  Polygon reference (ref/)            this listing's own count (the tooltip)
     sic      Polygon reference (ref/)                 the SEC code; the display sector is DERIVED by the server
     gics     data/sp500_members.csv                   only names the CSV lists (S&P now); null elsewhere — a real unknown
     kind     the commodity-ETF list (COMMODITIES)     "commodity" | "stock"
@@ -43,13 +44,19 @@ import time
 from pathlib import Path
 
 import numpy as np
+
+for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail a build/sync under a redirected stdout (cp1252): utf-8, replace
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 import pandas as pd
 
 import daystore as ds
 import dataset_meta as dm
 import ingest
 import sp500_universe as spu
-from paths import REF
+from paths import REF, fact_file
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "viz" / "dataset.bin"
@@ -143,15 +150,17 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
         #                                  are their own kind, not a sector
         #   market cap                  <- NOT stored: shares × close is computed per day, everywhere
         # A missing ref record is a real unknown: every field null, and it is COUNTED (missing_ref), never defaulted.
-        ref = json.loads((REF / f"{t}.json").read_text()) if (REF / f"{t}.json").exists() else None
+        rf = fact_file(REF, t)
+        ref = json.loads(rf.read_text()) if rf.exists() else None
         if ref is None:
             missing_ref += 1
             ref = {}
-        shares = ref.get("shares")
+        shares = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
         rec = {"t": t, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"),
                "gics": str(meta.at[t, "GICS Sector"]) if t in sp_now else None,
                "kind": "commodity" if t in comm else "stock",
-               "shares": float(shares) if shares else None,
+               "shares": float(shares) if shares else None,                  # COMPANY-LEVEL, derived by dataset_meta.company_shares from the two stored counts
+               "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None,
                "eps": dm._eps_ttm(t), "earn": dm._earn_pos(t, dates), "first": first, "last": last, "off": {}}
         win = np.ascontiguousarray(rows[first:last + 1])
         for k, fld in enumerate(FIELDS):
@@ -210,10 +219,11 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
         t = r["t"]
         if "mcap" in r or "sector" in r:
             fails.append(f"{t}: manifest carries a derived field ({'mcap' if 'mcap' in r else 'sector'})")
-        rf = REF / f"{t}.json"
+        rf = fact_file(REF, t)
         ref = json.loads(rf.read_text()) if rf.exists() else {}
+        cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
         want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"),
-                "shares": float(ref["shares"]) if ref.get("shares") else None}
+                "shares": float(cs) if cs else None, "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None}
         for k, v in want.items():
             if r.get(k) != v:
                 fails.append(f"{t}: {k} = {r.get(k)!r}, ref says {v!r}")
