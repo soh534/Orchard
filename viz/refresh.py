@@ -22,6 +22,12 @@ import json as _json
 import os as _os
 import sys
 import threading
+
+for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail a build/sync under a redirected stdout (cp1252): utf-8, replace
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 import time as _time
 from pathlib import Path
 
@@ -97,8 +103,8 @@ def _worker():
         _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
         write_status()
 
-        def prog(done, total):
-            _w["prog"] = (done, total)
+        def prog(done, total, phase="sessions"):
+            _w["prog"] = (done, total, phase)                    # sessions | facts: the chip says which counts these are
             if _time.time() - _w["status_written"] >= 1.0:      # live counts for the chip, at most once a second
                 write_status()
         rep = ingest.sync(progress=prog)
@@ -159,8 +165,8 @@ def note_error(where, e):
     write_status()
 
 
-def status(now=None, store=None, through=_UNSET):
-    """DERIVE the status from real state. `store`/`through` are injectable for the rig; production reads them."""
+def status(now=None, store=None, through=_UNSET, facts=None):
+    """DERIVE the status from real state. `store`/`through`/`facts` are injectable for the rig; production reads them."""
     import ingest
     now = now or _dt.datetime.now()
     try:
@@ -174,15 +180,25 @@ def status(now=None, store=None, through=_UNSET):
     missing = len(st["missing"]) if isinstance(st["missing"], list) else int(st["missing"])
     holes = list(st["missing"])[:3] if isinstance(st["missing"], list) else []      # NAME the sessions the store lacks (a hole blocks every build until it lands)
     abandoned = list(st.get("splits_abandoned") or [])                             # a split whose adjustment never showed: that history may be un-adjusted
+    try:
+        fx = facts if facts is not None else ingest.facts_status()
+    except Exception as e:                                     # the facts store's read failing is a status too
+        fx = {"expected": 0, "present": 0, "missing": 0, "missing_first": []}
+        _w["error"] = {"where": "facts", "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
+    fmissing = int(fx.get("missing") or 0)
     d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
          "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
                    "through": st["through"], "calendar_through": st.get("calendar_through"), "splits_abandoned": abandoned},
-         "activity": phase or "idle", "progress": {"done": prog[0], "total": prog[1]} if prog else None,
+         "facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
+         "activity": phase or "idle",
+         "progress": {"done": prog[0], "total": prog[1], "phase": (prog[2] if len(prog) > 2 else "sessions")} if prog else None,
          "error": err, "retry_s": RETRY_S, "last_ok": _w["last_ok"], "started": _w["started"]}
     if phase == "sync":
         d["state"] = "syncing"
-        k, n = (prog or (0, 0))
-        d["note"] = (f"{k} of {n} sessions" if n else "checking the calendar") + (" (first-time setup)" if through is None else "")
+        k, n = (prog or (0, 0))[:2]
+        ph = prog[2] if (prog and len(prog) > 2) else "sessions"
+        setup = " (first-time setup)" if through is None or (ph == "facts" and fx.get("present", 0) == 0) else ""
+        d["note"] = ((f"{k} of {n} {'reference facts' if ph == 'facts' else 'sessions'}" if n else "checking the calendar") + setup)
     elif phase in ("build", "audit"):
         d["state"] = "building"
         d["note"] = f"building the dataset through {st['through']}" + (f" (dataset now through {through})" if through else " (first build)")
@@ -192,6 +208,9 @@ def status(now=None, store=None, through=_UNSET):
     elif through is None:
         d["state"] = "behind"
         d["note"] = "no dataset yet" + (f" — the store holds {st['present']} of {st['expected']} sessions" if st["expected"] else " — the store is empty")
+    elif str(through) >= str(target) and fmissing:
+        d["state"] = "waiting"                                     # prices complete, facts not: NOT current — the map's sizes/types/names for those names are unknown
+        d["note"] = f"reference facts missing for {fmissing} of {fx.get('expected', 0)} names ({', '.join(fx.get('missing_first') or [])}{'…' if fmissing > 3 else ''}); fetched next pass"
     elif str(through) >= str(target):
         d["state"] = "current"
         d["note"] = ""
@@ -236,61 +255,62 @@ def _selftest():
     now = _dt.datetime(2026, 8, 18, 18, 0, 0)
     base = {"expected": 2167, "present": 2167, "missing": [], "through": "2026-08-17", "calendar_through": "2026-08-17", "target": "2026-08-17"}
     saved = dict(_w)
+    FX = {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}   # facts complete unless a case says otherwise
     real_status = STATUS
     STATUS = HERE / ".data_status.selftest.json"                  # the rig must never overwrite the live status file
     try:
         _w.update(phase=None, prog=None, error=None, last_ok=None, started=None)
         # no store, no dataset, worker syncing from zero -> syncing 0/2167, first-time setup
         _w.update(phase="sync", prog=(0, 2167))
-        s = status(now, store=dict(base, present=0, missing=["x"] * 2167, through=None), through=None)
-        if s["state"] != "syncing" or s["progress"] != {"done": 0, "total": 2167} or "first-time setup" not in s["note"] or s["through"] is not None:
+        s = status(now, facts=FX, store=dict(base, present=0, missing=["x"] * 2167, through=None), through=None)
+        if s["state"] != "syncing" or s["progress"] != {"done": 0, "total": 2167, "phase": "sessions"} or "first-time setup" not in s["note"] or s["through"] is not None:
             fails.append(f"syncing-from-zero: {s['state']} {s['progress']} {s['note']}")
         _w.update(prog=(1500, 2167))
-        s = status(now, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), through=None)
+        s = status(now, facts=FX, store=dict(base, present=1500, missing=["x"] * 667, through="2023-01-01"), through=None)
         if s["state"] != "syncing" or s["note"] != "1500 of 2167 sessions (first-time setup)" or s["store"]["missing"] != 667:
             fails.append(f"syncing k/N: {s['note']} {s['store']}")
         # one session behind, syncing 0/1: NOT first-time
         _w.update(prog=(0, 1))
-        s = status(now, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
         if s["state"] != "syncing" or "first-time" in s["note"]:
             fails.append(f"syncing 1: {s['note']}")
         # building
         _w.update(phase="build", prog=None)
-        s = status(now, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
         if s["state"] != "building" or "through 2026-08-18" not in s["note"] or s["through"] != "2026-08-17":
             fails.append(f"building: {s}")
-        s = status(now, store=base, through=None)
+        s = status(now, facts=FX, store=base, through=None)
         if s["state"] != "building" or "first build" not in s["note"]:
             fails.append(f"first build: {s['note']}")
         # current
         _w.update(phase=None)
-        s = status(now, store=base, through="2026-08-17")
+        s = status(now, facts=FX, store=base, through="2026-08-17")
         if s["state"] != "current" or s["note"] != "" or s["error"] is not None:
             fails.append(f"current: {s}")
         # waiting: target closed, calendar has no bar yet
-        s = status(now, store=dict(base, target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, store=dict(base, target="2026-08-18"), through="2026-08-17")
         if s["state"] != "waiting" or "2026-08-18 not posted" not in s["note"]:
             fails.append(f"waiting: {s['state']} {s['note']}")
         # behind: store ahead of the dataset, idle
-        s = status(now, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, store=dict(base, through="2026-08-18", target="2026-08-18"), through="2026-08-17")
         if s["state"] != "behind":
             fails.append(f"behind: {s['state']} {s['note']}")
         # ...but a store with a HOLE cannot rebuild: 'waiting', naming the missing sessions (never a promised rebuild)
-        s = status(now, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), through="2026-08-14")
+        s = status(now, facts=FX, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), through="2026-08-14")
         if s["state"] != "waiting" or "2026-08-15" not in s["note"] or "rebuilds next pass" in s["note"] or s["store"]["missing_first"] != ["2026-08-15"]:
             fails.append(f"hole: {s['state']} {s['note']} {s['store']}")
         # an abandoned split is named in the note (a data fact, not a ledger footnote)
-        s = status(now, store=dict(base, splits_abandoned=["XYZ"]), through="2026-08-17")
+        s = status(now, facts=FX, store=dict(base, splits_abandoned=["XYZ"]), through="2026-08-17")
         if s["state"] != "current" or "XYZ" not in s["note"] or s["store"]["splits_abandoned"] != ["XYZ"]:
             fails.append(f"abandoned split not surfaced: {s['state']} {s['note']}")
         # failed: an error recorded, idle -> failed with the message + cadence
         _w["error"] = {"where": "build", "msg": "StoreIncomplete: missing 3 sessions", "when": now.isoformat()}
-        s = status(now, store=base, through="2026-08-17")
+        s = status(now, facts=FX, store=base, through="2026-08-17")
         if s["state"] != "failed" or "StoreIncomplete: missing 3 sessions" not in s["note"] or "5 min" not in s["note"]:
             fails.append(f"failed: {s['state']} {s['note']}")
         # ...but while a new pass is syncing, the chip shows the activity (the error stays attached)
         _w.update(phase="sync", prog=(0, 3))
-        s = status(now, store=base, through="2026-08-17")
+        s = status(now, facts=FX, store=base, through="2026-08-17")
         if s["state"] != "syncing" or s["error"] is None:
             fails.append(f"syncing-with-error: {s['state']} {s['error']}")
         _w.update(phase=None, error=None)
@@ -302,7 +322,7 @@ def _selftest():
             _worker()
         finally:
             ingest.sync = real_sync
-        s = status(now, store=base, through="2026-08-17")
+        s = status(now, facts=FX, store=base, through="2026-08-17")
         if s["state"] != "failed" or "RuntimeError: Polygon 503 (rigged)" not in s["note"] or s["error"]["where"] != "sync":
             fails.append(f"raised failure: {s['state']} {s['note']} {s['error']}")
         # a stale sync error must not outlive a CLEAN sync: previous pass failed (HTTP 502), this pass's sync is clean but the
@@ -315,13 +335,13 @@ def _selftest():
             _worker()
         finally:
             ingest.sync, ingest.store_status = real_sync, real_store
-        s = status(now, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
+        s = status(now, facts=FX, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
         if s["state"] != "waiting" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
         # note_error from a caller
         _w["error"] = None
         note_error("page-load", ValueError("boom"))
-        s = status(now, store=base, through="2026-08-17")
+        s = status(now, facts=FX, store=base, through="2026-08-17")
         if s["state"] != "failed" or "ValueError: boom" not in s["note"]:
             fails.append(f"note_error: {s['note']}")
         # the status file itself: JSON, atomic write, has the derived keys
@@ -331,6 +351,21 @@ def _selftest():
         for k in ("state", "through", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
             if k not in j:
                 fails.append(f"status file lacks {k}")
+        # ---- THE FACTS in the status
+        # prices complete, the worker fetching reference facts from zero -> syncing, facts counts, first-time setup
+        _w.update(phase="sync", prog=(100, 24000, "facts"), error=None)
+        s = status(now, store=base, through="2026-08-17", facts={"expected": 24000, "present": 0, "missing": 24000, "missing_first": ["A", "AA", "AAA"]})
+        if s["state"] != "syncing" or s["progress"] != {"done": 100, "total": 24000, "phase": "facts"} or "100 of 24000 reference facts" not in s["note"] or "first-time setup" not in s["note"]:
+            fails.append(f"facts-syncing: {s['state']} {s['progress']} {s['note']}")
+        # idle, prices current, 3 reference records missing -> NOT current: waiting, naming them
+        _w.update(phase=None, prog=None)
+        s = status(now, store=base, through="2026-08-17", facts={"expected": 24000, "present": 23997, "missing": 3, "missing_first": ["SPCX", "XYZ", "ZZT"]})
+        if s["state"] != "waiting" or "reference facts missing for 3 of 24000" not in s["note"] or "SPCX" not in s["note"] or s["facts"]["missing"] != 3:
+            fails.append(f"facts-missing: {s['state']} {s['note']} {s['facts']}")
+        # facts complete -> current
+        s = status(now, store=base, through="2026-08-17", facts=FX)
+        if s["state"] != "current" or s["facts"] != {"expected": 24000, "present": 24000, "missing": 0, "missing_first": []}:
+            fails.append(f"facts-complete: {s['state']} {s['facts']}")
     finally:
         _w.clear(); _w.update(saved)
         try:

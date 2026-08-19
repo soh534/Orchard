@@ -90,9 +90,10 @@ window**, so the treemap and strategies only ever see the real constituents on e
 
 Everything under `.local/` and `viz/dataset.bin` is **regenerable**. On a fresh machine,
 put your key in `.env` (`POLYGON_API_KEY=...`) and open via `launch.bat`: the server
-provisions the day store itself (~7 min at 8 parallel fetches) and builds the dataset;
-`researchv2/fetch_all_ref.py` fills the reference metadata (names / types / market caps)
-for the whole market by hand for now.
+provisions the day store itself (~7 min at 8 parallel fetches), then the reference facts of every
+name in it (Polygon reference: name / type / shares / CIK / SIC, ~35k requests, ~30 min at 8
+parallel; refreshed every 30 days for live names), and builds the dataset — the chip counts both
+("first-time setup — k of N sessions", then "k of N reference facts"); "current" means both are complete.
 
 **Honest caveats:**
 - **Market cap** uses *latest-known* shares × past price — approximate historically

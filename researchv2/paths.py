@@ -11,16 +11,31 @@ cold-start rehearsal points it at an empty temp dir and the real store is untouc
 """
 
 import os
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL = Path(os.environ.get("ORCHARD_LOCAL") or (ROOT / ".local")).resolve()
 CACHE_ROOT = LOCAL / "cache"
 REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per ticker
-FLOW = CACHE_ROOT / "flow"     # signed-flow tick results per ticker-day
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV (minutes.bin + manifest): volume profile / intraday candles
 EARN = CACHE_ROOT / "earn"     # 8-K item-2.02 (earnings-announcement) dates per ticker, from EDGAR
 QUARTERS = CACHE_ROOT / "quarters"  # quarterly filed fundamentals per ticker, ONE source (EDGAR XBRL companyfacts): revenue, net income, diluted EPS, operating income, D&A, interest, tax, other (-> P/E, EPS bars, the Fundamentals panel)
 DAYS = LOCAL / "days"          # THE DAY STORE: the whole US market, one binary file per session ({date}.bin, see daystore.py) — the ONE price source dataset.bin is built from; owned by ingest.py
-for _d in (REF, FLOW, MINUTE, EARN, QUARTERS, DAYS):
+for _d in (REF, MINUTE, EARN, QUARTERS, DAYS):
     _d.mkdir(parents=True, exist_ok=True)
+
+
+def fact_file(folder, ticker):
+    """The per-ticker fact file for `ticker` (dash form) under `folder`, CASE-SAFE: Polygon spells share
+    classes / warrants / preferreds with a lowercase suffix (BRK-B's sibling "BRKb"? no — "ADSw", "ALpA",
+    "AAICpB") and treats them as distinct symbols from their uppercase twins ("ADSW"), but Windows and macOS
+    filesystems fold case, so `ADSw.json` and `ADSW.json` would be ONE file. Every lowercase letter is
+    written as `_x` (underscore never occurs in a symbol): ADSw -> ADS_w.json. fact_ticker() inverts it."""
+    return folder / (re.sub(r"[a-z]", lambda m: "_" + m.group(0), ticker) + ".json")
+
+
+def fact_ticker(filename):
+    """Inverse of fact_file: 'ADS_w.json' -> 'ADSw'."""
+    stem = filename[:-5] if filename.endswith(".json") else filename
+    return re.sub(r"_([a-z])", lambda m: m.group(1), stem)

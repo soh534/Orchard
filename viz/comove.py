@@ -437,6 +437,7 @@ def structure(U, wa, wb):
     T = wb - wa
     gate = max(40, min(126, math.floor(T * 0.8)))      # enough of THIS window to correlate honestly
     cand = [s for s in stocks if s.get("px") and s.get("shares")]   # `!s.px || !s.shares` -> out
+    noshares = sum(1 for s in stocks if s.get("px") and not s.get("shares"))   # excluded for an UNKNOWN share count (the pane sizes by cap): said out loud, never a silent shrink
     PX = _px_matrix(cand)
     R, fin = _log_returns(PX, wa, wb)
     keepm = fin >= gate
@@ -498,7 +499,7 @@ def structure(U, wa, wb):
         mcap = (keep[k]["shares"] * pxb) if (keep[k].get("shares") and pxb) else None   # market cap = shares × close at the window end — COMPUTED (the same derivation the treemap uses), never a stored snapshot; the pane sizes dots by it
         nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": mcap,
                       "ax": (math.cos(th) * 430) if th is not None else None, "ay": (math.sin(th) * 430) if th is not None else None})
-    out = {"wa": wa, "wb": wb, "T": T, "gate": gate, "M": M, "nodes": nodes, "edges": edges,
+    out = {"wa": wa, "wb": wb, "T": T, "gate": gate, "M": M, "excluded": {"noshares": noshares}, "nodes": nodes, "edges": edges,
            "cName": cName, "tName": tName, "mName": mName, "ncol": ncol,
            "C_b64": base64.b64encode(C.astype("<f4").tobytes()).decode("ascii"),   # row-major float32, the JS's Float32Array bytes
            "ms": round((time.time() - t0) * 1000)}

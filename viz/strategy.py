@@ -548,12 +548,14 @@ def prep_flow_macd_rate(cfg, U):
 
 def prep_topcap(cfg, U):
     stocks = U["stocks"]
+    known = [s for s in stocks if s.get("shares") is not None]     # a name without a share count cannot be ranked by market cap: it is EXCLUDED and the exclusion is REPORTED (run() -> notes), never silently ranked as nothing
+    U["_notes"] = U.get("_notes", []) + ([f"largest market cap: {len(stocks) - len(known)} of {len(stocks)} names have no share count and are excluded"] if len(known) < len(stocks) else [])
     def decide(i):
         g = None; G = -math.inf
-        for s in stocks:
+        for s in known:
             if s["px"][i] is None:
                 continue
-            mc = s["shares"] * s["px"][i] if s.get("shares") is not None else float("nan")   # JS: undefined * px = NaN, never > G
+            mc = s["shares"] * s["px"][i]
             if mc > G:
                 G = mc; g = s["t"]
         return CASH if g is None else g
@@ -999,7 +1001,9 @@ def run(cfg):
         rr = raw_rec(cfg["ticker"])
         if rr is not None:
             U = dict(U, INSTR=dict(U["INSTR"], **{cfg["ticker"]: rr}))
+    U = dict(U, _notes=[])                                          # per-run notes a prep may append (exclusions said out loud); the universe cache itself stays untouched
     bt = backtest(U, cfg)
+    bt["notes"] = list(U.get("_notes") or [])
     hb = bt["held"][cfg["b"]]                                    # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here (the engine's own matrix), never read from a browser array
     names = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
     bt["prices"] = {tk: ((U["INSTR"].get(tk) or {}).get("px") or [None] * len(U["dates"]))[cfg["b"]] for tk in names}

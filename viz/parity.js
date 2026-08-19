@@ -81,7 +81,7 @@
     s._nb = nb; return nb;
   }
   const JSM = {
-    marketcap: { fn: (s, i, W) => s.px[i] != null ? s.shares * s.px[i] : null },
+    marketcap: { fn: (s, i, W) => (s.px[i] != null && s.shares != null) ? s.shares * s.px[i] : null },   // an UNKNOWN share count is null (2026-08-19: unknown ≠ zero — the legacy `null * px = 0` coercion was the JS's, not the truth's)
     return:    { fn: (s, i, W) => (i - W >= 0 && s.px[i] != null && s.px[i-W] != null && s.px[i-W] > 0
                                    && nullBefore(s)[i] < i - W)   // no return across a data gap: a foreign/delisted leg must not splice onto the window
                                   ? s.px[i] / s.px[i-W] - 1 : null },

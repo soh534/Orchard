@@ -494,17 +494,20 @@ function renderDataStatus() {
   const dot = ({ current: "#13c08a", waiting: "#ffb454", building: "#ffb454", syncing: "#ffb454", behind: "#ffb454", failed: "#f0455a" })[d.state] || "#6b7480";
   const st = d.store || {}, pr = d.progress;
   let msg = "data —";
-  if (d.state === "syncing") {                       // the store is being completed: real counts (a cold machine = "first-time setup — k of N")
-    const kn = pr && pr.total ? pr.done + " of " + pr.total + " session" + (pr.total > 1 ? "s" : "") : "checking the calendar";
+  const fx = d.facts || {};
+  if (d.state === "syncing") {                       // the store is being completed: real counts (a cold machine = "first-time setup — k of N"); the phase says WHICH store: sessions, then reference facts
+    const unit = pr && pr.phase === "facts" ? " reference fact" : " session";
+    const kn = pr && pr.total ? pr.done + " of " + pr.total + unit + (pr.total > 1 ? "s" : "") : "checking the calendar";
     const bar = pr && pr.total ? ' <span style="display:inline-block;width:60px;height:6px;background:#2a3140;border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * pr.done / pr.total) + '%;height:6px;background:#ffb454;border-radius:3px"></span></span>' : "";
-    msg = ((!d.through || d.through === "None") ? "first-time setup — " : "data → " + d.through + " · syncing ") + kn + bar;
+    msg = ((!d.through || d.through === "None" || (pr && pr.phase === "facts" && !fx.present)) ? "first-time setup — " : "data → " + d.through + " · syncing ") + kn + bar;
   } else if (d.state === "building") {
     msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
   } else if (d.state === "failed") {
     msg = "FAILED: " + ((d.error && d.error.msg) ? d.error.msg.slice(0, 90) : "unknown") + " · retries every " + Math.round((d.retry_s || 300) / 60) + " min" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
   } else if (d.through && d.through !== "None") {
     msg = "data → " + d.through;                   // the DATASET's last session — what this page can actually read
-    if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
+    if (d.state === "waiting" && fx.missing) { msg += " · reference facts missing for " + fx.missing + " of " + fx.expected + " names" + (fx.missing_first && fx.missing_first.length ? " (" + fx.missing_first.join(", ") + (fx.missing > fx.missing_first.length ? "…" : "") + ")" : ""); }   // prices current, facts not: sizes/types/names unknown for those — NOT "current"
+    else if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
     else if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
     if (st.splits_abandoned && st.splits_abandoned.length) { msg += " · " + st.splits_abandoned.length + " split" + (st.splits_abandoned.length > 1 ? "s" : "") + " un-adjusted (" + st.splits_abandoned.slice(0, 3).join(", ") + ")"; }
     if (d.state === "behind") { msg += " · store through " + (st.through || "?") + " — rebuild pending"; }
@@ -515,6 +518,7 @@ function renderDataStatus() {
   el.innerHTML = '<span style="color:' + dot + '">●</span> ' + msg;
   el.title = "market data through " + (d.through || "none") + (d.target ? " (latest expected " + d.target + ")" : "")
     + (st.expected ? " — day store " + st.present + "/" + st.expected + " sessions" + (st.missing ? " (" + st.missing + " missing)" : "") : "")
+    + (fx.expected ? " — reference facts " + fx.present + "/" + fx.expected + (fx.missing ? " (" + fx.missing + " missing)" : "") : "")
     + " — status derived " + (d.checked || "?").replace("T", " ") + " (" + ageTxt + ")"
     + (d.note ? " — " + d.note : "") + (d.error ? " — last error (" + d.error.where + " @ " + d.error.when + "): " + d.error.msg : "")
     + (d.audit ? " — data audit: " + d.audit.fails + " FAIL / " + d.audit.warns + " WARN" : "") + ". Refresh the page to re-check.";
@@ -840,6 +844,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
     : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "days holding" + (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+  const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:#ffb454">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   const _sk = $("strategy").value;
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
@@ -869,7 +874,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
   }
   $("sideHead").innerHTML = _line1 +
     `<div id="sidePnl" style="color:${Math.abs(g) < 0.05 ? '#9aa3ad' : (g > 0 ? '#13c08a' : '#f0455a')}">${g > 0.05 ? '+' : ''}${g.toFixed(1)}%</div>` +
-    _badge;
+    _badge + _notes;
   const _bench = bt.ddBench;
   const _hdr = $("ddHdr");
   if (_hdr) { _hdr.innerHTML = `Max drawdowns ${_bench ? `<span class="muted" style="font-weight:400;font-size:11px">strat · <span style="color:#8a93a0">${_benchLabel}</span></span>` : ""}`; }
@@ -1616,7 +1621,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (e != null && e >= 2) { op = Math.min(1, op + 0.4); if (!oc) { col = "#5a708c"; } }   // effort >=2x: bar stands out (direction color kept)
       const xL = Math.round(x(t) - bw / 2);
       const base = (bars.onExch && bars.onExch[t] != null) ? Math.min(bars.onExch[t], vv) : vv;   // on-exchange (lit, minute-captured) portion of the day's consolidated volume
-      const r = svg.append("rect").attr("x", xL).attr("width", bwW).attr("y", y(base)).attr("height", y(0) - y(base)).attr("fill", col).attr("opacity", op);
+      const r = svg.append("rect").attr("x", xL).attr("width", bwW).attr("y", Math.min(y(base), y(0))).attr("height", Math.max(0, y(0) - y(base))).attr("fill", col).attr("opacity", op);   // a bar is never negative: when the pane is squeezed the scale's clamp can put y(base) a pixel below y(0) — SVG rejected those rects (console flood), now a 0-height bar
       if (bars.onExch && bars.onExch[t] != null && vv > base + 1e-9) {   // AMBER CAP = off-exchange: consolidated volume the lit tape didn't carry (dark pools, block crosses, retail internalization). A tall cap = heavy trading away from the open market.
         const yv = y(vv), yb = y(base);            // robust to any pane height (min-y + abs-height never emits an invalid rect)
         const hot = _offexHot && _offexHot[t];     // elevated off-exchange for this name -> brighter cap so the day pops
@@ -3756,7 +3761,7 @@ const CMV_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008
 const CMV_KEEP = 6;                                // served structures kept in the browser (each carries an M×M float32 matrix, ~1MB): the pane's window, the treemap's, a few scrub positions under `sync windows` — older ones dropped
 const _cmvS = lazyStore(                           // THE co-move source: /comove?wa=&wb= per window (the server caches per dataset+window on disk); C_b64 = the row-major float32 matrix bytes -> a Float32Array, exactly the typed array the JS built
   (wa, wb) => "/comove?wa=" + wa + "&wb=" + wb,
-  d => ({ M: d.M, T: d.T, gate: d.gate, nodes: d.nodes, edges: d.edges, C: new Float32Array(Uint8Array.from(atob(d.C_b64), ch => ch.charCodeAt(0)).buffer), cName: d.cName, tName: d.tName, mName: d.mName, ncol: d.ncol, ms: d.ms }),
+  d => ({ M: d.M, T: d.T, gate: d.gate, excluded: d.excluded || null, nodes: d.nodes, edges: d.edges, C: new Float32Array(Uint8Array.from(atob(d.C_b64), ch => ch.charCodeAt(0)).buffer), cName: d.cName, tName: d.tName, mName: d.mName, ncol: d.ncol, ms: d.ms }),
   (wa, wb) => { if (_cmv.wa === wa && _cmv.wb === wb && !_cmv.nodes) { _cmvSeed(); } _cmvRepaint(); });   // the pane that asked adopts it the moment it lands (nothing else could have re-keyed it meanwhile — a window change replaces _cmv wholesale)
 function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
 function _cmvSeed() {                              // adopt the served structure for _cmv's window as this pane's LAYOUT state: nodes seeded at the server's anchor angles (colored clusters on a circle) — the gray nodes at random angles near the middle (Math.random is presentation, not a derivation), then the force layout settles them. false while it is still in flight / errored (the pane says which)
@@ -3768,7 +3773,7 @@ function _cmvSeed() {                              // adopt the served structure
     const ax = p.ax != null ? p.ax : Math.cos(th) * 60, ay = p.ay != null ? p.ay : Math.sin(th) * 60;
     return { t: p.t, k: p.k, gi: p.gi, ti: p.ti, mi: p.mi, mcap: p.mcap, ax, ay, x: ax + (Math.random() - 0.5) * 110, y: ay + (Math.random() - 0.5) * 110 };
   });
-  Object.assign(_cmv, { nodes, edges: e.edges, C: e.C, M: e.M, cName: e.cName, tName: e.tName, mName: e.mName, state: "settling", iter: 0, shaped: false, screen: null, err: null });
+  Object.assign(_cmv, { nodes, edges: e.edges, C: e.C, M: e.M, excluded: e.excluded, cName: e.cName, tName: e.tName, mName: e.mName, state: "settling", iter: 0, shaped: false, screen: null, err: null });
   const keys = Object.keys(_cmvS.map);             // bound the store: the newest CMV_KEEP windows stay
   for (const k of keys.slice(0, Math.max(0, keys.length - CMV_KEEP))) { if (!_cmvS.map[k].loading) { delete _cmvS.map[k]; } }
   return true;
@@ -3828,11 +3833,11 @@ function comoveWindow() {                          // ONE window rule for every 
 }
 function comoveEnsure() {                          // the structure for the current window: FETCH if stale (the server computes; pan-debounced). Returns "ready"
   const w = comoveWindow();                        // (nodes match the window) / "stale" (old nodes drawable, new window pending settle) / "computing" (in flight or errored — the pane says which).
-  if (_cmv.key === w.key) { _cmv.pendKey = null; if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? "ready" : "computing"; }
+  if (_cmv.key === w.key) { _cmv.pendKey = null; if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing"; }   // an EMPTY structure is not "ready": every candidate was gated (no share count / too little history) — the pane says so
   if (!_cmv.nodes || (_cmv.pendKey === w.key && Date.now() - _cmv.pendAt >= 600)) {   // first ever, or the new window has been stable ~0.6s
     _cmv = { key: w.key, state: "queued", wa: w.wa, wb: w.wb, wlbl: w.wlbl, nodes: null, iter: 0, hover: -1 };
     _cmvSeed();                                    // adopts a landed entry at once; otherwise the store fetches and its onLand seeds + repaints
-    return _cmv.nodes ? "ready" : "computing";
+    return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing";
   }
   if (_cmv.pendKey !== w.key) {                    // a PAN mid-flight: keep the old result on screen, settle-check shortly — refetching per pan frame would thrash
     _cmv.pendKey = w.key; _cmv.pendAt = Date.now();
@@ -4001,7 +4006,7 @@ function drawComoveView() {
   }
   svg.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", (W < 1050 && (_cmv.cName || []).length > 5) ? 54 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);   // header band: zoomed world content slid under the legend text and cluttered it
   svg.append("text").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
-     .text("residual co-movement \u00b7 " + (_cmv.wlbl || "last 2y") + ", market factor removed \u00b7 " + (_cmv.state === "settling" ? "settling\u2026 " + _cmv.iter + "/360" : M + " names") + (_cmv.pendKey && _cmv.pendKey !== _cmv.key ? " \u00b7 recomputing for the new window\u2026" : "") + " \u00b7 hover = neighborhood \u00b7 click = chart");
+     .text("residual co-movement \u00b7 " + (_cmv.wlbl || "last 2y") + ", market factor removed \u00b7 " + (_cmv.state === "settling" ? "settling\u2026 " + _cmv.iter + "/360" : M + " names" + (_cmv.excluded && _cmv.excluded.noshares ? " (" + _cmv.excluded.noshares + " without a share count excluded)" : "")) + (_cmv.pendKey && _cmv.pendKey !== _cmv.key ? " \u00b7 recomputing for the new window\u2026" : "") + " \u00b7 hover = neighborhood \u00b7 click = chart");
   let lx = 10, lyy = 30;                           // horizontal legend (the standalone's), short labels, WRAPPING — the cut-off "other" chip was visible in the raster
   const chip = (label, color, muted) => {
     const wpx = 12 + label.length * 5.6 + 14;
@@ -4334,7 +4339,7 @@ function render() {
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     $("status").textContent = liveWin
-      ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / market cap / price work around the clock"
+      ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / price work around the clock; market cap needs a share count"
          : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
       : `${rows.length} stocks`;
   }

@@ -7,6 +7,8 @@ the whole market per session, and every name's history is a column of it.
 """
 
 import json
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -21,6 +23,17 @@ def _key():
 
 
 def _get(url, key, timeout=60):
+    """One authenticated GET -> parsed JSON. A TRANSPORT failure (DNS lookup, connection reset, timeout — not an
+    HTTP status) is retried once after a short pause: tens of thousands of fresh connections in a facts pass
+    see the occasional resolver hiccup, and one blip must not abort a pass or strand a record."""
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read())
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError:
+            raise                                   # a status code is an answer (404 = unknown symbol, 429/5xx = the caller's problem), not a blip
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt == 2:
+                raise
+            time.sleep(2)

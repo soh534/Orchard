@@ -135,6 +135,13 @@ def _watchlist():
     return out
 
 
+def company_shares(weighted, cls):
+    """THE share-count derivation for market cap — COMPANY-LEVEL: Polygon's weighted count across every
+    class when it computed one (~6k issuers, the multi-class names among them), else the listing's own class count,
+    which IS the whole for a single-class issuer or a fund (ETF units). Neither -> None: an unknown, never 0."""
+    return weighted or cls or None
+
+
 def display_sector(gics, sic, kind="stock"):
     """THE display-sector derivation (sector, src): the ONE place two classification FACTS become one label.
     gics (S&P's own, from the CSV) where we have it — src "gics"; else our SIC-range mapping (_sic_sector) —

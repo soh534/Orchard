@@ -21,6 +21,12 @@ from threading import Lock, Thread, Timer
 
 import refresh   # same directory
 
+for _stream in (sys.stdout, sys.stderr):                 # a log line must never fail the server or a build: under a redirected stdout (a scheduled task, a service, a file) Windows picks cp1252, and one '∪' in a build message raised UnicodeEncodeError
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 HERE = Path(__file__).resolve().parent
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
@@ -259,6 +265,15 @@ def _atomic_write(path, text):
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def _no_dataset(self, e):
+        """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
+        the page shows the status where the map would be and boots itself when the dataset lands; never a 500 traceback."""
+        try:
+            st = refresh.status()
+        except Exception:
+            st = {"state": "unknown"}
+        self._reply(json.dumps({"error": f"no dataset yet: {e}", "status": st}).encode(), code=503)
+
     def _reply(self, body, code=200):
         """THE json reply path. Every endpoint used to hand-roll send_response / Content-Type /
         Content-Length / end_headers / write, and they drifted (several 500 replies never sent
@@ -342,8 +357,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
         if self.path.startswith("/datastatus"):
-            f = HERE / ".data_status.json"
-            body = f.read_bytes() if f.exists() else json.dumps({"state": "unknown"}).encode()
+            try:
+                body = json.dumps(refresh.status()).encode()   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
+            except Exception as e:
+                body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": f"{type(e).__name__}: {e}"}}).encode()
             self._reply(body, code=200)
             return
         # A consistent universe SLICE from the ONE dataset. The dataset stores facts
@@ -392,6 +409,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     body = dataset_query.members(kind, floor, None if i in (None, "") else int(i))
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
+            except FileNotFoundError as e:
+                self._no_dataset(e)
                 return
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
@@ -770,6 +790,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 extra = {"spy": derivations.bench_ret("SPY", i, w)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME window, beside the return metric it anchors
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+                return
+            except FileNotFoundError as e:
+                self._no_dataset(e)
                 return
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
@@ -1309,12 +1332,31 @@ def _supervise():
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(1.2, lambda: _open_browser(open_url)).start()
     print(f"Orchard supervisor (pid {os.getpid()}) -> worker on http://localhost:{PORT}/  (auto-reloads on code change; Ctrl-C to stop)")
+    def _src_snap():                                   # every .py under the repo's viz/ + researchv2/: the code the worker runs on
+        d = {}
+        for sub in ("viz", "researchv2"):
+            for f in (me.parent.parent / sub).glob("*.py"):
+                try:
+                    d[f] = f.stat().st_mtime_ns
+                except OSError:
+                    pass
+        return d
+
+    STARTUP_GRACE = 20                                 # s: a worker that dies this soon after spawn crashed at START (a syntax/import error mid-edit) — code is broken, not the machine
     while True:
+        t0 = time.time()
         proc["p"] = subprocess.Popen(child_argv, cwd=str(me.parent), env=env)
         code = proc["p"].wait()
         if code == _RELOAD_EXIT:
             continue                                   # the worker asked for a reload: bring it back on the new code
-        break                                          # any other exit: follow the worker down
+        if time.time() - t0 < STARTUP_GRACE and code != 0:
+            print(f"worker crashed at start (exit {code}) — the code is broken; waiting for the next change to try again", flush=True)
+            base = _src_snap()                         # a broken save must not take the server down: hold the port's owner alive and respawn on the next edit
+            while _src_snap() == base:
+                time.sleep(2)
+            time.sleep(1.5)                            # let the save settle
+            continue
+        break                                          # any other exit (watchdog auto-exit, Ctrl-C, a crash after a long run): follow the worker down
 
 
 if __name__ == "__main__":
