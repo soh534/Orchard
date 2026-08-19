@@ -5,7 +5,7 @@ Philosophy (no oracle exists for market data, so): internal consistency, cross-f
 agreement, physical invariants, temporal continuity — and when a value fails, it must be
 ABSENT AND LOUD in the app, never silently wrong.
 
-Audits THE ONE SOURCE: viz/dataset.bin (through dataset_reader — the same decode the server's
+Audits THE ONE SOURCE: .local/derived/dataset.bin (through dataset_reader — the same decode the server's
 engine runs on) plus the day store's completeness (ingest.store_status). The population the
 per-bar checks walk is the S&P universe (PIT) + the watchlist extras — the names the app puts
 in front of a human; the whole-market tail (penny stocks with 1:1000 reverse splits) is where

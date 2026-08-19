@@ -3,7 +3,7 @@
 Open via launch.bat (or run `python viz/serve.py --open`). Each load/refresh of
 http://localhost:8765 kicks refresh.main() FIRST — non-blocking: it starts the data
 worker if none runs and writes the derived status — then serves index.html; the page fetches everything it shows from this server's
-endpoints (/members, /candles, /derive, /backtest ...) over dataset.bin, which the
+endpoints (/members, /candles, /derive, /backtest ...) over .local/derived/dataset.bin, which the
 data worker keeps current (refresh.py: ingest.sync -> build -> audit, in the background).
 This is what makes opening OR hitting F5 always show current data; a plain
 file:// page can't run Python.
@@ -1241,14 +1241,6 @@ def _data_refresher():
                 refresh.main()
         except Exception as e:
             refresh.note_error("auto-refresh", e)     # recorded in the status, never swallowed; the thread lives on and retries next cycle
-        if cycle % 12 == 0:                          # HOURLY: sweep for names DUE a new earnings announcement (EARN caches used to never expire — the missing GEV July-22 marker). Only due names hit EDGAR (~a handful/day); a refetch moves the EARN cache past the dataset, so the next refresh.main() rebuilds it (dataset_stale watches the fact caches) and the markers land without a human.
-            try:
-                import earnings as _ea
-                if _ea.main():
-                    with _refresh_lock:
-                        refresh.main()
-            except Exception as e:
-                print(f"earnings sweep failed (next hour): {str(e)[:100]}")
 
 
 def main():

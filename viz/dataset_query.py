@@ -1,4 +1,4 @@
-"""Serve consistent universe SLICES from the one dataset (viz/dataset.bin + manifest).
+"""Serve consistent universe SLICES from the one dataset (.local/derived/dataset.bin + manifest).
 
 The dataset stores FACTS only — raw splice-repaired prices + the in_sp flag (external
 index membership). Every universe is a FILTER computed here, at query time, and cached;
@@ -26,8 +26,7 @@ if str(_RESEARCH) not in sys.path:
 import dataset_meta as _dm
 
 HERE = Path(__file__).resolve().parent
-BIN = HERE / "dataset.bin"
-MAN = HERE / "dataset_manifest.json"
+from paths import DATASET_BIN as BIN, DATASET_MAN as MAN   # .local/derived — rebuilt from the store, never a source
 
 LOOK = 63          # trailing sessions for the dollar-volume median
 MIN_OBS = 30       # need this many observed sessions to judge liquidity
@@ -37,7 +36,7 @@ _slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset
 _mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
 _members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, valid for the loaded dataset mtime
 
-META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
+META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
 
 
 def _load():
@@ -59,9 +58,18 @@ def _load():
         raise RuntimeError(f"dataset.bin ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
     for m in man["members"]:                                     # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
         m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"))
-    _ds.clear()
-    _ds.update(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"],
+    _ds.clear()                                                  # the issuer derivation reads the cube (liquidity of each candidate listing): stage the loaded state first
+    _ds.update(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"], by_t={m["t"]: m for m in man["members"]},
                scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
+    liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per dataset); total, not mean: a when-issued stub that traded heavily for a week (KVUEw) must not outrank the enduring listing
+    for cik, ms in _dm.issuer_groups(man["members"]).items():
+        for m in ms:
+            px = _ints(_ds, m, "px").astype(np.float64); vol = _ints(_ds, m, "vol").astype(np.float64)
+            ok = (px != man["null"]) & (vol != man["null"])
+            liq[m["t"]] = float(np.sum(px[ok] * vol[ok])) if ok.any() else 0.0
+    prim = _dm.issuer_primaries(man["members"], liq)             # ONE tile per issuer: which listing carries the company's market cap (the others are classes of it)
+    for m in man["members"]:
+        m["issuer_primary"] = prim.get(m["t"])
     _slice_cache.clear()
     _mask_cache.clear()
     _members_cache.clear()

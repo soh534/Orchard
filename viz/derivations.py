@@ -72,6 +72,11 @@ def _m_marketcap(ds, m, mask, i, w):                        # winFree: px[i] != 
     sh = m.get("shares")
     if not sh:                                              # UNKNOWN share count (a delisted name, no reference record) -> null, never a real 0.0 (the tile drops as unknown, the count is reported)
         return None
+    ip = m.get("issuer_primary")
+    if ip and ip != m["t"]:                                 # a sibling CLASS of a multi-class issuer: the PRIMARY listing carries the company's cap on the days it trades (one tile per company, no double count); on days the primary has no price (a renamed issuer's old ticker) this listing carries it
+        pm = ds["by_t"].get(ip)
+        if pm is not None and pm["first"] <= i <= pm["last"] and dq._ints(ds, pm, "px")[i - pm["first"]] != ds["null"]:   # the primary's RAW close at i exists (membership masks don't matter: the question is whether it trades)
+            return None
     return float(sh * px[i])
 
 
@@ -846,6 +851,13 @@ def compute(name, kind="sp500", floor=50e6, i=None, w=0, job=None):
                 if (k & 63) == 0:
                     _prog(job, k, N)
                 out[m["t"]] = fn(ds, m, mask, i, w)
+            if name == "marketcap":                          # ONE tile per company WITHIN THIS VIEW: a sibling class whose primary listing is not in the view that day (not a member, or no price in it) carries the company's cap itself
+                for m, mask in members:
+                    ip = m.get("issuer_primary")
+                    if ip and ip != m["t"] and out.get(m["t"]) is None and out.get(ip) is None and m.get("shares"):
+                        px = _real_full(ds, m, mask, "px")
+                        if not np.isnan(px[i]):
+                            out[m["t"]] = float(m["shares"] * px[i])
         else:
             raise ValueError(f"unknown derivation {name!r}")
     finally:

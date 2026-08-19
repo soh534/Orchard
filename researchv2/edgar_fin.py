@@ -44,20 +44,83 @@ _CONCEPTS = {   # metric -> taxonomy/tag candidates, first hit wins per fact-per
             ("ifrs-full", "WeightedAverageShares"), ("ifrs-full", "AdjustedWeightedAverageShares")],
 }
 
-_CIKS = None
-
-
 def _get(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()
 
 
 def cik_for(ticker):
-    """CIK from SEC's full ticker map (covers every US listing incl. foreign issuers; module-cached)."""
-    global _CIKS
-    if _CIKS is None:
-        rows = json.loads(_get("https://www.sec.gov/files/company_tickers.json")).values()
-        _CIKS = {r["ticker"].upper().replace(".", "-"): r["cik_str"] for r in rows}
-    return _CIKS.get(ticker.upper().replace(".", "-"))
+    """The SEC filer id of a name from ITS REFERENCE RECORD (ref/, Polygon) — the one road (the SEC ticker map is not
+    read); None when the record is absent or carries no CIK."""
+    import earnings
+    return earnings.cik_of(ticker.upper().replace(".", "-"))
+
+
+def ensure_quarters(tk, now=None):
+    """THE quarters-store writer — the ingest (for the fact universe) and the chart's on-demand path (any viewed name)
+    both come through here: {q: [...], fetched} from QUARTERS/{tk}.json, (re)fetched when the record is missing, when
+    a newer quarter must exist (the EARN store's newest announcement postdates the newest stored quarter by more than
+    a reporting lag), daily while EDGAR has no facts for the name (a 6-K filer without XBRL, a brand-new listing),
+    and once on a schema upgrade. Atomic, per-writer temp name. Returns (record, fetched_now)."""
+    import datetime as dt
+    import os
+    import time as _t
+    from paths import QUARTERS, fact_file
+    import earnings
+    f = fact_file(QUARTERS, tk)
+    cur = json.loads(f.read_text()) if f.exists() else None
+    stale = cur is None
+    if not stale and not cur.get("q"):
+        stale = _t.time() - f.stat().st_mtime > 86400
+    if not stale and cur.get("q") and "oi" not in cur["q"][0]:
+        stale = True
+    if not stale:
+        newest = max((r.get("end") or "" for r in cur["q"]), default="")
+        ann = earnings.latest_announcement(tk)
+        due = (ann and newest and (dt.date.fromisoformat(ann) - dt.date.fromisoformat(newest)).days > 20) \
+           or (newest and (dt.date.today() - dt.date.fromisoformat(newest)).days > 100)
+        if due and _t.time() - f.stat().st_mtime > 86400:
+            stale = True
+    if not stale:
+        return cur, False
+    rec = quarters(tk)
+    rec["fetched"] = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(rec))
+    os.replace(tmp, f)
+    return rec, True
+
+
+def sweep_quarters(tickers, progress=None, abort_after=5):
+    """Make the QUARTERS store complete for `tickers` (the ingest's fact universe) and refresh the due names — the
+    same contract as the other stores: expected − current = the work, atomic files, consecutive failures abort."""
+    from paths import QUARTERS, fact_file
+    rep = {"expected": len(tickers), "fetched": 0, "errors": 0, "aborted": False}
+    todo = [t for t in tickers]                                 # ensure_quarters decides per name (most are current: a cheap check)
+    total = len(todo)
+    if progress is not None:
+        progress(0, total, "quarterly filings")
+    consecutive = 0
+    for n, t in enumerate(todo, 1):
+        try:
+            _, did = ensure_quarters(t)
+            if did:
+                rep["fetched"] += 1
+                import time as _t
+                _t.sleep(0.12)                                 # stay well under SEC's 10 req/s
+            consecutive = 0
+        except Exception as e:
+            rep["errors"] += 1
+            consecutive += 1
+            if rep["errors"] <= 3:
+                print(f"  quarters {t} failed: {str(e)[:100]}", flush=True)
+            if consecutive >= abort_after:
+                rep["aborted"] = True
+                break
+        if progress is not None:
+            progress(n, total, "quarterly filings")
+    present = sum(1 for t in tickers if fact_file(QUARTERS, t).exists())
+    rep.update(present=present, missing=len(tickers) - present)
+    return rep
 
 
 def _days(a, b):

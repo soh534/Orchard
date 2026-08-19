@@ -1,4 +1,4 @@
-"""THE ONE READER for research scripts: viz/dataset.bin (the dataset the server slices) in the D shape the
+"""THE ONE READER for research scripts: .local/derived/dataset.bin (the dataset the server slices) in the D shape the
 studies were written against — the retired data.js dump's `window.MARKET_DATA` object:
 
     D = {"dates": [...], "stocks": [rec], "extras": [rec], "spy": [close], "spyO": [open], "watch": [...],

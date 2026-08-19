@@ -11,6 +11,7 @@ stored derivation):
     shares   Polygon reference (ref/)                 COMPANY-LEVEL: weighted_shares if Polygon computed it, else class_shares (dataset_meta.company_shares); today's count
     class_shares  Polygon reference (ref/)            this listing's own count (the tooltip)
     sic      Polygon reference (ref/)                 the SEC code; the display sector is DERIVED by the server
+    cik      Polygon reference (ref/)                 the SEC filer id; groups a multi-class issuer's listings (the server derives issuer_primary)
     gics     data/sp500_members.csv                   only names the CSV lists (S&P now); null elsewhere — a real unknown
     kind     the commodity-ETF list (COMMODITIES)     "commodity" | "stock"
     eps      QUARTERS store (EDGAR XBRL)              TTM diluted, dataset_meta._eps_ttm — a derivation kept for /members speed
@@ -29,7 +30,7 @@ so this build copies rows, never re-rounds. The store is complete BY CONSTRUCTIO
 hands over the calendar only when every session file exists and raises StoreIncomplete (naming the
 holes) otherwise — the build refuses honestly instead of reaching for a file that might not be there.
 
-Emits viz/dataset.bin + viz/dataset_manifest.json (compact scaled-int32, windowed per name, per-name
+Emits .local/derived/dataset.bin + dataset_manifest.json (compact scaled-int32, windowed per name, per-name
 byte offsets), COMMITTED ATOMICALLY: both written to temp names, then the manifest, then the blob
 replaced in place — the running server keys its load on the blob's mtime and verifies the manifest's
 blob_len against the blob it read, so a reader can never pair a new blob with an old manifest (or vice
@@ -59,8 +60,7 @@ import sp500_universe as spu
 from paths import REF, fact_file
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "viz" / "dataset.bin"
-MANOUT = ROOT / "viz" / "dataset_manifest.json"
+from paths import DATASET_BIN as BIN, DATASET_MAN as MANOUT   # .local/derived: rebuilt from the store, never a source
 
 FIELDS = ["px", "o", "h", "l", "vol", "vw"]                                    # the dataset's fields (the store also carries n)
 NULL = ds.NULL
@@ -156,7 +156,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
             missing_ref += 1
             ref = {}
         shares = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
-        rec = {"t": t, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"),
+        rec = {"t": t, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
                "gics": str(meta.at[t, "GICS Sector"]) if t in sp_now else None,
                "kind": "commodity" if t in comm else "stock",
                "shares": float(shares) if shares else None,                  # COMPANY-LEVEL, derived by dataset_meta.company_shares from the two stored counts
@@ -222,7 +222,7 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
         rf = fact_file(REF, t)
         ref = json.loads(rf.read_text()) if rf.exists() else {}
         cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
-        want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"),
+        want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
                 "shares": float(cs) if cs else None, "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None}
         for k, v in want.items():
             if r.get(k) != v:

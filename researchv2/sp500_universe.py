@@ -1,6 +1,8 @@
 """Survivorship-free S&P 500 universe + point-in-time membership.
 
-Walks data/sp500_changes.csv backward from today's data/sp500_members.csv to know
+Reads the STORE's mirror of the curated CSVs (paths.MEMBERS — the ingest copies data/sp500_*.csv there, sha-stamped;
+this module never reads the repo file: the store is the one place facts are read from). Walks the changes backward
+from today's members to know
 who was in the index on any date (same logic as research/pit_membership.py, but
 standalone — no price-parquet dependency, since we're sourcing prices from Polygon).
 """
@@ -10,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+from paths import MEMBERS as DATA   # the store's mirror of data/sp500_*.csv (written by ingest._mirror_members)
 
 
 def _norm(s):

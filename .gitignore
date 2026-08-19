@@ -32,8 +32,6 @@ viz/data.js
 viz/data.json
 viz/expanded.bin
 viz/expanded_manifest.json
-viz/dataset.bin
-viz/dataset_manifest.json
 viz/fundamentals.json
 viz/ohlcv.parquet
 viz/.last_refresh
