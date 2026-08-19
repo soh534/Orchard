@@ -546,6 +546,38 @@
         still ? `header row / price pane / strategy HUD at ${idle.join("/")}px idle, busy and after` : `MOVED: idle ${idle.join("/")} · busy ${busy.join("/")} · after ${after.join("/")}`);
   });
 
+  // result is KEPT on screen (dimmed, and the reserved line names BOTH strategies) while the new one computes —
+  // no blank-and-refill; and the panel's skeleton is fixed (the readout block reserves the tallest HUD, the knob
+  // rows keep their space when a strategy ignores them), so the equity chart / drawdowns / trades sit at the
+  // same pixel before, during and after the switch, whatever each strategy's readout looks like.
+  await step("strategy switch: the panel keeps its result and its pixels", async () => {
+    const wasSk = $("strategy").value, wasRight = _dockActiveRight;
+    if (!panelOpen) { click($("dockStrat")); }
+    _dockFocusPanel = "strategy"; _dockKey = ""; paint();
+    const top = id => $(id).getBoundingClientRect().top;
+    const pos = () => [top("chart"), top("sideDD"), top("sideTrades")];
+    const same = (p, q) => p.every((v, k) => Math.abs(v - q[k]) <= 1);             // within a pixel: the flex split of the two lists rounds a fraction either way (the jolt this pins was 40-100px)
+    const fmt = p => p.map(v => Math.round(v)).join("/");
+    const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("recomputing") && !/computing on the server/.test($("sideHead").textContent);
+    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const ok0 = await until(settled, 90000);
+    const p0 = pos(), nodes0 = $("chart").childElementCount;
+    $("strategy").value = "topcap"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const busy = $("sideBusy").textContent, kept = $("chart").childElementCount === nodes0 && !/computing on the server/.test($("sideHead").textContent);
+    const inflight = $("side").classList.contains("recomputing");
+    const named = /computing .*Largest market cap.*still .*EMA trend/.test(busy);            // names what is computing AND whose numbers still show
+    const p1 = pos();
+    const ok1 = await until(settled, 90000);
+    const p2 = pos();
+    $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; }
+    paint();
+    const still = same(p0, p1) && same(p1, p2);
+    log(ok0 && ok1 && still && (inflight ? (kept && named) : true), "strategy switch: the panel keeps its result and its pixels",
+        (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)}`)
+        + (inflight ? (kept ? " · previous result kept" : " · previous result WIPED") + (named ? ` · named: "${busy.slice(0, 60)}…"` : ` · NOT named: "${busy.slice(0, 60)}"`) : " · (landed from cache: no in-flight state to read)"));
+  });
+
   // closed opened the chart, the dock rebuilt by parking and re-homing every panel, and the ledger jumped to the
   // top). A dock rebuild must give every scrolled box its position back.
   await step("a dock rebuild keeps every panel's scroll", async () => {
