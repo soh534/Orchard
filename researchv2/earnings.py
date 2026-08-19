@@ -20,6 +20,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import factstore as fs
 from paths import EARN, REF, fact_file
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -149,6 +150,8 @@ def _is_current(ticker):
         o = json.loads(p.read_text())
         if not (isinstance(o, dict) and "events" in o):     # old date-list format -> refetch
             return False
+        if fs.is_absent(o):                                 # EDGAR will never serve this filer: the absence IS the answer (factstore) - never re-asked
+            return True
         newest = max((e["d"] for e in o.get("events", []) if e.get("d")), default=None)
         if newest is not None:
             import datetime as _d2
@@ -163,7 +166,12 @@ def _is_current(ticker):
 def fetch(ticker, cik):
     """Earnings 8-K events (>= START) for one ticker: {"events": [{d, acc}, ...]}, cached to EARN/{ticker}.json."""
     events, accmap, all8k = [], {}, []
-    sub = json.loads(_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"))
+    try:
+        sub = json.loads(_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json"))
+    except Exception as e:
+        if fs.terminal(e):                                   # a merged / dissolved filer: EDGAR has no submissions and never will
+            return fs.write_absent(EARN, ticker, "edgar-404", {"events": []})
+        raise
     _collect(sub["filings"]["recent"], events); _accmap(sub["filings"]["recent"], accmap); _collect8k(sub["filings"]["recent"], all8k)
     recent_dates = sub["filings"]["recent"].get("filingDate", [])
     oldest = min(recent_dates) if recent_dates else "9999"
@@ -181,12 +189,7 @@ def fetch(ticker, cik):
     for ev in sorted(events, key=lambda e: e["d"]):
         if ev["d"] >= START and ev["d"] not in seen:
             seen.add(ev["d"]); uniq.append(ev)
-    out = {"events": uniq, "fetched": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    f = fact_file(EARN, ticker)
-    tmp = f.with_name(f"{f.stem}.{os.getpid()}.tmp")          # atomic, per-writer temp name
-    tmp.write_text(json.dumps(out))
-    os.replace(tmp, f)
-    return out
+    return fs.write(EARN, ticker, {"events": uniq})           # the contract writes it: stamped, atomic, case-safe
 
 
 def sweep(tickers, progress=None, abort_after=5):
@@ -194,7 +197,7 @@ def sweep(tickers, progress=None, abort_after=5):
     (see _is_current): expected − current = the work; each fetch an atomic file; consecutive failures abort the pass.
     Returns {"expected", "present", "missing", "nocik", "fetched", "errors"} — the ingest folds it into the status."""
     todo = [t for t in tickers if not _is_current(t)]
-    rep = {"expected": len(tickers), "fetched": 0, "errors": 0, "nocik": 0, "aborted": False}
+    rep = {"expected": len(tickers), "fetched": 0, "absent": 0, "errors": 0, "nocik": 0, "aborted": False}
     total = len(todo)
     if progress is not None:
         progress(0, total, "earnings dates")
@@ -205,8 +208,10 @@ def sweep(tickers, progress=None, abort_after=5):
             rep["nocik"] += 1                              # no filer id on record: nothing to ask EDGAR for (a fund, a foreign listing) — counted, not hidden
         else:
             try:
-                fetch(t, cik)
+                got = fetch(t, cik)
                 rep["fetched"] += 1
+                if fs.is_absent(got):
+                    rep["absent"] += 1                       # stored once as "EDGAR has nothing here" - NOT an error, and it must never abort the pass
                 consecutive = 0
                 time.sleep(0.12)                           # stay well under SEC's 10 req/s
             except Exception as e:
