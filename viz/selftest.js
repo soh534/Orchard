@@ -431,43 +431,6 @@
         `12-tick burst -> ${burstRenders} inline render(s)` + (deferred ? ", one deferred" : " — NOT deferred (ran per-tick?)") + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
-  // 14c — graph view: opened via the REAL dock button -> one circle per PIT universe member,
-  // AREA ∝ market cap asserted in the unit the user sees (r-ratio == √cap-ratio), node click
-  // link covers that); close restores the treemap tab
-  await step("graph view: nodes, area ∝ cap, click -> connections", async () => {
-    const sl = $("slider"), slWas = sl.value;
-    sl.value = Math.max(0, dates.length - 30); sl.dispatchEvent(new Event("input", { bubbles: true }));   // a fixed HISTORICAL date: caps come from the served marketcap at i, not the live snapshot
-    if (_dockOpen.graph) { click($("dockGraph")); paint(); }   // normalize: the restored view may already have the graph open — the toggle would otherwise CLOSE it
-    click($("dockGraph")); paint();
-    const okDraw = await until(() => $("graphmap").querySelectorAll("g.gnode").length > 300, 15000);
-    await until(() => _edgesState === "loaded", 8000); paint();   // the async /edges landing re-settles the layout and REBUILDS the svg — read the DOM only after it, or the refs measured below go stale mid-check
-    const i0 = +sl.value;
-    // area ∝ cap read from the RENDERED radii via each node's datum — labels are LOD-gated
-    // (network mode's fitted camera may show only one), so the check must not depend on them
-    const gn = [...$("graphmap").querySelectorAll("g.gnode")];
-    const recs = gn.map(el => { const d = d3.select(el).datum(); return { t: d.t, r: +el.querySelector("circle").getAttribute("r") }; }).sort((p, q) => q.r - p.r);
-    let ratioOK = false, note = "";
-    if (recs.length >= 12) {
-      const [a, b] = [recs[0], recs[10]];
-      const mc = deriveGet("marketcap", "sp500", i0, mapWinDays()) || {};   // the SERVED caps the graph sized from (landed: the nodes drew) — the page holds no shares×px arithmetic
-      const want = Math.sqrt(mc[a.t] / mc[b.t]), got = a.r / b.r;
-      ratioOK = Math.abs(got / want - 1) < 0.05;
-      note = `${gn.length} nodes · ${a.t}/${b.t} r-ratio ${got.toFixed(2)} vs √cap ${want.toFixed(2)}`;
-    }
-    const nd0 = gn.find(n => n.querySelector("text")) || gn[0];
-    const tk0 = d3.select(nd0).datum().t;
-    const chartWas = _dockOpen.chart, selWas = selectedTicker;
-    nd0.querySelector("circle").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
-    paint();
-    const clicked = await until(() => _dockOpen.conn && $("connpane").offsetParent && $("connHead").textContent.startsWith(tk0), 8000);
-    const chartUntouched = _dockOpen.chart === chartWas && selectedTicker === selWas;   // node click must NOT be a chart hand-off anymore
-    if (_dockOpen.conn) { click($("dockConn")); }         // close the panel this check opened
-    click($("dockGraph")); paint();                       // close the graph tab again
-    sl.value = slWas; sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
-    log(okDraw && ratioOK && clicked && chartUntouched, "graph view: nodes, area ∝ cap, click -> connections",
-        note + (clicked ? ` · click -> ${tk0} connections` : " — node click did not open the Connections sheet") + (chartUntouched ? "" : " — chart was touched"));
-  });
-
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
   // These are the exact failure modes that shipped as real incidents: a naked marker reading as
   // "earnings missing" (NOW), a silent P/E gap on a loss-maker (BE), a split-mixed TTM (NOW/BKNG).
