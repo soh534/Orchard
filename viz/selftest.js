@@ -431,6 +431,38 @@
         `12-tick burst -> ${burstRenders} inline render(s)` + (deferred ? ", one deferred" : " — NOT deferred (ran per-tick?)") + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
+  // 14b2 — THE PANEL'S STATE IS SINGLE-OWNER: changing the window must never blank the panel, and must never
+  // read "no strategy" while a run is in flight. The shipped bug (2026-08-19, traced live): three overlapping
+  // ifs wrote the same nodes, so the honest "computing on the server…" line was CLOBBERED by a dangling `else`
+  // in the SAME render pass — a scrub showed "no strategy — pick one above" with the chart wiped, for seconds.
+  // Asserts the invariant in BOTH outcomes (a fresh config still computing, or an instant cache hit), so it
+  // cannot flake: the previous result stays on screen, and while it is stale it SAYS it is stale.
+  await step("strategy panel: a window change keeps the result, marked stale", async () => {
+    const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen;
+    if (!panelOpen) { click($("dockStrat")); paint(); }
+    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const settled = () => $("chart").childElementCount > 0 && !/computing on the server/.test($("sideHead").textContent);
+    const ok0 = await until(settled, 90000);                      // the first run of this config may be a real server compute
+    const chart0 = $("chart").childElementCount, trades0 = $("tradesList").childElementCount;
+    s.value = Math.max(+s.min, Math.min(+s.max - 200, +wasV + 60 + (Date.now() % 37)));   // an offset unlikely to be already cached -> exercises the in-flight path
+    s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const head = $("sideHead").textContent, busy = ($("sideBusy") || {}).textContent || "", dim = $("side").classList.contains("recomputing");   // null-safe: a page without the marker node must FAIL on the lie, not on a TypeError
+    const lied = /no strategy/.test(head), blanked = $("chart").childElementCount === 0;
+    const marked = /recomputing/.test(busy) && /→/.test(busy);   // names the window being computed
+    const inflight = dim || marked;
+    const ok1 = await until(() => (($("sideBusy") || {}).textContent || "") === "" && !$("side").classList.contains("recomputing") && settled(), 90000);
+    s.value = wasV; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true }));
+    $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    if (!wasOpen && panelOpen) { click($("dockStrat")); }
+    paint();
+    const ok = ok0 && ok1 && !lied && !blanked && (inflight ? marked : busy === "");
+    log(ok, "strategy panel: a window change keeps the result, marked stale",
+        (ok0 ? "" : "first run never settled · ") + (lied ? 'said "no strategy" while computing · ' : "") + (blanked ? "chart was blanked · " : "")
+        + (inflight ? `in flight: kept ${chart0} chart nodes + ${trades0} trades, marked "${busy.slice(0, 46)}…"` : "landed from cache (no stale window to mark)")
+        + (ok1 ? " · marks cleared when it landed" : " · marks never cleared"));
+  });
+
+
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
   // These are the exact failure modes that shipped as real incidents: a naked marker reading as
   // "earnings missing" (NOW), a silent P/E gap on a loss-maker (BE), a split-mixed TTM (NOW/BKNG).
