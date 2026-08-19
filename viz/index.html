@@ -83,6 +83,10 @@
           background: #15181d; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
+  #sideBusy { font-size: 11px; color: #e0a52e; padding: 0 0 3px; }
+  #sideBusy:empty { display: none; }
+  #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
+  #side.recomputing #ddBody, #side.recomputing #tradesList { opacity: .42; }   /* stale = visibly stale: a kept result must never look settled */
   #sideDD { flex: 1 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
   #sideTrades { flex: 2 1 0; min-height: 64px; overflow-y: auto; scrollbar-gutter: stable; }
   #markLegend { font-size: 11px; color: #9aa3ad; margin: 2px 0 4px; }
@@ -389,6 +393,7 @@
 <div id="side">
   <div id="sideTop">
   <div id="sideHead"></div>
+  <div id="sideBusy"></div><!-- the panel is recomputing: names the window being computed, so the STALE numbers below can never read as settled -->
   <div id="markLegend"><span style="color:#22d3ee">■</span> bought &nbsp; <span style="color:#ffd24a">■</span> holding &nbsp; <span style="color:#ff4dd2">■</span> sold</div>
   <div id="bktRange">
     <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
@@ -794,6 +799,7 @@ const _btS = lazyStore(                             // THE backtest source: one 
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, study: d.study || null, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); });
+let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
 function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, swbreak/swtrail: sig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
   let base = spec, nd = 0; while (base.endsWith("~d")) { base = base.slice(0, -2); nd++; }
@@ -4602,12 +4608,38 @@ function render() {
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   let stockLegs = [], stockAdds = [];
-  if (stratActive && !bt) {                      // computing on the server / failed / nothing to test: an honest panel state, no stale numbers
-    if (dockPresent.strategy) {
-      const msg = E && E.err ? `<span style="color:#f0455a">backtest failed: ${E.err}</span>` : E && E.empty ? '<span class="muted">Signal test — pin a stock and pick a signal chip</span>' : '<b style="color:#e0a52e">computing on the server…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>';
-      $("sideHead").innerHTML = `<div style="font-size:12px;padding:2px 0">${msg}</div>`;
-      $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; $("ddHdr").textContent = ""; $("ddBody").innerHTML = "";
-      $("chartLegend").innerHTML = ""; d3.select($("chart")).selectAll("*").remove(); _chartKey = "";
+  // THE PANEL'S STATE — derived ONCE from real state, rendered by exactly ONE branch below. The old shape had
+  // three overlapping ifs writing the same nodes: the "computing on the server…" line was written and then
+  // CLOBBERED by a dangling `else` in the same pass, so scrubbing the window read "no strategy — pick one above"
+  // while a run was in flight (loading rendered as absent — 2026-08-19, traced live). One state, one owner.
+  //   ready       a settled run for this config is drawn
+  //   recomputing a settled run for THIS strategy is on screen and a new window/config is in flight: KEEP it,
+  //               dim it, and name the window being computed (seamless, and it cannot read as settled)
+  //   computing   nothing of this strategy is on screen yet: the honest waiting state
+  //   failed / nothing / empty
+  const panelState = !stratActive ? "empty"
+                   : (E && E.err) ? "failed"
+                   : (E && E.empty) ? "nothing"
+                   : bt ? "ready"
+                   : (_btShownSk === sk) ? "recomputing"
+                   : "computing";
+  const panelBlank = msg => {                    // ONE wipe path for every non-drawing state (was two near-identical copies)
+    $("sideHead").innerHTML = `<div style="font-size:12px;padding:2px 0">${msg}</div>`;
+    $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; $("ddHdr").textContent = ""; $("ddBody").innerHTML = "";
+    $("chartLegend").innerHTML = ""; d3.select($("chart")).selectAll("*").remove(); _chartKey = "";
+    _btShownSk = "";                             // nothing of any strategy is on screen now
+  };
+  if (dockPresent.strategy && panelState !== "ready") {
+    $("side").classList.toggle("recomputing", panelState === "recomputing");
+    $("sideBusy").textContent = panelState === "recomputing"
+      ? `recomputing ${dates[a]} → ${dates[bEnd]} — the numbers below are still the previous window`
+      : "";
+    if (panelState === "failed") { panelBlank(`<span style="color:#f0455a">backtest failed: ${E.err}</span>`); }
+    else if (panelState === "nothing") { panelBlank('<span class="muted">Signal test — pin a stock and pick a signal chip</span>'); }
+    else if (panelState === "computing") { panelBlank('<b style="color:#e0a52e">computing on the server…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>'); }
+    else if (panelState === "empty") {           // panel open, NO strategy: an honest empty state (the selector row above it is the invitation)
+      panelBlank('<span class="muted">no strategy — pick one above to backtest it</span>');
+      if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
     }
   }
   if (stratActive && bt) {
@@ -4627,6 +4659,8 @@ function render() {
       }
     }
     if (dockPresent.strategy) {                                            // populate the Strategy panel only when it's docked (else #chart etc. are parked at 0 size)
+      $("side").classList.remove("recomputing"); $("sideBusy").textContent = "";   // settled: the dim + the "previous window" line go with it
+      _btShownSk = sk;                           // what is DRAWN right now — the next window change keeps it on screen instead of blanking
       updateHUD(E, bEnd);                        // the panel's as-of is ITS OWN window end — never the treemap slider ("the slider is the MAP's
       if (bt.basket && !STRATEGIES[sk].replay) { // cursor only"; scrubbing the map must not time-travel the holdings). Want history? Move the
         if (_panelList === "ledger") { if (_listKey !== _btKeyNow + "|led") { renderLedger(E); _listKey = _btKeyNow + "|led"; } }   // panel's end slider — that is what it is for.
@@ -4639,13 +4673,6 @@ function render() {
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
     if (stockT && bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.tk === stockT && a2.price != null) { stockAdds.push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
-  }
-  else if (dockPresent.strategy) {               // panel open, NO strategy: an honest empty state (the selector row above it is the invitation).
-    $("sideHead").innerHTML = '<div class="muted" style="font-size:12px;padding:2px 0">no strategy — pick one above to backtest it</div>';
-    $("tradesHdr").textContent = ""; $("tradesList").innerHTML = ""; $("ddHdr").textContent = ""; $("ddBody").innerHTML = "";
-    if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
-    $("chartLegend").innerHTML = "";
-    d3.select($("chart")).selectAll("*").remove();
   }
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
   if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
