@@ -747,6 +747,8 @@ def prep_signal(cfg, U):
         raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")
     N = len(U["dates"]); sig = [None] * N
     for c, v in zip(cands, vals):
+        if c.get("di") is None:                       # the FORMING bar (today, still trading): the engine consumes SETTLED sessions only — a backtest may never read a bar that is still changing (the chart may show it; the strategy layer must not)
+            continue
         sig[c["di"]] = v
     return Decide(lambda i: tk if (0 <= i < N and sig[i] is not None and sig[i] > 0) else CASH)
 

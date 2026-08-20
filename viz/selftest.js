@@ -646,6 +646,53 @@
         + (said ? " · range says LIVE" : " · range SILENT about live: \"" + range.slice(-60) + "\""));
   });
 
+  // rolled up from its minutes to the daily family, marked forming with NO day index. The client: a window
+  // whose right edge is the live edge SHOWS it (and says LIVE with today's date); an anchored window never
+  // sees it; day queries (markers, the map cursor) stop at the settled prefix. Rigged fetch tail again —
+  // market-state-independent.
+  await step("forming daily bar: shown at the live edge, invisible to day queries", async () => {
+    const wasTk = selectedTicker, realFetch = window.fetch;
+    const fresh = INSTR["ADBE"] ? "ADBE" : "SPY";   // a CURRENT member: the day-query assert compares against the calendar's last day, which a delisted name's series never reaches (the first draw picked ESRX, dead since 2018)
+    let bv = null, range = "", rangeAnch = "";
+    try {
+      window.fetch = function (u) {
+        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + fresh) > 0 && u.indexOf("res=1D") > 0 && u.indexOf("start=") < 0) {
+          return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
+            if (d && d.candles && d.candles.length) {
+              const last = d.candles[d.candles.length - 1];
+              d.candles.push({ date: "2099-01-02", o: last.c, h: last.c * 1.02, l: last.c * 0.99, c: last.c * 1.01, v: 1.5, vw: last.c, forming: true });
+            }
+            return { json: async () => d };
+          });
+        }
+        return realFetch.apply(this, arguments);
+      };
+      exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; stockView = null; _stockKey = ""; paint();
+      const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "6M");   // the real control: 6M pairs daily bars, live anchor
+      click(btn); paint();
+      await until(() => _shownBv && _shownBv.t === fresh && _shownBv.n > 10 && _shownBv.dateIndexOf(_shownBv.n - 1) == null, 20000);
+      paint();
+      bv = _shownBv; range = $("stockRange").textContent;
+      stockView = { a: dates.length - 300, b: dates.length - 40 }; _stockKey = ""; paint();   // an ANCHORED window: sb < the live edge — the forming bar must vanish
+      rangeAnch = $("stockRange").textContent;
+      stockView = null;
+    } finally {
+      window.fetch = realFetch;
+      for (const k in _candleS.map) { if (k.indexOf(fresh + "|1D") === 0) { delete _candleS.map[k]; } }
+      _shownBv = null; selectedTicker = wasTk; stockView = null; _stockKey = ""; setView({ anchor: "live", span: 251, res: "1D" });
+    }
+    const tailShown = !!bv && windowToBars(bv, Math.max(0, dates.length - 126), dates.length - 1).b === bv.n - 1;
+    const bi = bv ? barIndexOf(bv, dates.length - 1, false) : -1, bc = bv ? barContaining(bv, dates.length - 1) : -1;   // mid-session the REAL server appends its own forming bar under the rigged one — assert the PROPERTY (a day query lands on the settled day), not a hard position
+    const dayBlind = !!bv && bi >= 0 && bv.dateIndexOf(bi) === dates.length - 1 && bc >= 0 && bv.dateIndexOf(bc) === dates.length - 1;
+    const said = /today LIVE \(15-min delayed\)/.test(range) && range.indexOf("2099-01-02") >= 0;
+    const anchClean = !/today LIVE/.test(rangeAnch);
+    log(tailShown && dayBlind && said && anchClean, "forming daily bar: shown at the live edge, invisible to day queries",
+        (tailShown ? "live window includes the forming bar" : "FORMING BAR NOT SHOWN at the live edge")
+        + (dayBlind ? " · day queries stop at the settled prefix" : " · A DAY QUERY LANDED ON THE FORMING BAR")
+        + (said ? " · range says LIVE + today's date" : " · range SILENT: \"" + range.slice(-70) + "\"")
+        + (anchClean ? " · an anchored window never sees it" : " · ANCHORED WINDOW SHOWED THE FORMING BAR"));
+  });
+
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
   // These are the exact failure modes that shipped as real incidents: a naked marker reading as
   // "earnings missing" (NOW), a silent P/E gap on a loss-maker (BE), a split-mixed TTM (NOW/BKNG).

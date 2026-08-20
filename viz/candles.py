@@ -262,6 +262,40 @@ def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progre
 
 
 
+def _forming_day(ticker, bars, end):
+    """TODAY'S FORMING DAILY BAR (2026-08-20 — follow IBKR): the session in progress, rolled up
+    from today's RTH minutes (today_rows: 15-min-delayed feed, 30s cache, NEVER written to any store —
+    computed per request, discarded, replaced by Polygon's official settled bar when the session lands in
+    the dataset). o = first RTH minute's open, h/l = extremes so far, c = latest, v in MILLIONS (the one
+    candle unit), vw = volume-weighted over the minutes. It carries di=None — it has NO index on the
+    settled calendar, so day-indexed consumers skip it — and forming=True so the client can say so.
+    None (no bar) when: the request's end excludes today, the settled store already HAS today (post-
+    settle), or no RTH minute exists yet (pre-market / closed / weekend: official daily bars are RTH-
+    based, so a forming bar exists only once the session has traded)."""
+    today = pm._et_now().date().isoformat()
+    if end is not None and end < today:
+        return None
+    if bars and bars[-1]["date"] >= today:
+        return None
+    rows = []
+    for r in pm.today_rows(ticker):
+        et = pm._et(r.get("t", 0))
+        mins = et.hour * 60 + et.minute
+        if 570 <= mins < 960 and r.get("c") is not None:      # RTH only: the settled daily bar's own basis
+            rows.append(r)
+    if not rows:
+        return None
+    o = next((r["o"] for r in rows if r.get("o") is not None), rows[0]["c"])
+    h = max((r["h"] if r.get("h") is not None else r["c"]) for r in rows)
+    l = min((r["l"] if r.get("l") is not None else r["c"]) for r in rows)
+    c = rows[-1]["c"]
+    vs = sum(float(r.get("v") or 0.0) for r in rows)
+    wnum = sum(float(r["vw"]) * float(r["v"]) for r in rows if r.get("vw") is not None and r.get("v"))
+    wden = sum(float(r["v"]) for r in rows if r.get("vw") is not None and r.get("v"))
+    return {"date": today, "di": None, "o": o, "h": h, "l": l, "c": c,
+            "v": vs / 1e6, "vw": (wnum / wden) if wden > 0 else c, "forming": True}
+
+
 def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None, own=None):
     """OHLCV+vw candles for a ticker at ANY resolution — the single source the client renders. Daily
     family (1D/1W/1M) from dataset.bin (unmasked full history); intraday (1m..4h) from minutes.bin. One
@@ -287,11 +321,16 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
         if m is None:
             return []
         bars = daily_bars(ds, m, start, end)
+        fb = _forming_day(ticker, bars, end)                   # the session in progress (None when it can't exist) — appended BEFORE resampling, so a forming day folds into ITS OWN week/month bucket
+        if fb is not None:
+            bars = bars + [fb]
         if res == "1D":
             out, keyf = bars, (lambda d: d)                    # each day is its own bucket
         else:
             keyf = _week_key if res == "1W" else _month_key
             out = _resample(bars, keyf)
+        if fb is not None and out:
+            out[-1]["forming"] = True                          # the last candle holds the forming day (1D: the day itself; 1W/1M: its bucket) — di is None either way, so no day-indexed consumer reads it
         if offex:
             _attach_flow(out, bars, keyf, ticker, start, end, progress)
         return out
@@ -346,6 +385,37 @@ def _selftest():
         chk("group candles are CLOSES ONLY: o/h/l/v/vw null, c present", all(c["o"] is None and c["h"] is None and c["v"] is None and c["c"] is not None for c in cw))
     finally:
         dq._ints, dq.umask = orig_ints, orig_umask
+    # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last
+    # settled session, minutes are faked, nothing is fetched or written). Answers by construction.
+    real_now, real_today = pm._et_now, pm.today_rows
+    try:
+        import datetime as _dt
+        settled = [{"date": "2026-08-18", "di": 100, "o": 10.0, "h": 11.0, "l": 9.0, "c": 10.5, "v": 1.0, "vw": 10.4},
+                   {"date": "2026-08-19", "di": 101, "o": 10.5, "h": 12.0, "l": 10.0, "c": 11.5, "v": 2.0, "vw": 11.2}]
+        fake_day = _dt.date(2026, 8, 20)
+        pm._et_now = lambda: _dt.datetime(2026, 8, 20, 13, 0, 0)
+        base = _dt.datetime(2026, 8, 20, 9, 35) + _dt.timedelta(hours=4)     # 09:35 ET expressed in UTC (EDT = -4)
+        ms = lambda k: int((base + _dt.timedelta(minutes=5 * k)).replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
+        pm.today_rows = lambda t, key=None: [
+            {"t": ms(0), "o": 11.6, "h": 11.8, "l": 11.5, "c": 11.7, "v": 1e6, "vw": 11.65},
+            {"t": ms(1), "o": 11.7, "h": 12.5, "l": 11.6, "c": 12.4, "v": 3e6, "vw": 12.10}]
+        fb = _forming_day("RIG", settled, None)
+        chk("forming: rolls up today's RTH minutes", fb is not None and fb["forming"] is True and fb["di"] is None
+            and fb["date"] == "2026-08-20" and fb["o"] == 11.6 and fb["h"] == 12.5 and fb["l"] == 11.5 and fb["c"] == 12.4)
+        chk("forming: v in millions, vw volume-weighted", fb is not None and abs(fb["v"] - 4.0) < 1e-12
+            and abs(fb["vw"] - (11.65 * 1 + 12.10 * 3) / 4) < 1e-9)
+        chk("forming: a bounded end excludes today", _forming_day("RIG", settled, "2026-08-19") is None)
+        chk("forming: a store that already HAS today appends nothing",
+            _forming_day("RIG", settled + [{"date": "2026-08-20", "di": 102, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1}], None) is None)
+        wk = _resample(settled + [fb], _week_key)
+        wk[-1]["forming"] = True
+        chk("forming: folds into ITS OWN week bucket (h=max, c=today's last, di=None)",
+            len(wk) == 1 and wk[-1]["h"] == 12.5 and wk[-1]["c"] == 12.4 and wk[-1]["di"] is None
+            and wk[-1]["diStart"] == 100 and wk[-1]["date"] == "2026-08-20" and wk[-1].get("forming") is True)
+        pm.today_rows = lambda t, key=None: []
+        chk("forming: no RTH minute yet -> no bar (pre-market / closed)", _forming_day("RIG", settled, None) is None)
+    finally:
+        pm._et_now, pm.today_rows = real_now, real_today
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

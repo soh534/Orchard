@@ -1425,7 +1425,7 @@ function barsViewFromCandles(cd) {
     const k = cs[i];
     o[i] = k.o; h[i] = k.h; l[i] = k.l; c[i] = k.c; v[i] = k.v; vw[i] = k.vw;
     mfm[i] = (k.h != null && k.l != null && k.c != null && k.h !== k.l) ? ((k.c - k.l) - (k.h - k.c)) / (k.h - k.l) : null;
-    di[i] = (k.di != null) ? k.di : dateIdxStrict(_etParts(k.t).date);   // daily/weekly/monthly carry di; intraday -> ET-date lookup. STRICT: a bar past the settled calendar (today, live) belongs to NO global day — di null, so every day-indexed overlay (legs, earn marks, daily columns) skips it instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday onto today)
+    di[i] = (k.di != null) ? k.di : dateIdxStrict(k.t != null ? _etParts(k.t).date : k.date);   // daily/weekly/monthly carry di (the FORMING bar/bucket carries di:null and maps by its date); intraday -> ET-date lookup. STRICT: a bar past the settled calendar (today, live/forming) belongs to NO global day — di null, so every day-indexed overlay (legs, earn marks, daily columns) skips it instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday onto today)
     lab[i] = (k.label != null) ? k.label : k.date;                  // intraday: HH:MM label; daily family: the date
     offEx[i] = (k.offExchFrac != null) ? k.offExchFrac : null;
   }
@@ -1466,20 +1466,22 @@ function barIndexOf(bv, g, ge) {
 }
 function barContaining(bv, g) {                    // the bar whose day-span holds global day g (last bar with dayStart <= g, and g <= its last day); -1 when none — before the first bar, or in a gap. Coarse bars (W/M) span days, so "the bar for day g" is NOT the last bar ending <= g (that is the PREVIOUS bucket for a mid-week day)
   let lo = 0, hi = bv.n - 1, res = -1;
-  while (lo <= hi) { const m = (lo + hi) >> 1; if (bv.dayStartOf(m) <= g) { res = m; lo = m + 1; } else { hi = m - 1; } }
-  return (res >= 0 && bv.dateIndexOf(res) >= g) ? res : -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; const ds = bv.dayStartOf(m); if (ds != null && ds <= g) { res = m; lo = m + 1; } else { hi = m - 1; } }   // ds null = the bar STARTS past the settled calendar (a forming 1D bar, a bucket of only forming days): it can contain no settled day — and null would otherwise coerce to 0 and match EVERYTHING
+  return (res >= 0 && (bv.dateIndexOf(res) == null || bv.dateIndexOf(res) >= g)) ? res : -1;   // a FORMING W/M bucket (diStart settled, di null: it reaches past the calendar) contains every settled day from its start — Monday's earn mark must not vanish while the week forms
 }
 function windowToBars(bv, sa, sb) {                // global-day window -> bar-space [a,b]; a keeps the BIRTH LAW: a window starting before the first bar keeps its width as pre-data emptiness (negative a), never a collapsed span. b = the last bar ENDING within the window: a bucket straddling sb is not drawn from this bv (the daily-family path fetches the server-truncated-at-sb candles for that — no bar sees its future)
-  const b = Math.min(bv.n - 1, barIndexOf(bv, sb, false));
+  let b = Math.min(bv.n - 1, barIndexOf(bv, sb, false));
   let a = barIndexOf(bv, sa, true);
   const d0 = bv.n ? bv.dateIndexOf(0) : 0;
   if (sa < d0) { const dpb = bv.res === "1W" ? 5 : bv.res === "1M" ? 21 : 1; a = -Math.round((d0 - sa) / dpb); }
+  if (sb >= dates.length - 1) { while (b < bv.n - 1 && bv.dateIndexOf(b + 1) == null) { b++; } }   // the window's right edge IS the live edge: the forming tail (today's bar / bucket, di null) is part of it — an anchored or quiz-fenced window (sb < the edge) never sees it
   return { a, b };
 }
 const _dfCut = {};                                 // tk|res -> {key, timer}: the pending truncated-series request per ticker+res (replaced on every window change, so a scrub fetches once it SETTLES, not per day-step)
 function dailyFamilyCandles(tk, res, sb, own) {    // the daily-family entry to DRAW for a window ending at day sb (own = the lens the series is seen through, or null): the whole-history candles (one fetch per ticker+res+lens), unless sb falls MID-bucket (a W/M week/month still in progress at the cursor) — then the server-truncated-at-sb candles (/candles&end=), so the last bar holds nothing after sb (no bar sees its future; the old aggDaily truncated the same way). Whole history draws until the truncated entry lands (its in-progress bucket is simply not shown yet — windowToBars excludes bars ending after sb).
   const whole = ensureCandles(tk, res, undefined, undefined, undefined, own || undefined);
   if (res === "1D" || whole.loading || whole.err || !whole.candles.length) { return whole; }
+  if (sb >= dates.length - 1) { return whole; }    // the LIVE edge: whole history (+ the forming bucket, when the server appended one) IS the exact answer — truncation exists for historical cursors mid-bucket
   const bar = barContaining(barsViewFromCandles(whole), sb);
   if (bar < 0 || whole.candles[bar].di <= sb) { return whole; }   // sb IS a bucket end (or beyond the data): whole history is exact
   const key = _candleS.key(tk, res, undefined, dates[sb], undefined, own || undefined), cut = _candleS.map[key];   // the lazyStore key ensureCandles(tk, res, undefined, dates[sb], undefined, own) produces
@@ -2152,7 +2154,14 @@ function _liveHours() {                            // can new bars exist right n
 let _spyHdr = null;                                // memoized SPY key->index map for the header's window-gain readout (rebuilt only when SPY's candles change)
 function candleTick() {                            // re-ask /candles while new bars can exist: an intraday view whose window reaches the newest session, tab visible, market hours. Daily-family candles change once a session (the dataset refresh), so only sub-daily views tick. The view follows if pinned at the edge (intradayBars' refresh branch).
   const interval = $("stockInterval").value;
-  if (!INTRA_BARS.has(interval) || (_quiz && !_quiz.revealed) || document.hidden || !_liveHours()) { return; }
+  if ((_quiz && !_quiz.revealed) || document.hidden || !_liveHours()) { return; }
+  if (!INTRA_BARS.has(interval)) {                 // a DAILY-FAMILY view at the live edge ticks too: the forming bar (today rolled up from its minutes) moves while the session trades. Anchored windows, lensed series (a residual has no live semantics) and sector mode stay settled
+    if (sectorsMode || !_shownStock || view.anchor !== "live" || chartOwn(_shownStock)) { return; }
+    _candleS.refresh(_shownStock, interval);
+    _candleS.refresh("SPY", "1D");                 // the header gain companion
+    for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, interval); } }
+    return;
+  }
   if (sectorsMode) {                               // the sector stack: every pane re-asks with the SAME window computation it draws from
     if (_ssb < dates.length - 1) { return; }
     for (const [tk] of [["SPY"], ...SECTOR_ETFS]) { _candleS.refresh(...secCandleArgs(tk, interval, _ssa, _ssb)); }
@@ -2720,7 +2729,9 @@ function drawStock(t, i, a, b, legs, adds) {
     let gSpy = null;                                                   // SPY over the SAME window, same first->last convention — from SPY's OWN daily candles (the one /candles service; whole history, fetched once), the honest side-by-side. Null until they land (the land redraws)
     const stS = ensureCandles("SPY", "1D");
     if (!stS.loading && !stS.err && stS.candles && stS.candles.length) { const bvS = barsViewFromCandles(stS), wS = windowToBars(bvS, sa, sb); gSpy = _winGain(bvS.c, Math.max(0, wS.a), wS.b); }
-    $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, gS) + _gainHtml("SPY", gSpy);
+    const liveT = _shownBv && _shownBv.n && _shownBv.t === _shownStock && sb >= dates.length - 1 && _shownBv.dateIndexOf(_shownBv.n - 1) == null;   // the drawn series ends in a forming bar: the window's true right edge is TODAY
+    $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + (liveT ? _shownBv.candles[_shownBv.n - 1].date : dates[sb]) + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, gS) + _gainHtml("SPY", gSpy)
+      + (liveT ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
   }
   const ci = Math.max(sa, Math.min(sb, i)), cb = _shownBv ? barIndexOf(_shownBv, ci, false) : -1;   // the cursor's DAY -> the shown BAR (bar space ≠ day space: a name listed after dates[0] has bar 0 at its own first day)
   const inWin = interval === "1D" && i >= sa && i <= sb && cb >= 0;   // hide the cursor outside the window (and always in intraday)
