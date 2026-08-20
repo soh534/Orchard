@@ -2799,8 +2799,8 @@ function syncStrategyInd() {                                // ensure the chart 
   if (strat && $("strategy").value !== "none") { activeInds.unshift({ key: "trades", auto: true, id: _indSeq++, color: "#22d3ee" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
   renderChips();
 }
-$("strategy").addEventListener("change", () => {                              // follow the new strategy, not a stale pin
-  if ($("strategy").value !== "signal") { selectedTicker = null; signalIndId = null; }   // Signal test keeps its pinned stock + chosen signal
+$("strategy").addEventListener("change", () => {
+  if ($("strategy").value !== "signal") { signalIndId = null; }
   syncStrategyInd(); _stockKey = ""; render();                                 // keep the current period/zoom — don't auto-reset it
 });
 $("sigPick").addEventListener("change", () => {                               // turn an indicator into a single-stock long/flat backtest
