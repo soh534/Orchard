@@ -1425,7 +1425,7 @@ function barsViewFromCandles(cd) {
     const k = cs[i];
     o[i] = k.o; h[i] = k.h; l[i] = k.l; c[i] = k.c; v[i] = k.v; vw[i] = k.vw;
     mfm[i] = (k.h != null && k.l != null && k.c != null && k.h !== k.l) ? ((k.c - k.l) - (k.h - k.c)) / (k.h - k.l) : null;
-    di[i] = (k.di != null) ? k.di : dateIdx(_etParts(k.t).date);   // daily/weekly/monthly carry di; intraday -> ET-date lookup (same as barsView)
+    di[i] = (k.di != null) ? k.di : dateIdxStrict(_etParts(k.t).date);   // daily/weekly/monthly carry di; intraday -> ET-date lookup. STRICT: a bar past the settled calendar (today, live) belongs to NO global day — di null, so every day-indexed overlay (legs, earn marks, daily columns) skips it instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday onto today)
     lab[i] = (k.label != null) ? k.label : k.date;                  // intraday: HH:MM label; daily family: the date
     offEx[i] = (k.offExchFrac != null) ? k.offExchFrac : null;
   }
@@ -1456,6 +1456,7 @@ function pinSpanFor(bv) {                          // the pinned column mapped i
 // onto bv's bar-space through this — daily full-history is identity, weekly/monthly/intraday shift.
 function barIndexOf(bv, g, ge) {
   let lo = 0, hi = bv.n - 1, res = ge ? bv.n : -1;
+  while (hi >= 0 && bv.dateIndexOf(hi) == null) { hi--; }   // live bars past the settled calendar carry no day index: no day query can land on them (markers and windows stop at the settled prefix), and the binary search stays monotonic
   while (lo <= hi) {
     const m = (lo + hi) >> 1, d = bv.dateIndexOf(m);
     if (ge) { if (d >= g) { res = m; hi = m - 1; } else { lo = m + 1; } }
@@ -2160,7 +2161,7 @@ function candleTick() {                            // re-ask /candles while new 
   if (_intraEnd != null || !_shownStock) { return; }
   _candleS.refresh(...intradayFetchArgs(_shownStock, interval).args);
   const N = dates.length, saI = Math.max(0, N - 1 - (INTRA_BASE[interval] + _intraExt.extra) + 1);
-  _candleS.refresh("SPY", interval, dates[saI], dates[N - 1], ethSrv());   // the header's SPY companion stays current the same way
+  _candleS.refresh("SPY", interval, dates[saI], null, ethSrv());   // the header's SPY companion stays current the same way (live here by the guard above: unbounded end, same as the stock)
   const A = intradayFetchArgs(_shownStock, interval).args;         // the companion PANES mirror the stock's series address (ticker swapped) — refresh them the same way while checked
   for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, A[1], A[2], A[3], A[4]); } }
 }
@@ -2251,7 +2252,7 @@ function intradayFetchArgs(t, interval) {          // the ONE window computation
   const baseBack = Math.max(_intraDays ? Math.ceil(_intraDays) : 0, INTRA_BASE[interval] * (_intraEnd == null ? 1 : 3));
   const daysBack = baseBack + _intraExt.extra;
   const sa = Math.max(0, sb - daysBack + 1);
-  return { sa, sb, args: [t, interval, dates[sa], dates[sb], ethSrv()] };
+  return { sa, sb, args: [t, interval, dates[sa], _intraEnd == null ? null : dates[sb], ethSrv()] };   // LIVE = NO right-hand bound: the server answers through the latest bar it has (today's 15-min-delayed minutes included). The address stays stable all day, so the 60s candleTick refreshes IN PLACE and new bars follow the pinned edge. An anchored view keeps its explicit end.
 }
 function barIndexOfT(bv, ts) {                     // last bar whose start-timestamp <= ts (0 if before the first) — the bar containing ts
   let lo = 0, hi = bv.n - 1, res = 0;
@@ -2695,7 +2696,7 @@ function drawStock(t, i, a, b, legs, adds) {
       let gSpyI = null;                           // SPY over the SAME intraday window, from the SAME /candles service, aligned bucket-for-bucket by the server's candle keys
       const N2 = dates.length, sbI = _intraEnd == null ? N2 - 1 : Math.min(N2 - 1, _intraEnd);
       const saI = Math.max(0, sbI - (INTRA_BASE[interval] + _intraExt.extra) + 1);
-      const stS = ensureCandles("SPY", interval, dates[saI], dates[sbI], ethSrv());
+      const stS = ensureCandles("SPY", interval, dates[saI], _intraEnd == null ? null : dates[sbI], ethSrv());
       if (!stS.loading && !stS.err && stS.candles && stS.candles.length) {
         if (!_spyHdr || _spyHdr.src !== stS) {    // memoize the key->index map — this runs on every pan frame
           const kmap = new Map();
@@ -2709,7 +2710,9 @@ function drawStock(t, i, a, b, legs, adds) {
         }
         if (k0 != null && k1 != null && _spyHdr.cs[k0].o > 0 && _spyHdr.cs[k1].c != null) { gSpyI = _spyHdr.cs[k1].c / _spyHdr.cs[k0].o - 1; }
       }
-      $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, gI) + _gainHtml("SPY", gSpyI);
+      const liveTail = bv.dateIndexOf(bv.n - 1) == null;   // bars past the settled calendar are on screen: today, still filling in (feed 15-min delayed)
+      $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, gI) + _gainHtml("SPY", gSpyI)
+        + (liveTail ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
     } else { $("stockRange").textContent = "loading…"; }
   } else {
     let gS = null;                                                     // the header gain covers exactly the bars the pane draws: first -> last close of the shown bar space over the window
@@ -4961,10 +4964,11 @@ $("search").addEventListener("keydown", e => {
 
 // --- drawdown timeline ribbon (data-driven shading + click-to-jump) ---
 const tl = $("timeline");
-const dateIdx = ds => {
+const dateIdx = ds => {                            // UI SNAP: "which day should this click/band land on" — nearest-known is the intent, incl. clamping past the edge
   for (let k = 0; k < dates.length; k++) { if (dates[k] >= ds) { return k; } }
   return dates.length - 1;
 };
+const dateIdxStrict = ds => (dates.length && ds > dates[dates.length - 1]) ? null : dateIdx(ds);   // DATA: "which day IS this" — a date past the settled calendar is unknown (null), never the last day wearing today's date
 // drawdown bands (from the server-computed D.drawdowns) are drawn in boot(), after `dates` loads
 const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk);
 tl.addEventListener("click", e => {

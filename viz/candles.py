@@ -296,8 +296,16 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
             _attach_flow(out, bars, keyf, ticker, start, end, progress)
         return out
     if res in INTRA_RES:
-        if not (start and end):
-            raise ValueError("intraday candles need an explicit start+end window")
+        if not start:
+            raise ValueError("intraday candles need an explicit start")
+        if not end:
+            # exists". bars_range already overlays today's not-yet-settled minutes whenever the window
+            # reaches today (today_rows: 15-min-delayed feed, 30s cache, never written to the store), and
+            # outside trading hours nothing new exists so the answer is simply the settled tail — no
+            # market-open test anywhere. The default is today on the session's OWN clock (ET, never the
+            # server's local date: from Japan the local date is already tomorrow mid-session). One default
+            # HERE covers /candles, /indicators and /profile alike — they all compute over this function.
+            end = pm._et_now().date().isoformat()
         return intraday_candles(ticker, res, start, end, eth, progress)   # off-exchange is a per-day concept, not per intraday bar
     raise ValueError(f"candles(): unknown res {res!r}")
 

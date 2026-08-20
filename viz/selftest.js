@@ -599,6 +599,53 @@
   });
 
 
+  // bound (the server answers through the latest bar it has — today's 15-min-delayed minutes included), and
+  // a bar past the settled calendar belongs to NO global day: day-indexed overlays stop at the settled
+  // prefix instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday's
+  // markers onto today's bars), and the range line SAYS the window is live. Rigged: the fetch is intercepted
+  // and three fake bars dated past the calendar are appended, so the check is market-state-independent.
+  await step("live edge: unbounded ask, day-blind tail, said out loud", async () => {
+    const wasTk = selectedTicker, realFetch = window.fetch;
+    const fresh = stocks.length ? stocks[Math.floor(stocks.length / 2)].t : "SPY";
+    const urls = []; let bv = null, range = "";
+    try {
+      window.fetch = function (u) {
+        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + fresh) > 0 && u.indexOf("res=5m") > 0) {
+          urls.push(u);
+          return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
+            if (d && d.candles && d.candles.length) {
+              const last = d.candles[d.candles.length - 1];
+              for (let k = 1; k <= 3; k++) {                                   // three bars dated past the settled calendar (ET date of t decides: +k days)
+                d.candles.push({ ...last, key: "2099-01-0" + k + "#42", t: last.t + k * 86400000, label: "liveRig " + k });
+              }
+            }
+            return { json: async () => d };                                    // duck: lazyStore only calls r.json()
+          });
+        }
+        return realFetch.apply(this, arguments);
+      };
+      exitSectors(); selectedTicker = fresh; _dockOpen.chart = true; _stockKey = ""; paint();
+      const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "1D");
+      click(btn); paint();                                                     // the real control: 1D period = live anchor, 5m bars
+      await until(() => _intra && _intra.bv && _intra.bv.dateIndexOf(_intra.bv.n - 1) == null, 20000);
+      paint();
+      bv = _intra && _intra.bv; range = $("stockRange").textContent;
+    } finally {
+      window.fetch = realFetch;
+      for (const k in _candleS.map) { if (k.indexOf(fresh + "|5m|") === 0 || k.indexOf("SPY|5m|") === 0) { delete _candleS.map[k]; } }   // purge the poisoned entries
+      _intra = null; selectedTicker = wasTk; _stockKey = ""; setView({ anchor: "live", span: 251, res: "1D" });
+    }
+    const askedLive = urls.length > 0 && urls.every(u => u.indexOf("end=") < 0);
+    const tailBlind = !!bv && bv.dateIndexOf(bv.n - 1) == null && bv.dateIndexOf(0) != null;
+    const settledLast = !!bv && barIndexOf(bv, dates.length - 1, false) < bv.n - 3;   // no day query can land on the 3 rigged live bars
+    const said = /today LIVE \(15-min delayed\)/.test(range);
+    log(askedLive && tailBlind && settledLast && said, "live edge: unbounded ask, day-blind tail, said out loud",
+        (askedLive ? "asked with no end bound" : "URL STILL BOUNDED: " + (urls[0] || "no request seen").slice(0, 90))
+        + (tailBlind ? " · rigged tail carries no day index" : " · TAIL HAS A DAY INDEX (would borrow settled facts)")
+        + (settledLast ? " · day queries stop at the settled prefix" : " · A DAY QUERY LANDED ON A LIVE BAR")
+        + (said ? " · range says LIVE" : " · range SILENT about live: \"" + range.slice(-60) + "\""));
+  });
+
   // 15 — earnLine doctrine: every absence EXPLAINED (rigged records with known-by-construction output).
   // These are the exact failure modes that shipped as real incidents: a naked marker reading as
   // "earnings missing" (NOW), a silent P/E gap on a loss-maker (BE), a split-mixed TTM (NOW/BKNG).
