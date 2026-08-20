@@ -599,6 +599,21 @@
   });
 
 
+  // state, the strategy the PANEL's — the old handler nulled selectedTicker on every non-signal pick, so
+  // the chart blanked to SPY. Window/period were already kept; now the NAME is too.
+  await step("strategy pick: the charted stock stays charted", async () => {
+    const wasTk = selectedTicker, wasSk = $("strategy").value;
+    exitSectors(); selectedTicker = stocks.length ? stocks[0].t : "SPY"; _dockOpen.chart = true; paint();
+    const pinned = selectedTicker;
+    if (!panelOpen) { click($("dockStrat")); paint(); }
+    $("strategy").value = "topcap"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const kept = selectedTicker === pinned;
+    $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    selectedTicker = wasTk; _stockKey = ""; paint();
+    log(kept, "strategy pick: the charted stock stays charted",
+        kept ? `${pinned} stayed pinned through a strategy change` : `PIN CLEARED: ${pinned} -> ${selectedTicker}`);
+  });
+
   // bound (the server answers through the latest bar it has — today's 15-min-delayed minutes included), and
   // a bar past the settled calendar belongs to NO global day: day-indexed overlays stop at the settled
   // prefix instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday's
@@ -720,7 +735,7 @@
     const wasOwn = $("ownMode").value, wasView = stockView ? { a: stockView.a, b: stockView.b } : null;
     const wasSel = selectedTicker;                               // LEAVE AS FOUND: charting a different name here left the Fundamentals check fetching
     let tk = selectedTicker || _shownStock;                      // uncached XBRL for a stock the suite never opened, so its memo legitimately rebuilt
-    if (!tk || !INSTR[tk] || INSTR[tk].synth) {                  // every render and it failed twice. earlier checks (sectors view) clear the selection —
+    if (!tk || !INSTR[tk] || INSTR[tk].synth || INSTR[tk].extra) {   // every render and it failed twice. earlier checks (sectors view) clear the selection — and a WATCHLIST EXTRA (a non-S&P name like AAOI) inherited from a chip-click check has no ÷cluster lens: the check owns its subject, an S&P member —
       const cand = stocks.find(x => x.first === 0);            // open one through the REAL search box rather than assuming, and pick a FULL-HISTORY member (first = the record's first day, metadata)
       if (cand) {
         $("search").value = cand.t;
