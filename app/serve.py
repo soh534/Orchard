@@ -1,6 +1,6 @@
 """Local server that auto-syncs the market-explorer data on every page load.
 
-Open via launch.bat (or run `python viz/serve.py --open`). Each load/refresh of
+Open via launch.bat (or run `python app/serve.py --open`). Each load/refresh of
 http://localhost:8765 kicks refresh.main() FIRST — non-blocking: it starts the data
 worker if none runs and writes the derived status — then serves index.html; the page fetches everything it shows from this server's
 endpoints (/members, /candles, /derive, /backtest ...) over .local/derived/dataset.bin, which the
@@ -1023,6 +1023,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # The actual versioned page load triggers a sync; asset requests (the
         # viz/*.js scripts, favicon) are served straight. refresh() is cheap when data is current; the
         # lock serializes concurrent loads during a genuine refetch.
+        if self.path.startswith("/subsectors.json"):
+            # the curated map lives in library/data (its ONE home); the static handler below only serves
+            # files beside serve.py, and the browser's boot fetch has a silent {} fallback — found 2026-08-23
+            # when the restructure moved the file and every subsector consumer (own:rall's f3, rsub, subavg,
+            # the client labels) quietly degraded rather than failing. Parity caught it (use3 false).
+            self._reply((HERE.parent / "library" / "data" / "subsectors.json").read_bytes(), code=200)
+            return
         if self.path.startswith("/index.html"):
             with _refresh_lock:
                 try:

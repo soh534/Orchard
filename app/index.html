@@ -3,7 +3,7 @@
 <title>Orchard</title>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <!-- data.js RETIRED: the app boots by querying the server (/members for the universe's membership + metadata, /drawdowns; every price fact is served — /candles, /derive, /backtest…) — see boot() at the bottom of the main script. -->
-<!-- curated subsector peer groups (GICS depth): viz/subsectors.json — ONE source, read by the browser (boot) and the server (the residual/composite indicators) -->
+<!-- curated subsector peer groups (GICS depth): library/data/subsectors.json — ONE source, read by the browser (boot) and the server (the residual/composite indicators) -->
 
 <style>
   :root { color-scheme: dark; }
@@ -212,7 +212,7 @@
   <span id="monBrk" style="flex-basis:100%;height:0;display:none"></span><!-- flex line-break: the monitor list gets its own row under the watchlist; both hidden while the list is empty -->
   <div class="grp clps" id="monGrp" style="display:none">
     <label style="color:#e8963a">monitor</label>
-    <span id="monitorlist" title="monitor — a SECOND saved list (researchv2/monitor.txt): names you're stalking for an entry, separate from the watchlist; click to chart. Add/remove with the chart header's 👁 button (chips have no delete — misclick-safe)."></span>
+    <span id="monitorlist" title="monitor — a SECOND saved list (library/data/monitor.txt): names you're stalking for an entry, separate from the watchlist; click to chart. Add/remove with the chart header's 👁 button (chips have no delete — misclick-safe)."></span>
   </div>
   <div class="grp muted" id="status"></div>
 </div>
@@ -347,9 +347,9 @@
    </div>
    <div class="hrow">
     <span id="stockFollow"></span>
-    <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
-    <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
-    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (viz/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
+    <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
+    <button id="monAdd" style="display:none;color:#ffa94d" title="add this name to the monitor list — library/data/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures.">👁 monitor</button>
+    <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rall">÷ all (β)</option><option value="rclu">÷ cluster (PIT)</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
@@ -1379,12 +1379,12 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else if (d.key === "streak") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [0] } }); }
     else if (IND_RESID.has(d.key)) {                 // two honest forms: RATIO (the relationship's level, parameter-free) or ROLL (rolling n-bar out/underperformance in %, zero-anchored)
       const roll = d.mode === "roll", arr = C[r.spec] || [], any = arr.some(v => v != null);
-      const nm = name + (roll ? " · roll " + residRollN(d) + " bars, %" : (d.key === "rbeta" ? " (β-residual)" : "")) + (any ? "" : (d.key === "rsub" ? " · no curated subsector (viz/subsectors.json)" : " · n/a"));   // indLabel already says "ratio" in ratio mode
+      const nm = name + (roll ? " · roll " + residRollN(d) + " bars, %" : (d.key === "rbeta" ? " (β-residual)" : "")) + (any ? "" : (d.key === "rsub" ? " · no curated subsector (library/data/subsectors.json)" : " · n/a"));   // indLabel already says "ratio" in ratio mode
       panes.push({ d, opts: { lines: [{ name: nm, arr, color: d.color, w: 1.2 }], refs: roll ? [0] : null } });
     }
     else if (IND_COMPOSITE.has(d.key)) {             // the composite ITSELF (×since dataset start, 1.0 = start) or a cascade rung (sector÷SPY, subsector÷sector)
       const arr = C[r.spec] || [], any = arr.some(v => v != null), avg = d.key === "secavg" || d.key === "subavg";
-      const nm = name + (any ? (avg ? " · ×since dataset start" : "") : ((d.key === "subavg" || d.key === "subsec") ? " · no curated subsector (viz/subsectors.json)" : " · n/a"));
+      const nm = name + (any ? (avg ? " · ×since dataset start" : "") : ((d.key === "subavg" || d.key === "subsec") ? " · no curated subsector (library/data/subsectors.json)" : " · n/a"));
       panes.push({ d, opts: { lines: [{ name: nm, arr, color: d.color, w: 1.2 }], refs: avg ? [1] : null } });
     }
     else if (d.key === "deriv") {                    // change per BAR of the source's column around a zero line; a fanned source (MACD) differences its histogram
@@ -2665,16 +2665,16 @@ function drawStock(t, i, a, b, legs, adds) {
     const wa = $("watchAdd");
     wa.dataset.tk = t; wa.dataset.mode = _persisted ? "remove" : "add";
     wa.textContent = _persisted ? "★ remove" : "☆ watchlist";
-    wa.title = _persisted ? ("remove " + t + " from the watchlist (researchv2/watchlist.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
-                          : "add this name to the watchlist — EVERY name (S&P member or not) is appended to researchv2/watchlist.txt: permanent, port-independent, git-synced across machines. Failures are loud (NOT SAVED), never a silent local-only save.";
+    wa.title = _persisted ? ("remove " + t + " from the watchlist (library/data/watchlist.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
+                          : "add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, git-synced across machines. Failures are loud (NOT SAVED), never a silent local-only save.";
   }
   $("monAdd").style.display = _canWatch ? "" : "none";
   if (_canWatch) {                                   // the monitor list gets the same misclick-safe header toggle as the watchlist
     const ma = $("monAdd"), _onMon = _permMon.has(t);
     ma.dataset.tk = t; ma.dataset.mode = _onMon ? "remove" : "add";
     ma.textContent = _onMon ? "👁 unmonitor" : "👁 monitor";
-    ma.title = _onMon ? ("remove " + t + " from the monitor list (researchv2/monitor.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
-                      : "add this name to the monitor list — researchv2/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures (NOT SAVED), never a silent local-only save.";
+    ma.title = _onMon ? ("remove " + t + " from the monitor list (library/data/monitor.txt) — deliberate, in the chart header, so a stray click on a chip can never delete anything")
+                      : "add this name to the monitor list — library/data/monitor.txt: names you're stalking for an entry, separate from the watchlist; permanent, git-synced, loud failures (NOT SAVED), never a silent local-only save.";
   }
   const sw = stockWindow(a, b), sa = sw.a, sb = sw.b; _ssa = sa; _ssb = sb;   // the visible window (period buttons / drag / wheel, or default)
   const vm = $("viewMode").value;                // interval: "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday (read above, with the lens)

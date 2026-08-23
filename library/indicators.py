@@ -991,7 +991,7 @@ def _run(spec, bars):
 # unknown, never fabricated (the machine carries).
 import json as _json
 from pathlib import Path as _Path
-_SUBS = _Path(__file__).resolve().parent / "subsectors.json"   # ONE curated map, the browser loads the same file at boot
+_SUBS = _Path(__file__).resolve().parent / "data" / "subsectors.json"   # ONE curated map (library/data/ since the 2026-08-23 restructure); the browser loads the SAME file at boot via serve.py's /subsectors.json route — one home, two readers
 
 
 def subsector_map(groups):
