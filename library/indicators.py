@@ -18,7 +18,9 @@ Every indicator is a streaming STATE MACHINE (step(bar) -> value); the unit only
 it eats. That is what makes the two units, the partial-session extension and warm-up one code path.
 
 Spec grammar: `name:params unit` — "ema:20b", "ema:200d", "sma:50d", "rsi:14b", "atr:14d",
-"macd:12,26,9b". Output column names are the specs (macd fans out to spec+":line|sig|hist").
+"macd:12,26,9b". Output column names are the specs (macd fans out to spec+":line|sig|hist";
+spectrum — the EMA spectrum, its param = the MAX period — fans to spec+":<period>" for every
+period in its geometric ladder, so the column SET follows the param, not the name).
 Formulas replicate the browser's (emaSeries/smaSeries/rsiSeries/atrSeries/macdSeries — the parity
 targets): EMA seeded by the SMA of the first p values, gaps carry the last value; Wilder RSI seeded on
 the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD = EMA(f)-EMA(s),
@@ -55,6 +57,37 @@ class EMA:
             return self.e
         self.e = v * self.k + self.e * (1 - self.k)
         return self.e
+
+
+def spectrum_periods(n, k=20):
+    """The family `spectrum:N` fans into: ~k periods from 2 to N, geometrically spaced (dense at the
+    short end where neighbouring EMAs actually differ, sparse at the long end where they barely do),
+    deduplicated, ending exactly at N. The ladder is the SERVER's decision — the client asks for a
+    max and draws what comes back."""
+    n = int(n)
+    if n <= 2:
+        return [max(1, n)]
+    out = {2, n}
+    r = (n / 2.0) ** (1.0 / (k - 1))
+    v = 2.0
+    for _ in range(k - 2):
+        v *= r
+        out.add(int(round(v)))
+    return sorted(out)
+
+
+class SPECTRUM:
+    """The EMA spectrum: one EMA per period in the geometric ladder up to the spec's max, stepped in
+    lockstep — the value is a dict keyed by period (the fan columns). ONE machine, so the b/d units,
+    warm-up and the intraday partial-session path treat the whole family exactly like any single EMA."""
+    def __init__(self, periods):
+        self.ms = [(p, EMA(p)) for p in periods]
+
+    def copy(self):
+        o = SPECTRUM([]); o.ms = [(p, m.copy()) for p, m in self.ms]; return o
+
+    def step(self, v):
+        return {str(p): m.step(v) for p, m in self.ms}
 
 
 class SMA:
@@ -907,6 +940,8 @@ BENCH_NEEDS = {"rspy": ("spy", None), "rbeta": ("spy", None), "rsec": ("sec", No
 # name -> (constructor(params) , input: "c" (close) | "bar" (o/h/l/c/v/vw dict), fan-out keys or None)
 REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
+    "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
+                 lambda ps: tuple(str(p) for p in spectrum_periods(int(ps[0])))),   # the EMA spectrum: param = MAX period; fan keys follow the params (a callable fan, resolved at emission)
     "sma":   (lambda ps: SMA(int(ps[0])), "c", None),
     "wma":   (lambda ps: WMA(int(ps[0])), "c", None),
     "hull":  (lambda ps: HULL(int(ps[0])), "c", None),
@@ -1221,6 +1256,8 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             marks[spec], shades[spec], rays[spec], ribbon[spec], meta[spec] = r["marks"], r["shades"], r["rays"], r["ribbon"], r["meta"]
             continue
         _ctor, _kind, fan = REGISTRY[name]
+        if callable(fan):                                # a param-dependent fan (the spectrum): the column set derives from the spec's own params
+            fan = fan(ps)
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
             k1, k2 = BENCH_NEEDS[name]
             comp = lambda k: k in ("sec", "sub")
@@ -1395,6 +1432,12 @@ def _selftest():
     v = _day_based("atr:2d", intra, "5m", [dict(s, o=s["c"], h=s["c"] + 1, l=s["c"] - 1) for s in sessions])
     chk("5m: ATR(2d) partial day uses the RUNNING high/low, prev close = last completed session", v == [7.0, 11.5], str(v))
     v = _day_based("ema:2d", intra, "5m", sessions);      chk("intraday day-based never sees the day's final close", all(x is not None for x in v) and v[0] != v[1])
+    ps = spectrum_periods(200);                           chk("spectrum ladder: 2..200 geometric, ~20 lines, strictly increasing", ps[0] == 2 and ps[-1] == 200 and 18 <= len(ps) <= 21 and all(x < y for x, y in zip(ps, ps[1:])), str(ps))
+    chk("spectrum ladder: tiny maxes stay honest", spectrum_periods(2) == [2] and spectrum_periods(3) == [2, 3] and spectrum_periods(1) == [1])
+    b6 = bars([1, 2, 3, 4, 5, 6])
+    v = _run("spectrum:5b", b6)
+    chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2b", b6) and [x["5"] for x in v] == _run("ema:5b", b6), str(v[-1]))
+    fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder", fan == ("2", "3", "4", "5"), str(fan))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
