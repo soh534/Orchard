@@ -8,9 +8,6 @@ import json
 import sys
 from pathlib import Path
 
-_RESEARCH = Path(__file__).resolve().parent.parent / "researchv2"   # paths / earnings / edgar_fin live here
-if str(_RESEARCH) not in sys.path:
-    sys.path.insert(0, str(_RESEARCH))
 from paths import CACHE_ROOT
 
 

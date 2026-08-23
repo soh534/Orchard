@@ -28,6 +28,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
         pass
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
@@ -321,7 +322,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             tk = (q.get("add") or [""])[0].strip().upper()
             rm = (q.get("remove") or [""])[0].strip().upper()
             fn = "watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt"
-            wf = HERE.parent / "researchv2" / fn
+            wf = HERE.parent / "library" / "data" / fn
             if rm and re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", rm):     # remove: rewrite without that name (comments kept)
                 lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
                 kept = [l for l in lines if l.split("#", 1)[0].strip().upper() != rm]
@@ -819,7 +820,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # The live saved lists — watchlist.txt (every watched name) / monitor.txt (stalking an
         # entry). The viz syncs from these at load so a just-added name shows without a rebuild.
         if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
-            wf = HERE.parent / "researchv2" / ("watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt")
+            wf = HERE.parent / "library" / "data" / ("watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt")
             names = []
             if wf.exists():
                 for l in wf.read_text(encoding="utf-8").splitlines():
@@ -896,7 +897,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         seen_ipo.add(tk)
                         ipos.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"),
                                      "status": (r.get("ipo_status") or "").lower(), "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
-                    wf = HERE.parent / "researchv2" / "watchlist.txt"
+                    wf = HERE.parent / "library" / "data" / "watchlist.txt"
                     names = sorted({l.split("#", 1)[0].strip().upper() for l in wf.read_text(encoding="utf-8").splitlines()
                                     if l.split("#", 1)[0].strip()}) if wf.exists() else []
                     divs = []
@@ -1326,7 +1327,7 @@ def _supervise():
     print(f"Orchard supervisor (pid {os.getpid()}) -> worker on http://localhost:{PORT}/  (auto-reloads on code change; Ctrl-C to stop)")
     def _src_snap():                                   # every .py under the repo's viz/ + researchv2/: the code the worker runs on
         d = {}
-        for sub in ("viz", "researchv2"):
+        for sub in ("app", "library"):
             for f in (me.parent.parent / sub).glob("*.py"):
                 try:
                     d[f] = f.stat().st_mtime_ns

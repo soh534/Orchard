@@ -44,9 +44,6 @@ PAIR_CUT = 0.38
 CLU_MIN_OVERLAP = 30
 W126 = 126                      # JS 921 `const W = 126` — the r126 window (numerically LENS_LOOK, named apart as the JS names it)
 
-_RESEARCH = E.HERE.parent / "researchv2"                                     # `paths` lives there (the local root follows ORCHARD_LOCAL)
-if str(_RESEARCH) not in sys.path:
-    sys.path.insert(0, str(_RESEARCH))
 from paths import DERIVED
 CACHE_DIR = DERIVED / "strategy"                    # .local/derived: disposable, rebuilt from the store
 DISK_CACHE = True               # the selftest's rigs flip this off; production keeps the core on disk

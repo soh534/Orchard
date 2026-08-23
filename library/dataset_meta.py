@@ -20,7 +20,7 @@ from paths import EARN, QUARTERS, fact_file
 ET = ZoneInfo("America/New_York")               # earnings acceptanceDateTime is UTC; the 4pm close cutoff is Eastern
 HERE = Path(__file__).resolve().parent
 START = "2018-01-01"
-WATCHLIST = HERE / "watchlist.txt"              # tracked in git (syncs across machines), unlike the local data
+WATCHLIST = HERE / "data" / "watchlist.txt"              # tracked in git (syncs across machines), unlike the local data
 
 # --- Reused-ticker / entity-splice repairs (from the 2026-07 reality-twist audit) ---
 # Some S&P symbols were REUSED across a rename or reverse-merger, so Polygon's

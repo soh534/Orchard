@@ -668,6 +668,10 @@
   await step("forming daily bar: shown at the live edge, invisible to day queries", async () => {
     const wasTk = selectedTicker, realFetch = window.fetch;
     const fresh = INSTR["ADBE"] ? "ADBE" : "SPY";   // a CURRENT member: the day-query assert compares against the calendar's last day, which a delisted name's series never reaches (the first draw picked ESRX, dead since 2018)
+    const be = $("bktEnd"), wasBe = be.value;       // AND the check owns its WINDOW: "shown at the live edge" is only
+    be.value = dates.length - 1;                    // meaningful when the window ENDS at the live edge, and an earlier
+    be.dispatchEvent(new Event("change", { bubbles: true }));   // check may have left the panel's end short (it did — this
+    paint();                                        // failed on a Sunday, when no REAL forming bar was masking the gap)
     let bv = null, range = "", rangeAnch = "";
     try {
       window.fetch = function (u) {
@@ -694,7 +698,9 @@
     } finally {
       window.fetch = realFetch;
       for (const k in _candleS.map) { if (k.indexOf(fresh + "|1D") === 0) { delete _candleS.map[k]; } }
-      _shownBv = null; selectedTicker = wasTk; stockView = null; _stockKey = ""; setView({ anchor: "live", span: 251, res: "1D" });
+      _shownBv = null; selectedTicker = wasTk; stockView = null; _stockKey = "";
+      be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true }));
+      setView({ anchor: "live", span: 251, res: "1D" });
     }
     const tailShown = !!bv && windowToBars(bv, Math.max(0, dates.length - 126), dates.length - 1).b === bv.n - 1;
     const bi = bv ? barIndexOf(bv, dates.length - 1, false) : -1, bc = bv ? barContaining(bv, dates.length - 1) : -1;   // mid-session the REAL server appends its own forming bar under the rigged one — assert the PROPERTY (a day query lands on the settled day), not a hard position

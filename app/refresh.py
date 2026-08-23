@@ -33,12 +33,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DS_BUILDER = ROOT / "researchv2" / "build_dataset.py"
+DS_BUILDER = ROOT / "library" / "build_dataset.py"
 DS_BIN = None                                  # set below: the dataset lives in .local/derived (paths.DATASET_BIN)
 STATUS = HERE / ".data_status.json"            # the derived status, surfaced to the browser (/datastatus)
 AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit_data.run)
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
-sys.path.insert(0, str(ROOT / "researchv2"))   # ingest / build_dataset / audit_data live there
+sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 from paths import DATASET_BIN as DS_BIN            # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)

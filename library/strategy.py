@@ -385,14 +385,24 @@ _BLOB = {}
 
 
 def replay_blob(name):
-    """viz/breakout_trades.js / viz/dvolspike_green_trades.js are `window.X = {...}` blobs: read the JSON."""
+    """A study's replay blob (`window.X = {...}`) beside this module: read the JSON out of it.
+
+    A MISSING BLOB IS SAID OUT LOUD, not rendered as a flat line. These strategies are replays of
+    concluded studies — without the study's trade list there is no strategy, and returning None made
+    the panel draw equity 1.0 forever, which reads as "this strategy earned nothing" rather than
+    "this strategy's data is absent" (unknown is not zero — the standing law).
+    2026-08-23: breakout_trades.js was lost when the old viz/ folder was deleted during the
+    app/library split; it was gitignored, never tracked, and nothing in the repo regenerates it.
+    dvolspike_green_trades.js is regenerable: prototyping/dvolspike_green_study.py --emit-trades."""
     if name in _BLOB:
         return _BLOB[name]
     f = HERE / name
-    obj = None
-    if f.exists():
-        txt = f.read_text(encoding="utf-8")
-        obj = json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))
+    if not f.exists():
+        raise FileNotFoundError(
+            f"the replay blob {name} is not beside library/strategy.py. This strategy replays a "
+            f"concluded study and cannot run without that study's trade list.")
+    txt = f.read_text(encoding="utf-8")
+    obj = json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))
     _BLOB[name] = obj
     return obj
 

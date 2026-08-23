@@ -29,7 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-OUT = ROOT / "viz" / ".data_audit.json"
+OUT = ROOT / "app" / ".data_audit.json"
 
 
 # Adjudicated continuity events: every splice-signature jump the audit flags must be judged ONCE —

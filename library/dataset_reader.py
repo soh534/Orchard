@@ -20,13 +20,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VIZ = ROOT / "viz"
-if str(VIZ) not in sys.path:
-    sys.path.insert(0, str(VIZ))
-if str(ROOT / "researchv2") not in sys.path:
-    sys.path.insert(0, str(ROOT / "researchv2"))
 
-import strategy as engine                       # noqa: E402  (viz/strategy.py: universe(), raw_rec())
+import strategy as engine                       # noqa: E402  (library/strategy.py: universe(), raw_rec()) -- a sibling now
 import dataset_query as dq                      # noqa: E402
 import derivations                              # noqa: E402  (spy drawdown bands)
 import dataset_meta as dm                       # noqa: E402  (the watchlist)

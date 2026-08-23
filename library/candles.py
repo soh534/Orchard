@@ -23,9 +23,6 @@ import numpy as np
 
 import dataset_query as dq
 
-_RESEARCH = Path(__file__).resolve().parent.parent / "researchv2"   # polygon_minute (+ its `paths`) live here
-if str(_RESEARCH) not in sys.path:
-    sys.path.insert(0, str(_RESEARCH))
 import polygon_minute as pm
 
 _EPOCH = dt.date(1970, 1, 1)
