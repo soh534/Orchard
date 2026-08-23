@@ -1,8 +1,8 @@
 # Orchard
 
-Stock market analyzer and trading research. You plant capital instead of seeds;
-pruning — cutting losers early — is the discipline that keeps the healthy trees
-fed. The architecture discipline throughout: pure decision layers validated by
+Stock market analyzer and trading research.
+
+The architecture discipline throughout: pure decision layers validated by
 simulation before touching reality, verify-don't-assume, crash-safe state,
 flight-recorder observability.
 
