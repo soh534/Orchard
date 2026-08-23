@@ -60,9 +60,6 @@ CMV_COLORS_N = 8                            # len(CMV_COLORS): at most eight nam
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 PIT_LOOK, PIT_STRIDE = LENS_LOOK, LENS_STRIDE
 
-_RESEARCH = E.HERE.parent / "researchv2"                                     # `paths` lives there (the local root follows ORCHARD_LOCAL)
-if str(_RESEARCH) not in sys.path:
-    sys.path.insert(0, str(_RESEARCH))
 from paths import DERIVED
 CACHE_DIR = DERIVED / "comove"                      # .local/derived: disposable, rebuilt from the store
 DISK_CACHE = True                           # the rigs flip this off

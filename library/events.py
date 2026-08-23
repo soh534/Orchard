@@ -26,7 +26,7 @@ import dataset_query as dq
 import fundq
 import polygon_minute as pm
 
-MACRO_JSON = Path(__file__).resolve().parent / "macro.json"
+MACRO_JSON = Path(__file__).resolve().parent / "data" / "macro.json"
 
 
 def _et_ms(d, hh, mm):

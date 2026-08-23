@@ -20,9 +20,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-_RESEARCH = Path(__file__).resolve().parent.parent / "researchv2"   # dataset_meta (the display-sector derivation) lives here
-if str(_RESEARCH) not in sys.path:
-    sys.path.insert(0, str(_RESEARCH))
 import dataset_meta as _dm
 
 HERE = Path(__file__).resolve().parent

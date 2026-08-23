@@ -242,7 +242,7 @@ def ensure_members_mirror(root=None):
     import hashlib
     import shutil
     root = Path(root or DAYS)
-    src = Path(__file__).resolve().parent.parent / "data"
+    src = Path(__file__).resolve().parent / "data"
     dst = root.parent / "cache" / "members" if root != Path(DAYS) else MEMBERS
     dst.mkdir(parents=True, exist_ok=True)
     meta = _read_json(dst / "meta.json", {})
