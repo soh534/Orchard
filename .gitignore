@@ -20,7 +20,7 @@ secrets.json
 # Local private data (e.g. exported conversations) -- never in git
 .local/
 
-# Market data cache -- regenerable via run_backtest.py --fetch
+# Legacy research data (EDGAR cache, old parquet studies) -- per-machine, never in git
 data/
 # ...but the CURATED S&P membership + GICS history is NOT regenerable ("the one source nobody
 # sells") and now lives with the code that reads it, tracked:
