@@ -8,7 +8,7 @@ matrix U (the SAME S&P point-in-time slice the browser decodes from /universe?se
 the umask, mirrored value for value: int/scale in double, NULL -> None, mfm from h/l/c). No I/O in a strategy.
 
 Parity target: viz/index.html's engine block (decisions / backtest / applyExits / holdRet / atrSeries /
-drawdownTracks / tradeLegs / basketLegs / replayWeights / replayLegs / ledger / STRATEGIES) — the in-page
+drawdownTracks / tradeLegs / basketLegs / ledger / STRATEGIES) — the in-page
 parity check (/?parity=1, "engine") runs the JS on the identical inputs and asserts eq/legs/ledger agree to
 machine epsilon; ledger.resid == 0 is the built-in reconciliation invariant.
 """
@@ -380,89 +380,6 @@ def basket_legs(U, held, a, b, PF, fills):
     return legs
 
 
-# ---------------------------------------------------------------- study replays ------------------------
-_BLOB = {}
-
-
-def replay_blob(name):
-    """A study's replay blob (`window.X = {...}`) beside this module: read the JSON out of it.
-
-    A MISSING BLOB IS SAID OUT LOUD, not rendered as a flat line. These strategies are replays of
-    concluded studies — without the study's trade list there is no strategy, and returning None made
-    the panel draw equity 1.0 forever, which reads as "this strategy earned nothing" rather than
-    "this strategy's data is absent" (unknown is not zero — the standing law).
-    2026-08-23: breakout_trades.js was lost when the old viz/ folder was deleted during the
-    app/library split; it was gitignored, never tracked, and nothing in the repo regenerates it.
-    dvolspike_green_trades.js is regenerable: prototyping/dvolspike_green_study.py --emit-trades."""
-    if name in _BLOB:
-        return _BLOB[name]
-    f = HERE / name
-    if not f.exists():
-        raise FileNotFoundError(
-            f"the replay blob {name} is not beside library/strategy.py. This strategy replays a "
-            f"concluded study and cannot run without that study's trade list.")
-    txt = f.read_text(encoding="utf-8")
-    obj = json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))
-    _BLOB[name] = obj
-    return obj
-
-
-def replay_weights(U, BT):
-    dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
-    if not BT or not BT.get("trades"):
-        return Decide(lambda i: CASH)
-    DI = {d: i for i, d in enumerate(dates)}
-    wts = [None] * N; entriesAt = {}; exitsAt = {}
-    for tr in BT["trades"]:
-        e = DI.get(tr["entryDate"])
-        if e is None:
-            continue
-        x = DI.get(tr["exitDate"]) if tr.get("exitDate") is not None else None
-        entriesAt.setdefault(e, []).append(tr)
-        exitsAt.setdefault(N - 1 if x is None else x, []).append(tr)
-    cash = 1.0; eq = 1.0; pos = {}
-    for j in range(N):
-        for tr in exitsAt.get(j, []):
-            key = tr["ticker"] + "|" + tr["entryDate"]; p = pos.get(key)
-            if p is not None:
-                cash += p["shares"] * tr["exitPx"]; del pos[key]
-        for tr in entriesAt.get(j, []):
-            dollars = tr["weight"] * eq
-            pos[tr["ticker"] + "|" + tr["entryDate"]] = {"tk": tr["ticker"], "shares": dollars / tr["entryPx"]}
-            cash -= dollars
-        mv = 0.0; w = {}
-        for p in pos.values():
-            inst = INSTR.get(p["tk"]); px = inst["px"][j] if (inst is not None and inst.get("px") is not None) else None
-            if px is not None:
-                v = p["shares"] * px; mv += v; w[p["tk"]] = w.get(p["tk"], 0.0) + v
-        eq = cash + mv
-        if mv > 0 and eq > 0:
-            for tk in w:
-                w[tk] /= eq
-            wts[j] = w
-    return Decide(lambda i: wts[i] if wts[i] is not None else CASH)
-
-
-def replay_legs(U, BT, a, b):
-    dates, INSTR = U["dates"], U["INSTR"]
-    if not BT or not BT.get("trades"):
-        return []
-    DI = {d: i for i, d in enumerate(dates)}; legs = []
-    for tr in BT["trades"]:
-        e = DI.get(tr["entryDate"])
-        if e is None or e < a or e > b:
-            continue
-        xi = DI.get(tr["exitDate"]) if tr.get("exitDate") is not None else None
-        isOpen = xi is None or xi > b
-        outIdx = b if isOpen else xi
-        s = INSTR.get(tr["ticker"])
-        outPrice = (s["px"][b] if (s is not None and s.get("px") is not None) else None) if isOpen else tr["exitPx"]
-        legs.append({"ticker": tr["ticker"], "inIdx": e, "inDate": tr["entryDate"], "inPrice": tr["entryPx"], "outIdx": outIdx, "outDate": dates[outIdx], "outPrice": outPrice,
-                     "ret": ((outPrice / tr["entryPx"] - 1) if (tr["entryPx"] > 0 and outPrice is not None) else None) if isOpen else tr.get("ret"), "open": isOpen})
-    legs.sort(key=lambda x: x["inIdx"])
-    return legs
-
-
 # ---------------------------------------------------------------- the strategies -----------------------
 def _flow_prefix(s):
     """Prefix sums of mfm*vol*px (0 where any is missing) — the O(1) window net flow."""
@@ -772,10 +689,6 @@ STRATEGIES = {
     "flowMacdRate": {"usesW": True, "label": "Net-flow + flow-MACD (rate)", "prep": prep_flow_macd_rate, "warmup": lambda W: W},
     "topcap": {"label": "Largest market cap", "prep": prep_topcap},
     "topret": {"usesW": True, "label": "Highest return (window)", "prep": prep_topret, "warmup": lambda W: W},
-    "breakoutReplay": {"label": "breakout study · replay", "basket": True, "replay": "breakout_trades.js", "warmup": lambda W: 0,
-                       "prep": lambda cfg, U: replay_weights(U, replay_blob("breakout_trades.js"))},
-    "dvolGreenReplay": {"label": "green $vol spike · replay", "basket": True, "replay": "dvolspike_green_trades.js", "warmup": lambda W: 0,
-                        "prep": lambda cfg, U: replay_weights(U, replay_blob("dvolspike_green_trades.js"))},
     "emaTrend": {"usesW": True, "label": "EMA trend basket", "basket": True, "knobN": True, "reb": "weekly", "prep": prep_ema_trend, "warmup": lambda W: W + 60},
     "xover": {"usesW": True, "label": "Aggressive EMA crossover", "basket": True, "reb": "event-driven", "prep": prep_xover, "warmup": lambda W: W + 60},
 }
@@ -837,7 +750,7 @@ def backtest(U, cfg):
             for i in range(a, b + 1):
                 spyEq[i] = (so[i] / so[a]) if so[i] is not None else None
     if basket:
-        legs = replay_legs(U, replay_blob(strat["replay"]), a, b) if strat.get("replay") else basket_legs(U, held, a, b, PF, hFills)
+        legs = basket_legs(U, held, a, b, PF, hFills)
     else:
         legs = trade_legs(U, held, a, b, PF, fills)
     return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "fills": hFills, "adds": hAdds, "buyF": hBuyF, "dd": drawdown_tracks(eq, a, b),
@@ -1005,7 +918,7 @@ def metadata():
     out = {}
     for k, st in STRATEGIES.items():
         out[k] = {"label": st.get("label"), "basket": bool(st.get("basket")), "noReb": bool(st.get("noReb")), "fillClose": bool(st.get("fillClose")),
-                  "replay": bool(st.get("replay")), "reb": st.get("reb"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
+                  "reb": st.get("reb"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
                   "warmup": [warmup_of(st, W) for W in (1, 5, 21, 63, 126, 252)],
                   "ind": CHECK_IND[k][0] if k in CHECK_IND else None}
     return out
@@ -1043,11 +956,5 @@ def run(cfg):
     bt["prices"] = {tk: ((U["INSTR"].get(tk) or {}).get("px") or [None] * len(U["dates"]))[cfg["b"]] for tk in names}
     led = ledger(U, bt)
     chk = check_strategy(U, strat, cfg, decisions(U, strat, cfg)["held"])
-    study = None
-    if strat.get("replay"):                                        # a study replay's headline is the STUDY's own verdict — the blob's metadata (stats / windows / judge / sizing), never re-derived from the curve
-        blob = replay_blob(strat["replay"]) or {}
-        trs = blob.get("trades") or []
-        study = {k: v for k, v in blob.items() if k != "trades"}
-        study.update(nTrades=len(trs), firstEntry=trs[0]["entryDate"] if trs else None, lastEntry=trs[-1]["entryDate"] if trs else None)
-    return {"bt": bt, "ledger": led, "check": chk, "study": study, "warmup": cfg["warmup"], "a": cfg["a"], "b": cfg["b"], "label": strat.get("label"),
-            "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "replay", "knobN")}, "reb": strat.get("reb")}
+    return {"bt": bt, "ledger": led, "check": chk, "warmup": cfg["warmup"], "a": cfg["a"], "b": cfg["b"], "label": strat.get("label"),
+            "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}

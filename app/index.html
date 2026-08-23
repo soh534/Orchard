@@ -801,7 +801,7 @@ let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /stra
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
   (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1, own) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
-  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, study: d.study || null, warmup: d.warmup, a: d.a, b: d.b }),
+  d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); });
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
@@ -854,7 +854,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${STRATEGIES[$("strategy").value].replay ? _c.trades + " days invested · trades fixed by the study (no rebalance, no vol-target, no knobs)" : _c.trades + " " + (_basket ? "days holding" + (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "days holding" + (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:#ffb454">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   const _sk = $("strategy").value;
   let _line1;
@@ -864,17 +864,6 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
       ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
-  } else if (_sk === "dvolGreenReplay" && E.study && E.study.windows) {   // headline = the STUDY's own verdict per window (the server sends the study blob's metadata with the replay); the curve is not the result
-    const _B = E.study;
-    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth</b> (judge ${_B.judge}, ${_B.hold}d hold): ` +
-      _B.windows.map(w => `<span title="${w.from} .. ${w.to} &middot; ${w.n} days &middot; ${w.report}">${w.label}: <b>${w.m >= 0 ? "+" : ""}${w.m.toFixed(2)}pp</b> t=${w.t >= 0 ? "+" : ""}${w.t.toFixed(2)} <b style="color:${w.pass ? "#13c08a" : "#ff6b6b"}">${w.pass ? "PASS" : "FAIL"}</b></span>`).join(" &nbsp;&middot;&nbsp; ") +
-      `<div class="muted" style="font-size:10px">${_B.nTrades} trades &middot; ${_B.sizing}.<br>Active ${_B.firstEntry} &rarr; ${_B.lastEntry} &mdash; <b>flat cash outside that span</b>, so a full-history SPY line is not a comparison; zoom to the span to read it. The curve is NOT the result: it rises because the market rose. The edge is curve&nbsp;&minus;&nbsp;SPY, and out-of-sample it is zero.</div></div>`;
-  } else if (_sk === "breakoutReplay" && E.study && E.study.stats) {   // the replay's HEADLINE is the STUDY's own numbers (the drawn curve is a close-basis approximation and must not be read as the result)
-    const st = E.study.stats;
-    _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; <b>study truth:</b> ` +
-      `<span style="color:${st.totalReturn >= 0 ? "#13c08a" : "#f0455a"}">${(st.totalReturn * 100).toFixed(1)}%</span> total · ` +
-      `${(st.CAGR * 100).toFixed(1)}% CAGR · maxDD ${(st.maxDD * 100).toFixed(1)}% · ${st.trades} trades · ${(st.winRate * 100).toFixed(1)}% win` +
-      `<div class="muted" style="font-size:10px">curve below = close-basis replay (approximate); trades &amp; dates are the study's exact fills</div></div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
@@ -4303,7 +4292,7 @@ function render() {
   const isBasket = stratActive && STRATEGIES[sk].basket;
   $("momRow").style.visibility = (isBasket && STRATEGIES[sk].knobN) ? "" : "hidden";   // basket-size select only for the strategies that READ it (mom121/emaTrend) — the frozen composites take no knobs (row space kept: no jitter)
   const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.visibility = (STRATEGIES[sk] && STRATEGIES[sk].volTarget) ? "" : "hidden"; }   // the vol-target checkbox belongs to its OWNER alone
-  $("exitRow").style.visibility = (stratActive && !isBasket && !STRATEGIES[sk].replay) ? "" : "hidden";
+  $("exitRow").style.visibility = (stratActive && !isBasket) ? "" : "hidden";
   if (!stratActive && sk !== "none") { $("strategy").value = "none"; }   // a saved pick the registry no longer knows -> the honest empty state   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
   // EACH WINDOW OWNS ITS SLIDER (2026-08-20): [a,bEnd] is the PANEL's window — it does not bound the map's
@@ -4702,11 +4691,11 @@ function render() {
       $("side").classList.remove("recomputing"); $("sideBusy").textContent = "";   // settled: the dim + the "previous window" line go with it
       _btShownSk = sk;                           // what is DRAWN right now — the next window change keeps it on screen instead of blanking
       updateHUD(E, bEnd);                        // the panel's as-of is ITS OWN window end — never the treemap slider ("the slider is the MAP's
-      if (bt.basket && !STRATEGIES[sk].replay) { // cursor only"; scrubbing the map must not time-travel the holdings). Want history? Move the
+      if (bt.basket) {                           // cursor only"; scrubbing the map must not time-travel the holdings). Want history? Move the
         if (_panelList === "ledger") { if (_listKey !== _btKeyNow + "|led") { renderLedger(E); _listKey = _btKeyNow + "|led"; } }   // panel's end slider — that is what it is for.
         else if (_listKey !== _btKeyNow + "|hold") { renderHoldings(bt, bEnd); _listKey = _btKeyNow + "|hold"; }   // as-of the window end -> cursor-independent, so it can memo like the ledger
       }
-      else if (_listKey !== _btKeyNow) { renderTradeList(bt); _listKey = _btKeyNow; }   // a study replay shows its TRADE LIST — every trade the study took, with the study's own fills
+      else if (_listKey !== _btKeyNow) { renderTradeList(bt); _listKey = _btKeyNow; }   // a basket without a list pick falls back to the plain trade list (the study replays that used to live here were removed 2026-08-23 — their blobs were lost)
       drawChart(bt, bEnd, $("chartLog").checked);
       $("chartLegend").innerHTML = `<i class="cs">— ${sk === "signal" ? "signal" : "strategy"}</i> &nbsp; <i class="cb">— ${_benchLabel}</i>`;
       $("chartHead").firstElementChild.textContent = "equity vs " + _benchLabel;   // title agrees with the benchmark line
