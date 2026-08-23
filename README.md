@@ -2,10 +2,9 @@
 
 Stock market analyzer and trading research. You plant capital instead of seeds;
 pruning — cutting losers early — is the discipline that keeps the healthy trees
-fed. Successor to [Garden](https://github.com/the-owner/orchard2), an Android
-automation framework, from which it inherits its architecture discipline: pure
-decision layers validated by simulation before touching reality, verify-don't-
-assume, crash-safe state, flight-recorder observability.
+fed. The architecture discipline throughout: pure decision layers validated by
+simulation before touching reality, verify-don't-assume, crash-safe state,
+flight-recorder observability.
 
 ## What it is
 
