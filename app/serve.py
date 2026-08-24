@@ -17,7 +17,7 @@ import time
 import webbrowser
 from functools import partial
 from pathlib import Path
-from threading import Lock, Thread, Timer
+from threading import Lock, Thread, Timer, active_count
 
 import refresh   # same directory
 
@@ -90,6 +90,23 @@ def _oauth_ready():
 _ib_client = None                                  # cached OAuth SESSION (not account data): the token handshake is the slow, 504-prone part — reuse it across fetches, rebuild on failure
 
 
+def _ib_discard():
+    """The ONLY way to drop the cached client: stop its keep-alive thread, close its session, THEN
+    forget it. An IbkrClient(use_oauth=True) runs ibind's Tickler — a 60-second keep-alive thread.
+    On 2026-08-24 the bare `_ib_client = None` drop paths leaked 1,382 of them over one
+    failing-gateway morning (2 per 45-second Portfolio poll), each re-handshaking the gateway
+    forever: ~23 cores, machine-wide, invisible. A reference may only be dropped DEAD."""
+    global _ib_client
+    c, _ib_client = _ib_client, None
+    if c is None:
+        return
+    for stop in (lambda: c.stop_tickler(timeout=5), c.close):
+        try:
+            stop()
+        except Exception:
+            pass                                     # a half-dead client must still be droppable; stop_tickler's event alone ends the thread even when the join times out
+
+
 def _ibkr_client(cfg):
     global _ib_client
     if _ib_client is None:
@@ -97,6 +114,7 @@ def _ibkr_client(cfg):
         from ibind.oauth.oauth1a import OAuth1aConfig
         d = HERE.parent / ".local" / "ibkr"
         oc = OAuth1aConfig(
+            maintain_oauth=False,                    # ibind starts the keep-alive INSIDE the constructor, BEFORE the brokerage-session init — a mid-construction failure (the weekend gateway) would leak a running thread nothing references. We start it ourselves, only once construction has fully succeeded.
             access_token=cfg["access_token"],
             access_token_secret=cfg["access_token_secret"],
             consumer_key=cfg["consumer_key"],
@@ -106,6 +124,7 @@ def _ibkr_client(cfg):
             realm=cfg.get("realm", "limited_poa"),
         )
         _ib_client = IbkrClient(use_oauth=True, oauth_config=oc)
+        _ib_client.start_tickler()                   # the object exists and is cached: exactly ONE keep-alive thread, owned here, stopped only by _ib_discard
     return _ib_client
 
 
@@ -122,13 +141,13 @@ def _ibkr_oauth_snapshot(cfg):
         try:
             snap = _ibkr_snapshot_via(_ibkr_client(cfg))
             if attempt == 0 and snap.get("stopsError"):   # HALF-STALE session (nightly-maintenance aftermath): positions answer but the orders snapshot is dead/empty — only a FRESH brokerage session revives it, so rebuild and retry once before reporting
-                _ib_client = None
+                _ib_discard()
                 last_err = RuntimeError(snap["stopsError"])
                 continue
             return snap
         except Exception as e:
             last_err = e
-            _ib_client = None                        # stale session or mid-handshake failure: rebuild from scratch on the retry
+            _ib_discard()                            # stale session or mid-handshake failure: rebuild from scratch on the retry — through the one door that stops the old thread
     msg = str(last_err)
     if any(code in msg for code in ("502", "503", "504")):
         return {"error": "IBKR gateway timeout (their side, transient — usually the nightly reset window around 23:45–01:00 ET). Try again in a minute."}
@@ -835,6 +854,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/portfolio"):
+            if active_count() > 100:                 # leak tripwire, not a working limit (~12 threads healthy, ~30 under the suites): if the client lifecycle ever regresses, the dock says so within minutes instead of the machine silently saturating for hours (the 2026-08-24 incident ran invisible — no console, no log)
+                self._reply(json.dumps({"error": f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle"}).encode(), code=200)
+                return
             with _ib_lock:
                 try:
                     ocfg = _oauth_ready()
