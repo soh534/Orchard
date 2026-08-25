@@ -378,7 +378,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="swbreak">swing break</option><option value="swtrail">swing break+trail</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
+      <select id="indType"><option value="atr">ATR</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="swbreak">swing break</option><option value="swtrail">swing break+trail</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
       <span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · spectrum EMA: the MAX period — the server draws every EMA of its ladder up to it (red = fastest, violet = slowest) · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indUnit" style="font-size:11px;display:none" title="what the period counts. BARS = candles of the current chart (an EMA 500 on weekly candles = 500 WEEKS — the DUK lesson). DAYS = trading sessions, converted to the chart's bar size at draw time (500 days on weekly = 100 bars; the line label shows the conversion) — the same line whatever bar size you view"><option value="b">bars</option><option value="d">days</option></select><select id="indMode" style="font-size:11px;display:none" title="RATIO = the relationship itself (stock ÷ benchmark), parameter-free — its level is arbitrary, its shape and trailing percentile are the content (the gold/silver reading). ROLL % = its N-bar rate of change (the 'roll bars' box), zero = keeping pace."><option value="ratio">ratio</option><option value="roll">roll %</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -1037,6 +1037,7 @@ $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
 
 // --- individual-stock inspect chart (price + EMA overlay, MACD sub-pane) ---
 let selectedTicker = null, stockH = 240, _stockKey = "", _spx = null, _svx = null, _subxs = [], _shownBv = null;   // _shownBv: the barsView the price pane currently draws (bar space); null while loading
+let _endedJump = null;                             // { tk, di } while the pane shows the "history ends before this window" note (dead names searched from a live window): one click jumps the anchor to di — an explicit intent, navPush'd, span/res untouched
 let stockView = null, _ssa = 0, _ssb = 0, _lastStockArgs = null;   // stock-chart zoom: DERIVED window {a,b} (see the view model below) or null=default; last-drawn window + args for a cheap stock-only redraw
 let _quiz = null, _quizScore = { n: 0, w: 0 };     // chart quiz: {t, cut, hzn, revealed, ret, correct, died} + session score
 function quizMax() { return (_quiz && !_quiz.revealed) ? _quiz.cut : dates.length - 1; }   // right-edge fence for the stock pane while a quiz answer is hidden
@@ -1068,12 +1069,16 @@ function _syncView() {                             // fold gesture-moved fragmen
   } else {
     const b = stockView ? Math.min(lim, stockView.b) : lim;
     const stillMax = view.span === "max" && stockView && stockView.a <= dataFloor();   // "max" survives while the window still reaches the first bar — so a later anchor jump means "everything up to THERE", not "2142 days" (which the wall would shove back to the live edge)
-    view = { anchor: b >= lim ? "live" : b, span: stillMax ? "max" : (stockView ? Math.max(1, b - stockView.a + 1) : 251), res: $("stockInterval").value };   // TRUE span, incl. pre-calendar emptiness — birth views keep their width through syncs
+    view = { anchor: b >= liveEdge() ? "live" : b, span: stillMax ? "max" : (stockView ? Math.max(1, b - stockView.a + 1) : 251), res: $("stockInterval").value };   // TRUE span, incl. pre-calendar emptiness — birth views keep their width through syncs. A window ending at a delisted name's final session is still "live" (folding it to a number stranded later name-switches in its era)
   }
+}
+function liveEdge() {                              // THE definition of "live", in one place: the newest session THAT EXISTS for the shown name — the global edge for living names, the FINAL session for delisted/acquired ones. Data (the record's `last`), never a dead-name mode. _applyView resolves with it; _syncView folds with it.
+  const lim = quizMax(), c = chartCeil(selectedTicker);
+  return c != null ? Math.min(lim, c) : lim;
 }
 function _applyView() {                            // derive the legacy fragments from the struct (render layer + gestures read these)
   const lim = quizMax();
-  const i = view.anchor === "live" ? lim : Math.max(0, Math.min(lim, view.anchor));
+  const i = view.anchor === "live" ? liveEdge() : Math.max(0, Math.min(lim, view.anchor));
   const res = _resolveRes(view);
   const spanD = view.span === "max" ? Math.max(1, i - dataFloor() + 1) : view.span;
   const sig = (view.anchor === "live" ? "live" : i) + "|" + spanD + "|" + res + "|" + selectedTicker;
@@ -1181,11 +1186,19 @@ function lazyStore(urlOf, land, onLand, opts) {
       };
       entry._poll = setTimeout(tick, 200);
     }
-    const go = attempt => fetch(url).then(r => r.json())
-      .then(d => settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args))
-      .catch(e => { if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80) }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry — a server-reported error does not
+    entry._ctrl = new AbortController();
+    const go = attempt => fetch(url, { signal: entry._ctrl.signal }).then(r => r.json())
+      .then(d => { if (st.map[key] !== entry) { return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })
+      .catch(e => { if (st.map[key] !== entry || e.name === "AbortError") { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80) }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry — a server-reported error and an ABANDONED request do not
     go(0);
     return entry;
+  };
+  st.abandon = key => {                              // forget an IN-FLIGHT entry: abort the fetch, stop its progress poll, delete it — a later ensure re-requests (anything the server already built stays cached ITS side, so the re-request resumes, never restarts)
+    const e = st.map[key];
+    if (!e || !e.loading) { return; }
+    if (e._poll) { clearTimeout(e._poll); e._poll = null; }
+    if (e._ctrl) { try { e._ctrl.abort(); } catch (x) {} }
+    delete st.map[key]; st.seq++;
   };
   st.refresh = (...args) => {                        // re-fetch a LANDED entry in the background (new bars may exist server-side); the old value keeps rendering until the new one settles
     const key = st.key(...args), old = st.map[key];
@@ -1249,7 +1262,7 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
   if (gran === "minute" && !subDaily && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
 }
-const IND_SERVER = { ema: "overlay", spectrum: "overlay", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
 function indSpec(d, a, b) {
@@ -1298,6 +1311,12 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
   const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], stat.map(r => r.spec).join(",")) : { cols: {} };
   const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
+  if (flow.length) {                              // the charted series' offex is the ONLY one allowed in flight: a cold build is ~10-60s of minute-months, and stale ones (stocks/windows you already left) were queueing AHEAD of the current chart — flipping through cold names waited on every departed build ("waiting forever", 2026-08-25)
+    const myFlowKey = _indS.key(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b);
+    for (const k of Object.keys(_indS.map)) {
+      if (k !== myFlowKey && k.includes("offex:") && _indS.map[k] && _indS.map[k].loading) { _indS.abandon(k); }
+    }
+  }
   const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
   if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
@@ -1367,6 +1386,12 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
+    else if (d.key === "align") {                     // 0..1 pane: green while the MAJORITY of the ladder's pairs say up, red otherwise; dashed 0.5 = the majority line
+      panes.push({ d, opts: { lines: [
+        { name: name + " \u00b7 >0.5 = stacked majority", arr: C[r.spec + ":hi"] || [], color: "#13c08a", w: 1.4 },
+        { name: "", arr: C[r.spec + ":lo"] || [], color: "#f0455a", w: 1.4, quiet: true }
+      ], refs: [0.5] } });
+    }
     else if (d.key === "rsi") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }], refs: [30, 70] } }); }
     else if (d.key === "cmf" || d.key === "cmffine") {
       _normCmfColors();
@@ -1735,7 +1760,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
     }
   }
-  for (const L of lines) { let d = ""; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { continue; } d += (d ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }
+  for (const L of lines) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += (pen ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }   // a null LIFTS THE PEN: no data = no line. The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
     const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
     if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
@@ -2046,6 +2071,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "swbreak") { return "swing break " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
   if (d.key === "swtrail") { return "swing break+trail " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
+  if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
 }
 function srcLabel(src) {
@@ -2644,6 +2670,10 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
 }
 function drawStock(t, i, a, b, legs, adds) {
   _syncFollow();
+  if (view.anchor === "live" && t && !_viewSig.endsWith("|" + t)) {           // a LIVE anchor re-resolves when the shown NAME changes: "live" means the newest session THAT EXISTS for this name (a delisted name's final session; the global edge for the living) — the intent is unchanged, its resolution follows the name
+    _applyView();
+    if (stockView) { a = stockView.a; b = stockView.b; if (_lastStockArgs) { _lastStockArgs.a = a; _lastStockArgs.b = b; } }
+  }
   if (sectorsMode && !(_quiz && !_quiz.revealed)) { drawSectorPanes(a, b); return; }   // sector-rotation stack owns the chart area (a masked quiz falls through — its fence beats the mode)
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
@@ -2689,7 +2719,13 @@ function drawStock(t, i, a, b, legs, adds) {
       else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv), tradesLayer(r.bv, legs, adds)); }
     } else {
       const st = dailyFamilyCandles(t, interval, sb, own), bv = barsViewFromCandles(st);
-      if (bv.n) { const w = windowToBars(bv, sa, sb); renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv), tradesLayer(bv, legs, adds)); }
+      if (bv.n) { const w = windowToBars(bv, sa, sb); const endDi = bv.dateIndexOf(bv.n - 1);
+        if (w.a > w.b && endDi != null && endDi < sa) {
+          _endedJump = { tk: t, di: endDi };
+          renderChartLoading(t + " — history ends " + dates[endDi] + " (delisted / acquired). Click the chart to jump to its final sessions — span & bar size stay put; ⟨ returns.");
+          $("status").textContent = t + " ended " + dates[endDi] + " — before the current window. Click the chart to jump there.";
+        }
+        else { _endedJump = null; renderCandles(t, bv, instFromBv(bv, inst), w.a, w.b, yLock, null, indLayer(st, indRequests(w.a, w.b), w.a, w.b, bv), tradesLayer(bv, legs, adds)); } }
       else if (st.err) { renderChartLoading("candles: " + st.err); }                          // the server said no (a plain sentence) — the pane says it, never a stale frame
       else if (own && st.own && st.own.none) { renderChartLoading("÷ " + ownLabel(own) + " is undefined for " + t + ": " + st.own.none + " — pick another lens, or price"); }   // the lens has nothing to draw for this name: said in the pane, nothing substituted
       else if (own && st.loading) { renderChartLoading("÷ " + ownLabel(own) + ": computing " + t + "'s own moves on the server…"); }   // (raw candles: loading -> keep last frame; the dataset.bin resample is fast — a lens is a real compute)
@@ -2757,7 +2793,7 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
-  if (["ema", "spectrum", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
+  if (["ema", "spectrum", "align", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
   if (["rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // the residual family: bars of the view by default (roll n BARS, the spectrum's 5b..252b); days = the daily relationship landed on the candles   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
   if ((key === "swings" || key === "swbreak" || key === "swtrail") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
   if (key === "streak") { d.tol = +$("indTol").value; }
@@ -2765,7 +2801,7 @@ $("indAdd").addEventListener("click", () => {
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-const IND_PARAM = { ema: "period", spectrum: "max period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swtrail: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
+const IND_PARAM = { ema: "period", spectrum: "max period", align: "max period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swtrail: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
   const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
   const vsK = ["rspy", "rbeta", "rsec", "rsub"].includes(v);
@@ -2776,13 +2812,14 @@ $("indType").addEventListener("change", () => {
   const swType = v === "swings" || v === "swbreak" || v === "swtrail";
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
   else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
-  $("indUnit").style.display = (["ema", "spectrum", "sma", "kama", "vwema", "rsi", "atr", "macd", "rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
+  $("indUnit").style.display = (["ema", "spectrum", "align", "sma", "kama", "vwema", "rsi", "atr", "macd", "rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   $("indMode").style.display = vsK ? "" : "none";   // ratio-vs-roll mode belongs to the vs family alone
   if (v === "streak" && +$("indPeriod").value > 10) { $("indPeriod").value = 2; }   // sane default for a streak count (the box may hold 20 from an MA)
   if (swType && (+$("indPeriod").value > 10 || +$("indPeriod").value < 1)) { $("indPeriod").value = 2; }   // the box means k (typical days of reversal) in xATR mode, or a percent in % mode — 2 is the sane k default
   if ((v === "rspy" || v === "rbeta" || v === "rsec" || v === "rsub") && (+$("indPeriod").value < 2 || +$("indPeriod").value > 252)) { $("indPeriod").value = 21; }   // rolling window in bars — a month by default
   if (v === "spectrum" && +$("indPeriod").value < 10) { $("indPeriod").value = 200; }   // a leftover streak/swing k (2) would mean a one-line spectrum; 200 is the wide read
+  if (v === "align" && +$("indPeriod").value < 10) { $("indPeriod").value = 126; }   // the frozen SPY-gate rule reads the 126 ladder
   const spec = v === "rspec";                      // the preset select is SHARED: MACD lengths, or the spectrum's benchmark — repopulated per type
   if (spec) { $("indPreset").innerHTML = '<option value="rsec">vs sector</option><option value="rsub">vs subsector</option><option value="rspy">vs SPY</option><option value="rbeta">vs mkt β</option>'; }
   else if (macd) { $("indPreset").innerHTML = '<option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option>'; }
@@ -3015,6 +3052,18 @@ function chartFloor(t) {                         // the stock's FIRST bar (globa
   ensureCandles(t, "1D");
   return null;
 }
+function chartCeil(t) {                          // the stock's LAST bar (global day index) — chartFloor's mirror: the dataset's `last` when the record carries it, else the newest SETTLED candle (the forming tail's di is null and is not a ceiling). For living names this is the live edge itself; for delisted/acquired names it is their final session — which is what "live" MEANS for them
+  if (!t) { return null; }
+  const s = INSTR[t];
+  if (s && s.last != null) { return s.last; }
+  for (const res of ["1D", "1W", "1M"]) {
+    const st = _candleS.map[t + "|" + res];
+    if (st && st.candles && st.candles.length) {
+      for (let k = st.candles.length - 1; k >= 0; k--) { const c = st.candles[k]; const d = c.di != null ? c.di : c.diStart; if (d != null) { return d; } }
+    }
+  }
+  return null;
+}
 function dataFloor() {                           // the shown stock's first bar of data — from its candles, never from the membership-masked INSTR (sectors mode: SPY & the ETFs are full-history, floor = 0). Unknown (candles still landing) reads as the calendar start; the render that needs the wall is waiting on the same candles, so nothing is drawn against the provisional value
   if (typeof sectorsMode !== "undefined" && sectorsMode) { return 0; }
   const f = selectedTicker ? chartFloor(selectedTicker) : null;   // RAW candles, never the ÷ entry: a ÷ lens's warm-up nulls must not move the time-wall (the stock's life is the stock's; the division is a view of it)
@@ -3085,6 +3134,9 @@ document.addEventListener("keydown", e => {      // ← / → step the chart whe
 let _panS = null, _gutDrag = null, _selS = null;
 $("priceChart").addEventListener("mousedown", e => {
   e.preventDefault();
+  if (_endedJump && _endedJump.tk === selectedTicker) {   // the pane is the "history ended before this window" note: the click IS the jump intent (the chart is empty — nothing else a click here could mean)
+    navPush(); const di = _endedJump.di; _endedJump = null; setView({ anchor: di }); return;
+  }
   const pc = $("priceChart"), div = +pc.dataset.vpdiv || 0;
   if (div) {
     const mx = d3.pointer(e, pc)[0];

@@ -20,7 +20,9 @@ it eats. That is what makes the two units, the partial-session extension and war
 Spec grammar: `name:params unit` — "ema:20b", "ema:200d", "sma:50d", "rsi:14b", "atr:14d",
 "macd:12,26,9b". Output column names are the specs (macd fans out to spec+":line|sig|hist";
 spectrum — the EMA spectrum, its param = the MAX period — fans to spec+":<period>" for every
-period in its geometric ladder, so the column SET follows the param, not the name).
+period in its geometric ladder, so the column SET follows the param, not the name; align:126b —
+the same ladder collapsed to the aligned-pair FRACTION — fans to spec+":v|hi|lo", hi/lo being the
+value only above / at-or-below the 0.5 majority, so the pane paints the state without client math).
 Formulas replicate the browser's (emaSeries/smaSeries/rsiSeries/atrSeries/macdSeries — the parity
 targets): EMA seeded by the SMA of the first p values, gaps carry the last value; Wilder RSI seeded on
 the first change; Wilder ATR seeded by the mean of the first p true ranges; MACD = EMA(f)-EMA(s),
@@ -88,6 +90,32 @@ class SPECTRUM:
 
     def step(self, v):
         return {str(p): m.step(v) for p, m in self.ms}
+
+
+class ALIGN:
+    """Spectrum ALIGNMENT: the fraction of the ladder's C(n,2) EMA pairs with the faster above the
+    slower — 1.0 = perfectly stacked uptrend, 0.0 = fully inverted, ~0.5 = braided/no trend. Ties
+    count as NOT aligned (strict >). None until EVERY EMA in the ladder is seeded (unknown is never
+    zero). Fans to v (the fraction), hi (only when > 0.5), lo (only when <= 0.5) so the pane can
+    paint the majority state without the client computing anything."""
+    def __init__(self, periods):
+        self.ms = [(p, EMA(p)) for p in periods]
+        self.tot = max(1, len(periods) * (len(periods) - 1) // 2)
+
+    def copy(self):
+        o = ALIGN([]); o.ms = [(p, m.copy()) for p, m in self.ms]; o.tot = self.tot; return o
+
+    def step(self, v):
+        vals = [m.step(v) for _, m in self.ms]
+        if any(x is None for x in vals):
+            return {"v": None, "hi": None, "lo": None}
+        c = 0
+        for i in range(len(vals)):
+            for j in range(i + 1, len(vals)):
+                if vals[i] > vals[j]:
+                    c += 1
+        f = c / self.tot
+        return {"v": f, "hi": f if f > 0.5 else None, "lo": f if f <= 0.5 else None}
 
 
 class SMA:
@@ -942,6 +970,7 @@ REGISTRY = {
     "ema":   (lambda ps: EMA(int(ps[0])), "c", None),
     "spectrum": (lambda ps: SPECTRUM(spectrum_periods(int(ps[0]))), "c",
                  lambda ps: tuple(str(p) for p in spectrum_periods(int(ps[0])))),   # the EMA spectrum: param = MAX period; fan keys follow the params (a callable fan, resolved at emission)
+    "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo")),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
     "sma":   (lambda ps: SMA(int(ps[0])), "c", None),
     "wma":   (lambda ps: WMA(int(ps[0])), "c", None),
     "hull":  (lambda ps: HULL(int(ps[0])), "c", None),
@@ -1438,6 +1467,11 @@ def _selftest():
     v = _run("spectrum:5b", b6)
     chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2b", b6) and [x["5"] for x in v] == _run("ema:5b", b6), str(v[-1]))
     fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder", fan == ("2", "3", "4", "5"), str(fan))
+    up = _run("align:5b", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
+    chk("alignment: None until the LONGEST EMA seeds, then 1.0 on a straight rise", all(x["v"] is None for x in up[:4]) and up[5]["v"] == 1.0 and up[-1]["v"] == 1.0, str([x["v"] for x in up]))
+    dn = _run("align:5b", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
+    fl = _run("align:5b", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
+    chk("alignment: hi/lo split == v masked at the 0.5 majority", all((x["hi"] == x["v"] and x["lo"] is None) if (x["v"] is not None and x["v"] > 0.5) else (x["hi"] is None and x["lo"] == x["v"]) for x in up + dn if x["v"] is not None))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
