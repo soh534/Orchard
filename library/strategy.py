@@ -349,8 +349,8 @@ def basket_legs(U, held, a, b, PF, fills):
         cur = None if i > b else keys(held[i]); prev = keys(held[i - 1]) if i > a else None
         if prev is not None:
             for tk in prev:
-                if cur is not None and tk in cur:
-                    continue
+                if cur is not None and tk in cur and ((prev.get(tk) or 0) >= 0) == ((cur.get(tk) or 0) >= 0):
+                    continue                      # still held on the SAME SIDE; a sign flip closes the leg and reopens below (legacy all-positive books: identical path)
                 st = open_.get(tk)
                 if st is None:
                     continue
@@ -365,8 +365,10 @@ def basket_legs(U, held, a, b, PF, fills):
                     outP = s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)
                 else:
                     outP = _pf(s, PF, i)
+                ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
+                short = bool(isinstance(held[st], dict) and (held[st].get(tk) or 0) < 0)   # bool(): ladder books hold numpy floats, and a numpy bool poisons json.dumps
                 legs.append({"ticker": tk, "inIdx": st, "inDate": dates[st], "inPrice": inP, "outIdx": b if isEnd else i, "outDate": dates[b if isEnd else i], "outPrice": outP,
-                             "ret": (outP / inP - 1) if (inP and outP and inP > 0) else None, "open": isEnd})
+                             "ret": ret, "short": short, "retDir": (-ret if (short and ret is not None) else ret), "open": isEnd})
                 del open_[tk]
         if cur is not None:
             for tk in cur:
@@ -811,6 +813,8 @@ def ledger(U, bt):
     if bt.get("adds"):
         for di, lst in bt["adds"].items():
             i2 = int(di); nth = {}
+            if not (bt["a"] < i2 <= bt["b"]):     # the WINDOW's ledger holds the WINDOW's events: an add past b belongs to no leg here and its buyF was never consumed by this eq path — unclipped, a pinned parity window drifted by one event the day a new session landed an add (2026-08-25)
+                continue
             for a2 in lst:
                 tk = a2["tk"]; k = nth.get(tk, 0); nth[tk] = k + 1
                 dw = bt["buyF"][i2][tk][k]["dw"]   # the engine's own record of this add: dollars spent / the book at the last close (strategy_wild writes adds and buyF together, same order) — NOT held[i]-held[i-1], which carries the touch day's drift (measured: +3.1% median / +12.5% mean overstatement over 558 adds)
@@ -819,9 +823,10 @@ def ledger(U, bt):
     for k, L in enumerate(legs):
         wIn = _wt(L["inIdx"], L["ticker"])
         ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "date": L["inDate"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried")),
-                   "w": wIn, "cost": wIn * eq[L["inIdx"]]})
+                   "w": wIn, "cost": wIn * eq[L["inIdx"]], "short": bool(L.get("short"))})
         if not L["open"]:
-            ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "date": L["outDate"], "price": L["outPrice"], "leg": k, "ret": L["ret"], "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"]})
+            ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "date": L["outDate"], "price": L["outPrice"], "leg": k,
+                       "ret": (L.get("retDir") if L.get("retDir") is not None else L["ret"]), "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
     ev.sort(key=lambda x: (-x["idx"], 0 if x["kind"] == "sell" else 1, x["tk"]))   # newest first; sells before buys on a day; then ticker
     realized = 0.0; openPnl = 0.0
     for k, L in enumerate(legs):
@@ -902,6 +907,8 @@ def ensure_registry():
     they are pulled in lazily (once), never at import time; after this the registry is whole."""
     if "wildLeader" not in STRATEGIES:
         import strategy_wild  # noqa: F401 — registers its seven keys on import
+    if "governed" not in STRATEGIES:
+        import strategy_sleeves  # noqa: F401 — the two report strategies (daily weight books; one holds shorts)
 
 
 def warmup_of(strat, W):
