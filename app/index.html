@@ -901,8 +901,8 @@ function renderTradeList(bt) {
     (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
   let html = "";
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
-    const L = legs[k], cls = L.ret == null ? "" : (L.ret >= 0 ? "up" : "down");
-    const pct = L.ret == null ? "—" : (L.ret >= 0 ? "+" : "") + (L.ret * 100).toFixed(1) + "%";
+    const L = legs[k], _lr = (L.retDir != null ? L.retDir : L.ret), cls = _lr == null ? "" : (_lr >= 0 ? "up" : "down");
+    const pct = _lr == null ? "—" : (_lr >= 0 ? "+" : "") + (_lr * 100).toFixed(1) + "%";
     html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}${L.stopped ? " ·stop" : ""}</span>` +
       `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
@@ -947,13 +947,13 @@ function renderLedger(E) {                     // the served ledger: every buy/s
       html += e.carried
         ? `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="already long when the backtest window opens — the TRUE entry was an earlier break outside this window; the ledger accounts it from the window's first day at that day's price. Widen the start slider to see the real BUY. Click: center this day in the chart."><span class="tk" style="color:#ffd24a">CARRY</span> <span class="tk">${e.tk}</span>`
           + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date} · held before window</div></div>`
-        : `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this buy day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:#22d3ee">BUY</span> <span class="tk">${e.tk}</span>`
+        : `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this ${e.short ? "short" : "buy"} day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#ff4dd2" : "#22d3ee"}">${e.short ? "SHORT" : "BUY"}</span> <span class="tk">${e.tk}</span>`
           + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
     } else {
       const up = e.pnl >= 0;
       const eqAt = bt.eq[e.idx];
       const book = eqAt > 0 ? (100 * e.pnl / eqAt) : null;
-      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this sell day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:#ff4dd2">SELL</span> <span class="tk">${e.tk}</span>`
+      html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this ${e.short ? "cover" : "sell"} day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.tk}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
         + `<div class="tmeta">${e.date} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.days}d</div></div>`;
     }
@@ -970,22 +970,24 @@ function renderLedger(E) {                     // the served ledger: every buy/s
 function renderHoldings(bt, i) {                  // basket: the current holdings at the cursor date (weight + entry date/fill + P&L since entry), click to pin its chart with buy/sell markers
   const h = bt.held[i], names = (typeof h === "object" && h) ? Object.keys(h) : [];
   const inv = names.reduce((s, tk) => s + h[tk], 0);
-  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${names.length}${names.length ? ", " + (inv * 100).toFixed(0) + "% inv" : ""})</span>`
+  const grossW = names.reduce((s, tk) => s + Math.abs(h[tk]), 0), anyShort = names.some(tk => h[tk] < 0);
+  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${names.length}${names.length ? ", " + (anyShort ? (inv * 100).toFixed(0) + "% net · " + (grossW * 100).toFixed(0) + "% gross" : (inv * 100).toFixed(0) + "% inv") : ""})</span>`
     + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
   if (!names.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
   const legAt = {};                              // each name's OPEN leg at the cursor date -> its true entry day + fill (survives rebalances that kept the name)
   for (const L of bt.legs) { if (L.inIdx <= i && i <= L.outIdx) { const p = legAt[L.ticker]; if (!p || L.inIdx > p.inIdx) { legAt[L.ticker] = L; } } }
   const rows = names.map(tk => {
     const L = legAt[tk], p1 = (bt.prices && bt.prices[tk] != null) ? bt.prices[tk] : null, inP = L ? L.inPrice : null;   // p1 = the served close at the panel's window end (engine.run carries it for every name held there) — no browser price array
-    return { tk, w: h[tk], inDate: L ? L.inDate : null, inP, ret: (inP != null && p1 != null && inP > 0) ? p1 / inP - 1 : null };
-  }).sort((x, y) => y.w - x.w || ((y.ret == null ? -9 : y.ret) - (x.ret == null ? -9 : x.ret)));
+    const raw = (inP != null && p1 != null && inP > 0) ? p1 / inP - 1 : null;
+    return { tk, w: h[tk], short: h[tk] < 0, inDate: L ? L.inDate : null, inP, ret: raw == null ? null : (h[tk] < 0 ? -raw : raw) };
+  }).sort((x, y) => Math.abs(y.w) - Math.abs(x.w) || ((y.ret == null ? -9 : y.ret) - (x.ret == null ? -9 : x.ret)));
   let html = "";
   for (const R of rows) {
     const cls = R.ret == null ? "" : (R.ret >= 0 ? "up" : "down");
     const pct = R.ret == null ? "—" : (R.ret >= 0 ? "+" : "") + (R.ret * 100).toFixed(1) + "%";
-    html += `<div class="trow hrow" data-tk="${R.tk}"><span class="tk">${R.tk}</span>` +
+    html += `<div class="trow hrow" data-tk="${R.tk}"><span class="tk">${R.tk}</span>${R.short ? '<span class="tk" style="color:#ff4dd2;font-size:10px"> short</span>' : ""}` +
       `<span class="pnl ${cls}">${pct}</span>` +
-      `<div class="tmeta">${(R.w * 100).toFixed(1)}% wt · in ${R.inDate || "—"}${R.inP != null ? " $" + fmtP(R.inP) : ""}</div></div>`;
+      `<div class="tmeta">${(Math.abs(R.w) * 100).toFixed(1)}% wt${R.short ? " short" : ""} · in ${R.inDate || "—"}${R.inP != null ? " $" + fmtP(R.inP) : ""}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -2550,7 +2552,7 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
     if (ai < 0) { continue; }
     markers.push({ t: ai, v: lv(ai, L.inPrice), dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" });
     if (!L.open && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); vlines.push({ t: bi, color: "#ff4dd2", dash: "4,3" }); }
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.ret != null ? L.ret * 100 : null, open: !!L.open }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, open: !!L.open }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" }); } }
   return { markers, vlines, trades };
