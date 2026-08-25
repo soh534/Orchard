@@ -263,8 +263,9 @@
   </div>
   <div class="grp">
     <label>group</label>
-    <select id="mapGroup" title="how the treemap territories divide. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). No market cap, no GICS in any grouping or naming decision.">
+    <select id="mapGroup" title="how the treemap territories divide. NONE = no grouping at all: one flat plane, every tile placed purely by its size metric — cross-sectional structure with no container imposed. SECTORS = GICS only. SECTORS + SUBSECTORS = each sector divided by the broad co-move clusters. CO-MOVE (BROAD) = the broad clusters ARE the territories, no GICS. CO-MOVE (TIGHT) = only the tight cores — names whose average-linkage correlation held ≥ 0.50; what is REALLY close, everything else honestly 'other'. CO-MOVE (NESTED) = broad territories with the tight cores as blocks inside. All clustering is measured over the co-move window; groups are named by their MEDOID — the member with the highest mean correlation to its groupmates ('CRM group · 0.71 (9)' = 9 names averaging 0.71 to CRM). No market cap, no GICS in any grouping or naming decision.">
       <option value="ego">ego — charted stock's crowd</option><option value="comovec">co-move (communities)</option><option value="sector" selected>sectors</option>
+      <option value="none">none (flat)</option>
       <option value="cluster">sectors + subsectors</option>
       <option value="comove">co-move (broad)</option>
       <option value="comovet">co-move (tight)</option>
@@ -274,6 +275,7 @@
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select>
+    <select id="colorOffset" title="LEAD-LAG: with an offset set, the COLOR channel becomes the OUTCOME over the gap — the metric is evaluated at cursor+offset with the offset AS its window (return = each name's return over the NEXT period; any windowed metric = measured over that future period; window-free metrics like P/E = their value at the future date). The window select stays the SIZE factor's formation window. Size, membership and grouping stay the cursor's. Scrub the slider to re-ask 'did the size factor sort the future?' at every date. Past the last settled session the color falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="0">now</option><option value="21">+1M</option><option value="63">+3M</option><option value="126">+6M</option><option value="252">+1Y</option></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
     <label><input type="checkbox" id="showPrice"> price</label>
   </div>
@@ -281,6 +283,7 @@
     <span id="legLo" class="muted">—</span>
     <span id="legbar"></span>
     <span id="legHi" class="muted">—</span>
+    <span id="legAt" class="muted" style="display:none;margin-left:6px" title="LEAD-LAG: the session the COLOR metric is evaluated at — size, membership and grouping stay the cursor's"></span>
     <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
   </div>
 </div>
@@ -3392,7 +3395,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "mapUniverse", "sizeMetric", "colorMetric", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["window", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
 function saveView() {
   const v = {};
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
@@ -4405,10 +4408,12 @@ function render() {
   if (expWait) { mapLoading = true; }
   const uset = _expActive ? "expanded" : "sp500";
   let mapColorVals = null;                         // the SERVED color-metric values of this frame ({t: value | {v,c}}), one lookup, no client metric math anywhere
+  let _coShown = null;                             // the lead-lag frame: {want, used, at} — what offset was asked, what applied (0 past the live edge), and the session the color is FROM; the legend prints it
   let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the expanded membership is landing: no values are asked for the wrong set */ }
   else if (liveWin) {                              // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
+    _coShown = (+$("colorOffset").value || 0) > 0 ? { want: +$("colorOffset").value, used: 0, live: true } : null;   // today's future is unknown: the offset applies only to a historical cursor
     const sizeVals = egoSized ? null : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
     if (showPrice) { priceVals = liveGet("price", uset); }
     mapColorVals = colorVals;
@@ -4424,7 +4429,11 @@ function render() {
       }
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
-    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i, colorW);
+    const wantCo = +$("colorOffset").value || 0;
+    const co = (i + wantCo <= dates.length - 1) ? wantCo : 0;   // past the last settled session the outcome is UNKNOWN (never zero): fall back to the cursor, loudly (legend)
+    _coShown = { want: wantCo, used: co, at: i + co };
+    const coW = co > 0 ? co : colorW;               // the color channel's effective window
+    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i + co, coW);
     if (showPrice) { priceVals = deriveGet("price", uset, i, colorW); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
@@ -4504,7 +4513,7 @@ function render() {
     // FIXED band -> no per-frame rebase, immune to single-name outliers
     // (DELL -21.6% just clamps to full red instead of washing everyone out).
     // Band grows ~sqrt(window) since return magnitude scales with time.
-    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt(colorW)
+    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt((_coShown && _coShown.used) ? _coShown.used : colorW)
                : colorKey === "pe" ? Math.log2(3)                        // FIXED: full red = 3× the sector norm, full green = ⅓× — same meaning every frame
                                        : (d3.max(cv, Math.abs) || 1e-9);
     color = d3.scaleDiverging(PALETTE).domain(colorM.inv ? [band, 0, -band] : [-band, 0, band]).clamp(true);   // inv signed metrics (P/E): green end = LOW
@@ -4522,8 +4531,16 @@ function render() {
     $("legLo").textContent = legTxt(_dom[0]);
     $("legHi").textContent = legTxt(_dom[1]);
   }
+  { const c = _coShown;                            // LEAD-LAG legend (BOTH scale branches): say WHEN the color is from — or why the offset did not apply. Loud, never silent
+    const el = $("legAt");
+    if (!c || !c.want) { el.style.display = "none"; }
+    else { el.style.display = "";
+      el.textContent = c.live ? "offset +" + c.want + "d needs a historical cursor" :
+        c.used ? "color @ +" + c.used + "d → " + (dates[c.at] || "?") :
+                 "offset +" + c.want + "d past the last settled session — color at cursor";
+      el.style.color = c.used ? "#e0a52e" : "#f0455a"; } }
   const spyRet = (colorKey === "return" && !expWait)   // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market) — SERVED beside the return metric's own reply (/derive · /derivelive carry `spy`), null until it lands
-    ? (liveWin ? liveSpy("return", uset) : deriveSpy("return", uset, i, colorW))
+    ? (liveWin ? liveSpy("return", uset) : (_coShown && _coShown.used) ? deriveSpy("return", uset, _coShown.at, _coShown.used) : deriveSpy("return", uset, i, colorW))   // the SPY anchor rides the color channel: over the forward GAP when the offset is on
     : null;
   $("legSpy").style.display = spyRet == null ? "none" : "";
   if (spyRet != null) {
@@ -4542,7 +4559,7 @@ function render() {
   // chart's window rather than declared. A cluster crossing sectors appears as its intersection
   // with each. Same _cmv the co-move pane uses: one clustering in the app, one window rule.
   const gmode = $("mapGroup").value;               // the labeled pane select is the ONE source of truth (persisted via VIEW_IDS)
-  _mapSub = gmode !== "sector" && gmode !== "ego";  // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along
+  _mapSub = gmode !== "sector" && gmode !== "ego" && gmode !== "none";  // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along; NONE consumes nothing
   let giOf = null, tiOf = null, miOf = null;
   if (_mapSub) {
     comoveEnsure();
@@ -4558,6 +4575,8 @@ function render() {
          { ord: 1, name: "moves nearly together (≥ " + CLU_TIGHT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c >= CLU_TIGHT).map(r => ({ value: r.area, row: r })) },
          { ord: 2, name: "co-moves (≥ " + PAIR_CUT.toFixed(2) + ")", children: rows.filter(r => r.ego && !r.ego.self && r.ego.c < CLU_TIGHT).map(r => ({ value: r.area, row: r })) }
         ].filter(g => g.children.length)   // `ord` = READING ORDER, strongest evidence first. Without it the sort below ranks territories by AREA, so whichever band happens to carry more market cap lands leftmost — AMAT's 13 loose co-movers ($9.1T of megacaps) beat its 35 tight ones ($6.9T) and the weakest band read as the headline
+    : gmode === "none"                             // NO grouping: one unnamed flat territory holding every tile — same depth shape as every other mode (headers skipped, padding collapsed via the `flat` marker), area and color alone carry the map
+      ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
     : (gmode === "comove" || gmode === "comovet" || gmode === "comovec") && giOf   // flat co-move: broad clusters, tight cores, or pairwise COMMUNITIES are the territories, no GICS anywhere
       ? [...d3.group(rows, gmode === "comovet" ? tOf : gmode === "comovec" ? mOf : gOf)].map(([name, rs]) =>
           ({ name, children: rs.map(r => ({ value: r.area, row: r })) }))
@@ -4575,7 +4594,7 @@ function render() {
     if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
     return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
   });
-  const layout = d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.sub ? 11 : 15).round(true);
+  const layout = d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.flat ? 2 : d.data && d.data.sub ? 11 : 15).round(true);   // a flat territory has no header to carve room for
   layout(root);
   // HONEST AREAS: d3 allocates the OUTER rectangles by value, then carves headers (paddingTop) and borders
   // (paddingInner/Outer) out of each — so a small territory loses a bigger share of its box to its header
@@ -4618,7 +4637,7 @@ function render() {
     else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
   };
   const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven" || gmode === "comovec")) ? (gmode === "comovet" ? "tight" : gmode === "comovec" ? "comm" : "broad") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
-  const secG = svg.append("g").selectAll("text").data(root.children || []).join("text")
+  const secG = svg.append("g").selectAll("text").data((root.children || []).filter(d => !(d.data && d.data.flat))).join("text")
      .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
      .style("cursor", d => d.data.name === "other" ? null : "pointer")
      .on("click", (e, d) => hdrAvg(d, secTight));
@@ -4773,7 +4792,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "window", "sizeMetric", "colorMetric", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "window", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("mapUniverse").addEventListener("change", () => {
   if ($("mapUniverse").value === "expanded" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // wide view: default to a size EVERY company has (no shares gap)
