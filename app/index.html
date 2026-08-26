@@ -285,6 +285,7 @@
     <span id="legHi" class="muted">—</span>
     <span id="legAt" class="muted" style="display:none;margin-left:6px" title="LEAD-LAG: the session the COLOR metric is evaluated at — size, membership and grouping stay the cursor's"></span>
     <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
+    <span id="legThirds" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's top third vs bottom third of drawn names (by RANK, not by tile area — layout and size-normalization play no part), each side the EQUAL-WEIGHT mean of the color metric. With a lead-lag offset this reads: did the metric's strong third out-predict its weak third, this frame."></span>
   </div>
 </div>
 <svg id="map"></svg>
@@ -478,8 +479,12 @@ function renderDataStatus() {
                : age > 60 ? Math.round(age / 60) + "h ago" : Math.round(age) + "m ago";
   const srv = _dsSeen === false ? " · no server" : age != null ? " · checked " + ageTxt : "";
   if (loc && loc.behind > 0) {                       // RED and loud — beats any "current" a stale status file claims
+    const spr = d && d.progress;                     // ...but an honestly WORKING server shows its progress: the red fact + the live activity (a frozen status still renders bare BEHIND)
+    const fixing = !d ? "" : d.state === "building" ? " · building the dataset now"
+      : d.state === "syncing" ? " · syncing now — " + (spr && spr.total ? spr.done + " of " + spr.total + " " + (spr.phase || "sessions") : "checking the calendar")
+      : "";
     el.innerHTML = '<span style="color:#f0455a">●</span> data → ' + loc.last + " · " + loc.behind
-      + " session" + (loc.behind > 1 ? "s" : "") + " BEHIND · latest " + loc.exp + srv;
+      + " session" + (loc.behind > 1 ? "s" : "") + " BEHIND · latest " + loc.exp + fixing + srv;
     el.title = "the dataset ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
       + " completed session(s) missing." + (_dsSeen === false
         ? (location.protocol === "file:"
@@ -4546,6 +4551,22 @@ function render() {
   if (spyRet != null) {
     $("legSpy").textContent = "SPY " + (spyRet >= 0 ? "+" : "") + (spyRet * 100).toFixed(1) + "%";
     $("legSpy").style.color = spyRet >= 0 ? "#13c08a" : "#f0455a";
+  }
+  { // TOP-THIRD vs BOTTOM-THIRD readout: RANK-anchored (raw size values, never tile areas — the
+    // drawn area is a min-max remap for legibility and plays no part), each side the EQUAL-WEIGHT
+    // strong third out-predict its weak third" — the eyeball aggregate as an honest number. Thirds,
+    // blends the fragile edge with the strong shoulder.
+    const elT = $("legThirds");
+    const n3 = Math.floor(rows.length / 3);
+    if (n3 < 3 || egoSized) { elT.style.display = "none"; }   // too few for a meaningful mean; ego sizes are weights, not a ranking
+    else {
+      const srt = [...rows].sort((a, b) => b.sz - a.sz);
+      const m = a => d3.mean(a, r => r.cl);
+      const top = m(srt.slice(0, n3)), bot = m(srt.slice(-n3));
+      const f = v => colorKey === "pe" ? (2 ** v).toFixed(2) + "×" : fmt(colorKey, v);
+      elT.style.display = "";
+      elT.textContent = "top⅓ " + f(top) + " | bot⅓ " + f(bot) + " (" + n3 + " ea)";
+    }
   }
 
   // --- group by sector -> hierarchy -> treemap ---
