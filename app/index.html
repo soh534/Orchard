@@ -242,27 +242,27 @@
     </select>
   </div>
   <div class="grp">
-    <label>window</label>
-    <select id="window" title="the analysis window for treemap color, the List, and window-based metrics. 'today · LIVE' = the CURRENT session from a whole-market snapshot (15-min delayed), repolled every minute — return, CMF, $ volume, net flow and market cap color/size live; multi-day metrics (RS · red days) need completed sessions and say so. Disabled while 'sync windows' derives it from the chart.">
-      <option value="today">today · LIVE</option>
-      <option value="1">1 day</option>
-      <option value="5">1 week</option>
-      <option value="21" selected>1 month</option>
-      <option value="63">3 months</option>
-      <option value="126">6 months</option>
-      <option value="252">1 year</option>
-    </select>
-  </div>
-  <div class="grp">
     <label>universe</label>
     <select id="mapUniverse" title="which set of companies the treemap draws. S&P 500 = the index members. Expanded = every US common stock / ADR whose trailing-63-day median dollar-volume clears $50M (point-in-time), plus the commodity ETFs. One company is a single entry either way — the set is just a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="expanded">Expanded ($50M+)</option></select>
   </div>
   <div class="grp sep">
-    <label>size</label>
+    <label>tiling</label>
     <select id="sizeMetric"></select>
     <label><input type="checkbox" id="sizeLog"> log</label>
     <label title="every tile the SAME area — a pure color grid. The size metric still does everything else: it RANKS the names (the top→bottom bands readout and the top/bottom-20% veils keep working) and its value stays in the tooltip; only the drawn areas equalize, so the color carries the whole picture and no name is visually louder than another."><input type="checkbox" id="sizeEven"> even</label>
-    <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands" checked> mark</label>
+    <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
+  </div>
+  <div class="grp" id="tileWinGrp">
+    <label>tiling window</label>
+    <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed).">
+      <option value="today">today · LIVE</option>
+      <option value="1">−1 day</option>
+      <option value="5">−1 week</option>
+      <option value="21" selected>−1 month</option>
+      <option value="63">−3 months</option>
+      <option value="126">−6 months</option>
+      <option value="252">−1 year</option>
+    </select>
   </div>
   <div class="grp">
     <label>group</label>
@@ -275,10 +275,20 @@
       <option value="comoven">co-move (nested)</option>
     </select>
   </div>
+  <div class="grp" id="cmWinGrp">
+    <label>co-move window</label>
+    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for co-move / ego groupings. The co-move pane's period is its own separate control.">
+      <option value="21">−1 month</option>
+      <option value="63">−3 months</option>
+      <option value="126" selected>−6 months</option>
+      <option value="252">−1 year</option>
+      <option value="504">−2 years</option>
+    </select>
+  </div>
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select>
-    <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). now = the shared window select (trailing, the classic overlap). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="-252">−1 year</option><option value="-126">−6 months</option><option value="-63">−3 months</option><option value="-21">−1 month</option><option value="-5">−1 week</option><option value="-1">−1 day</option><option value="0">now</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
+    <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="-252">−1 year</option><option value="-126">−6 months</option><option value="-63">−3 months</option><option value="-21" selected>−1 month</option><option value="-5">−1 week</option><option value="-1">−1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
     <label><input type="checkbox" id="showPrice"> price</label>
   </div>
@@ -297,7 +307,7 @@
 <div id="cmBar">
   <div class="grp">
     <label>period</label>
-    <select id="cmPeriod" title="the window the residual correlations (and the clusters everywhere — the map's subsector dividers, the group names) are measured over, ending at the latest session. Disabled while 'sync windows' derives it from the chart.">
+    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'co-move window' — the two are independent. Disabled while 'sync windows' derives both from the chart.">
       <option value="21">1 month</option>
       <option value="63">3 months</option>
       <option value="126" selected>6 months</option>
@@ -314,7 +324,7 @@
 </div>
 <div id="rankpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
   <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
-    <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the treemap's window (the window selector + date slider at the top) — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
+    <select id="rankWindow" style="font-size:11px" title="the List ranking's own window, trailing into the cursor — the List no longer borrows the map's window (window-ownership design)."><option value="1">−1 day</option><option value="5">−1 week</option><option value="21" selected>−1 month</option><option value="63">−3 months</option><option value="126">−6 months</option><option value="252">−1 year</option></select> <select id="rankMetric" style="font-size:11px" title="ranking variable, computed over the List's OWN window (the select on the left) trailing into the date slider's cursor — or the SETUP screen: every name where the breakout-setup detector is live at the slider date, evaluated at fixed 6M (K=21) and 3M (K=12) scales. BROKE (closed through the ceiling on ≥1.5× volume — act at the NEXT open) sorts above PRESS (setup active now — watch for the break). Needs full history, so it runs on S&P 500 / watchlist regardless of the universe pick."><option value="ret">return %</option><option value="rsred">RS · red days</option><option value="dvol">$ volume / day</option><option value="dsurge">$vol spike (loudest day)</option><option value="dshift">$vol shift (window)</option><option value="vol">volume / day</option><option value="vsurge">vol spike (loudest day)</option><option value="vshift">vol shift (window)</option><option value="cmf">CMF</option><option value="offex">off-exchange %</option><option value="impact">impact (Amihud)</option><option value="depth">depth (1/impact)</option><option value="setup">setup (breakouts)</option></select>
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M/day on the cursor day). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
@@ -639,7 +649,6 @@ const METRICS = {
   rsrsp:     { label: "RS vs RSP (window)", signed: true },          // (1+r_stock)/(1+r_RSP) − 1: equal weight asks "did you beat the TYPICAL stock"
   rscrowd:   { label: "RS vs crowd (window)", signed: true },        // vs the stock's own pairwise CROWD (126 sessions of correlation ending at the cursor — the standing ÷pairwise definition), returns measured over the map's window W
 };
-const _winTitle = document.getElementById("window").title;   // base tooltip, restored when the selector matters again
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
 for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
@@ -1137,7 +1146,8 @@ function quizMax() { return (_quiz && !_quiz.revealed) ? _quiz.cut : dates.lengt
 // fragments directly for smoothness, and _syncView() folds them back into the struct at the next
 // discrete intent. This replaces eight half-independent variables that every jump had to
 // hand-reconcile — the root cause of the span-stomping / highlight-lying / wall-skipping bugs.
-let view = { anchor: "live", span: 251, res: "auto" };
+const DEFAULT_SPAN = 126;
+let view = { anchor: "live", span: DEFAULT_SPAN, res: "auto" };
 let _viewSig = "";                                 // last applied anchor|span|res — unchanged patches must not discard fetched intraday bars (or "now" at the live edge would refetch for nothing)
 function _resolveRes(v) {                          // "auto" -> the span->bars ladder the period buttons document (2h->1m … 3M->4h; 6M+->daily/weekly/monthly)
   if (v.res !== "auto") { return v.res; }
@@ -1152,7 +1162,7 @@ function _syncView() {                             // fold gesture-moved fragmen
   } else {
     const b = stockView ? Math.min(lim, stockView.b) : lim;
     const stillMax = view.span === "max" && stockView && stockView.a <= dataFloor();   // "max" survives while the window still reaches the first bar — so a later anchor jump means "everything up to THERE", not "2142 days" (which the wall would shove back to the live edge)
-    view = { anchor: b >= liveEdge() ? "live" : b, span: stillMax ? "max" : (stockView ? Math.max(1, b - stockView.a + 1) : 251), res: $("stockInterval").value };   // TRUE span, incl. pre-calendar emptiness — birth views keep their width through syncs. A window ending at a delisted name's final session is still "live" (folding it to a number stranded later name-switches in its era)
+    view = { anchor: b >= liveEdge() ? "live" : b, span: stillMax ? "max" : (stockView ? Math.max(1, b - stockView.a + 1) : DEFAULT_SPAN), res: $("stockInterval").value };   // TRUE span, incl. pre-calendar emptiness — birth views keep their width through syncs. A window ending at a delisted name's final session is still "live" (folding it to a number stranded later name-switches in its era)
   }
 }
 function liveEdge() {                              // THE definition of "live", in one place: the newest session THAT EXISTS for the shown name — the global edge for living names, the FINAL session for delisted/acquired ones. Data (the record's `last`), never a dead-name mode. _applyView resolves with it; _syncView folds with it.
@@ -1344,7 +1354,10 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
     return { args: [A[0], A[1], A[2], A[3], A[4], A[5], sel, "session", i0, i1, 64, false, false, dstep, false] };
   }
   const src = sel === "walls" ? "walls" : sel === "vwapd" ? "vwapd" : "vol";
-  const gran = (sel === "minute" || sel === "both" || sel === "delta" || subDaily) ? "minute" : "session";
+  // The profile is volume-at-PRICE over the visible range — independent of how the candles are drawn
+  // chart (the server's session path maps intraday views to their days). Only the per-bar attributions
+  // (delta, the ledgers) genuinely need minute data; they force it via `sel`, never via the view.
+  const gran = (sel === "minute" || sel === "both" || sel === "delta") ? "minute" : "session";
   if (gran === "minute" && !subDaily && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
 }
@@ -2444,15 +2457,15 @@ function intradayBars(t, interval) {               // sub-daily fetch/view bookk
   }
   return _intraView();
 }
-function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the last ~1Y (candle-legible by default, everywhere)
+function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit zoom, else the DEFAULT_SPAN tail (candle-legible by default, everywhere)
   const qb = quizMax();                            // during a quiz the future is fenced off at the cut
   if (stockView) { const b = Math.min(qb, stockView.b); return { a: Math.min(stockView.a, b - 1), b }; }   // a may be NEGATIVE (pre-calendar emptiness on birth views) — data consumers clamp, the x-domain doesn't
-  const b = Math.min(qb, bEnd); return { a: Math.max(0, b - 251), b };           // default: last ~1Y (Max button widens to full history)
+  const b = Math.min(qb, bEnd); return { a: Math.max(0, b - DEFAULT_SPAN), b };  // default: the last 6 months (Max button widens to full history)
 }
 function curSpanDays() {                          // the visible span in daily-index terms — used to keep the user's chosen period across quiz / case jumps (no auto-reset to 1Y)
   if (stockView) { return Math.max(2, stockView.b - stockView.a + 1); }
   if (_intraDays) { return Math.max(2, Math.round(_intraDays)); }
-  return 251;                                     // default ~1Y when nothing explicit is set
+  return DEFAULT_SPAN;                            // the default period when nothing explicit is set
 }
 function dailyFamilyIv() {                        // keep the user's bar size, but quiz/case need daily-sourced history -> intraday falls back to 1D
   const iv = $("stockInterval").value;
@@ -3480,7 +3493,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -3552,7 +3565,7 @@ function loadView() {
   if (v.chartView && typeof v.chartView === "object" && v.chartView.v) {   // restore the chart's VIEW STRUCT across refreshes ("live" anchors naturally follow new sessions)
     const s = v.chartView;
     view = { anchor: s.v.anchor === "live" ? "live" : Math.max(0, Math.min(dates.length - 1, +s.v.anchor || 0)),
-             span: s.v.span === "max" ? "max" : Math.max(0.1, +s.v.span || 251),
+             span: s.v.span === "max" ? "max" : Math.max(0.1, +s.v.span || DEFAULT_SPAN),
              res: s.v.res || "auto" };
     _viewSig = "";
     _applyView();
@@ -3572,14 +3585,14 @@ setInterval(() => { fetch("/ping").catch(() => {}); }, 10000);   // heartbeat: s
 window.addEventListener("pagehide", () => { try { navigator.sendBeacon("/bye"); } catch (e) {} });   // tab closing -> fast server exit (a reload or another tab cancels it)
 
 // ===== Dock: VS-style panels (Phase 1: registry, tree, tabs, splitters, close, persistence) =====
-// ===== Rank panel: leaderboard over the treemap's window — S&P (PIT) + watchlist, or the WHOLE US market / a cap tier. Every row is SERVED (viz/derivations.py rankrows / marketrows / lemarows / offexrows / tape.setup_screen, through the one rankSrvGet path); the browser sorts, filters, formats and draws — it computes no metric. =====
+// ===== Rank panel: leaderboard over ITS OWN window (the rankWindow select — window-ownership design 2026-08-29) — S&P (PIT) + watchlist, or the WHOLE US market / a cap tier. Every row is SERVED (viz/derivations.py rankrows / marketrows / lemarows / offexrows / tape.setup_screen, through the one rankSrvGet path); the browser sorts, filters, formats and draws — it computes no metric. =====
 function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep true ranks, apply the find filter, render
   const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric === "rsred" ? "rsd" : metric;
   rows = rows.filter(r => r[key] != null).sort((x, y) => (dir === "top" ? y[key] - x[key] : x[key] - y[key]) || y.dvol - x.dvol).map((r, k) => ({ ...r, rk: k + 1 }));   // dvol tiebreak: the liquid names first
   const q = $("rankFind").value.trim().toUpperCase();
   if (q) { rows = rows.filter(r => r.t.includes(q)); }   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
   rows = rows.slice(0, 30);
-  $("rankInfo").textContent = info + (mapLive() ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "") + (syncOn() ? " · window synced to the chart" : "");
+  $("rankInfo").textContent = info + (mapLive() ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "");
   const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
                 : metric === "dvol" ? "$" + fmtNum(r.dvol) + "M"
                 : metric === "vol" ? fmtNum(r.volD) + "M"
@@ -3711,8 +3724,8 @@ $("rankBody").addEventListener("click", e => {
   }
   else { exitSectors(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
-for (const id of ["rankMetric", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
-$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), mapWinDays()); } });   // find filters the table live without a full app re-render (mapWinDays: window may be synced)
+for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
+$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), rankWinDays()); } });   // find filters the table live without a full app re-render
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
@@ -3986,8 +3999,7 @@ function _cmvSeed() {                              // adopt the served structure
     return { t: p.t, k: p.k, gi: p.gi, ti: p.ti, mi: p.mi, mcap: p.mcap, ax, ay, x: ax + (Math.random() - 0.5) * 110, y: ay + (Math.random() - 0.5) * 110 };
   });
   Object.assign(_cmv, { nodes, edges: e.edges, C: e.C, M: e.M, excluded: e.excluded, cName: e.cName, tName: e.tName, mName: e.mName, state: "settling", iter: 0, shaped: false, screen: null, err: null });
-  const keys = Object.keys(_cmvS.map);             // bound the store: the newest CMV_KEEP windows stay
-  for (const k of keys.slice(0, Math.max(0, keys.length - CMV_KEEP))) { if (!_cmvS.map[k].loading) { delete _cmvS.map[k]; } }
+  _cmvTrim();
   return true;
 }
 function _cmvTick(st) {                            // heavy part 2: the layout, a few capped iterations per frame — the pane draws itself settling
@@ -4030,12 +4042,37 @@ function comoveFind(q) {                           // find on the co-move map: c
   $("status").textContent = q + " — on the co-move map" + (p.gi >= 0 ? " · " + _cmv.cName[p.gi] : " · unclustered (gray)");
   return true;
 }
-function comoveWindow() {                          // ONE window rule for every consumer of the clustering (the co-move pane AND the treemap's
-  let wa, wb, wlbl;
-  if (syncOn()) {                                  // global `sync windows` checkbox derives them all from the chart instead — a chosen, visible state.
-    wb = Math.min(dates.length - 1, stockView.b); wa = Math.max(0, stockView.a);   // stockView is the daily SHADOW, so intraday views follow
-    if (wb - wa < 40) { wa = Math.max(0, wb - 63); }   // too; scrubbed-back views cluster AS OF that era. Under ~40 sessions widens to ~3 months (pairwise floor).
+let _mapClu = { key: "", wa: 0, wb: 0, wlbl: "", inflight: "" };   // the MAP grouping's own adopted clustering window — the pane's _cmv is the PANE's layout state, never shared
+function _cmvBusy(k) { const e = k && _cmvS.map[k]; return !!(e && e.loading); }   // is a served-structure fetch for key "wa|wb" still in flight?
+function _cmvTrim() {                              // bound the store to the newest CMV_KEEP structures — never evicting either consumer's CURRENT window
+  const keep = new Set([_cmv.wa + "|" + _cmv.wb, _mapClu.wa + "|" + _mapClu.wb]);
+  const keys = Object.keys(_cmvS.map);
+  for (const k of keys.slice(0, Math.max(0, keys.length - CMV_KEEP))) { if (!_cmvS.map[k].loading && !keep.has(k)) { delete _cmvS.map[k]; } }
+}
+function mapCluster() {                            // the treemap grouping's clustering read: its OWN window (comoveWindow "map" — cmWindow into the cursor),
+  const w = comoveWindow("map");                   // straight from the served store — the pane's _cmv (layout, hover, zoom) is never touched.
+  const sk = w.wa + "|" + w.wb;
+  const have = _cmvS.map[sk];                      // the cursor's own window adopts the MOMENT its structure is landed; each land repaints, and the repaint
+  if (have && !have.loading && !have.err && have.nodes) {   // re-asks for wherever the cursor is THEN — latest wins, intermediate scrub frames skipped, never queued
+    if (_mapClu.key !== w.key) { Object.assign(_mapClu, { key: w.key, wa: w.wa, wb: w.wb, wlbl: w.wlbl, inflight: "", lastErr: null }); _cmvTrim(); }
+    return { nodes: have.nodes, cName: have.cName, tName: have.tName, mName: have.mName, wlbl: w.wlbl };
+  }
+  if (!_cmvBusy(_mapClu.inflight)) { _mapClu.inflight = sk; _cmvS.ensure(w.wa, w.wb); }   // ONE ask in flight per consumer — the flood is what the old wall-clock debounce guarded against
+  _mapClu.lastErr = (have && have.err) || null;    // the MAP's own fetch trouble, for the map's status line (never the pane's)
+  const old = _mapClu.key ? _cmvS.map[_mapClu.wa + "|" + _mapClu.wb] : null;   // meanwhile: the last ADOPTED structure keeps drawing, labeled with ITS window
+  if (old && !old.loading && !old.err && old.nodes) { return { nodes: old.nodes, cName: old.cName, tName: old.tName, mName: old.mName, wlbl: _mapClu.wlbl }; }
+  return null;                                     // nothing drawable yet: the map draws its still-clustering fallback (plain sectors) until the land repaints
+}
+function comoveWindow(kind) {
+  let wa, wb, wlbl;                                // kind "map" = the treemap's grouping — its cmWindow select, trailing into the CURSOR (scrubbed
+  if (syncOn()) {                                  // frames cluster AS OF their era); kind "pane" = the co-move pane — its own cmPeriod, ending at the
+    wb = Math.min(dates.length - 1, stockView.b); wa = Math.max(0, stockView.a);   // latest session until the pane grows its own cursor. `sync windows` stays the ONE
+    if (wb - wa < 40) { wa = Math.max(0, wb - 63); }   // explicit coupling switch: both derive from the chart, controls disabled visibly.
     wlbl = dates[wa] + " → " + dates[wb] + " (synced to chart)";   // consumers PRINT the window — never implicit
+  } else if (kind === "map") {
+    const nDays = +$("cmWindow").value || 126;
+    wb = Math.max(0, Math.min(dates.length - 1, +$("slider").value)); wa = Math.max(0, wb - (nDays - 1));
+    wlbl = dates[wa] + " → " + dates[wb] + " (" + ($("cmWindow").selectedOptions[0] || { textContent: nDays + "d" }).textContent + " into the cursor)";
   } else {
     const nDays = +$("cmPeriod").value || 126;
     wb = dates.length - 1; wa = Math.max(0, wb - (nDays - 1));
@@ -4043,19 +4080,17 @@ function comoveWindow() {                          // ONE window rule for every 
   }
   return { wa, wb, wlbl, key: "v4|" + wa + "|" + wb + "|" + dates.length + "|" + stocks.length };   // version bump = recompute on upgrade (v4: members-only universe)
 }
-function comoveEnsure() {                          // the structure for the current window: FETCH if stale (the server computes; pan-debounced). Returns "ready"
-  const w = comoveWindow();                        // (nodes match the window) / "stale" (old nodes drawable, new window pending settle) / "computing" (in flight or errored — the pane says which).
-  if (_cmv.key === w.key) { _cmv.pendKey = null; if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing"; }   // an EMPTY structure is not "ready": every candidate was gated (no share count / too little history) — the pane says so
-  if (!_cmv.nodes || (_cmv.pendKey === w.key && Date.now() - _cmv.pendAt >= 600)) {   // first ever, or the new window has been stable ~0.6s
+function comoveEnsure() {                          // the PANE's structure for ITS window. Returns "ready" (nodes match the window) / "empty" (every
+  const w = comoveWindow("pane");                  // candidate gated — no share count / too little history) / "stale" (old nodes drawable, the wanted
+  if (_cmv.key === w.key) { if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing"; }   // structure in flight) / "computing" (nothing drawable — in flight or errored, the pane says which).
+  const sk = w.wa + "|" + w.wb, have = _cmvS.map[sk];
+  if (!_cmv.nodes || (have && !have.loading)) {    // window adopts the MOMENT its structure is landed (or its served error surfaces); first-ever adopts/fetches at once
     _cmv = { key: w.key, state: "queued", wa: w.wa, wb: w.wb, wlbl: w.wlbl, nodes: null, iter: 0, hover: -1 };
-    _cmvSeed();                                    // adopts a landed entry at once; otherwise the store fetches and its onLand seeds + repaints
+    _cmvSeed();                                    // adopts a landed entry at once; errored -> the pane prints WHICH error; absent -> the store fetches and its onLand seeds + repaints
     return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing";
   }
-  if (_cmv.pendKey !== w.key) {                    // a PAN mid-flight: keep the old result on screen, settle-check shortly — refetching per pan frame would thrash
-    _cmv.pendKey = w.key; _cmv.pendAt = Date.now();
-    setTimeout(_cmvRepaint, 700);
-  }
-  return "stale";
+  if (!_cmvBusy(_cmv.inflight)) { _cmv.inflight = sk; _cmvS.ensure(w.wa, w.wb); }   // ONE ask in flight, latest wins: each land repaints, and the repaint re-asks for the window wanted THEN — pan sweeps are server-paced, never wall-clock-paced
+  return "stale";                                  // the old structure stays on screen, its label printing ITS window, while the wanted one computes
 }
 function drawComoveView() {
   const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
@@ -4218,7 +4253,7 @@ function drawComoveView() {
   }
   svg.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", (W < 1050 && (_cmv.cName || []).length > 5) ? 54 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);   // header band: zoomed world content slid under the legend text and cluttered it
   svg.append("text").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
-     .text("residual co-movement \u00b7 " + (_cmv.wlbl || "last 2y") + ", market factor removed \u00b7 " + (_cmv.state === "settling" ? "settling\u2026 " + _cmv.iter + "/360" : M + " names" + (_cmv.excluded && _cmv.excluded.noshares ? " (" + _cmv.excluded.noshares + " without a share count excluded)" : "")) + (_cmv.pendKey && _cmv.pendKey !== _cmv.key ? " \u00b7 recomputing for the new window\u2026" : "") + " \u00b7 hover = neighborhood \u00b7 click = chart");
+     .text("residual co-movement \u00b7 " + (_cmv.wlbl || "last 2y") + ", market factor removed \u00b7 " + (_cmv.state === "settling" ? "settling\u2026 " + _cmv.iter + "/360" : M + " names" + (_cmv.excluded && _cmv.excluded.noshares ? " (" + _cmv.excluded.noshares + " without a share count excluded)" : "")) + (_cmv.inflight && _cmv.inflight !== _cmv.wa + "|" + _cmv.wb ? " \u00b7 recomputing for the new window\u2026" : "") + " \u00b7 hover = neighborhood \u00b7 click = chart");
   let lx = 10, lyy = 30;                           // horizontal legend (the standalone's), short labels, WRAPPING — the cut-off "other" chip was visible in the raster
   const chip = (label, color, muted) => {
     const wpx = 12 + label.length * 5.6 + 14;
@@ -4406,15 +4441,18 @@ $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but
 });
 
 function syncOn() { return $("syncWin").checked && !!stockView; }   // "a global checkbox... synchronizing the time-window for all of them": the CHART is the master
-function mapWinDays() { return syncOn() ? Math.max(1, Math.min(dates.length, stockView.b - Math.max(0, stockView.a) + 1)) : ($("window").value === "today" ? 1 : +$("window").value); }
-function mapLive() { return !syncOn() && $("window").value === "today"; }   // sync reads COMPLETED sessions — the chart window is history, not the live tape
+function mapWinDays() { return syncOn() ? Math.max(1, Math.min(dates.length, stockView.b - Math.max(0, stockView.a) + 1)) : ($("tileWindow").value === "today" ? 1 : +$("tileWindow").value); }
+function mapLive() { return !syncOn() && $("tileWindow").value === "today"; }   // sync reads COMPLETED sessions — the chart window is history, not the live tape
+function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // the List's OWN trailing window (window-ownership design) — never the map's
 function render() {
   const _sw = syncOn();                            // synced: the map's cursor + window and the co-move period DERIVE from the chart; their controls
-  for (const cid of ["slider", "back", "play", "fwd", "step", "window", "cmPeriod"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
+  for (const cid of ["slider", "back", "play", "fwd", "step", "tileWindow", "colorOffset", "cmWindow", "cmPeriod"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
   if (_sw) { $("slider").value = Math.max(0, Math.min(dates.length - 1, stockView.b)); }   // write-through: every slider reader (List, quiz, timeline, chartAtCursor) inherits the synced cursor
   const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   if (liveWin) { snapTick(false); }
-  const colorW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;
+  const sizeW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;   // the TILING metric's own window (chart-derived under sync)
+  const _coSel = syncOn() ? -mapWinDays() : (+$("colorOffset").value || -21);   // the COLOR's own signed window — sync derives it from the chart (trailing); nothing shared otherwise
+  const colorW = liveWin ? 1 : Math.abs(_coSel) || sizeW;                       // the color channel's window WIDTH
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
@@ -4423,13 +4461,11 @@ function render() {
   $("sizeEven").disabled = sizeKey === "cmw";
   $("sizeLog").disabled = sizeM.signed || evenSize;   // log needs positive values; with EVEN areas it changes nothing (dim, never silently ignore)
   $("colorZero").disabled = !colorM.signed;      // center-0 only for signed
-  // dim the window selector when NOTHING consumes the window length: point-in-time size AND color
-  // (P/E · market cap · price), List closed, and not in today-LIVE (that option is a mode pick).
-  // A control that silently does nothing is a lie — dim it and say why.
-  const winIdle = !liveWin && sizeM.winFree && colorM.winFree && !_dockOpen.rank;
-  $("window").style.opacity = winIdle ? ".45" : "";
-  $("window").title = winIdle ? "no effect right now — the selected size & color are point-in-time metrics (P/E · market cap · price) and the List is closed. The window matters again the moment a windowed metric or the List is in play."
-                              : _winTitle;
+  // absence replaces dimming. The tiling window hides for point-in-time tiling metrics (P/E · mktcap ·
+  // price) UNLESS it is holding today·LIVE (an active mode must never sit invisible); the co-move window
+  // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
+  $("tileWinGrp").style.display = (sizeM.winFree && !liveWin) ? "none" : "";
+  $("cmWinGrp").style.display = ["cluster", "comove", "comovet", "comoven", "comovec"].includes($("mapGroup").value) ? "" : "none";
   const useLog = $("sizeLog").checked && !sizeM.signed;
   const center0 = $("colorZero").checked && colorM.signed;
   const showPrice = $("showPrice").checked;
@@ -4492,9 +4528,9 @@ function render() {
     ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
   $("date").textContent = liveWin ? "today · LIVE" :                        // the map names its ACTUAL window like the chart names its dates — "i'm able to
-    (colorW > 1 ? dates[Math.max(0, i - colorW + 1)] + " → " : "") + dates[i]   // move to different periods per treemap, chart"; consumers PRINT the window, never imply it
+    (sizeW > 1 ? dates[Math.max(0, i - sizeW + 1)] + " → " : "") + dates[i]   // move to different periods per treemap, chart"; the TILING window into the cursor — consumers PRINT the window, never imply it
     + (syncOn() ? " · synced" : "");
-  if (dockPresent.rank) { renderRankPanel(i, colorW); }       // leaderboard over the same window the treemap colors by
+  if (dockPresent.rank) { renderRankPanel(i, rankWinDays()); }       // the List ranks over ITS OWN window select
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
   if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
@@ -4516,7 +4552,7 @@ function render() {
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the expanded membership is landing: no values are asked for the wrong set */ }
   else if (liveWin) {                              // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
-    _coShown = (+$("colorOffset").value || 0) !== 0 ? { want: +$("colorOffset").value, used: 0, live: true } : null;   // today·LIVE serves snapshot metrics at the shared window only: any own-window pick (past or future) needs a historical cursor — fall back loudly
+    _coShown = { want: _coSel, used: 0, live: true };   // today·LIVE serves the snapshot's intraday values: the color's own window (past or future) applies only at a historical cursor — the legend says so
     const sizeVals = egoSized ? null : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
     if (showPrice) { priceVals = liveGet("price", uset); }
     mapColorVals = colorVals;
@@ -4532,12 +4568,12 @@ function render() {
       }
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
-    const wantCo = +$("colorOffset").value || 0;
+    const wantCo = _coSel;
     const co = wantCo > 0 ? ((i + wantCo <= dates.length - 1) ? wantCo : 0) : wantCo;   // a FUTURE window past the last settled session is UNKNOWN (never zero): fall back to the cursor, loudly (legend). Trailing windows need no clamp — an early cursor nulls per-name inside the metric itself.
     _coShown = { want: wantCo, used: co, at: i + Math.max(0, co) };   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
     const coW = co > 0 ? co : co < 0 ? -co : colorW;   // the color channel's effective window WIDTH
-    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW, "size"), colorVals = deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color");
-    if (showPrice) { priceVals = deriveGet("price", uset, i, colorW, "price"); }
+    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, sizeW, "size"), colorVals = deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color");
+    if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price"); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
     else {
@@ -4682,19 +4718,19 @@ function render() {
   const bySector = d3.group(rows, r => r.s.sector);
   // Empirical subsectors ("what if we use the clustering result to define subsectors"): each GICS
   // sector subdivides by the co-move clusters — the Finviz industry level, but MEASURED over the
-  // chart's window rather than declared. A cluster crossing sectors appears as its intersection
-  // with each. Same _cmv the co-move pane uses: one clustering in the app, one window rule.
+  // map's OWN co-move window ending at the cursor (window-ownership design). A cluster crossing
+  // sectors appears as its intersection with each. The co-move pane clusters over ITS OWN period.
   const gmode = $("mapGroup").value;               // the labeled pane select is the ONE source of truth (persisted via VIEW_IDS)
-  _mapSub = gmode !== "sector" && gmode !== "ego" && gmode !== "none";  // any cluster-consuming mode keeps the clustering warm (comoveEnsure repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along; NONE consumes nothing
-  let giOf = null, tiOf = null, miOf = null;
+  _mapSub = gmode !== "sector" && gmode !== "ego" && gmode !== "none";  // any cluster-consuming mode keeps the clustering warm (repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along; NONE consumes nothing
+  let giOf = null, tiOf = null, miOf = null, mClu = null;
   if (_mapSub) {
-    comoveEnsure();
-    if (_cmv.nodes) { giOf = new Map(_cmv.nodes.map(p => [p.t, p.gi])); tiOf = new Map(_cmv.nodes.map(p => [p.t, p.ti])); miOf = new Map(_cmv.nodes.map(p => [p.t, p.mi])); }
+    mClu = mapCluster();
+    if (mClu) { giOf = new Map(mClu.nodes.map(p => [p.t, p.gi])); tiOf = new Map(mClu.nodes.map(p => [p.t, p.ti])); miOf = new Map(mClu.nodes.map(p => [p.t, p.mi])); }
   }
   const gname = (arr, i) => i >= 0 && arr && arr[i] ? arr[i].split(" · ")[0] : "other";   // "CRM group · 0.71 (9)" -> "CRM group"; unclustered/uncovered -> "other"
-  const gOf = r => gname(_cmv.cName, giOf.has(r.s.t) ? giOf.get(r.s.t) : -1);   // broad cluster (cut at avg-corr 0.20)
-  const tOf = r => gname(_cmv.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
-  const mOf = r => gname(_cmv.mName, miOf && miOf.has(r.s.t) ? miOf.get(r.s.t) : -1);   // pairwise COMMUNITY (modularity on the >=PAIR_CUT graph) — membership by actual ties, not group averages
+  const gOf = r => gname(mClu && mClu.cName, giOf.has(r.s.t) ? giOf.get(r.s.t) : -1);   // broad cluster (cut at avg-corr 0.20)
+  const tOf = r => gname(mClu && mClu.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
+  const mOf = r => gname(mClu && mClu.mName, miOf && miOf.has(r.s.t) ? miOf.get(r.s.t) : -1);   // pairwise COMMUNITY (modularity on the >=PAIR_CUT graph) — membership by actual ties, not group averages
   const hier = { children:
     gmode === "ego"                                // the focus alone, then its crowd split by strength of evidence (>=0.50 vs the rest)
       ? [{ ord: 0, name: (selectedTicker || _shownStock || "?") + " (focus)", children: rows.filter(r => r.ego && r.ego.self).map(r => ({ value: r.area, row: r })) },
@@ -4767,10 +4803,10 @@ function render() {
   const secColor = v => colorKey !== "return" ? "#cfd6de"
                       : (v == null || Math.abs(v) < 0.001) ? "#9aa3ad"
                       : v > 0 ? "#13c08a" : "#f0455a";
-  const cluMembers = (nm, kind) => _cmv.nodes.filter(p => gname(kind === "tight" ? _cmv.tName : kind === "comm" ? _cmv.mName : _cmv.cName, kind === "tight" ? p.ti : kind === "comm" ? p.mi : p.gi) === nm).map(p => p.t);   // kind: "broad" | "tight" | "comm"
+  const cluMembers = (nm, kind) => mClu.nodes.filter(p => gname(kind === "tight" ? mClu.tName : kind === "comm" ? mClu.mName : mClu.cName, kind === "tight" ? p.ti : kind === "comm" ? p.mi : p.gi) === nm).map(p => p.t);   // kind: "broad" | "tight" | "comm"
   const hdrAvg = (d, tight) => {                   // header click -> chart the group's equal-weight average. A cluster header charts the FULL cluster (the economic object), never the drawn intersection-with-a-sector slice; a GICS header charts the sector's leaves as displayed
     const nm = d.data.name; if (nm === "other") { return; }   // "other" = not co-moving: a grab bag, not a group — its average would claim a structure the matrix denies
-    if (tight != null) { chartGroupAvg(nm, cluMembers(nm, tight), "co-move " + (_cmv.wlbl || "")); }
+    if (tight != null) { chartGroupAvg(nm, cluMembers(nm, tight), "co-move " + (mClu.wlbl || "")); }
     else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
   };
   const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven" || gmode === "comovec")) ? (gmode === "comovet" ? "tight" : gmode === "comovec" ? "comm" : "broad") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
@@ -4793,16 +4829,16 @@ function render() {
     subG.filter(d => (d.x1 - d.x0) > 110).append("tspan").attr("dx", 5)
        .style("fill", d => secColor(secMean(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, secMean(d)));   // the group's own aggregate, same reading as the sector's
     subG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window (or below the coverage floor)"
-       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (_cmv.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap) · click: chart the FULL cluster's equal-weight average (⌀)");
+       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (mClu.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap) · click: chart the FULL cluster's equal-weight average (⌀)");
   }
   if (_mapSub && !giOf) {                          // STATUS only (the control is the labeled `group` select on the pane bar — "when you write a ui
     const tg = svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 10).attr("fill", "#ffb454")
-       .text(_cmv.err ? "co-move grouping: " + _cmv.err : "co-move grouping: computing on the server…");     // it should be human-friendly": a tiny overlay on busy tiles disqualified as a control). An errored fetch says so — never "computing" forever
+       .text(_mapClu.lastErr ? "co-move grouping: " + _mapClu.lastErr : "co-move grouping: computing on the server…");     // it should be human-friendly": a tiny overlay on busy tiles disqualified as a control). An errored fetch says so — never "computing" forever
     const bb = tg.node().getBBox();
     svg.insert("rect", () => tg.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85);
   } else if (_mapSub && giOf) {                    // the window the clusters were measured over — stated, never implicit
     svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 9).attr("fill", "#6b7480")
-       .text(({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", comovec: "co-move COMMUNITIES (pairwise ≥ " + PAIR_CUT.toFixed(2) + ", modularity) · ", cluster: "co-move subsectors · " })[gmode] + (_cmv.wlbl || ""));
+       .text(({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", comovec: "co-move COMMUNITIES (pairwise ≥ " + PAIR_CUT.toFixed(2) + ", modularity) · ", cluster: "co-move subsectors · " })[gmode] + (mClu.wlbl || ""));
   }
 
   // leaves
@@ -4816,7 +4852,7 @@ function render() {
      .on("mousemove", (e, d) => {
         const r = d.data.row;
         tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name || "(no reference record)"}${r.s.issuer_primary && r.s.issuer_primary !== r.s.t ? ` <span class="muted">(a share class of ${r.s.issuer_primary} — the company's cap sits on that tile)</span>` : ""}<br>` +
-          `<span class="muted">${r.s.sector}${r.s.sector_src === "sic" ? " (SIC-mapped)" : r.s.sector_src === "none" ? " (no classification)" : ""}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? _cmv.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? _cmv.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
+          `<span class="muted">${r.s.sector}${r.s.sector_src === "sic" ? " (SIC-mapped)" : r.s.sector_src === "none" ? " (no classification)" : ""}${giOf ? " · " + (giOf.has(r.s.t) && giOf.get(r.s.t) >= 0 ? mClu.cName[giOf.get(r.s.t)] : "unclustered") : ""}${tiOf && (gmode === "comovet" || gmode === "comoven") ? " · core: " + (tiOf.has(r.s.t) && tiOf.get(r.s.t) >= 0 ? mClu.tName[tiOf.get(r.s.t)] : "none this tight") : ""}</span><br>` +
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.peV != null
             ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"   // the SERVER's P/E value (the same {v,c} the tile is coloured by) — never px/eps in the client
             : fmt(colorKey, r.cl)}`;
@@ -4970,7 +5006,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "window", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("mapUniverse").addEventListener("change", () => {
   if ($("mapUniverse").value === "expanded" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // wide view: default to a size EVERY company has (no shares gap)
@@ -5119,7 +5155,7 @@ function quizGuess(dir) {                           // dir "up"/"down" = a score
     q.revealed = true; q.ret = ret; q.died = !!d.died;
     if (dir) { q.correct = (dir === "up") === (ret >= 0); _quizScore.n++; if (q.correct) { _quizScore.w++; } }
     else { q.shown = true; }                                                   // "show answer": revealed but not scored
-    stockView = { a: Math.max(0, q.cut - (q.span || 251) + 1), b: Math.min(dates.length - 1, fwd + 10) };    // reveal the outcome; keep the quiz's period on the history side
+    stockView = { a: Math.max(0, q.cut - (q.span || DEFAULT_SPAN) + 1), b: Math.min(dates.length - 1, fwd + 10) };    // reveal the outcome; keep the quiz's period on the history side
     _intra = null; _intraEnd = null; _intraDays = null;                          // keep the quiz's bar size (don't force 1D)
     _stockKey = ""; render();
     quizBar();

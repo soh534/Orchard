@@ -59,12 +59,12 @@
   // 0 — deterministic baseline: a restored "today · LIVE" window boots to an EMPTY map until the
   // snapshot lands, and a restored SECTORS view makes every chart step assert against the wrong
   // pane. Start from 1M, sectors off; the saved view (whatever it was) is restored at the end.
-  $("window").value = "21"; $("window").dispatchEvent(new Event("change"));
+  $("tileWindow").value = "21"; $("tileWindow").dispatchEvent(new Event("change"));
   if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
-  $("colorOffset").value = "0"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted LEAD-LAG offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang: the offset persisted from a verification run)
+  $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if ($("sizeEven").checked) { click($("sizeEven")); }   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
   if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
@@ -416,8 +416,8 @@
   // feed is NOT a bug — this check SKIPS then (never false-fails); the live-metric LOGIC + the
   // open/closed contract are covered deterministically by derivations.py's rigged self-test.
   await step("today · LIVE snapshot map", async () => {
-    const prev = $("window").value;
-    $("window").value = "today"; $("window").dispatchEvent(new Event("change")); paint();
+    const prev = $("tileWindow").value;
+    $("tileWindow").value = "today"; $("tileWindow").dispatchEvent(new Event("change")); paint();
     await until(() => {
       const s = $("status").textContent;
       return (mapStamp("live") === "1" && +(mapStamp("rows") || 0) > 10)   // a RESOLVED live frame drew — tiles are live-derived (data-live=1), NOT the kept 21-day frame whose rect count the status label used to lead
@@ -428,7 +428,7 @@
     const unavailable = /fetching today|unreachable|needs completed sessions/.test(s);        // snapshot not landed / market closed
     log(rendered || unavailable, "today · LIVE snapshot map",                                 // fail ONLY if neither rendered nor a recognized unavailable state
         rendered ? "live frame · " + mapStamp("rows") + " tiles · " + s.slice(0, 55) : "SKIPPED — live feed unavailable / market closed (logic covered by derivations.py rigged test) · " + s.slice(0, 40));
-    $("window").value = prev; $("window").dispatchEvent(new Event("change")); paint();
+    $("tileWindow").value = prev; $("tileWindow").dispatchEvent(new Event("change")); paint();
   });
 
   // 14 — sector rotation view: 12 stacked panes (SPY + 11 ETFs) with volumes, then back to the stock chart
@@ -1024,6 +1024,15 @@
     // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses
     // pointer-events entirely — .sector-label{pointer-events:none} shipped invisible to exactly
     $("mapGroup").value = "comoven"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    // LAYOUT NORMALIZATION (2026-08-29): this check asserts header CLICKABILITY, but its pass rode on the
+    // INHERITED dock splits — with enough panels open the map narrows until every tight-core block is under
+    // the 52px label floor and the tspans are legitimately empty (labels hide when there is no room; that is
+    // presentation, not the regression this check exists for). Same precedent as exempting the suite's own
+    // log box: give the map its room for the measurement, restore the user's layout after.
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false;                             // the strategy side panel eats map WIDTH too — it is the difference between labeled and label-less tight cores
+    _dockKey = ""; paint();
     const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const s = t2.querySelector("tspan"); return s && / group$/.test(s.textContent.trim()); });
     const t0k = Date.now();
     while (Date.now() - t0k < 120000 && !(grpTexts("text.sector-label").length && grpTexts("text:not(.sector-label)").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
@@ -1051,6 +1060,7 @@
     const d1 = clickDepth("text.sector-label"), d2 = clickDepth("text:not(.sector-label)");   // broad territory header, then a tight-core header inside one
     delete INSTR["⌀rig grp"];
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
+    Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = "";   // the user's dock layout back exactly as inherited
     selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; paint();
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
         (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
@@ -1149,11 +1159,11 @@
   await step("sync windows: chart is the master, controls disable", async () => {
     const swWas = $("syncWin").checked;
     if (!swWas) { click($("syncWin")); } paint();
-    const dis = ["slider", "window", "step", "cmPeriod"].every(id => $(id).disabled);
+    const dis = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod"].every(id => $(id).disabled);
     const cursorOk = stockView ? +$("slider").value === Math.max(0, Math.min(dates.length - 1, stockView.b)) : true;
     const lbl = comoveWindow().wlbl;
     click($("syncWin")); paint();
-    const undis = ["slider", "window", "step", "cmPeriod"].every(id => !$(id).disabled);
+    const undis = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod"].every(id => !$(id).disabled);
     if (swWas) { click($("syncWin")); paint(); }   // leave as found
     log(dis && cursorOk && /synced to chart/.test(lbl) && undis, "sync windows: chart is the master, controls disable",
         "disabled=" + dis + " · cursor@chartEdge=" + cursorOk + " · comove: \"" + lbl.slice(0, 44) + "\" · restore=" + undis);
@@ -1224,7 +1234,7 @@
     if (wasOn) { click($("hdrClps")); paint(); }                 // start expanded whatever the saved state
     const dockH0 = $("dock").getBoundingClientRect().height;
     click($("hdrClps")); paint();
-    const hidden = $("strategy").offsetParent == null && $("watchlist").offsetParent == null   // the header's own rows hide...
+    const hidden = $("timeline").offsetParent == null && $("watchlist").offsetParent == null   // the header's OWN rows hide (timeline strip, watch chips — what the hdrc CSS actually promises; the old $("strategy") leg tested the strategy PANEL's select, which moved out of the header in the 2026-08-07 restructure and made the leg pass or fail with whether that panel happened to be open)...
                 && $("slider").offsetParent != null;   // ...but the slider does NOT — it lives on the TREEMAP PANE now (2026-08-07 restructure), and a collapse that reached into panes would be a regression
     const tabsStay = visible($("dockChart")) && visible($("search"));
     const gained = $("dock").getBoundingClientRect().height - dockH0;
