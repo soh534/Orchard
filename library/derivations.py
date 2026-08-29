@@ -26,12 +26,36 @@ _bench_cache = {}    # (ticker, mtime) -> unmasked full-axis px for a benchmark 
 # it so the browser fills a REAL progress bar — never a faked fraction — while a cold compute runs.
 # Cleared when the compute finishes. Single-key dict writes are safe enough under CPython threading.
 _PROGRESS = {}
+class JobCancelled(Exception):
+    """Raised INSIDE a computation when its job was cancelled (a newer client state superseded it).
+    Every slow loop already reports through _prog, so the check lives there ONCE and every
+    progress-reporting computation becomes cancellable for free — no per-loop plumbing."""
+
+
+def cancel_job(job):
+    if job:
+        now = _time.time()
+        for j, t in list(_CANCELLED.items()):      # hygiene on every cancel: entries whose job never showed up expire (a cancel racing a compute that already finished, or a client gone away) — the set must never hold grudges against reused ids
+            if now - t > 60:
+                _CANCELLED.pop(j, None)
+        _CANCELLED[job] = now
+        _PROGRESS.pop(job, None)
+
+
+_CANCELLED = {}                                    # job -> cancel time (TTL 60s, purged in cancel_job)
+import time as _time
+
+
 def _prog(job, done, total):
     if job:
+        if job in _CANCELLED:
+            _CANCELLED.pop(job, None)              # one-shot: the raise consumes the cancellation
+            raise JobCancelled(job)
         _PROGRESS[job] = (int(done), int(total))
 def _progdone(job):
     if job:
         _PROGRESS.pop(job, None)
+        _CANCELLED.pop(job, None)                  # a job that finished before its cancel landed must not poison a reused id
 def get_progress(job):
     p = _PROGRESS.get(job)
     return {"done": p[0], "total": p[1]} if p else None
@@ -262,6 +286,210 @@ def _m_rsdown(ds, m, mask, i, w):
             s += (p1 / p0 - 1) - sr
             n += 1
     return (s / n) if n >= 3 else None
+
+
+def _m_rsup(ds, m, mask, i, w):
+    """Mean EXCESS return (stock − SPY) on the window's SPY-UP days (SPY day-return >= +0.5%) —
+    rsdown's twin and the beta untangler: strong on red days AND not weak here = accumulation;
+    strong-red + weak-up = just low beta. None unless >= 3 such days."""
+    spy = _bench_px(ds, "SPY")
+    if spy is None:
+        return None
+    px = _real_full(ds, m, mask, "px")
+    s = 0.0
+    n = 0
+    for j in range(max(1, i - w + 1), i + 1):
+        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
+        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
+            continue
+        sr = sp1 / sp0 - 1
+        if sr >= 0.005:
+            s += (p1 / p0 - 1) - sr
+            n += 1
+    return (s / n) if n >= 3 else None
+
+
+def _spy_day_pairs(ds, m, mask, i, w):
+    """The window's (SPY day-return, stock day-return) pairs where BOTH sides have consecutive
+    prices — the one shared sample for beta and own-news vol, so their variance decomposition
+    is exact on it. -> (x, y) arrays, or (None, None) with no SPY."""
+    spy = _bench_px(ds, "SPY")
+    if spy is None:
+        return None, None
+    px = _real_full(ds, m, mask, "px")
+    xs = []
+    ys = []
+    for j in range(max(1, i - w + 1), i + 1):
+        sp0, sp1, p0, p1 = spy[j - 1], spy[j], px[j - 1], px[j]
+        if np.isnan(sp0) or np.isnan(sp1) or np.isnan(p0) or np.isnan(p1) or sp0 <= 0 or p0 <= 0:
+            continue
+        xs.append(sp1 / sp0 - 1.0)
+        ys.append(p1 / p0 - 1.0)
+    return np.asarray(xs), np.asarray(ys)
+
+
+def _m_beta(ds, m, mask, i, w):
+    """Beta vs SPY over the window (a, i]: OLS slope of the stock's daily returns on SPY's
+    (covariance ÷ SPY variance) over day-pairs where both sides have consecutive prices.
+    THE control variable for the flip reads: where a lens's map matches the beta map, the
+    lens was beta. None unless >= 10 pairs (too gappy to regress = unknown, never zero)."""
+    x, y = _spy_day_pairs(ds, m, mask, i, w)
+    if x is None or len(x) < 10:
+        return None
+    vx = float(((x - x.mean()) ** 2).sum())
+    if vx <= 0:
+        return None
+    return float(((x - x.mean()) * (y - y.mean())).sum() / vx)
+
+
+def _m_ownvol(ds, m, mask, i, w):
+    """OWN-NEWS volatility: the part of a name's daily movement NOT imported from the market —
+    the std of the beta-regression residuals over the window, per day. On the shared sample this
+    is EXACTLY total² = (beta·SPYvol)² + own² rearranged, computed as residuals so the root
+    never goes negative. The DIVERSIFIABLE part of risk: own-news averages out across a basket;
+    the beta part never does. None unless >= 10 pairs."""
+    x, y = _spy_day_pairs(ds, m, mask, i, w)
+    if x is None or len(x) < 10:
+        return None
+    vx = float(((x - x.mean()) ** 2).mean())
+    vy = float(((y - y.mean()) ** 2).mean())
+    if vx <= 0:
+        return float(np.sqrt(vy))                              # SPY flat in the window: nothing imported — all own
+    b = float(((x - x.mean()) * (y - y.mean())).mean() / vx)
+    return float(np.sqrt(max(0.0, vy - b * b * vx)))
+
+
+def _m_volregime(ds, m, mask, i, w):
+    """PAT-2's trigger verbatim as a metric: realized vol (std of daily returns) of the last 21
+    sessions ÷ of the last 252, both ending at i. FIXED periods — the window select has no
+    effect (winFree); >= 2x = the confirmed break zone (−19..−33 bp/day for weeks, then the
+    hangover). None unless >= 15 short / >= 126 long valid returns."""
+    px = _real_full(ds, m, mask, "px")
+
+    def _rets(n):
+        rs = []
+        for j in range(max(1, i - n + 1), i + 1):
+            p0, p1 = px[j - 1], px[j]
+            if np.isnan(p0) or np.isnan(p1) or p0 <= 0:
+                continue
+            rs.append(p1 / p0 - 1.0)
+        return rs
+
+    s = _rets(21)
+    l = _rets(252)
+    if len(s) < 15 or len(l) < 126:
+        return None
+    sd_l = float(np.std(np.asarray(l)))
+    if sd_l <= 0:
+        return None
+    return float(np.std(np.asarray(s))) / sd_l
+
+
+def _m_mom121(ds, m, mask, i, w):
+    """12-1 momentum: px[i-21] ÷ px[i-252] − 1 — the year's move EXCLUDING the last month (the
+    classic separation of momentum from short-term reversal). Fixed periods (winFree); None
+    when either endpoint is missing."""
+    px = _real_full(ds, m, mask, "px")
+    if i - 252 < 0:
+        return None
+    p0, p1 = px[i - 252], px[i - 21]
+    if np.isnan(p0) or np.isnan(p1) or p0 <= 0:
+        return None
+    return float(p1 / p0 - 1.0)
+
+
+def _m_vwapdist(ds, m, mask, i, w):
+    """Price vs the WINDOW's VWAP: px[i] ÷ (Σ vol·vw ÷ Σ vol over (a, i]) − 1 — how far the name
+    trades from where the window's volume actually changed hands (the extension-into-vacuum lens,
+    PAT-L1: breakouts into thin volume FADE). None unless the window has >= max(5, w//4)
+    volume-weighted days."""
+    px = _real_full(ds, m, mask, "px")
+    vol = _real_full(ds, m, mask, "vol")
+    vw = _real_full(ds, m, mask, "vw")
+    if np.isnan(px[i]) or px[i] <= 0:
+        return None
+    sv = 0.0
+    sd = 0.0
+    n = 0
+    for j in range(max(0, i - w + 1), i + 1):
+        v, p = vol[j], vw[j]
+        if np.isnan(v) or np.isnan(p) or v <= 0 or p <= 0:
+            continue
+        sv += v * p
+        sd += v
+        n += 1
+    if sd <= 0 or n < max(5, w // 4):
+        return None
+    return float(px[i] / (sv / sd) - 1.0)
+
+
+def _m_pocdist(ds, m, mask, i, w):
+    """Distance from the POINT OF CONTROL, volatility-scaled: build the
+    window's volume-at-price profile from daily (vw, $ volume) in 2.5% log bins — the pattern
+    mine's vap.py conventions — take the heaviest bin's center as the node (the point of
+    control: the price where the window's money actually traded), and serve
+    log(px / node) / (daily-return vol over the same window): how many of its OWN typical
+    daily moves the price sits from control. Positive = above control. Minimums are the
+    MATHEMATICAL floor only — >= 3 profiled days, >= 3 returns, vol > 0 — not a statistical
+    taste: a 1-week window serves its coarse 5-point answer rather than refusing (the
+    2026-08-28 call, asked twice; the coarseness is judged on the instrument)."""
+    px = _real_full(ds, m, mask, "px")
+    vol = _real_full(ds, m, mask, "vol")
+    vw = _real_full(ds, m, mask, "vw")
+    if np.isnan(px[i]) or px[i] <= 0:
+        return None
+    BIN = np.log(1.025)
+    bins = {}
+    n = 0
+    for j in range(max(0, i - w + 1), i + 1):
+        v, p = vol[j], vw[j]
+        if np.isnan(v) or np.isnan(p) or v <= 0 or p <= 0:
+            continue
+        b = int(np.floor(np.log(p) / BIN))
+        bins[b] = bins.get(b, 0.0) + v * p
+        n += 1
+    if n < 3 or not bins:
+        return None
+    node = float(np.exp((max(bins.items(), key=lambda kv: kv[1])[0] + 0.5) * BIN))
+    rets = []
+    for j in range(max(1, i - w + 1), i + 1):
+        p0, p1 = px[j - 1], px[j]
+        if np.isnan(p0) or np.isnan(p1) or p0 <= 0:
+            continue
+        rets.append(p1 / p0 - 1.0)
+    if len(rets) < 3:
+        return None
+    sd = float(np.std(np.asarray(rets)))
+    if sd <= 0:
+        return None
+    return float(np.log(px[i] / node) / sd)
+
+
+def _m_pocpct(ds, m, mask, i, w):
+    """Distance from the point of control in RAW PERCENT (log points): the same node as
+    _m_pocdist, WITHOUT the vol divisor — dollars of dislocation, not personal units. The
+    2026-08-29 question; the strategy comparison answered it: the sigma scaling was right
+    for the LENS (cross-sectional comparability) and wrong for the SELECTION (the weekly
+    below-control book at bottom-5%: 26.2%/yr vs 19.5%). Both are served; each does its job."""
+    px = _real_full(ds, m, mask, "px")
+    vol = _real_full(ds, m, mask, "vol")
+    vw = _real_full(ds, m, mask, "vw")
+    if np.isnan(px[i]) or px[i] <= 0:
+        return None
+    BIN = np.log(1.025)
+    bins = {}
+    n = 0
+    for j in range(max(0, i - w + 1), i + 1):
+        v, p = vol[j], vw[j]
+        if np.isnan(v) or np.isnan(p) or v <= 0 or p <= 0:
+            continue
+        b = int(np.floor(np.log(p) / BIN))
+        bins[b] = bins.get(b, 0.0) + v * p
+        n += 1
+    if n < 3 or not bins:
+        return None
+    node = float(np.exp((max(bins.items(), key=lambda kv: kv[1])[0] + 0.5) * BIN))
+    return float(np.log(px[i] / node))
 
 
 def _pe(ds, kind, floor, i, w, job=None):
@@ -624,20 +852,213 @@ def _rankrows(ds, kind, floor, i, w, names=None, job=None):
     return out
 
 
+def _m_dvspike(ds, m, mask, i, w):
+    """The treemap-size form of the List's "$vol spike (loudest day)": the window's loudest single
+    day's DOLLAR volume vs the name's own prior-20-day median — the SAME _peak_of/_effort_series
+    the rank rows use (ONE definition; the screen and its green variant are untouched). Value =
+    the peak ratio (1.0 = an ordinary loudest day, 2x+ = what brightens chart bars)."""
+    px = _real_full(ds, m, mask, "px")
+    vol = _real_full(ds, m, mask, "vol")
+    vw = _real_full(ds, m, mask, "vw")
+    mult = np.where(~np.isnan(vw), vw, np.where(~np.isnan(px), px, 0.0))
+    dvolser = np.where(~np.isnan(vol), vol * mult, np.nan)
+    a = max(0, i - w)
+    sp = _peak_of(dvolser, a, i, ds["dates"])
+    return sp["r"] if sp else None
+
+
 _METRICS = {                                                   # per-name: fn(ds, record, mask, i, w) -> value
     "return": _m_return,
+    "dvspike": _m_dvspike,
     "marketcap": _m_marketcap,
     "price": _m_price,
     "dollarvol": _m_dollarvol,
     "cmf": _m_cmf,
     "netflow": _m_netflow,
     "rsdown": _m_rsdown,
+    "rsup": _m_rsup,
+    "beta": _m_beta,
+    "ownvol": _m_ownvol,
+    "volregime": _m_volregime,
+    "mom121": _m_mom121,
+    "vwapdist": _m_vwapdist,
+    "pocdist": _m_pocdist,
+    "pocpct": _m_pocpct,
     "rsrsp": _m_rsrsp,
 }                                                              # NOT here: "cmw" (co-move weight) — it is not a per-name derivation of the universe but the ego frame's per-member share (ego_neighbors -> list[].c, served by /ego); the treemap sizes ego tiles from that frame directly
+
+_align_cache = {}
+_ALIGN_STEP = 1
+
+
+def _align_matrix(ds, kind, floor, wmax, job=None):
+    """The whole [name, day] spectrum-alignment matrix for the ladder with max period wmax:
+    the fraction of the ladder's C(n,2) EMA pairs with the faster STRICTLY above the slower,
+    ladder = indicators.spectrum_periods(wmax). Vectorized over names but MIRRORING
+    indicators.ALIGN op-for-op (SMA seed over the first p bars, null bars carry, NaN until
+    EVERY EMA is seeded — unknown is never zero); the parity rig asserts the mirror against
+    the class. Built once per (universe, ladder, dataset) and cached — align and its
+    slope/concavity readers share it, each /derive after the build is a column read.
+    -> ({ticker: row}, al[name, day])."""
+    import indicators as I
+    key = (kind, float(floor), wmax, ds["mtime"])
+    if key not in _align_cache:
+        pool = _pool(ds, kind, floor, None)
+        N, T = len(pool), len(ds["dates"])
+        PX = np.full((N, T), np.nan)
+        for k2, (m, mask) in enumerate(pool):
+            PX[k2] = _real_full(ds, m, mask, "px")
+        ps = I.spectrum_periods(wmax)
+        E = np.full((len(ps), N, T), np.nan)
+        for pi, per in enumerate(ps):
+            kk = 2.0 / (per + 1)
+            e = np.full(N, np.nan)
+            run = np.zeros(N)
+            cnt = np.zeros(N, np.int64)
+            for t in range(T):
+                if job and pi == 0:
+                    _prog(job, t, T)
+                x = PX[:, t]
+                fin = np.isfinite(x)
+                seeding = fin & ~np.isfinite(e)
+                run[seeding] += x[seeding]
+                cnt[seeding] += 1
+                just = seeding & (cnt == per)
+                e[just] = run[just] / per
+                run[just] = 0.0
+                upd = fin & np.isfinite(e) & ~just
+                e[upd] += kk * (x[upd] - e[upd])
+                E[pi, :, t] = e
+        tot = len(ps) * (len(ps) - 1) // 2
+        al = np.zeros((N, T))
+        with np.errstate(invalid="ignore"):
+            for a2 in range(len(ps)):
+                for b2 in range(a2 + 1, len(ps)):
+                    al += E[a2] > E[b2]
+        al = np.where(np.isfinite(E).all(axis=0), al / max(tot, 1), np.nan)
+        _align_cache.clear()                                   # one ladder matrix at a time (~20MB expanded); a new ladder/dataset replaces it
+        _align_cache[key] = ({m["t"]: k2 for k2, (m, _) in enumerate(pool)}, al)
+    return _align_cache[key]
+
+
+def _align_col(pos, v):
+    return {t: (None if np.isnan(v[k2]) else float(v[k2])) for t, k2 in pos.items()}
+
+
+def _align(ds, kind, floor, i, w, job=None):
+    """Spectrum ALIGNMENT per name at cursor i (the LEVEL, 0..1); ladder max period = w (the
+    window select doing double duty for the whole align family)."""
+    pos, al = _align_matrix(ds, kind, floor, max(2, int(w)), job)
+    return _align_col(pos, al[:, i])
+
+
+def _alignvel(ds, kind, floor, i, w, job=None):
+    """Alignment SLOPE at cursor i: the DAY's change of the level (align(i) - align(i-1)) —
+    the instantaneous slope of the curve the chart's alignment indicator draws; positive =
+    the shorter EMAs climbed over the longer ones today. Same ladder rule as align
+    (window = max period). None unless BOTH points exist (NaN propagates)."""
+    s = _ALIGN_STEP
+    pos, al = _align_matrix(ds, kind, floor, max(2, int(w)), job)
+    v = (al[:, i] - al[:, i - s]) if i >= s else np.full(al.shape[0], np.nan)
+    return _align_col(pos, v)
+
+
+def _alignacc(ds, kind, floor, i, w, job=None):
+    """Alignment CONCAVITY at cursor i: today's change minus yesterday's
+    (align(i) - 2*align(i-1) + align(i-2)) — the instantaneous second difference; positive =
+    the alignment curve is bending upward. Same ladder rule; None unless all three points exist."""
+    s = _ALIGN_STEP
+    pos, al = _align_matrix(ds, kind, floor, max(2, int(w)), job)
+    v = (al[:, i] - 2.0 * al[:, i - s] + al[:, i - 2 * s]) if i >= 2 * s else np.full(al.shape[0], np.nan)
+    return _align_col(pos, v)
+
+
+def _leadage(ds, kind, floor, i, w, job=None):
+    """LEADER AGE: how many CONSECUTIVE trailing 21-session blocks (newest first, ending at i)
+    the name ranked in the TOP QUINTILE of the universe by that block's return. 0 = not a
+    leader right now; 7 = has led for ~seven straight months. The visual-mining v2 instrument
+    (2026-08-27): the 14-frame run suggested leadership AGE, not last month's heat, carries
+    the flip risk (fresh-hot leaders continued 2025-07; seven-month-old leaders crashed
+    2026-07). Blocks are fixed 21 sessions — the window select plays no part (winFree).
+    A name missing either endpoint of a block stops counting there (unknown ends the streak,
+    it never extends it)."""
+    pool = _pool(ds, kind, floor, None)
+    N = len(pool)
+    T = len(ds["dates"])
+    PX = np.full((N, T), np.nan)
+    for k2, (m, mask) in enumerate(pool):
+        PX[k2] = _real_full(ds, m, mask, "px")
+    ages = np.zeros(N, np.int64)
+    alive = np.ones(N, bool)
+    for b in range(24):                                        # cap at ~two years of streak — beyond that the story is told
+        e = i - 21 * b
+        s = e - 21
+        if s < 0:
+            break
+        with np.errstate(invalid="ignore"):
+            r = np.where((PX[:, s] > 0) & ~np.isnan(PX[:, e]), PX[:, e] / PX[:, s] - 1.0, np.nan)
+        valid = ~np.isnan(r)
+        if valid.sum() < 25:
+            break
+        cut = np.nanpercentile(r[valid], 80)                   # the block's top-quintile threshold among names that EXIST there
+        top = valid & (r >= cut)
+        ages[alive & top] += 1
+        alive &= top
+        if not alive.any():
+            break
+    return {m["t"]: int(ages[k2]) for k2, (m, _) in enumerate(pool)}
+
+
+def _composite(ds, kind, floor, i, w, job=None):
+    """THE LEDGER COMPOSITE (built 2026-08-27). Ingredients are
+    the ledger's confirmed/classical effects, SIGNS from evidence, EQUAL weights declared
+    before any testing (fitted weights would be curve-fitting):
+        score = z(12-1 momentum) - z(past-5d return) - z(vol regime 21/252) - z(px vs 126d VWAP)
+    (momentum the slow positive; stretch, the PAT-2 vol-break penalty, and vacuum extension
+    the fades). Z-scores are cross-sectional per frame, clipped +-3. The two CORE terms
+    (momentum, 5d) are required; the two modifiers enter when defined and are NEUTRAL (0)
+    when unknown — declared here, never silent. Fixed periods throughout (winFree).
+    KNOWN BLIND SPOT, stated up front: deep-drawdown rebound months (2020-04 style) invert
+    every static ranking — those belong to the defense rule, not this score."""
+    pool = _pool(ds, kind, floor, None)
+    vals = {"mom": [], "st": [], "vr": [], "vx": []}
+    names = []
+    for m, mask in pool:
+        px = _real_full(ds, m, mask, "px")
+        mom = _m_mom121(ds, m, mask, i, w)
+        st = None
+        if i - 5 >= 0 and not np.isnan(px[i]) and not np.isnan(px[i - 5]) and px[i - 5] > 0:
+            st = float(px[i] / px[i - 5] - 1.0)
+        if mom is None or st is None:
+            continue
+        names.append(m["t"])
+        vals["mom"].append(mom)
+        vals["st"].append(st)
+        vals["vr"].append(_m_volregime(ds, m, mask, i, w))
+        vals["vx"].append(_m_vwapdist(ds, m, mask, i, 126))
+    if len(names) < 25:
+        return {}
+    def z(a):
+        arr = np.array([np.nan if v is None else v for v in a], float)
+        fin = np.isfinite(arr)
+        mu = arr[fin].mean()
+        sd = arr[fin].std()
+        out = np.zeros(len(arr))
+        if sd > 0:
+            out[fin] = np.clip((arr[fin] - mu) / sd, -3.0, 3.0)
+        return out                                             # unknown modifier -> z 0 (neutral, by declaration above)
+    score = z(vals["mom"]) - z(vals["st"]) - z(vals["vr"]) - z(vals["vx"])
+    return {t: float(score[k]) for k, t in enumerate(names)}
+
 
 _WHOLE = {                                                     # cross-sectional: fn(ds, kind, floor, i, w) -> {ticker: value}
     "pe": _pe,
     "rscrowd": _rscrowd,
+    "align": _align,
+    "alignvel": _alignvel,
+    "alignacc": _alignacc,
+    "leadage": _leadage,
+    "composite": _composite,
 }
 
 _rankrows_cache = {}
@@ -891,7 +1312,7 @@ def _live_one(name, r, m, ctx):
         if dvol and dh is not None and dl is not None and dc is not None and dh > dl:
             return ((dc - dl) - (dh - dc)) / (dh - dl) * dvol * last / 1e6
         return None
-    if name in ("rsdown", "rscrowd"):                          # need completed sessions -> never live
+    if name in ("rsdown", "rsup", "beta", "ownvol", "volregime", "mom121", "vwapdist", "pocdist", "pocpct", "composite", "rscrowd"):   # need completed sessions (dataset history, not the snapshot) -> never live
         return None
     if name == "rsrsp":
         b = ctx.get("rsp")

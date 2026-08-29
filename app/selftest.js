@@ -65,6 +65,8 @@
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "0"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted LEAD-LAG offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang: the offset persisted from a verification run)
+  if ($("sizeEven").checked) { click($("sizeEven")); }   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
+  if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
   if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
   if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
   paint();
@@ -100,6 +102,27 @@
       drew = await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().startsWith(wantTk), 6000);
     }
     log(drew, "open chart via tile click", drew ? wantTk + " charted" : "wanted " + wantTk + ", got \"" + $("stockTk").textContent.trim().split(" ")[0] + "\"");
+  });
+
+  // 2b — the rank-bands readout and its on-map highlight are ONE computation: five means in the
+  // legend (four "·" separators), and the solid-outlined (top 20%) / dashed (bottom 20%) tile
+  // counts must equal the readout's own rounded band boundaries over the drawn tiles exactly.
+  await step("rank-band readout == on-map cohort marks", async () => {
+    paint();
+    const legT = $("legBands");
+    const shown = legT.style.display !== "none" && /\((\d+)(?:[–-](\d+))? ea\)/.test(legT.textContent);
+    if (!shown) { log(true, "rank-band readout == on-map cohort marks", "readout hidden this frame (too few names / ego) — nothing to mark"); return; }
+    const seps = (legT.textContent.match(/·/g) || []).length;
+    let solid = 0, dashed = 0, plain = 0;
+    for (const g of document.querySelectorAll("#map g.leaf")) {
+      const rs = g.querySelectorAll("rect");
+      if (rs.length >= 2) { if (rs[1].getAttribute("stroke-dasharray")) { dashed++; } else { solid++; } }
+      else { plain++; }
+    }
+    const T = solid + dashed + plain;              // the readout's boundary rule, re-derived: band k = ranks [round(kN/5), round((k+1)N/5))
+    const expTop = Math.round(T / 5), expBot = T - Math.round(4 * T / 5);
+    const ok = seps === 4 && solid === expTop && dashed === expBot;
+    log(ok, "rank-band readout == on-map cohort marks", `5 means (${seps + 1} shown) · solid ${solid}/${expTop} · dashed ${dashed}/${expBot} · plain ${plain} of ${T}`);
   });
 
   // 3 — period button: daily readout with both window gains
@@ -303,18 +326,27 @@
 
   // 10b — treemap playback: with the date slider scrubbed BACK, a List-row click opens the chart AT
   // that date (window right edge = cursor) — "check what happened" without manual re-scrubbing.
-  // The user's SCALE is respected: daily-family charts keep their span & bar size; an INTRADAY chart
-  // stays intraday, anchored at the cursor over the window-select's span (a forced 21d/1D landing
+  // month but the candle is 1 day" — chartAtCursor's plain form now passes res "auto"). A small
+  // leftover span therefore lands INTRADAY, and a cold historical month fetches minutes for a while
+  // — so the landing is asserted on the VIEW STRUCT (anchor + ticker + paired size), with the drawn
+  // text awaited only in the daily family; the row2 sub-check below still proves a full intraday
+  // landing draws. (The old contract — bar size always kept — died with the 1M/1D report; span
+  // stomps are still the crime: a chosen Max/monthly view keeps span AND, via the ladder, its bars.)
   await step("scrubbed List click lands at the cursor date", async () => {
     const iPast = dates.length - 200;
     $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // wait for rows STAMPED for the scrubbed date — the kept previous-date .rrow satisfied a bare querySelector INSTANTLY (never waited for the real fetch), so a stale-date click could pass
     const row = $("rankBody").querySelector(".rrow");
     if (!row) { log(false, "scrubbed List click lands at the cursor date", "no List rows at the scrubbed date (server rankrows never landed)"); return; }
+    const tkc = row.dataset.tk, inInstr = !!INSTR[tkc], univc = $("rankUniv").value, spanc = row.dataset.span || "";   // failure forensics: WHICH row, was it chartable, which universe (a market-universe row fetches async and the read below would be too early)
+    const sldc = $("slider").value, syncc = $("syncWin").checked;                              // more forensics: the slider AT CLICK TIME (a synced/reset slider makes chartAtCursor see the live edge) + sync state
     row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
-    const landed = range().includes("→ " + dates[iPast]);
+    const viewc = JSON.stringify(view) + " tk=" + selectedTicker;                              // the view struct right after the click
+    const intraLand = isIntraday();                                                           // a small kept span re-pairs into intraday bars — the drawn text then waits on a cold minute fetch, so assert the struct
+    const landed = view.anchor === iPast && selectedTicker === tkc
+                && (intraLand ? _intraEnd === iPast : await until(() => range().includes("→ " + dates[iPast]), 12000));
     $("slider").value = iPast - 21; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    const followed = range().includes("→ " + dates[iPast]) && !range().includes("→ " + dates[iPast - 21]);
+    const followed = intraLand ? (_intraEnd === iPast) : (range().includes("→ " + dates[iPast]) && !range().includes("→ " + dates[iPast - 21]));
     $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();   // click the 1D PERIOD (5m bars), then click a row: the 1-day span the user JUST CHOSE must survive — only the anchor moves (the LUNR report)
     await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // back at iPast: wait for rows STAMPED for iPast (the slider round-trip to iPast-21 and back refetched), not a kept frame
@@ -335,7 +367,7 @@
     $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
     log(landed && followed && intraKept && fwdOk, "scrubbed List click lands at the cursor date",
-        (landed ? "lands at " + dates[iPast] : "daily missed: " + range()) + (followed ? " · slider inert" : " · slider moved the chart (must not)") + (intraKept ? " · period survives" : " · intraday broke: iv=" + ivAt + " end=" + endAt + " days=" + daysAt) + (fwdOk ? " · forward scrub stays anchored" : " · FORWARD SCRUB TELEPORTED: end=" + _intraEnd));
+        (landed ? "lands at " + dates[iPast] : "daily missed: " + range() + " · row=" + tkc + " inINSTR=" + inInstr + " univ=" + univc + " rowSpan=" + spanc + " slider@click=" + sldc + " sync=" + syncc + " after=" + viewc) + (followed ? " · slider inert" : " · slider moved the chart (must not)") + (intraKept ? " · period survives" : " · intraday broke: iv=" + ivAt + " end=" + endAt + " days=" + daysAt) + (fwdOk ? " · forward scrub stays anchored" : " · FORWARD SCRUB TELEPORTED: end=" + _intraEnd));
   });
 
   // 11 — watchlist chip click charts the name
@@ -430,6 +462,22 @@
     $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     log(burstRenders <= 1 && deferred && settled, "strategy slider: drag coalesces renders",
         `12-tick burst -> ${burstRenders} inline render(s)` + (deferred ? ", one deferred" : " — NOT deferred (ran per-tick?)") + (settled ? ", settled on release" : " — release didn't settle"));
+  });
+
+  // 1 month but the candle is 1 day" — a setup row's forced daily bars or a restored view's concrete res
+  // stuck to every later treemap click; chartAtCursor's plain form now passes res "auto"). Manufactures the
+  // stuck state at the live edge, clicks a stock the way a tile does, asserts 1D -> 2h with the span kept.
+  await step("tile click: bar size re-pairs from the span", async () => {
+    const keepTk = selectedTicker, keepSlider = $("slider").value; _syncView(); const keepView = { ...view };
+    $("slider").value = dates.length - 1;
+    setView({ anchor: "live", span: 21, res: "1D" });
+    const stuck = $("stockInterval").value === "1D";
+    chartAtCursor("AAPL");                                   // the map leaf's own handler call
+    paint();
+    const ok = stuck && $("stockInterval").value === "2h" && view.span === 21 && selectedTicker === "AAPL";
+    log(ok, "tile click: bar size re-pairs from the span",
+        ok ? "1M window: 1D -> 2h on a plain stock click, span kept" : `stuck=${stuck} interval=${$("stockInterval").value} span=${view.span} tk=${selectedTicker}`);
+    $("slider").value = keepSlider; selectedTicker = keepTk; view = { ...keepView }; _viewSig = ""; _applyView(); _stockKey = ""; render(); paint();
   });
 
   // 14b2 — THE PANEL'S STATE IS SINGLE-OWNER: changing the window must never blank the panel, and must never

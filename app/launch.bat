@@ -5,4 +5,8 @@ REM puts idle tabs to sleep, which used to trip the auto-exit watchdog overnight
 REM so a morning refresh hit a dead server). Relaunching this replaces the old
 REM server cleanly (_free_port); Ctrl-C in its window stops it manually.
 cd /d "%~dp0.."
-start "Orchard Market Explorer" ".venv\Scripts\python.exe" "app\serve.py" --open
+REM THE PORT IS PINNED (2026-08-28): without it serve.py fell to the 8765 default while the
+REM pane's launch config used 8770 — TWO server trees ran side by side, neither replacing the
+REM other (_free_port only clears its OWN port), double data pipelines on .local, and "the
+REM server died" depended on which tree the browser happened to point at. One port, one tree.
+start "Orchard Market Explorer" ".venv\Scripts\python.exe" "app\serve.py" 8770 --open

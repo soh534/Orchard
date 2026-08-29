@@ -86,7 +86,8 @@
           background: #15181d; padding: 8px 10px; font-size: 12px; }
   #side.on { display: flex; }
   #sideTop { flex: 0 0 auto; }
-  #sideHead { min-height: 110px; }                 /* THE PANEL'S SKELETON IS FIXED (2026-08-20): the readout block reserves the tallest settled HUD (label · P&L · check · exits · notes = 110px measured), so a strategy with a 3-line readout, a 5-line one, and the blank states all leave the equity chart, drawdowns and trades at the same pixel — switching strategies must not move the panel */
+  #sideHead { min-height: 132px; }                 /* THE PANEL'S SKELETON IS FIXED (2026-08-20): the readout block reserves the tallest settled HUD, so a strategy with a 3-line readout, a 5-line one, and the blank states all leave the equity chart, drawdowns and trades at the same pixel — switching strategies must not move the panel. THE CONSTANT IS A MEASUREMENT AND GOES STALE (2026-08-27: topcap's data-dependent share-count note wrapped past the 2026-08-20 value of 110 — re-measured 124, reserved 132): selftest check 14b7 is the tripwire; when it reports MOVED, re-measure the tallest settled HUD and update this number */
+  #side #tradesHdr { min-height: 40px; }           /* same skeleton rule, one level down (the doubled selector outranks #side h4's own 18px jolt-guard): the trades/ledger/holdings header wraps 1-2 lines depending on the strategy's name and counts (2 lines = 39px measured 2026-08-27 at the default panel width), and an unreserved header moved the trades list 14px on a strategy switch — because #sideDD is flex 1 1 0, every pixel the header frees redistributes and shifts BOTH lists. Same tripwire (14b7), same remedy when it fires */
   #chartLegend { min-height: 15px; }              /* the legend line is reserved too: blank states empty it, they must not collapse it */
   #sideBusy { height: 15px; line-height: 15px; font-size: 11px; color: #e0a52e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* a RESERVED line: present idle or busy, so the HUD below never moves */
   #side.recomputing #sideHead, #side.recomputing #chart, #side.recomputing #chartLegend,
@@ -260,6 +261,8 @@
     <label>size</label>
     <select id="sizeMetric"></select>
     <label><input type="checkbox" id="sizeLog"> log</label>
+    <label title="every tile the SAME area — a pure color grid. The size metric still does everything else: it RANKS the names (the top→bottom bands readout and the top/bottom-20% veils keep working) and its value stays in the tooltip; only the drawn areas equalize, so the color carries the whole picture and no name is visually louder than another."><input type="checkbox" id="sizeEven"> even</label>
+    <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands" checked> mark</label>
   </div>
   <div class="grp">
     <label>group</label>
@@ -275,7 +278,7 @@
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select>
-    <select id="colorOffset" title="LEAD-LAG: with an offset set, the COLOR channel becomes the OUTCOME over the gap — the metric is evaluated at cursor+offset with the offset AS its window (return = each name's return over the NEXT period; any windowed metric = measured over that future period; window-free metrics like P/E = their value at the future date). The window select stays the SIZE factor's formation window. Size, membership and grouping stay the cursor's. Scrub the slider to re-ask 'did the size factor sort the future?' at every date. Past the last settled session the color falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="0">now</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
+    <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). now = the shared window select (trailing, the classic overlap). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="-252">−1 year</option><option value="-126">−6 months</option><option value="-63">−3 months</option><option value="-21">−1 month</option><option value="-5">−1 week</option><option value="-1">−1 day</option><option value="0">now</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
     <label><input type="checkbox" id="showPrice"> price</label>
   </div>
@@ -285,7 +288,7 @@
     <span id="legHi" class="muted">—</span>
     <span id="legAt" class="muted" style="display:none;margin-left:6px" title="LEAD-LAG: the session the COLOR metric is evaluated at — size, membership and grouping stay the cursor's"></span>
     <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
-    <span id="legThirds" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's top third vs bottom third of drawn names (by RANK, not by tile area — layout and size-normalization play no part), each side the EQUAL-WEIGHT mean of the color metric. With a lead-lag offset this reads: did the metric's strong third out-predict its weak third, this frame."></span>
+    <span id="legBands" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's ranking in five 20% bands (by RANK of the raw size values, not by tile area — layout and size-normalization play no part), each band the EQUAL-WEIGHT mean of the color metric, printed top→bottom. With a lead-lag offset this reads: how did the outcome ladder down the metric's ranking, this frame. The two EXTREME bands are marked faintly ON the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed hairline."></span>
   </div>
 </div>
 <svg id="map"></svg>
@@ -615,23 +618,37 @@ const METRICS = {
   return:    { label: "Return (window)", signed: true },
   price:     { label: "Price", signed: false, winFree: true },
   dollarvol: { label: "Dollar volume (window)", signed: false },
+  dvspike: { label: "$vol spike (loudest day)", signed: false },   // the List screen's exact quantity (derivations._peak_of), served as a size metric: the window's loudest day's $ volume vs the name's own prior-20-day median. The GREEN screen's definition is untouched — greenness stays the screen's business
+  align: { label: "Spectrum alignment (window = max period)", signed: false },
+  alignvel: { label: "Alignment slope (day over day; window = max period)", signed: true },
+  alignacc: { label: "Alignment concavity (day vs prior day; window = max period)", signed: true },   // today's change minus yesterday's — the instantaneous second difference; positive = the curve bending upward
   cmf:       { label: "Money flow (CMF, window)", signed: true },
   netflow:   { label: "Net flow ($, window)", signed: true },
   rsdown:    { label: "RS on red days (vs SPY)", signed: true },     // mean EXCESS return (stock − SPY) on the window's SPY-down days (≤ −0.5%): positive = refuses to fall with the market. Beta caveat: low-beta names score well by construction
+  rsup:      { label: "RS on up days (vs SPY)", signed: true },      // rsdown's twin (mean excess on SPY-up days ≥ +0.5%) — the beta untangler: strong-red AND not-weak-up = accumulation; strong-red + weak-up = just low beta
+  beta:      { label: "Beta vs SPY (window)", signed: true },        // OLS slope of daily returns on SPY's over the window — THE control lens: where any ranking's color pattern matches the beta map's, that ranking was beta in a costume
+  ownvol:    { label: "Own-news vol (ex-market, window)", signed: false },   // the std of the beta-regression residuals, per day: the movement NOT imported from the market (total² = (beta·SPYvol)² + own²). The DIVERSIFIABLE risk — own-news averages out across a basket, the beta part never does; the high-own/low-beta corner is where the idiosyncratic edges live
+  volregime: { label: "Vol regime (21d ÷ 252d vol)", signed: false, winFree: true },   // PAT-2's trigger verbatim (fixed periods, the mine's definition): ≥ 2× = the confirmed break zone — −19..−33 bp/day for weeks, then the hangover, then nothing
+  mom121:    { label: "12-1 momentum (year, skip last month)", signed: true, winFree: true },   // the classic: the year's move excluding the last month, separating momentum from short-term reversal (which the plain window return mixes in)
+  vwapdist:  { label: "Price vs window VWAP", signed: true },        // how far the name trades from where the window's volume actually changed hands — extension into thin volume FADES (PAT-L1)
+  pocdist:   { label: "Dist from point of control (÷ daily vol)", signed: true },
+  pocpct:    { label: "Dist from point of control (%)", signed: true },
+  leadage:   { label: "Leader age (months in top return ⅕)", signed: false, winFree: true, zeroOk: true },   // consecutive 21-session blocks ranked in the universe's top return quintile: 0 = not a leader now (a REAL value — zeroOk draws it), 7 = has led seven straight months. The visual-mining v2 instrument: leadership AGE, not heat, looked like the flip-risk carrier
+  composite: { label: "Ledger composite (mom − stretch − volbreak − ext)", signed: true, winFree: true },
   pe:        { label: "P/E (ttm)", signed: true, inv: true, winFree: true },   // ONE P/E entry, two faces (both served as {v,c}): the VALUE everywhere is the raw ttm P/E; the COLOR is log2(P/E ÷ that day's SECTOR-median P/E) — green = cheap FOR ITS SECTOR, red = rich, gray = at the norm; loss-makers null
   rsrsp:     { label: "RS vs RSP (window)", signed: true },          // (1+r_stock)/(1+r_RSP) − 1: equal weight asks "did you beat the TYPICAL stock"
   rscrowd:   { label: "RS vs crowd (window)", signed: true },        // vs the stock's own pairwise CROWD (126 sessions of correlation ending at the cursor — the standing ÷pairwise definition), returns measured over the map's window W
 };
 const _winTitle = document.getElementById("window").title;   // base tooltip, restored when the selector matters again
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
-for (const [k, m] of Object.entries(METRICS)) {
+METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
+for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
   for (const sel of ["sizeMetric", "colorMetric"]) {
+    if (k === "cmw" && sel === "colorMetric") { continue; }   // SIZE only: colouring by it would just restate the grouping
     const o = document.createElement("option"); o.value = k; o.textContent = m.label;
     document.getElementById(sel).appendChild(o);
   }
 }
-METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
-{ const o = document.createElement("option"); o.value = "cmw"; o.textContent = METRICS.cmw.label; document.getElementById("sizeMetric").appendChild(o); }   // SIZE only: colouring by it would just restate the grouping
 document.getElementById("sizeMetric").value = "marketcap";
 document.getElementById("colorMetric").value = "return";
 // ===== SERVER DERIVATIONS: the browser CONSUMES metric values computed on the server
@@ -639,16 +656,46 @@ document.getElementById("colorMetric").value = "return";
 // universe, cursor, window), cached, and the frame re-renders when a value lands. The
 // server owns and caches the computation; latency is a data-availability problem, never a
 // reason to compute in the client.
+const _pageId = Math.random().toString(36).slice(2, 8);      // this page life's job-id namespace (see _startJobBar)
 const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {};   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
-function deriveGet(name, set, i, w) {              // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame)
+const _deriveErr = {};
+const _deriveFlight = {}, _deriveSettle = {}, _deriveDefer = {};
+function deriveGet(name, set, i, w, chan) {        // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame)
   const k = name + "|" + set + "|" + i + "|" + w;
   if (k in _deriveCache) { return _deriveCache[k]; }
   if (!_deriveBusy[k]) {
+    const ch = chan || name + "|" + set, old = _deriveFlight[ch];
+    if (old && old.k !== k) {                      // newest wins: the in-flight frame is stale
+      old.ctrl.abort();
+      fetch("/cancel?job=" + old.job).catch(() => {});   // fire-and-forget; the server's loop dies at its next progress tick
+      delete _deriveBusy[old.k];                   // a later revisit of that frame refetches cleanly
+      delete _deriveFlight[ch];
+      _deriveSettle[ch] = performance.now();       // the channel is mid-scrub: hold fetches until it SETTLES (the candle path's rule) — a drag costs ONE aborted fetch, then silence until release
+    }
+    if (_deriveSettle[ch] && performance.now() - _deriveSettle[ch] < 180) {   // cooling down: start nothing; re-enter after the settle window (the frame keeps the last picture meanwhile)
+      if (_deriveDefer[ch + "$k"] !== k) { _deriveSettle[ch] = performance.now(); _deriveDefer[ch + "$k"] = k; }   // the frame CHANGED again mid-cooldown: still dragging — the settle clock restarts (fetch once it SETTLES, not once per window)
+      if (!_deriveDefer[ch]) { _deriveDefer[ch] = setTimeout(() => { delete _deriveDefer[ch]; render(); }, 190); }
+      return null;
+    }
+    const er = _deriveErr[ch];
+    if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render — and the chip meanwhile says "not answering" (see the fallback bar)
+    delete _deriveSettle[ch];
     _deriveBusy[k] = true;
     const jb = _startJobBar($("status"), "computing on the server");   // fills #status from the server's real compute progress (concurrent size+color: whichever kicks first owns the bar; render() defers via host._jobPoll)
-    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}&job=${jb.job}`)
-      .then(r => r.json()).then(d => { delete _deriveBusy[k]; _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; jb.stop(); render(); })
-      .catch(() => { delete _deriveBusy[k]; jb.stop(); });
+    const ctrl = new AbortController();
+    _deriveFlight[ch] = { k, job: jb.job, ctrl };
+    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}&job=${jb.job}`, { signal: ctrl.signal })
+      .then(r => r.json()).then(d => {
+        delete _deriveBusy[k]; jb.stop();
+        if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
+        delete _deriveErr[ch];                     // the server answered: the transport is healthy again
+        if (d.aborted) { return; }                 // superseded on the server: discard, never cache — the newer fetch owns the frame
+        _deriveCache[k] = d.values || {}; _deriveSpy[k] = d.spy == null ? null : d.spy; render();
+      })
+      .catch(e => {
+        delete _deriveBusy[k]; jb.stop(); if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
+        if (!ctrl.signal.aborted) { _deriveErr[ch] = { at: performance.now(), msg: String(e && e.message || e) }; render(); }   // OUR supersession aborts are not failures; everything else is said out loud
+      });
   }
   return null;
 }
@@ -680,7 +727,7 @@ function liveGet(name, set) {                      // today·LIVE metric from /d
 }
 function liveSpy(name, set) { if (!_snap.rows) { return null; } const v = _liveDerSpy[name + "|" + set + "|" + _snap.at]; return v == null ? null : v; }   // the served live SPY anchor beside the live return metric
 const _rankSrv = {}, _rankSrvBusy = {};
-let _rankSrvSeq = 0, _rankWant = "";                // _rankWant: the query the List is showing / waiting for RIGHT NOW — an in-flight job the user switched away from keeps computing (its result caches for the revisit) but its bar paints only while it is the wanted one
+let _rankSrvSeq = 0, _rankWant = "", _rankFlight = null;   // _rankFlight {k, job, ctrl}: the ONE in-flight List computation. A NEW query supersedes it — abort + /cancel, same rule as the map's channels (only the latest state deserves compute). The old "keeps computing, caches for the revisit" policy let a scrub stack 8-second screens that starved every cheap fetch behind the worker's GIL ("size = return computes forever", found 2026-08-27). _rankWant: the query the List is showing / waiting for RIGHT NOW — only its bar paints
 function rankSrvGet(name, params, label) {         // THE List's server path: every rank/List derivation (/derive?name=rankrows | marketrows | offexrows — viz/derivations.py) fetched ONCE per exact query and kept -> the parsed response once landed, else null while in flight (#rankInfo fills from the server's real per-name progress via /progress; the land re-renders). The browser draws the rows it gets; it derives nothing.
   const qs = Object.entries(params).filter(([, v]) => v != null).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");   // "" is sent (names= = an EMPTY watchlist -> the server's empty pool, never the universe); only null/undefined are omitted
   const k = name + "?" + qs;
@@ -691,11 +738,27 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
     return d;
   }
   if (!_rankSrvBusy[k]) {
+    if (_rankFlight && _rankFlight.k !== k) {       // newest wins: the in-flight screen is stale — kill it in the browser AND on the server
+      _rankFlight.ctrl.abort();
+      fetch("/cancel?job=" + _rankFlight.job).catch(() => {});
+      delete _rankSrvBusy[_rankFlight.k];
+      _rankFlight = null;
+    }
     _rankSrvBusy[k] = true;
     const jb = _startJobBar($("rankInfo"), label || "computing on the server", () => _rankWant === k);
-    fetch(`/derive?name=${name}&${qs}&job=${jb.job}`).then(r => r.json())
-      .then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d; jb.stop(); _rankSrvSeq++; render(); })
-      .catch(e => { delete _rankSrvBusy[k]; jb.stop(); _rankSrv[k] = { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }; _rankSrvSeq++; render(); });   // server down / non-JSON reply -> a visible error state through the same failed() path, never a silent "computing…" forever
+    const ctrl = new AbortController();
+    _rankFlight = { k, job: jb.job, ctrl };
+    fetch(`/derive?name=${name}&${qs}&job=${jb.job}`, { signal: ctrl.signal }).then(r => r.json())
+      .then(d => {
+        delete _rankSrvBusy[k]; jb.stop(); if (_rankFlight && _rankFlight.k === k) { _rankFlight = null; }
+        if (d && d.aborted) { return; }             // superseded on the server: discard, never cache
+        _rankSrv[k] = d; _rankSrvSeq++; render();
+      })
+      .catch(e => {
+        delete _rankSrvBusy[k]; jb.stop(); if (_rankFlight && _rankFlight.k === k) { _rankFlight = null; }
+        if (ctrl.signal.aborted) { return; }        // our own supersession, not a server failure — no error state, no repaint
+        _rankSrv[k] = { error: "server unreachable (" + (e && e.message || e) + ")", transport: true }; _rankSrvSeq++; render();   // server down / non-JSON reply -> a visible error state through the same failed() path, never a silent "computing…" forever
+      });
   }
   return null;
 }
@@ -745,7 +808,7 @@ let _mapWaitSince = 0;                              // when the current treemap 
 // leaves that host alone). Returns { job, stop }.
 let _jobN = 0;
 function _startJobBar(host, label, live) {           // live (optional): () => bool — paint only while THIS job is the one the host is waiting for (the List: a scan the user has switched away from keeps computing server-side into its cache, but must not stomp the current selection's info line)
-  const job = "j" + (++_jobN), t0 = performance.now();
+  const job = "j" + _pageId + "-" + (++_jobN), t0 = performance.now();   // page-unique prefix: a cancelled job id from ONE page life must never collide with a fresh page's counter (the reused-id kill: the server's cancel set outlived the page and murdered innocent reloads)
   let stopped = false, myTimer = null;                                                // each poll owns its OWN timer — never touch a sibling's
   host._jobActive = (host._jobActive || 0) + 1;                                       // count of live polls on this host: the treemap fires size+color concurrently, and a fast size derive finishing must NOT kill the slow color derive's poll (the frozen-INDET bug). render() defers to the bar while any poll is live.
   host._jobPoll = true;
@@ -791,10 +854,22 @@ function fmt(metricKey, v) {
   if (metricKey === "return" || metricKey === "rsrsp" || metricKey === "rscrowd") return (v * 100).toFixed(1) + "%";
   if (metricKey === "marketcap") return "$" + fmtBig(v);
   if (metricKey === "dollarvol") return "$" + fmtBig(v * 1e6);
+  if (metricKey === "dvspike") return v.toFixed(1) + "×";
+  if (metricKey === "align") return v.toFixed(2);
+  if (metricKey === "alignvel" || metricKey === "alignacc") return v.toFixed(3);
   if (metricKey === "netflow") return (v < 0 ? "−$" : "+$") + fmtBig(Math.abs(v) * 1e6);
   if (metricKey === "cmf") return d3.format("+.2f")(v);
   if (metricKey === "pe") return v.toFixed(1) + "x";
   if (metricKey === "rsdown") return (v * 100).toFixed(2) + "%/red day";   // unsigned positive — the legend adds its own +/- (same convention as return)
+  if (metricKey === "rsup") return (v * 100).toFixed(2) + "%/up day";
+  if (metricKey === "beta") return v.toFixed(2);
+  if (metricKey === "ownvol") return (v * 100).toFixed(2) + "%/day";
+  if (metricKey === "leadage") return v.toFixed(0) + "mo";
+  if (metricKey === "composite") return d3.format("+.2f")(v);
+  if (metricKey === "pocdist") return d3.format("+.1f")(v) + "σd";
+  if (metricKey === "pocpct") return d3.format("+.1f")(v * 100) + "%";
+  if (metricKey === "volregime") return v.toFixed(2) + "×";
+  if (metricKey === "mom121" || metricKey === "vwapdist") return (v * 100).toFixed(1) + "%";
   return d3.format(".2f")(v);
 }
 
@@ -862,7 +937,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "days holding" + (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "") + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "turnover days" + (STRATEGIES[$("strategy").value].cadence ? " · " + STRATEGIES[$("strategy").value].cadence : (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "")) + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:#ffb454">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   const _sk = $("strategy").value;
   let _line1;
@@ -1176,7 +1251,10 @@ function lazyStore(urlOf, land, onLand, opts) {
   st.ensure = (...args) => {
     const key = st.key(...args);
     const hit = st.map[key];
-    if (hit) { return hit; }
+    if (hit) {
+      if (hit.err && hit.transient && performance.now() - hit.at > 5000) { delete st.map[key]; }   // a TRANSPORT error is mortal: after 5s the next ensure refetches (the dev-server reload window is 2-5s — one blip must never kill a chart for the whole session). Server-REPORTED errors stay: they are answers
+      else { return hit; }
+    }
     const entry = { loading: true };
     st.map[key] = entry;
     let url = urlOf(...args);
@@ -1197,7 +1275,7 @@ function lazyStore(urlOf, land, onLand, opts) {
     entry._ctrl = new AbortController();
     const go = attempt => fetch(url, { signal: entry._ctrl.signal }).then(r => r.json())
       .then(d => { if (st.map[key] !== entry) { return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })
-      .catch(e => { if (st.map[key] !== entry || e.name === "AbortError") { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80) }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry — a server-reported error and an ABANDONED request do not
+      .catch(e => { if (st.map[key] !== entry || e.name === "AbortError") { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
     go(0);
     return entry;
   };
@@ -2625,6 +2703,8 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     const rq = profileRequest(t, bv, inst, a, b);
     if (rq.note) { priceOpts.vpLoading = rq.note; }
     else {
+      const _pk = _profS.key(...rq.args);
+      for (const k in _profS.map) { const e = _profS.map[k]; if (e && e.loading && k !== _pk && k.indexOf(rq.args[0] + "|" + rq.args[1]) === 0) { _profS.abandon(k); } }
       const pe = _profS.ensure(...rq.args);
       if (pe.loading) { priceOpts.vpLoading = "loading profile…" + (pe.prog ? " (" + pe.prog.done + "/" + pe.prog.total + " months)" : ""); }
       else if (pe.err) { priceOpts.vpLoading = "profile: " + pe.err; }
@@ -3342,7 +3422,7 @@ function zoomBack() {                                  // restore the window + s
 }
 $("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") { zoomBack(); } });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { zoomBack(); } });
-let panelOpen = true;   // the consolidated strategy side panel (readout + drawdowns + trades)
+let panelOpen = false;
 
 function populateStrategySelect() {                // the strategy picker lists the SERVER's registry (labels from /strategies) — filled once the metadata lands at boot, before the saved view restores its pick
   const cur = $("strategy").value; $("strategy").innerHTML = "";
@@ -3400,9 +3480,20 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["window", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["window", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankDir", "rankUniv", "evUniv"];
+let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
-  const v = {};
+  // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
+  // tab while old dead-page tabs linger; closing an old tab later fires ITS pagehide save, which
+  // would clobber the newest layout with the stale tab's state. Rule: a HIDDEN tab never
+  // overwrites a save newer than the last state it saw; the visible tab (the one the user is
+  // actually using) always wins.
+  try {
+    const cur = JSON.parse(localStorage.getItem(VIEWKEY));
+    if (cur && cur._at && cur._at > _viewStamp && document.hidden) { return; }
+  } catch (e) {}
+  const v = { _at: Date.now() };
+  _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
   v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
@@ -3417,6 +3508,8 @@ window.addEventListener("pagehide", () => { try { saveView(); } catch (e) {} });
 function loadView() {
   let v = null; try { v = JSON.parse(localStorage.getItem(VIEWKEY)); } catch (e) {}
   if (!v) { return; }
+  if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
+
   for (const id of VIEW_IDS) {
     if (v[id] == null) { continue; }
     const el = $(id); if (!el) { continue; }
@@ -3598,14 +3691,16 @@ function renderRankPanel(i, W) {
   const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + dates[i] + ", not the latest session" : "";
   _rankShow(rows, metric, dir, dates[a] + " → " + dates[i] + " · " + W + "d" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
 }
-function chartAtCursor(tk, span, forceDaily) {     // open tk's chart AT THE TREEMAP CURSOR'S DATE: a scrubbed List-row / tile click moves ONLY the anchor — the user's span and bar size survive by construction (setView patches just the anchor). Setup rows pass their own span + daily bars (daily-scale detector). At the live edge nothing repositions (a plain "show me this stock").
+function chartAtCursor(tk, span, forceDaily) {
   const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
+  _syncView();                                     // fold gestures first, so the adapt test below reads the TRUE span/res
   const jump = i < dates.length - 1 || !!span;
-  if (jump) { navPush(); }                         // BEFORE the ticker mutation — the snapshot must carry the PREVIOUS stock, or ⟨ restores the old window onto the new name
+  const adapt = !span && !forceDaily && _resolveRes({ ...view, res: "auto" }) !== _resolveRes(view);   // would re-pairing change the bars?
+  if (jump || adapt) { navPush(); }                // BEFORE the ticker mutation — the snapshot must carry the PREVIOUS stock, or ⟨ restores the old window onto the new name
   exitSectors();
   selectedTicker = tk; _dockOpen.chart = true;
-  if (!jump) { render(); queueSave(); return; }
-  setView({ anchor: i >= dates.length - 1 ? "live" : i, ...(span ? { span, res: "1D" } : forceDaily ? { res: "1D" } : {}) });
+  if (!jump && !adapt) { render(); queueSave(); return; }
+  setView({ ...(jump ? { anchor: i >= dates.length - 1 ? "live" : i } : {}), ...(span ? { span, res: "1D" } : forceDaily ? { res: "1D" } : { res: "auto" }) });
 }
 $("rankBody").addEventListener("click", e => {
   const r = e.target.closest(".rrow"); if (!r) { return; }
@@ -4324,7 +4419,9 @@ function render() {
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
   // disable normalization toggles that don't apply
-  $("sizeLog").disabled = sizeM.signed;          // log needs positive values
+  const evenSize = $("sizeEven").checked && sizeKey !== "cmw";   // ego weights ARE the point of ego sizing (cmw) — even never overrides them
+  $("sizeEven").disabled = sizeKey === "cmw";
+  $("sizeLog").disabled = sizeM.signed || evenSize;   // log needs positive values; with EVEN areas it changes nothing (dim, never silently ignore)
   $("colorZero").disabled = !colorM.signed;      // center-0 only for signed
   // dim the window selector when NOTHING consumes the window length: point-in-time size AND color
   // (P/E · market cap · price), List closed, and not in today-LIVE (that option is a mode pick).
@@ -4414,11 +4511,12 @@ function render() {
   const uset = _expActive ? "expanded" : "sp500";
   let mapColorVals = null;                         // the SERVED color-metric values of this frame ({t: value | {v,c}}), one lookup, no client metric math anywhere
   let _coShown = null;                             // the lead-lag frame: {want, used, at} — what offset was asked, what applied (0 past the live edge), and the session the color is FROM; the legend prints it
+  let _bandMark = null;                            // this frame's legBands EXTREME cohorts ({top:Set, bot:Set} of tickers — the top-20% and bottom-20% bands) — the tile highlight's one source, written by the readout
   let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the expanded membership is landing: no values are asked for the wrong set */ }
   else if (liveWin) {                              // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
-    _coShown = (+$("colorOffset").value || 0) > 0 ? { want: +$("colorOffset").value, used: 0, live: true } : null;   // today's future is unknown: the offset applies only to a historical cursor
+    _coShown = (+$("colorOffset").value || 0) !== 0 ? { want: +$("colorOffset").value, used: 0, live: true } : null;   // today·LIVE serves snapshot metrics at the shared window only: any own-window pick (past or future) needs a historical cursor — fall back loudly
     const sizeVals = egoSized ? null : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
     if (showPrice) { priceVals = liveGet("price", uset); }
     mapColorVals = colorVals;
@@ -4435,11 +4533,11 @@ function render() {
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const wantCo = +$("colorOffset").value || 0;
-    const co = (i + wantCo <= dates.length - 1) ? wantCo : 0;   // past the last settled session the outcome is UNKNOWN (never zero): fall back to the cursor, loudly (legend)
-    _coShown = { want: wantCo, used: co, at: i + co };
-    const coW = co > 0 ? co : colorW;               // the color channel's effective window
-    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW), colorVals = deriveGet(colorKey, uset, i + co, coW);
-    if (showPrice) { priceVals = deriveGet("price", uset, i, colorW); }
+    const co = wantCo > 0 ? ((i + wantCo <= dates.length - 1) ? wantCo : 0) : wantCo;   // a FUTURE window past the last settled session is UNKNOWN (never zero): fall back to the cursor, loudly (legend). Trailing windows need no clamp — an early cursor nulls per-name inside the metric itself.
+    _coShown = { want: wantCo, used: co, at: i + Math.max(0, co) };   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
+    const coW = co > 0 ? co : co < 0 ? -co : colorW;   // the color channel's effective window WIDTH
+    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, colorW, "size"), colorVals = deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color");
+    if (showPrice) { priceVals = deriveGet("price", uset, i, colorW, "price"); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
     else {
@@ -4448,7 +4546,7 @@ function render() {
         const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's P/E value for the label (captured before cl is narrowed to its color) — the client never recomputes px/eps
         if (sizeKey === "pe") { sz = sz ? sz.v : null; }          // pe serves {v,c}: value = v, color = the sector-relative log-ratio c
         if (colorKey === "pe") { cl = cl ? cl.c : null; }
-        if (sz == null || sz <= 0 || cl == null) continue;        // need a positive size + a color
+        if (sz == null || (sz <= 0 && !sizeM.signed && !sizeM.zeroOk) || cl == null) continue;   // null never draws; non-positive drops only for UNSIGNED metrics (no $ volume = no tile) UNLESS the metric declares zero a REAL value (zeroOk: leader age 0 = "not a leader", a fact). A SIGNED size (rs vs crowd, slope, concavity) draws its FULL range — the min-max area remap handles it (most negative = smallest tile); dropping the negative half made the map lie about the market (found 2026-08-26 when alignment slope drew 154 of ~480)
         rows.push({ s, sz, cl, peV });
       }
       if (colorKey === "pe") {                                    // recover per-sector median P/E from the served {v,c}: med = v / 2^c (exact for every member) — presentation algebra on served data, the labels need it
@@ -4461,7 +4559,8 @@ function render() {
   if ($("status")._jobPoll) { /* a server-compute bar owns #status (the /progress poll fills it) */ }
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
-    setBar($("status"), { label: expWait ? "loading the expanded universe's membership" : liveWin ? "fetching today's whole-market snapshot" : "computing on the server", since: _mapWaitSince });
+    const _de = _deriveErr.size || _deriveErr.color;               // a transport failure must never wear the "computing" costume — say it (retries run ~every 4s)
+    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : expWait ? "loading the expanded universe's membership" : liveWin ? "fetching today's whole-market snapshot" : "computing on the server", since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     $("status").textContent = liveWin
@@ -4503,10 +4602,10 @@ function render() {
   if (egoSized) {                                   // size by co-move WEIGHT: literally how much of the ÷pairwise subtraction each name carries — the SERVER ego frame's c, set on the row above
     for (const r of rows) { r.sz = r.ego ? r.ego.c : 1; }   // outside ego mode there is no weight — every tile equal, and the label says so
   }
-  // --- SIZE normalization -> treemap area (min-max, optional log) ---
+  // --- SIZE normalization -> treemap area (min-max, optional log; EVEN = every tile area 1) ---
   let sv = rows.map(r => useLog ? Math.log(r.sz) : r.sz);
   const smin = d3.min(sv), smax = d3.max(sv), srange = (smax - smin) || 1;
-  rows.forEach((r, k) => r.area = 1 + 99 * (sv[k] - smin) / srange);
+  rows.forEach((r, k) => r.area = evenSize ? 1 : 1 + 99 * (sv[k] - smin) / srange);   // even: a pure color grid — the metric still ranks (bands, veils, tooltip); only the AREAS equalize
   if (egoSized) {                                   // PROPORTIONAL, not min-max stretched: this metric's whole point is that area = share of the ÷pairwise
     rows.forEach(r => r.area = r.sz);               // subtraction. The min-max normalisation maps ANY range onto 1..100, so a 0.38-0.54 band would have
   }                                                 // drawn as 100:1 — dramatic and false. Raw weights make the ratio you SEE the ratio that IS.
@@ -4518,7 +4617,7 @@ function render() {
     // FIXED band -> no per-frame rebase, immune to single-name outliers
     // (DELL -21.6% just clamps to full red instead of washing everyone out).
     // Band grows ~sqrt(window) since return magnitude scales with time.
-    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt((_coShown && _coShown.used) ? _coShown.used : colorW)
+    const band = colorKey === "return" ? DAILY_BAND * Math.sqrt((_coShown && _coShown.used) ? Math.abs(_coShown.used) : colorW)
                : colorKey === "pe" ? Math.log2(3)                        // FIXED: full red = 3× the sector norm, full green = ⅓× — same meaning every frame
                                        : (d3.max(cv, Math.abs) || 1e-9);
     color = d3.scaleDiverging(PALETTE).domain(colorM.inv ? [band, 0, -band] : [-band, 0, band]).clamp(true);   // inv signed metrics (P/E): green end = LOW
@@ -4540,32 +4639,38 @@ function render() {
     const el = $("legAt");
     if (!c || !c.want) { el.style.display = "none"; }
     else { el.style.display = "";
-      el.textContent = c.live ? "offset +" + c.want + "d needs a historical cursor" :
-        c.used ? "color @ +" + c.used + "d → " + (dates[c.at] || "?") :
-                 "offset +" + c.want + "d past the last settled session — color at cursor";
+      el.textContent = c.live ? "color window " + (c.want > 0 ? "+" : "−") + Math.abs(c.want) + "d needs a historical cursor" :
+        c.used > 0 ? "color @ +" + c.used + "d → " + (dates[c.at] || "?") :
+        c.used < 0 ? "color ← its own −" + (-c.used) + "d window" :
+                 "window +" + c.want + "d past the last settled session — color at cursor";
       el.style.color = c.used ? "#e0a52e" : "#f0455a"; } }
   const spyRet = (colorKey === "return" && !expWait)   // the whole-market anchor for the return coloring: SPY over the SAME window (the sector labels are equal-weight means; this is the cap-weighted market) — SERVED beside the return metric's own reply (/derive · /derivelive carry `spy`), null until it lands
-    ? (liveWin ? liveSpy("return", uset) : (_coShown && _coShown.used) ? deriveSpy("return", uset, _coShown.at, _coShown.used) : deriveSpy("return", uset, i, colorW))   // the SPY anchor rides the color channel: over the forward GAP when the offset is on
+    ? (liveWin ? liveSpy("return", uset) : (_coShown && _coShown.used) ? deriveSpy("return", uset, _coShown.at, Math.abs(_coShown.used)) : deriveSpy("return", uset, i, colorW))   // the SPY anchor rides the color channel: over the forward gap, or the color's own trailing window
     : null;
   $("legSpy").style.display = spyRet == null ? "none" : "";
   if (spyRet != null) {
     $("legSpy").textContent = "SPY " + (spyRet >= 0 ? "+" : "") + (spyRet * 100).toFixed(1) + "%";
     $("legSpy").style.color = spyRet >= 0 ? "#13c08a" : "#f0455a";
   }
-  { // TOP-THIRD vs BOTTOM-THIRD readout: RANK-anchored (raw size values, never tile areas — the
-    // drawn area is a min-max remap for legibility and plays no part), each side the EQUAL-WEIGHT
-    // strong third out-predict its weak third" — the eyeball aggregate as an honest number. Thirds,
-    // blends the fragile edge with the strong shoulder.
-    const elT = $("legThirds");
-    const n3 = Math.floor(rows.length / 3);
-    if (n3 < 3 || egoSized) { elT.style.display = "none"; }   // too few for a meaningful mean; ego sizes are weights, not a ranking
+  { // SIZE-RANK BANDS readout: the drawn names in five 20% bands BY RANK of the raw size values
+    // (never tile areas — the drawn area is a min-max remap for legibility and plays no part), each
+    // 2026-08-26 widening from top/bottom thirds: five means let interior structure SHOW (the
+    // decile hump — a fragile extreme edge under a strong shoulder — appears as a non-monotonic
+    // sequence instead of being blended into one average). With a lead-lag offset it reads: how
+    // did the outcome ladder down the metric's ranking, this frame.
+    const elT = $("legBands");
+    const N = rows.length, bd = k => Math.round(k * N / 5);   // band k = ranks [bd(k), bd(k+1)) — sizes differ by ≤ 1
+    _bandMark = null;                              // the highlight reads THIS frame's cohorts — the same sort as the readout, ONE computation, never re-derived at draw time
+    if (N < 15 || egoSized) { elT.style.display = "none"; }   // under 3 names per band = no meaningful mean; ego sizes are weights, not a ranking
     else {
       const srt = [...rows].sort((a, b) => b.sz - a.sz);
-      const m = a => d3.mean(a, r => r.cl);
-      const top = m(srt.slice(0, n3)), bot = m(srt.slice(-n3));
-      const f = v => colorKey === "pe" ? (2 ** v).toFixed(2) + "×" : fmt(colorKey, v);
+      const f = v => v == null ? "—" : colorKey === "pe" ? (2 ** v).toFixed(2) + "×" : fmt(colorKey, v);
+      const means = [0, 1, 2, 3, 4].map(k => d3.mean(srt.slice(bd(k), bd(k + 1)), r => r.cl));
+      const counts = [0, 1, 2, 3, 4].map(k => bd(k + 1) - bd(k));
+      const nLo = Math.min(...counts), nHi = Math.max(...counts);
       elT.style.display = "";
-      elT.textContent = "top⅓ " + f(top) + " | bot⅓ " + f(bot) + " (" + n3 + " ea)";
+      elT.textContent = "top " + means.map(f).join(" · ") + " bottom (" + (nLo === nHi ? nLo : nLo + "–" + nHi) + " ea)";
+      if ($("markBands").checked) { _bandMark = { top: new Set(srt.slice(0, bd(1)).map(r => r.s.t)), bot: new Set(srt.slice(bd(4)).map(r => r.s.t)) }; }
     }
   }
 
@@ -4613,9 +4718,20 @@ function render() {
   const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {   // EGO reads by EVIDENCE, not by size: territories strongest-band-first, tiles
     if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
     if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
+    if (evenSize && a.data.row && b.data.row) { return b.data.row.sz - a.data.row.sz; }   // EVEN grid: identical areas say nothing, so POSITION does — cells in rank order of the raw size values (top-left = highest, reading order), which puts the veiled top/bottom bands at the grid's ends
     return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
   });
-  const layout = d3.treemap().size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.flat ? 2 : d.data && d.data.sub ? 11 : 15).round(true);   // a flat territory has no header to carve room for
+  const gridTile = (parent, x0, y0, x1, y1) => {     // EVEN mode's tiler: any parent whose children are TILES lays a strict grid — every cell the SAME width × height (squarify with equal weights still stretches row remainders, tall here, wide there). Territories above the tiles keep squarify (their area = member count still means something).
+    if (!parent.children.some(c => c.data && c.data.row)) { return d3.treemapSquarify(parent, x0, y0, x1, y1); }
+    const n = parent.children.length, W = Math.max(1e-9, x1 - x0), H = Math.max(1e-9, y1 - y0);
+    const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * W / H)) || 1)), rows2 = Math.ceil(n / cols);
+    const cw = W / cols, chh = H / rows2;
+    parent.children.forEach((c, k) => {              // COLUMN-major: rank runs DOWN each column, columns left→right — so the map's left/right axis keeps its treemap meaning (high on the LEFT, low on the RIGHT; "high ranking ones stack to top" was row-major's wrong axis)
+      c.x0 = x0 + Math.floor(k / rows2) * cw; c.x1 = c.x0 + Math.max(0.5, cw - 1);   // the -1 keeps the 1px gutter between identical cells
+      c.y0 = y0 + (k % rows2) * chh; c.y1 = c.y0 + Math.max(0.5, chh - 1);
+    });
+  };
+  const layout = d3.treemap().tile(evenSize ? gridTile : d3.treemapSquarify).size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.flat ? 2 : d.data && d.data.sub ? 11 : 15).round(!evenSize);   // a flat territory has no header to carve room for; EVEN skips rounding so every cell is EXACTLY equal (rounding would wobble widths ±1px column to column)
   layout(root);
   // HONEST AREAS: d3 allocates the OUTER rectangles by value, then carves headers (paddingTop) and borders
   // (paddingInner/Outer) out of each — so a small territory loses a bigger share of its box to its header
@@ -4625,7 +4741,7 @@ function render() {
   // a fixed-point pass — measure each leaf's drawn area against its value share of the total drawn area,
   // scale its layout value by the shortfall, re-lay; three rounds converge to ~1% (integer rounding). The
   // data values themselves are untouched (labels/readouts print them); only the layout weights bend.
-  {
+  if (!evenSize) {                                   // an EVEN grid is uniform by construction — nothing to correct (and the pass would re-lay the grid 3x for nothing)
     const leaves = root.leaves().filter(L => L.data.row);
     const val = new Map(leaves.map(L => [L, L.data.value]));   // the TRUE value each tile must represent
     let tot = 0; for (const L of leaves) { tot += val.get(L); }
@@ -4708,15 +4824,52 @@ function render() {
      })
      .on("mouseleave", () => tip.style.opacity = 0)
      .on("click", (e, d) => { chartAtCursor(d.data.row.s.t); });   // a scrubbed-back map opens the chart AT the cursor date (live edge: plain open)
-  const labeled = leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
-  const fs = d => Math.max(9, Math.min((d.x1 - d.x0) / 4.5, (d.y1 - d.y0) / 2.4, 22));
-  const vfs = d => Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
-  labeled.append("text").attr("x", 4)
-     .attr("y", d => fs(d) + 1).attr("font-size", d => fs(d))
+  if (_bandMark) {                                 // the bands readout's EXTREME cohorts, faintly ON the map: top 20% = a light veil + solid hairline, bottom 20% = a dark veil + dashed hairline (the three interior bands stay unmarked — five veil shades would bury the color metric). Opacities stay whisper-quiet so the color METRIC's reading barely shifts; membership comes from the readout's own sort (one source). pointer-events none: the fill rect keeps the tooltip and click
+    leaf.filter(d => _bandMark.top.has(d.data.row.s.t)).append("rect")
+       .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
+       .attr("fill", "#fff").attr("fill-opacity", 0.07)
+       .attr("stroke", "#fff").attr("stroke-opacity", 0.55).attr("stroke-width", 1)
+       .style("pointer-events", "none");
+    leaf.filter(d => _bandMark.bot.has(d.data.row.s.t)).append("rect")
+       .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
+       .attr("fill", "#000").attr("fill-opacity", 0.10)
+       .attr("stroke", "#fff").attr("stroke-opacity", 0.4).attr("stroke-width", 1).attr("stroke-dasharray", "3,2")
+       .style("pointer-events", "none");
+  }
+  // enabled, everything shouldn't lose its texts"). The 26x11 cull exists for packed maps where
+  // sliver tiles are unreadable noise — but an even grid's cells are UNIFORM, so the cull either
+  // spares all (those frames always looked right and KEEP the original style verbatim: left-
+  // anchored, natural sizes, value line) or silences all (the broken case). ONLY the silenced
+  // case gets the compact fallback: ONE font size for the whole grid, centered, long names
+  // glyph-squeezed to the cell via textLength — never per-name font sizes (tried: 2-char names
+  const labeled = evenSize ? leaf : leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
+  let small = false, gfs = 0, gvfs = 0, gW = 0, gH = 0, gVal = false;
+  if (evenSize && leaf.size()) {
+    const d0 = leaf.datum();
+    gW = d0.x1 - d0.x0; gH = d0.y1 - d0.y0;
+    small = !(gW > 26 && gH > 11);                 // the exact cells the original rule would have silenced
+    if (small) {
+      gfs = Math.max(5, Math.min(gH * 0.62, gW / 2.8, 14));
+      gvfs = Math.max(5, gfs * 0.85);
+      gVal = gH >= gfs + gvfs + 8;                 // room for the value row under the name
+    }
+  }
+  const fs = d => small ? gfs : Math.max(9, Math.min((d.x1 - d.x0) / 4.5, (d.y1 - d.y0) / 2.4, 22));
+  const vfs = d => small ? gvfs : Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
+  const name = labeled.append("text")
      .attr("fill", d => textColor(color(d.data.row.cl)))
      .text(d => d.data.row.s.t);
-  labeled.filter(d => (d.y1 - d.y0) > fs(d) + vfs(d) + 5).append("text")
-     .attr("class", "val").attr("x", 4)
+  if (small) {
+    name.attr("x", gW / 2).attr("text-anchor", "middle").attr("font-size", gfs)
+      .attr("y", gVal ? gfs + 1 : gH / 2 + gfs * 0.36);
+    name.filter(d => (d.data.row.s.t || "").length * gfs * 0.62 > gW - 3)   // only genuinely overflowing names squeeze — short ones keep natural spacing
+      .attr("textLength", Math.max(1, gW - 3)).attr("lengthAdjust", "spacingAndGlyphs");   // clamped: a sub-3px cell must not emit a negative textLength (console error storm)
+  } else {
+    name.attr("x", 4).attr("y", d => fs(d) + 1).attr("font-size", d => fs(d));
+  }
+  const valSel = labeled.filter(d => small ? gVal : (d.y1 - d.y0) > fs(d) + vfs(d) + 5).append("text")
+     .attr("class", "val").attr("x", d => small ? gW / 2 : 4)
+     .attr("text-anchor", small ? "middle" : null)
      .attr("y", d => fs(d) + vfs(d) + 2).attr("font-size", d => vfs(d))
      .attr("fill", d => textColor(color(d.data.row.cl)))
      .text(d => {
@@ -4726,9 +4879,13 @@ function render() {
        }
        return fmt(colorKey, r0.cl);
      });
+  if (small) {                                      // compact grid: a value that outgrows its cell squeezes to fit (same size, tighter glyphs) — measured, not estimated, so "−11.2%" and "3.1×" both behave
+    valSel.each(function () { if (this.getComputedTextLength() > gW - 3) { this.setAttribute("textLength", String(Math.max(1, gW - 3))); this.setAttribute("lengthAdjust", "spacingAndGlyphs"); } });
+  }
   if (showPrice) {
-    labeled.filter(d => (d.y1 - d.y0) > fs(d) + 2 * vfs(d) + 8).append("text")
-       .attr("class", "val").attr("x", 4)
+    labeled.filter(d => small ? gH >= gfs + 2 * gvfs + 8 : (d.y1 - d.y0) > fs(d) + 2 * vfs(d) + 8).append("text")
+       .attr("class", "val").attr("x", d => small ? gW / 2 : 4)
+       .attr("text-anchor", small ? "middle" : null)
        .attr("y", d => fs(d) + 2 * vfs(d) + 3).attr("font-size", d => vfs(d))
        .attr("fill", d => textColor(color(d.data.row.cl)))
        .text(d => { const p = priceVals ? priceVals[d.data.row.s.t] : null; return p != null ? "$" + p.toFixed(2) : ""; });   // the SERVED price at this cursor (the price metric / live last); blank until it lands
@@ -4813,23 +4970,45 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "window", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "window", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("mapUniverse").addEventListener("change", () => {
   if ($("mapUniverse").value === "expanded" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // wide view: default to a size EVERY company has (no shares gap)
   render(); queueSave();                            // the universe is a VIEW setting like every other control: it survives a refresh (it never did — the one control missing from VIEW_IDS)
 });
 $("play").addEventListener("click", () => {
-  if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
+  if (playing) { playing = null; $("play").textContent = "▶"; return; }
+  // showing me frame results"): the old 60ms metronome out-ran every server derivation — and each step
+  // restarted the supersession settle-cooldown, so while playing NO fetch was ever even issued; the map
+  // was a frozen frame under a sliding cursor. Now: step -> wait until the MAP's frame has LANDED
+  // (no wait clock, no job bar) -> dwell so the eye can read it -> step again. A landed frame means
+  // nothing is in flight, so play never supersedes its own fetches and the cooldown never engages.
+  // The List (if open) is NOT waited on — it supersedes itself per frame and catches up at pause.
+  const DWELL = 450;                                 // ms each landed frame stays on screen
+  const tok = playing = { misses: 0 };
   $("play").textContent = "⏸";
-  playing = setInterval(() => {
-    let v = +$("slider").value;
-    if (v >= dates.length - 1) { clearInterval(playing); playing = null; $("play").textContent = "▶"; return; }
-    $("slider").value = v + 1; render();
-  }, 60);
+  const tick = () => {
+    if (playing !== tok) { return; }
+    const v = +$("slider").value;
+    if (v >= dates.length - 1) { playing = null; $("play").textContent = "▶"; return; }
+    const by = Math.max(1, +$("step").value || 1);   // play honors the STEP select, read per tick — changing it mid-playback takes effect on the next frame (it was hardcoded +1 day; invisible under the old metronome, obvious once frames actually show)
+    $("slider").value = Math.min(dates.length - 1, v + by); render();
+    const t0 = performance.now();
+    const waiter = setInterval(() => {
+      if (playing !== tok) { clearInterval(waiter); return; }
+      const landed = _mapWaitSince === 0 && !$("status")._jobPoll;
+      if (landed || performance.now() - t0 > 15000) {
+        clearInterval(waiter);
+        if (landed) { tok.misses = 0; setTimeout(() => tick(), DWELL); }
+        else if (++tok.misses >= 2) { playing = null; $("play").textContent = "▶"; }
+        else { setTimeout(() => tick(), 0); }
+      }
+    }, 80);
+  };
+  tick();
 });
 function step(dir) {
-  if (playing) { clearInterval(playing); playing = null; $("play").textContent = "▶"; }
+  if (playing) { playing = null; $("play").textContent = "▶"; }
   const by = +$("step").value;
   const v = Math.max(0, Math.min(dates.length - 1, +$("slider").value + dir * by));
   $("slider").value = v; render();

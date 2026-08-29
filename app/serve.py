@@ -30,6 +30,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
+_COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
 _min_locks, _min_locks_guard = {}, Lock()   # per-ticker minute-fetch locks (see _minute_lock): /candles, /cmfflow, /derive?name=offexrows
@@ -304,6 +305,43 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _proxy(self, port):
+        """Forward this GET to the compute child verbatim and relay the reply. While the child
+        computes, THIS process's thread is blocked on I/O — GIL released — so cheap requests
+        keep flowing beside any heavy build. Brief connection-refusals are retried (the child
+        binds within ~a second of the worker spawning it)."""
+        import urllib.request
+        import urllib.error
+        url = f"http://127.0.0.1:{port}{self.path}"
+        last = None
+        for _ in range(20):
+            try:
+                with urllib.request.urlopen(url, timeout=600) as r:
+                    body = r.read()
+                    self.send_response(r.status)
+                    self.send_header("Content-Type", r.headers.get("Content-Type") or "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+            except urllib.error.HTTPError as e:            # a real reply with an error status: relay it verbatim
+                body = e.read()
+                self.send_response(e.code)
+                self.send_header("Content-Type", e.headers.get("Content-Type") or "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            except urllib.error.URLError as e:
+                last = e
+                if not isinstance(getattr(e, "reason", None), ConnectionRefusedError):
+                    break                                  # not "child still booting" — a real transport failure, said plainly below
+                time.sleep(0.15)
+            except (ConnectionError, TimeoutError) as e:
+                last = e
+                break
+        self._reply(json.dumps({"error": f"compute child unreachable: {last}"}).encode(), code=502)
+
     def do_GET(self):
         # Any request means the browser is alive: refresh the heartbeat, cancel a
         # pending /bye fuse, and track in-flight work so the watchdog never exits
@@ -316,6 +354,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 return
             self._get()
+        except ConnectionError:
+            # The peer hung up mid-request (a superseded fetch aborted, F5, tab closed) —
+            # that ENDS the request, it is not a server error: nobody is left to reply to,
+            # so no 500 and no traceback. Covers every write path (_reply, the binary
+            # endpoints, file serving) at the one layer where "client gone" is the fact.
+            self.close_connection = True
         finally:
             with _hb_lock:
                 _hb["active"] -= 1
@@ -325,6 +369,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             _hb["active"] += 1; _hb["posts"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
             self._post()
+        except ConnectionError:
+            self.close_connection = True   # peer hung up — request over, not an error (see do_GET)
         finally:
             with _hb_lock:
                 _hb["active"] -= 1; _hb["posts"] -= 1
@@ -373,6 +419,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _get(self):
+        # THE PROCESS SPLIT: heavy whole-universe computations go to the compute child (its own
+        # interpreter, its own GIL) so a chart/candle request never waits out a treemap build.
+        # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
+        # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
+        # /cancel fans out to both (idempotent — the job lives in exactly one of us).
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups")) and not self.path.startswith("/derivelive"):
+            self._proxy(_COMPUTE_PORT)
+            return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
@@ -772,11 +826,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
         # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
+        if self.path.startswith("/cancel"):      # a newer client state superseded a running compute: kill it mid-loop (derivations._prog raises JobCancelled at its next tick). Fire-and-forget from the client; idempotent; a job that already finished is a no-op
+            from urllib.parse import urlparse, parse_qs
+            import derivations
+            q = parse_qs(urlparse(self.path).query)
+            derivations.cancel_job((q.get("job") or [""])[0] or None)
+            if _COMPUTE_PORT:                    # the job lives in exactly ONE process — fan out; cancelling an unknown job is a no-op
+                try:
+                    import urllib.request
+                    urllib.request.urlopen(f"http://127.0.0.1:{_COMPUTE_PORT}{self.path}", timeout=2).read()
+                except Exception:
+                    pass                         # fire-and-forget end to end: the client never waits on this
+            self._reply(b'{"ok": true}', code=200)
+            return
         if self.path.startswith("/progress"):
             from urllib.parse import urlparse, parse_qs
             import derivations
             job = (parse_qs(urlparse(self.path).query).get("job") or [""])[0]
-            self._reply(json.dumps(derivations.get_progress(job) or {}).encode(), code=200)
+            p = derivations.get_progress(job)
+            if not p and _COMPUTE_PORT:          # not one of OURS (cold minute fetches run here) -> ask the compute child
+                self._proxy(_COMPUTE_PORT)
+                return
+            self._reply(json.dumps(p or {}).encode(), code=200)
             return
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
@@ -808,6 +879,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 out = derivations.compute(name, kind, floor, i, w, job)
                 extra = {"spy": derivations.bench_ret("SPY", i, w)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME window, beside the return metric it anchors
+            except derivations.JobCancelled:
+                self._reply(json.dumps({"name": name, "aborted": True}).encode(), code=200)   # superseded, not an error: the client discards and never caches it
+                return
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
                 return
@@ -1092,23 +1166,13 @@ def _free_port(port):
 
 
 def _open_browser(url):
-    """Open in a PRIVATE/incognito window so the page is NEVER served from a stale
-    cache (the original 'still shows the 26th' headache). Edge InPrivate first (the
-    user's browser), then Chrome incognito; else the default browser — the ?v=
-    cache-bust still protects that fallback path."""
-    import subprocess
-    for exe, flag in (
-        (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", "--inprivate"),
-        (r"C:\Program Files\Microsoft\Edge\Application\msedge.exe", "--inprivate"),
-        (r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--incognito"),
-        (r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe", "--incognito"),
-    ):
-        if os.path.exists(exe):
-            try:
-                subprocess.Popen([exe, flag, url])
-                return
-            except Exception:
-                pass
+    """Open in the user's NORMAL browser profile. This used to force an InPrivate/incognito
+    window against stale-cache serving (the 'still shows the 26th' headache) — but the real
+    fix has since landed at the right layer (end_headers sends no-store on EVERYTHING, plus
+    the ?v= cache-bust), and the InPrivate crutch had a real cost: private-window localStorage
+    is WIPED when the window closes, so the saved view could never survive a launch.bat
+    restart. Normal profile = the view
+    persists across restarts; freshness is the server's job now, not the window mode's."""
     webbrowser.open(url)
 
 
@@ -1280,18 +1344,56 @@ def main():
     #                  THIS pid, so reloads never churn its tracked pid or orphan a detached process.
     #   --worker    -> the actual server, plus the reload-watch + orphan-guard threads.
     #   --no-reload -> a plain single process (no supervisor, no auto-reload) for CI / manual debug.
+    if "--compute" in sys.argv:                       # the heavy-compute child (spawned by the worker with exactly one digit arg = its port, which the PORT parse above already took)
+        _serve_compute(PORT)
+        return
     if "--worker" not in sys.argv and "--no-reload" not in sys.argv:
         _supervise()
         return
     _serve()
 
 
+class _Server(http.server.ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # The belt behind do_GET/do_POST's guard: a ConnectionError escaping ANY handler
+        # path (header flush during teardown, the keep-alive read on a dead socket) is the
+        # peer hanging up, never a server fault — swallow it; everything else stays loud.
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
+
+
+def _serve_compute(port):
+    """The COMPUTE child: same code, its own interpreter and GIL, serving the heavy family the
+    worker proxies over (/derive, /setups, and their /progress + /cancel). Spawned and OWNED by
+    the serving worker — ORCHARD_SUP_PID here is the WORKER's pid, so the orphan guard exits us
+    the second it goes, and a code reload replaces us transitively (new worker -> new child).
+    No refresh, no browser, no watchdog, no data worker: compute only. The dataset reloads by
+    mtime inside dq._load(), so rebuilt data is picked up the same way the worker picks it up."""
+    handler = partial(Handler, directory=str(HERE))
+    server = _Server(("127.0.0.1", port), handler)
+    server.allow_reuse_address = True
+    sup = os.environ.get("ORCHARD_SUP_PID")
+    if sup and sup.isdigit():
+        Thread(target=_orphan_guard, args=(int(sup), server), daemon=True).start()
+    print(f"Orchard compute child at http://127.0.0.1:{port}/  (owned by worker pid {sup})")
+    server.serve_forever()
+
+
 def _serve():
     """The serving process itself — a worker under a supervisor, or a lone --no-reload process."""
     _free_port(PORT)        # take over cleanly: kill any stale listener on this port first
     handler = partial(Handler, directory=str(HERE))
-    server = http.server.ThreadingHTTPServer(("", PORT), handler)
+    server = _Server(("", PORT), handler)
     server.allow_reuse_address = True                # instant rebind across reloads (HTTPServer sets this already; explicit for intent)
+    global _COMPUTE_PORT
+    if "--compute-off" not in sys.argv:              # the process split (see _COMPUTE_PORT at the top); --compute-off = single-process for debugging
+        cport = PORT + 1
+        _free_port(cport)                            # a straggler child from a hard-killed worker must not hold the port
+        import subprocess
+        subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)],
+                         env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
+        _COMPUTE_PORT = cport
     worker = "--worker" in sys.argv
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
@@ -1364,21 +1466,53 @@ def _supervise():
                     pass
         return d
 
+    def _slog(msg):
+        """The supervisor's flight recorder (.local/supervisor.log, rolling ~200KB): every death
+        used to close its console window WITH the evidence — 'it killed the server again' was
+        undiagnosable after the fact (2026-08-28). One line per lifecycle event, survives us."""
+        try:
+            lg = me.parent.parent / ".local" / "supervisor.log"
+            lg.parent.mkdir(exist_ok=True)
+            if lg.exists() and lg.stat().st_size > 200_000:
+                lg.write_bytes(lg.read_bytes()[-100_000:])
+            with open(lg, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + msg + "\n")
+        except Exception:
+            pass
+
     STARTUP_GRACE = 20                                 # s: a worker that dies this soon after spawn crashed at START (a syntax/import error mid-edit) — code is broken, not the machine
+    _slog(f"supervisor up (pid {os.getpid()})")
+    crashes = []                                       # recent crash times: the give-up rate limiter
     while True:
         t0 = time.time()
         proc["p"] = subprocess.Popen(child_argv, cwd=str(me.parent), env=env)
         code = proc["p"].wait()
+        alive = time.time() - t0
+        _slog(f"worker exit code={code} after {alive:.1f}s")
         if code == _RELOAD_EXIT:
             continue                                   # the worker asked for a reload: bring it back on the new code
-        if time.time() - t0 < STARTUP_GRACE and code != 0:
-            print(f"worker crashed at start (exit {code}) — the code is broken; waiting for the next change to try again", flush=True)
-            base = _src_snap()                         # a broken save must not take the server down: hold the port's owner alive and respawn on the next edit
-            while _src_snap() == base:
-                time.sleep(2)
-            time.sleep(1.5)                            # let the save settle
+        if code == 0:
+            break                                      # DELIBERATE exit only (watchdog auto-exit, /bye): follow the worker down
+        # A CRASH (any nonzero, any age) must not take the service down — 'it killed the server
+        # again' (2026-08-28) was crashes escalating to a dead port until launch.bat. Respawn,
+        # rate-limited: 4 crashes inside a minute = broken beyond retries, exit loudly.
+        crashes = [t for t in crashes if time.time() - t < 60] + [time.time()]
+        if len(crashes) >= 4:
+            print("worker crashed 4x within a minute — broken beyond retries; exiting.", flush=True)
+            _slog("giving up: 4 crashes in 60s")
+            break
+        if alive < STARTUP_GRACE:
+            # crashed at BOOT (usually a mid-edit half-saved file): retry on the next edit OR in
+            # 10s, whichever first — the old wait-for-an-edit-only left the port dead for anyone
+            # not actively editing
+            print(f"worker crashed at start (exit {code}) — retrying on the next edit or in 10s", flush=True)
+            base = _src_snap()
+            deadline = time.time() + 10
+            while _src_snap() == base and time.time() < deadline:
+                time.sleep(1)
+            time.sleep(1.5)                            # let a mid-flight save settle
             continue
-        break                                          # any other exit (watchdog auto-exit, Ctrl-C, a crash after a long run): follow the worker down
+        print(f"worker crashed after {alive:.0f}s (exit {code}) — respawning", flush=True)
 
 
 if __name__ == "__main__":
