@@ -861,6 +861,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             floor = float((q.get("floor") or ["50000000"])[0] or "50000000")
             i = int((q.get("i") or ["0"])[0] or "0")
             w = int((q.get("w") or ["0"])[0] or "0")
+            cw = int((q.get("cw") or ["0"])[0] or "0") or None    # the conjured CROWD window (rscrowd only): who the peers are; 0/absent = the 126 default
             job = (q.get("job") or [""])[0] or None
             names = [t for t in q["names"][0].split(",") if t.strip()] if "names" in q else None   # None = no names list (the set= universe); [] = an explicit empty list
             tier = (q.get("tier") or [""])[0] or None
@@ -877,7 +878,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = derivations.offexrows(kind, floor, i, w, names, tier, job, _minute_lock)
                     self._reply(json.dumps({"name": name, **out}).encode(), code=200)
                     return
-                out = derivations.compute(name, kind, floor, i, w, job)
+                out = derivations.compute(name, kind, floor, i, w, job, cw=cw)
                 extra = {"spy": derivations.bench_ret("SPY", i, w)} if name == "return" else {}   # the legend's "SPY +x%" over the SAME window, beside the return metric it anchors
             except derivations.JobCancelled:
                 self._reply(json.dumps({"name": name, "aborted": True}).encode(), code=200)   # superseded, not an error: the client discards and never caches it
@@ -903,8 +904,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
             i = int((q.get("i") or ["0"])[0])
+            look = int((q.get("look") or ["0"])[0] or "0") or None   # the map's conjured crowd window (ego grouping); absent = the 126 default
             try:
-                out = derivations.ego_neighbors(kind, floor, tk, i)
+                out = derivations.ego_neighbors(kind, floor, tk, i, look)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
