@@ -909,6 +909,8 @@ def ensure_registry():
         import strategy_wild  # noqa: F401 — registers its seven keys on import
     if "governed" not in STRATEGIES:
         import strategy_sleeves  # noqa: F401 — the two report strategies (daily weight books; one holds shorts)
+    if "belowctl" not in STRATEGIES:
+        import strategy_belowctl  # noqa: F401 — the below-control weekly flagship (weekly basket, stop fills in the Decide channel)
 
 
 def warmup_of(strat, W):
@@ -925,7 +927,7 @@ def metadata():
     out = {}
     for k, st in STRATEGIES.items():
         out[k] = {"label": st.get("label"), "basket": bool(st.get("basket")), "noReb": bool(st.get("noReb")), "fillClose": bool(st.get("fillClose")),
-                  "reb": st.get("reb"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
+                  "reb": st.get("reb"), "cadence": st.get("cadence"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
                   "warmup": [warmup_of(st, W) for W in (1, 5, 21, 63, 126, 252)],
                   "ind": CHECK_IND[k][0] if k in CHECK_IND else None}
     return out
