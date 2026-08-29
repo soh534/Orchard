@@ -528,13 +528,15 @@ def _pe(ds, kind, floor, i, w, job=None):
 _LENS_LOOK, _PAIR_CUT, _CLU_MIN_OVERLAP, _LENS_MIN_PEERS = 126, 0.38, 30, 3
 
 
-def _ego_setup(ds, kind, floor, i):
+def _ego_setup(ds, kind, floor, i, look=None):
     """The crowd/correlation CORE shared by rscrowd and ego_neighbors (one implementation, no drift):
-    the in-universe records, their ego-window (LENS_LOOK ending at i-1) daily returns R, validity, and
-    the per-day sum/count over all names (for the leave-self-out market). None if the window underflows."""
+    the in-universe records, their ego-window (`look` sessions ending at i-1; default _LENS_LOOK=126)
+    daily returns R, validity, and the per-day sum/count over all names (for the leave-self-out
+    market). None if the window underflows. `look` is the conjured CROWD WINDOW (the 2026-08-29
+    ruling: no fixed 6-month crowd definition — 126 is only the dropdown's default)."""
     N = len(ds["dates"])
     hi = min(N - 1, i) - 1
-    lo = hi - _LENS_LOOK + 1
+    lo = hi - (int(look) if look else _LENS_LOOK) + 1
     if lo < 1:
         return None
     recs, pxs = [], []
@@ -575,12 +577,13 @@ def _focal_corr(eg, ti):
     return corr, n
 
 
-def ego_neighbors(kind, floor, ticker, i):
+def ego_neighbors(kind, floor, ticker, i, look=None):
     """One focal name's neighbourhood at cursor i: peers with corr >= PAIR_CUT over >= CLU_MIN_OVERLAP
-    shared sessions, sorted by corr desc — the exact set ÷pairwise / the ego treemap use."""
+    shared sessions, sorted by corr desc — the exact set ÷pairwise / the ego treemap use. `look` = the
+    map's conjured crowd window; the CHART's ÷pairwise lens keeps its own standing definition."""
     ds = dq._load()
     ticker = ticker.upper().replace(".", "-")
-    eg = _ego_setup(ds, kind, float(floor), int(i))
+    eg = _ego_setup(ds, kind, float(floor), int(i), look)
     if eg is None:
         return {"focus": ticker, "list": []}
     recs = eg["recs"]
@@ -594,10 +597,11 @@ def ego_neighbors(kind, floor, ticker, i):
     return {"focus": ticker, "at": eg["hi"], "lo": eg["lo"], "list": out}
 
 
-def _rscrowd(ds, kind, floor, i, w, job=None):
+def _rscrowd(ds, kind, floor, i, w, job=None, cw=None):
     """RS vs crowd, via the shared ego engine. The crowd's window-w return is the corr-weighted mean of
-    the focal's egoNeighbors' returns; rscrowd = (1+stockRet)/(1+crowdRet)-1. None unless >= LENS_MIN_PEERS."""
-    eg = _ego_setup(ds, kind, floor, i)
+    the focal's egoNeighbors' returns; rscrowd = (1+stockRet)/(1+crowdRet)-1. None unless >= LENS_MIN_PEERS.
+    `cw` = the conjured crowd window (who the peers ARE); `w` = the return leg (the tiling/color window)."""
+    eg = _ego_setup(ds, kind, floor, i, cw)
     recs = eg["recs"] if eg else []
     out = {m["t"]: None for m in recs}
     if eg is None:
@@ -1246,19 +1250,21 @@ def offexrows(kind="sp500", floor=50e6, i=None, w=0, names=None, tier=None, job=
     return out
 
 
-def compute(name, kind="sp500", floor=50e6, i=None, w=0, job=None):
+def compute(name, kind="sp500", floor=50e6, i=None, w=0, job=None, cw=None):
     """Compute a named derivation for every name in the universe, cached + versioned to the raw
     dataset. Per-name metrics run through _METRICS; cross-sectional ones through _WHOLE. `job` (a
-    client id) lets a cold compute report progress to /progress so the browser fills a real bar."""
+    client id) lets a cold compute report progress to /progress so the browser fills a real bar.
+    `cw` = the conjured crowd window — consumed only by rscrowd (who the peers are); part of the key."""
     ds = dq._load()
     i = int(i)
     w = int(w)
-    key = (name, kind, float(floor), i, w, ds["mtime"])
+    cw = int(cw) if cw else None
+    key = (name, kind, float(floor), i, w, cw if name == "rscrowd" else None, ds["mtime"])
     if key in _cache:
         return _cache[key]
     try:
         if name in _WHOLE:
-            out = _WHOLE[name](ds, kind, floor, i, w, job)
+            out = _WHOLE[name](ds, kind, floor, i, w, job, **({"cw": cw} if (name == "rscrowd" and cw) else {}))
         elif name in _METRICS:
             fn = _METRICS[name]
             out = {}

@@ -253,7 +253,7 @@
     <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
   </div>
   <div class="grp" id="tileWinGrp">
-    <label>tiling window</label>
+    <label id="tileWinLbl">tiling window</label>
     <select id="tileWindow" title="the TILING metric's own window, trailing into the cursor (every window owned by ONE visible consumer, anchored at the cursor). Appears only while the tiling metric is windowed. 'today · LIVE' = the current session from the whole-market snapshot (15-min delayed).">
       <option value="today">today · LIVE</option>
       <option value="1">−1 day</option>
@@ -261,6 +261,12 @@
       <option value="21" selected>−1 month</option>
       <option value="63">−3 months</option>
       <option value="126">−6 months</option>
+      <option value="252">−1 year</option>
+    </select>
+    <label id="tileCrowdLbl" style="display:none">crowd window</label>
+    <select id="tileCrowdWin" style="display:none" title="the TILING metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Conjured only while the tiling metric consumes a crowd (no fixed 6-month definition — 126 is only this dropdown's default). The return leg uses the tiling window; this window defines the peer set. −1 month is absent because peer correlations need 30 shared sessions — a 21-session crowd is structurally empty, and a dead option is a lie.">
+      <option value="63">−3 months</option>
+      <option value="126" selected>−6 months</option>
       <option value="252">−1 year</option>
     </select>
   </div>
@@ -276,8 +282,8 @@
     </select>
   </div>
   <div class="grp" id="cmWinGrp">
-    <label>co-move window</label>
-    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for co-move / ego groupings. The co-move pane's period is its own separate control.">
+    <label>clustering window</label>
+    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for co-move / ego groupings. The co-move pane's period is its own separate control. (Renamed from 'co-move window'.)">
       <option value="21">−1 month</option>
       <option value="63">−3 months</option>
       <option value="126" selected>−6 months</option>
@@ -285,10 +291,25 @@
       <option value="504">−2 years</option>
     </select>
   </div>
+  <div class="grp" id="egoWinGrp" style="display:none">
+    <label>crowd window</label>
+    <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (the crowd window is a control, never a hidden constant — 126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions.">
+      <option value="63">−3 months</option>
+      <option value="126" selected>−6 months</option>
+      <option value="252">−1 year</option>
+    </select>
+  </div>
   <div class="grp">
     <label>color</label>
     <select id="colorMetric"></select>
+    <label id="colWinLbl">color window</label>
     <select id="colorOffset" title="the COLOR channel's OWN window, signed (separate windows for size and color, past AND future, any metric). −N = an explicit TRAILING window of N, decoupled from the size factor's formation window (size −6mo momentum vs color −1wk return, etc.). +N = LEAD-LAG: the outcome over the gap — the metric evaluated at cursor+N with N as its window (future return, future vol, future beta — ANY metric measured over the next period; window-free metrics = their value at the future date). Size, membership and grouping always stay the cursor's. Past the last settled session a future window falls back to the cursor and the legend says so — the future is unknown, never zero."><option value="-252">−1 year</option><option value="-126">−6 months</option><option value="-63">−3 months</option><option value="-21" selected>−1 month</option><option value="-5">−1 week</option><option value="-1">−1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
+    <label id="colCrowdLbl" style="display:none">crowd window</label>
+    <select id="colCrowdWin" style="display:none" title="the COLOR metric's crowd definition (RS vs crowd): who the peers ARE — corr-weighted over this many sessions ending at the cursor. Independent of the tiling axis's crowd window (each axis conjures its own — past and prediction never share). No −1 month: peer correlations need 30 shared sessions.">
+      <option value="63">−3 months</option>
+      <option value="126" selected>−6 months</option>
+      <option value="252">−1 year</option>
+    </select>
     <label><input type="checkbox" id="colorZero" checked> center 0</label>
     <label><input type="checkbox" id="showPrice"> price</label>
   </div>
@@ -647,8 +668,13 @@ const METRICS = {
   composite: { label: "Ledger composite (mom − stretch − volbreak − ext)", signed: true, winFree: true },
   pe:        { label: "P/E (ttm)", signed: true, inv: true, winFree: true },   // ONE P/E entry, two faces (both served as {v,c}): the VALUE everywhere is the raw ttm P/E; the COLOR is log2(P/E ÷ that day's SECTOR-median P/E) — green = cheap FOR ITS SECTOR, red = rich, gray = at the norm; loss-makers null
   rsrsp:     { label: "RS vs RSP (window)", signed: true },          // (1+r_stock)/(1+r_RSP) − 1: equal weight asks "did you beat the TYPICAL stock"
-  rscrowd:   { label: "RS vs crowd (window)", signed: true },        // vs the stock's own pairwise CROWD (126 sessions of correlation ending at the cursor — the standing ÷pairwise definition), returns measured over the map's window W
+  rscrowd:   { label: "RS vs crowd (window)", signed: true },
 };
+// uninformative — the label carries THE SELECTION's name: pick Return -> "return window", point of
+// control -> "profile window" (the volume-profile formation window). Window-free metrics absent.
+const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike", align: "alignment", alignvel: "alignment", alignacc: "alignment",
+                   cmf: "money flow", netflow: "net flow", rsdown: "RS", rsup: "RS", rsrsp: "RS", rscrowd: "RS", beta: "beta", ownvol: "own-vol",
+                   vwapdist: "VWAP", pocdist: "profile", pocpct: "profile" };
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
 for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
@@ -669,8 +695,8 @@ const _pageId = Math.random().toString(36).slice(2, 8);      // this page life's
 const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {};   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = {};
 const _deriveFlight = {}, _deriveSettle = {}, _deriveDefer = {};
-function deriveGet(name, set, i, w, chan) {        // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame)
-  const k = name + "|" + set + "|" + i + "|" + w;
+function deriveGet(name, set, i, w, chan, cw) {    // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame). cw = the conjured crowd window (rscrowd only) — part of the key and the request
+  const k = name + "|" + set + "|" + i + "|" + w + (cw ? "|cw" + cw : "");
   if (k in _deriveCache) { return _deriveCache[k]; }
   if (!_deriveBusy[k]) {
     const ch = chan || name + "|" + set, old = _deriveFlight[ch];
@@ -693,7 +719,7 @@ function deriveGet(name, set, i, w, chan) {        // -> {ticker: value|{v,c}} o
     const jb = _startJobBar($("status"), "computing on the server");   // fills #status from the server's real compute progress (concurrent size+color: whichever kicks first owns the bar; render() defers via host._jobPoll)
     const ctrl = new AbortController();
     _deriveFlight[ch] = { k, job: jb.job, ctrl };
-    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}&job=${jb.job}`, { signal: ctrl.signal })
+    fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}${cw ? "&cw=" + cw : ""}&job=${jb.job}`, { signal: ctrl.signal })
       .then(r => r.json()).then(d => {
         delete _deriveBusy[k]; jb.stop();
         if (_deriveFlight[ch] && _deriveFlight[ch].k === k) { delete _deriveFlight[ch]; }
@@ -710,12 +736,12 @@ function deriveGet(name, set, i, w, chan) {        // -> {ticker: value|{v,c}} o
 }
 function deriveSpy(name, set, i, w) { const v = _deriveSpy[name + "|" + set + "|" + i + "|" + w]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
 const _egoSrvCache = {}, _egoSrvBusy = {};
-function egoGet(ticker, set, i) {                  // server-computed ego neighbourhood (the crowd engine, single-source with rscrowd) -> {focus,at,list:[{t,c}]} once loaded, else null
-  const k = ticker + "|" + set + "|" + i;
+function egoGet(ticker, set, i, look) {            // server-computed ego neighbourhood (the crowd engine, single-source with rscrowd) -> {focus,at,list:[{t,c}]} once loaded, else null. look = the conjured crowd window
+  const k = ticker + "|" + set + "|" + i + (look ? "|lk" + look : "");
   if (k in _egoSrvCache) { return _egoSrvCache[k]; }
   if (!_egoSrvBusy[k]) {
     _egoSrvBusy[k] = true;
-    fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&i=${i}`)
+    fetch(`/ego?ticker=${encodeURIComponent(ticker)}&set=${set}&i=${i}${look ? "&look=" + look : ""}`)
       .then(r => r.json()).then(d => { delete _egoSrvBusy[k]; _egoSrvCache[k] = d; render(); })
       .catch(() => { delete _egoSrvBusy[k]; });
   }
@@ -3493,7 +3519,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4063,6 +4089,14 @@ function mapCluster() {                            // the treemap grouping's clu
   if (old && !old.loading && !old.err && old.nodes) { return { nodes: old.nodes, cName: old.cName, tName: old.tName, mName: old.mName, wlbl: _mapClu.wlbl }; }
   return null;                                     // nothing drawable yet: the map draws its still-clustering fallback (plain sectors) until the land repaints
 }
+function mapCluGate() {                            // SYNCHRONOUS-PLAY gate: is the CURSOR's own clustering adopted? Kicks the fetch when it
+  const w = comoveWindow("map");                   // is not (the same one-in-flight rule as mapCluster), so a held play frame can never deadlock.
+  const sk = w.wa + "|" + w.wb, s = _cmvS.map[sk];
+  if (s && !s.loading && !s.err && s.nodes) { return true; }
+  if (s && s.err) { return false; }                // errored: never ready — play's miss ladder stops, and the map header says why
+  if (!_cmvBusy(_mapClu.inflight)) { _mapClu.inflight = sk; _cmvS.ensure(w.wa, w.wb); }
+  return false;
+}
 function comoveWindow(kind) {
   let wa, wb, wlbl;                                // kind "map" = the treemap's grouping — its cmWindow select, trailing into the CURSOR (scrubbed
   if (syncOn()) {                                  // frames cluster AS OF their era); kind "pane" = the co-move pane — its own cmPeriod, ending at the
@@ -4446,7 +4480,7 @@ function mapLive() { return !syncOn() && $("tileWindow").value === "today"; }   
 function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // the List's OWN trailing window (window-ownership design) — never the map's
 function render() {
   const _sw = syncOn();                            // synced: the map's cursor + window and the co-move period DERIVE from the chart; their controls
-  for (const cid of ["slider", "back", "play", "fwd", "step", "tileWindow", "colorOffset", "cmWindow", "cmPeriod"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
+  for (const cid of ["slider", "back", "play", "fwd", "step", "tileWindow", "colorOffset", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
   if (_sw) { $("slider").value = Math.max(0, Math.min(dates.length - 1, stockView.b)); }   // write-through: every slider reader (List, quiz, timeline, chartAtCursor) inherits the synced cursor
   const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   if (liveWin) { snapTick(false); }
@@ -4466,6 +4500,15 @@ function render() {
   // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
   $("tileWinGrp").style.display = (sizeM.winFree && !liveWin) ? "none" : "";
   $("cmWinGrp").style.display = ["cluster", "comove", "comovet", "comoven", "comovec"].includes($("mapGroup").value) ? "" : "none";
+  $("cmWinGrp").querySelector("label").textContent = $("mapGroup").value === "cluster" ? "subsector clustering window" : "clustering window";
+  { const _cm2 = METRICS[colorKey] || {};
+    const _cShow = (_cm2.winFree && (+$("colorOffset").value || 0) <= 0) ? "none" : "";   // a window-free color with a POSITIVE offset is an active evaluation shift (value at cursor+N) — an active thing never sits invisible
+    $("colWinLbl").style.display = _cShow; $("colorOffset").style.display = _cShow; }
+  $("tileWinLbl").textContent = (WIN_NAME[sizeKey] || "tiling") + " window";
+  $("colWinLbl").textContent = (WIN_NAME[colorKey] || "color") + " window";      // (window-free color with an active +offset = an evaluation shift, generic name)
+  { const _tc = sizeKey === "rscrowd" ? "" : "none"; $("tileCrowdLbl").style.display = _tc; $("tileCrowdWin").style.display = _tc; }
+  { const _cc = colorKey === "rscrowd" ? "" : "none"; $("colCrowdLbl").style.display = _cc; $("colCrowdWin").style.display = _cc; }
+  $("egoWinGrp").style.display = $("mapGroup").value === "ego" ? "" : "none";
   const useLog = $("sizeLog").checked && !sizeM.signed;
   const center0 = $("colorZero").checked && colorM.signed;
   const showPrice = $("showPrice").checked;
@@ -4572,7 +4615,8 @@ function render() {
     const co = wantCo > 0 ? ((i + wantCo <= dates.length - 1) ? wantCo : 0) : wantCo;   // a FUTURE window past the last settled session is UNKNOWN (never zero): fall back to the cursor, loudly (legend). Trailing windows need no clamp — an early cursor nulls per-name inside the metric itself.
     _coShown = { want: wantCo, used: co, at: i + Math.max(0, co) };   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
     const coW = co > 0 ? co : co < 0 ? -co : colorW;   // the color channel's effective window WIDTH
-    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, sizeW, "size"), colorVals = deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color");
+    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? +$("tileCrowdWin").value : 0),
+          colorVals = deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color", colorKey === "rscrowd" ? +$("colCrowdWin").value : 0);   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only)
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price"); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
@@ -4591,6 +4635,10 @@ function render() {
         _peSecCache = { key: "server|pe|" + i, med };
       }
     }
+  }
+  if (playing && !mapLoading) {
+    const _pg = $("mapGroup").value;               // before it steps to next frame" — a played frame appears ONCE, never in two phases): a
+    if (_pg !== "sector" && _pg !== "ego" && _pg !== "none" && !mapCluGate()) { mapLoading = true; }   // clustering-backed grouping holds the frame until the CURSOR's own window is adopted. Server-paced, never a clock — the structure's land repaints and releases. Hand-scrubbing stays latest-wins (labeled fallback).
   }
   if ($("status")._jobPoll) { /* a server-compute bar owns #status (the /progress poll fills it) */ }
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
@@ -4612,7 +4660,7 @@ function render() {
   if ($("mapGroup").value === "ego") {
     const ft = selectedTicker || _shownStock;
     const eset = _expActive ? "expanded" : "sp500";
-    ego = ft ? egoGet(ft, eset, i) : null;         // SERVER-computed neighbourhood (same crowd engine as rscrowd)
+    ego = ft ? egoGet(ft, eset, i, +$("egoWin").value) : null;   // SERVER-computed neighbourhood (same crowd engine as rscrowd), over the conjured crowd window
     if (ft && ego === null) {                       // fetch in flight -> keep the last frame; moving bar + elapsed
       mapLoading = true;
       if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
@@ -5006,7 +5054,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("mapUniverse").addEventListener("change", () => {
   if ($("mapUniverse").value === "expanded" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // wide view: default to a size EVERY company has (no shares gap)
@@ -5019,6 +5067,8 @@ $("play").addEventListener("click", () => {
   // was a frozen frame under a sliding cursor. Now: step -> wait until the MAP's frame has LANDED
   // (no wait clock, no job bar) -> dwell so the eye can read it -> step again. A landed frame means
   // nothing is in flight, so play never supersedes its own fetches and the cooldown never engages.
+  // mapLoading until the cursor's OWN clustering window is adopted, so a played frame shows
+  // grouping + color together, once — the wait is the server's own pace, never a clock.
   // The List (if open) is NOT waited on — it supersedes itself per frame and catches up at pause.
   const DWELL = 450;                                 // ms each landed frame stays on screen
   const tok = playing = { misses: 0 };
