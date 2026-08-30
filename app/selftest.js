@@ -81,6 +81,20 @@
     log(ok, "boot: data + treemap tiles", dates.length + " dates, " + document.querySelectorAll("#map rect").length + " tiles");
   });
 
+  // 1b — a POSITIVE (lead-lag) color offset must render without throwing. The gap this closes
+  // (2026-08-30): a TDZ read of the render cursor hid behind the positive-offset branch — every
+  // view was the first boot in any environment to take the branch (black page, named by the banner).
+  // A code path only reachable by a control value the suite never sets is an UNTESTED code path.
+  await step("positive color offset renders (lead-lag branch)", async () => {
+    const was = $("colorOffset").value;
+    $("colorOffset").value = "5"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    const drew = await until(() => $("legAt").style.display !== "none" && /color @ \+5d|\+5d past/.test($("legAt").textContent), 10000);
+    const noBanner = !document.getElementById("bootErr");
+    $("colorOffset").value = was; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    log(drew && noBanner, "positive color offset renders (lead-lag branch)",
+        "legAt: \"" + $("legAt").textContent.slice(0, 40) + "\" · no error banner: " + noBanner);
+  });
+
   // 2 — open the chart THROUGH the UI: dock tab if parked, then a real tile click.
   // Pick a FULL-HISTORY tile deliberately: trailing periods clamp at the listing date (dataFloor),
   // so a post-2018 listing makes "6M" correctly read <126d and the fixed-span asserts below misfire
