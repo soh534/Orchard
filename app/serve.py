@@ -424,7 +424,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups")) and not self.path.startswith("/derivelive"):
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for
             self._proxy(_COMPUTE_PORT)
             return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
@@ -893,6 +893,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
                 return
             self._reply(json.dumps({"name": name, "set": kind, "values": out, **extra}).encode(), code=200)
+            return
+        # same metric as its tiles — comove.group_scores). Membership frozen at the clustering window.
+        # /gderive?name=<metric>&kind=<sector|broad|tight|comm>&set=&i=&w=&wa=&wb=
+        if self.path.startswith("/gderive"):
+            from urllib.parse import urlparse, parse_qs
+            import comove as _cmv, strategy as _eng
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                U = _eng.universe((q.get("set") or ["sp500"])[0], float((q.get("floor") or ["50000000"])[0]))
+                out = _cmv.group_scores(U, (q.get("kind") or ["sector"])[0],
+                                        int((q.get("wa") or ["-1"])[0]), int((q.get("wb") or ["-1"])[0]),
+                                        (q.get("name") or [""])[0], int((q.get("i") or ["0"])[0]), int((q.get("w") or ["1"])[0]))
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+                return
+            self._reply(json.dumps({"name": (q.get("name") or [""])[0], "kind": (q.get("kind") or [""])[0],
+                                    "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else out)}).encode(), code=200)
             return
         # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
         # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>

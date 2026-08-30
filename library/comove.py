@@ -1269,3 +1269,95 @@ if __name__ == "__main__":
             t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
         sys.exit(0)
     sys.exit(0 if _selftest() else 1)
+
+
+# "the strategy we choose for tiling should apply it on the cluster as well, considering the cluster as a
+# financial instrument, and anything inside the cluster also applies the tiling used" — every treemap
+# territory is an INSTRUMENT scored by the SAME metric as the tiles inside it. Membership is FROZEN at the
+# clustering window (snapshot tier — no lineage yet); the metric evaluates at any (i, w) the map asks.
+_GS = {}
+
+
+def _territories(U, kind, wa, wb):
+    """{displayKey: [member records]} for one grouping. kind "sector" = the GICS partition (wa/wb unused);
+    "broad"/"tight"/"comm" = the structure(U, wa, wb) partition — keys are the display prefix the browser
+    groups by ("CRM group"), unique per structure (one medoid per group). Unclustered/other is NOT emitted:
+    a grab bag is a container, not an instrument (the hdrAvg precedent)."""
+    if kind == "sector":
+        out = {}
+        for s2 in U["stocks"]:
+            sec = s2.get("sector")
+            if sec:
+                out.setdefault(sec, []).append(s2)
+        return out
+    st = structure(U, wa, wb)
+    names, field = (st["cName"], "gi") if kind == "broad" else (st["tName"], "ti") if kind == "tight" else (st["mName"], "mi")
+    by_t = {s2["t"]: s2 for s2 in U["stocks"]}
+    out = {}
+    for nd in st["nodes"]:
+        gi = nd[field]
+        if gi is not None and gi >= 0:
+            rec = by_t.get(nd["t"])
+            if rec is not None:
+                out.setdefault(names[gi].split(" · ")[0], []).append(rec)
+    return out
+
+
+def _composite_win_ret(recs, i, w):
+    """The territory-as-instrument return over (i-w .. i]: equal-weight member returns, DAILY REBALANCED
+    (the same composite the ⌀ header-click charts), compounded. >= 2 contributors EVERY day of the
+    window, else None — a thin day inside the window is a gap, the same no-gap honesty as the name-level
+    return metric."""
+    if i - w < 0 or w <= 0:
+        return None
+    PX = _px_matrix(recs)
+    A, B = PX[:, i - w:i], PX[:, i - w + 1:i + 1]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ok = np.isfinite(A) & np.isfinite(B) & (A > 0) & (B > 0)
+        R = np.where(ok, B / A - 1.0, 0.0)
+    cnt = ok.sum(axis=0)
+    if (cnt < 2).any():
+        return None
+    rbar = _seqsum(R, axis=0) / cnt
+    return float(np.prod(1.0 + rbar) - 1.0)
+
+
+def group_scores(U, kind, wa, wb, metric, i, w, floor=50e6):
+    """{territoryKey: value|None} for the treemap's instrument hierarchy, or {"_undef": True} for a metric
+    with no declared cluster-level meaning yet (the browser then falls back to member-sum areas AND SAYS SO
+    — honest nulls, never a silent pretend). Defined v1:
+      return   — on the composite (instrument view, never mean-of-member-returns over the window)
+      rsrsp    — (1+composite return)/(1+RSP window return)-1
+      dollarvol, marketcap — sums of the SAME per-name values /derive serves (parity by construction)
+    """
+    key = (_u_key(U), kind, wa if kind != "sector" else -1, wb if kind != "sector" else -1, metric, i, w, float(floor))
+    hit = _GS.get(key)
+    if hit is not None:
+        return hit
+    terr = _territories(U, kind, wa, wb)
+    out = {}
+    if metric in ("return", "rsrsp"):
+        rb = None
+        if metric == "rsrsp":
+            rsp = (U["INSTR"].get("RSP") or {}).get("px")
+            if rsp and i - w >= 0 and rsp[i - w] and rsp[i] and rsp[i - w] > 0:
+                rb = rsp[i] / rsp[i - w] - 1.0
+        for k2, recs in terr.items():
+            rc = _composite_win_ret(recs, i, w)
+            if metric == "return":
+                out[k2] = rc
+            else:
+                out[k2] = ((1 + rc) / (1 + rb) - 1.0) if (rc is not None and rb is not None and rb > -1) else None
+    elif metric in ("dollarvol", "marketcap"):
+        import derivations
+        vals = derivations.compute(metric, U.get("kind", "sp500"), U.get("floor", floor), i, w, None)
+        for k2, recs in terr.items():
+            got = [vals.get(r["t"]) for r in recs]
+            got = [v for v in got if isinstance(v, (int, float))]
+            out[k2] = float(sum(got)) if got else None
+    else:
+        out = {"_undef": True}
+    if len(_GS) >= 64:
+        _GS.pop(next(iter(_GS)))
+    _GS[key] = out
+    return out

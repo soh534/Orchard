@@ -283,8 +283,7 @@
   </div>
   <div class="grp" id="cmWinGrp">
     <label>clustering window</label>
-    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for co-move / ego groupings. The co-move pane's period is its own separate control. (Renamed from 'co-move window'.)">
-      <option value="21">−1 month</option>
+    <select id="cmWindow" title="the MAP grouping's own clustering window, trailing into the cursor (scrubbed frames cluster AS OF their era — nothing anchored to today behind your back). Appears only for co-move / ego groupings. The co-move pane's period is its own separate control. No −1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie. (Renamed from 'co-move window'.)">
       <option value="63">−3 months</option>
       <option value="126" selected>−6 months</option>
       <option value="252">−1 year</option>
@@ -319,6 +318,7 @@
     <span id="legHi" class="muted">—</span>
     <span id="legAt" class="muted" style="display:none;margin-left:6px" title="LEAD-LAG: the session the COLOR metric is evaluated at — size, membership and grouping stay the cursor's"></span>
     <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
+    <span id="legGroups" class="muted" style="display:none;margin-left:6px" title="TERRITORY predictor readout (the instrument law): the scored territories ranked by the TILING metric on their own composites, split into thirds, each third's EQUAL-WEIGHT mean of the COLOR metric on their composites — top third | bottom third. With a forward color window this reads: did territory-level ranking predict territory-level outcome, this frame."></span>
     <span id="legBands" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's ranking in five 20% bands (by RANK of the raw size values, not by tile area — layout and size-normalization play no part), each band the EQUAL-WEIGHT mean of the color metric, printed top→bottom. With a lead-lag offset this reads: how did the outcome ladder down the metric's ranking, this frame. The two EXTREME bands are marked faintly ON the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed hairline."></span>
   </div>
 </div>
@@ -328,8 +328,7 @@
 <div id="cmBar">
   <div class="grp">
     <label>period</label>
-    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'co-move window' — the two are independent. Disabled while 'sync windows' derives both from the chart.">
-      <option value="21">1 month</option>
+    <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'co-move window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie.">
       <option value="63">3 months</option>
       <option value="126" selected>6 months</option>
       <option value="252">1 year</option>
@@ -810,6 +809,28 @@ setInterval(() => snapTick(false), 15000);         // no-op unless the today win
 
 // --- UI STATE ---
 const $ = id => document.getElementById(id);
+// boot/render kills the frame mid-draw and the page just sits there dark — a black box wearing a
+// blank face. Every uncaught error paints itself across the top instead: message, source line, the
+// first stack hop. Presentation only — nothing is swallowed (the error still reaches the console).
+window.addEventListener("error", e => {
+  try {
+    let b = document.getElementById("bootErr");
+    if (!b) {
+      b = document.createElement("div");
+      b.id = "bootErr";
+      b.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:100000;background:#5c1020;color:#ffd7dd;font:12px/1.5 Consolas,monospace;padding:8px 14px;border-bottom:2px solid #f0455a;white-space:pre-wrap";
+      (document.body || document.documentElement).appendChild(b);
+    }
+    const at = (e.filename || "").split("/").pop().split("?")[0] + ":" + e.lineno + ":" + e.colno;
+    const nl = String.fromCharCode(10);
+    b.textContent = "the app hit an uncaught error and part of the page never drew — " + (e.message || e.error) + "  @ " + at
+      + ((e.error && e.error.stack) ? nl + String(e.error.stack).split(nl).slice(1, 3).join(nl) : "")
+      + nl + "(refresh to retry · this banner exists so a broken frame can never pose as an empty one)";
+  } catch (e2) {}
+});
+window.addEventListener("unhandledrejection", e => {
+  window.dispatchEvent(new ErrorEvent("error", { message: "unhandled promise rejection: " + String((e.reason && e.reason.message) || e.reason).slice(0, 200) }));
+});
 // ($("slider") range is set in boot() once `dates` has loaded)
 
 // ONE reusable progress indicator — answers "is it progressing or stuck?". Real fraction where the
@@ -875,6 +896,7 @@ function _startJobBar(host, label, live) {           // live (optional): () => b
 const svg = d3.select("#map");
 const tip = $("tip");
 let playing = null;
+let _scrubLive = false;                            // TRUE only while the treemap slider is being DRAGGED (pointer held) — the one gesture that previews latest-wins; every settled cursor obeys the frame law (see the SYNCHRONOUS FRAME gate)
 function placeTip(e) {                        // show #tip near the cursor, flipped to stay on-screen
   tip.style.opacity = 1;
   const pad = 12, tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -4014,6 +4036,10 @@ const _cmvS = lazyStore(                           // THE co-move source: /comov
   (wa, wb) => "/comove?wa=" + wa + "&wb=" + wb,
   d => ({ M: d.M, T: d.T, gate: d.gate, excluded: d.excluded || null, nodes: d.nodes, edges: d.edges, C: new Float32Array(Uint8Array.from(atob(d.C_b64), ch => ch.charCodeAt(0)).buffer), cName: d.cName, tName: d.tName, mName: d.mName, ncol: d.ncol, ms: d.ms }),
   (wa, wb) => { if (_cmv.wa === wa && _cmv.wb === wb && !_cmv.nodes) { _cmvSeed(); } _cmvRepaint(); });   // the pane that asked adopts it the moment it lands (nothing else could have re-keyed it meanwhile — a window change replaces _cmv wholesale)
+const _gsS = lazyStore(
+  (kind, wa, wb, metric, j, w) => "/gderive?name=" + metric + "&kind=" + kind + "&wa=" + wa + "&wb=" + wb + "&i=" + j + "&w=" + w,   // metric as its tiles) — /gderive per (partition, window, metric, evaluation): comove.group_scores
+  d => ({ undef: !!d.undef, values: d.values || {} }),
+  () => { _stockKey = ""; render(); });              // a landed score set is a frame input: repaint resolves the held frame
 function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
 function _cmvSeed() {                              // adopt the served structure for _cmv's window as this pane's LAYOUT state: nodes seeded at the server's anchor angles (colored clusters on a circle) — the gray nodes at random angles near the middle (Math.random is presentation, not a derivation), then the force layout settles them. false while it is still in flight / errored (the pane says which)
   const e = _cmvS.ensure(_cmv.wa, _cmv.wb);
@@ -4089,13 +4115,13 @@ function mapCluster() {                            // the treemap grouping's clu
   if (old && !old.loading && !old.err && old.nodes) { return { nodes: old.nodes, cName: old.cName, tName: old.tName, mName: old.mName, wlbl: _mapClu.wlbl }; }
   return null;                                     // nothing drawable yet: the map draws its still-clustering fallback (plain sectors) until the land repaints
 }
-function mapCluGate() {                            // SYNCHRONOUS-PLAY gate: is the CURSOR's own clustering adopted? Kicks the fetch when it
-  const w = comoveWindow("map");                   // is not (the same one-in-flight rule as mapCluster), so a held play frame can never deadlock.
+function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is the CURSOR's own clustering adopted? Kicks the fetch when it
+  const w = comoveWindow("map");                   // is not (the same one-in-flight rule as mapCluster), so a held frame can never deadlock.
   const sk = w.wa + "|" + w.wb, s = _cmvS.map[sk];
-  if (s && !s.loading && !s.err && s.nodes) { return true; }
-  if (s && s.err) { return false; }                // errored: never ready — play's miss ladder stops, and the map header says why
+  if (s && !s.loading && !s.err && s.nodes) { return "ready"; }
+  if (s && s.err) { return "err"; }                // errored: never HELD for — the frame paints with the last adopted clustering and the map header prints the error (holding would wear the "computing" costume over a failure)
   if (!_cmvBusy(_mapClu.inflight)) { _mapClu.inflight = sk; _cmvS.ensure(w.wa, w.wb); }
-  return false;
+  return "computing";
 }
 function comoveWindow(kind) {
   let wa, wb, wlbl;                                // kind "map" = the treemap's grouping — its cmWindow select, trailing into the CURSOR (scrubbed
@@ -4487,6 +4513,8 @@ function render() {
   const sizeW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;   // the TILING metric's own window (chart-derived under sync)
   const _coSel = syncOn() ? -mapWinDays() : (+$("colorOffset").value || -21);   // the COLOR's own signed window — sync derives it from the chart (trailing); nothing shared otherwise
   const colorW = liveWin ? 1 : Math.abs(_coSel) || sizeW;                       // the color channel's window WIDTH
+  const co = _coSel > 0 ? ((i + _coSel <= dates.length - 1) ? _coSel : 0) : _coSel;   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
+  const coW = co > 0 ? co : co < 0 ? -co : colorW;   // the color channel's effective window WIDTH
   const sizeKey = $("sizeMetric").value, colorKey = $("colorMetric").value;
   const sizeM = METRICS[sizeKey], colorM = METRICS[colorKey];
 
@@ -4570,9 +4598,6 @@ function render() {
   $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
     ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
-  $("date").textContent = liveWin ? "today · LIVE" :                        // the map names its ACTUAL window like the chart names its dates — "i'm able to
-    (sizeW > 1 ? dates[Math.max(0, i - sizeW + 1)] + " → " : "") + dates[i]   // move to different periods per treemap, chart"; the TILING window into the cursor — consumers PRINT the window, never imply it
-    + (syncOn() ? " · synced" : "");
   if (dockPresent.rank) { renderRankPanel(i, rankWinDays()); }       // the List ranks over ITS OWN window select
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
@@ -4583,10 +4608,11 @@ function render() {
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
   let mapLoading = false;                          // a fetch this frame needs is in flight -> keep the last map frame, don't blank
+  let mapWhy = null;
   let _uni = stocks;                               // the treemap's universe: S&P (default) or the wider $50M set — one company is ONE entry, this just filters which set
   let _expActive = false;                          // are we ACTUALLY rendering the expanded set (its membership for this day landed)? the derivation set MUST match _uni
   const expWait = $("mapUniverse").value === "expanded" && !(function () { const em = expandedMembers(i); if (em) { _uni = em; _expActive = true; } return !!em; })();   // members on THIS day = the SERVED umask at i (/members?set=expanded&i=), the SAME membership the server's derivations use; while it lands: keep the last frame — never an S&P frame in expanded clothing, never an expanded compute over the wrong set
-  if (expWait) { mapLoading = true; }
+  if (expWait) { mapLoading = true; mapWhy = "the expanded universe's membership @ " + (dates[i] || "?"); }
   const uset = _expActive ? "expanded" : "sp500";
   let mapColorVals = null;                         // the SERVED color-metric values of this frame ({t: value | {v,c}}), one lookup, no client metric math anywhere
   let _coShown = null;                             // the lead-lag frame: {want, used, at} — what offset was asked, what applied (0 past the live edge), and the session the color is FROM; the legend prints it
@@ -4612,14 +4638,16 @@ function render() {
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const wantCo = _coSel;
-    const co = wantCo > 0 ? ((i + wantCo <= dates.length - 1) ? wantCo : 0) : wantCo;   // a FUTURE window past the last settled session is UNKNOWN (never zero): fall back to the cursor, loudly (legend). Trailing windows need no clamp — an early cursor nulls per-name inside the metric itself.
     _coShown = { want: wantCo, used: co, at: i + Math.max(0, co) };   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
-    const coW = co > 0 ? co : co < 0 ? -co : colorW;   // the color channel's effective window WIDTH
     const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? +$("tileCrowdWin").value : 0),
           colorVals = deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color", colorKey === "rscrowd" ? +$("colCrowdWin").value : 0);   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only)
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price"); }
     mapColorVals = colorVals;
-    if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // fetch in flight
+    if ((!egoSized && !sizeVals) || !colorVals) {   // fetch in flight — say exactly which metric, at which date, over which window
+      mapLoading = true;
+      mapWhy = [!egoSized && !sizeVals ? "tiling " + sizeM.label + " @ " + (dates[i] || "?") + " · " + sizeW + " sessions" : null,
+                !colorVals ? "color " + colorM.label + " @ " + (dates[i + Math.max(0, co)] || "?") + " · " + coW + " sessions" : null].filter(Boolean).join("  +  ");
+    }
     else {
       for (const s of _uni) {
         let sz = egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
@@ -4636,21 +4664,51 @@ function render() {
       }
     }
   }
-  if (playing && !mapLoading) {
-    const _pg = $("mapGroup").value;               // before it steps to next frame" — a played frame appears ONCE, never in two phases): a
-    if (_pg !== "sector" && _pg !== "ego" && _pg !== "none" && !mapCluGate()) { mapLoading = true; }   // clustering-backed grouping holds the frame until the CURSOR's own window is adopted. Server-paced, never a clock — the structure's land repaints and releases. Hand-scrubbing stays latest-wins (labeled fallback).
+  _mapSub = (g => g !== "sector" && g !== "ego" && g !== "none")($("mapGroup").value);   // set BEFORE any hold, every render: the land's repaint routes on it (assigned only inside the resolved branch, a HELD first frame left it stale-false and the completed structure's repaint was routed nowhere — the frame never painted)
+  // cluster as well, considering the cluster as a financial instrument"): the SAME tiling metric at
+  // (cursor, tiling window) and the SAME color metric at the color channel's own evaluation, per
+  // territory (sectors included — one law, no exceptions; full cluster for intersection blocks, the
+  // hdrAvg precedent). Frame inputs: in flight -> the frame HOLDS like any other input; a metric with
+  // no territory-level meaning yet -> undef, legacy member-sum areas and the status says so. LIVE
+  // frames stay legacy (the snapshot serves no composites). "other" is a container, never scored.
+  const _gm2 = $("mapGroup").value;
+  let gsKinds = [], gsTile = null, gsColor = null, gsUndef = false, gsErr = false;
+  if (!liveWin && _gm2 !== "none" && _gm2 !== "ego" && !expWait) {
+    const cw2 = _mapSub ? comoveWindow("map") : null;
+    gsKinds = _gm2 === "sector" ? [["sector", -1, -1]]
+      : _gm2 === "cluster" ? [["sector", -1, -1], ["broad", cw2.wa, cw2.wb]]
+      : _gm2 === "comoven" ? [["broad", cw2.wa, cw2.wb], ["tight", cw2.wa, cw2.wb]]
+      : [[(_gm2 === "comovet" ? "tight" : _gm2 === "comovec" ? "comm" : "broad"), cw2.wa, cw2.wb]];
+    gsTile = {}; gsColor = {};
+    let busy = false;
+    for (const [gk, gwa, gwb] of gsKinds) {
+      gsTile[gk] = egoSized ? { undef: true, values: {} } : _gsS.ensure(gk, gwa, gwb, sizeKey, i, sizeW);
+      gsColor[gk] = _gsS.ensure(gk, gwa, gwb, colorKey, i + Math.max(0, co), coW);
+      busy = busy || gsTile[gk].loading || gsColor[gk].loading;
+    }
+    if (busy) {
+      mapLoading = true;
+      mapWhy = "scoring " + (_gm2 === "sector" ? "sectors" : "territories") + " as instruments · " + sizeM.label + " + " + colorM.label + " @ " + (dates[i] || "?");
+    } else {
+      gsErr = gsKinds.some(([gk]) => gsTile[gk].err || gsColor[gk].err);       // transport/server trouble: legacy areas while the store's transient retry heals — NOT the same truth as
+      gsUndef = gsErr || gsKinds.some(([gk]) => gsTile[gk].undef);             // undef (a metric with no DECLARED territory meaning); the status prints each as itself
+    }
+  }
+  if (!_scrubLive && !mapLoading) {
+                                                   // one-complete-paint rule belongs to the FRAME, not to any one gesture): EVERY settled cursor
+    if (_mapSub && mapCluGate() === "computing") { mapLoading = true; mapWhy = "clustering residual co-movement · " + comoveWindow("map").wlbl + " · " + stocks.length + " candidates"; }   // (step, play, a List click, a drag RELEASE) holds the previous complete picture until the cursor's own clustering is adopted, then grouping + color paint together, ONCE — server-paced, never a clock; the structure's land repaints and releases. Only a drag IN PROGRESS previews latest-wins (labeled fallback); an errored structure never holds (the header prints it).
   }
   if ($("status")._jobPoll) { /* a server-compute bar owns #status (the /progress poll fills it) */ }
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
     const _de = _deriveErr.size || _deriveErr.color;               // a transport failure must never wear the "computing" costume — say it (retries run ~every 4s)
-    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : expWait ? "loading the expanded universe's membership" : liveWin ? "fetching today's whole-market snapshot" : "computing on the server", since: _mapWaitSince });
+    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching today's whole-market snapshot" : (mapWhy || "computing on the server"), since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     $("status").textContent = liveWin
       ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / price work around the clock; market cap needs a share count"
          : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
-      : `${rows.length} stocks`;
+      : `${rows.length} stocks` + (gsErr ? " · territory scores unavailable (server hiccup — retrying); areas = member sum" : gsUndef ? " · territory areas = member sum (" + sizeM.label + " has no territory-level meaning yet)" : "");
   }
 
   // --- EGO: keep only the charted stock's own neighbourhood, as of THE CURSOR DATE (the same set
@@ -4664,7 +4722,7 @@ function render() {
     if (ft && ego === null) {                       // fetch in flight -> keep the last frame; moving bar + elapsed
       mapLoading = true;
       if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
-      setBar($("status"), { label: "ego: computing " + ft + "'s crowd", since: _mapWaitSince });
+      setBar($("status"), { label: "ego: " + ft + "'s crowd @ " + (dates[i] || "?") + " · corr over " + (($("egoWin").selectedOptions[0] || { textContent: $("egoWin").value + "d" }).textContent || "").trim() + " into the cursor", since: _mapWaitSince });
     } else if (ego && ego.at != null) {
       const wlbl = ego.lo != null ? dates[ego.lo] + " → " + dates[ego.at] : "";
       const w = new Map(ego.list.map(x => [x.t, x.c]));
@@ -4695,8 +4753,9 @@ function render() {
   }                                                 // drawn as 100:1 — dramatic and false. Raw weights make the ratio you SEE the ratio that IS.
 
   // --- COLOR scale (diverging around 0, or min-max), red->yellow->green ---
+  let color = null;                                // built on RESOLVED frames only — a held frame never draws, so it needs no scale
+  if (!mapLoading) {
   const cv = rows.map(r => r.cl);
-  let color;
   if (center0) {
     // FIXED band -> no per-frame rebase, immune to single-name outliers
     // (DELL -21.6% just clamps to full red instead of washing everyone out).
@@ -4757,6 +4816,27 @@ function render() {
       if ($("markBands").checked) { _bandMark = { top: new Set(srt.slice(0, bd(1)).map(r => r.s.t)), bot: new Set(srt.slice(bd(4)).map(r => r.s.t)) }; }
     }
   }
+  { // TERRITORY thirds (the instrument law's predictor readout): scored territories ranked by the
+    // tiling metric ON THEIR COMPOSITES, thirds by the color metric on the same — the cluster-grain
+    // twin of the bands line. Hidden under 6 scored territories (thirds of 1 say nothing).
+    const el3 = $("legGroups");
+    const tv3 = gsTile && !gsUndef && gsKinds.length ? gsTile[gsKinds[gsKinds.length - 1][0]] : null;
+    const cv3 = gsColor && gsKinds.length ? gsColor[gsKinds[gsKinds.length - 1][0]] : null;
+    if (!tv3 || tv3.loading || tv3.err || !cv3 || cv3.loading || cv3.err || cv3.undef) { el3.style.display = "none"; }
+    else {
+      const pairs3 = Object.keys(tv3.values).filter(k3 => tv3.values[k3] != null && cv3.values[k3] != null)
+        .map(k3 => ({ s: tv3.values[k3], c: cv3.values[k3] })).sort((a3, b3) => b3.s - a3.s);
+      const n3 = Math.floor(pairs3.length / 3);
+      if (n3 < 2) { el3.style.display = "none"; }
+      else {
+        const f3 = v3 => v3 == null ? "—" : fmt(colorKey, v3);
+        el3.style.display = "";
+        el3.textContent = "territories: top⅓ " + f3(d3.mean(pairs3.slice(0, n3), x3 => x3.c)) + " | bot⅓ " + f3(d3.mean(pairs3.slice(-n3), x3 => x3.c)) + " (" + n3 + " ea of " + pairs3.length + ")";
+      }
+    }
+  }
+  $("date").textContent = liveWin ? "today · LIVE" : (sizeW > 1 ? dates[Math.max(0, i - sizeW + 1)] + " → " : "") + dates[i] + (syncOn() ? " · synced" : "");   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
+  }
 
   // --- group by sector -> hierarchy -> treemap ---
   if (dockPresent.map) {
@@ -4769,7 +4849,6 @@ function render() {
   // map's OWN co-move window ending at the cursor (window-ownership design). A cluster crossing
   // sectors appears as its intersection with each. The co-move pane clusters over ITS OWN period.
   const gmode = $("mapGroup").value;               // the labeled pane select is the ONE source of truth (persisted via VIEW_IDS)
-  _mapSub = gmode !== "sector" && gmode !== "ego" && gmode !== "none";  // any cluster-consuming mode keeps the clustering warm (repaint routing). EGO is pairwise — it needs one correlation row, never the M×M clustering, so it must not drag that compute along; NONE consumes nothing
   let giOf = null, tiOf = null, miOf = null, mClu = null;
   if (_mapSub) {
     mClu = mapCluster();
@@ -4798,6 +4877,27 @@ function render() {
           ? ({ name, children: [...d3.group(rs, gOf)].map(([sn, srs]) =>
                 ({ name: sn, sub: true, children: srs.map(r => ({ value: r.area, row: r })) })) })
           : ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
+  // INSTRUMENT AREAS (the law, both depths): at each sibling level the SCORED territories divide their
+  // COLLECTIVE area budget by min-max-remapped score — the same remap law the tiles live under — the
+  // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
+  // comparability dies — area = share among siblings at each level.
+  if (gsTile && !gsUndef && hier.children && !hier.children.some(d => d.flat)) {
+    const leafSum = nd => nd.row ? nd.value : (nd.children || []).reduce((s2, c2) => s2 + leafSum(c2), 0);
+    const mulAll = (nd, f2) => { if (nd.row) { nd.value *= f2; } else { (nd.children || []).forEach(c2 => mulAll(c2, f2)); } };
+    const applyLevel = (kids, values) => {
+      const scored = kids.filter(k2 => k2.name !== "other" && values[k2.name] != null);
+      if (scored.length < 2) { return; }
+      const sv2 = scored.map(k2 => values[k2.name]);
+      const mn2 = Math.min(...sv2), rg2 = (Math.max(...sv2) - mn2) || 1;
+      const rem = sv2.map(v2 => 1 + 99 * (v2 - mn2) / rg2);
+      const budget = scored.reduce((s2, k2) => s2 + leafSum(k2), 0), tot = rem.reduce((a2, b2) => a2 + b2, 0);
+      scored.forEach((k2, x2) => { const cur = leafSum(k2); if (cur > 0 && tot > 0) { mulAll(k2, budget * rem[x2] / tot / cur); } });
+    };
+    applyLevel(hier.children, gsTile[gsKinds[0][0]].values);
+    if (gsKinds.length > 1 && !gsTile[gsKinds[1][0]].undef) {
+      for (const p2 of hier.children) { if (p2.children && p2.children.some(c2 => c2.sub)) { applyLevel(p2.children.filter(c2 => c2.sub), gsTile[gsKinds[1][0]].values); } }
+    }
+  }
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
   const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {   // EGO reads by EVIDENCE, not by size: territories strongest-band-first, tiles
     if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
@@ -4846,8 +4946,14 @@ function render() {
 
   svg.selectAll("*").remove();
 
-  // sector labels + aggregate (equal-weight mean of the color metric, by sign)
+  // sector labels + aggregate: the territory's OWN composite outcome over the color window (the law
+  // owns color too) — the equal-weight member mean only as the fallback while unscored/undef
   const secMean = d => d3.mean(d.leaves(), L => L.data.row.cl);
+  const gsAgg = (d, depth2) => {
+    const e2 = gsColor && gsKinds.length ? gsColor[(depth2 && gsKinds[1] ? gsKinds[1] : gsKinds[0])[0]] : null;
+    const v2 = e2 && !e2.loading && !e2.err && !e2.undef ? e2.values[d.data.name] : null;
+    return v2 != null ? v2 : secMean(d);
+  };
   const secColor = v => colorKey !== "return" ? "#cfd6de"
                       : (v == null || Math.abs(v) < 0.001) ? "#9aa3ad"
                       : v > 0 ? "#13c08a" : "#f0455a";
@@ -4865,9 +4971,9 @@ function render() {
   secG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window" : d.data.name + " — click: chart the group's equal-weight average (⌀)");
   secG.append("tspan").text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
   secG.filter(d => (d.x1 - d.x0) > 115).append("tspan").attr("dx", 6)
-     .style("fill", d => secColor(secMean(d)))
+     .style("fill", d => secColor(gsAgg(d, false)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
-                                  : fmt(colorKey, secMean(d)));
+                                  : fmt(colorKey, gsAgg(d, false)));
   if (giOf) {                                      // empirical-subsector headers (depth 2): the cluster's hub name, dimmer + smaller than sector headers
     const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub)).join("text")
        .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0")
@@ -4875,7 +4981,7 @@ function render() {
        .on("click", (e, d) => hdrAvg(d, gmode === "comoven" ? "tight" : "broad"));   // depth-2 headers are cluster names: broad in `cluster` mode, tight cores in `comoven`
     subG.append("tspan").text(d => (d.x1 - d.x0) > 52 ? d.data.name : "");
     subG.filter(d => (d.x1 - d.x0) > 110).append("tspan").attr("dx", 5)
-       .style("fill", d => secColor(secMean(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, secMean(d)));   // the group's own aggregate, same reading as the sector's
+       .style("fill", d => secColor(gsAgg(d, true))).text(d => colorKey === "pe" ? "" : fmt(colorKey, gsAgg(d, true)));   // the group's OWN composite outcome (full cluster — the hdrAvg precedent), same reading as the sector's
     subG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window (or below the coverage floor)"
        : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (mClu.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap) · click: chart the FULL cluster's equal-weight average (⌀)");
   }
@@ -5056,6 +5162,8 @@ function render() {
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
 ["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
+$("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor
+for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; render(); } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
 $("mapUniverse").addEventListener("change", () => {
   if ($("mapUniverse").value === "expanded" && $("sizeMetric").value === "marketcap") { $("sizeMetric").value = "dollarvol"; }   // wide view: default to a size EVERY company has (no shares gap)
   render(); queueSave();                            // the universe is a VIEW setting like every other control: it survives a refresh (it never did — the one control missing from VIEW_IDS)
@@ -5351,8 +5459,15 @@ window.addEventListener("resize", render);
 // No price arrays arrive: every price fact on screen is a served number (/candles for the chart, /derive
 // for the map / List, /backtest for the panel, /portfolio, /quiz, ...). =====
 async function boot() {
+  const _bf = async url => {                       // the LOAD-BEARING boot fetch (2026-08-30, found by the fail-loud banner as "unhandled promise rejection: Failed to fetch" = a black page): a dev-server restart is a 2-5s window, and one blip must never black the whole page — the same law every store already lives by. Retries through the window; a still-dead server returns null, which lands in the loud no-dataset path below (it polls /datastatus and reloads itself the moment the server answers).
+    for (let a = 0; a < 6; a++) {
+      try { return await fetch(url).then(r => r.json()); }
+      catch (e) { await new Promise(r2 => setTimeout(r2, 1500)); }
+    }
+    return null;
+  };
   const [uni, bench, dd, subs, stratMeta] = await Promise.all([
-    fetch("/members?set=sp500").then(r => r.json()),               // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
+    _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
     fetch("/members?names=SPY,RSP").then(r => r.json()).catch(() => ({ members: [] })),   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
     fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
@@ -5362,7 +5477,7 @@ async function boot() {
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   populateStrategySelect();
   if (!uni || uni.error || !uni.dates) {                        // no dataset yet (a cold machine mid-setup, or a failed build): show the DERIVED status where the map would be, poll it, and boot when the dataset lands — loud, never blank
-    const why = (uni && uni.error) || "no calendar";
+    const why = (uni && uni.error) || (uni ? "no calendar" : "server unreachable (restarting?) — this page retries by itself");
     const map = $("map");
     if (map) { map.innerHTML = '<div id="bootWait" style="padding:40px 24px;color:#c9d1dc;font-size:14px;line-height:1.7"><b>No dataset yet.</b> ' + why.slice(0, 160) + '<br><span id="bootWaitStatus" style="color:#8b96a8">asking the server what it is doing…</span></div>'; }
     const tick = () => fetch("/datastatus").then(r => r.json()).then(d => {
