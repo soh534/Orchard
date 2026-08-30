@@ -1073,6 +1073,44 @@
   // scrubbed map is exactly the ÷cluster badge mistake), and under "co-move weight" the AREA RATIO
   // equals the WEIGHT RATIO (the min-max normalisation every other metric uses would stretch any band
   // onto 100:1 — dramatic and false for a metric whose point is "this is the share being subtracted").
+  // by the SAME metric as its tiles — comove.group_scores over composites, /gderive). Checks through the
+  // REAL layout: (a) drawn per-sector pixel shares match the score-derived budget targets (min-max remap,
+  // scored siblings divide the scored budget) within padding slack; (b) the undef path is HONEST — a
+  // metric with no territory-level meaning falls back to member-sum areas AND the status SAYS so.
+  await step("territory instruments: areas = scored budget shares, undef says so", async () => {
+    const wasG2 = $("mapGroup").value, wasS2 = $("sizeMetric").value;
+    const dockWas2 = { ..._dockOpen }, panelWas2 = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false; _dockKey = ""; paint();
+    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
+    $("sizeMetric").value = "dollarvol"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
+    const iNow = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
+    await until(() => { const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays())]; return e && !e.loading && !e.err && $("map").clientWidth > 0; }, 20000); paint();
+    let maxDiff = 99, n2 = 0;
+    try {
+      const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays())];
+      const px2 = {};
+      for (const g of $("map").querySelectorAll("g.leaf")) {
+        const d = d3.select(g).datum(); if (!d || !d.data.row) { continue; }
+        const sec = d.data.row.s.sector; px2[sec] = (px2[sec] || 0) + Math.max(0, d.x1 - d.x0) * Math.max(0, d.y1 - d.y0);
+      }
+      const secs = Object.keys(px2).filter(k => e.values[k] != null);
+      const sv2 = secs.map(k => e.values[k]);
+      const mn2 = Math.min(...sv2), rg2 = (Math.max(...sv2) - mn2) || 1;
+      const rem = sv2.map(v => 1 + 99 * (v - mn2) / rg2);
+      const tot = rem.reduce((a2, b2) => a2 + b2, 0), totPx = secs.reduce((s2, k) => s2 + px2[k], 0);
+      maxDiff = Math.max(...secs.map((k, x) => Math.abs(px2[k] / totPx * 100 - rem[x] / tot * 100)));
+      n2 = secs.length;
+    } catch (e2) {}
+    $("sizeMetric").value = "rscrowd"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
+    const undefOk = await until(() => /territory areas = member sum/.test($("status").textContent), 15000);
+    $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input"));
+    $("sizeMetric").value = wasS2; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true }));
+    Object.assign(_dockOpen, dockWas2); panelOpen = panelWas2; _dockKey = ""; _stockKey = ""; paint();
+    log(n2 >= 8 && maxDiff < 6 && undefOk, "territory instruments: areas = scored budget shares, undef says so",   // 6pts: fixed-px headers/padding eat a bigger SHARE of small territories in a narrow pane (measured 0.34pts at 1279px, 3.9 at 736px); real breakage (legacy areas wearing scored clothes) reads 20+ pts — the threshold separates geometry slack from lies
+        n2 + " sectors scored · max pixel-vs-target share diff " + maxDiff.toFixed(2) + " pts · undef metric said so: " + undefOk);
+  });
+
   await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
     const wasG = $("mapGroup").value, wasS = $("sizeMetric").value, wasSel = selectedTicker, wasI = +$("slider").value;
     const tickers = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean).map(d => d.data.row.s.t);
