@@ -4881,6 +4881,15 @@ function render() {
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
   // comparability dies — area = share among siblings at each level.
   if (gsTile && !gsUndef && hier.children && !hier.children.some(d => d.flat)) {
+    { const v1 = gsTile[gsKinds[0][0]].values;      // the territory's own score, carried on the node: EVEN orders territories by it (area says nothing there, so POSITION does — the tiles' own rule, one level up)
+      for (const k2 of hier.children) { if (k2.name !== "other" && v1[k2.name] != null) { k2.scoreV = v1[k2.name]; } }
+      if (gsKinds.length > 1 && !gsTile[gsKinds[1][0]].undef) {
+        const v2 = gsTile[gsKinds[1][0]].values;
+        for (const p2 of hier.children) { for (const c2 of (p2.children || [])) { if (c2.sub && c2.name !== "other" && v2[c2.name] != null) { c2.scoreV = v2[c2.name]; } } }
+      }
+    }
+    if (evenSize) { /* EVEN: area carries NOTHING — a territory score must not set it. Ordering keeps the score (above), and the pass below gives every tile ONE size computed from the whole map. */ }
+    else {
     const leafSum = nd => nd.row ? nd.value : (nd.children || []).reduce((s2, c2) => s2 + leafSum(c2), 0);
     const mulAll = (nd, f2) => { if (nd.row) { nd.value *= f2; } else { (nd.children || []).forEach(c2 => mulAll(c2, f2)); } };
     const applyLevel = (kids, values) => {
@@ -4896,12 +4905,14 @@ function render() {
     if (gsKinds.length > 1 && !gsTile[gsKinds[1][0]].undef) {
       for (const p2 of hier.children) { if (p2.children && p2.children.some(c2 => c2.sub)) { applyLevel(p2.children.filter(c2 => c2.sub), gsTile[gsKinds[1][0]].values); } }
     }
+    }
   }
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
   const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {   // EGO reads by EVIDENCE, not by size: territories strongest-band-first, tiles
     if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
     if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
     if (evenSize && a.data.row && b.data.row) { return b.data.row.sz - a.data.row.sz; }   // EVEN grid: identical areas say nothing, so POSITION does — cells in rank order of the raw size values (top-left = highest, reading order), which puts the veiled top/bottom bands at the grid's ends
+    if (evenSize && a.data.scoreV != null && b.data.scoreV != null) { return b.data.scoreV - a.data.scoreV; }   // EVEN: area says nothing, so POSITION carries the territory's score — the tiles' own rule one level up. This also PRESERVES the ordering the score-driven areas used to give (the guard above would otherwise silently reorder territories by population)
     return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
   });
   const gridTile = (parent, x0, y0, x1, y1) => {     // EVEN mode's tiler: any parent whose children are TILES lays a strict grid — every cell the SAME width × height (squarify with equal weights still stretches row remainders, tall here, wide there). Territories above the tiles keep squarify (their area = member count still means something).
