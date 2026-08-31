@@ -290,6 +290,12 @@
       <option value="504">−2 years</option>
     </select>
   </div>
+  <div class="grp" id="cluTileGrp" style="display:none">
+    <label>cluster tiling</label>
+    <select id="cluTiling" title="WHERE CLUSTERS SIT — its own decision, its own control. Cluster position used to follow the TILING metric's composite score, which was never asked for and never explained: under EVEN area says nothing, so position had been given the score to carry. 'none' = alphabetical, a stable order that plainly carries NO market fact. Placement rules (e.g. relative strength against the other clusters) arrive as further options here, each bringing its own window like every other windowed selection.">
+      <option value="none" selected>none (alphabetical — position means nothing)</option>
+    </select>
+  </div>
   <div class="grp" id="egoWinGrp" style="display:none">
     <label>crowd window</label>
     <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (the crowd window is a control, never a hidden constant — 126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions.">
@@ -319,6 +325,7 @@
     <span id="legAt" class="muted" style="display:none;margin-left:6px" title="LEAD-LAG: the session the COLOR metric is evaluated at — size, membership and grouping stay the cursor's"></span>
     <span id="legSpy" style="display:none;margin-left:6px" title="the whole market over the SAME window (cap-weighted SPY — the sector labels are equal-weight member means)"></span>
     <span id="legGroups" class="muted" style="display:none;margin-left:6px" title="TERRITORY predictor readout (the instrument law): the scored territories ranked by the TILING metric on their own composites, split into thirds, each third's EQUAL-WEIGHT mean of the COLOR metric on their composites — top third | bottom third. With a forward color window this reads: did territory-level ranking predict territory-level outcome, this frame."></span>
+    <span id="legClu" class="muted" style="display:none;margin-left:6px" title="the clustering this frame is grouped by, and the window it was measured over — printed in the LEGEND, not painted inside the map: a fact about the frame drawn over the frame collides with the territory headers it sits on."></span>
     <span id="legBands" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's ranking in five 20% bands (by RANK of the raw size values, not by tile area — layout and size-normalization play no part), each band the EQUAL-WEIGHT mean of the color metric, printed top→bottom. With a lead-lag offset this reads: how did the outcome ladder down the metric's ranking, this frame. The two EXTREME bands are marked faintly ON the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed hairline."></span>
   </div>
 </div>
@@ -326,13 +333,43 @@
 </div>
 <div id="comovepane"><!-- co-move owns its OWN period ("co-move tab should get its own period selector") -->
 <div id="cmBar">
-  <div class="grp">
+<div class="grp" id="cmCursorGrp">
+    <button id="cmBack" title="step this pane back">◁</button>
+    <button id="cmPlay" title="play / pause THIS pane (each frame waits for its own clustering to land — server-paced, never a clock)">▶</button>
+    <button id="cmFwd" title="step this pane forward">▷</button>
+    <input type="range" id="cmSlider" min="0" max="0" value="0" style="width:190px" title="THIS PANE'S OWN CURSOR (the pane clustered a different era than the treemap and nothing said so). The pane's window ends HERE, exactly as the treemap's clustering ends at the treemap's cursor — every pane owns its clock. Scrubbing the treemap does not move this, and this does not move the treemap; 'sync windows' is the one switch that yokes both to the chart.">
+    <span id="cmAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span>
+    <label>step</label>
+    <select id="cmStep" title="how far this pane's own cursor moves per step — its transport, not the treemap's">
+      <option value="1">1 day</option>
+      <option value="5" selected>1 week</option>
+      <option value="21">1 month</option>
+      <option value="63">3 months</option>
+      <option value="126">6 months</option>
+      <option value="252">1 year</option>
+    </select>
+  </div>
+<div class="grp">
     <label>period</label>
     <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'co-move window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie.">
       <option value="63">3 months</option>
       <option value="126" selected>6 months</option>
       <option value="252">1 year</option>
       <option value="504">2 years</option>
+    </select>
+  </div>
+<div class="grp">
+    <label>color</label>
+    <select id="cmColor" title="what colours THIS pane's dots. 'cluster' = the grouping's own colours (which dot belongs to which group). Any metric colours every dot by that metric instead, over this pane's OWN cursor and its own window - the treemap's colour channel, on this pane's clock."><option value="group" selected>cluster (group colours)</option></select>
+    <span id="cmColWinLbl" style="display:none">color window</span>
+    <select id="cmColorWin" style="display:none" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the NEXT N sessions (the lead-lag read at this pane's clock)."><option value="-252">-1 year</option><option value="-126">-6 months</option><option value="-63">-3 months</option><option value="-21" selected>-1 month</option><option value="-5">-1 week</option><option value="-1">-1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
+  </div>
+<div class="grp">
+    <label>clusters</label>
+    <select id="cmCut" title="WHICH CUT of this pane's correlation matrix it draws (pane and treemap showed different groups over the SAME window - the pane was hardwired to broad clusters while the treemap was set to communities, and nothing said so). Broad = average-linkage at 0.20; tight cores = the same dendrogram at 0.50; communities = modularity on the pairwise graph. Node POSITIONS stay anchored on the broad clusters (the server's anchor angles); only the grouping this pane names and colours by changes.">
+      <option value="broad" selected>broad (avg-corr &#8805; 0.20)</option>
+      <option value="tight">tight cores (&#8805; 0.50)</option>
+      <option value="comm">communities (modularity)</option>
     </select>
   </div>
 </div>
@@ -677,8 +714,8 @@ const WIN_NAME = { return: "return", dollarvol: "dollar volume", dvspike: "spike
 let _peSecCache = { key: "", med: {} };            // sector -> median P/E of the frame, recovered from the served {v,c} (the sector headers print it)
 METRICS.cmw = { label: "Co-move weight (ego)", signed: false, winFree: true };   // SIZE-only, and NOT a derivation: the value is the SERVER ego frame's per-member share (/ego -> list[].c, the same crowd ÷pairwise subtracts) — no fn/live, no /derive round-trip; outside ego grouping there is no weight, so every tile is equal
 for (const [k, m] of Object.entries(METRICS).sort((a, b) => a[1].label.localeCompare(b[1].label))) {
-  for (const sel of ["sizeMetric", "colorMetric"]) {
-    if (k === "cmw" && sel === "colorMetric") { continue; }   // SIZE only: colouring by it would just restate the grouping
+  for (const sel of ["sizeMetric", "colorMetric", "cmColor"]) {
+    if (k === "cmw" && sel !== "sizeMetric") { continue; }   // SIZE only: colouring by it would just restate the grouping
     const o = document.createElement("option"); o.value = k; o.textContent = m.label;
     document.getElementById(sel).appendChild(o);
   }
@@ -3541,7 +3578,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "cmSlider", "cmStep", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -3558,6 +3595,7 @@ function saveView() {
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
   v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
+  v.cmAtEnd = +$("cmSlider").value >= dates.length - 1;         // the co-move pane's cursor follows new sessions when it was parked at the live edge — the same rule the map's cursor already lives by (a raw index strands it a day short when a session appends)
   v.sliderAtEnd = +$("slider").value >= dates.length - 1;      // was the treemap cursor on the LIVE edge? -> follow new sessions on reload (the saved index would strand it on the old last day)
   v.bktEndAtEnd = +$("bktEnd").value >= dates.length - 1;      // same for the backtest window END: a raw index is stranded one day short when a new session appends, so a strategy renders up to the stale last day (the "stuck at yesterday" bug)
   v.chartView = viewSnap();                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
@@ -3571,6 +3609,9 @@ function loadView() {
   if (!v) { return; }
   if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
 
+  for (const el2 of [$("slider"), $("cmSlider"), $("bktStart"), $("bktEnd")]) {   // RANGE BOUNDS FIRST: an <input type=range> CLAMPS an assigned value to its current max, so restoring a cursor before the calendar is on the control silently collapses it to 0 (the pane cursor came back as 2018-01-02 instead of the saved 2022-05-16)
+    if (el2 && el2.type === "range") { el2.min = 0; el2.max = dates.length - 1; }
+  }
   for (const id of VIEW_IDS) {
     if (v[id] == null) { continue; }
     const el = $(id); if (!el) { continue; }
@@ -3578,6 +3619,7 @@ function loadView() {
     else if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } }  // ignore stale options
     else { el.value = v[id]; }
   }
+  if (v.cmAtEnd === false && v.cmSlider != null) { _cmCurRestored = true; }   // a DELIBERATELY scrubbed-back pane cursor survives the refresh; parked-at-the-edge (or an older save with no such flag) follows the live edge instead
   if (v.sliderAtEnd !== false) { $("slider").value = dates.length - 1; }   // cursor was on the live edge when saved (or a pre-flag save) -> follow the newest session instead of restoring the old last day's index; a deliberately scrubbed-back cursor (false) restores exactly
   if (v.bktEndAtEnd !== false) {                                           // backtest window END was on the live edge -> follow the newest session (else an appended day strands the strategy view at the old last day, the "stuck at yesterday" bug)
     const delta = (dates.length - 1) - (+$("bktEnd").value);
@@ -4040,6 +4082,36 @@ const _gsS = lazyStore(
   (kind, wa, wb, metric, j, w) => "/gderive?name=" + metric + "&kind=" + kind + "&wa=" + wa + "&wb=" + wb + "&i=" + j + "&w=" + w,   // metric as its tiles) — /gderive per (partition, window, metric, evaluation): comove.group_scores
   d => ({ undef: !!d.undef, values: d.values || {} }),
   () => { _stockKey = ""; render(); });              // a landed score set is a frame input: repaint resolves the held frame
+function cmColorOf() {                             // the pane's colour channel: how to fill each dot, and what its legend says. "group" keeps the cluster colours; a metric colours every dot by SERVED values at THIS pane's cursor over ITS own signed window.
+  const key = ($("cmColor") || { value: "group" }).value;
+  if (key === "group" || !METRICS[key]) { return null; }
+  const M = METRICS[key], want = +$("cmColorWin").value || -21;
+  const wb = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
+  const co = want > 0 ? ((wb + want <= dates.length - 1) ? want : 0) : want;   // a FUTURE window past the last settled session is unknown — fall back to the cursor and SAY so, never silently
+  const w = Math.abs(co) || 21;
+  const vals = deriveGet(key, "sp500", wb + Math.max(0, co), w, "cmcolor");
+  if (!vals) {                                     // IN FLIGHT: never repaint in a different encoding. Keep the last resolved mapping for THIS metric (stale, honestly labelled); only a metric with no resolved frame yet falls through uncoloured.
+    return (_cmColLast && _cmColLast.key === key) ? { ...(_cmColLast), loading: true, label: "computing " + M.label + " — showing the previous frame's colours" }
+                                                  : { loading: true, label: "computing " + M.label + " for this pane" };
+  }
+  const nums = Object.values(vals).map(v => (v && typeof v === "object") ? v.c : v).filter(v => typeof v === "number" && isFinite(v));
+  if (!nums.length) { return { label: M.label + ": no values at this cursor" }; }
+  let scale;
+  if (M.signed) {
+    const band = key === "return" ? DAILY_BAND * Math.sqrt(w) : (d3.max(nums, Math.abs) || 1e-9);
+    scale = d3.scaleDiverging(PALETTE).domain(M.inv ? [band, 0, -band] : [-band, 0, band]).clamp(true);
+  } else {
+    const lo = d3.min(nums), hi = d3.max(nums);
+    scale = d3.scaleSequential(PALETTE).domain(M.inv ? [hi, lo] : [lo, hi]);
+  }
+  return (_cmColLast = { key,
+           fill: t => { const v = vals[t], n = (v && typeof v === "object") ? v.c : v; return (typeof n === "number" && isFinite(n)) ? scale(n) : "#3a3f47"; },
+           label: M.label + " " + (co > 0 ? "@ +" + co + "d forward" : co < 0 ? "over " + (-co) + "d into the cursor" : "at the cursor (a +window past the last settled session)") + " · " + fmt(key, d3.min(nums)) + " … " + fmt(key, d3.max(nums)) });
+}
+function cmCut() {                                 // the partition THIS pane draws: gi/cName (broad) | ti/tName (tight cores) | mi/mName (communities). One accessor, so the pane can never silently disagree with what its own control says.
+  const c = ($("cmCut") || { value: "broad" }).value;
+  return c === "tight" ? { of: p => p.ti, names: _cmv.tName || [] } : c === "comm" ? { of: p => p.mi, names: _cmv.mName || [] } : { of: p => p.gi, names: _cmv.cName || [] };
+}
 function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
 function _cmvSeed() {                              // adopt the served structure for _cmv's window as this pane's LAYOUT state: nodes seeded at the server's anchor angles (colored clusters on a circle) — the gray nodes at random angles near the middle (Math.random is presentation, not a derivation), then the force layout settles them. false while it is still in flight / errored (the pane says which)
   const e = _cmvS.ensure(_cmv.wa, _cmv.wb);
@@ -4091,7 +4163,7 @@ function comoveFind(q) {                           // find on the co-move map: c
   z.ty = el.clientHeight / 2 - z.k * _cmv.screen.sy[k];
   drawComoveView();
   const p = _cmv.nodes[k];
-  $("status").textContent = q + " — on the co-move map" + (p.gi >= 0 ? " · " + _cmv.cName[p.gi] : " · unclustered (gray)");
+  $("status").textContent = q + " — on the co-move map" + (cmCut().of(p) >= 0 ? " · " + cmCut().names[cmCut().of(p)] : " · unclustered (gray)");
   return true;
 }
 let _mapClu = { key: "", wa: 0, wb: 0, wlbl: "", inflight: "" };   // the MAP grouping's own adopted clustering window — the pane's _cmv is the PANE's layout state, never shared
@@ -4135,8 +4207,9 @@ function comoveWindow(kind) {
     wlbl = dates[wa] + " → " + dates[wb] + " (" + ($("cmWindow").selectedOptions[0] || { textContent: nDays + "d" }).textContent + " into the cursor)";
   } else {
     const nDays = +$("cmPeriod").value || 126;
-    wb = dates.length - 1; wa = Math.max(0, wb - (nDays - 1));
-    wlbl = dates[wa] + " → " + dates[wb] + " (" + ($("cmPeriod").selectedOptions[0] || { textContent: nDays + "d" }).textContent + ")";
+    wb = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));   // THE PANE'S OWN CURSOR — its window ends here, the way the treemap's clustering ends at the treemap's cursor. No "|| latest" fallback: that masked an unset slider, so the readout said 2018 while the pane clustered 2026 — the exact silent mismatch this control exists to end.
+    wa = Math.max(0, wb - (nDays - 1));
+    wlbl = dates[wa] + " → " + dates[wb] + " (" + ($("cmPeriod").selectedOptions[0] || { textContent: nDays + "d" }).textContent + " into this pane's cursor)";
   }
   return { wa, wb, wlbl, key: "v4|" + wa + "|" + wb + "|" + dates.length + "|" + stocks.length };   // version bump = recompute on upgrade (v4: members-only universe)
 }
@@ -4154,6 +4227,11 @@ function comoveEnsure() {                          // the PANE's structure for I
 }
 function drawComoveView() {
   const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
+  _cmCol = cmColorOf();                            // resolved once per frame: every dot and the legend read the SAME channel
+  { const key = $("cmColor").value, M = METRICS[key] || {};
+    const show = (key !== "group" && !M.winFree) ? "" : "none";
+    $("cmColWinLbl").style.display = show; $("cmColorWin").style.display = show;
+    $("cmColWinLbl").textContent = (WIN_NAME[key] || "color") + " window"; }
   if (!W || !H) { return; }                        // parked behind another tab
   comoveEnsure();
   const svg = d3.select(el);
@@ -4278,7 +4356,7 @@ function drawComoveView() {
   for (const e of _cmv.edges) {
     const on = hov >= 0 && (e.a === hov || e.b === hov);
     eg.append("line").attr("x1", X(n[e.a])).attr("y1", Y(n[e.a])).attr("x2", X(n[e.b])).attr("y2", Y(n[e.b]))
-      .attr("stroke", on ? (n[hov].gi >= 0 ? CMV_COLORS[n[hov].gi] : "#c3c2b7") : "#2a3038")
+      .attr("stroke", on ? (cmCut().of(n[hov]) >= 0 ? CMV_COLORS[cmCut().of(n[hov]) % CMV_COLORS.length] : "#c3c2b7") : "#2a3038")
       .attr("stroke-width", on ? 1.5 : (e.w >= 0.6 ? 1.0 : 0.5))
       .attr("stroke-opacity", hov >= 0 ? (on ? 0.95 : 0.06) : (e.w >= 0.6 ? 0.5 : 0.25));
   }
@@ -4287,7 +4365,7 @@ function drawComoveView() {
     const dim = hov >= 0 && p.k !== hov && !nb.has(p.k);
     const inPeers = rp && rp.set.has(p.t), isSubj = rp && p.t === rp.t;
     ng.append("circle").attr("cx", X(p)).attr("cy", Y(p)).attr("r", r)
-      .attr("fill", p.gi >= 0 ? CMV_COLORS[p.gi] : "#565550")
+      .attr("fill", (_cmCol && _cmCol.fill) ? _cmCol.fill(p.t) : (cmCut().of(p) >= 0 ? CMV_COLORS[cmCut().of(p) % CMV_COLORS.length] : "#565550"))
       .attr("opacity", dim ? 0.18 : 1)
       .attr("stroke", p.k === hov ? "#fff" : (inPeers || isSubj) ? "#ffd24a" : "#0d0f12").attr("stroke-width", p.k === hov ? 2 : isSubj ? 2.5 : inPeers ? 1.4 : 1)
       .style("cursor", "pointer");
@@ -4308,7 +4386,7 @@ function drawComoveView() {
     const g2 = hg.append("g");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", 326).attr("height", 36).attr("fill", "#0d0f12").attr("stroke", "#3a4250").attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", "#e6e6e6").attr("font-size", 11)
-      .text(p.t + " \u00b7 " + (p.gi >= 0 ? _cmv.cName[p.gi] : "unclustered"));
+      .text(p.t + " \u00b7 " + (cmCut().of(p) >= 0 ? cmCut().names[cmCut().of(p)] : "unclustered"));
     g2.append("text").attr("x", tx).attr("y", ty + 15).attr("fill", "#9aa3ad").attr("font-size", 10.5).text("co-moves: " + tops);
   }
   svg.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", (W < 1050 && (_cmv.cName || []).length > 5) ? 54 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);   // header band: zoomed world content slid under the legend text and cluttered it
@@ -4322,8 +4400,9 @@ function drawComoveView() {
     svg.append("text").attr("x", lx + 12).attr("y", lyy).attr("fill", muted ? "#898781" : "#9aa3ad").attr("font-size", 10).text(label);
     lx += wpx;
   };
-  (_cmv.cName || []).forEach((nm, gi) => { chip(nm.split(" \u00b7 ")[0] + " (" + (nm.match(/\((\d+)\)/) || [0, "?"])[1] + ")", CMV_COLORS[gi], false); });
-  chip("other / defensives", "#565550", true);
+  if (_cmCol) { svg.append("text").attr("x", 10).attr("y", lyy).attr("font-size", 10).attr("fill", _cmCol.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + _cmCol.label); }   // a cluster chip whose colour no longer matches its dots would lie — the scale replaces the chips while colour is a metric
+  else (cmCut().names || []).forEach((nm, gi) => { chip(nm.split(" \u00b7 ")[0] + " (" + (nm.match(/\((\d+)\)/) || [0, "?"])[1] + ")", CMV_COLORS[gi % CMV_COLORS.length], false); });
+  if (!_cmCol) { chip("other / defensives", "#565550", true); }
   if (rp) { chip("\u00f7cluster peers of " + rp.t + " (" + rp.n + ") @ " + (rp.date || "?"), "#ffd24a", false); }   // the vintage DATE on the chip — rings measured elsewhen must say so (the comment above promised this and the chip didn't deliver)
   else if (rpNote) { chip(rpNote, "#8a93a0", false); }
 }
@@ -4504,13 +4583,24 @@ function syncOn() { return $("syncWin").checked && !!stockView; }   // "a global
 function mapWinDays() { return syncOn() ? Math.max(1, Math.min(dates.length, stockView.b - Math.max(0, stockView.a) + 1)) : ($("tileWindow").value === "today" ? 1 : +$("tileWindow").value); }
 function mapLive() { return !syncOn() && $("tileWindow").value === "today"; }   // sync reads COMPLETED sessions — the chart window is history, not the live tape
 function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // the List's OWN trailing window (window-ownership design) — never the map's
+let _evenMemo = { key: "", s: 0, named: true };    // the solved EVEN cell size, kept across renders: the search is 14 layouts, and nothing about it changes while the canvas and the territory populations hold still
+let _cmCol = null, _cmColLast = null;
+let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
+let _cmCurInit = false, _cmCurRestored = false;   // the co-move pane's cursor: parked at the live edge on the first frame, unless a saved view restored a deliberate one
+let _evenNamedAll = true, _evenNarrow = 0;         // did the naming constraint survive this canvas, and how many territories ended too narrow to print themselves
 function render() {
+  if (!dates || !dates.length) { return; }         // NOT BOOTED YET: render draws the calendar's data and boot() is what lands it. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
   const _sw = syncOn();                            // synced: the map's cursor + window and the co-move period DERIVE from the chart; their controls
-  for (const cid of ["slider", "back", "play", "fwd", "step", "tileWindow", "colorOffset", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
+  for (const cid of ["slider", "back", "play", "fwd", "step", "tileWindow", "colorOffset", "cmWindow", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "cmSlider", "cmStep", "cmBack", "cmPlay", "cmFwd", "tileCrowdWin", "colCrowdWin", "egoWin"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
   if (_sw) { $("slider").value = Math.max(0, Math.min(dates.length - 1, stockView.b)); }   // write-through: every slider reader (List, quiz, timeline, chartAtCursor) inherits the synced cursor
   const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   if (liveWin) { snapTick(false); }
   $("slider").min = 0; $("slider").max = dates.length - 1;       // the map reaches the WHOLE calendar, strategy or no strategy
+  { const cs = $("cmSlider");                                    // the co-move pane's own cursor: same calendar, its own position (parked at the live edge until it is moved)
+    cs.min = 0; cs.max = dates.length - 1;
+    if (!_cmCurInit) { _cmCurInit = true; if (!_cmCurRestored) { cs.value = dates.length - 1; } }   // "0" is a TRUTHY string, so a plain falsy test never fired — park it explicitly, once, and never fight a restored position
+    if (+cs.value > dates.length - 1) { cs.value = dates.length - 1; }
+    $("cmAt").textContent = dates[Math.max(0, Math.min(dates.length - 1, +cs.value))] || ""; }
   const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
   $("slider").value = i;
   const sizeW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;   // the TILING metric's own window (chart-derived under sync)
@@ -4531,6 +4621,7 @@ function render() {
   // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
   $("tileWinGrp").style.display = (sizeM.winFree && !liveWin) ? "none" : "";
   $("cmWinGrp").style.display = ["cluster", "comove", "comovet", "comoven", "comovec"].includes($("mapGroup").value) ? "" : "none";
+  $("cluTileGrp").style.display = ["cluster", "comove", "comovet", "comoven", "comovec"].includes($("mapGroup").value) ? "" : "none";
   $("cmWinGrp").querySelector("label").textContent = $("mapGroup").value === "cluster" ? "subsector clustering window" : "clustering window";
   { const _cm2 = METRICS[colorKey] || {};
     const _cShow = (_cm2.winFree && (+$("colorOffset").value || 0) <= 0) ? "none" : "";   // a window-free color with a POSITIVE offset is an active evaluation shift (value at cursor+N) — an active thing never sits invisible
@@ -4867,25 +4958,26 @@ function render() {
       ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
     : (gmode === "comove" || gmode === "comovet" || gmode === "comovec") && giOf   // flat co-move: broad clusters, tight cores, or pairwise COMMUNITIES are the territories, no GICS anywhere
       ? [...d3.group(rows, gmode === "comovet" ? tOf : gmode === "comovec" ? mOf : gOf)].map(([name, rs]) =>
-          ({ name, children: rs.map(r => ({ value: r.area, row: r })) }))
+          ({ name, clu: true, children: rs.map(r => ({ value: r.area, row: r })) }))
     : gmode === "comoven" && giOf                  // nested co-move: broad territories, tight cores as blocks inside — both cuts of ONE dendrogram
       ? [...d3.group(rows, gOf)].map(([name, rs]) =>
           ({ name, children: [...d3.group(rs, tOf)].map(([sn, srs]) =>
-                ({ name: sn, sub: true, children: srs.map(r => ({ value: r.area, row: r })) })) }))
+                ({ name: sn, sub: true, clu: true, children: srs.map(r => ({ value: r.area, row: r })) })) }))
       : [...bySector].map(([name, rs]) => (gmode === "cluster" && giOf)
           ? ({ name, children: [...d3.group(rs, gOf)].map(([sn, srs]) =>
-                ({ name: sn, sub: true, children: srs.map(r => ({ value: r.area, row: r })) })) })
+                ({ name: sn, sub: true, clu: true, children: srs.map(r => ({ value: r.area, row: r })) })) })
           : ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };
   // INSTRUMENT AREAS (the law, both depths): at each sibling level the SCORED territories divide their
   // COLLECTIVE area budget by min-max-remapped score — the same remap law the tiles live under — the
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
   // comparability dies — area = share among siblings at each level.
-  if (gsTile && !gsUndef && hier.children && !hier.children.some(d => d.flat)) {
+  const cluNone = ["cluster", "comove", "comovet", "comoven", "comovec"].includes(gmode) && $("cluTiling").value === "none";   // placement is UNASSIGNED: not the tiling metric's, not anything's — until a cluster-tiling rule is chosen
+  if (gsTile && !gsUndef && !cluNone && hier.children && !hier.children.some(d => d.flat)) {
     { const v1 = gsTile[gsKinds[0][0]].values;      // the territory's own score, carried on the node: EVEN orders territories by it (area says nothing there, so POSITION does — the tiles' own rule, one level up)
-      for (const k2 of hier.children) { if (k2.name !== "other" && v1[k2.name] != null) { k2.scoreV = v1[k2.name]; } }
+      for (const k2 of hier.children) { if (!k2.clu && k2.name !== "other" && v1[k2.name] != null) { k2.scoreV = v1[k2.name]; } }   // sectors keep their own score-ordering; CLUSTERS do not (cluTiling owns where a cluster sits)
       if (gsKinds.length > 1 && !gsTile[gsKinds[1][0]].undef) {
         const v2 = gsTile[gsKinds[1][0]].values;
-        for (const p2 of hier.children) { for (const c2 of (p2.children || [])) { if (c2.sub && c2.name !== "other" && v2[c2.name] != null) { c2.scoreV = v2[c2.name]; } } }
+        for (const p2 of hier.children) { for (const c2 of (p2.children || [])) { if (c2.sub && !c2.clu && c2.name !== "other" && v2[c2.name] != null) { c2.scoreV = v2[c2.name]; } } }   // a CLUSTER's position is never set by the tiling metric — that is cluTiling's job alone
       }
     }
     if (evenSize) { /* EVEN: area carries NOTHING — a territory score must not set it. Ordering keeps the score (above), and the pass below gives every tile ONE size computed from the whole map. */ }
@@ -4912,21 +5004,118 @@ function render() {
     if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
     if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
     if (evenSize && a.data.row && b.data.row) { return b.data.row.sz - a.data.row.sz; }   // EVEN grid: identical areas say nothing, so POSITION does — cells in rank order of the raw size values (top-left = highest, reading order), which puts the veiled top/bottom bands at the grid's ends
+    if (cluNone && !a.data.row && !b.data.row) { return String(a.data.name).localeCompare(String(b.data.name)); }
     if (evenSize && a.data.scoreV != null && b.data.scoreV != null) { return b.data.scoreV - a.data.scoreV; }   // EVEN: area says nothing, so POSITION carries the territory's score — the tiles' own rule one level up. This also PRESERVES the ordering the score-driven areas used to give (the guard above would otherwise silently reorder territories by population)
     return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
   });
-  const gridTile = (parent, x0, y0, x1, y1) => {     // EVEN mode's tiler: any parent whose children are TILES lays a strict grid — every cell the SAME width × height (squarify with equal weights still stretches row remainders, tall here, wide there). Territories above the tiles keep squarify (their area = member count still means something).
+  // treemap of areas at all — it is a single grid: ONE cell size for the WHOLE canvas, every tile exactly
+  // s × s. The defect this replaces was structural, not cosmetic: each territory solved its OWN grid inside
+  // its OWN box, so a cell measured 3.7px in one block and 13.1px in another (some collapsing to zero
+  // height), and each block stretched its cells to swallow its remainder — the long rectangles. A territory's
+  // box is now simply THE CELLS IT NEEDS: its members, floored by the width its own name needs, so area
+  // still means population and no territory is ever drawn nameless.
+  const EVEN_PAD = 2, EVEN_NAME = 22;              // px: a block's own border, and the narrowest box that can still print a (truncated) name — the naming floor, paid in cells
+  const wantHdr = d => (d.data && d.data.flat) ? 2 : (d.data && d.data.sub) ? 11 : 15;
+  const hdrOf = d => Math.min(wantHdr(d), Math.max(0, (d.y1 - d.y0) * 0.35));
+  const evenHdr = d => wantHdr(d);                 // the SOLVER's estimate asks for the full header — the layout gives back less only where there is genuinely no room
+  const evenBlocks = () => root.descendants().filter(d => d.children && d.children.length && d.children[0].data.row);
+  const evenCols = (n, s) => Math.max(Math.ceil(EVEN_NAME / s), Math.max(1, Math.round(Math.sqrt(n))));   // the footprint a block ASKS for, never narrower than its name. SQUARE, deliberately: squarify hands back square-ish boxes, so a footprint shaped by the CANVAS's aspect (wide and short) disagreed with the box it got — the grid then would not fit any shape and the solved cell stayed small with every box 5x its grid (measured: 11.0px cells at 12.7% coverage)
+  let _evenS = 0;                                  // THE cell size (0 while unsolved: the tiler falls back to the block's own box)
+  const gridTile = (parent, x0, y0, x1, y1) => {   // the tiler places this block's members ON the grid — column-major, so rank runs DOWN each column and the map's left/right axis keeps its treemap meaning (high LEFT, low RIGHT)
     if (!parent.children.some(c => c.data && c.data.row)) { return d3.treemapSquarify(parent, x0, y0, x1, y1); }
     const n = parent.children.length, W = Math.max(1e-9, x1 - x0), H = Math.max(1e-9, y1 - y0);
-    const cols = Math.max(1, Math.min(n, Math.round(Math.sqrt(n * W / H)) || 1)), rows2 = Math.ceil(n / cols);
-    const cw = W / cols, chh = H / rows2;
-    parent.children.forEach((c, k) => {              // COLUMN-major: rank runs DOWN each column, columns left→right — so the map's left/right axis keeps its treemap meaning (high on the LEFT, low on the RIGHT; "high ranking ones stack to top" was row-major's wrong axis)
-      c.x0 = x0 + Math.floor(k / rows2) * cw; c.x1 = c.x0 + Math.max(0.5, cw - 1);   // the -1 keeps the 1px gutter between identical cells
-      c.y0 = y0 + (k % rows2) * chh; c.y1 = c.y0 + Math.max(0.5, chh - 1);
+    const s = _evenS > 0 ? _evenS : Math.min(W / Math.max(1, Math.round(Math.sqrt(n))), H);
+    const cols = Math.max(1, Math.min(n, Math.floor(W / s) || 1)), rows2 = Math.ceil(n / cols);
+    parent.children.forEach((c, k) => {              // the FULL cell: d3 shaves paddingInner/2 off every side afterwards, which IS the 1px gutter — subtracting it here as well double-counted it and collapsed the cell to nothing once s got small
+      c.x0 = x0 + Math.floor(k / rows2) * s; c.x1 = c.x0 + s;
+      c.y0 = y0 + (k % rows2) * s;           c.y1 = c.y0 + s;
     });
   };
-  const layout = d3.treemap().tile(evenSize ? gridTile : d3.treemapSquarify).size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(d => d.data && d.data.flat ? 2 : d.data && d.data.sub ? 11 : 15).round(!evenSize);   // a flat territory has no header to carve room for; EVEN skips rounding so every cell is EXACTLY equal (rounding would wobble widths ±1px column to column)
-  layout(root);
+  const layout = d3.treemap().tile(evenSize ? gridTile : d3.treemapSquarify).size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(hdrOf).round(!evenSize);   // a flat territory has no header to carve room for; EVEN skips rounding so every cell is EXACTLY equal (rounding would wobble widths ±1px column to column)
+  if (!evenSize) { layout(root); }
+  else {
+    // The canvas is cut into cols x rows identical cells FIRST, and every territory is handed a whole-CELL
+    // rectangle out of that grid. The old way was the reverse — ask squarify for a pixel box, then fit a grid
+    // inside whatever shape came back — and that reversal is the entire waste: a box could be a shape the grid
+    // could not use, so one awkward territory capped the cell size for the whole map (measured: every box ~5x
+    // the grid it held, 16% of the canvas drawn). Allocating in cells makes an unusable shape impossible, so
+    // the only loss left is rounding a territory up to whole cells plus one row per header. Territories stay
+    // cluster as a single tile", to test whether a cluster's rank predicts the cluster's gain). Every territory
+    // takes a contiguous run of WHOLE columns, laid left to right in the order the sort already put them — so
+    // the map's left/right axis is the ranking axis at cluster grain, and a SMALL cluster sits left when its
+    // score says so. Whole columns also make a starved territory impossible: the proportional split this
+    // replaces could hand a cluster a 1x1 cell box its own header then ate.
+    const isBlock = nd => !!(nd.children && nd.children.length && nd.children[0].data.row);
+    const GAP_CLU = 1, GAP_SEC = 3;
+    const fitGrid = (s, floorNames) => {
+      const rows = Math.floor(H0 / s);
+      if (rows < 2 || s < EVEN_MIN) { return false; }
+      const nameCols = floorNames ? Math.ceil(EVEN_NAME / s) : 1;
+      const hdrRows = nd => (nd.data && nd.data.flat) ? 0 : Math.ceil(wantHdr(nd) / s);
+      const plan = []; let totalPx = 0;
+      for (const sec of (root.children || [])) {
+        const secHdr = hdrRows(sec);
+        const run = []; let px = 0;
+        const kids = isBlock(sec) ? [sec] : (sec.children || []);
+        for (const b of kids) {
+          const avail = rows - secHdr - (b === sec ? 0 : hdrRows(b));
+          if (avail < 1) { window.__gridDiag = "no rows left in " + (b.data && b.data.name) + " at s=" + s.toFixed(2); return false; }
+          const c = Math.max(nameCols, Math.ceil(b.children.length / avail));
+          run.push({ block: b, cols: c, rowTop: secHdr + (b === sec ? 0 : hdrRows(b)), rowsAvail: avail });
+          px += c * s + (run.length > 1 ? GAP_CLU : 0);
+        }
+        if (!run.length) { continue; }
+        plan.push({ node: sec, px, run });
+        totalPx += px + (plan.length > 1 ? GAP_SEC : 0);
+      }
+      if (!plan.length || totalPx > W0) { window.__gridDiag = "needs " + Math.round(totalPx) + "px of " + W0 + " (rows " + rows + ") at s=" + s.toFixed(2); return false; }
+      let x = 0;
+      for (const P of plan) {
+        P.node.x0 = x; P.node.x1 = x + P.px; P.node.y0 = 0; P.node.y1 = rows * s;
+        let cx = x;
+        for (const R of P.run) {
+          const nd = R.block;
+          nd.x0 = cx; nd.x1 = cx + R.cols * s; nd.y0 = (R.rowTop - hdrRows(nd)) * s; nd.y1 = rows * s;
+          nd.children.forEach((L, k) => {              // COLUMN-major: rank runs DOWN each column, columns left->right — the map's left/right axis stays the ranking axis
+            const col = Math.floor(k / R.rowsAvail), row = R.rowTop + (k % R.rowsAvail);
+            L.x0 = cx + col * s; L.x1 = L.x0 + s - 1;  // the -1 IS the cell gutter (this path lays the grid itself; d3's padding is not in play)
+            L.y0 = row * s;      L.y1 = L.y0 + s - 1;
+          });
+          cx += R.cols * s + GAP_CLU;
+        }
+        x += P.px + GAP_SEC;
+      }
+      root.x0 = 0; root.y0 = 0; root.x1 = W0; root.y1 = rows * s;
+      return true;
+    };
+    const EVEN_MIN = 2;                             // the smallest cell that is still a visible square
+    const search = floorNames => {                  // the LARGEST cell size satisfying the constraints in force; 0 when none does.
+      // A DOWNWARD SCAN, not a binary search: feasibility is NOT monotone in cell size once naming is in play
+      // — a smaller cell needs MORE columns to reach the name floor (22px), so shrinking can break naming
+      // instead of fixing it. A binary search assumes monotonicity and bailed at the floor, pinning the map
+      // at 2px cells. Scanning down and taking the first size that fits assumes nothing.
+      const hi = Math.max(EVEN_MIN + 1, Math.min(W0, H0) / 2), step = Math.max(0.2, hi / 140);
+      for (let s2 = hi; s2 >= EVEN_MIN; s2 -= step) { if (fitGrid(s2, floorNames)) { return s2; } }
+      return 0;
+    };
+    // TWO CONSTRAINTS, RANKED: (1) one cell size, every territory a rectangle holding its members — never
+    // traded away; (2) every territory wide enough to print its name. A pane can be too small for both; then
+    // the SECOND yields and the map SAYS so, because silently shrinking cells to invisibility is the black box.
+    const key = W0 + "x" + H0 + "|" + evenBlocks().map(b => b.children.length).join(",");
+    if (!(_evenMemo.key === key && _evenMemo.s > 0 && fitGrid(_evenMemo.s, _evenMemo.named))) {
+      let named = true, s2 = search(true);
+      if (!s2) { named = false; s2 = search(false) || EVEN_MIN; }
+      fitGrid(s2, named);                            // settle the layout at the size we keep
+      _evenMemo = { key, s: s2, named };
+    }
+    _evenS = _evenMemo.s;
+    window.__evenCell = _evenS;                     // the solved cell size, stamped like every other frame fact — the selftest asserts ONE size across the map, and it is readable when a frame looks wrong
+    _evenNamedAll = _evenMemo.named;
+    _evenNarrow = evenBlocks().filter(b => !(b.data && b.data.flat) && (b.x1 - b.x0) < EVEN_NAME).length;
+    if (!_evenNamedAll && _evenNarrow && !$("status")._jobPoll) {   // the yield, said out loud where the frame is described — never a silent unnamed territory
+      $("status").textContent += " · " + _evenNarrow + " territor" + (_evenNarrow === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)";
+    }
+  }
   // HONEST AREAS: d3 allocates the OUTER rectangles by value, then carves headers (paddingTop) and borders
   // (paddingInner/Outer) out of each — so a small territory loses a bigger share of its box to its header
   // and a small tile a bigger share to its border, and the pixel area you SEE stops being the value that
@@ -4974,35 +5163,74 @@ function render() {
     else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
   };
   const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven" || gmode === "comovec")) ? (gmode === "comovet" ? "tight" : gmode === "comovec" ? "comm" : "broad") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
+  if (evenSize) {
+    const outline = (nodes, stroke, w) => svg.append("g").selectAll("rect").data(nodes).join("rect")
+      .attr("x", d => d.x0 - 1).attr("y", d => d.y0 - 1).attr("width", d => Math.max(0, d.x1 - d.x0 + 2)).attr("height", d => Math.max(0, d.y1 - d.y0 + 2))
+      .attr("fill", "none").attr("stroke", stroke).attr("stroke-width", w).style("pointer-events", "none");
+    const blocks = root.descendants().filter(d => d.children && d.children.length && d.children[0].data.row && d.parent !== root);
+    if (blocks.length) { outline(blocks, "#39424f", 1); }                                   // each cluster
+    outline((root.children || []).filter(d => !(d.data && d.data.flat)), "#59646f", 1.5);   // each sector, brighter
+  }
   const secG = svg.append("g").selectAll("text").data((root.children || []).filter(d => !(d.data && d.data.flat))).join("text")
      .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
      .style("cursor", d => d.data.name === "other" ? null : "pointer")
      .on("click", (e, d) => hdrAvg(d, secTight));
   secG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window" : d.data.name + " — click: chart the group's equal-weight average (⌀)");
-  secG.append("tspan").text(d => (d.x1 - d.x0) > 60 ? d.data.name : "");
-  secG.filter(d => (d.x1 - d.x0) > 115).append("tspan").attr("dx", 6)
+  // The old rule dropped the name below a width threshold and drew an EMPTY header — a block claiming a
+  // territory exists while refusing to say which. The name now TRUNCATES to the room there is; only a box
+  // too narrow for even two characters goes bare, and under EVEN the naming floor (EVEN_NAME) buys every
+  // territory that much width in cells. Char width is the font's average — an estimate, so the fit is
+  // conservative by a character rather than clipped.
+  // is a guess, and a BOLD sector label is wider than the guess — so labels ran past their own box and over
+  // the next territory's. clipLabels measures the RENDERED text (getComputedTextLength) and shortens until it
+  // truly fits: the value tspan goes first, then the name truncates, and only a box too narrow for three
+  // characters goes bare — the tooltip always carries the full name.
+  const clipLabels = sel => sel.each(function (d) {
+    const avail = (d.x1 - d.x0) - 7;
+    if (!(avail > 0)) { this.textContent = ""; return; }
+    if (this.getComputedTextLength() <= avail) { return; }
+    const tsp = this.querySelectorAll("tspan");
+    const base = parseFloat(getComputedStyle(this).fontSize) || 10;
+    for (let f = base - 1; f >= 6; f--) {            // SHRINK BEFORE DROPPING: a smaller header still says both facts; a dropped one says neither. Floor 6px — below that it is decoration, not information
+      this.setAttribute("font-size", f);
+      if (this.getComputedTextLength() <= avail) { return; }
+    }
+    const nameEl = tsp[0] || this;
+    const full = nameEl.textContent;
+    for (let n = full.length - 1; n >= 2; n--) {     // the NAME gives way first
+      nameEl.textContent = full.slice(0, n) + "…";
+      if (this.getComputedTextLength() <= avail) { return; }
+    }
+    nameEl.textContent = "";
+    if (this.getComputedTextLength() <= avail) { return; }
+    if (tsp.length > 1) { tsp[tsp.length - 1].remove(); }   // not even the number fits: the tooltip still carries both
+  });
+  secG.append("tspan").text(d => d.data.name);
+  secG.append("tspan").attr("dx", 6)
      .style("fill", d => secColor(gsAgg(d, false)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
                                   : fmt(colorKey, gsAgg(d, false)));
+  clipLabels(secG);
   if (giOf) {                                      // empirical-subsector headers (depth 2): the cluster's hub name, dimmer + smaller than sector headers
     const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub)).join("text")
        .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0")
        .style("cursor", d => d.data.name === "other" ? null : "pointer")
        .on("click", (e, d) => hdrAvg(d, gmode === "comoven" ? "tight" : "broad"));   // depth-2 headers are cluster names: broad in `cluster` mode, tight cores in `comoven`
-    subG.append("tspan").text(d => (d.x1 - d.x0) > 52 ? d.data.name : "");
-    subG.filter(d => (d.x1 - d.x0) > 110).append("tspan").attr("dx", 5)
+    subG.append("tspan").text(d => d.data.name);
+    subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(gsAgg(d, true))).text(d => colorKey === "pe" ? "" : fmt(colorKey, gsAgg(d, true)));   // the group's OWN composite outcome (full cluster — the hdrAvg precedent), same reading as the sector's
+    clipLabels(subG);
     subG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window (or below the coverage floor)"
        : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (mClu.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap) · click: chart the FULL cluster's equal-weight average (⌀)");
   }
-  if (_mapSub && !giOf) {                          // STATUS only (the control is the labeled `group` select on the pane bar — "when you write a ui
-    const tg = svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 10).attr("fill", "#ffb454")
-       .text(_mapClu.lastErr ? "co-move grouping: " + _mapClu.lastErr : "co-move grouping: computing on the server…");     // it should be human-friendly": a tiny overlay on busy tiles disqualified as a control). An errored fetch says so — never "computing" forever
-    const bb = tg.node().getBBox();
-    svg.insert("rect", () => tg.node()).attr("x", bb.x - 4).attr("y", bb.y - 2).attr("width", bb.width + 8).attr("height", bb.height + 4).attr("fill", "#0d0f12").attr("opacity", 0.85);
-  } else if (_mapSub && giOf) {                    // the window the clusters were measured over — stated, never implicit
-    svg.append("text").attr("x", W0 - 6).attr("y", 11).attr("text-anchor", "end").attr("font-size", 9).attr("fill", "#6b7480")
-       .text(({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", comovec: "co-move COMMUNITIES (pairwise ≥ " + PAIR_CUT.toFixed(2) + ", modularity) · ", cluster: "co-move subsectors · " })[gmode] + (mClu.wlbl || ""));
+  { const el = $("legClu");
+    if (_mapSub && !giOf) {
+      el.style.display = ""; el.style.color = "#ffb454";
+      el.textContent = _mapClu.lastErr ? "co-move grouping: " + _mapClu.lastErr : "co-move grouping: computing on the server…";   // an errored fetch says so — never "computing" forever
+    } else if (_mapSub && giOf) {
+      el.style.display = ""; el.style.color = "";
+      el.textContent = ({ comove: "co-move broad (avg-corr ≥ 0.20) · ", comovet: "co-move TIGHT cores (avg-corr ≥ 0.50) · ", comoven: "co-move broad ▸ tight (0.20 ▸ 0.50) · ", comovec: "co-move COMMUNITIES (pairwise ≥ " + PAIR_CUT.toFixed(2) + ", modularity) · ", cluster: "co-move subsectors · " })[gmode] + (mClu.wlbl || "");
+    } else { el.style.display = "none"; }
   }
 
   // leaves
@@ -5170,7 +5398,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cmPeriod", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "cmSlider", "cmStep", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor
 for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; render(); } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
@@ -5217,6 +5445,38 @@ function step(dir) {
   const v = Math.max(0, Math.min(dates.length - 1, +$("slider").value + dir * by));
   $("slider").value = v; render();
 }
+function cmStepBy(dir) {
+  if (_cmPlaying) { _cmPlaying = null; $("cmPlay").textContent = "▶"; }
+  const by = +$("cmStep").value || 5;
+  $("cmSlider").value = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value + dir * by));
+  render();
+}
+$("cmBack").addEventListener("click", () => cmStepBy(-1));
+$("cmFwd").addEventListener("click", () => cmStepBy(1));
+$("cmPlay").addEventListener("click", () => {      // SYNCHRONOUS FRAME, the pane's own copy of the law: a played frame waits for ITS clustering to land before stepping on — server-paced, never a clock
+  if (_cmPlaying) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }
+  const tok = _cmPlaying = { misses: 0 };
+  $("cmPlay").textContent = "⏸";
+  const tick = () => {
+    if (_cmPlaying !== tok) { return; }
+    const v = +$("cmSlider").value;
+    if (v >= dates.length - 1) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }
+    $("cmSlider").value = Math.min(dates.length - 1, v + (+$("cmStep").value || 5));
+    render();
+    const t0 = performance.now();
+    const waiter = setInterval(() => {
+      if (_cmPlaying !== tok) { clearInterval(waiter); return; }
+      const landed = comoveEnsure() === "ready" && !(_cmCol && _cmCol.loading);   // a played frame waits for its COLOUR as well as its clustering — both are frame inputs, and a frame that paints one before the other is two frames pretending to be one
+      if (landed || performance.now() - t0 > 20000) {
+        clearInterval(waiter);
+        if (landed) { tok.misses = 0; setTimeout(tick, 450); }
+        else if (++tok.misses >= 2) { _cmPlaying = null; $("cmPlay").textContent = "▶"; }   // twice with nothing returning = the server is not serving; stop rather than march on with an empty pane
+        else { setTimeout(tick, 0); }
+      }
+    }, 80);
+  };
+  tick();
+});
 $("back").addEventListener("click", () => step(-1));
 $("fwd").addEventListener("click", () => step(1));
 window.addEventListener("keydown", e => {

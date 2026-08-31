@@ -1125,6 +1125,34 @@
         n2 + " sectors scored · max pixel-vs-target share diff " + maxDiff.toFixed(2) + " pts · undef metric said so: " + undefOk);
   });
 
+  // a property of the CANVAS, not of each block: exactly ONE width and ONE height across every tile, at a
+  // clustered grouping (the case that used to give 3.7px cells in one block and 13.1px in another, some
+  // collapsed to zero height). Also pins the naming law: every territory prints itself, or the status says
+  // which ones could not and why.
+  await step("EVEN is one grid: a single cell size, every territory named", async () => {
+    const wasG = $("mapGroup").value, wasE = $("sizeEven").checked;
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false; _dockKey = ""; paint();
+    $("mapGroup").value = "cluster"; $("mapGroup").dispatchEvent(new Event("input"));
+    if (!$("sizeEven").checked) { $("sizeEven").click(); }
+    _stockKey = ""; paint();
+    await until(() => window.__evenCell > 0 && $("map").querySelectorAll("g.leaf").length > 50, 25000); paint();
+    const ls = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row);
+    const ws = new Set(ls.map(d => (d.x1 - d.x0).toFixed(2))), hs = new Set(ls.map(d => (d.y1 - d.y0).toFixed(2)));
+    const cell = window.__evenCell || 0;
+    const hdrs = [...$("map").querySelectorAll("text:not(.sector-label)")].filter(t => t.querySelector("tspan"));
+    const bare = hdrs.filter(t => !t.textContent.trim()).length;
+    const noName = hdrs.filter(t => !(t.querySelector("tspan").textContent || "").trim()).length;
+    const owned = bare === 0 || /too narrow to name/.test($("status").textContent);   // wholly silent is allowed ONLY when the frame says so out loud
+    $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
+    if ($("sizeEven").checked !== wasE) { $("sizeEven").click(); }
+    Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
+    log(ls.length > 50 && ws.size === 1 && hs.size === 1 && cell > 1 && owned, "EVEN is one grid: a single cell size, every territory named",
+        ls.length + " cells · " + ws.size + " distinct width / " + hs.size + " height (solved " + cell.toFixed(2) + "px) · " +
+        (hdrs.length - bare) + "/" + hdrs.length + " territories speak" + (noName ? " (" + noName + " show their number only — the number outranks the name in a narrow box)" : "") + (bare ? " · " + bare + " silent, said out loud: " + owned : ""));
+  });
+
   await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
     const wasG = $("mapGroup").value, wasS = $("sizeMetric").value, wasSel = selectedTicker, wasI = +$("slider").value;
     const tickers = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean).map(d => d.data.row.s.t);
