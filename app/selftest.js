@@ -1125,32 +1125,38 @@
         n2 + " sectors scored · max pixel-vs-target share diff " + maxDiff.toFixed(2) + " pts · undef metric said so: " + undefOk);
   });
 
-  // a property of the CANVAS, not of each block: exactly ONE width and ONE height across every tile, at a
-  // clustered grouping (the case that used to give 3.7px cells in one block and 13.1px in another, some
-  // collapsed to zero height). Also pins the naming law: every territory prints itself, or the status says
-  // which ones could not and why.
-  await step("EVEN is one grid: a single cell size, every territory named", async () => {
+  // view... i prefer the treemap's old way but i want the tiles to be the same size more or less").
+  // Nested squarify territories, each block an internal grid, a feedback pass bending block weights until
+  // cell areas agree map-wide. The contract: EXACTLY uniform within each block, uniform ACROSS blocks
+  // within a bounded area ratio, and the naming law (a silenced header is said out loud in the status).
+  await step("EVEN keeps the mosaic: block grids agree on a cell size", async () => {
     const wasG = $("mapGroup").value, wasE = $("sizeEven").checked;
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = ""; paint();
+    const f0 = window.__mapFrame || 0;
     $("mapGroup").value = "cluster"; $("mapGroup").dispatchEvent(new Event("input"));
     if (!$("sizeEven").checked) { $("sizeEven").click(); }
     _stockKey = ""; paint();
-    await until(() => window.__evenCell > 0 && $("map").querySelectorAll("g.leaf").length > 50, 25000); paint();
+    await until(() => (window.__mapFrame || 0) > f0 && window.__evenCell > 0 && /co-move subsectors/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 25000); paint();   // the ADOPTED clustering frame (the legend is the frame fact) - not the sectors-while-clustering fallback
     const ls = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row);
-    const ws = new Set(ls.map(d => (d.x1 - d.x0).toFixed(2))), hs = new Set(ls.map(d => (d.y1 - d.y0).toFixed(2)));
-    const cell = window.__evenCell || 0;
-    const hdrs = [...$("map").querySelectorAll("text:not(.sector-label)")].filter(t => t.querySelector("tspan"));
-    const bare = hdrs.filter(t => !t.textContent.trim()).length;
-    const noName = hdrs.filter(t => !(t.querySelector("tspan").textContent || "").trim()).length;
+    const byBlock = d3.group(ls, d => d.parent);
+    let blockUniform = true;
+    for (const [, ms] of byBlock) {
+      if (new Set(ms.map(d => (d.x1 - d.x0).toFixed(2))).size !== 1 || new Set(ms.map(d => (d.y1 - d.y0).toFixed(2))).size !== 1) { blockUniform = false; }
+    }
+    const areas = [...byBlock.values()].map(ms => (ms[0].x1 - ms[0].x0) * (ms[0].y1 - ms[0].y0));
+    const spread = Math.max(...areas) / Math.min(...areas);
+    const hdrs = [...$("map").querySelectorAll("text:not(.sector-label)")].filter(tx => tx.querySelector("tspan"));
+    const bare = hdrs.filter(tx => !tx.textContent.trim()).length;
+    const noName = hdrs.filter(tx => !(tx.querySelector("tspan").textContent || "").trim()).length;
     const owned = bare === 0 || /too narrow to name/.test($("status").textContent);   // wholly silent is allowed ONLY when the frame says so out loud
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
     if ($("sizeEven").checked !== wasE) { $("sizeEven").click(); }
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
-    log(ls.length > 50 && ws.size === 1 && hs.size === 1 && cell > 1 && owned, "EVEN is one grid: a single cell size, every territory named",
-        ls.length + " cells · " + ws.size + " distinct width / " + hs.size + " height (solved " + cell.toFixed(2) + "px) · " +
-        (hdrs.length - bare) + "/" + hdrs.length + " territories speak" + (noName ? " (" + noName + " show their number only — the number outranks the name in a narrow box)" : "") + (bare ? " · " + bare + " silent, said out loud: " + owned : ""));
+    log(ls.length > 50 && byBlock.size > 1 && blockUniform && spread <= 3.0 && owned, "EVEN keeps the mosaic: block grids agree on a cell size",
+        ls.length + " cells in " + byBlock.size + " blocks \u00b7 uniform within every block: " + blockUniform + " \u00b7 cross-block cell-area spread " + spread.toFixed(2) + "x (bound 3.0) \u00b7 " +
+        (hdrs.length - bare) + "/" + hdrs.length + " territories speak" + (noName ? " (" + noName + " number-only)" : "") + (bare ? " \u00b7 " + bare + " silent, said out loud: " + owned : ""));
   });
 
   await step("ego treemap: follows the chart, per-bar crowd, honest areas", async () => {
@@ -1233,20 +1239,28 @@
         note + " · leaves " + s0 + "→" + s1 + " conserved=" + conserved);
   });
 
-  // 15h — sync windows: the REAL checkbox makes the chart the master. Asserts the dependent
-  // controls disable VISIBLY (never silently overridden), the map cursor lands on the chart's
-  // right edge (write-through: every slider reader inherits it), and unchecking restores.
-  await step("sync windows: chart is the master, controls disable", async () => {
-    const swWas = $("syncWin").checked;
-    if (!swWas) { click($("syncWin")); } paint();
-    const dis = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod"].every(id => $(id).disabled);
-    const cursorOk = stockView ? +$("slider").value === Math.max(0, Math.min(dates.length - 1, stockView.b)) : true;
-    const lbl = comoveWindow().wlbl;
-    click($("syncWin")); paint();
-    const undis = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod"].every(id => !$(id).disabled);
-    if (swWas) { click($("syncWin")); paint(); }   // leave as found
-    log(dis && cursorOk && /synced to chart/.test(lbl) && undis, "sync windows: chart is the master, controls disable",
-        "disabled=" + dis + " · cursor@chartEdge=" + cursorOk + " · comove: \"" + lbl.slice(0, 44) + "\" · restore=" + undis);
+  // the chart and disabled their controls; the new one shares only the cursor DATE - last writer wins,
+  // both directions, nothing disables, windows stay owned per pane). Asserts: checking adopts the
+  // last-touched cursor into the other pane; either slider mirrors to the other while on; the timeline
+  // marker follows the last writer; unchecking decouples; no control disabled at any point.
+  await step("sync cursor dates: last writer wins, both directions", async () => {
+    const swWas = $("syncWin").checked, sldWas = $("slider").value, cmWas = $("cmSlider").value;
+    if (swWas) { click($("syncWin")); } paint();                   // start decoupled
+    $("slider").value = 100; $("slider").dispatchEvent(new Event("input")); paint();   // last touch = the map
+    click($("syncWin")); paint();                                  // ON -> adopts the map's cursor
+    const adopted = +$("cmSlider").value === 100;
+    $("cmSlider").value = 200; $("cmSlider").dispatchEvent(new Event("input")); paint();
+    const mirrored = +$("slider").value === 200;
+    const mkOk = Math.abs(parseFloat(($("tlmarker") && $("tlmarker").style.left) || "-1") - 200 / (dates.length - 1) * 100) < 0.5;
+    const enabled = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod", "cmSlider"].every(id => !$(id).disabled);
+    click($("syncWin")); paint();                                  // OFF
+    $("slider").value = 300; $("slider").dispatchEvent(new Event("input")); paint();
+    const decoupled = +$("cmSlider").value === 200;
+    $("slider").value = sldWas; $("slider").dispatchEvent(new Event("input"));
+    $("cmSlider").value = cmWas; $("cmSlider").dispatchEvent(new Event("input")); paint();
+    if (swWas) { click($("syncWin")); } paint();                   // leave as found
+    log(adopted && mirrored && mkOk && enabled && decoupled, "sync cursor dates: last writer wins, both directions",
+        "check adopts last-touched=" + adopted + " \u00b7 pane->map mirror=" + mirrored + " \u00b7 timeline marker follows=" + mkOk + " \u00b7 nothing disabled=" + enabled + " \u00b7 uncheck decouples=" + decoupled);
   });
 
   // 16 — Fundamentals panel: opens as a CHART-AREA tab, renders a stack that SUMS to the net-income

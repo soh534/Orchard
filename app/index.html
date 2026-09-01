@@ -197,7 +197,7 @@
 <div id="bar">
   <button id="hdrClps" title="compact header — collapse the chip rows and the timeline so the panes get the height (the treemap's own controls live on its tab now). The view tabs, find box, sync checkbox and data-freshness chip stay. Saved with the layout.">⌃</button>
   <div class="grp">
-    <label title="synchronize the time-windows: the treemap's window+cursor and the co-move period all follow the PRICE CHART's visible range (the chart is the master — nothing ever moves the chart). Their own controls disable while synced. Unchecked: each view's window is independent."><input type="checkbox" id="syncWin"> sync windows</label>
+    <label title="ONE CURSOR DATE for the treemap and the co-move pane (the old checkbox coupled both panes' WINDOWS to the chart): checking adopts the LAST-SET cursor, from either pane, and from then on moving either slider moves both - last writer wins. Windows stay each pane's own; only the DATE is shared, and no control ever disables. The timeline's white line always shows the last-touched cursor, synced or not."><input type="checkbox" id="syncWin"> sync cursor dates</label>
   </div>
   <div class="grp sep">
     <label>view</label>
@@ -290,6 +290,13 @@
       <option value="504">−2 years</option>
     </select>
   </div>
+  <div class="grp" id="mapNameGrp" style="display:none">
+    <label>name</label>
+    <select id="mapName" title="WHAT NAMES A CLUSTER territory on the treemap (the co-move pane has its own twin - each pane owns its controls): MEDOID = most central by co-movement (the served default); LARGEST MARKET CAP = the size leader fronts the name. Display only - territory identity, scores and clicks stay keyed on the canonical served name.">
+      <option value="medoid" selected>medoid (most central)</option>
+      <option value="mcap">largest market cap</option>
+    </select>
+  </div>
   <div class="grp" id="cluTileGrp" style="display:none">
     <label>cluster tiling</label>
     <select id="cluTiling" title="WHERE CLUSTERS SIT — its own decision, its own control. Cluster position used to follow the TILING metric's composite score, which was never asked for and never explained: under EVEN area says nothing, so position had been given the score to carry. 'none' = alphabetical, a stable order that plainly carries NO market fact. Placement rules (e.g. relative strength against the other clusters) arrive as further options here, each bringing its own window like every other windowed selection.">
@@ -366,10 +373,15 @@
   </div>
 <div class="grp">
     <label>clusters</label>
-    <select id="cmCut" title="WHICH CUT of this pane's correlation matrix it draws (pane and treemap showed different groups over the SAME window - the pane was hardwired to broad clusters while the treemap was set to communities, and nothing said so). Broad = average-linkage at 0.20; tight cores = the same dendrogram at 0.50; communities = modularity on the pairwise graph. Node POSITIONS stay anchored on the broad clusters (the server's anchor angles); only the grouping this pane names and colours by changes.">
+    <select id="cmCut" title="WHICH CUT of this pane's correlation matrix it draws (pane and treemap showed different groups over the SAME window - the pane was hardwired to broad clusters while the treemap was set to communities, and nothing said so). Broad = average-linkage at 0.20; tight cores = the same dendrogram at 0.50; communities = modularity on the pairwise graph. Anchors, hulls, names and colours all follow the chosen cut (2026-09-01: positions are the client's own membership-derived placement - the old broad-only server anchors are gone).">
       <option value="broad" selected>broad (avg-corr &#8805; 0.20)</option>
       <option value="tight">tight cores (&#8805; 0.50)</option>
       <option value="comm">communities (modularity)</option>
+    </select>
+    <label>name</label>
+    <select id="cmName" title="WHAT NAMES A CLUSTER on this pane's hulls (each pane owns its own naming control): MEDOID = the member with the highest mean correlation to its groupmates (the served default, most central by co-movement); LARGEST MARKET CAP = the size leader fronts the name. Naming only - membership, positions and colours are untouched.">
+      <option value="medoid" selected>medoid (most central)</option>
+      <option value="mcap">largest market cap</option>
     </select>
   </div>
 </div>
@@ -835,7 +847,7 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
 }
 let _snap = { rows: null, at: 0, busy: false };    // whole-market live snapshot for the "today · LIVE" window (server caches 55s; we poll every minute while the window is on)
 function snapTick(force) {
-  if (!mapLive()) { return; }                      // syncOn forces completed-session reads even if the select still holds "today"
+  if (!mapLive()) { return; }
   if (_snap.busy || (!force && _snap.rows && Date.now() - _snap.at < 55000)) { return; }
   _snap.busy = true;
   fetch("/snapshot").then(r => r.json())
@@ -2737,15 +2749,6 @@ const BENCH_PANES = [                              // index companion panes: SPY
   { box: "showSpy", el: "spyChart", tk: "SPY", color: "#7ad1ff" },
   { box: "showNdq", el: "qqqChart", tk: "QQQ", color: "#c9a1ff" },
 ];
-let _syncFollowT = null, _syncFollowKey = "";
-function _syncFollow() {                           // "if sync windows is checked, then it should update" — chart DRAGS use the cheap chart-only
-  if (!$("syncWin").checked || !stockView) { return; }   // redraw (per-frame full renders would make panning janky), so the followers (map window/
-  const k = stockView.a + "|" + stockView.b;       // cursor, co-move, List) hear nothing. This fires from the chart draw itself: keyed on the
-  if (k === _syncFollowKey) { return; }            // DERIVED window so identical repaints no-op (else render->draw->follow would loop), debounced
-  _syncFollowKey = k;                              // so one full render lands ~350ms after the drag settles.
-  clearTimeout(_syncFollowT);
-  _syncFollowT = setTimeout(() => { if (syncOn()) { render(); } }, 350);
-}
 // THE ONE render path (this pass: candles + volume only). Draw a barsView (bv, from /candles at ANY
 // resolution) into the price + volume panes — resolution-blind. `inst` = instFromBv(bv, INSTR[t]):
 // bar-space OHLCV + metadata; window [a,b] is bar-space. The indicator layer (overlays, signals,
@@ -2855,7 +2858,6 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   layoutChartPanes();
 }
 function drawStock(t, i, a, b, legs, adds) {
-  _syncFollow();
   if (view.anchor === "live" && t && !_viewSig.endsWith("|" + t)) {           // a LIVE anchor re-resolves when the shown NAME changes: "live" means the newest session THAT EXISTS for this name (a delisted name's final session; the global edge for the living) — the intent is unchanged, its resolution follows the name
     _applyView();
     if (stockView) { a = stockView.a; b = stockView.b; if (_lastStockArgs) { _lastStockArgs.a = a; _lastStockArgs.b = b; } }
@@ -3578,7 +3580,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "cmSlider", "cmStep", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "mapName", "cmPeriod", "cmCut", "cmName", "cmColor", "cmColorWin", "cmSlider", "cmStep", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4071,6 +4073,14 @@ setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "vis
 // "who moves with whom", not "when". (The JS twin of the structure — _cmvCompute / cmvMedoid / _cmvLouvain —
 // was deleted 2026-08-18 after the in-page parity harness matched the served one bit for bit.)
 let _cmv = { key: "", state: "idle", nodes: null, C: null, M: 0, iter: 0, hover: -1 };
+let _cmvShown = null;
+let _cmvTweenLive = 0;                             // deadline (performance.now() ms) until which a frame-transition tween owns the pixels: same-frame repaints (app renders, hover) must not tear it down into a snap. A DEADLINE, not a flag: rAF (and with it d3 transitions AND their end events) freezes in a hidden tab - a boolean stuck true would wedge the pane's repaints forever; the deadline expires on its own and the next repaint simply lands the final frame.
+let _cmvCarry = { cut: "", list: [] }, _cmvGidSeq = 0;
+function _cmvHash(t) {                             // FNV-1a over the ticker -> [0,1): the seed's jitter source. Same name, same nudge, every visit, every machine.
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 100000) / 100000;
+}
 let _mapSub = false;                               // treemap empirical subsectors: divide each GICS sector by the co-move clusters (the Finviz industry level, but measured from the tape; persisted)
 const CMV_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];   // validated (CVD-safe on the dark surface) — fixed order, never cycled
 const CMV_KEEP = 6;                                // served structures kept in the browser (each carries an M×M float32 matrix, ~1MB): the pane's window, the treemap's, a few scrub positions under `sync windows` — older ones dropped
@@ -4113,43 +4123,131 @@ function cmCut() {                                 // the partition THIS pane dr
   return c === "tight" ? { of: p => p.ti, names: _cmv.tName || [] } : c === "comm" ? { of: p => p.mi, names: _cmv.mName || [] } : { of: p => p.gi, names: _cmv.cName || [] };
 }
 function _cmvRepaint() { if (_mapSub && _dockOpen.map) { render(); } else if (_dockOpen.comove) { drawComoveView(); } }   // render() reaches both panes; the pane alone repaints itself
-function _cmvSeed() {                              // adopt the served structure for _cmv's window as this pane's LAYOUT state: nodes seeded at the server's anchor angles (colored clusters on a circle) — the gray nodes at random angles near the middle (Math.random is presentation, not a derivation), then the force layout settles them. false while it is still in flight / errored (the pane says which)
+function _cmvSeed() {
   const e = _cmvS.ensure(_cmv.wa, _cmv.wb);
   if (e.loading) { _cmv.err = null; return false; }
   if (e.err) { _cmv.err = e.err; return false; }
+  const cut = ($("cmCut") || { value: "broad" }).value;   // the LAYOUT's grouping = the DISPLAYED cut (anchors used to ride broad clusters regardless of the cut shown - the open laptop item, resolved here)
+  const gOf = p => cut === "tight" ? p.ti : cut === "comm" ? p.mi : p.gi;
+  const agg = new Map();                           // group -> its member tickers
+  for (const p of e.nodes) {
+    const g = gOf(p);
+    if (g >= 0) { if (!agg.has(g)) { agg.set(g, []); } agg.get(g).push(p.t); }
+  }
+  // THE ANCHOR IS THREE OF THE CLUSTER'S OWN MEMBERS (2026-09-01, third design, measured on real frames):
+  // each cluster's representatives are its 3 smallest-hash members - a fixed, index-free choice that a
+  // single membership change usually leaves intact - and the anchor is the mean of their fixed rim angles
+  // (radius 430, the pane's old geometry). Measured cluster-anchor motion per 5-session step: 1-108 units,
+  // vs 694 for the index-on-a-circle anchors on a step where ALL 8 clusters were >50%-Jaccard stable, and
+  // vs slot-quantized membership-centroid angles (tried, measured out: quantization cascades re-created the
+  // jumps). Ownership follows CONTENT: the wedge moves only as much as the membership actually changed.
+  const anch = new Map();
+  for (const [g, mem] of agg) {
+    let sx = 0, sy = 0, sw = 0;
+    for (const t2 of mem) { const w2 = Math.pow(1 - _cmvHash(t2), 2), a2 = _cmvHash(String.fromCharCode(0x2302) + t2) * 2 * Math.PI; sx += w2 * Math.cos(a2); sy += w2 * Math.sin(a2); sw += w2; }
+    anch.set(g, Math.atan2(sy, sx));               // the membership angle: the ORDER carrier around the ring (smooth in membership - no reps, no cutoffs)
+  }
+  // polar constants ignored what blobs NEED - on a 5:1-wide pane the squash + pixel-space de-overlap smeared
+  // neighbouring blobs into one mass. Every layout before this guaranteed nothing about separation). Blobs
+  // sit on a circle whose circumference is ALLOCATED like arc-length real estate: each cluster's slice is
+  // its own diameter plus a fixed gap, the radius is whatever makes the slices fit, and the gray background
+  // disc is sized to the hole in the middle. Separation >= the gap by construction, at every frame, for any
+  // membership. Order = membership angle (smooth); a rare order-crossing swaps two NEIGHBOURING slices.
+  const SPOT = 20, GAP = 30;                       // spiral spacing inside a blob / daylight between blob edges (layout units)
+  const rBlob = new Map();                         // blob radius: the spiral's outer edge plus margin
+  for (const [g, mem] of agg) { rBlob.set(g, SPOT * Math.sqrt(mem.length + 0.5) + 14); }
+  { const ks = [...anch.keys()].sort((x, y) => anch.get(x) - anch.get(y) || x - y);
+    let px = 0, py = 0, total = 0;
+    for (const g3 of ks) { px += Math.cos(anch.get(g3)); py += Math.sin(anch.get(g3)); total += 2 * rBlob.get(g3) + GAP; }
+    const phase = Math.atan2(py, px);              // global orientation = the circular mean of the membership angles - smooth, index-free
+    const R = Math.max(260, total / (2 * Math.PI));
+    let acc = 0;
+    for (const g3 of ks) {
+      const arc = 2 * rBlob.get(g3) + GAP;
+      const a4 = phase + ((acc + arc / 2) / total) * 2 * Math.PI;
+      anch.set(g3, [Math.cos(a4) * R, Math.sin(a4) * R]);
+      acc += arc;
+    }
+    var _grayR = Math.max(60, R - Math.max(0, ...[...rBlob.values()]) - GAP - 20);   // the background disc fills the hole the ring leaves
+  }
+  // member overlap (>= 2 names and >= 30% of the smaller side) KEEPS the anchor it had on screen; born
+  // clusters take their canonical ring spot. Then a bounded symmetric-push pass guarantees what the last
+  // three layouts never did: every blob clears every other blob and the gray disc by at least GAP - the
+  if (_cmvCarry.cut !== cut) { _cmvCarry = { cut, list: [] }; }
+  const memOf = new Map(); for (const [g, mem] of agg) { memOf.set(g, new Set(mem)); }
+  const gid = new Map();                           // group -> persistent cluster identity: matched groups INHERIT their carry entry's id, born groups mint one
+  { const cand = [];                               // GLOBALLY greedy by overlap (2026-09-01 #2: per-group order let a small split fragment steal the parent's spot and orphan the LARGE fragment across the pane - the biggest shared membership must win the inherited seat)
+    for (const [g, ms] of memOf) {
+      for (const c2 of _cmvCarry.list) { let ov = 0; for (const t2 of ms) { if (c2.set.has(t2)) ov++; } if (ov >= 2) { cand.push([ov, g, c2]); } }
+    }
+    cand.sort((x, y) => y[0] - x[0] || x[1] - y[1]);
+    const claimed = new Set(), placed = new Set(), kin = new Map();
+    for (const [ov, g, c2] of cand) {
+      if (placed.has(g) || claimed.has(c2)) { if (!placed.has(g) && !kin.has(g)) { kin.set(g, c2); } continue; }
+      if (ov >= 0.3 * Math.min(memOf.get(g).size, c2.set.size)) { claimed.add(c2); placed.add(g); anch.set(g, [c2.ax, c2.ay]); gid.set(g, c2.id); }
+      else if (!kin.has(g)) { kin.set(g, c2); }
+    }
+    for (const [g, c2] of kin) {                   // A SPLIT READS AS A SPLIT: a fragment that shares names with a carried cluster but lost the seat BUDS OFF right beside it (outward radially), instead of materializing at a far canonical spot - lineage stays legible on the very step it changes
+      if (placed.has(g)) { continue; }
+      const L2 = Math.hypot(c2.ax, c2.ay) || 1, d3d = (c2.r || 100) + rBlob.get(g) + GAP;
+      anch.set(g, [c2.ax + c2.ax / L2 * d3d, c2.ay + c2.ay / L2 * d3d]);
+      placed.add(g);
+    }
+  }
+  { const ks2 = [...anch.keys()].sort((x, y) => x - y);
+    for (let pass = 0; pass < 24; pass++) {
+      let moved = false;
+      for (let i2 = 0; i2 < ks2.length; i2++) {
+        const A2 = anch.get(ks2[i2]), rA = rBlob.get(ks2[i2]);
+        const dC = Math.hypot(A2[0], A2[1]), needC = _grayR + rA + GAP;
+        if (dC < needC) { const f2 = dC > 1e-6 ? needC / dC : 1; A2[1] = dC > 1e-6 ? A2[1] * f2 : 0; A2[0] = dC > 1e-6 ? A2[0] * f2 : needC; moved = true; }
+        for (let j2 = i2 + 1; j2 < ks2.length; j2++) {
+          const B2 = anch.get(ks2[j2]), rB = rBlob.get(ks2[j2]);
+          const dx = B2[0] - A2[0], dy = B2[1] - A2[1];
+          const d2 = Math.hypot(dx, dy) || 1e-6, need = rA + rB + GAP;
+          if (d2 < need) { const push = (need - d2) / 2 / d2; A2[0] -= dx * push; A2[1] -= dy * push; B2[0] += dx * push; B2[1] += dy * push; moved = true; }
+        }
+      }
+      if (!moved) { break; }
+    }
+  }
+  for (const g of memOf.keys()) { if (!gid.has(g)) { gid.set(g, ++_cmvGidSeq); } }
+  _cmvCarry.list = [...memOf.entries()].map(([g, ms]) => ({ set: ms, ax: anch.get(g)[0], ay: anch.get(g)[1], r: rBlob.get(g), id: gid.get(g) }));
+  // THE LAYOUT IS A FUNCTION, NOT A SIMULATION (2026-09-01, the arc's conclusion): with position DECLARED
+  // to mean membership and nothing else, the force settle had exactly one remaining contribution - noise.
+  // Measured end to end: anchor rules were driven to 87-250px worst-case, yet settled blobs still travelled
+  // 300-400px on churn steps - a force equilibrium amplifies any change in the window's edge graph ~4x
+  // through the repulsion explosion, and no anchor scheme can instruct chaos. So the simulation is gone:
+  // every member sits at a DETERMINISTIC spot - its cluster's anchor plus a fixed sunflower-spiral offset
+  // in stable hash order - and gray names sit on their own fixed central scatter. A blob moves exactly as
+  // much as its anchor (its membership) moves, a member that stays IS still, and the screen-space collision
+  // pass keeps packed dots touching, never stacking. Zero physics, zero iterations: seed = final frame.
+  const GOLD = 2.399963229728653;                  // the golden angle: consecutive spiral spots never align, the disc fills evenly
+  const spotOf = new Map();                        // ticker -> spot index within its group, stable hash order: a stayer keeps its spot unless an earlier-hash member churns, and then it shifts one ring step, never across the pane
+  for (const [g, mem] of agg) {
+    const order = mem.map(t2 => [_cmvHash(t2), t2]).sort((x, y) => x[0] - y[0] || (x[1] < y[1] ? -1 : 1));
+    order.forEach(([, t2], i2) => spotOf.set(t2, i2));
+  }
   const nodes = e.nodes.map(p => {
-    const th = p.ax == null ? Math.random() * 2 * Math.PI : null;
-    const ax = p.ax != null ? p.ax : Math.cos(th) * 60, ay = p.ay != null ? p.ay : Math.sin(th) * 60;
-    return { t: p.t, k: p.k, gi: p.gi, ti: p.ti, mi: p.mi, mcap: p.mcap, ax, ay, x: ax + (Math.random() - 0.5) * 110, y: ay + (Math.random() - 0.5) * 110 };
+    const h1 = _cmvHash(p.t), h2 = _cmvHash(p.t + "\u00b7");
+    const g = gOf(p), A = g >= 0 ? anch.get(g) : null;
+    if (A) {
+      const i2 = spotOf.get(p.t), r2 = 20 * Math.sqrt(i2 + 0.5), th2 = i2 * GOLD;   // blob area grows with membership (r ~ sqrt(spot))
+      return { t: p.t, k: p.k, gi: p.gi, ti: p.ti, mi: p.mi, cg: g, mcap: p.mcap, ax: A[0], ay: A[1], x: A[0] + Math.cos(th2) * r2, y: A[1] + Math.sin(th2) * r2 };
+    }
+    const thg = h1 * 2 * Math.PI, rg = _grayR * Math.sqrt(h2);   // gray = the not-co-moving background: each name's OWN fixed spot on the central disc (sqrt -> uniform density), sized to the ring's hole - diffuse, immobile, never inside a blob
+    return { t: p.t, k: p.k, gi: p.gi, ti: p.ti, mi: p.mi, cg: g, mcap: p.mcap, ax: 0, ay: 0, x: Math.cos(thg) * rg, y: Math.sin(thg) * rg };
   });
-  Object.assign(_cmv, { nodes, edges: e.edges, C: e.C, M: e.M, excluded: e.excluded, cName: e.cName, tName: e.tName, mName: e.mName, state: "settling", iter: 0, shaped: false, screen: null, err: null });
+  Object.assign(_cmv, { nodes, edges: e.edges, C: e.C, M: e.M, excluded: e.excluded, cName: e.cName, tName: e.tName, mName: e.mName, gid, state: "done", iter: 0, shaped: false, screen: null, err: null });
   _cmvTrim();
   return true;
 }
-function _cmvTick(st) {                            // heavy part 2: the layout, a few capped iterations per frame — the pane draws itself settling
-  const n = st.nodes, M = n.length;
-  for (let rep = 0; rep < 24; rep++) {             // 24 physics steps per redraw: the redraw is the expensive part, not the physics
-    for (let k = 0; k < M; k++) { n[k].fx = (n[k].ax - n[k].x) * 0.03; n[k].fy = (n[k].ay - n[k].y) * 0.03; }
-    for (let a = 0; a < M; a++) {                  // pairwise repulsion
-      for (let b = a + 1; b < M; b++) {
-        let dx = n[a].x - n[b].x, dy = n[a].y - n[b].y;
-        const d2 = dx * dx + dy * dy + 40, f = 500 / d2;
-        dx *= f; dy *= f;
-        n[a].fx += dx; n[a].fy += dy; n[b].fx -= dx; n[b].fy -= dy;
-      }
-    }
-    for (const e of st.edges) {                    // springs (cross-cluster pulls far more weakly — regions must stay regions)
-      const A = n[e.a], B = n[e.b];
-      const dx = B.x - A.x, dy = B.y - A.y, L = Math.sqrt(dx * dx + dy * dy) + 1e-6;
-      const kk = (A.gi === B.gi ? 0.04 : 0.004) * (0.3 + e.w) * (L - 24) / L;
-      A.fx += dx * kk; A.fy += dy * kk; B.fx -= dx * kk; B.fy -= dy * kk;
-    }
-    for (const q of n) {
-      const fn = Math.sqrt(q.fx * q.fx + q.fy * q.fy) + 1e-9, cap = Math.min(1, 10 / fn);   // the displacement cap that kills the oscillation blow-up
-      q.x += q.fx * cap; q.y += q.fy * cap;
-    }
-    st.iter++;
-  }
+function cmGroupName(g) {                          // the PANE's cluster-naming rule (its cmName select): medoid = the served name; mcap = the largest-market-cap member fronts it. Every cluster name this pane prints goes through here - two sites disagreeing on what a cluster is called would be the pane-vs-treemap grouping bug all over again, in words.
+  const cut2 = cmCut();
+  let best = null, n2 = 0;
+  if (_cmv.nodes) { for (const p2 of _cmv.nodes) { if (cut2.of(p2) === g) { n2++; if (p2.mcap != null && (!best || p2.mcap > best.mcap)) { best = p2; } } } }
+  if (($("cmName") || { value: "medoid" }).value === "mcap" && best) { return best.t + " group (" + n2 + ")"; }
+  return ((cut2.names[g] || "").split(" · ")[0] || cut2.names[g]) + (n2 ? " (" + n2 + ")" : "");   // the SHORT name + live member count, both rules alike - the raw served string carries " · corr (n)" tails that belong in tooltips, not on a hull
 }
 function comoveFind(q) {                           // find on the co-move map: center the camera on the node and ring it gold — runs ALONGSIDE the treemap highlight (side-split: both views answer)
   if (!_cmv.nodes || !_cmv.screen) { return false; }
@@ -4163,7 +4261,7 @@ function comoveFind(q) {                           // find on the co-move map: c
   z.ty = el.clientHeight / 2 - z.k * _cmv.screen.sy[k];
   drawComoveView();
   const p = _cmv.nodes[k];
-  $("status").textContent = q + " — on the co-move map" + (cmCut().of(p) >= 0 ? " · " + cmCut().names[cmCut().of(p)] : " · unclustered (gray)");
+  $("status").textContent = q + " — on the co-move map" + (cmCut().of(p) >= 0 ? " · " + cmGroupName(cmCut().of(p)) : " · unclustered (gray)");
   return true;
 }
 let _mapClu = { key: "", wa: 0, wb: 0, wlbl: "", inflight: "" };   // the MAP grouping's own adopted clustering window — the pane's _cmv is the PANE's layout state, never shared
@@ -4197,11 +4295,9 @@ function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is
 }
 function comoveWindow(kind) {
   let wa, wb, wlbl;                                // kind "map" = the treemap's grouping — its cmWindow select, trailing into the CURSOR (scrubbed
-  if (syncOn()) {                                  // frames cluster AS OF their era); kind "pane" = the co-move pane — its own cmPeriod, ending at the
-    wb = Math.min(dates.length - 1, stockView.b); wa = Math.max(0, stockView.a);   // latest session until the pane grows its own cursor. `sync windows` stays the ONE
-    if (wb - wa < 40) { wa = Math.max(0, wb - 63); }   // explicit coupling switch: both derive from the chart, controls disabled visibly.
-    wlbl = dates[wa] + " → " + dates[wb] + " (synced to chart)";   // consumers PRINT the window — never implicit
-  } else if (kind === "map") {
+  // frames cluster AS OF their era); kind "pane" = the co-move pane — its own cmPeriod, ending at the pane's
+  // windows stay owned per consumer, so there is no shared-window branch here any more.
+  if (kind === "map") {
     const nDays = +$("cmWindow").value || 126;
     wb = Math.max(0, Math.min(dates.length - 1, +$("slider").value)); wa = Math.max(0, wb - (nDays - 1));
     wlbl = dates[wa] + " → " + dates[wb] + " (" + ($("cmWindow").selectedOptions[0] || { textContent: nDays + "d" }).textContent + " into the cursor)";
@@ -4215,15 +4311,23 @@ function comoveWindow(kind) {
 }
 function comoveEnsure() {                          // the PANE's structure for ITS window. Returns "ready" (nodes match the window) / "empty" (every
   const w = comoveWindow("pane");                  // candidate gated — no share count / too little history) / "stale" (old nodes drawable, the wanted
-  if (_cmv.key === w.key) { if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing"; }   // structure in flight) / "computing" (nothing drawable — in flight or errored, the pane says which).
+  const lk = w.key + "|cut=" + (($("cmCut") || { value: "broad" }).value);   // the LAYOUT is a function of window AND cut (anchors + springs follow the displayed cut), so the key - and the settled-layout cache riding it - carries both
+  if (_cmv.key === lk) { if (!_cmv.nodes) { _cmvSeed(); } return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing"; }   // structure in flight) / "computing" (nothing drawable — in flight or errored, the pane says which).
   const sk = w.wa + "|" + w.wb, have = _cmvS.map[sk];
   if (!_cmv.nodes || (have && !have.loading)) {    // window adopts the MOMENT its structure is landed (or its served error surfaces); first-ever adopts/fetches at once
-    _cmv = { key: w.key, state: "queued", wa: w.wa, wb: w.wb, wlbl: w.wlbl, nodes: null, iter: 0, hover: -1 };
+    _cmv = { key: lk, state: "queued", wa: w.wa, wb: w.wb, wlbl: w.wlbl, nodes: null, iter: 0, hover: -1, z: _cmv.z };   // the CAMERA (zoom/pan) is the user's view state, not frame state: it survives the window change (2026-08-31 crash: the held frame left _cmv.z uninitialized for seconds and a mouse move hit pick() -> undefined.tx; also stepping should never yank your zoom)
     _cmvSeed();                                    // adopts a landed entry at once; errored -> the pane prints WHICH error; absent -> the store fetches and its onLand seeds + repaints
     return _cmv.nodes ? (_cmv.nodes.length ? "ready" : "empty") : "computing";
   }
   if (!_cmvBusy(_cmv.inflight)) { _cmv.inflight = sk; _cmvS.ensure(w.wa, w.wb); }   // ONE ask in flight, latest wins: each land repaints, and the repaint re-asks for the window wanted THEN — pan sweeps are server-paced, never wall-clock-paced
   return "stale";                                  // the old structure stays on screen, its label printing ITS window, while the wanted one computes
+}
+function cmAtSync() {
+  const el2 = $("cmAt"); if (!el2) { return; }
+  const want = dates[Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value))] || "";
+  const shown = _cmvShown && _cmvShown.date;
+  if (shown && shown !== want) { el2.textContent = shown + " \u2192 " + want; el2.style.color = "#e0a52e"; }
+  else { el2.textContent = want; el2.style.color = ""; }
 }
 function drawComoveView() {
   const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
@@ -4233,31 +4337,43 @@ function drawComoveView() {
     $("cmColWinLbl").style.display = show; $("cmColorWin").style.display = show;
     $("cmColWinLbl").textContent = (WIN_NAME[key] || "color") + " window"; }
   if (!W || !H) { return; }                        // parked behind another tab
-  comoveEnsure();
-  const svg = d3.select(el);
-  if (!_cmv.nodes) {                               // in flight / errored and nothing drawable yet (fetch + repaint are the store's job) — the pane SAYS which
-    svg.selectAll("*").remove();
-    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", _cmv.err ? "#f0455a" : "#9aa3ad").attr("font-size", 12)
-       .text(_cmv.err ? "co-move structure: " + _cmv.err : "computing residual correlations on the server (" + (_cmv.wlbl || "") + ")…");
+  if (_dockDragging && _cmvShown && _cmvShown.w) { // divider drag = a PROJECTION change: stretch the existing picture (one CSS transform per frame); the ONE true re-fit runs on release (onUp's render)
+    el.style.transformOrigin = "0 0";
+    el.style.transform = "scale(" + (W / _cmvShown.w) + "," + (H / _cmvShown.h) + ")";
     return;
   }
-  if (_cmv.nodes && !_cmv.shaped) {                // reshape the layout to THIS pane's aspect, once: anchors become an ellipse filling the pane instead of a square crushed into it
-    const asp = Math.max(0.35, Math.min(1, (H - 44) / W));
-    for (const q of _cmv.nodes) { q.ay *= asp; q.y *= asp; }
-    _cmv.shaped = true;
-  }
-  if (_cmv.state === "settling") {
-    _cmvTick(_cmv);
-    if (_cmv.iter >= 360) { _cmv.state = "done"; }
-    else { setTimeout(() => { if (_dockOpen.comove) { drawComoveView(); } }, 16); }   // repaint THIS pane only — a global render() per tick rebuilt the whole app 15x per refresh
+  if (el.style.transform) { el.style.transform = ""; }
+  const _cmSt = comoveEnsure();
+  cmAtSync();
+  const svg = d3.select(el);
+  const holdNote = txt => {
+    let ht = svg.select("text.cmvhdr");
+    if (ht.empty()) { ht = svg.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("font-size", 11); }
+    const showing = (_cmvShown && _cmvShown.wlbl && txt.indexOf("showing") < 0) ? " \u00b7 showing " + _cmvShown.wlbl : "";   // the colour channel's own hold label may already say what is being shown
+    ht.attr("fill", _cmv.err ? "#f0455a" : "#e0a52e").text("\u23f3 " + txt + showing);
+  };
+  if (_cmv.nodes && !_cmv.shaped) {
+    const kx = Math.max(1, Math.min(6, (W - 36) / Math.max(80, H - 62)));
+    for (const q of _cmv.nodes) { q.x = q.ax * kx + (q.x - q.ax); q.ax *= kx; }   // ANCHORS stretch, intra-blob offsets do not: blobs stay round and hulls stay tight around them (stretching the interiors inflated the hulls with slack)
+    _cmv.shaped = true; _cmv.aspUsed = kx;
   }
 
+  const frameSig = _cmv.key + "|" + $("cmColor").value + "|" + $("cmColorWin").value;   // what a COMPLETE frame is: this window's structure+layout AND this colour channel's values
+  const _fr = _paneGate(_cmSt, _cmCol);            // THE frame-atom predicate, the same one the play gate calls - never a second inline copy again (2026-08-31: the colour-before-movement bug lived in a hand-copied version of this law that missed the "stale" state)
+  if (!_fr.ready) {
+    if (_cmvShown) { holdNote(_fr.why); return; }  // the shown frame holds the screen, the header says why
+    svg.selectAll("*").remove();                   // nothing ever painted: the pane's plain first-boot voice
+    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", _cmv.err ? "#f0455a" : "#9aa3ad").attr("font-size", 12).text(_fr.why);
+    return;
+  }
+  if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig) { return; }   // the transition owns its ~380ms: a same-frame repaint (an app render, a hover) must not snap it; anything NEW re-enters through a changed sig
   const n = _cmv.nodes, M = n.length;
   const pad = 18, top = (W < 1050 && (_cmv.cName || []).length > 5) ? 58 : 44;   // legend wraps to two rows on narrow panes — the plot starts below it either way
   const pScale = Math.max(0.55, Math.min(1, Math.sqrt(W * H) / 1150));   // the standalone's dot sizes, eased down for small panes — the treemap ink rule made megacaps fuse into mush here
   const skey = W + "x" + H + "|" + _cmv.state + "|" + _cmv.iter;
   if (!_cmv.screen || _cmv.screen.key !== skey) {  // SCREEN layout, cached: percentile fit, then collision relaxation IN PIXELS ("systematically make
-    const xs = n.map(p => p.x).sort((a, b) => a - b), ys = n.map(p => p.y).sort((a, b) => a - b);   // the node circles not overlap") — resolving in layout space left px-scale residuals
+    const clF = n.filter(p => p.cg >= 0), fitN = clF.length > 8 ? clF : n;
+    const xs = fitN.map(p => p.x).sort((a, b) => a - b), ys = fitN.map(p => p.y).sort((a, b) => a - b);   // the node circles not overlap") — resolving in layout space left px-scale residuals
     const q = (arr, f) => arr[Math.max(0, Math.min(arr.length - 1, Math.round(f * (arr.length - 1))))];
     const xlo = q(xs, 0.02), xhi = q(xs, 0.98), ylo = q(ys, 0.02), yhi = q(ys, 0.98);   // fit the MASS, not the outliers
     const sc = Math.min((W - 2 * pad) / (xhi - xlo + 1), (H - top - pad) / (yhi - ylo + 1));
@@ -4292,20 +4408,19 @@ function drawComoveView() {
   const SCR = _cmv.screen;
   if (!_cmv.z) { _cmv.z = { k: 1, tx: 0, ty: 0 }; }   // the map view: zoom factor + pan offset (google-maps semantics)
   const X = p => SCR.sx[p.k], Y = p => SCR.sy[p.k];
-  svg.selectAll("*").remove();
   _cmv.hit = n.map(p => ({ k: p.k, t: p.t, x: X(p), y: Y(p), r: SCR.sr[p.k] }));
   if (!el._cmvBound) {                             // bound ONCE on the persistent svg — per-circle enter/leave died on rebuild-under-pointer and the highlight stuck ("make the selection response disappear when cursor gets off the node")
     el._cmvBound = true;
     const pick = ev => {                           // pointer -> WORLD coords through the current zoom/pan; slop stays 3 SCREEN px
-      const z = _cmv.z, wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;
+      const z = _cmv.z || { k: 1, tx: 0, ty: 0 }, wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;   // bound to the ELEMENT's lifetime: a frame reset must never crash a mouse move
       let best = -1, bd = 1e9;
       for (const q of (_cmv.hit || [])) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
       return best;
     };
     const worldEl = () => el.querySelector(".cmvworld");
-    const applyZ = () => { const w = worldEl(); if (w) { w.setAttribute("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")"); } };
+    const applyZ = () => { const w = worldEl(); if (w && _cmv.z) { w.setAttribute("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")"); } };
     let drag = null;                               // {x0,y0,tx0,ty0,moved} — google maps: press+MOVE pans (even from on top of a node); press+RELEASE selects
-    el.addEventListener("mousedown", ev => { drag = { x0: ev.offsetX, y0: ev.offsetY, tx0: _cmv.z.tx, ty0: _cmv.z.ty, moved: false }; ev.preventDefault(); });
+    el.addEventListener("mousedown", ev => { if (!_cmv.z) { _cmv.z = { k: 1, tx: 0, ty: 0 }; } drag = { x0: ev.offsetX, y0: ev.offsetY, tx0: _cmv.z.tx, ty0: _cmv.z.ty, moved: false }; ev.preventDefault(); });
     window.addEventListener("mouseup", ev => {
       if (!drag) { return; }
       const wasDrag = drag.moved;
@@ -4331,7 +4446,7 @@ function drawComoveView() {
     el.addEventListener("mouseleave", () => { if (!drag && _cmv.hover !== -1) { _cmv.hover = -1; drawComoveView(); } });
     el.addEventListener("wheel", ev => {           // zoom toward the cursor; labels re-evaluate at the new scale (semantic reveal)
       ev.preventDefault();
-      const z = _cmv.z, k2 = Math.max(0.6, Math.min(9, z.k * Math.pow(1.0015, -ev.deltaY)));
+      const z = _cmv.z || (_cmv.z = { k: 1, tx: 0, ty: 0 }), k2 = Math.max(0.6, Math.min(9, z.k * Math.pow(1.0015, -ev.deltaY)));
       z.tx = ev.offsetX - (ev.offsetX - z.tx) * (k2 / z.k);
       z.ty = ev.offsetY - (ev.offsetY - z.ty) * (k2 / z.k);
       z.k = k2;
@@ -4340,44 +4455,110 @@ function drawComoveView() {
       el._cmvZt = setTimeout(() => { drawComoveView(); }, 140);   // debounced rebuild: more names appear as nodes cross the label threshold
     }, { passive: false });
   }
-  const world = svg.append("g").attr("class", "cmvworld").attr("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")");
-  const eg = world.append("g"), ng = world.append("g"), lg = world.append("g"), hg = svg.append("g");   // hg = tooltip, SCREEN space
+  // tore the whole SVG down and rebuilt ~1,500 elements every frame - the chrome blinked in from zero even
+  // while the dots tweened. Now every element has an IDENTITY and joins on it: circles by ticker, edges by
+  // ticker pair, hulls and their labels by the carried cluster id (gid) - so an element that persists is
+  // UPDATED in place (travelling under the 380ms transition on steps/play, snapping on drags), a newcomer
+  // fades in, a departed one fades out, and nothing else is touched. The update-in-place also makes the
+  // previous-frame snapshot unnecessary for motion: the previous frame IS the DOM.
+  let world = svg.select("g.cmvworld");
+  if (world.empty()) {                             // structure built ONCE per svg lifetime (the not-ready boot voice may clear the svg; this rebuilds)
+    svg.selectAll("*").remove();                   // sweep any first-boot message before the scene stands
+    world = svg.append("g").attr("class", "cmvworld");
+    world.append("g").attr("class", "cm-eg"); world.append("g").attr("class", "cm-hull");
+    world.append("g").attr("class", "cm-ng"); world.append("g").attr("class", "cm-lg");
+    svg.append("g").attr("class", "cm-hg"); svg.append("g").attr("class", "cm-hdr");
+  }
+  world.attr("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")");
+  const eg = world.select("g.cm-eg"), hullG = world.select("g.cm-hull"), ng = world.select("g.cm-ng"), lg = world.select("g.cm-lg"), hg = svg.select("g.cm-hg"), hdrG = svg.select("g.cm-hdr");
+  const _tw = !!(_cmvShown && _cmvShown.sig !== frameSig && !_cmvScrub);   // frame transition: steps/play glide, drags snap (the hand is the motion)
+  const DUR = 380, EASE = d3.easeCubicOut;
+  if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; }); }
   const hov = _cmv.hover;
-  let rp = null, rpNote = null;                    // the ÷cluster division's ACTUAL peer set,
+  let rp = null, rpNote = null;                    // the .cluster division's ACTUAL peer set,
   if (ownModeKind() === "rclu" && selectedTicker && INSTR[selectedTicker] && !INSTR[selectedTicker].synth) {   // gold-outlined on the map (and listed in the header badge's tooltip)
-    const ce = ensureCandles(selectedTicker, "1D", undefined, undefined, undefined, "rclu");   // the served lens metadata (the same entry the chart's 1D ÷cluster view draws)
-    if (ce.loading) { rpNote = "÷cluster peers of " + selectedTicker + ": computing on the server — the rings appear when they land"; }
-    else if (ce.err) { rpNote = "÷cluster peers of " + selectedTicker + ": " + ce.err; }
-    else if (ce.own && ce.own.clu) { rp = { t: selectedTicker, set: new Set(ce.own.clu.members), n: ce.own.clu.members.length, date: ce.own.clu.date }; }   // the peer set IN FORCE (newest vintage) — the chip names its date, so the rings never imply this map's window
-    else if (ce.own && ce.own.none) { rpNote = "÷cluster peers of " + selectedTicker + ": none — " + ce.own.none.split(":")[0]; }   // the server's plain reason (its first clause fits the chip)
+    const ce = ensureCandles(selectedTicker, "1D", undefined, undefined, undefined, "rclu");
+    if (ce.loading) { rpNote = "\u00f7cluster peers of " + selectedTicker + ": computing on the server \u2014 the rings appear when they land"; }
+    else if (ce.err) { rpNote = "\u00f7cluster peers of " + selectedTicker + ": " + ce.err; }
+    else if (ce.own && ce.own.clu) { rp = { t: selectedTicker, set: new Set(ce.own.clu.members), n: ce.own.clu.members.length, date: ce.own.clu.date }; }
+    else if (ce.own && ce.own.none) { rpNote = "\u00f7cluster peers of " + selectedTicker + ": none \u2014 " + ce.own.none.split(":")[0]; }
   }
   const nb = new Set();
   if (hov >= 0) { for (const e of _cmv.edges) { if (e.a === hov) { nb.add(e.b); } if (e.b === hov) { nb.add(e.a); } } }
-  for (const e of _cmv.edges) {
-    const on = hov >= 0 && (e.a === hov || e.b === hov);
-    eg.append("line").attr("x1", X(n[e.a])).attr("y1", Y(n[e.a])).attr("x2", X(n[e.b])).attr("y2", Y(n[e.b]))
-      .attr("stroke", on ? (cmCut().of(n[hov]) >= 0 ? CMV_COLORS[cmCut().of(n[hov]) % CMV_COLORS.length] : "#c3c2b7") : "#2a3038")
-      .attr("stroke-width", on ? 1.5 : (e.w >= 0.6 ? 1.0 : 0.5))
-      .attr("stroke-opacity", hov >= 0 ? (on ? 0.95 : 0.06) : (e.w >= 0.6 ? 0.5 : 0.25));
+  // EDGES, keyed by ticker pair
+  { const edat = _cmv.edges.map(e => ({ key: n[e.a].t + "|" + n[e.b].t, e }));
+    const sel = eg.selectAll("line").data(edat, d => d.key);
+    sel.exit().remove();
+    const ent = sel.enter().append("line")
+      .attr("x1", d => X(n[d.e.a])).attr("y1", d => Y(n[d.e.a])).attr("x2", d => X(n[d.e.b])).attr("y2", d => Y(n[d.e.b]));
+    if (_tw) { ent.attr("stroke-opacity", 0); }
+    const all = ent.merge(sel);
+    if (_tw) { all.transition("cmtw").duration(DUR).ease(EASE).attr("x1", d => X(n[d.e.a])).attr("y1", d => Y(n[d.e.a])).attr("x2", d => X(n[d.e.b])).attr("y2", d => Y(n[d.e.b])); }
+    else { all.attr("x1", d => X(n[d.e.a])).attr("y1", d => Y(n[d.e.a])).attr("x2", d => X(n[d.e.b])).attr("y2", d => Y(n[d.e.b])); }
+    all.attr("stroke", d => (hov >= 0 && (d.e.a === hov || d.e.b === hov)) ? (cmCut().of(n[hov]) >= 0 ? CMV_COLORS[cmCut().of(n[hov]) % CMV_COLORS.length] : "#c3c2b7") : "#2a3038")
+       .attr("stroke-width", d => (hov >= 0 && (d.e.a === hov || d.e.b === hov)) ? 1.5 : (d.e.w >= 0.6 ? 1.0 : 0.5));
+    const sop = d => { const on = hov >= 0 && (d.e.a === hov || d.e.b === hov); return hov >= 0 ? (on ? 0.95 : 0.06) : (d.e.w >= 0.6 ? 0.5 : 0.25); };
+    if (_tw) { all.transition("cmtwop").duration(DUR).attr("stroke-opacity", sop); } else { all.attr("stroke-opacity", sop); }
   }
-  for (const p of n) {
-    const r = SCR.sr[p.k];                        // log-mcap, from the cached screen layout
-    const dim = hov >= 0 && p.k !== hov && !nb.has(p.k);
-    const inPeers = rp && rp.set.has(p.t), isSubj = rp && p.t === rp.t;
-    ng.append("circle").attr("cx", X(p)).attr("cy", Y(p)).attr("r", r)
-      .attr("fill", (_cmCol && _cmCol.fill) ? _cmCol.fill(p.t) : (cmCut().of(p) >= 0 ? CMV_COLORS[cmCut().of(p) % CMV_COLORS.length] : "#565550"))
-      .attr("opacity", dim ? 0.18 : 1)
-      .attr("stroke", p.k === hov ? "#fff" : (inPeers || isSubj) ? "#ffd24a" : "#0d0f12").attr("stroke-width", p.k === hov ? 2 : isSubj ? 2.5 : inPeers ? 1.4 : 1)
-      .style("cursor", "pointer");
-    if (p.k === _cmv.find) {                       // the found node wears the app's gold ring, treemap-style
-      ng.append("circle").attr("cx", X(p)).attr("cy", Y(p)).attr("r", r + 3.5 / _cmv.z.k).attr("fill", "none").attr("stroke", "#ffd24a").attr("stroke-width", 2 / _cmv.z.k);
-    }
-    if (r * _cmv.z.k >= 6.4 * pScale || p.k === hov || p.k === _cmv.find || (hov >= 0 && nb.has(p.k))) {   // semantic zoom: zoom in and smaller names surface, like a map revealing towns
-      lg.append("text").attr("x", X(p)).attr("y", Y(p) - r - 3 / _cmv.z.k).attr("text-anchor", "middle")
-        .attr("fill", p.k === hov ? "#fff" : "#9aa3ad").attr("font-size", 9.5 / _cmv.z.k).style("pointer-events", "none").text(p.t);
-    }
+  // HULLS + their labels, keyed by the carried cluster identity - the chrome TRAVELS with its dots
+  { const by2 = d3.group(n.filter(p2 => cmCut().of(p2) >= 0), p2 => cmCut().of(p2));
+    const hd = [...by2.entries()].map(([g2, ms2]) => {
+      const cx2 = d3.mean(ms2, p2 => X(p2)), cy2 = d3.mean(ms2, p2 => Y(p2));
+      const rr2 = Math.max(...ms2.map(p2 => Math.hypot(X(p2) - cx2, Y(p2) - cy2) + SCR.sr[p2.k])) + 5;
+      return { id: (_cmv.gid && _cmv.gid.get(g2) != null) ? _cmv.gid.get(g2) : "g" + g2, cx: cx2, cy: cy2, r: rr2, nm: cmGroupName(g2) };
+    });
+    const sel = hullG.selectAll("circle.hull").data(hd, d => d.id);
+    sel.exit().call(s2 => _tw ? s2.transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());
+    const ent = sel.enter().append("circle").attr("class", "hull")
+      .attr("cx", d => d.cx).attr("cy", d => d.cy).attr("r", d => d.r)
+      .attr("fill", "rgba(90,100,115,0.06)").attr("stroke", "#4a5563").attr("stroke-width", 1).style("pointer-events", "none").attr("opacity", _tw ? 0 : 1);
+    const all = ent.merge(sel);
+    if (_tw) { all.transition("cmtw").duration(DUR).ease(EASE).attr("cx", d => d.cx).attr("cy", d => d.cy).attr("r", d => d.r).attr("opacity", 1); }
+    else { all.attr("cx", d => d.cx).attr("cy", d => d.cy).attr("r", d => d.r).attr("opacity", 1); }
+    const lsel = hullG.selectAll("text.hulbl").data(hd.filter(d => d.nm), d => d.id);
+    lsel.exit().call(s2 => _tw ? s2.transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());
+    const lent = lsel.enter().append("text").attr("class", "hulbl")
+      .attr("x", d => d.cx).attr("y", d => Math.max(12, d.cy - d.r - 5))
+      .attr("text-anchor", "middle").attr("font-size", 10).attr("fill", "#8a93a0").style("pointer-events", "none").attr("opacity", _tw ? 0 : 1);
+    const lall = lent.merge(lsel).text(d => d.nm);
+    if (_tw) { lall.transition("cmtw").duration(DUR).ease(EASE).attr("x", d => d.cx).attr("y", d => Math.max(12, d.cy - d.r - 5)).attr("opacity", 1); }
+    else { lall.attr("x", d => d.cx).attr("y", d => Math.max(12, d.cy - d.r - 5)).attr("opacity", 1); }
   }
-  if (hov >= 0) {                                  // tooltip: the hovered stock's five closest co-movers, exact values
+  // NODES, keyed by ticker: a stayer TRAVELS from where it already is (the DOM is the previous frame)
+  const _shownAcc = new Map();
+  { const fillOf = p => (_cmCol && _cmCol.fill) ? _cmCol.fill(p.t) : (cmCut().of(p) >= 0 ? CMV_COLORS[cmCut().of(p) % CMV_COLORS.length] : "#565550");
+    const dimOf = p => hov >= 0 && p.k !== hov && !nb.has(p.k);
+    for (const p of n) { _shownAcc.set(p.t, { x: X(p), y: Y(p) }); }
+    const sel = ng.selectAll("circle.nd").data(n, p => p.t);
+    sel.exit().call(s2 => _tw ? s2.transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());
+    const ent = sel.enter().append("circle").attr("class", "nd")
+      .attr("cx", p => X(p)).attr("cy", p => Y(p)).attr("r", p => SCR.sr[p.k]).attr("fill", fillOf)
+      .attr("opacity", _tw ? 0 : 1).style("cursor", "pointer");
+    const all = ent.merge(sel);
+    if (_tw) { all.transition("cmtw").duration(DUR).ease(EASE).attr("cx", p => X(p)).attr("cy", p => Y(p)).attr("r", p => SCR.sr[p.k]).attr("fill", fillOf).attr("opacity", p => dimOf(p) ? 0.18 : 1); }
+    else { all.attr("cx", p => X(p)).attr("cy", p => Y(p)).attr("r", p => SCR.sr[p.k]).attr("fill", fillOf).attr("opacity", p => dimOf(p) ? 0.18 : 1); }
+    all.attr("stroke", p => p.k === hov ? "#fff" : ((rp && rp.set.has(p.t)) || (rp && p.t === rp.t)) ? "#ffd24a" : "#0d0f12")
+       .attr("stroke-width", p => p.k === hov ? 2 : (rp && p.t === rp.t) ? 2.5 : (rp && rp.set.has(p.t)) ? 1.4 : 1);
+    // the found node's gold ring: one persistent element, shown while a find is active
+    const fr = ng.selectAll("circle.fring").data(_cmv.find != null && _cmv.find >= 0 && n[_cmv.find] ? [n[_cmv.find]] : [], p => "fr");
+    fr.exit().remove();
+    fr.enter().append("circle").attr("class", "fring").attr("fill", "none").attr("stroke", "#ffd24a")
+      .merge(fr).attr("cx", p => X(p)).attr("cy", p => Y(p)).attr("r", p => SCR.sr[p.k] + 3.5 / _cmv.z.k).attr("stroke-width", 2 / _cmv.z.k);
+    // name labels (semantic zoom), keyed by ticker
+    const lab = n.filter(p => SCR.sr[p.k] * _cmv.z.k >= 6.4 * pScale || p.k === hov || p.k === _cmv.find || (hov >= 0 && nb.has(p.k)));
+    const ls = lg.selectAll("text.ndl").data(lab, p => p.t);
+    ls.exit().remove();
+    const lent = ls.enter().append("text").attr("class", "ndl").attr("text-anchor", "middle").style("pointer-events", "none")
+      .attr("x", p => X(p)).attr("y", p => Y(p) - SCR.sr[p.k] - 3 / _cmv.z.k);
+    const lall = lent.merge(ls).text(p => p.t).attr("fill", p => p.k === hov ? "#fff" : "#9aa3ad").attr("font-size", 9.5 / _cmv.z.k);
+    if (_tw) { lall.transition("cmtw").duration(DUR).ease(EASE).attr("x", p => X(p)).attr("y", p => Y(p) - SCR.sr[p.k] - 3 / _cmv.z.k); }
+    else { lall.attr("x", p => X(p)).attr("y", p => Y(p) - SCR.sr[p.k] - 3 / _cmv.z.k); }
+  }
+  _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: _cmv.wlbl, date: dates[_cmv.wb] || "" };   // this paint is a COMPLETE frame: the atom's held picture (the divider stretch and the readouts key on it; motion no longer needs it - the DOM carries the previous frame)
+  cmAtSync();                                      // the readout goes solid THE MOMENT the frame is the shown frame
+  // tooltip (hover-only, tiny - rebuilt per paint)
+  hg.selectAll("*").remove();
+  if (hov >= 0) {
     const p = n[hov], ord = [];
     for (let j = 0; j < M; j++) { if (j !== hov) { ord.push(j); } }
     ord.sort((x, y) => _cmv.C[hov * M + y] - _cmv.C[hov * M + x]);
@@ -4389,21 +4570,23 @@ function drawComoveView() {
       .text(p.t + " \u00b7 " + (cmCut().of(p) >= 0 ? cmCut().names[cmCut().of(p)] : "unclustered"));
     g2.append("text").attr("x", tx).attr("y", ty + 15).attr("fill", "#9aa3ad").attr("font-size", 10.5).text("co-moves: " + tops);
   }
-  svg.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", (W < 1050 && (_cmv.cName || []).length > 5) ? 54 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);   // header band: zoomed world content slid under the legend text and cluttered it
-  svg.append("text").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
-     .text("residual co-movement \u00b7 " + (_cmv.wlbl || "last 2y") + ", market factor removed \u00b7 " + (_cmv.state === "settling" ? "settling\u2026 " + _cmv.iter + "/360" : M + " names" + (_cmv.excluded && _cmv.excluded.noshares ? " (" + _cmv.excluded.noshares + " without a share count excluded)" : "")) + (_cmv.inflight && _cmv.inflight !== _cmv.wa + "|" + _cmv.wb ? " \u00b7 recomputing for the new window\u2026" : "") + " \u00b7 hover = neighborhood \u00b7 click = chart");
-  let lx = 10, lyy = 30;                           // horizontal legend (the standalone's), short labels, WRAPPING — the cut-off "other" chip was visible in the raster
+  // header band + legend (screen space, a few dozen small elements - rebuilt in place, no visual teardown)
+  hdrG.selectAll("*").remove();
+  hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", (W < 1050 && (_cmv.cName || []).length > 5) ? 54 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);
+  hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
+     .text("residual co-movement \u00b7 " + (_cmv.wlbl || "last 2y") + ", market factor removed \u00b7 " + (M + " names" + (_cmv.excluded && _cmv.excluded.noshares ? " (" + _cmv.excluded.noshares + " without a share count excluded)" : "")) + (_cmv.inflight && _cmv.inflight !== _cmv.wa + "|" + _cmv.wb ? " \u00b7 recomputing for the new window\u2026" : "") + " \u00b7 hover = neighborhood \u00b7 click = chart");
+  let lx = 10, lyy = 30;
   const chip = (label, color, muted) => {
     const wpx = 12 + label.length * 5.6 + 14;
     if (lx + wpx > W - 6) { lx = 10; lyy += 14; }
-    svg.append("circle").attr("cx", lx + 4).attr("cy", lyy - 3).attr("r", 4).attr("fill", color);
-    svg.append("text").attr("x", lx + 12).attr("y", lyy).attr("fill", muted ? "#898781" : "#9aa3ad").attr("font-size", 10).text(label);
+    hdrG.append("circle").attr("cx", lx + 4).attr("cy", lyy - 3).attr("r", 4).attr("fill", color);
+    hdrG.append("text").attr("x", lx + 12).attr("y", lyy).attr("fill", muted ? "#898781" : "#9aa3ad").attr("font-size", 10).text(label);
     lx += wpx;
   };
-  if (_cmCol) { svg.append("text").attr("x", 10).attr("y", lyy).attr("font-size", 10).attr("fill", _cmCol.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + _cmCol.label); }   // a cluster chip whose colour no longer matches its dots would lie — the scale replaces the chips while colour is a metric
+  if (_cmCol) { hdrG.append("text").attr("x", 10).attr("y", lyy).attr("font-size", 10).attr("fill", _cmCol.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + _cmCol.label); }
   else (cmCut().names || []).forEach((nm, gi) => { chip(nm.split(" \u00b7 ")[0] + " (" + (nm.match(/\((\d+)\)/) || [0, "?"])[1] + ")", CMV_COLORS[gi % CMV_COLORS.length], false); });
   if (!_cmCol) { chip("other / defensives", "#565550", true); }
-  if (rp) { chip("\u00f7cluster peers of " + rp.t + " (" + rp.n + ") @ " + (rp.date || "?"), "#ffd24a", false); }   // the vintage DATE on the chip — rings measured elsewhen must say so (the comment above promised this and the chip didn't deliver)
+  if (rp) { chip("\u00f7cluster peers of " + rp.t + " (" + rp.n + ") @ " + (rp.date || "?"), "#ffd24a", false); }
   else if (rpNote) { chip(rpNote, "#8a93a0", false); }
 }
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Co-move", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
@@ -4514,10 +4697,25 @@ function dockStack(node) {
   stack.appendChild(body);
   return stack;
 }
+let _dockDragging = false;
+let _mapShownWH = null;                            // the treemap's last drawn size, for the divider-drag stretch
+function dragStretch() {
+  const mapEl = (typeof svg !== "undefined" && svg.node) ? svg.node() : null;
+  if (mapEl && _mapShownWH && _mapShownWH.w) {
+    mapEl.style.transformOrigin = "0 0";
+    mapEl.style.transform = "scale(" + (mapEl.clientWidth / _mapShownWH.w) + "," + (mapEl.clientHeight / _mapShownWH.h) + ")";
+  }
+  const cm = document.getElementById("comovemap");
+  if (cm && typeof _cmvShown !== "undefined" && _cmvShown && _cmvShown.w) {
+    cm.style.transformOrigin = "0 0";
+    cm.style.transform = "scale(" + (cm.clientWidth / _cmvShown.w) + "," + (cm.clientHeight / _cmvShown.h) + ")";
+  }
+}
 function dockSplit(node, idx, box) {               // draggable splitter between kids idx / idx+1; adjusts fractional sizes live
   const sp = document.createElement("div"); sp.className = node.t === "row" ? "dsplit-h" : "dsplit-v";
   sp.addEventListener("mousedown", e => {
     e.preventDefault();
+    _dockDragging = true;
     const horiz = node.t === "row", rect = box.getBoundingClientRect(), total = (horiz ? rect.width : rect.height) || 1;
     const s0 = node.sizes[idx], s1 = node.sizes[idx + 1], sum = s0 + s1, start = horiz ? e.clientX : e.clientY;
     const kidsEls = [...box.children].filter(c => !c.className.startsWith("dsplit"));
@@ -4529,9 +4727,9 @@ function dockSplit(node, idx, box) {               // draggable splitter between
       if (kidsEls[idx]) { kidsEls[idx].style.flex = a + " 1 0"; }
       if (kidsEls[idx + 1]) { kidsEls[idx + 1].style.flex = b + " 1 0"; }
       if (node.slot) { _dockSizes[node.slot] = node.sizes.slice(); }
-      if (!raf) { raf = requestAnimationFrame(() => { raf = null; render(); }); }
+      if (!raf) { raf = requestAnimationFrame(() => { raf = null; dragStretch(); }); }
     };
-    const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); queueSave(); };
+    const onUp = () => { _dockDragging = false; document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); queueSave(); };   // flag OFF before the release render: that render is the one true re-fit
     document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
   });
   return sp;
@@ -4579,20 +4777,55 @@ $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but
   render(); queueSave();
 });
 
-function syncOn() { return $("syncWin").checked && !!stockView; }   // "a global checkbox... synchronizing the time-window for all of them": the CHART is the master
-function mapWinDays() { return syncOn() ? Math.max(1, Math.min(dates.length, stockView.b - Math.max(0, stockView.a) + 1)) : ($("tileWindow").value === "today" ? 1 : +$("tileWindow").value); }
-function mapLive() { return !syncOn() && $("tileWindow").value === "today"; }   // sync reads COMPLETED sessions — the chart window is history, not the live tape
+let _curTouch = "slider";
+function tlMark() {
+  const mk2 = document.getElementById("tlmarker");
+  if (mk2 && dates && dates.length > 1) { mk2.style.left = (+$(_curTouch === "cmSlider" ? "cmSlider" : "slider").value / (dates.length - 1) * 100) + "%"; }
+}
+let _cmvScrub = false;                             // the paint being flushed came from a CONTINUOUS drag: skip the 380ms frame tween (the hand provides the motion; steps and play keep the glide - a semantic distinction, not a clock)
+let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, save: false, scrub: false };
+function _cursorFlush() {
+  if (_cursorRaf) { cancelAnimationFrame(_cursorRaf); _cursorRaf = 0; }
+  if (_cursorTmo) { clearTimeout(_cursorTmo); _cursorTmo = 0; }
+  const p2 = _cursorPend; _cursorPend = { pane: false, map: false, save: false, scrub: false };
+  if (!p2.pane && !p2.map && !p2.save) { return; } // the twin trigger already flushed
+  _cmvScrub = p2.scrub;
+  try {
+    if (p2.map) { render(); }                      // render() repaints the pane too when its dock is open
+    else if (p2.pane) { drawComoveView(); }
+  } finally { _cmvScrub = false; }
+  if (p2.save) { queueSave(); }
+}
+function _cursorQueue(o) {                         // rAF for vsync pacing PLUS a short timeout fallback, whichever fires first (the hidden-tab lesson, again: an occluded tab throttles rAF to ~1Hz or zero, and a queue that only rAF can drain would freeze the pane - the same freeze the tween's self-expiring deadline already guards). The timeout is presentation pacing, not a data wait.
+  for (const k2 in o) { if (o[k2]) { _cursorPend[k2] = true; } }
+  if (!_cursorRaf && !_cursorTmo) { _cursorRaf = requestAnimationFrame(_cursorFlush); _cursorTmo = setTimeout(_cursorFlush, 48); }
+}
+function syncCursor(srcId, opts) {                 // ONE transcription of the cursor-motion law: record the last writer, move the timeline mark, mirror the date while sync is ON (last writer wins, both directions), and schedule the repaints through the coalescer. Mirrors set VALUES directly - never dispatch events - so a mirror can never echo. Windows are NOT touched. opts.scrub marks a continuous drag (tween skipped).
+  _curTouch = srcId;
+  tlMark();
+  const scrub = !!(opts && opts.scrub);
+  const v = Math.max(0, Math.min(dates.length - 1, +$(srcId).value));
+  if ($("syncWin").checked) {
+    if (srcId === "slider") { if (+$("cmSlider").value !== v) { $("cmSlider").value = v; cmAtSync(); } _cursorQueue({ pane: true, save: true, scrub }); }
+    else { if (+$("slider").value !== v) { $("slider").value = v; } _cursorQueue({ map: true, save: true, scrub }); }
+  } else if (srcId === "cmSlider") { _cursorQueue({ pane: true, save: true, scrub }); }
+}
+function mapWinDays() { return $("tileWindow").value === "today" ? 1 : +$("tileWindow").value; }
+function mapLive() { return $("tileWindow").value === "today"; }
 function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // the List's OWN trailing window (window-ownership design) — never the map's
-let _evenMemo = { key: "", s: 0, named: true };    // the solved EVEN cell size, kept across renders: the search is 14 layouts, and nothing about it changes while the canvas and the territory populations hold still
 let _cmCol = null, _cmColLast = null;
+function _paneGate(st, c) {
+  if (_cmv.err) { return { ready: false, why: "co-move structure: " + _cmv.err }; }
+  if (st === "computing" || st === "stale") { return { ready: false, why: "computing " + comoveWindow("pane").wlbl + " on the server\u2026" }; }
+  if (c === undefined) { c = cmColorOf(); }
+  if (c && c.loading) { return { ready: false, why: c.label || "computing colours\u2026" }; }
+  return { ready: true };
+}
+function paneFrameReady() { return _paneGate(comoveEnsure()).ready; }   // the gate in question form, for the play loop
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 let _cmCurInit = false, _cmCurRestored = false;   // the co-move pane's cursor: parked at the live edge on the first frame, unless a saved view restored a deliberate one
-let _evenNamedAll = true, _evenNarrow = 0;         // did the naming constraint survive this canvas, and how many territories ended too narrow to print themselves
 function render() {
   if (!dates || !dates.length) { return; }         // NOT BOOTED YET: render draws the calendar's data and boot() is what lands it. `window.resize` (bound to render) fires during the page's own initial layout, so a pre-boot render is LEGITIMATE and must be a no-op — never a throw. Found 2026-08-31 by the fail-loud banner, which turned a race that had always thrown silently into a visible report.
-  const _sw = syncOn();                            // synced: the map's cursor + window and the co-move period DERIVE from the chart; their controls
-  for (const cid of ["slider", "back", "play", "fwd", "step", "tileWindow", "colorOffset", "cmWindow", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "cmSlider", "cmStep", "cmBack", "cmPlay", "cmFwd", "tileCrowdWin", "colCrowdWin", "egoWin"]) { $(cid).disabled = _sw; }   // disable VISIBLY (grayed, values preserved) — never silently overridden
-  if (_sw) { $("slider").value = Math.max(0, Math.min(dates.length - 1, stockView.b)); }   // write-through: every slider reader (List, quiz, timeline, chartAtCursor) inherits the synced cursor
   const liveWin = mapLive();                       // "today · LIVE": metrics come from the whole-market snapshot instead of daily history
   if (liveWin) { snapTick(false); }
   $("slider").min = 0; $("slider").max = dates.length - 1;       // the map reaches the WHOLE calendar, strategy or no strategy
@@ -4600,11 +4833,11 @@ function render() {
     cs.min = 0; cs.max = dates.length - 1;
     if (!_cmCurInit) { _cmCurInit = true; if (!_cmCurRestored) { cs.value = dates.length - 1; } }   // "0" is a TRUTHY string, so a plain falsy test never fired — park it explicitly, once, and never fight a restored position
     if (+cs.value > dates.length - 1) { cs.value = dates.length - 1; }
-    $("cmAt").textContent = dates[Math.max(0, Math.min(dates.length - 1, +cs.value))] || ""; }
+    cmAtSync(); }                                              // ONE transcription of the readout rule (see cmAtSync)
   const i = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
   $("slider").value = i;
-  const sizeW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;   // the TILING metric's own window (chart-derived under sync)
-  const _coSel = syncOn() ? -mapWinDays() : (+$("colorOffset").value || -21);   // the COLOR's own signed window — sync derives it from the chart (trailing); nothing shared otherwise
+  const sizeW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;   // the TILING metric's own window
+  const _coSel = +$("colorOffset").value || -21;   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window)
   const colorW = liveWin ? 1 : Math.abs(_coSel) || sizeW;                       // the color channel's window WIDTH
   const co = _coSel > 0 ? ((i + _coSel <= dates.length - 1) ? _coSel : 0) : _coSel;   // the color's applied signed offset — a FUTURE window past the last settled session falls back to the cursor, loudly (legend); hoisted so tiles AND territory scores share ONE clamp rule
   const coW = co > 0 ? co : co < 0 ? -co : colorW;   // the color channel's effective window WIDTH
@@ -4622,6 +4855,7 @@ function render() {
   $("tileWinGrp").style.display = (sizeM.winFree && !liveWin) ? "none" : "";
   $("cmWinGrp").style.display = ["cluster", "comove", "comovet", "comoven", "comovec"].includes($("mapGroup").value) ? "" : "none";
   $("cluTileGrp").style.display = ["cluster", "comove", "comovet", "comoven", "comovec"].includes($("mapGroup").value) ? "" : "none";
+  $("mapNameGrp").style.display = $("cluTileGrp").style.display;   // and so is their NAMING (same conjuring rule: the control exists while cluster territories do)
   $("cmWinGrp").querySelector("label").textContent = $("mapGroup").value === "cluster" ? "subsector clustering window" : "clustering window";
   { const _cm2 = METRICS[colorKey] || {};
     const _cShow = (_cm2.winFree && (+$("colorOffset").value || 0) <= 0) ? "none" : "";   // a window-free color with a POSITIVE offset is an active evaluation shift (value at cursor+N) — an active thing never sits invisible
@@ -4692,8 +4926,7 @@ function render() {
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
   if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
-  const _mk = document.getElementById("tlmarker");
-  if (_mk) { _mk.style.left = (i / (dates.length - 1) * 100) + "%"; }
+  tlMark();                                        // the timeline marker prints the LAST-TOUCHED cursor (map or pane) - one rule, tlMark
 
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
@@ -4925,7 +5158,7 @@ function render() {
       }
     }
   }
-  $("date").textContent = liveWin ? "today · LIVE" : (sizeW > 1 ? dates[Math.max(0, i - sizeW + 1)] + " → " : "") + dates[i] + (syncOn() ? " · synced" : "");   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
+  $("date").textContent = liveWin ? "today · LIVE" : (sizeW > 1 ? dates[Math.max(0, i - sizeW + 1)] + " → " : "") + dates[i];   // the map names its ACTUAL window like the chart names its dates — written at paint time, with the frame it describes
   }
 
   // --- group by sector -> hierarchy -> treemap ---
@@ -4944,7 +5177,14 @@ function render() {
     mClu = mapCluster();
     if (mClu) { giOf = new Map(mClu.nodes.map(p => [p.t, p.gi])); tiOf = new Map(mClu.nodes.map(p => [p.t, p.ti])); miOf = new Map(mClu.nodes.map(p => [p.t, p.mi])); }
   }
-  const gname = (arr, i) => i >= 0 && arr && arr[i] ? arr[i].split(" · ")[0] : "other";   // "CRM group · 0.71 (9)" -> "CRM group"; unclustered/uncovered -> "other"
+  const gname = (arr, i) => i >= 0 && arr && arr[i] ? arr[i].split(" · ")[0] : "other";
+  const mapCluName = (nm, kind) => {
+    if ((($("mapName") || { value: "medoid" }).value) !== "mcap" || nm === "other" || !mClu || !mClu.nodes) { return nm; }
+    const nmArr = kind === "tight" ? mClu.tName : kind === "comm" ? mClu.mName : mClu.cName;
+    let best = null, n2 = 0;
+    for (const p2 of mClu.nodes) { const gi2 = kind === "tight" ? p2.ti : kind === "comm" ? p2.mi : p2.gi; if (gi2 >= 0 && gname(nmArr, gi2) === nm) { n2++; if (p2.mcap != null && (!best || p2.mcap > best.mcap)) { best = p2; } } }
+    return best ? best.t + " group" : nm;   // bare name - the map's header convention (medoid headers print no count either)
+  };   // "CRM group · 0.71 (9)" -> "CRM group"; unclustered/uncovered -> "other"
   const gOf = r => gname(mClu && mClu.cName, giOf.has(r.s.t) ? giOf.get(r.s.t) : -1);   // broad cluster (cut at avg-corr 0.20)
   const tOf = r => gname(mClu && mClu.tName, tiOf && tiOf.has(r.s.t) ? tiOf.get(r.s.t) : -1);   // tight core (cut at avg-corr 0.50) — "what is really close"
   const mOf = r => gname(mClu && mClu.mName, miOf && miOf.has(r.s.t) ? miOf.get(r.s.t) : -1);   // pairwise COMMUNITY (modularity on the >=PAIR_CUT graph) — membership by actual ties, not group averages
@@ -4999,122 +5239,73 @@ function render() {
     }
     }
   }
+  if (svg.node().style.transform) { svg.node().style.transform = ""; }   // a real draw replaces any divider-drag stretch
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
+  _mapShownWH = { w: W0, h: H0 };                  // the drawn size: the divider drag stretches FROM this (projection-only live feedback)
   const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {   // EGO reads by EVIDENCE, not by size: territories strongest-band-first, tiles
     if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
     if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
     if (evenSize && a.data.row && b.data.row) { return b.data.row.sz - a.data.row.sz; }   // EVEN grid: identical areas say nothing, so POSITION does — cells in rank order of the raw size values (top-left = highest, reading order), which puts the veiled top/bottom bands at the grid's ends
-    if (cluNone && !a.data.row && !b.data.row) { return String(a.data.name).localeCompare(String(b.data.name)); }
+    if (cluNone && !a.data.row && !b.data.row) { return evenSize ? b.value - a.value : String(a.data.name).localeCompare(String(b.data.name)); }
     if (evenSize && a.data.scoreV != null && b.data.scoreV != null) { return b.data.scoreV - a.data.scoreV; }   // EVEN: area says nothing, so POSITION carries the territory's score — the tiles' own rule one level up. This also PRESERVES the ordering the score-driven areas used to give (the guard above would otherwise silently reorder territories by population)
     return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
   });
-  // treemap of areas at all — it is a single grid: ONE cell size for the WHOLE canvas, every tile exactly
-  // s × s. The defect this replaces was structural, not cosmetic: each territory solved its OWN grid inside
-  // its OWN box, so a cell measured 3.7px in one block and 13.1px in another (some collapsing to zero
-  // height), and each block stretched its cells to swallow its remainder — the long rectangles. A territory's
-  // box is now simply THE CELLS IT NEEDS: its members, floored by the width its own name needs, so area
-  // still means population and no territory is ever drawn nameless.
-  const EVEN_PAD = 2, EVEN_NAME = 22;              // px: a block's own border, and the narrowest box that can still print a (truncated) name — the naming floor, paid in cells
-  const wantHdr = d => (d.data && d.data.flat) ? 2 : (d.data && d.data.sub) ? 11 : 15;
+  // "changed a lot of view and i kind of dont like it. i prefer the treemap's old way but i want the
+  // tiles to be the same size more or less"). The map keeps the treemap's own geometry - squarify lays
+  // nested territories, area = population, position = the sort above - and a feedback pass below bends
+  // each block's LAYOUT weight until every block's internal grid yields ~ one cell area map-wide.
+  // Exactness is deliberately NOT promised: cells land within ~+-20% typical (worst pair ~2x in area),
+  // the price of integer grids inside organically-shaped boxes - "more or less" is the accepted contract.
+  const single1 = d => !!(d.children && d.children.length === 1 && d.children[0].data && d.children[0].data.row);   // a block holding exactly ONE tile: its header would duplicate the cell below it verbatim (same name-fact, same value, and click = the same chart, since a 1-member group's average IS the member) - so it draws no header band and the cell takes the room (measured: singleton headers halved the cell's height, the worst ribbon shapes)
+  const wantHdr = d => single1(d) ? 0 : (d.data && d.data.flat) ? 2 : (d.data && d.data.sub) ? 11 : 15;
   const hdrOf = d => Math.min(wantHdr(d), Math.max(0, (d.y1 - d.y0) * 0.35));
-  const evenHdr = d => wantHdr(d);                 // the SOLVER's estimate asks for the full header — the layout gives back less only where there is genuinely no room
   const evenBlocks = () => root.descendants().filter(d => d.children && d.children.length && d.children[0].data.row);
-  const evenCols = (n, s) => Math.max(Math.ceil(EVEN_NAME / s), Math.max(1, Math.round(Math.sqrt(n))));   // the footprint a block ASKS for, never narrower than its name. SQUARE, deliberately: squarify hands back square-ish boxes, so a footprint shaped by the CANVAS's aspect (wide and short) disagreed with the box it got — the grid then would not fit any shape and the solved cell stayed small with every box 5x its grid (measured: 11.0px cells at 12.7% coverage)
-  let _evenS = 0;                                  // THE cell size (0 while unsolved: the tiler falls back to the block's own box)
-  const gridTile = (parent, x0, y0, x1, y1) => {   // the tiler places this block's members ON the grid — column-major, so rank runs DOWN each column and the map's left/right axis keeps its treemap meaning (high LEFT, low RIGHT)
-    if (!parent.children.some(c => c.data && c.data.row)) { return d3.treemapSquarify(parent, x0, y0, x1, y1); }
+  const gridTile = (parent, x0, y0, x1, y1) => {   // the tiler places this block's members on ITS OWN grid, filling the box squarify handed it - column-major, so rank runs DOWN each column and the map's left/right axis keeps its treemap meaning (high LEFT, low RIGHT)
+    if (!parent.children.some(c => c.data && c.data.row)) { return d3.treemapBinary(parent, x0, y0, x1, y1); }   // containers split BINARY under EVEN, not by squarify strips: a strip hands its LAST small sibling the leftover ribbon (measured: a 1-member cluster at 2.8x126px, aspect 46), while recursive halving keeps every box near the shape of its parent - the organic mosaic, without the remainder slivers
     const n = parent.children.length, W = Math.max(1e-9, x1 - x0), H = Math.max(1e-9, y1 - y0);
-    const s = _evenS > 0 ? _evenS : Math.min(W / Math.max(1, Math.round(Math.sqrt(n))), H);
-    const cols = Math.max(1, Math.min(n, Math.floor(W / s) || 1)), rows2 = Math.ceil(n / cols);
-    parent.children.forEach((c, k) => {              // the FULL cell: d3 shaves paddingInner/2 off every side afterwards, which IS the 1px gutter — subtracting it here as well double-counted it and collapsed the cell to nothing once s got small
-      c.x0 = x0 + Math.floor(k / rows2) * s; c.x1 = c.x0 + s;
-      c.y0 = y0 + (k % rows2) * s;           c.y1 = c.y0 + s;
+    let cols = 1, best = Infinity;
+    for (let c = 1; c <= n; c++) {                 // the grid that balances SQUARE cells against EMPTY SLOTS: aspect alone picked 9x4=36 slots for 29 members - 7 dark holes punched in the block (leaves covered 71.7% of their boxes, the fragmented look); the waste term makes 10x3 (1 empty) beat it
+      const r = Math.ceil(n / c), asp = Math.max((W / c) / (H / r), (H / r) / (W / c));
+      const score = asp * (1 + 2 * (c * r - n) / n);   // empty slots weigh double: a dark hole punched in the block reads worse than a mildly rectangular cell
+      if (score < best) { best = score; cols = c; }
+    }
+    const rows2 = Math.ceil(n / cols), cw = W / cols, ch = H / rows2;
+    parent.children.forEach((c2, k) => {           // the FULL cell: d3 shaves paddingInner/2 off every side afterwards, which IS the 1px gutter
+      c2.x0 = x0 + Math.floor(k / rows2) * cw; c2.x1 = c2.x0 + cw;
+      c2.y0 = y0 + (k % rows2) * ch;           c2.y1 = c2.y0 + ch;
     });
   };
   const layout = d3.treemap().tile(evenSize ? gridTile : d3.treemapSquarify).size([W0, H0]).paddingInner(1).paddingOuter(2).paddingTop(hdrOf).round(!evenSize);   // a flat territory has no header to carve room for; EVEN skips rounding so every cell is EXACTLY equal (rounding would wobble widths ±1px column to column)
-  if (!evenSize) { layout(root); }
-  else {
-    // The canvas is cut into cols x rows identical cells FIRST, and every territory is handed a whole-CELL
-    // rectangle out of that grid. The old way was the reverse — ask squarify for a pixel box, then fit a grid
-    // inside whatever shape came back — and that reversal is the entire waste: a box could be a shape the grid
-    // could not use, so one awkward territory capped the cell size for the whole map (measured: every box ~5x
-    // the grid it held, 16% of the canvas drawn). Allocating in cells makes an unusable shape impossible, so
-    // the only loss left is rounding a territory up to whole cells plus one row per header. Territories stay
-    // cluster as a single tile", to test whether a cluster's rank predicts the cluster's gain). Every territory
-    // takes a contiguous run of WHOLE columns, laid left to right in the order the sort already put them — so
-    // the map's left/right axis is the ranking axis at cluster grain, and a SMALL cluster sits left when its
-    // score says so. Whole columns also make a starved territory impossible: the proportional split this
-    // replaces could hand a cluster a 1x1 cell box its own header then ate.
-    const isBlock = nd => !!(nd.children && nd.children.length && nd.children[0].data.row);
-    const GAP_CLU = 1, GAP_SEC = 3;
-    const fitGrid = (s, floorNames) => {
-      const rows = Math.floor(H0 / s);
-      if (rows < 2 || s < EVEN_MIN) { return false; }
-      const nameCols = floorNames ? Math.ceil(EVEN_NAME / s) : 1;
-      const hdrRows = nd => (nd.data && nd.data.flat) ? 0 : Math.ceil(wantHdr(nd) / s);
-      const plan = []; let totalPx = 0;
-      for (const sec of (root.children || [])) {
-        const secHdr = hdrRows(sec);
-        const run = []; let px = 0;
-        const kids = isBlock(sec) ? [sec] : (sec.children || []);
-        for (const b of kids) {
-          const avail = rows - secHdr - (b === sec ? 0 : hdrRows(b));
-          if (avail < 1) { window.__gridDiag = "no rows left in " + (b.data && b.data.name) + " at s=" + s.toFixed(2); return false; }
-          const c = Math.max(nameCols, Math.ceil(b.children.length / avail));
-          run.push({ block: b, cols: c, rowTop: secHdr + (b === sec ? 0 : hdrRows(b)), rowsAvail: avail });
-          px += c * s + (run.length > 1 ? GAP_CLU : 0);
-        }
-        if (!run.length) { continue; }
-        plan.push({ node: sec, px, run });
-        totalPx += px + (plan.length > 1 ? GAP_SEC : 0);
+  layout(root);
+  if (evenSize) {
+    // THE FEEDBACK PASS (the mosaic's half of the EVEN contract): lay out, read the cell area each block's
+    // grid actually produced, bend the block's layout weight toward the map-wide geometric-mean target,
+    // re-lay - up to 12 rounds or until the worst cross-block area ratio is under 1.6x. Layout weights
+    // only: the data values (labels, readouts, tooltips) are untouched. Deterministic - a pure function
+    // of canvas size, populations and order; the same frame always lands the same picture.
+    const blocks = evenBlocks();
+    let spread = 1, target = 0, worstAsp = 1;
+    if (blocks.length > 1) {
+      for (let pass = 0; pass < 16; pass++) {
+        const cells = blocks.map(b2 => { const L = b2.children[0]; const w2 = Math.max(1e-9, L.x1 - L.x0), h2 = Math.max(1e-9, L.y1 - L.y0); return { a: w2 * h2, asp: Math.max(w2 / h2, h2 / w2) }; });
+        target = Math.exp(d3.mean(cells, c2 => Math.log(c2.a)));
+        spread = Math.max(...cells.map(c2 => c2.a)) / Math.min(...cells.map(c2 => c2.a));
+        worstAsp = Math.max(...cells.map(c2 => c2.asp));
+        if (spread < 1.6 || pass === 15) { break; }
+        blocks.forEach((b2, x2) => {
+          const f2 = Math.min(3.5, Math.max(0.3, Math.pow(target / cells[x2].a, 0.85)));   // damped + clamped step: no oscillation, no explosion from a degenerate box. AREA only - an aspect-triggered growth boost was tried and measured OUT (2026-09-01): squarify gives no promise that a bigger value means a squarer box, so the boost ratcheted one sliver block 55x (spread 150x). Shape is fixed where it lives instead: the ORDER squarify eats (below, at the sort)
+          for (const L of b2.children) { L.data._lay = (L.data._lay != null ? L.data._lay : (L.data.value || 1)) * f2; }
+        });
+        root.sum(d => d._lay != null ? d._lay : (d.value || 0));   // re-sum with bent weights (children order stays as sorted)
+        layout(root);
       }
-      if (!plan.length || totalPx > W0) { window.__gridDiag = "needs " + Math.round(totalPx) + "px of " + W0 + " (rows " + rows + ") at s=" + s.toFixed(2); return false; }
-      let x = 0;
-      for (const P of plan) {
-        P.node.x0 = x; P.node.x1 = x + P.px; P.node.y0 = 0; P.node.y1 = rows * s;
-        let cx = x;
-        for (const R of P.run) {
-          const nd = R.block;
-          nd.x0 = cx; nd.x1 = cx + R.cols * s; nd.y0 = (R.rowTop - hdrRows(nd)) * s; nd.y1 = rows * s;
-          nd.children.forEach((L, k) => {              // COLUMN-major: rank runs DOWN each column, columns left->right — the map's left/right axis stays the ranking axis
-            const col = Math.floor(k / R.rowsAvail), row = R.rowTop + (k % R.rowsAvail);
-            L.x0 = cx + col * s; L.x1 = L.x0 + s - 1;  // the -1 IS the cell gutter (this path lays the grid itself; d3's padding is not in play)
-            L.y0 = row * s;      L.y1 = L.y0 + s - 1;
-          });
-          cx += R.cols * s + GAP_CLU;
-        }
-        x += P.px + GAP_SEC;
-      }
-      root.x0 = 0; root.y0 = 0; root.x1 = W0; root.y1 = rows * s;
-      return true;
-    };
-    const EVEN_MIN = 2;                             // the smallest cell that is still a visible square
-    const search = floorNames => {                  // the LARGEST cell size satisfying the constraints in force; 0 when none does.
-      // A DOWNWARD SCAN, not a binary search: feasibility is NOT monotone in cell size once naming is in play
-      // — a smaller cell needs MORE columns to reach the name floor (22px), so shrinking can break naming
-      // instead of fixing it. A binary search assumes monotonicity and bailed at the floor, pinning the map
-      // at 2px cells. Scanning down and taking the first size that fits assumes nothing.
-      const hi = Math.max(EVEN_MIN + 1, Math.min(W0, H0) / 2), step = Math.max(0.2, hi / 140);
-      for (let s2 = hi; s2 >= EVEN_MIN; s2 -= step) { if (fitGrid(s2, floorNames)) { return s2; } }
-      return 0;
-    };
-    // TWO CONSTRAINTS, RANKED: (1) one cell size, every territory a rectangle holding its members — never
-    // traded away; (2) every territory wide enough to print its name. A pane can be too small for both; then
-    // the SECOND yields and the map SAYS so, because silently shrinking cells to invisibility is the black box.
-    const key = W0 + "x" + H0 + "|" + evenBlocks().map(b => b.children.length).join(",");
-    if (!(_evenMemo.key === key && _evenMemo.s > 0 && fitGrid(_evenMemo.s, _evenMemo.named))) {
-      let named = true, s2 = search(true);
-      if (!s2) { named = false; s2 = search(false) || EVEN_MIN; }
-      fitGrid(s2, named);                            // settle the layout at the size we keep
-      _evenMemo = { key, s: s2, named };
+      for (const L of root.leaves()) { if (L.data && L.data._lay != null) { delete L.data._lay; } }
+    } else if (blocks.length === 1) {
+      const L = blocks[0].children[0]; target = Math.max(1e-9, (L.x1 - L.x0) * (L.y1 - L.y0));
     }
-    _evenS = _evenMemo.s;
-    window.__evenCell = _evenS;                     // the solved cell size, stamped like every other frame fact — the selftest asserts ONE size across the map, and it is readable when a frame looks wrong
-    _evenNamedAll = _evenMemo.named;
-    _evenNarrow = evenBlocks().filter(b => !(b.data && b.data.flat) && (b.x1 - b.x0) < EVEN_NAME).length;
-    if (!_evenNamedAll && _evenNarrow && !$("status")._jobPoll) {   // the yield, said out loud where the frame is described — never a silent unnamed territory
-      $("status").textContent += " · " + _evenNarrow + " territor" + (_evenNarrow === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)";
-    }
+    window.__evenCell = Math.sqrt(target);         // map-wide cell side (geometric mean) - the frame fact the selftest waits on, readable when a frame looks wrong
+    window.__evenSpread = spread;                  // worst cross-block cell-AREA ratio this frame - "more or less" made a number
+    window.__evenAsp = worstAsp;                   // worst cell aspect this frame - the shape half of the contract (a ribbon hides behind a clean area number)
   }
   // HONEST AREAS: d3 allocates the OUTER rectangles by value, then carves headers (paddingTop) and borders
   // (paddingInner/Outer) out of each — so a small territory loses a bigger share of its box to its header
@@ -5159,35 +5350,28 @@ function render() {
   const cluMembers = (nm, kind) => mClu.nodes.filter(p => gname(kind === "tight" ? mClu.tName : kind === "comm" ? mClu.mName : mClu.cName, kind === "tight" ? p.ti : kind === "comm" ? p.mi : p.gi) === nm).map(p => p.t);   // kind: "broad" | "tight" | "comm"
   const hdrAvg = (d, tight) => {                   // header click -> chart the group's equal-weight average. A cluster header charts the FULL cluster (the economic object), never the drawn intersection-with-a-sector slice; a GICS header charts the sector's leaves as displayed
     const nm = d.data.name; if (nm === "other") { return; }   // "other" = not co-moving: a grab bag, not a group — its average would claim a structure the matrix denies
-    if (tight != null) { chartGroupAvg(nm, cluMembers(nm, tight), "co-move " + (mClu.wlbl || "")); }
+    if (tight != null) { chartGroupAvg(mapCluName(nm, tight), cluMembers(nm, tight), "co-move " + (mClu.wlbl || "")); }
     else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
   };
   const secTight = (giOf && (gmode === "comove" || gmode === "comovet" || gmode === "comoven" || gmode === "comovec")) ? (gmode === "comovet" ? "tight" : gmode === "comovec" ? "comm" : "broad") : null;   // depth-1 headers: cluster names in the flat co-move modes (tight only in comovet), GICS sectors otherwise — including the still-clustering fallback, where the territories ARE sectors
-  if (evenSize) {
-    const outline = (nodes, stroke, w) => svg.append("g").selectAll("rect").data(nodes).join("rect")
-      .attr("x", d => d.x0 - 1).attr("y", d => d.y0 - 1).attr("width", d => Math.max(0, d.x1 - d.x0 + 2)).attr("height", d => Math.max(0, d.y1 - d.y0 + 2))
-      .attr("fill", "none").attr("stroke", stroke).attr("stroke-width", w).style("pointer-events", "none");
-    const blocks = root.descendants().filter(d => d.children && d.children.length && d.children[0].data.row && d.parent !== root);
-    if (blocks.length) { outline(blocks, "#39424f", 1); }                                   // each cluster
-    outline((root.children || []).filter(d => !(d.data && d.data.flat)), "#59646f", 1.5);   // each sector, brighter
-  }
-  const secG = svg.append("g").selectAll("text").data((root.children || []).filter(d => !(d.data && d.data.flat))).join("text")
+  const secG = svg.append("g").selectAll("text").data((root.children || []).filter(d => !(d.data && d.data.flat) && !single1(d))).join("text")   // singleton blocks draw no header (see single1)
      .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
      .style("cursor", d => d.data.name === "other" ? null : "pointer")
      .on("click", (e, d) => hdrAvg(d, secTight));
   secG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window" : d.data.name + " — click: chart the group's equal-weight average (⌀)");
   // The old rule dropped the name below a width threshold and drew an EMPTY header — a block claiming a
   // territory exists while refusing to say which. The name now TRUNCATES to the room there is; only a box
-  // too narrow for even two characters goes bare, and under EVEN the naming floor (EVEN_NAME) buys every
-  // territory that much width in cells. Char width is the font's average — an estimate, so the fit is
+  // too narrow for even two characters goes bare; a header the measurer
+  // must empty ENTIRELY is counted and said out loud in the status line - never silent. Char width is the font's average — an estimate, so the fit is
   // conservative by a character rather than clipped.
   // is a guess, and a BOLD sector label is wider than the guess — so labels ran past their own box and over
   // the next territory's. clipLabels measures the RENDERED text (getComputedTextLength) and shortens until it
   // truly fits: the value tspan goes first, then the name truncates, and only a box too narrow for three
   // characters goes bare — the tooltip always carries the full name.
+  let bareHdrs = 0;                              // headers clipLabels had to empty ENTIRELY - the naming law's yield, counted where the yielding happens
   const clipLabels = sel => sel.each(function (d) {
     const avail = (d.x1 - d.x0) - 7;
-    if (!(avail > 0)) { this.textContent = ""; return; }
+    if (!(avail > 0)) { this.textContent = ""; bareHdrs++; return; }
     if (this.getComputedTextLength() <= avail) { return; }
     const tsp = this.querySelectorAll("tspan");
     const base = parseFloat(getComputedStyle(this).fontSize) || 10;
@@ -5204,24 +5388,28 @@ function render() {
     nameEl.textContent = "";
     if (this.getComputedTextLength() <= avail) { return; }
     if (tsp.length > 1) { tsp[tsp.length - 1].remove(); }   // not even the number fits: the tooltip still carries both
+    if (!this.textContent.trim()) { bareHdrs++; }
   });
-  secG.append("tspan").text(d => d.data.name);
+  secG.append("tspan").text(d => secTight != null ? mapCluName(d.data.name, secTight) : d.data.name);   // depth-1 CLUSTER headers print by the map's naming rule; sector headers are sectors
   secG.append("tspan").attr("dx", 6)
      .style("fill", d => secColor(gsAgg(d, false)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
                                   : fmt(colorKey, gsAgg(d, false)));
   clipLabels(secG);
   if (giOf) {                                      // empirical-subsector headers (depth 2): the cluster's hub name, dimmer + smaller than sector headers
-    const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub)).join("text")
+    const subG = svg.append("g").selectAll("text").data((root.children || []).flatMap(s => s.children || []).filter(g => g.data.sub && !single1(g))).join("text")   // singleton blocks draw no header (see single1)
        .attr("x", d => d.x0 + 3).attr("y", d => d.y0 + 9).attr("font-size", 9).attr("fill", "#8a93a0")
        .style("cursor", d => d.data.name === "other" ? null : "pointer")
        .on("click", (e, d) => hdrAvg(d, gmode === "comoven" ? "tight" : "broad"));   // depth-2 headers are cluster names: broad in `cluster` mode, tight cores in `comoven`
-    subG.append("tspan").text(d => d.data.name);
+    subG.append("tspan").text(d => mapCluName(d.data.name, gmode === "comoven" ? "tight" : "broad"));
     subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(gsAgg(d, true))).text(d => colorKey === "pe" ? "" : fmt(colorKey, gsAgg(d, true)));   // the group's OWN composite outcome (full cluster — the hdrAvg precedent), same reading as the sector's
     clipLabels(subG);
     subG.append("title").text(d => d.data.name === "other" ? "not in any cluster over this window (or below the coverage floor)"
-       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (mClu.wlbl || "") + " · named by its MEDOID (highest mean correlation to groupmates — never market cap) · click: chart the FULL cluster's equal-weight average (⌀)");
+       : d.data.name + " — " + (gmode === "comoven" ? "TIGHT core (avg-linkage corr ≥ 0.50) inside its broad cluster" : "empirical subsector: co-move cluster; members here = its intersection with this GICS sector") + " · measured over " + (mClu.wlbl || "") + " · named per the map's name select (medoid = most co-moving member; largest market cap = the size leader) · click: chart the FULL cluster's equal-weight average (⌀)");
+  }
+  if (bareHdrs && !$("status")._jobPoll) {         // the naming law's yield, said out loud where the frame is described - never a silent unnamed territory
+    $("status").textContent += " \u00b7 " + bareHdrs + " territor" + (bareHdrs === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)";
   }
   { const el = $("legClu");
     if (_mapSub && !giOf) {
@@ -5271,49 +5459,41 @@ function render() {
   // case gets the compact fallback: ONE font size for the whole grid, centered, long names
   // glyph-squeezed to the cell via textLength — never per-name font sizes (tried: 2-char names
   const labeled = evenSize ? leaf : leaf.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11);
-  let small = false, gfs = 0, gvfs = 0, gW = 0, gH = 0, gVal = false;
-  if (evenSize && leaf.size()) {
-    const d0 = leaf.datum();
-    gW = d0.x1 - d0.x0; gH = d0.y1 - d0.y0;
-    small = !(gW > 26 && gH > 11);                 // the exact cells the original rule would have silenced
-    if (small) {
-      gfs = Math.max(5, Math.min(gH * 0.62, gW / 2.8, 14));
-      gvfs = Math.max(5, gfs * 0.85);
-      gVal = gH >= gfs + gvfs + 8;                 // room for the value row under the name
-    }
-  }
-  const fs = d => small ? gfs : Math.max(9, Math.min((d.x1 - d.x0) / 4.5, (d.y1 - d.y0) / 2.4, 22));
-  const vfs = d => small ? gvfs : Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
+  // EVEN cells are uniform WITHIN a block but sized per block (the mosaic pass): the compact styling that
+  // once read ONE global cell now reads each leaf's OWN box - the same law, applied per territory.
+  const cwOf = d => d.x1 - d.x0, chOf = d => d.y1 - d.y0;
+  const smallOf = d => evenSize && !(cwOf(d) > 26 && chOf(d) > 11);   // the exact cells the original width rule would have silenced
+  const gfsOf = d => Math.max(5, Math.min(chOf(d) * 0.62, cwOf(d) / 2.8, 14));
+  const gvfsOf = d => Math.max(5, gfsOf(d) * 0.85);
+  const gValOf = d => chOf(d) >= gfsOf(d) + gvfsOf(d) + 8;           // room for the value row under the name
+  const fs = d => smallOf(d) ? gfsOf(d) : Math.max(9, Math.min(cwOf(d) / 4.5, chOf(d) / 2.4, 22));
+  const vfs = d => smallOf(d) ? gvfsOf(d) : Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
   const name = labeled.append("text")
      .attr("fill", d => textColor(color(d.data.row.cl)))
-     .text(d => d.data.row.s.t);
-  if (small) {
-    name.attr("x", gW / 2).attr("text-anchor", "middle").attr("font-size", gfs)
-      .attr("y", gVal ? gfs + 1 : gH / 2 + gfs * 0.36);
-    name.filter(d => (d.data.row.s.t || "").length * gfs * 0.62 > gW - 3)   // only genuinely overflowing names squeeze — short ones keep natural spacing
-      .attr("textLength", Math.max(1, gW - 3)).attr("lengthAdjust", "spacingAndGlyphs");   // clamped: a sub-3px cell must not emit a negative textLength (console error storm)
-  } else {
-    name.attr("x", 4).attr("y", d => fs(d) + 1).attr("font-size", d => fs(d));
-  }
-  const valSel = labeled.filter(d => small ? gVal : (d.y1 - d.y0) > fs(d) + vfs(d) + 5).append("text")
-     .attr("class", "val").attr("x", d => small ? gW / 2 : 4)
-     .attr("text-anchor", small ? "middle" : null)
+     .text(d => d.data.row.s.t)
+     .attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
+     .attr("text-anchor", d => smallOf(d) ? "middle" : null)
+     .attr("font-size", d => fs(d))
+     .attr("y", d => smallOf(d) ? (gValOf(d) ? gfsOf(d) + 1 : chOf(d) / 2 + gfsOf(d) * 0.36) : fs(d) + 1);
+  name.filter(d => smallOf(d) && (d.data.row.s.t || "").length * gfsOf(d) * 0.62 > cwOf(d) - 3)   // only genuinely overflowing names squeeze - short ones keep natural spacing
+     .attr("textLength", d => Math.max(1, cwOf(d) - 3)).attr("lengthAdjust", "spacingAndGlyphs");   // clamped: a sub-3px cell must not emit a negative textLength (console error storm)
+  const valSel = labeled.filter(d => smallOf(d) ? gValOf(d) : chOf(d) > fs(d) + vfs(d) + 5).append("text")
+     .attr("class", "val").attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
+     .attr("text-anchor", d => smallOf(d) ? "middle" : null)
      .attr("y", d => fs(d) + vfs(d) + 2).attr("font-size", d => vfs(d))
      .attr("fill", d => textColor(color(d.data.row.cl)))
      .text(d => {
        const r0 = d.data.row;
-       if (colorKey === "pe" && r0.peV != null) {   // the SERVER's P/E value + the server's sector ratio (2^c). NEVER recompute px/eps here: the client's eps is null for expanded-universe names, which showed the log-ratio ("0.0x") as a fake P/E — and the ×sec multiplier is cross-sectional, which only the server can compute
-         return r0.peV.toFixed(1) + "x · " + (2 ** r0.cl).toFixed(2) + "×sec";
+       if (colorKey === "pe" && r0.peV != null) {   // the SERVER's P/E value + the server's sector ratio (2^c). NEVER recompute px/eps here: the client's eps is null for expanded-universe names, which showed the log-ratio ("0.0x") as a fake P/E - and the xsec multiplier is cross-sectional, which only the server can compute
+         return r0.peV.toFixed(1) + "x \u00b7 " + (2 ** r0.cl).toFixed(2) + "\u00d7sec";
        }
        return fmt(colorKey, r0.cl);
      });
-  if (small) {                                      // compact grid: a value that outgrows its cell squeezes to fit (same size, tighter glyphs) — measured, not estimated, so "−11.2%" and "3.1×" both behave
-    valSel.each(function () { if (this.getComputedTextLength() > gW - 3) { this.setAttribute("textLength", String(Math.max(1, gW - 3))); this.setAttribute("lengthAdjust", "spacingAndGlyphs"); } });
-  }
+  valSel.each(function (d) { if (smallOf(d) && this.getComputedTextLength() > cwOf(d) - 3) { this.setAttribute("textLength", String(Math.max(1, cwOf(d) - 3))); this.setAttribute("lengthAdjust", "spacingAndGlyphs"); } });   // compact cells: a value that outgrows its cell squeezes to fit (same size, tighter glyphs) - measured, not estimated
   if (showPrice) {
-    labeled.filter(d => small ? gH >= gfs + 2 * gvfs + 8 : (d.y1 - d.y0) > fs(d) + 2 * vfs(d) + 8).append("text")
-       .attr("class", "val").attr("x", d => small ? gW / 2 : 4)
-       .attr("text-anchor", small ? "middle" : null)
+    labeled.filter(d => smallOf(d) ? chOf(d) >= gfsOf(d) + 2 * gvfsOf(d) + 8 : chOf(d) > fs(d) + 2 * vfs(d) + 8).append("text")
+       .attr("class", "val").attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
+       .attr("text-anchor", d => smallOf(d) ? "middle" : null)
        .attr("y", d => fs(d) + 2 * vfs(d) + 3).attr("font-size", d => vfs(d))
        .attr("fill", d => textColor(color(d.data.row.cl)))
        .text(d => { const p = priceVals ? priceVals[d.data.row.s.t] : null; return p != null ? "$" + p.toFixed(2) : ""; });   // the SERVED price at this cursor (the price metric / live last); blank until it lands
@@ -5334,7 +5514,7 @@ function render() {
   }
   }   // end if (dockPresent.map)
 
-  if (dockPresent.comove) { drawComoveView(); }   // the co-movement map is STRUCTURE over the last ~2y — it does not ride the cursor
+  if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
   let stockLegs = [], stockAdds = [];
@@ -5398,8 +5578,12 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "cmSlider", "cmStep", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "mapName", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
+for (const cid of ["cmStep", "cmName"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
+$("cmSlider").addEventListener("input", () => { cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
+$("slider").addEventListener("input", () => syncCursor("slider", { scrub: true }));
+$("syncWin").addEventListener("change", () => { if ($("syncWin").checked) { syncCursor(_curTouch); } });
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor
 for (const _ev of ["pointerup", "pointercancel"]) { window.addEventListener(_ev, () => { if (_scrubLive) { _scrubLive = false; render(); } }); }   // release = a settled cursor: re-render under the frame law — one complete paint when its inputs land
 $("mapUniverse").addEventListener("change", () => {
@@ -5424,7 +5608,7 @@ $("play").addEventListener("click", () => {
     const v = +$("slider").value;
     if (v >= dates.length - 1) { playing = null; $("play").textContent = "▶"; return; }
     const by = Math.max(1, +$("step").value || 1);   // play honors the STEP select, read per tick — changing it mid-playback takes effect on the next frame (it was hardcoded +1 day; invisible under the old metronome, obvious once frames actually show)
-    $("slider").value = Math.min(dates.length - 1, v + by); render();
+    $("slider").value = Math.min(dates.length - 1, v + by); render(); syncCursor("slider");
     const t0 = performance.now();
     const waiter = setInterval(() => {
       if (playing !== tok) { clearInterval(waiter); return; }
@@ -5443,13 +5627,13 @@ function step(dir) {
   if (playing) { playing = null; $("play").textContent = "▶"; }
   const by = +$("step").value;
   const v = Math.max(0, Math.min(dates.length - 1, +$("slider").value + dir * by));
-  $("slider").value = v; render();
+  $("slider").value = v; render(); syncCursor("slider");
 }
 function cmStepBy(dir) {
   if (_cmPlaying) { _cmPlaying = null; $("cmPlay").textContent = "▶"; }
   const by = +$("cmStep").value || 5;
   $("cmSlider").value = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value + dir * by));
-  render();
+  cmAtSync(); _cursorQueue({ pane: true, save: true }); syncCursor("cmSlider");
 }
 $("cmBack").addEventListener("click", () => cmStepBy(-1));
 $("cmFwd").addEventListener("click", () => cmStepBy(1));
@@ -5462,11 +5646,11 @@ $("cmPlay").addEventListener("click", () => {      // SYNCHRONOUS FRAME, the pan
     const v = +$("cmSlider").value;
     if (v >= dates.length - 1) { _cmPlaying = null; $("cmPlay").textContent = "▶"; return; }
     $("cmSlider").value = Math.min(dates.length - 1, v + (+$("cmStep").value || 5));
-    render();
+    cmAtSync(); _cursorQueue({ pane: true }); syncCursor("cmSlider");   // pane paint via the coalescer (tween kept - play is discrete); the shared date follows while sync is on
     const t0 = performance.now();
     const waiter = setInterval(() => {
       if (_cmPlaying !== tok) { clearInterval(waiter); return; }
-      const landed = comoveEnsure() === "ready" && !(_cmCol && _cmCol.loading);   // a played frame waits for its COLOUR as well as its clustering — both are frame inputs, and a frame that paints one before the other is two frames pretending to be one
+      const landed = paneFrameReady();             // ONE readiness definition (the frame atom): structure landed, layout settled, colours landed - the same three legs the paint holds on
       if (landed || performance.now() - t0 > 20000) {
         clearInterval(waiter);
         if (landed) { tok.misses = 0; setTimeout(tick, 450); }
@@ -5720,7 +5904,7 @@ const mk = document.createElement("div"); mk.id = "tlmarker"; tl.appendChild(mk)
 tl.addEventListener("click", e => {
   const r = tl.getBoundingClientRect();
   $("slider").value = Math.round((e.clientX - r.left) / r.width * (dates.length - 1));
-  render();
+  render(); syncCursor("slider");
 });
 window.addEventListener("resize", render);
 

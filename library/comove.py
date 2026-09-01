@@ -491,14 +491,12 @@ def structure(U, wa, wb):
     nodes = []
     for k in range(M):
         gi = cId[k]
-        th = 2 * math.pi * gi / ncol if gi >= 0 else None
         pxb = keep[k]["px"][wb] if wb < len(keep[k]["px"]) else None       # the window-end close (None while the name is masked out)
         ip = keep[k].get("issuer_primary")
         pm = U["INSTR"].get(ip) if (ip and ip != keep[k]["t"]) else None
         sib = bool(pm and wb < len(pm["px"]) and pm["px"][wb] is not None)   # a sibling class whose primary trades at the window end: the primary's dot carries the company's cap
         mcap = (keep[k]["shares"] * pxb) if (keep[k].get("shares") and pxb and not sib) else None   # market cap = shares × close at the window end — COMPUTED (the same derivation the treemap uses), never a stored snapshot; the pane sizes dots by it
-        nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": mcap,
-                      "ax": (math.cos(th) * 430) if th is not None else None, "ay": (math.sin(th) * 430) if th is not None else None})
+        nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": mcap})   # layout anchors are the CLIENT's derivation now (2026-09-01): a cluster anchors at the stretched centroid of its members' fixed name-homes - the index-angle anchors this file used to serve moved whole clumps whenever the enumeration order shuffled
     out = {"wa": wa, "wb": wb, "T": T, "gate": gate, "M": M, "excluded": {"noshares": noshares}, "nodes": nodes, "edges": edges,
            "cName": cName, "tName": tName, "mName": mName, "ncol": ncol,
            "C_b64": base64.b64encode(C.astype("<f4").tobytes()).decode("ascii"),   # row-major float32, the JS's Float32Array bytes
@@ -1138,7 +1136,7 @@ def _selftest():
         deg[a] = deg.get(a, 0) + 1; deg[b] = deg.get(b, 0) + 1
     chk("edges: every strong pair (>= 0.38) present, every node has >= 2 edges (top-2 rule), w = C exactly",
         (0, 1) in ek and (1, 2) in ek and (0, 2) in ek and all(deg.get(k, 0) >= 2 for k in range(st["M"])) and all(e["w"] == Cm[e["a"], e["b"]] for e in st["edges"]))
-    chk("colored anchors: A/B/C at angle 0 (one color -> ncol 1), gray nodes null", st["ncol"] == 1 and st["nodes"][0]["ax"] == 430.0 and st["nodes"][3]["ax"] is None)
+    chk("colored groups: A/B/C clustered as gi 0 (one color -> ncol 1), gray nodes gi -1", st["ncol"] == 1 and st["nodes"][0]["gi"] == 0 and st["nodes"][3]["gi"] == -1)
     # (1b) the blob rule by construction: with ONLY A..E the 3-cluster is 60% of the universe -> grayed, cName empty
     stb = structure(_rig_universe(["A", "B", "C", "D", "E"], [A, B, Cc, D, Ee]), 0, N - 1)
     chk("blob rule: a cluster over 18% of the universe is 'the market' -> no named broad cluster (tight core / community still named)",
