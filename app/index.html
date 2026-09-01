@@ -357,6 +357,18 @@
     </select>
   </div>
 <div class="grp">
+    <label>strategy</label>
+    <select id="cmStrategy" title="WHICH CLUSTERING THIS PANE DRAWS (the new direction must not destroy the validated one — two strategies, one dropdown, each conjuring its own controls). S&P residual co-movement = the existing instrument: S&P members, market factor removed, forward-validated (+0.56 residual corr). World hierarchy = ONE universe of atoms (all liquid stocks + ADRs + single-asset commodity/currency wrappers + the rates ladder), clustered raw at the root — nothing above the world — and re-clustered inside every node on residuals vs that node's own composite; the zoom dial cuts the measured merge tree, so gold/bonds/oil separate from equities exactly when the market actually separated them.">
+      <option value="sp" selected>S&amp;P residual co-movement</option>
+      <option value="world">world hierarchy</option>
+    </select>
+  </div>
+<div class="grp" id="cmZoomGrp" style="display:none">
+    <label>~ things</label>
+    <input type="range" id="cmZoom" min="3" max="300" value="40" style="width:130px" title="THE ZOOM: how many objects the world is cut into. Every position is a cut of the SAME measured merge tree — at 5 you see the world's biggest masses (whatever they are this window: the tree discovers them, nothing declares them), at 300 you approach single names. The frontier always splits the LARGEST object first, undoing its loosest measured merge, so level of detail stays uniform by construction.">
+    <span id="cmZoomLbl" class="muted" style="font-size:11px;min-width:56px;display:inline-block"></span>
+  </div>
+<div class="grp">
     <label>period</label>
     <select id="cmPeriod" title="THIS PANE's window: the residual correlations and clusters drawn here are measured over it, ending at the latest session (the pane's own cursor is coming). The treemap's grouping clusters over its OWN 'co-move window' — the two are independent. Disabled while 'sync windows' derives both from the chart. No 1 month: pairwise correlations need 40 shared sessions, so a 21-session clustering is structurally EMPTY — a dead option is a lie.">
       <option value="63">3 months</option>
@@ -366,12 +378,12 @@
     </select>
   </div>
 <div class="grp">
-    <label>color</label>
+    <label id="cmColorLbl">color</label>
     <select id="cmColor" title="what colours THIS pane's dots. 'cluster' = the grouping's own colours (which dot belongs to which group). Any metric colours every dot by that metric instead, over this pane's OWN cursor and its own window - the treemap's colour channel, on this pane's clock."><option value="group" selected>cluster (group colours)</option></select>
     <span id="cmColWinLbl" style="display:none">color window</span>
     <select id="cmColorWin" style="display:none" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the NEXT N sessions (the lead-lag read at this pane's clock)."><option value="-252">-1 year</option><option value="-126">-6 months</option><option value="-63">-3 months</option><option value="-21" selected>-1 month</option><option value="-5">-1 week</option><option value="-1">-1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
   </div>
-<div class="grp">
+<div class="grp" id="cmCutGrp">
     <label>clusters</label>
     <select id="cmCut" title="WHICH CUT of this pane's correlation matrix it draws (pane and treemap showed different groups over the SAME window - the pane was hardwired to broad clusters while the treemap was set to communities, and nothing said so). Broad = average-linkage at 0.20; tight cores = the same dendrogram at 0.50; communities = modularity on the pairwise graph. Anchors, hulls, names and colours all follow the chosen cut (2026-09-01: positions are the client's own membership-derived placement - the old broad-only server anchors are gone).">
       <option value="broad" selected>broad (avg-corr &#8805; 0.20)</option>
@@ -3580,7 +3592,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "mapName", "cmPeriod", "cmCut", "cmName", "cmColor", "cmColorWin", "cmSlider", "cmStep", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "mapName", "cmPeriod", "cmCut", "cmName", "cmColor", "cmColorWin", "cmSlider", "cmStep", "cmStrategy", "cmZoom", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4331,11 +4343,17 @@ function cmAtSync() {
 }
 function drawComoveView() {
   const el = $("comovemap"), W = el.clientWidth, H = el.clientHeight;
-  _cmCol = cmColorOf();                            // resolved once per frame: every dot and the legend read the SAME channel
+  const strat = ($("cmStrategy") || { value: "sp" }).value;
+  { const wd = strat === "world";
+    const g1 = $("cmCutGrp"); if (g1) { g1.style.display = wd ? "none" : ""; }
+    const cl = $("cmColorLbl"); if (cl) { cl.style.display = wd ? "none" : ""; }
+    $("cmColor").style.display = wd ? "none" : "";
+    const zg = $("cmZoomGrp"); if (zg) { zg.style.display = wd ? "" : "none"; } }
+  _cmCol = strat === "world" ? null : cmColorOf(); // resolved once per frame: every dot and the legend read the SAME channel (the world strategy resolves ITS channel inside its own draw)
   { const key = $("cmColor").value, M = METRICS[key] || {};
-    const show = (key !== "group" && !M.winFree) ? "" : "none";
+    const show = (strat === "world" || (key !== "group" && !M.winFree)) ? "" : "none";
     $("cmColWinLbl").style.display = show; $("cmColorWin").style.display = show;
-    $("cmColWinLbl").textContent = (WIN_NAME[key] || "color") + " window"; }
+    $("cmColWinLbl").textContent = strat === "world" ? "return window" : (WIN_NAME[key] || "color") + " window"; }
   if (!W || !H) { return; }                        // parked behind another tab
   if (_dockDragging && _cmvShown && _cmvShown.w) { // divider drag = a PROJECTION change: stretch the existing picture (one CSS transform per frame); the ONE true re-fit runs on release (onUp's render)
     el.style.transformOrigin = "0 0";
@@ -4343,15 +4361,11 @@ function drawComoveView() {
     return;
   }
   if (el.style.transform) { el.style.transform = ""; }
+  if (strat === "world") { drawWorldView(el, W, H); return; }   // the world strategy owns its whole draw — the validated S&P path below is untouched (freeze-then-test, in UI form)
   const _cmSt = comoveEnsure();
   cmAtSync();
   const svg = d3.select(el);
-  const holdNote = txt => {
-    let ht = svg.select("text.cmvhdr");
-    if (ht.empty()) { ht = svg.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("font-size", 11); }
-    const showing = (_cmvShown && _cmvShown.wlbl && txt.indexOf("showing") < 0) ? " \u00b7 showing " + _cmvShown.wlbl : "";   // the colour channel's own hold label may already say what is being shown
-    ht.attr("fill", _cmv.err ? "#f0455a" : "#e0a52e").text("\u23f3 " + txt + showing);
-  };
+  const holdNote = txt => _cmvHoldNote(svg, txt, !!_cmv.err);   // the frame atom's voice — ONE transcription, shared with the world strategy (each strategy holds on ITS stores, both speak from the same header line)
   if (_cmv.nodes && !_cmv.shaped) {
     const kx = Math.max(1, Math.min(6, (W - 36) / Math.max(80, H - 62)));
     for (const q of _cmv.nodes) { q.x = q.ax * kx + (q.x - q.ax); q.ax *= kx; }   // ANCHORS stretch, intra-blob offsets do not: blobs stay round and hulls stay tight around them (stretching the interiors inflated the hulls with slack)
@@ -4414,7 +4428,8 @@ function drawComoveView() {
     const pick = ev => {                           // pointer -> WORLD coords through the current zoom/pan; slop stays 3 SCREEN px
       const z = _cmv.z || { k: 1, tx: 0, ty: 0 }, wx = (ev.offsetX - z.tx) / z.k, wy = (ev.offsetY - z.ty) / z.k;   // bound to the ELEMENT's lifetime: a frame reset must never crash a mouse move
       let best = -1, bd = 1e9;
-      for (const q of (_cmv.hit || [])) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
+      const hits = (($("cmStrategy") || { value: "sp" }).value === "world" ? _cmw.hit : _cmv.hit) || [];   // the hit array carries the strategy's meaning; the hover slot is shared transient UI
+      for (const q of hits) { const d = Math.hypot(wx - q.x, wy - q.y); if (d <= q.r + 3 / z.k && d < bd) { bd = d; best = q.k; } }
       return best;
     };
     const worldEl = () => el.querySelector(".cmvworld");
@@ -4427,7 +4442,7 @@ function drawComoveView() {
       drag = null;
       if (!wasDrag && ev.target && el.contains(ev.target)) {
         const k = pick(ev);
-        if (k >= 0) { fetchTicker(_cmv.nodes[k].t); }   // a still click on a node = select
+        if (k >= 0) { if (($("cmStrategy") || { value: "sp" }).value === "world") { const q2 = (_cmw.hit || [])[k]; if (q2 && q2.atom) { fetchTicker(q2.t); } } else { fetchTicker(_cmv.nodes[k].t); } }   // a still click on a node = select (world: a lone-atom object charts its name; mass composites come later)
         else if (_cmv.find != null && _cmv.find >= 0) { _cmv.find = -1; drawComoveView(); }   // on empty map = clear the find ring
       }
     });
@@ -4471,6 +4486,7 @@ function drawComoveView() {
   }
   world.attr("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")");
   const eg = world.select("g.cm-eg"), hullG = world.select("g.cm-hull"), ng = world.select("g.cm-ng"), lg = world.select("g.cm-lg"), hg = svg.select("g.cm-hg"), hdrG = svg.select("g.cm-hdr");
+  ng.selectAll("circle.wnode").remove(); lg.selectAll("text.wlbl").remove();   // scene ownership, the other direction: the world strategy's objects have no meaning under this paint (each strategy's joins exit only their own class — see drawWorldView's sweep)
   const _tw = !!(_cmvShown && _cmvShown.sig !== frameSig && !_cmvScrub);   // frame transition: steps/play glide, drags snap (the hand is the motion)
   const DUR = 380, EASE = d3.easeCubicOut;
   if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; }); }
@@ -4814,6 +4830,258 @@ function mapWinDays() { return $("tileWindow").value === "today" ? 1 : +$("tileW
 function mapLive() { return $("tileWindow").value === "today"; }
 function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // the List's OWN trailing window (window-ownership design) — never the map's
 let _cmCol = null, _cmColLast = null;
+// One universe of atoms (liquid stocks + ADRs + single-asset wrappers + the rates ladder — atoms by
+// necessity), ONE measured merge tree per clustering window (/world): RAW correlations at the root —
+// nothing above the world, so stock-bond-gold structure survives — and every node re-clustered on
+// residuals vs its OWN composite (the recursive one-law; inside equities that recovers the S&P behaviour).
+// ZOOM = a cut of this tree: the dial asks for ~N objects and the frontier splits the LARGEST object
+// first, undoing that object's loosest measured merge (node.agg = the above-cut merge order, served).
+// Uniform level-of-detail is a construction guarantee: every frontier object is the same KIND of thing,
+// return over the pane's signed window (/wderive), the app's one return encoding.
+let _cmw = { key: null, tree: null, front: null, err: null, inflight: null, screen: null };
+const _cmwS = lazyStore((wa, wb) => "/world?wa=" + wa + "&wb=" + wb, d => d, () => { _cmvRepaint(); });
+const _cmwV = lazyStore((wa, wb, i, w, ids) => "/wderive?wa=" + wa + "&wb=" + wb + "&i=" + i + "&w=" + w + "&ids=" + encodeURIComponent(ids), d => d, () => { _cmvRepaint(); });
+function _cmwBusy(k) { const e = k && _cmwS.map[k]; return !!(e && e.loading); }
+function _cmwCnt(nd) {                             // measured members under a node (atoms + children, recursive). Gated members are NOT here — they are in ngate, printed loudly, never glued in silently
+  if (nd.__cnt == null) { nd.__cnt = (nd.atoms || []).length + (nd.children || []).reduce((s, c) => s + _cmwCnt(c), 0); }
+  return nd.__cnt;
+}
+function _cmwMembers(nd) {
+  if (!nd.__mem) { nd.__mem = (nd.atoms || []).concat(...(nd.children || []).map(_cmwMembers)); }
+  return nd.__mem;
+}
+function _cmwIndex(tree) {
+  if (!tree.__byId) { tree.__byId = new Map(); const walk = nd => { tree.__byId.set(nd.id, nd); (nd.children || []).forEach(walk); }; walk(tree.root); }
+  return tree.__byId;
+}
+// A frontier entry addresses one object of one node's object space: oi = -1 the whole node; 0..nc-1 its
+// child nodes; nc..nb-1 its loose atoms; nb+m the result of agg merge m (the server's index law, verbatim).
+function _cmwParts(e) {                            // constituent leaf parts: node ids + atom tickers — the /wderive composite-id grammar
+  const nc = (e.n.children || []).length, nb = nc + (e.n.atoms || []).length;
+  if (e.oi === -1) { return [e.n.id]; }
+  if (e.oi < nb) { return e.oi < nc ? [e.n.children[e.oi].id] : [e.n.atoms[e.oi - nc]]; }
+  const m = e.n.agg[e.oi - nb];
+  return _cmwParts({ n: e.n, oi: m[0] }).concat(_cmwParts({ n: e.n, oi: m[1] }));
+}
+function _cmwId(e) { return _cmwParts(e).slice().sort().join("+"); }   // deterministic identity: the d3 join key, the /wderive id, the tween's memory
+function _cmwEcnt(byId, e) { return _cmwParts(e).reduce((s, p2) => s + (byId.has(p2) ? _cmwCnt(byId.get(p2)) : 1), 0); }
+function _cmwSplit(e) {                            // undo the object's TOP merge — or, at a leaf with no measured structure, reveal all its members at once. null = unsplittable (a lone atom)
+  const nd = e.n, nc = (nd.children || []).length, nb = nc + (nd.atoms || []).length;
+  const sub = i => i >= nb ? { n: nd, oi: i } : (i < nc ? { n: nd.children[i], oi: -1 } : { n: nd, oi: i });
+  if (e.oi >= nb) { const m = nd.agg[e.oi - nb]; return [sub(m[0]), sub(m[1])]; }
+  if (e.oi !== -1) { return null; }
+  if (nd.agg && nd.agg.length) { const m = nd.agg[nd.agg.length - 1]; return [sub(m[0]), sub(m[1])]; }
+  if (nb >= 2) { return Array.from({ length: nb }, (x, i) => sub(i)); }
+  if (nc === 1) { return [sub(0)]; }               // every member joined the one child: pass through to it — ITS residual re-clustering carries the structure below
+  return null;
+}
+function worldFrontier(tree, N) {                  // the cut: split the largest object until ~N stand. Size is the one frame-free priority (agg distances at different depths live in different frames — raw vs residual — and are not comparable numbers)
+  const byId = _cmwIndex(tree);
+  const fr = [{ n: tree.root, oi: -1 }];
+  for (let guard = 0; fr.length < N && guard < 4000; guard++) {
+    let best = -1, bc = -1, bh = null;
+    for (let k = 0; k < fr.length; k++) {
+      const c = _cmwEcnt(byId, fr[k]);
+      if (c <= bc) { continue; }
+      const h = _cmwSplit(fr[k]);
+      if (h) { best = k; bc = c; bh = h; }
+    }
+    if (best < 0) { break; }
+    fr.splice(best, 1, ...bh);
+  }
+  return fr;
+}
+function _cmwHome(t) { const a = _cmvHash("\u2302" + t) * 2 * Math.PI, rr = 430 * Math.sqrt(_cmvHash("\u2295" + t)); return [Math.cos(a) * rr, Math.sin(a) * rr]; }   // every atom's FIXED disc home (hash of the ticker — same on every machine, every visit): uniform on the disc via √hash radius
+function _cmwAnchor(tree, byId, e, id) {           // an object's anchor = the weighted centroid of its members' fixed homes — the pane's proven smooth-in-membership law on the disc: splitting a mass reveals its halves NEAR where the mass stood (google-maps continuity), and adjacent windows move anchors only as much as membership actually changed
+  if (!tree.__anch) { tree.__anch = new Map(); }
+  let a2 = tree.__anch.get(id);
+  if (a2) { return a2; }
+  let sx = 0, sy = 0, sw = 0;
+  for (const p2 of _cmwParts(e)) {
+    for (const t2 of (byId.has(p2) ? _cmwMembers(byId.get(p2)) : [p2])) {
+      const w2 = Math.pow(1 - _cmvHash(t2), 2), h2 = _cmwHome(t2);
+      sx += w2 * h2[0]; sy += w2 * h2[1]; sw += w2;
+    }
+  }
+  a2 = sw ? [sx / sw, sy / sw] : [0, 0];
+  tree.__anch.set(id, a2);
+  return a2;
+}
+function _cmwLabel(byId, e) {                      // a mass is named by its dominant constituent's medoid — a measured name, never a declared one
+  let bp = null, bc = -1, tot = 0;
+  for (const p2 of _cmwParts(e)) {
+    const c = byId.has(p2) ? _cmwCnt(byId.get(p2)) : 1;
+    tot += c;
+    if (c > bc) { bc = c; bp = p2; }
+  }
+  const nm = byId.has(bp) ? (byId.get(bp).medoid || bp) : bp;
+  return { nm, tot };
+}
+function worldEnsure() {                           // adopt the tree for THIS window + dial: "ready" / "stale" (old frontier drawable, wanted one in flight) / "computing" / "err". NO TIMERS: the land repaints and re-enters here (the pane's adoption law)
+  const w = comoveWindow("pane");
+  const N = Math.max(2, +($("cmZoom") || { value: 40 }).value || 40);
+  const lk = "w1|" + w.wa + "|" + w.wb + "|" + N + "|" + dates.length;
+  if (_cmw.key !== lk) {
+    const sk = w.wa + "|" + w.wb, have = _cmwS.map[sk];
+    if (have && !have.loading && !have.err && have.root) {
+      _cmw = { key: lk, wa: w.wa, wb: w.wb, wlbl: w.wlbl, N, tree: have, front: worldFrontier(have, N), err: null, inflight: null, screen: null };
+    } else {
+      _cmw.err = (have && have.err) || null;
+      if (!_cmwBusy(_cmw.inflight)) { _cmw.inflight = sk; _cmwS.ensure(w.wa, w.wb); }   // ONE ask in flight, latest wins; ensure() also expires a TRANSIENT error entry so a dev-server blip refetches (the store's law)
+      return _cmw.front ? "stale" : (_cmw.err ? "err" : "computing");
+    }
+  }
+  return "ready";
+}
+function _cmwColor() {
+  if (!_cmw.front) { return null; }
+  const want = +$("cmColorWin").value || -21;
+  const wb2 = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
+  const co = want > 0 ? ((wb2 + want <= dates.length - 1) ? want : 0) : want;   // a FUTURE window past the last settled session is unknown — fall back to the cursor and SAY so (the pane colour law, verbatim)
+  const w2 = Math.abs(co) || 21;
+  const ids = _cmw.front.map(_cmwId);
+  const e2 = _cmwV.ensure(_cmw.wa, _cmw.wb, wb2 + Math.max(0, co), w2, ids.join(","));
+  if (e2.loading) { return { loading: true, label: "computing node returns for " + ids.length + " objects…" }; }
+  if (e2.err) { return { label: "node returns: " + e2.err, vals: {} }; }
+  const vals = e2.values || {};
+  const band = DAILY_BAND * Math.sqrt(w2);
+  const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
+  return { vals, sig: wb2 + "|" + co,
+           fill: id => { const v = vals[id]; return (typeof v === "number" && isFinite(v)) ? scale(v) : "#3a3f47"; },
+           label: "node return " + (co > 0 ? "@ +" + co + "d forward" : co < 0 ? "over " + (-co) + "d into the cursor" : "at the cursor (a +window past the last settled session)") };
+}
+function _worldGate(st, c) {                       // the frame-atom predicate, world strategy: tree + frontier + node colours paint together or not at all (the same law _paneGate holds for the S&P strategy; two strategies gate on their OWN stores by design)
+  if (st === "err") { return { ready: false, why: "world tree: " + (_cmw.err || "?") }; }
+  if (st === "computing" || st === "stale") { return { ready: false, why: "computing the world tree for " + comoveWindow("pane").wlbl + " on the server…" }; }
+  if (c === undefined) { c = _cmwColor(); }
+  if (!c) { return { ready: false, why: "cutting the world tree…" }; }
+  if (c.loading) { return { ready: false, why: c.label }; }
+  return { ready: true };
+}
+function drawWorldView(el, W, H) {
+  const st = worldEnsure();
+  cmAtSync();
+  const c = _cmwColor();                           // resolved once per frame: every object and the legend read the SAME channel
+  const svg = d3.select(el);
+  const zl = $("cmZoomLbl");
+  if (zl) { zl.textContent = (_cmw.front ? _cmw.front.length + " shown" : ""); }
+  const fr2 = _worldGate(st, c);
+  if (!fr2.ready) {
+    if (_cmvShown) { _cmvHoldNote(svg, fr2.why, !!_cmw.err); return; }   // the shown frame holds the screen, the header says why
+    svg.selectAll("*").remove();
+    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", _cmw.err ? "#f0455a" : "#9aa3ad").attr("font-size", 12).text(fr2.why);
+    return;
+  }
+  const frameSig = _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value;
+  if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig) { return; }   // the transition owns its ~380ms (the pane's tween law)
+  const byId = _cmwIndex(_cmw.tree);
+  const ents = _cmw.front.map((e, k) => {
+    const id = _cmwId(e), lb = _cmwLabel(byId, e), a2 = _cmwAnchor(_cmw.tree, byId, e, id);
+    const nc = (e.n.children || []).length, nb = nc + (e.n.atoms || []).length;
+    const glue = e.oi >= nb ? e.n.agg[e.oi - nb][2] : (e.oi === -1 && e.n.agg && e.n.agg.length ? e.n.agg[e.n.agg.length - 1][2] : null);
+    return { k, id, e, nm: lb.nm, cnt: lb.tot, ax: a2[0], ay: a2[1], glue, atom: lb.tot === 1 };
+  });
+  const M = ents.length, pad = 20, top = 44;
+  const skey = W + "x" + H + "|" + _cmw.key;
+  if (!_cmw.screen || _cmw.screen.key !== skey) {  // screen layout, cached per (pane size, window, dial): fit the anchor extent, then collision relaxation in pixels — the giant masses centroid near the disc centre and the relax pass spreads them; small decoupled objects keep the rim
+    const xs = ents.map(q => q.ax), ys = ents.map(q => q.ay);
+    const xlo = Math.min(...xs), xhi = Math.max(...xs), ylo = Math.min(...ys), yhi = Math.max(...ys);
+    const sc = Math.min((W - 2 * pad) / Math.max(1e-6, xhi - xlo), (H - top - pad) / Math.max(1e-6, yhi - ylo));
+    const ox = pad + (W - 2 * pad - (xhi - xlo) * sc) / 2, oy = top + (H - top - pad - (yhi - ylo) * sc) / 2;
+    const maxC = Math.max(...ents.map(q => q.cnt), 1);
+    const pScale = Math.max(0.55, Math.min(1, Math.sqrt(W * H) / 1150));
+    const sx = new Float64Array(M), sy = new Float64Array(M), sr = new Float64Array(M);
+    for (let k = 0; k < M; k++) {
+      sx[k] = ox + (ents[k].ax - xlo) * sc;
+      sy[k] = oy + (ents[k].ay - ylo) * sc;
+      sr[k] = Math.max(3, (4 + 24 * Math.sqrt(ents[k].cnt / maxC)) * pScale);   // area ∝ member count: population is the honest structural size at every grain
+    }
+    for (let pass = 0; pass < 60; pass++) {
+      let moved = 0;
+      for (let a = 0; a < M; a++) {
+        for (let b = a + 1; b < M; b++) {
+          const dx = sx[b] - sx[a], dy = sy[b] - sy[a];
+          const d = Math.sqrt(dx * dx + dy * dy) || 1e-6, need = sr[a] + sr[b] + 3;
+          if (d < need) {
+            const push = (need - d) / 2 / d;
+            sx[a] -= dx * push; sy[a] -= dy * push; sx[b] += dx * push; sy[b] += dy * push;
+            moved++;
+          }
+        }
+      }
+      for (let k = 0; k < M; k++) {                // bounds are part of the relaxation, not an afterthought
+        sx[k] = Math.max(pad, Math.min(W - pad, sx[k])); sy[k] = Math.max(top + 6, Math.min(H - pad, sy[k]));
+      }
+      if (!moved) { break; }
+    }
+    _cmw.screen = { key: skey, sx, sy, sr };
+  }
+  const SCR = _cmw.screen;
+  if (!_cmv.z) { _cmv.z = { k: 1, tx: 0, ty: 0 }; } // the camera is shared view state across strategies (the user's zoom/pan survives the dropdown)
+  let world = svg.select("g.cmvworld");
+  if (world.empty()) {
+    svg.selectAll("*").remove();
+    world = svg.append("g").attr("class", "cmvworld");
+    world.append("g").attr("class", "cm-eg"); world.append("g").attr("class", "cm-hull");
+    world.append("g").attr("class", "cm-ng"); world.append("g").attr("class", "cm-lg");
+    svg.append("g").attr("class", "cm-hg"); svg.append("g").attr("class", "cm-hdr");
+  }
+  world.attr("transform", "translate(" + _cmv.z.tx + "," + _cmv.z.ty + ") scale(" + _cmv.z.k + ")");
+  const ng = world.select("g.cm-ng"), lg = world.select("g.cm-lg"), hg = svg.select("g.cm-hg"), hdrG = svg.select("g.cm-hdr");
+  world.select("g.cm-eg").selectAll("*").remove(); world.select("g.cm-hull").selectAll("*").remove();
+  ng.selectAll("circle:not(.wnode)").remove(); lg.selectAll("text:not(.wlbl)").remove();               // .nd dots + .ndl labels survived the switch, since each strategy's joins exit only their OWN class): the strategy that PAINTS sweeps the other's elements — at the paint moment, never during a hold, because the held frame staying up IS the frame law
+  const _tw = !!(_cmvShown && _cmvShown.sig !== frameSig && !_cmvScrub);
+  const DUR = 380, EASE = d3.easeCubicOut;
+  if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; }); }
+  const hov = _cmv.hover;
+  const X = q => SCR.sx[q.k], Y = q => SCR.sy[q.k];
+  _cmw.hit = ents.map(q => ({ k: q.k, t: q.atom ? q.nm : q.id, atom: q.atom, x: X(q), y: Y(q), r: SCR.sr[q.k] }));
+  const _shownAcc = new Map();
+  { const sel = ng.selectAll("circle.wnode").data(ents, q => q.id);   // circles keyed by object identity: a mass that persists across frames TRAVELS; a split's halves fade in where the mass stood (their anchors are inside its hull by construction)
+    sel.exit().call(s2 => _tw ? s2.transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());
+    const prev = (_cmvShown && _cmvShown.pos) || new Map();
+    const ent = sel.enter().append("circle").attr("class", "wnode")
+      .attr("cx", q => (prev.get(q.id) || { x: X(q) }).x).attr("cy", q => (prev.get(q.id) || { y: Y(q) }).y)
+      .attr("r", q => SCR.sr[q.k]).attr("opacity", _tw ? 0 : 1);
+    const all = ent.merge(sel).attr("stroke", q => q.k === hov ? "#fff" : "#1c2027").attr("stroke-width", q => q.k === hov ? 1.6 : 0.8);
+    const paint = s2 => s2.attr("cx", q => X(q)).attr("cy", q => Y(q)).attr("r", q => SCR.sr[q.k]).attr("fill", q => c.fill(q.id)).attr("opacity", 1);
+    if (_tw) { paint(all.transition("cmtw").duration(DUR).ease(EASE)); } else { paint(all); }
+    for (const q of ents) { _shownAcc.set(q.id, { x: X(q), y: Y(q), fill: c.fill(q.id) }); }
+  }
+  { const lbl = ents.filter(q => SCR.sr[q.k] >= 7 || q.k === hov);   // names appear as objects earn the space (semantic reveal at the camera's scale)
+    const sel = lg.selectAll("text.wlbl").data(lbl, q => q.id);
+    sel.exit().remove();
+    const ent = sel.enter().append("text").attr("class", "wlbl").attr("text-anchor", "middle").style("pointer-events", "none")
+      .attr("x", q => X(q)).attr("y", q => Y(q) - SCR.sr[q.k] - 3 / _cmv.z.k);
+    const all = ent.merge(sel).text(q => q.nm + (q.cnt > 1 ? " \u00b7 " + q.cnt : "")).attr("fill", q => q.k === hov ? "#fff" : "#9aa3ad").attr("font-size", 9.5 / _cmv.z.k);
+    const place = s2 => s2.attr("x", q => X(q)).attr("y", q => Y(q) - SCR.sr[q.k] - 3 / _cmv.z.k);
+    if (_tw) { place(all.transition("cmtw").duration(DUR).ease(EASE)); } else { place(all); }
+  }
+  _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: _cmw.wlbl, date: dates[_cmw.wb] || "" };
+  cmAtSync();
+  hg.selectAll("*").remove();
+  if (hov >= 0 && ents[hov]) {
+    const q = ents[hov], v = (c.vals || {})[q.id];
+    const tx = Math.min(_cmv.z.tx + _cmv.z.k * X(q) + 14, W - 330), ty = Math.max(26, Math.min(H - 26, _cmv.z.ty + _cmv.z.k * Y(q) - 10));
+    const g2 = hg.append("g");
+    g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", 326).attr("height", 36).attr("fill", "#0d0f12").attr("stroke", "#3a4250").attr("rx", 5);
+    g2.append("text").attr("x", tx).attr("y", ty).attr("fill", "#e6e6e6").attr("font-size", 11)
+      .text(q.nm + " \u00b7 " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " \u00b7 " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : ""));
+    g2.append("text").attr("x", tx).attr("y", ty + 15).attr("fill", "#9aa3ad").attr("font-size", 10.5)
+      .text(q.glue != null ? "loosest internal glue: corr " + (1 - q.glue).toFixed(2) + " \u2014 zoom reveals the split" : "no structure below at this window");
+  }
+  hdrG.selectAll("*").remove();
+  hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", 40).attr("fill", "#0d0f12").attr("opacity", 0.88);
+  hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
+     .text("world hierarchy \u00b7 " + (_cmw.wlbl || "") + " \u00b7 " + M + " objects of " + _cmwCnt(_cmw.tree.root) + " measured atoms" + (_cmw.tree.root.ngate ? " (" + _cmw.tree.root.ngate + " not priced this window)" : "") + " \u00b7 raw at the root, residual within \u00b7 hover = glue \u00b7 wheel = camera, dial = structure");
+  hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + c.label);
+}
+function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, spoken from the pane's TOP header line: the held picture stays, its header becomes the status, and the next complete paint rebuilds the header fresh
+  let ht = svg.select("text.cmvhdr");
+  if (ht.empty()) { ht = svg.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("font-size", 11); }
+  const showing = (_cmvShown && _cmvShown.wlbl && txt.indexOf("showing") < 0) ? " \u00b7 showing " + _cmvShown.wlbl : "";   // the colour channel's own hold label may already say what is being shown
+  ht.attr("fill", isErr ? "#f0455a" : "#e0a52e").text("\u23f3 " + txt + showing);
+}
 function _paneGate(st, c) {
   if (_cmv.err) { return { ready: false, why: "co-move structure: " + _cmv.err }; }
   if (st === "computing" || st === "stale") { return { ready: false, why: "computing " + comoveWindow("pane").wlbl + " on the server\u2026" }; }
@@ -4821,7 +5089,7 @@ function _paneGate(st, c) {
   if (c && c.loading) { return { ready: false, why: c.label || "computing colours\u2026" }; }
   return { ready: true };
 }
-function paneFrameReady() { return _paneGate(comoveEnsure()).ready; }   // the gate in question form, for the play loop
+function paneFrameReady() { return ($("cmStrategy") || { value: "sp" }).value === "world" ? _worldGate(worldEnsure()).ready : _paneGate(comoveEnsure()).ready; }   // the gate in question form, for the play loop — each strategy answers from its own stores
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 let _cmCurInit = false, _cmCurRestored = false;   // the co-move pane's cursor: parked at the live edge on the first frame, unless a saved view restored a deliberate one
 function render() {
@@ -5580,7 +5848,7 @@ function render() {
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
 ["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluTiling", "mapName", "cmPeriod", "cmCut", "cmColor", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "sizeEven", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
-for (const cid of ["cmStep", "cmName"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
+for (const cid of ["cmStep", "cmName", "cmStrategy", "cmZoom"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
 $("cmSlider").addEventListener("input", () => { cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
 $("slider").addEventListener("input", () => syncCursor("slider", { scrub: true }));
 $("syncWin").addEventListener("change", () => { if ($("syncWin").checked) { syncCursor(_curTouch); } });

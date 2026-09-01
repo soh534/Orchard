@@ -424,7 +424,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for
             self._proxy(_COMPUTE_PORT)
             return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
@@ -911,6 +911,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._reply(json.dumps({"name": (q.get("name") or [""])[0], "kind": (q.get("kind") or [""])[0],
                                     "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else out)}).encode(), code=200)
             return
+        # world universe — recursive divisive clustering (raw at the root, parent-residual below) + the
+        # above-cut merge order per node (agg). The client cuts the tree; the server measures it.
+        # /world?wa=<sessionIdx>&wb=<sessionIdx>[&set=world&floor=]
+        if self.path.startswith("/world"):
+            from urllib.parse import urlparse, parse_qs
+            import comove as _cmv, strategy as _eng
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
+                out = _cmv.world_tree(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]))
+                self._reply(json.dumps(out).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
+        # WORLD NODE VALUES: the colour channel at node grain — composite return per frontier node over
+        # (i-w..i], same composite law as /gderive. /wderive?wa=&wb=&i=&w=&ids=r.0,r.1[&set=world&floor=]
+        if self.path.startswith("/wderive"):
+            from urllib.parse import urlparse, parse_qs
+            import comove as _cmv, strategy as _eng
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
+                ids = [s for s in (q.get("ids") or [""])[0].split(",") if s]
+                out = _cmv.world_node_values(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]),
+                                             ids, int((q.get("i") or ["0"])[0]), int((q.get("w") or ["1"])[0]))
+                self._reply(json.dumps({"values": out}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
         # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>
         if self.path.startswith("/ego"):
@@ -1242,18 +1273,23 @@ def _writes_in_flight():
 
 
 def _reload_watch(server):
-    """Worker-side auto-reload: watch serve.py plus every repo .py THIS process imported, and when
-    a change has SETTLED (a half-written save must not trigger) and no WRITE is in flight (reads may
-    only delay it, see _writes_in_flight), exit with _RELOAD_EXIT so the pid-stable supervisor
-    respawns us on the new code — same tracked parent, same port. Replaces the old 'detached child
-    taskkills the parent' scheme, which churned pids and orphaned processes under an external process
-    manager (the --no-reload / stale-code debt)."""
+    """Worker-side auto-reload: watch every repo .py the app can run — app/ + library/, imported or
+    not — and when a change has SETTLED (a half-written save must not trigger) and no WRITE is in
+    flight (reads may only delay it, see _writes_in_flight), exit with _RELOAD_EXIT so the pid-stable
+    supervisor respawns us on the new code — same tracked parent, same port; the fresh worker spawns a
+    fresh compute child, so the PAIR reloads as one unit. The watch domain is the CODE, not the import
+    graph: modules only the COMPUTE CHILD imports (comove.py once /comove//world proxied) were
+    invisible to an imported-modules watch — the child served stale code forever (found 2026-09-01).
+    Replaces the old 'detached child taskkills the parent' scheme, which churned pids and orphaned
+    processes under an external process manager (the --no-reload / stale-code debt)."""
     me = Path(__file__).resolve()
     root = str(me.parent.parent)
 
     def snap():
         d = {}
         fs = {me}
+        for dd in (me.parent, me.parent.parent / "library"):
+            fs.update(f for f in dd.glob("*.py"))
         for mod in list(sys.modules.values()):
             f = getattr(mod, "__file__", None)
             if f and f.endswith(".py") and f.startswith(root):
@@ -1291,11 +1327,7 @@ def _reload_watch(server):
                 continue                             # let reads drain — bounded, so a polled slow endpoint can't veto the reload forever
             print(f"reloading with {_hb['active']} read request(s) still in flight (waited {READ_GRACE:.0f}s; reads are idempotent).")
         print("code changed on disk (" + ", ".join(sorted(p.name for p in changed)) + ") - reloading the worker.")
-        try:
-            server.shutdown()                        # end serve_forever cleanly (release the socket) before we go
-        except Exception:
-            pass
-        os._exit(_RELOAD_EXIT)                        # the supervisor sees this code and respawns us on the new source
+        os._exit(_RELOAD_EXIT)                        # straight out, NO server.shutdown() first: shutdown() releases the main thread to finish exiting 0, and whoever exits first names the process code — the supervisor read such a 0 as "deliberate exit" and followed the worker down (flight recorder 2026-09-01 20:30:40, a coin-flip race every reload since the scheme shipped). Process death closes the socket; the respawn's _free_port covers any straggler.
 
 
 def _orphan_guard(sup_pid, server):

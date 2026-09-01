@@ -156,14 +156,18 @@ def _log_returns(PX, wa, wb):
     return R, ok.sum(axis=1)
 
 
-def _zscores(R):
+def _zscores(R, remove_mkt=True):
     """index.html 4436-4448 / 3133-3144: mkt[t] = mean over names of the finite log returns (sequential over k;
     0 if none); per name: o = r - mkt on its finite days, mu/sd over those days (sequential over t),
-    z = (o - mu)/sd on them and 0 elsewhere (sd = 0 -> 1). -> Z (M x T float64), NF (M x T bool)."""
+    z = (o - mu)/sd on them and 0 elsewhere (sd = 0 -> 1). -> Z (M x T float64), NF (M x T bool).
+    remove_mkt=False clusters RAW returns — the WORLD tree's root (world_hierarchy.md): there is nothing
+    above the world to remove, and removing the equity tide would erase exactly the stock-bond-gold
+    structure the instrument exists to show. Inside a node the same call with remove_mkt=True subtracts
+    the day-mean of THAT NODE's members = the parent-composite factor — the recursive one-law residual."""
     fin = np.isfinite(R)
     c = fin.sum(axis=0)
     sm = _seqsum(np.where(fin, R, 0.0), axis=0)
-    mkt = np.where(c > 0, sm / np.maximum(c, 1), 0.0)
+    mkt = np.where(c > 0, sm / np.maximum(c, 1), 0.0) if remove_mkt else np.zeros(R.shape[1])
     O = np.where(fin, R - mkt[None, :], 0.0)
     cnt = fin.sum(axis=1).astype(np.float64)
     mu = _seqsum(O, axis=1) / np.maximum(cnt, 1)                       # `mu /= c` (cmv) / `mu /= c || 1` (cluster) — c >= the gate here, so identical
@@ -1358,4 +1362,192 @@ def group_scores(U, kind, wa, wb, metric, i, w, floor=50e6):
     if len(_GS) >= 64:
         _GS.pop(next(iter(_GS)))
     _GS[key] = out
+    return out
+
+
+# world_hierarchy.md: the world as ONE measured hierarchy of co-moving money. A recursive divisive tree:
+# at the ROOT, every atom of the world universe clusters on RAW correlations; WITHIN each node, members
+# re-cluster on residuals vs the NODE's own equal-weight composite (recursive parent-residual — inside
+# equities the equity tide is removed, recovering today's S&P behaviour; inside tech, the tech tide; one
+# law at every level). ZOOM = a frontier of this tree cut client-side at ~N nodes; uniform level-of-detail
+# is a construction guarantee. Cached per (universe, wa, wb) in memory + disk like the pane structures.
+_WTREE = {}
+WT_MIN_RECURSE = 6                                 # a node smaller than this stays a leaf cluster
+WT_MAX_DEPTH = 6
+
+
+def _wt_cluster(PX, idx, wa, wb, remove_mkt):
+    """One level: cluster the atoms in idx (rows of PX) over [wa..wb]. -> (groups, loose, C, rows).
+    groups = lists of LOCAL indices into rows (each >= CLU_MIN_GROUP); loose = local indices that
+    joined no group; C = the level's correlation matrix over rows (for medoid + cohesion)."""
+    R, fin = _log_returns(PX[idx], wa, wb)
+    T = wb - wa
+    gate = max(40, min(126, math.floor(T * 0.8)))
+    keepm = fin >= gate
+    rows = [i for i, k in zip(idx, keepm) if k]
+    if len(rows) < 2:
+        return [], list(range(len(rows))), None, rows
+    Z, NF = _zscores(R[keepm], remove_mkt=remove_mkt)
+    C = _f32(_corr_matrix(Z, NF, CMV_MIN_OVERLAP))
+    DM = _f32(1.0 - C)
+    gid = _avg_link_memo(DM, len(rows))
+    by = {}
+    for k, g in enumerate(gid):
+        by.setdefault(int(g), []).append(k)
+    groups, loose = [], []
+    for g in sorted(by.values(), key=lambda x: -len(x)):
+        if len(g) >= CLU_MIN_GROUP:
+            groups.append(g)
+        else:
+            loose.extend(g)
+    return groups, loose, C, rows
+
+
+def _wt_agg(C, groups, loose):
+    """The merge order ABOVE the cut: continue the SAME size-weighted average linkage over this level's
+    objects (children first, then loose atoms) up to one mass, seeded from the exact state the cut left
+    (object-object distance = 1 - mean cross-member correlation; Lance-Williams from there). -> [[a, b, d],
+    ...]: merge k joins objects a and b at distance d, creating object index n_objects + k. This is the
+    zoom-out's super-structure: the client cuts this sequence to show FEWER things than the node's own
+    children — the top of the world is DISCOVERED here, never declared (world_hierarchy.md)."""
+    objs = [list(g) for g in groups] + [[k] for k in loose]
+    n = len(objs)
+    P = np.zeros((n, C.shape[0]), dtype=np.float32)
+    for a, g in enumerate(objs):
+        P[a, g] = 1.0 / len(g)
+    tot = 2 * n - 1
+    DD = np.full((tot, tot), np.inf)
+    DD[:n, :n] = 1.0 - (P @ C @ P.T)
+    np.fill_diagonal(DD, np.inf)
+    sz = np.zeros(tot)
+    sz[:n] = [len(g) for g in objs]
+    alive = np.zeros(tot, dtype=bool)
+    alive[:n] = True
+    tril = np.tril_indices(tot)
+    out = []
+    for m in range(n - 1):
+        W = np.where(alive[:, None] & alive[None, :], DD, np.inf)
+        W[tril] = np.inf                               # upper triangle, first minimum row-major: the naive port's tie rule
+        ba, bb = divmod(int(np.argmin(W)), tot)
+        d = W[ba, bb]
+        nu = n + m
+        ks = alive.copy()
+        ks[ba] = ks[bb] = False
+        DD[nu, ks] = (sz[ba] * DD[ba, ks] + sz[bb] * DD[bb, ks]) / (sz[ba] + sz[bb])
+        DD[ks, nu] = DD[nu, ks]
+        sz[nu] = sz[ba] + sz[bb]
+        alive[ba] = alive[bb] = False
+        alive[nu] = True
+        out.append([int(ba), int(bb), round(float(d), 3)])
+    return out
+
+
+def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
+    """Build one tree node over the atom rows idx. Children = the level's clusters (recursed while big
+    enough) + loose atoms as direct leaves. Cohesion (set by the parent on each child) = mean pairwise
+    corr among the child's members AT THE PARENT LEVEL's frame — the zoom expands the LOOSEST node
+    first: the least-glued aggregate splits first."""
+    node = {"id": nid, "n": len(idx), "depth": depth}
+    if len(idx) < WT_MIN_RECURSE or depth >= WT_MAX_DEPTH:
+        groups, loose, C, rows = [], list(range(len(idx))), None, list(idx)
+    else:
+        groups, loose, C, rows = _wt_cluster(PX, idx, wa, wb, remove_mkt)
+    kids = []
+    for ci, g in enumerate(groups):
+        rowsg = [rows[k] for k in g]
+        child = _wt_node(U, PX, tk, dv, rowsg, wa, wb, nid + "." + str(ci), depth + 1, True)
+        sub = C[np.ix_(g, g)]
+        child["coh"] = float((sub.sum() - len(g)) / max(1, len(g) * (len(g) - 1)))
+        if len(g) > 1:
+            med, avg = _medoid(list(range(len(g))), sub)
+            child["medoid"] = tk[rowsg[med]]
+            child["mavg"] = round(avg, 2)
+        kids.append(child)
+    node["children"] = kids
+    node["atoms"] = [tk[rows[k]] for k in loose]   # members that joined no sub-cluster: they belong to the mass, no structure at this resolution — a fact, not a leftover
+    if C is not None and (len(groups) + len(loose)) >= 2:
+        node["agg"] = _wt_agg(C, groups, loose)        # objects indexed children-then-atoms, in served order
+    ng = len(idx) - len(rows)
+    if ng > 0:
+        node["ngate"] = ng                             # members priced too thinly for this window's coverage gate — measured NOWHERE at this level; counted loudly, never glued in silently
+    if "medoid" not in node:
+        node["medoid"] = tk[max(idx, key=lambda r: dv[r])]
+    node["topdv"] = tk[max(idx, key=lambda r: dv[r])]
+    return node
+
+
+def _wt_members(node, out=None):
+    if out is None:
+        out = {}
+    mem = list(node.get("atoms") or [])
+    for c in node.get("children") or []:
+        _wt_members(c, out)
+        mem += out[c["id"]]
+    out[node["id"]] = mem
+    return out
+
+
+def world_tree(U, wa, wb):
+    """The full measured hierarchy for the world universe over [wa..wb]; cached (memory + disk)."""
+    key = _struct_key(U, wa, wb) + "|wtree2"
+    hit = _WTREE.get(key)
+    if hit is not None:
+        return hit
+    fpath = CACHE_DIR / ("wtree_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    if DISK_CACHE and fpath.exists():
+        try:
+            out = json.loads(fpath.read_text(encoding="utf-8"))
+            if len(_WTREE) >= 4:
+                _WTREE.pop(next(iter(_WTREE)))
+            _WTREE[key] = out
+            return out
+        except Exception:
+            pass
+    t0 = time.time()
+    if not (0 <= wa < wb < len(U["dates"])):
+        raise ValueError(f"world tree window out of range: wa={wa} wb={wb}")
+    stocks = [s for s in U["stocks"] if s.get("px")]
+    PX = _px_matrix(stocks)
+    tk = [s["t"] for s in stocks]
+    with np.errstate(invalid="ignore"):
+        dv = np.nan_to_num(PX[:, wa:wb + 1]).sum(axis=1)   # crude window activity for the topdv fallback name
+    root = _wt_node(U, PX, tk, dv, list(range(len(stocks))), wa, wb, "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world
+    out = {"wa": wa, "wb": wb, "N": len(stocks), "root": root, "ms": round((time.time() - t0) * 1000)}
+    if DISK_CACHE:
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = fpath.with_suffix(".tmp")
+            tmp.write_text(json.dumps(out), encoding="utf-8")
+            os.replace(tmp, fpath)
+        except Exception:
+            pass
+    if len(_WTREE) >= 4:
+        _WTREE.pop(next(iter(_WTREE)))
+    _WTREE[key] = out
+    return out
+
+
+def world_node_values(U, wa, wb, ids, i, w):
+    """{nodeId: composite return over (i-w..i]} for the requested frontier nodes — the colour channel at
+    node grain, the same composite law as group_scores (equal-weight daily-rebalanced, >=2 contributors);
+    a single-atom node's composite IS the atom, served as its own return."""
+    tree = world_tree(U, wa, wb)
+    mem = _wt_members(tree["root"])
+    by_t = {s["t"]: s for s in U["stocks"]}
+    out = {}
+    for nid in ids:
+        names = []
+        for part in nid.split("+"):                # composite ids ("a+b+BIL"): a zoom-out frontier object ABOVE a node's own children — the client cuts the served agg merge order and asks for the union of node ids + loose atom tickers
+            names += mem.get(part) or ([part] if part in by_t else [])
+        if not names:
+            out[nid] = None
+            continue
+        recs = [by_t[t] for t in names if t in by_t]
+        if len(recs) >= 2:
+            out[nid] = _composite_win_ret(recs, i, w)
+        elif len(recs) == 1:
+            a = recs[0]["px"]
+            out[nid] = (a[i] / a[i - w] - 1.0) if (i - w >= 0 and i < len(a) and a[i] and a[i - w] and a[i - w] > 0) else None
+        else:
+            out[nid] = None
     return out

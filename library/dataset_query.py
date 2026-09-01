@@ -33,6 +33,8 @@ _slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset
 _mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
 _members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, valid for the loaded dataset mtime
 
+WORLD_WRAPPERS = {"BIL", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "FXY", "FXE", "FXB", "IBIT"}   # rates ladder + credit + currencies + spot BTC: atoms by necessity (world_hierarchy.md)
+WORLD_EXCLUDE = {"DBA", "DBB", "DBC", "PDBC", "IAU"}   # multi-asset baskets + the duplicate gold trust: the aggregate must FORM, never be imported
 META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
 
 
@@ -122,10 +124,28 @@ def umask(ds, m, kind, floor):
     # uncached it dominates a cold expanded compute (~4.5s) — and that pool-build runs before the
     # instrumented progress loop, so the "computing" bar sits frozen through it. Cache per dataset
     # version (cleared in _load on mtime change) so the median is paid once, then reused as a dict hit.
-    ck = (m["t"], float(floor))
+    ck = (m["t"], float(floor), kind == "world")
     hit = _mask_cache.get(ck)
     if hit is not None:
         return hit
+    if kind == "world":
+        # macro hierarchy. expanded's members (stocks on the floor + curated single-commodity ETVs)
+        # PLUS the non-equity wrappers the type filter excluded (rates ladder, credit, currencies,
+        # spot bitcoin — atoms by necessity: no finer US-listed decomposition exists), MINUS the
+        # someone else's precomputed cut — the aggregate should FORM in the clustering, not be
+        # imported; IAU is a duplicate wrapper of the same atom GLD).
+        if m["t"] in WORLD_EXCLUDE:
+            mask = np.zeros(w, dtype=bool)
+        elif m["t"] in WORLD_WRAPPERS:
+            mask = np.ones(w, dtype=bool)                          # curated whole-life membership, like the commodity set
+        elif m.get("kind") == "commodity":
+            mask = np.ones(w, dtype=bool)
+        elif m.get("type") in ("CS", "ADRC"):
+            mask = _expanded_mask(ds, m, floor).astype(bool)
+        else:
+            mask = np.zeros(w, dtype=bool)
+        _mask_cache[ck] = mask
+        return mask
     if m.get("kind") == "commodity":
         mask = np.ones(w, dtype=bool)                              # curated membership: the whole life the dataset holds
     elif m.get("type") in ("CS", "ADRC"):
