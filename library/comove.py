@@ -1253,24 +1253,33 @@ def _selftest():
     except ValueError:
         dup = True
     chk("subsector_map: a duplicated ticker raises (no first/last-wins ambiguity)", dup)
+    # (7b) world edges: a hand-built level (two glued groups, one anti-correlated loose atom) - the export
+    # must carry the positive glue AND the negative (the anti-edge is the point; a top-k positives rule
+    # must never eat it). Object space: group0={0,1}, group1={2,3}, atom4 - OC known by construction.
+    Cw = np.array([
+        [1.0, 0.8, 0.5, 0.5, -0.5],
+        [0.8, 1.0, 0.5, 0.5, -0.5],
+        [0.5, 0.5, 1.0, 0.7, -0.1],
+        [0.5, 0.5, 0.7, 1.0, -0.1],
+        [-0.5, -0.5, -0.1, -0.1, 1.0]], dtype=np.float32)
+    ew = _wt_edges(Cw, [[0, 1], [2, 3]], [4], False)
+    ewr = _wt_edges(Cw, [[0, 1], [2, 3]], [4], True)   # residual frame: -0.50 no longer clears the bias-adjusted cut (-0.25 - 1/2) - mechanics, not opposition
+    em = {(a2, b2): d for a2, b2, d in ew}
+    chk("world edges: positive glue kept (groups at 0.50), the anti-edge NEVER dropped (atom vs group0 at -0.50)",
+        em.get((0, 1)) == 0.5 and em.get((0, 2)) == -0.5 and all(d >= WT_EDGE_POS or d <= WT_EDGE_NEG for d in em.values())
+        and not any(d < 0 for _a2, _b2, d in ewr))
+    # (7c) world lineage: the continuation rule on hand-built member maps - the bigger fragment of a split
+    # keeps the seat, the smaller is born, an unrelated node matches nothing, and the map is one-to-one.
+    lin = _wt_lineage_match({"r.0": list("ABCDEF"), "r.1": list("GH"), "r.2": list("XYZ")},
+                            {"p.0": list("ABCDEFGH"), "p.9": list("QRS")})
+    chk("world lineage: r.0 continues p.0 (6 shared), r.1 does NOT (p.0 already claimed by the larger fragment), r.2 is born",
+        lin.get("r.0") == "p.0" and "r.1" not in lin and "r.2" not in lin and len(lin) == 1)
     # (8) same-shape rigs never share a memo: identical names/N, different prices -> different universe keys
     chk("rig universes keyed by CONTENT (U3 vs U5 vs U6 share names+N, differ in prices)", len({_u_key(U3), _u_key(U5), _u_key(U6)}) == 3)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
 
-if __name__ == "__main__":
-    import sys
-    if "--time" in sys.argv:                          # real-data timings: structure over the last 126/504 sessions, the vintage grid, the four lenses on MSFT
-        U = E.universe(); N = len(U["dates"])
-        for w in (126, 504):
-            t0 = time.time(); s = structure(U, N - w, N - 1); print(f"structure({N - w},{N - 1}): M={s['M']} clusters={len(s['cName'])} tight={len(s['tName'])} comm={len(s['mName'])} edges={len(s['edges'])} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
-        t0 = time.time(); v = vintages(U, progress=lambda d, t: print(f"  vintage {d}/{t} {time.time() - t0:.1f}s") if d % 10 == 0 else None); print(f"vintages: {len(v)} in {time.time() - t0:.1f}s")
-        for k in OWN_KINDS:
-            t0 = time.time(); r = own_series(U, "MSFT", k); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
-            t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
-        sys.exit(0)
-    sys.exit(0 if _selftest() else 1)
 
 
 # "the strategy we choose for tiling should apply it on the cluster as well, considering the cluster as a
@@ -1442,6 +1451,49 @@ def _wt_agg(C, groups, loose):
     return out
 
 
+WT_EDGE_POS = 0.35                                 # object glue that earns ink (each object's top-2 kept above this)
+WT_EDGE_NEG = -0.25                                # opposition that earns an ANTI-edge (every pair at or below)
+
+
+def _wt_edges(C, groups, loose, resid):
+    """Signed glue between this level's objects (children-then-atoms index space, the agg convention):
+    mean cross-member correlation in THIS level's frame. Kept: each object's top-2 strongest positive
+    glues at >= WT_EDGE_POS, plus EVERY pair below the anti-cut - the inverse relationships are the
+    point; a strong negative
+    is maximally informative and must never be dropped by a top-k rule built for positives.
+    THE ANTI-CUT IS BIAS-ADJUSTED (measured 2026-09-02: 74 of the top 106 drawn edges came out dashed):
+    in a RESIDUAL frame the parent's own mean was removed, which forces sibling correlations negative by
+    construction (mean pairwise ~ -1/(n-1); a 3-object level carries -0.5 of pure mechanics). An
+    anti-edge must clear WT_EDGE_NEG BEYOND that floor; raw frames (the root) carry no adjustment, so
+    stock-vs-bond opposition at the top of the world stays exactly as measured."""
+    objs = [list(g) for g in groups] + [[k] for k in loose]
+    n = len(objs)
+    if n < 2:
+        return []
+    P = np.zeros((n, C.shape[0]), dtype=np.float32)
+    for a2, g in enumerate(objs):
+        P[a2, g] = 1.0 / len(g)
+    OC = P @ C @ P.T
+    edges, seen = [], set()
+    for a2 in range(n):
+        row = OC[a2].copy()
+        row[a2] = -np.inf
+        for b2 in np.argsort(row)[::-1][:2]:
+            b2 = int(b2)
+            if row[b2] >= WT_EDGE_POS:
+                key = (min(a2, b2), max(a2, b2))
+                if key not in seen:
+                    seen.add(key)
+                    edges.append([key[0], key[1], round(float(OC[a2, b2]), 3)])
+    neg_cut = WT_EDGE_NEG - (1.0 / max(1, n - 1) if resid else 0.0)
+    for a2 in range(n):
+        for b2 in range(a2 + 1, n):
+            if OC[a2, b2] <= neg_cut and (a2, b2) not in seen:
+                seen.add((a2, b2))
+                edges.append([a2, b2, round(float(OC[a2, b2]), 3)])
+    return edges
+
+
 def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
     """Build one tree node over the atom rows idx. Children = the level's clusters (recursed while big
     enough) + loose atoms as direct leaves. Cohesion (set by the parent on each child) = mean pairwise
@@ -1467,6 +1519,7 @@ def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
     node["atoms"] = [tk[rows[k]] for k in loose]   # members that joined no sub-cluster: they belong to the mass, no structure at this resolution — a fact, not a leftover
     if C is not None and (len(groups) + len(loose)) >= 2:
         node["agg"] = _wt_agg(C, groups, loose)        # objects indexed children-then-atoms, in served order
+        node["edges"] = _wt_edges(C, groups, loose, remove_mkt)    # signed glue between the SAME objects (same index space): the client's ink for related / OPPOSED masses at this level
     ng = len(idx) - len(rows)
     if ng > 0:
         node["ngate"] = ng                             # members priced too thinly for this window's coverage gate — measured NOWHERE at this level; counted loudly, never glued in silently
@@ -1489,7 +1542,7 @@ def _wt_members(node, out=None):
 
 def world_tree(U, wa, wb):
     """The full measured hierarchy for the world universe over [wa..wb]; cached (memory + disk)."""
-    key = _struct_key(U, wa, wb) + "|wtree2"
+    key = _struct_key(U, wa, wb) + "|wtree4"
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
@@ -1527,6 +1580,59 @@ def world_tree(U, wa, wb):
     return out
 
 
+def _wt_lineage_match(cur_mem, prev_mem):
+    """THE CONTINUATION RULE (carry on the world view, computed on the server):
+    cur_mem / prev_mem = {nodeId: [members]} for two trees. A node CONTINUES the previous-window node it
+    shares the most members with, one-to-one, globally greedy by shared count (the biggest shared
+    membership wins the inherited seat - a split's larger fragment keeps the seat, the smaller is born),
+    accepted only at >= 2 shared and >= 30% of the smaller side. Ties break on the node ids, so the map
+    is a pure function of the two trees. -> {curId: prevId}."""
+    where = {}
+    for pid, mem in prev_mem.items():
+        for t in mem:
+            where.setdefault(t, []).append(pid)
+    cand = []
+    for cid, mem in cur_mem.items():
+        cnt = {}
+        for t in mem:
+            for pid in where.get(t, ()):
+                cnt[pid] = cnt.get(pid, 0) + 1
+        for pid, ov in cnt.items():
+            if ov >= 2 and ov >= 0.3 * min(len(mem), len(prev_mem[pid])):
+                cand.append((-ov, cid, pid))
+    cand.sort()
+    out, taken = {}, set()
+    for _negov, cid, pid in cand:
+        if cid in out or pid in taken:
+            continue
+        out[cid] = pid
+        taken.add(pid)
+    return out
+
+
+_WLIN = {}
+
+
+def world_lineage(U, wa, wb, prev_wb):
+    """{curNodeId: prevNodeId} between the tree at [wa..wb] and the SAME-LENGTH tree ending at prev_wb
+    (the previously shown window). Memoized per pair; both trees come from world_tree's own cache."""
+    L = wb - wa
+    pa = prev_wb - L
+    if not (0 <= pa < prev_wb < len(U["dates"])) or prev_wb == wb:
+        return {}
+    key = _struct_key(U, wa, wb) + "|lin|" + str(prev_wb)
+    hit = _WLIN.get(key)
+    if hit is not None:
+        return hit
+    cur = _wt_members(world_tree(U, wa, wb)["root"])
+    prev = _wt_members(world_tree(U, pa, prev_wb)["root"])
+    out = _wt_lineage_match(cur, prev)
+    if len(_WLIN) >= 16:
+        _WLIN.pop(next(iter(_WLIN)))
+    _WLIN[key] = out
+    return out
+
+
 def world_node_values(U, wa, wb, ids, i, w):
     """{nodeId: composite return over (i-w..i]} for the requested frontier nodes — the colour channel at
     node grain, the same composite law as group_scores (equal-weight daily-rebalanced, >=2 contributors);
@@ -1551,3 +1657,16 @@ def world_node_values(U, wa, wb, ids, i, w):
         else:
             out[nid] = None
     return out
+
+if __name__ == "__main__":
+    import sys
+    if "--time" in sys.argv:                          # real-data timings: structure over the last 126/504 sessions, the vintage grid, the four lenses on MSFT
+        U = E.universe(); N = len(U["dates"])
+        for w in (126, 504):
+            t0 = time.time(); s = structure(U, N - w, N - 1); print(f"structure({N - w},{N - 1}): M={s['M']} clusters={len(s['cName'])} tight={len(s['tName'])} comm={len(s['mName'])} edges={len(s['edges'])} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
+        t0 = time.time(); v = vintages(U, progress=lambda d, t: print(f"  vintage {d}/{t} {time.time() - t0:.1f}s") if d % 10 == 0 else None); print(f"vintages: {len(v)} in {time.time() - t0:.1f}s")
+        for k in OWN_KINDS:
+            t0 = time.time(); r = own_series(U, "MSFT", k); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
+            t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")
+        sys.exit(0)
+    sys.exit(0 if _selftest() else 1)

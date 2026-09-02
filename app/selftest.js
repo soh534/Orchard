@@ -988,65 +988,87 @@
     log(ok && medOk, "co-move pane: served structure lands and draws, medoid law", note);
   });
 
-  // 15f2 — the WORLD HIERARCHY strategy (world_hierarchy.md): the pane's second clustering strategy.
-  // Asserts the LAW, not the window: at any dial position the frontier is a PARTITION of the measured
-  // atoms (sum of object counts == the root's measured count — the tiling law at world grain), ids are
-  // unique, the strategy conjures its own controls (cut/name/colour-metric hidden, zoom dial shown),
-  // node colours land (composite returns non-null for most objects), the play gate answers from the
-  // one dropdown, the validated one undisturbed).
-  await step("co-move pane: world strategy — frontier partition, conjured controls, node colours", async () => {
-    const was = _dockOpen.comove, was2 = $("cmStrategy").value, wasN = $("cmZoom").value;
+  // the co-move pane should naturally control the level of detail"). Asserts: the camera's cut PARTITIONS
+  // the measured atoms at two zoom levels (closed masses account their whole counts; open masses account
+  // through their children - the tiling law at world grain); deeper zoom opens MORE rings; the S&P-only
+  // controls hide (cut/name/colour-metric) while the colour window stays; scene ownership holds both
+  // directions; and switching back restores the S&P strategy untouched.
+  await step("co-move pane: world strategy — camera cut partitions, conjured controls", async () => {
+    const was = _dockOpen.comove, was2 = $("cmStrategy").value, zWas = { ..._cmwZ }, mWas = $("cmNode").value;
     if (!was) { click($("dockComove")); paint(); }
+    $("cmNode").value = "zoom";                    // the ring-growth law below assumes "one node until zoomed"; a saved view may carry another cluster-node mode (first run after the checkbox shipped: rings 0→0 under a persisted probe state)
     $("cmStrategy").value = "world"; $("cmStrategy").dispatchEvent(new Event("input"));
-    $("cmZoom").value = 12; $("cmZoom").dispatchEvent(new Event("input"));
+    _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0;
     let ok = false;                                // PASSIVE poll (15f lesson): the world tree computes on the server; each land repaints and re-enters the gate
     const t0w = Date.now();
     while (Date.now() - t0w < 180000) {
-      if (_cmw.front && _cmw.tree && $("comovemap").querySelectorAll("circle.wnode").length === _cmw.front.length && _cmw.front.length >= 2) {
-        const c = _cmwColor();
-        if (c && !c.loading && c.vals) { ok = true; break; }
-      }
+      drawComoveView();
+      if (_cmw.lay && window.__worldVis && window.__worldVis.k === 1 && $("comovemap").querySelectorAll("circle.wnode").length > 0) { ok = true; break; }
       await new Promise(r => setTimeout(r, 400));
     }
     let notes = [];
-    let lawOk = false, cjOk = false, colOk = false, gateOk = false, backOk = false;
+    let lawOk = false, cjOk = false, gateOk = false, backOk = false;
     if (ok) {
-      const byId = _cmwIndex(_cmw.tree), rootN = _cmwCnt(_cmw.tree.root);
-      const sum12 = _cmw.front.reduce((s, e) => s + _cmwEcnt(byId, e), 0);
-      const ids = _cmw.front.map(_cmwId);
-      const uniq = new Set(ids).size === ids.length;
-      $("cmZoom").value = 60; $("cmZoom").dispatchEvent(new Event("input"));   // a second dial position exercises the re-cut on the SAME tree (client-side, instant)
-      const sum60 = _cmw.front.reduce((s, e) => s + _cmwEcnt(byId, e), 0);
-      lawOk = sum12 === rootN && sum60 === rootN && uniq && _cmw.front.length > 12;
-      notes.push("partition " + sum12 + "=" + sum60 + "=" + rootN + " atoms @ dial 12+60");
-      cjOk = $("cmCutGrp").style.display === "none" && $("cmZoomGrp").style.display !== "none" && $("cmColor").style.display === "none" && $("cmColorWin").style.display !== "none";
-      notes.push("conjured " + (cjOk ? "ok" : "WRONG"));
-      const ghosts = $("comovemap").querySelectorAll("g.cm-ng circle:not(.wnode)").length + $("comovemap").querySelectorAll("g.cm-lg text:not(.wlbl)").length;
-      cjOk = cjOk && ghosts === 0;
-      notes.push("foreign elements " + ghosts);
-      const c2 = _cmwColor();
-      if (c2 && c2.vals) {                         // colours for the 12-cut already landed; the 60-cut may still be in flight — assert on the LANDED set
-        const nn = Object.values(c2.vals).filter(v => typeof v === "number" && isFinite(v)).length;
-        colOk = nn >= Math.ceil(Object.keys(c2.vals).length / 2);
-        notes.push("values " + nn + "/" + Object.keys(c2.vals).length);
-      } else { colOk = true; notes.push("values in flight (60-cut) — 12-cut landed"); }
-      gateOk = typeof paneFrameReady === "function";   // the dispatch exists; its truth depends on the in-flight 60-cut, which the play loop is BUILT to wait on
+      const v1 = { ...window.__worldVis };
+      _cmwZ.k = 8; _cursorQueue({ pane: true, scrub: true }); _cursorFlush(); paint();   // the WHEEL's path (a scrub-flagged coalesced paint): a direct draw inside the 420ms strategy-switch tween is suppressed by the same-frame guard, exactly as the app intends - the test must zoom the way a hand does
+      const v8 = { ...window.__worldVis };
+      lawOk = v1.accounted === v1.root && v8.accounted === v8.root && v8.k === 8 && v8.rings > v1.rings;
+      notes.push("partition " + v1.accounted + "=" + v8.accounted + "=" + v1.root + " atoms @ k=1,8 · rings " + v1.rings + "→" + v8.rings + " · edges " + v8.edges);
+      // CARRY, SERVER-SIDE: step the pane one week back; the next tree must arrive with a lineage against the shown window and most masses must continue
+      const cur = +$("cmSlider").value, want = Math.max(0, cur - 5);
+      $("cmSlider").value = want; $("cmSlider").dispatchEvent(new Event("input"));
+      const t2 = Date.now();
+      while (Date.now() - t2 < 120000) { drawComoveView(); if (_cmvShown && _cmvShown.date === dates[want] && _cmw.tree && _cmw.tree.prevWb === cur) break; await new Promise(r => setTimeout(r, 400)); }
+      const v3 = { ...window.__worldVis };
+      const linOk = v3.prevWb === cur && v3.continued >= 3;
+      lawOk = lawOk && linOk;
+      notes.push("carry: " + v3.continued + " nodes continue the shown window (server lineage vs wb " + cur + ")" + (linOk ? "" : " WRONG"));
+      $("cmSlider").value = cur; $("cmSlider").dispatchEvent(new Event("input"));
+      {
+        const t3 = Date.now();
+        while (Date.now() - t3 < 120000) { drawComoveView(); if (_cmvShown && _cmvShown.date === dates[cur] && window.__worldVis && window.__worldVis.prevWb === want) break; await new Promise(r => setTimeout(r, 400)); }
+        await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
+        const posAt = () => { const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
+        const before = posAt(), vZ = { ...window.__worldVis };
+        const tryMode = async (md) => {
+          $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input"));
+          const t4 = Date.now(); let vA = null;
+          while (Date.now() - t4 < 120000) { drawComoveView(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(_cmw.vis.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
+          await new Promise(r => setTimeout(r, 500));
+          const after = posAt(); let moved = 0, seen = 0;
+          for (const [k2, v2] of before) { if (after.has(k2)) { seen += 1; const w2 = after.get(k2); if (Math.hypot(w2[0] - v2[0], w2[1] - v2[1]) > 1e-6) { moved += 1; } } }
+          const ringsDom = document.querySelectorAll("#comovemap circle.wring").length, edgesDom = document.querySelectorAll("#comovemap line.wedge").length;
+          const ok2 = !!vA && vA.mode === md && vA.atoms === vA.root && vA.dots === vA.root && vA.accounted === vA.root && vA.edges === 0 && edgesDom === 0 && moved === 0
+            && (md === "none" ? (vA.rings === 0 && ringsDom === 0) : (vA.rings >= vZ.rings && vA.rings > 0 && ringsDom === vA.rings));
+          notes.push(md + ": " + (vA ? vA.atoms + "/" + vA.root + " atoms, " + vA.rings + " circles, " + vA.edges + " glue, " + moved + "/" + seen + " moved" : "no frame") + (ok2 ? "" : " WRONG"));
+          return ok2;
+        };
+        const okR = await tryMode("ring"), okN = await tryMode("none");
+        lawOk = lawOk && okR && okN;
+        $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("input"));
+      }
+      cjOk = $("cmCutGrp").style.display === "none" && $("cmColor").style.display === "none" && $("cmColorWin").style.display !== "none" && $("cmNode").style.display !== "none";
+      const ghosts = $("comovemap").querySelectorAll("g.cm-ng circle:not(.wnode)").length + $("comovemap").querySelectorAll("g.cm-lg text:not(.wlbl)").length + $("comovemap").querySelectorAll("circle.hull").length;
+      cjOk = cjOk && ghosts === 0;                 // SCENE OWNERSHIP: the S&P frame's dots/labels/hulls must be swept by the world paint
+      notes.push("conjured+ghosts " + (cjOk ? "ok" : "WRONG (" + ghosts + " foreign)"));
+      gateOk = typeof paneFrameReady === "function";
       const hdr = (document.querySelector("#comovemap text.cmvhdr") || { textContent: "" }).textContent;
       notes.push(hdr.indexOf("world hierarchy") === 0 || hdr.indexOf("⏳") === 0 ? "header speaks" : "header WRONG: " + hdr.slice(0, 40));
     }
+    $("cmNode").value = mWas;                      // the user's ink rule comes back with the user's strategy
     $("cmStrategy").value = was2; $("cmStrategy").dispatchEvent(new Event("input"));
-    $("cmZoom").value = wasN;
+    Object.assign(_cmwZ, zWas);
     await new Promise(r => setTimeout(r, 600));
     backOk = $("cmCutGrp").style.display !== "none" || was2 === "world";   // the S&P controls conjure back the moment the strategy returns
     if (was2 !== "world") {                        // and once the S&P frame PAINTS, the world objects must be swept (scene ownership, reverse direction)
       const t1 = Date.now();
       while (Date.now() - t1 < 60000) { if ($("comovemap").querySelectorAll("g.cm-ng circle.nd").length > 300) { break; } await new Promise(r => setTimeout(r, 300)); }
-      const wGhosts = $("comovemap").querySelectorAll("g.cm-ng circle.wnode").length + $("comovemap").querySelectorAll("g.cm-lg text.wlbl").length;
+      const wGhosts = $("comovemap").querySelectorAll("g.cm-ng circle.wnode").length + $("comovemap").querySelectorAll("g.cm-lg text.wlbl").length + $("comovemap").querySelectorAll("circle.wring").length + $("comovemap").querySelectorAll("line.wedge").length;
       backOk = backOk && $("comovemap").querySelectorAll("g.cm-ng circle.nd").length > 300 && wGhosts === 0;
       notes.push("reverse sweep: " + wGhosts + " world elements under sp");
     }
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
-    log(ok && lawOk && cjOk && colOk && gateOk && backOk, "co-move pane: world strategy — frontier partition, conjured controls, node colours",
+    log(ok && lawOk && cjOk && gateOk && backOk, "co-move pane: world strategy — camera cut partitions, conjured controls",
         (ok ? "" : "no world frame in 180s · ") + notes.join(" · ") + " · " + Math.round((Date.now() - t0w) / 1000) + "s");
   });
 
