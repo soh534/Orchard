@@ -21,7 +21,8 @@
   const lines = ["<b>selftest</b>"];
   const show = () => { box.innerHTML = lines.join(""); };
   const log = (ok, name, note) => {
-    lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}">${ok ? "✓" : "✗"} ${name}${note ? ` <span style="color:#6b7480">— ${String(note).slice(0, 90)}</span>` : ""}</div>`);
+    (window.__selftestLog = window.__selftestLog || []).push({ ok, name, note: String(note || "") });   // the FULL record, readable by a probe — the page line is capped for the eye, and a failing sub-assert cut off mid-word is undiagnosable (2026-09-02)
+    lines.push(`<div style="color:${ok ? "#13c08a" : "#f0455a"}" title="${String(note || "").replace(/"/g, "&quot;")}">${ok ? "✓" : "✗"} ${name}${note ? ` <span style="color:#6b7480">— ${String(note).slice(0, 90)}</span>` : ""}</div>`);
     if (!ok) { fails.push(name); }
     console.log((ok ? "PASS " : "FAIL ") + name + (note ? " — " + note : ""));
     show();
@@ -1029,18 +1030,21 @@
         while (Date.now() - t3 < 120000) { drawComoveView(); if (_cmvShown && _cmvShown.date === dates[cur] && window.__worldVis && window.__worldVis.prevWb === want) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
         const posAt = () => { const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
-        const before = posAt(), vZ = { ...window.__worldVis };
+        const before = posAt(), vZ = { ...window.__worldVis }, baseB = _cmw.base && _cmw.base.key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
         const tryMode = async (md) => {
           $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input"));
           const t4 = Date.now(); let vA = null;
           while (Date.now() - t4 < 120000) { drawComoveView(); vA = { ...window.__worldVis }; if (vA.mode === md && vA.atoms === vA.root && !(_cmwColor(_cmw.vis.ids).loading)) break; await new Promise(r => setTimeout(r, 400)); }
           await new Promise(r => setTimeout(r, 500));
-          const after = posAt(); let moved = 0, seen = 0;
+          const after = posAt(), baseA = _cmw.base && _cmw.base.key, layA = _cmw.lay; let moved = 0, seen = 0;
+          await new Promise(r => setTimeout(r, 150));
+          const after2 = posAt(); let drift = 0;   // positions still changing 150ms later = a transition in flight at the read, not a layout fact
+          for (const [k3, v3b] of after) { const w3 = after2.get(k3); if (w3 && Math.hypot(w3[0] - v3b[0], w3[1] - v3b[1]) > 1e-6) { drift++; } }
           for (const [k2, v2] of before) { if (after.has(k2)) { seen += 1; const w2 = after.get(k2); if (Math.hypot(w2[0] - v2[0], w2[1] - v2[1]) > 1e-6) { moved += 1; } } }
           const ringsDom = document.querySelectorAll("#comovemap circle.wring").length, edgesDom = document.querySelectorAll("#comovemap line.wedge").length;
           const ok2 = !!vA && vA.mode === md && vA.atoms === vA.root && vA.dots === vA.root && vA.accounted === vA.root && vA.edges === 0 && edgesDom === 0 && moved === 0
             && (md === "none" ? (vA.rings === 0 && ringsDom === 0) : (vA.rings >= vZ.rings && vA.rings > 0 && ringsDom === vA.rings));
-          notes.push(md + ": " + (vA ? vA.atoms + "/" + vA.root + " atoms, " + vA.rings + " circles, " + vA.edges + " glue, " + moved + "/" + seen + " moved" : "no frame") + (ok2 ? "" : " WRONG"));
+          notes.push(md + ": " + (vA ? vA.atoms + "/" + vA.root + " atoms, " + vA.rings + " circles, " + vA.edges + " glue, " + moved + "/" + seen + " moved" : "no frame") + (ok2 ? "" : " WRONG") + (moved ? " [base " + (baseA === baseB ? "same" : baseB + " → " + baseA) + ", layout " + (layA === layB ? "same" : "CHANGED") + ", pane " + $("comovemap").clientWidth + "x" + $("comovemap").clientHeight + ", drift " + drift + "/" + after.size + " in 150ms]" : ""));
           return ok2;
         };
         const okR = await tryMode("ring"), okN = await tryMode("none");
@@ -1070,6 +1074,127 @@
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
     log(ok && lawOk && cjOk && gateOk && backOk, "co-move pane: world strategy — camera cut partitions, conjured controls",
         (ok ? "" : "no world frame in 180s · ") + notes.join(" · ") + " · " + Math.round((Date.now() - t0w) / 1000) + "s");
+  });
+
+  // co-move pane; under the world strategy the pane ZOOMS TO REVEAL (camera in until the name's family is
+  // open, centred on the atom) and pulses the atom; a pane click charts the name and pulses its tile back.
+  // Asserts: the zoom reached the reveal threshold, the atom is centred, the atom circle wears the pulse
+  // stroke immediately, the reverse click charted the name and its tile wears the pulse, and the S&P
+  // strategy pulses too. Pulse strokes are read SYNCHRONOUSLY after the call (set before the fade starts).
+  await step("point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", async () => {
+    const was = _dockOpen.comove, was2 = $("cmStrategy").value, zWas = { ..._cmwZ }, selWas = selectedTicker, chartWas = _dockOpen.chart;
+    const t0p = Date.now(); let ready = false;
+    let notes = [], okW = false, okR = false, okS = false;
+    try {                                          // RESTORE ON EVERY EXIT: a throw mid-step must not poison the steps after it (2026-09-02: the pane was left in world mode at 18x zoom and two unrelated feeds "never landed")
+    if (!was) { click($("dockComove")); paint(); }
+    $("cmStrategy").value = "world"; $("cmStrategy").dispatchEvent(new Event("input"));
+    while (Date.now() - t0p < 180000) { if (_cmw.lay && _cmw.base && _cmw.vis && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
+    if (ready) {
+      const el = $("comovemap");
+      const onMap = t => !svg.selectAll("g.leaf").filter(d => d.data.row.s.t === t).empty();
+      // CAMERA AT REST (k=1): pick a name whose family is CLOSED at this zoom — the collapsed case — with a tile on the treemap (for the reverse case)
+      _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0; drawComoveView();
+      const shown0 = new Set(_cmw.vis.ids);
+      const atom = [..._cmw.lay.items.values()].find(it => it.t && it.par && it.par !== "r" && INSTR[it.t] && onMap(it.t) && !shown0.has(it.t));
+      if (!atom) { notes.push("no closed nested atom with a treemap tile at this window"); }
+      else {
+        const par = _cmw.lay.items.get(atom.par);
+        let vid0 = atom.t, hop = atom;             // the object the camera draws for this name right now = the first ancestor in the visible set
+        while (!shown0.has(vid0) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid0 = hop ? hop.id : vid0; }
+        const cam0 = { ..._cmwZ };
+        pointAt(atom.t);
+        const cM = d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid0);
+        const still0 = _cmwZ.k === cam0.k && _cmwZ.tx === cam0.tx && _cmwZ.ty === cam0.ty;
+        const pulsedM = !cM.empty() && cM.attr("stroke") === "#fff";
+        notes.push("collapsed: " + atom.t + " → its mass " + vid0 + " pulsed=" + pulsedM + " · camera still=" + still0 + " · status=" + ($("status").textContent.indexOf("collapsed at this zoom") >= 0));
+        // THE USER ZOOMS IN until the family is open (the reveal threshold) — then pointAt flickers the atom itself, and still moves nothing
+        const need = (WT_R2 * 1.1) / (par.R * _cmw.base.F);
+        _cmwZ.k = Math.min(800, need); _cmwZ.tx = el.clientWidth / 2 - _cmwZ.k * (_cmw.base.cx + atom.x * _cmw.base.F); _cmwZ.ty = el.clientHeight / 2 - _cmwZ.k * (_cmw.base.cy + atom.y * _cmw.base.F);
+        _cmvTweenLive = 0; drawComoveView();
+        const cam1 = { ..._cmwZ };
+        pointAt(atom.t);
+        const c = d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === atom.t);
+        const still1 = _cmwZ.k === cam1.k && _cmwZ.tx === cam1.tx && _cmwZ.ty === cam1.ty;
+        const pulsedW = !c.empty() && c.attr("stroke") === "#fff";
+        okW = vid0 !== atom.t && pulsedM && still0 && pulsedW && still1;
+        notes.push("open: " + atom.t + " inside " + (par.nd && par.nd.medoid) + " at zoom " + _cmwZ.k.toFixed(2) + " · circle=" + !c.empty() + " · pulsed=" + pulsedW + " · camera still=" + still1);
+        // REVERSE: a still click on that atom (mousedown + mouseup at its screen point) charts it and pulses its tile
+        const sx = _cmwZ.tx + _cmwZ.k * (_cmw.base.cx + atom.x * _cmw.base.F), sy = _cmwZ.ty + _cmwZ.k * (_cmw.base.cy + atom.y * _cmw.base.F);
+        const r0 = el.getBoundingClientRect();
+        const mev = ty => new MouseEvent(ty, { bubbles: true, clientX: r0.left + sx, clientY: r0.top + sy });
+        el.dispatchEvent(mev("mousedown")); el.dispatchEvent(mev("mouseup"));
+        const tile = svg.selectAll("g.leaf").filter(d => d.data.row.s.t === atom.t).select("rect");
+        okR = selectedTicker === atom.t && !tile.empty() && tile.attr("stroke") === "#fff";
+        notes.push("reverse: charted=" + (selectedTicker === atom.t) + " · tile pulsed=" + (!tile.empty() && tile.attr("stroke") === "#fff"));
+      }
+    } else { notes.push("no world frame in 180s"); }
+    $("cmStrategy").value = "sp"; $("cmStrategy").dispatchEvent(new Event("input"));
+    const t1p = Date.now();
+    while (Date.now() - t1p < 90000) { if (_cmv.nodes && _cmv.screen && $("comovemap").querySelectorAll("circle.nd").length > 300) { break; } await new Promise(r => setTimeout(r, 400)); }
+    if (_cmv.nodes && _cmv.screen) {
+      const t2 = _cmv.nodes[Math.floor(_cmv.nodes.length / 2)].t, zS = { ...(_cmv.z || { k: 1, tx: 0, ty: 0 }) };
+      pointAt(t2);
+      const c2 = d3.select($("comovemap")).selectAll("circle.nd").filter(p => p && p.t === t2);
+      const stillS = !!_cmv.z && _cmv.z.k === zS.k && _cmv.z.tx === zS.tx && _cmv.z.ty === zS.ty;
+      okS = !c2.empty() && c2.attr("stroke") === "#fff" && stillS && $("status").textContent.indexOf(t2 + " — on the co-move map") === 0;
+      notes.push("sp: " + t2 + " pulsed=" + (!c2.empty() && c2.attr("stroke") === "#fff") + " · camera still=" + stillS);
+    } else { notes.push("no S&P frame"); }
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      Object.assign(_cmwZ, zWas); selectedTicker = selWas; _dockOpen.chart = chartWas;
+      $("cmStrategy").value = was2; $("cmStrategy").dispatchEvent(new Event("input"));
+      if (!was) { click($("dockComove")); paint(); }
+      render();
+    }
+    log(okW && okR && okS, "point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", notes.join(" · ") + " · " + Math.round((Date.now() - t0p) / 1000) + "s");
+  });
+
+  // In "circle only" mode at k=1 every atom is drawn, so every macro atom the tree holds must wear its
+  // family stroke (and no plain atom may), every open ring holding macro atoms carries exactly one tick
+  // per family present, the checkbox off removes both, and the S&P paint sweeps the ticks (scene ownership).
+  await step("macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", async () => {
+    const was = _dockOpen.comove, was2 = $("cmStrategy").value, mWas = $("cmMacro").checked, nWas = $("cmNode").value, zWas = { ..._cmwZ };
+    let notes = [], okA = false, okT = false, okOff = false, okSp = false;
+    const t0m = Date.now();
+    try {
+      if (!was) { click($("dockComove")); paint(); }
+      $("cmStrategy").value = "world"; $("cmStrategy").dispatchEvent(new Event("input"));
+      $("cmNode").value = "ring"; $("cmMacro").checked = true;
+      _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
+      $("cmNode").dispatchEvent(new Event("input"));
+      while (Date.now() - t0m < 180000) { drawComoveView(); const v = window.__worldVis; if (_cmw.lay && _cmw.vis && v && v.mode === "ring" && v.atoms === v.root && !(_cmwColor(_cmw.vis.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      const fam = (_cmw.tree && _cmw.tree.macro) || {};
+      const atoms = [...document.querySelectorAll("#comovemap circle.wnode")].filter(c2 => c2.__data__ && c2.__data__.atom);
+      const macro = atoms.filter(c2 => fam[c2.__data__.vid]);
+      const strokeOk = macro.length > 0 && macro.every(c2 => c2.getAttribute("stroke") === WT_FAMC[fam[c2.__data__.vid]]);
+      const plainOk = atoms.filter(c2 => !fam[c2.__data__.vid]).every(c2 => c2.getAttribute("stroke") === "#1c2027" || c2.getAttribute("stroke") === "#fff");
+      okA = strokeOk && plainOk;
+      notes.push(macro.length + " macro atoms drawn (roster " + Object.keys(fam).length + "), family strokes " + (strokeOk ? "ok" : "WRONG") + ", plain atoms untouched " + (plainOk ? "ok" : "WRONG"));
+      const ticks = document.querySelectorAll("#comovemap circle.wmark").length;
+      let expect = 0;
+      for (const d of _cmw.vis.rings) { if (d.alpha > 0.35 && d.it.nd) { const s3 = new Set(); for (const t2 of _cmwMembers(d.it.nd)) { if (fam[t2]) { s3.add(fam[t2]); } } expect += s3.size; } }
+      for (const d of _cmw.vis.dots) { if (!d.atom && d.alpha > 0.05 && d.it.nd) { const s3 = new Set(); for (const t2 of _cmwMembers(d.it.nd)) { if (fam[t2]) { s3.add(fam[t2]); } } expect += s3.size; } }
+      okT = ticks === expect && expect > 0;
+      notes.push("ticks " + ticks + " = one per family per holding mass " + expect);
+      $("cmMacro").checked = false; $("cmMacro").dispatchEvent(new Event("input"));
+      const ticksOff = document.querySelectorAll("#comovemap circle.wmark").length, strokeOff = macro.every(c2 => c2.getAttribute("stroke") !== WT_FAMC[fam[c2.__data__.vid]]);
+      okOff = ticksOff === 0 && strokeOff;
+      notes.push("off: ticks " + ticksOff + ", strokes back " + strokeOff);
+      $("cmMacro").checked = true; $("cmMacro").dispatchEvent(new Event("input"));
+      $("cmStrategy").value = "sp"; $("cmStrategy").dispatchEvent(new Event("input"));
+      const t1m = Date.now();
+      while (Date.now() - t1m < 60000) { if (document.querySelectorAll("#comovemap g.cm-ng circle.nd").length > 300) { break; } await new Promise(r => setTimeout(r, 300)); }
+      const under = document.querySelectorAll("#comovemap circle.wmark").length;
+      okSp = under === 0 && document.querySelectorAll("#comovemap g.cm-ng circle.nd").length > 300;
+      notes.push("under sp: " + under + " marks (scene ownership)");
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      $("cmMacro").checked = mWas; $("cmNode").value = nWas; Object.assign(_cmwZ, zWas);
+      $("cmStrategy").value = was2; $("cmStrategy").dispatchEvent(new Event("input"));
+      if (!was) { click($("dockComove")); paint(); }
+      render();
+    }
+    log(okA && okT && okOff && okSp, "macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", notes.join(" · ") + " · " + Math.round((Date.now() - t0m) / 1000) + "s");
   });
 
   // 15g — empirical-subsector treemap: the REAL chip toggles cluster dividers inside the GICS

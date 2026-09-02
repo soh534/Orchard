@@ -35,6 +35,15 @@ _members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, v
 
 WORLD_WRAPPERS = {"BIL", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "FXY", "FXE", "FXB", "IBIT"}   # rates ladder + credit + currencies + spot BTC: atoms by necessity (world_hierarchy.md)
 WORLD_EXCLUDE = {"DBA", "DBB", "DBC", "PDBC", "IAU"}   # multi-asset baskets + the duplicate gold trust: the aggregate must FORM, never be imported
+MACRO_FAMILY = {
+    "BIL": "rates", "SHY": "rates", "IEF": "rates", "TLT": "rates", "TIP": "rates",
+    "LQD": "credit", "HYG": "credit",
+    "FXE": "fx", "FXY": "fx", "FXB": "fx",
+    "IBIT": "crypto",
+    "GLD": "metals", "SLV": "metals", "PPLT": "metals", "PALL": "metals", "CPER": "metals",
+    "USO": "energy", "BNO": "energy", "UGA": "energy", "UNG": "energy",
+    "CORN": "agri", "WEAT": "agri", "SOYB": "agri", "CANE": "agri",
+}
 META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
 
 
