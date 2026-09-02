@@ -352,6 +352,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             if self.path.startswith("/ping"):    # page heartbeat (see watchdog)
                 self.send_response(204)
+                self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
                 self.end_headers()
                 return
             self._get()
@@ -929,6 +930,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 prev = (q.get("prev") or [""])[0]
                 if prev.isdigit():
                     out = dict(out, lineage=_cmv.world_lineage(U, wa_, wb_, int(prev)), prevWb=int(prev))   # a shallow copy: the cached tree object is never mutated
+                import dataset_query as _dq
+                out = dict(out, macro=_dq.MACRO_FAMILY)   # the macro roster's families ride with every tree (ink for the pane's macro marks; a shallow copy again)
                 self._reply(json.dumps(out).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1396,6 +1399,27 @@ def _data_refresher():
             refresh.note_error("auto-refresh", e)     # recorded in the status, never swallowed; the thread lives on and retries next cycle
 
 
+def _adopt_running():
+    """A launch that finds a HEALTHY Orchard already serving THIS repo on PORT adopts it instead of
+    killing it (2026-09-02: a preview-tool server and launch.bat fought for the port — each worker's
+    boot killed the other's listener, both crash-looped for a minute, and the page fetched into the
+    flap: "world tree: TypeError: Failed to fetch"). The reloader keeps a running server on current
+    code and the refresher keeps its data fresh, so a second server adds nothing. A listener that does
+    not answer as Orchard-for-this-repo (a hung straggler, another app) still gets kill-and-replace."""
+    import urllib.request
+    try:
+        r = urllib.request.urlopen(f"http://127.0.0.1:{PORT}/ping", timeout=2)
+        here = r.headers.get("X-Orchard")
+    except Exception:
+        return False
+    if here != str(HERE):
+        return False
+    print(f"Orchard already serving http://localhost:{PORT}/ from {HERE} - adopting it, not starting a second one.")
+    if "--open" in sys.argv:
+        _open_browser(f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}")
+    return True
+
+
 def main():
     # Three roles, chosen by argv:
     #   (default)   -> supervisor: a pid-STABLE parent that owns a worker child and respawns it on a
@@ -1405,6 +1429,8 @@ def main():
     #   --no-reload -> a plain single process (no supervisor, no auto-reload) for CI / manual debug.
     if "--compute" in sys.argv:                       # the heavy-compute child (spawned by the worker with exactly one digit arg = its port, which the PORT parse above already took)
         _serve_compute(PORT)
+        return
+    if "--worker" not in sys.argv and _adopt_running():   # a LAUNCH (supervisor or --no-reload), never a spawned worker: one server per repo, adopted if it is already up
         return
     if "--worker" not in sys.argv and "--no-reload" not in sys.argv:
         _supervise()
