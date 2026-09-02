@@ -30,6 +30,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
+_WORLD_PORT = None
 _COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
@@ -424,7 +425,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for
+        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive")):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL
+            self._proxy(_WORLD_PORT)
+            return
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
             self._proxy(_COMPUTE_PORT)
             return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
@@ -831,10 +835,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import derivations
             q = parse_qs(urlparse(self.path).query)
             derivations.cancel_job((q.get("job") or [""])[0] or None)
-            if _COMPUTE_PORT:                    # the job lives in exactly ONE process — fan out; cancelling an unknown job is a no-op
+            for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []):   # the job lives in exactly ONE process — fan out to every child; cancelling an unknown job is a no-op
                 try:
                     import urllib.request
-                    urllib.request.urlopen(f"http://127.0.0.1:{_COMPUTE_PORT}{self.path}", timeout=2).read()
+                    urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read()
                 except Exception:
                     pass                         # fire-and-forget end to end: the client never waits on this
             self._reply(b'{"ok": true}', code=200)
@@ -913,14 +917,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # world universe — recursive divisive clustering (raw at the root, parent-residual below) + the
         # above-cut merge order per node (agg). The client cuts the tree; the server measures it.
-        # /world?wa=<sessionIdx>&wb=<sessionIdx>[&set=world&floor=]
+        # /world?wa=<sessionIdx>&wb=<sessionIdx>[&prev=<previously shown wb>][&set=world&floor=]
         if self.path.startswith("/world"):
             from urllib.parse import urlparse, parse_qs
             import comove as _cmv, strategy as _eng
             q = parse_qs(urlparse(self.path).query)
             try:
                 U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
-                out = _cmv.world_tree(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]))
+                wa_, wb_ = int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0])
+                out = _cmv.world_tree(U, wa_, wb_)
+                prev = (q.get("prev") or [""])[0]
+                if prev.isdigit():
+                    out = dict(out, lineage=_cmv.world_lineage(U, wa_, wb_, int(prev)), prevWb=int(prev))   # a shallow copy: the cached tree object is never mutated
                 self._reply(json.dumps(out).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1445,6 +1453,12 @@ def _serve():
         subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)],
                          env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
         _COMPUTE_PORT = cport
+        global _WORLD_PORT
+        wport = PORT + 2
+        _free_port(wport)
+        subprocess.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(wport)],
+                         env=dict(os.environ, ORCHARD_SUP_PID=str(os.getpid())), cwd=str(HERE))
+        _WORLD_PORT = wport                          # same binary, second instance: the world family's GIL lives here
     worker = "--worker" in sys.argv
     if worker:
         Thread(target=_reload_watch, args=(server,), daemon=True).start()     # code change -> exit _RELOAD_EXIT -> supervisor respawns us on new code
