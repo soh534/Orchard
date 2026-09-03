@@ -1385,19 +1385,30 @@ WT_MIN_RECURSE = 6                                 # a node smaller than this st
 WT_MAX_DEPTH = 6
 
 
+def _wt_corr(PX, idx, wa, wb, remove_mkt, gated=True):
+    """One level's correlation matrix over the atoms in idx (rows of PX) that pass the window's coverage gate
+    (gated=False: every row, for a leaf mass's COORDINATES only - the cut never sees an ungated matrix).
+    -> (C, rows): C = the level's Float32 correlation matrix over rows (None under 2 rows), rows = the kept
+    PX rows in idx order. Raw when remove_mkt is False (the root); else each member less the day-mean of
+    THIS level's members (the parent-composite factor, the recursive one-law residual)."""
+    R, fin = _log_returns(PX[idx], wa, wb)
+    T = wb - wa
+    gate = max(40, min(126, math.floor(T * 0.8)))
+    keepm = (fin >= gate) if gated else np.ones(len(idx), dtype=bool)
+    rows = [i for i, k in zip(idx, keepm) if k]
+    if len(rows) < 2:
+        return None, rows
+    Z, NF = _zscores(R[keepm], remove_mkt=remove_mkt)
+    return _f32(_corr_matrix(Z, NF, CMV_MIN_OVERLAP)), rows
+
+
 def _wt_cluster(PX, idx, wa, wb, remove_mkt):
     """One level: cluster the atoms in idx (rows of PX) over [wa..wb]. -> (groups, loose, C, rows).
     groups = lists of LOCAL indices into rows (each >= CLU_MIN_GROUP); loose = local indices that
     joined no group; C = the level's correlation matrix over rows (for medoid + cohesion)."""
-    R, fin = _log_returns(PX[idx], wa, wb)
-    T = wb - wa
-    gate = max(40, min(126, math.floor(T * 0.8)))
-    keepm = fin >= gate
-    rows = [i for i, k in zip(idx, keepm) if k]
-    if len(rows) < 2:
+    C, rows = _wt_corr(PX, idx, wa, wb, remove_mkt)
+    if C is None:
         return [], list(range(len(rows))), None, rows
-    Z, NF = _zscores(R[keepm], remove_mkt=remove_mkt)
-    C = _f32(_corr_matrix(Z, NF, CMV_MIN_OVERLAP))
     DM = _f32(1.0 - C)
     gid = _avg_link_memo(DM, len(rows))
     by = {}
@@ -1451,6 +1462,79 @@ def _wt_agg(C, groups, loose):
     return out
 
 
+WT_XY_POWER = 8                                    # subspace-iteration steps for the level's axes (measured 2026-09-04 with per-step deflation: the root converges by 8; inside flat residual masses 8 moves less per week than 16 or 32 - fewer steps, less of the eigenvector's own instability)
+
+
+def _wt_hash_dir(names, salt=""):
+    """A fixed direction in member space, one number per name in [-1, 1) from sha1 of the (salted) ticker:
+    the same on any machine, any path. The level's two axes are these directions smoothed twice by the level's
+    correlation matrix (_wt_xy) - fixed inputs, so the frame changes only as the matrix does."""
+    out = np.empty(len(names))
+    for k, nm in enumerate(names):
+        out[k] = int.from_bytes(hashlib.sha1((salt + nm).encode()).digest()[:4], "big") / 2 ** 31 - 1.0
+    return out
+
+
+def _wt_xy(C, groups, loose, names):
+    """THE LEVEL'S COORDINATES (visual continuity from fundamental thinking - the picture
+    anchored on the persistent objects, names, through the structure this level already measures). Every member
+    gets a 2D coordinate that is a pure, CONTINUOUS function of this level's correlation matrix: two FIXED
+    start vectors (x from the all-ones vector plus a hash modulation, y from a second hash direction) driven
+    WT_XY_POWER times through the matrix, y deflated against x at every step - subspace iteration with a fixed
+    start and a fixed count, each axis then scaled by its Rayleigh quotient (its eigenvalue where converged).
+    Where the spectrum has a gap this converges to the two leading principal directions (measured 2026-09-04
+    at the root: 0.02-0.03 of the level's scale per weekly step, the same as sign-aligned PCA); where it has
+    none it stays a smooth blend instead of an eigenvector that swaps identity (inside a 272-name residual
+    mass: 0.025-0.03 per step at 8 steps against 0.06-0.07 at 32 and PCA's flips; the twice-smoothed random
+    contrast an earlier cut used moved 0.10 even at the root; exact eigenvector axes flipped a seventh of the
+    fans per step below the root). Without the per-step deflation both starts converge to the same direction
+    and the cloud collapses to a line (seen: 81 overlaps). No decomposition, no sign rule, no anchor, no
+    switching surface.
+      - a child mass sits at the COHESION-WEIGHTED mean of its members' coordinates (each member weighted by its
+        mean correlation to the rest of the mass, floored at 0 - the medoid's own statistic): the mass sits where
+        its core sits, and the peripheral members that hop in and out from week to week barely pull it. A loose
+        atom sits at its own coordinate;
+      - coordinates are centred on the members' mean and scaled to unit member RMS, so the client scales by
+        nothing that changes per frame.
+    Per object in the agg index space (children then loose atoms). Nothing about the clustering changes; this is
+    where the client draws what the cut says. -> [[x, y], ...] rounded, or [] when the level has no matrix."""
+    if C is None or C.shape[0] < 2:
+        return []
+    M = C.shape[0]
+    Cd = np.nan_to_num(C.astype(np.float64))
+    Cd = 0.5 * (Cd + Cd.T)
+    x = 1.0 + _wt_hash_dir(names)                     # the common movement first (where a level has one, the all-ones start finds it), the hash keeping it well-defined where it has none
+    x /= (float(np.linalg.norm(x)) or 1.0)
+    y = _wt_hash_dir(names, "ref")
+    y -= float(y @ x) * x
+    y /= (float(np.linalg.norm(y)) or 1.0)
+    for _ in range(WT_XY_POWER):
+        x = Cd @ x
+        x /= (float(np.linalg.norm(x)) or 1.0)
+        y = Cd @ y
+        y -= float(y @ x) * x                         # deflation every step: y converges to the SECOND direction, never to x's
+        y /= (float(np.linalg.norm(y)) or 1.0)
+    lx = math.sqrt(max(0.0, float(x @ (Cd @ x))))     # Rayleigh quotients: each axis at its eigenvalue scale (sqrt), the principal-coordinate geometry
+    ly = math.sqrt(max(0.0, float(y @ (Cd @ y))))
+    x = lx * (x - x.mean())
+    y = ly * (y - y.mean())
+    XY = np.stack([x, y], axis=1)
+    rms = float(np.sqrt((XY * XY).sum(axis=1).mean()))
+    if rms > 0:
+        XY /= rms
+    out = []
+    for g in groups:
+        sub = Cd[np.ix_(g, g)]
+        wgt = np.maximum(0.0, (sub.sum(axis=1) - 1.0) / max(1, len(g) - 1))   # each member's mean correlation to the rest of its mass (the medoid's statistic), floored at 0
+        if float(wgt.sum()) <= 0:
+            wgt = np.ones(len(g))
+        m = (XY[g] * wgt[:, None]).sum(axis=0) / float(wgt.sum())
+        out.append([round(float(m[0]), 4), round(float(m[1]), 4)])
+    for kk in loose:
+        out.append([round(float(XY[kk, 0]), 4), round(float(XY[kk, 1]), 4)])
+    return out
+
+
 WT_EDGE_POS = 0.35                                 # object glue that earns ink (each object's top-2 kept above this)
 WT_EDGE_NEG = -0.25                                # opposition that earns an ANTI-edge (every pair at or below)
 
@@ -1500,10 +1584,12 @@ def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
     corr among the child's members AT THE PARENT LEVEL's frame — the zoom expands the LOOSEST node
     first: the least-glued aggregate splits first."""
     node = {"id": nid, "n": len(idx), "depth": depth}
-    if len(idx) < WT_MIN_RECURSE or depth >= WT_MAX_DEPTH:
+    if len(idx) < WT_MIN_RECURSE or depth >= WT_MAX_DEPTH:   # a leaf mass: no cut, every member an atom, no agg, no edges - exactly as before; only its COORDINATES come from an (ungated) matrix of its members, for the blob's arrangement
         groups, loose, C, rows = [], list(range(len(idx))), None, list(idx)
+        Cxy, _rows = _wt_corr(PX, idx, wa, wb, remove_mkt, gated=False)
     else:
         groups, loose, C, rows = _wt_cluster(PX, idx, wa, wb, remove_mkt)
+        Cxy = C
     kids = []
     for ci, g in enumerate(groups):
         rowsg = [rows[k] for k in g]
@@ -1517,6 +1603,7 @@ def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
         kids.append(child)
     node["children"] = kids
     node["atoms"] = [tk[rows[k]] for k in loose]   # members that joined no sub-cluster: they belong to the mass, no structure at this resolution — a fact, not a leftover
+    node["xy"] = _wt_xy(Cxy, groups, loose, [tk[r] for r in rows])   # the level's coordinates per object (children then atoms): where the client draws this cut - the cut itself is untouched (2026-09-04: measured identical to the previous format's tree)
     if C is not None and (len(groups) + len(loose)) >= 2:
         node["agg"] = _wt_agg(C, groups, loose)        # objects indexed children-then-atoms, in served order
         node["edges"] = _wt_edges(C, groups, loose, remove_mkt)    # signed glue between the SAME objects (same index space): the client's ink for related / OPPOSED masses at this level
@@ -1542,7 +1629,7 @@ def _wt_members(node, out=None):
 
 def world_tree(U, wa, wb):
     """The full measured hierarchy for the world universe over [wa..wb]; cached (memory + disk)."""
-    key = _struct_key(U, wa, wb) + "|wtree4"
+    key = _struct_key(U, wa, wb) + "|wtree11"   # wtree11: every node carries xy (fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
