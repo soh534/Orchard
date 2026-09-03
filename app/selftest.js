@@ -1029,7 +1029,8 @@
         const t3 = Date.now();
         while (Date.now() - t3 < 120000) { drawComoveView(); if (_cmvShown && _cmvShown.date === dates[cur] && window.__worldVis && window.__worldVis.prevWb === want) break; await new Promise(r => setTimeout(r, 400)); }
         await new Promise(r => setTimeout(r, 500));   // let the step's 380ms tween settle: positions read mid-flight would be a false "moved"
-        const posAt = () => { const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
+        const settle = () => { d3.select($("comovemap")).selectAll("*").interrupt("cmtw"); _cmvTweenLive = 0; drawComoveView(); };   // the frame's FINAL positions: a background tab advances d3 transitions at Chrome's throttled pace, so a fixed sleep reads a tween mid-flight (the laptop's "651/651 moved" and the desktop's "1312/1315" on the verification tab - base same, layout same, no drift: two tweens caught at different points, not a layout fact). Interrupt the tween, then a same-frame paint places every element at its target at once
+        const posAt = () => { settle(); const m = new Map(); document.querySelectorAll("#comovemap circle.wnode").forEach(c2 => { if (c2.__data__ && c2.__data__.atom) { m.set(c2.__data__.it.lkey, [+c2.getAttribute("cx"), +c2.getAttribute("cy")]); } }); return m; };
         const before = posAt(), vZ = { ...window.__worldVis }, baseB = _cmw.base && _cmw.base.key, layB = _cmw.lay;   // identities at the snapshot: a uniform "everything moved" can only be the BASE (pane size) or a relayout — the note must say which (2026-09-02, laptop: 651/651 moved in the suite, 0 in isolation)
         const tryMode = async (md) => {
           $("cmNode").value = md; $("cmNode").dispatchEvent(new Event("input"));
@@ -1082,11 +1083,12 @@
   // stroke immediately, the reverse click charted the name and its tile wears the pulse, and the S&P
   // strategy pulses too. Pulse strokes are read SYNCHRONOUSLY after the call (set before the fade starts).
   await step("point-at: search/chip pulses the pane (zoom-to-reveal), a pane click pulses the tile", async () => {
-    const was = _dockOpen.comove, was2 = $("cmStrategy").value, zWas = { ..._cmwZ }, selWas = selectedTicker, chartWas = _dockOpen.chart;
+    const was = _dockOpen.comove, was2 = $("cmStrategy").value, zWas = { ..._cmwZ }, selWas = selectedTicker, chartWas = _dockOpen.chart, mWas = $("cmNode").value;
     const t0p = Date.now(); let ready = false;
     let notes = [], okW = false, okR = false, okS = false;
     try {                                          // RESTORE ON EVERY EXIT: a throw mid-step must not poison the steps after it (2026-09-02: the pane was left in world mode at 18x zoom and two unrelated feeds "never landed")
     if (!was) { click($("dockComove")); paint(); }
+    $("cmNode").value = "zoom";                    // the collapsed case exists only under "one node until zoomed": a saved view in "circle only" collapses nothing and this step found "no closed nested atom" (desktop, 2026-09-02, after a probe left the select on ring)
     $("cmStrategy").value = "world"; $("cmStrategy").dispatchEvent(new Event("input"));
     while (Date.now() - t0p < 180000) { if (_cmw.lay && _cmw.base && _cmw.vis && $("comovemap").querySelectorAll("circle.wnode").length) { ready = true; break; } await new Promise(r => setTimeout(r, 400)); }
     if (ready) {
@@ -1142,6 +1144,7 @@
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
       Object.assign(_cmwZ, zWas); selectedTicker = selWas; _dockOpen.chart = chartWas;
+      $("cmNode").value = mWas;                    // the user's ink rule comes back with the user's strategy
       $("cmStrategy").value = was2; $("cmStrategy").dispatchEvent(new Event("input"));
       if (!was) { click($("dockComove")); paint(); }
       render();
