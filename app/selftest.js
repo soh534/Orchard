@@ -1221,9 +1221,10 @@
       }
       const overlaps = lay => {
         const byPar = new Map();
-        for (const it of lay.items.values()) { if (it.par == null) { continue; } const k2 = it.par + "|" + (lay.kind === "ltr" ? Math.round(it.x) : Math.round(Math.hypot(it.x, it.y))); if (!byPar.has(k2)) { byPar.set(k2, []); } byPar.get(k2).push(it); }
+        const tidy2 = lay.kind === "ltr" || lay.kind === "ttb", rad = it => (it.Rr != null ? it.Rr : it.R);   // the tidy trees: every sibling pair, rows included, by the radius each is drawn with (its blob when open); the radial: siblings on one sub-ring
+        for (const it of lay.items.values()) { if (it.par == null) { continue; } const k2 = it.par + "|" + (tidy2 ? "" : Math.round(Math.hypot(it.x, it.y))); if (!byPar.has(k2)) { byPar.set(k2, []); } byPar.get(k2).push(it); }
         let ov = 0;
-        for (const row of byPar.values()) { for (let i2 = 0; i2 < row.length; i2++) { for (let j2 = i2 + 1; j2 < row.length; j2++) { if (Math.hypot(row[i2].x - row[j2].x, row[i2].y - row[j2].y) < row[i2].R + row[j2].R - 1e-6) { ov += 1; } } } }
+        for (const row of byPar.values()) { for (let i2 = 0; i2 < row.length; i2++) { for (let j2 = i2 + 1; j2 < row.length; j2++) { if (Math.hypot(row[i2].x - row[j2].x, row[i2].y - row[j2].y) < rad(row[i2]) + rad(row[j2]) - 1e-6) { ov += 1; } } } }
         return ov;
       };
       const ovR = overlaps(_cmw.lay);
@@ -1258,6 +1259,40 @@
       notes.push("left→right sibling overlaps " + ovT);
       okG = okG && okT;
       notes.push("left→right: " + nT + " items (masses right-of-parent-in-span, atoms inside their blob), " + badT + " violations · branches " + linksT + " = masses " + (ringsT - 1));
+      const inBox = () => { const W2 = $("comovemap").clientWidth, H2 = $("comovemap").clientHeight, Z2 = _cmwZ, v4 = _cmw.vis; let out = 0; for (const d of v4.dots) { const sx = Z2.tx + Z2.k * v4.px(d.it), sy = Z2.ty + Z2.k * v4.py(d.it); if (sx < 0 || sx > W2 || sy < 44 || sy > H2) { out += 1; } } return { out, n: v4.dots.length, k: Z2.k, cam: "k=" + +Z2.k.toFixed(3) + " t=" + Math.round(Z2.tx) + "," + Math.round(Z2.ty) + " pane " + W2 + "x" + H2 + " base " + (_cmw.base ? _cmw.base.W + "x" + _cmw.base.H : "?") }; };   // the camera and both pane sizes in the note: a base change that moves the camera, or a pane resized after the paint, must be diagnosable from the line (2026-09-03)
+      const fitL = inBox();
+      $("cmLayout").value = "ttb"; $("cmLayout").dispatchEvent(new Event("input"));
+      const t3 = Date.now();
+      while (Date.now() - t3 < 120000) { drawComoveView(); const v5 = window.__worldVis; if (_cmw.lay && _cmw.lay.kind === "ttb" && _cmvShown && String(_cmvShown.sig).indexOf("w4|world|ttb|") === 0 && v5 && v5.mode === "ring" && v5.atoms === v5.root && !(_cmwColor(_cmw.vis.ids).loading)) { break; } await new Promise(r => setTimeout(r, 400)); }
+      let nB = 0, badB = 0;
+      for (const it of _cmw.lay.items.values()) {
+        if (it.par == null) { continue; }
+        const p4 = _cmw.lay.items.get(it.par); if (!p4) { continue; }
+        nB += 1;
+        if (it.t) { if (Math.hypot(it.x - p4.x, it.y - p4.y) > p4.Rr + 1e-6) { badB += 1; } continue; }
+        const inS2 = p4.par == null ? true : (it.x >= p4.a0 - 1e-9 && it.x <= p4.a1 + 1e-9);
+        if (!(it.y > p4.y + 1e-6) || !inS2) { badB += 1; }
+      }
+      const fitB = inBox(), ovB = overlaps(_cmw.lay), clouds = [..._cmw.lay.items.values()].filter(it => it.cloud && it.kids.length > 1).length, linksB = document.querySelectorAll("#comovemap line.wlink").length, ringsB = _cmw.vis.rings.length;
+      const okB2 = nB > 0 && badB === 0 && ovB === 0 && _cmw.vis.accounted === _cmwCnt(_cmw.tree.root) && linksB === ringsB - 1;
+      const okFit = fitL.n > 0 && fitL.out === 0 && fitB.n > 0 && fitB.out === 0 && fitL.k === 1 && fitB.k === 1;
+      okG = okG && okB2 && okFit;
+      notes.push("top→bottom: " + nB + " items (masses below-parent-in-breadth, atoms inside their blob), " + badB + " violations · sibling overlaps " + ovB + " · branches " + linksB + " = masses " + (ringsB - 1) + " · " + clouds + " clouds of 2+ masses");
+      notes.push("fit at k=1, everything open: left→right " + fitL.out + "/" + fitL.n + " objects outside the pane (" + fitL.cam + "), top→bottom " + fitB.out + "/" + fitB.n + " (" + fitB.cam + ")");
+      const lay2 = _cmw.lay, W3 = $("comovemap").clientWidth - 40, H3 = $("comovemap").clientHeight - 70;
+      const snap2 = () => { const m2 = new Map(); for (const it of lay2.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; };
+      lay2.place(() => 1, W3, H3); const sA = snap2(); lay2.place(() => 1, W3, H3); const sB = snap2();
+      let impure = 0; for (const [id2, p2] of sA) { const p3 = sB.get(id2); if (Math.hypot(p2[0] - p3[0], p2[1] - p3[1]) > 1e-9) { impure += 1; } }
+      const rootIt2 = lay2.items.get(_cmw.tree.root.id), sibs = rootIt2.kids.map(k => lay2.items.get(k)), kid2 = sibs[0];
+      const spread = Math.sqrt(sibs.reduce((s2, c2) => s2 + c2.u * c2.u, 0) / Math.max(1, sibs.length)) || 1, eps = 0.02 * spread;
+      kid2.u += eps; lay2.place(() => 1, W3, H3); const sC = snap2(); kid2.u -= eps; lay2.place(() => 1, W3, H3); const sD = snap2();
+      const own2 = Math.hypot(sC.get(kid2.id)[0] - sA.get(kid2.id)[0], sC.get(kid2.id)[1] - sA.get(kid2.id)[1]);
+      const shift2 = eps * ((kid2.tg && kid2.tg[4]) || 0) / 4;   // the nudge's TARGET shift in layout units (the coordinate step times the cloud's scale): the yardstick - the nudged mass itself may be jammed against neighbours and move less, its neighbours taking the shift instead
+      let maxOther = 0, pushed = 0, restored = 0;
+      for (const [id2, p2] of sA) { const p3 = sC.get(id2), p4 = sD.get(id2); if (id2 !== kid2.id) { const d2 = Math.hypot(p2[0] - p3[0], p2[1] - p3[1]); maxOther = Math.max(maxOther, d2); if (d2 > shift2 + 1e-6) { pushed += 1; } } if (Math.hypot(p2[0] - p4[0], p2[1] - p4[1]) > 1e-9) { restored += 1; } }
+      const okRig = impure === 0 && restored === 0 && shift2 > 0 && own2 <= shift2 * 1.5 + 1 && maxOther <= 3 * shift2 + 1;   // LIPSCHITZ: a nudge whose target shift is S moves the mass at most 1.5 S and no other object more than 3 S (+1 unit of numerical slack): the push may hand a shift on, never amplify it past a bounded constant (measured 2026-09-04: 2.4x at the root)
+      okG = okG && okRig;
+      notes.push("rigged: purity " + impure + " moved · nudge 2% of the root level's spread (target shift " + shift2.toFixed(1) + " units): the mass moved " + own2.toFixed(1) + ", max other " + maxOther.toFixed(1) + " (" + (maxOther / Math.max(1e-9, shift2)).toFixed(2) + "x), " + pushed + " objects moved further than the shift, restore " + restored + " off");
       $("cmNode").value = "zoom";
       $("cmLayout").value = "nested"; $("cmLayout").dispatchEvent(new Event("input"));
       const t1 = Date.now();

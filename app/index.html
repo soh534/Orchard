@@ -4483,7 +4483,7 @@ function _cmwMembers(nd) {
   return nd.__mem;
 }
 function _cmwHome(t) { const a = _cmvHash("⌂" + t) * 2 * Math.PI, rr = 430 * Math.sqrt(_cmvHash("⊕" + t)); return [Math.cos(a) * rr, Math.sin(a) * rr]; }   // every atom's FIXED disc home (hash of the ticker — same on every machine, every visit): uniform on the disc via √hash radius
-let _cmwZ = { k: 1, tx: 0, ty: 0 }, _cmwPrevBase = null;
+let _cmwZ = { k: 1, tx: 0, ty: 0 }, _cmwPrevBase = null, _cmwBaseHeld = null;
 function paneZ() { return _cmwZ; }                   // the pane's one camera (one method, one renderer - 2026-09-03)
 const WT_FAMC = { rates: "#4c8dff", credit: "#8ab4ff", fx: "#b06cff", crypto: "#ff9f40", metals: "#ffd24a", energy: "#33d6e6", agri: "#a3e635" };   // MACRO FAMILY colours — outlines and ticks only, never a fill (fill is the return channel; these must never be read as a return)
 const WT_A1 = 70, WT_A2 = 180;                      // the same cross-fade band for the TREE layout, keyed on the screen ARC a mass's children would get on the next ring (its room to open) instead of a disc radius
@@ -4579,20 +4579,19 @@ function _cmwLayoutTree(tree) {
     const span = a1 - a0;
     const ordered = objs.map(o => ({ o, ang: angOf(o) })).sort((p2, q2) => p2.ang - q2.ang || (p2.o.id < q2.o.id ? -1 : 1)).map(p2 => p2.o);
     const bands = [];
-    for (let i = 0, k = 0; i < ordered.length; k++) {   // fill sub-ring k until its arc is spent
+    const angOfW = (w2, r2) => 2 * Math.asin(Math.min(1, w2 / (2 * r2)));   // the angle on a ring of radius r2 whose chord is w2: siblings clear each other by their straight-line distance, not along the arc
+    for (let i = 0, k = 0; i < ordered.length; k++) {   // fill sub-ring k until its angle is spent
       const rr = rBase + k * STEP2, ring = [];
       let used = 0;
-      const cap = span * rr;                         // the room on this sub-ring: an arc grows with the radius
-      while (i < ordered.length) { const w2 = 2 * objRad(ordered[i]) + GAP; if (ring.length && used + w2 > cap) { break; } ring.push(ordered[i]); used += w2; i += 1; }
+      while (i < ordered.length) { const w2 = angOfW(2 * objRad(ordered[i]) + GAP, rr); if (ring.length && used + w2 > span) { break; } ring.push(ordered[i]); used += w2; i += 1; }   // the room on this sub-ring is its angle span; an object's footprint is the angle whose CHORD clears it (an arc overstated the room on small rings: two 100-unit masses on a 156-unit ring overlapped by 5 units, 2026-09-04)
       bands.push({ rr, ring });
     }
     const rNext = bands[bands.length - 1].rr + STEP;   // where every child's own children begin: beyond this node's whole band
     for (const bd of bands) {
-      const rowLen = span * bd.rr, unit = bd.rr;     // the sub-ring's arc length, and layout units per radian
-      const sumW = bd.ring.reduce((s2, o) => s2 + 2 * objRad(o) + GAP, 0), tot = bd.ring.reduce((s2, o) => s2 + o.cnt, 0), extra = Math.max(0, rowLen - sumW);
+      const sumA = bd.ring.reduce((s2, o) => s2 + angOfW(2 * objRad(o) + GAP, bd.rr), 0), tot = bd.ring.reduce((s2, o) => s2 + o.cnt, 0), extra = Math.max(0, span - sumA);   // footprints as chord angles; the daylight left over is shared by count
       let a = a0;
       for (const o of bd.ring) {
-        const sp = (2 * objRad(o) + GAP + extra * (o.cnt / tot)) / unit, mid = a + sp / 2;
+        const sp = angOfW(2 * objRad(o) + GAP, bd.rr) + extra * (o.cnt / tot), mid = a + sp / 2;
         items.set(o.id, { id: o.id, x: bd.rr * Math.cos(mid), y: bd.rr * Math.sin(mid), R: objRad(o), nd: o.nd || null, t: o.t || null, ck: o.t || ("m" + (_cmvHash(o.mem.join(",")) + "").slice(2, 14)), lkey: o.t || ("L" + tree.wb + "|" + o.id), cnt: o.cnt, par: pid, depth: depth + 1, a0: a, a1: a + sp, arc: sp * rNext });   // arc = the room its OWN children get on their ring: the level-of-detail key in this layout
         if (depth + 1 <= 1) { fit = Math.max(fit, bd.rr + objRad(o)); }   // the base fit shows the top ring - the top of the world, the rotation read; the camera reaches the rest
         if (o.nd) { alloc(o.nd, depth + 1, a, a + sp, o.id, rNext); }
@@ -4605,53 +4604,110 @@ function _cmwLayoutTree(tree) {
   alloc(tree.root, 0, -Math.PI, Math.PI, tree.root.id, r1);
   return { items, rootR: fit + RUNIT * 2, kind: "tree" };
 }
+function _cmwBlob(it, items, RUNIT, GAP, SWEEPS, GOLD) {   // A MASS'S BLOB: its loose atoms inside its ring, placed by the level's coordinates (server xy), spread by a continuous push, kept inside the disc. Computed ONCE per tree (unit offsets bx/by); place() scales them by the mass's openness. Same input, same output: pairs in stable hash order, a fixed number of sweeps
+  const ats = it.atoms.map(t2 => items.get(t2)).sort((x2, y2) => (x2.h2 - y2.h2) || (x2.id < y2.id ? -1 : 1));
+  const n = ats.length;
+  if (!n) { return; }
+  const inner = Math.max(0, it.Rb - RUNIT - 2);   // the disc the atom CENTRES must stay in: the ring minus the atom's own radius
+  const sc = 0.55 * inner;                         // the level's coordinates are centred and unit-RMS over its members (server): one RMS sits at 55% of the disc - room for the push, the disc still the boundary, nothing per-frame in the scale
+  for (const at of ats) { at.bx = at.u * sc; at.by = at.v * sc; }
+  const r2 = 2 * RUNIT + GAP;                      // two atoms clear each other by their diameters plus the gap
+  for (let s2 = 0; s2 < SWEEPS; s2++) {
+    for (let i2 = 0; i2 < n; i2++) {
+      for (let j2 = i2 + 1; j2 < n; j2++) {
+        const A2 = ats[i2], B2 = ats[j2];
+        let dx = B2.bx - A2.bx, dy = B2.by - A2.by, d = Math.hypot(dx, dy);
+        if (d >= r2) { continue; }
+        if (d < 1e-9) { const th2 = (i2 * n + j2) * GOLD; dx = Math.cos(th2); dy = Math.sin(th2); d = 1; }   // coincident: a fixed direction from the pair's index, never a coin flip
+        const m2 = (r2 - d) / 2 / d;
+        A2.bx -= dx * m2; A2.by -= dy * m2; B2.bx += dx * m2; B2.by += dy * m2;
+      }
+    }
+    for (const at of ats) { const rr = Math.hypot(at.bx, at.by); if (rr > inner && rr > 0) { at.bx *= inner / rr; at.by *= inner / rr; } }   // back inside the ring (a projection: continuous)
+  }
+}
+function _cmwCloud(kids, aspect, FILL, SUBCELL, GAP, SWEEPS) {   // A MASS'S FAN AS A CLOUD: its child masses' BLOCKS placed by the level's coordinates (server: each child at the cohesion-weighted mean of its members' - additive; the frame centred and unit-RMS over the level's members), in a pane-shaped box whose area is a SMOOTH ALLOWANCE over FILL: each child's own row squared plus SUBCELL per member below that row (scaled by the child's openness). The allowance follows member counts, which move by ones; the children's real block areas jump whenever a subtree re-arranges and a box built from them rescaled whole clouds 7% a step (measured 2026-09-04; SUBCELL calibrated the same day: real block area minus own rows came to 20-28k units^2 per member at every depth). A box from the member count alone had been 2.4x too small at the root and the push, not the box, set the extent (17% a step). Hung from a fixed top line (y = 0, the row COL below the parent's blob), spread apart by a continuous push (along the line between centres, by the distance at which two blocks just touch: the min of two continuous functions, no axis choice to flip), blocks pushed above the top line projected back onto it. -> { x0, x1, y1, pos: id -> [x, y] of the child's block centre relative to the parent's breadth centre and the top line }
+  const n = kids.length, pos = new Map();
+  if (!n) { return { x0: 0, x1: 0, y1: 0, pos }; }
+  const area = kids.reduce((s2, c2) => s2 + c2.own * c2.own + c2.a * SUBCELL * Math.max(0, c2.cnt - c2.atoms.length), 0);
+  const boxW = Math.sqrt(area / FILL * aspect), boxH = boxW / aspect;
+  const P = kids.map(c2 => ({ c2, x: c2.u * boxW / 4, y: c2.v * boxH / 4 + boxH / 2, x0: c2.u * boxW / 4, y0: c2.v * boxH / 4 + boxH / 2 }));   // two member-RMS span the box; the box's top on the top line; x0/y0 = the target before the push (kept for the study)
+  for (let s2 = 0; s2 < SWEEPS; s2++) {
+    for (let i2 = 0; i2 < n; i2++) {
+      for (let j2 = i2 + 1; j2 < n; j2++) {
+        const A2 = P[i2], B2 = P[j2];
+        let dx = B2.x - A2.x, dy = B2.y - A2.y, d = Math.hypot(dx, dy);
+        if (d < 1e-9) { dx = 0; dy = 1; d = 1; }  // coincident: the later child goes below the earlier one, always
+        const ux = dx / d, uy = dy / d, hx = (A2.c2.bw + B2.c2.bw) / 2 + GAP, hy = (A2.c2.bh + B2.c2.bh) / 2 + GAP;
+        const need = Math.min(Math.abs(ux) > 1e-12 ? hx / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-12 ? hy / Math.abs(uy) : Infinity);   // the centre distance along this line at which the two blocks just touch
+        if (d >= need) { continue; }
+        const m2 = (need - d) / 2;
+        A2.x -= ux * m2; A2.y -= uy * m2; B2.x += ux * m2; B2.y += uy * m2;
+      }
+    }
+    for (const q2 of P) { if (q2.y < q2.c2.bh / 2) { q2.y = q2.c2.bh / 2; } }   // nothing above the top line (a projection: continuous)
+  }
+  let x0 = Infinity, x1 = -Infinity, y1 = 0;
+  for (const q2 of P) { x0 = Math.min(x0, q2.x - q2.c2.bw / 2); x1 = Math.max(x1, q2.x + q2.c2.bw / 2); y1 = Math.max(y1, q2.y + q2.c2.bh / 2); pos.set(q2.c2.id, [q2.x, q2.y]); q2.c2.tg = [q2.x0, q2.y0, q2.x - q2.x0, q2.y - q2.y0, boxW]; }   // tg: the child's target in its parent's cloud, the push it took, the box breadth (diagnostics for study.js)
+  return { x0, x1, y1, pos };
+}
 function _cmwLayoutLtr(tree, ttb) {
-  const RUNIT = 10, GAP = 8, COL = 120, SPOT = 24, GOLD = 2.399963229728653;
+  const RUNIT = 10, GAP = 8, COL = 120, SPOT = 24, GOLD = 2.399963229728653, FILL = 0.3, SUBCELL = 22000, SWEEPS = 40;   // COL = a cloud's hang below its parent's blob; FILL = the share of a cloud's box its blocks are allowed before the push. MEASURED 2026-09-04 on 26 weekly frames: 0.3 gives a median mass displacement of 4.4 radii, 0.15 gives 5.6 - a wider box turns the same relative data motion into more units, which outweighs the push coupling it removes (a 2% nudge of one root mass at 0.3 moves other objects at most 2.4x the nudge's own target shift: bounded, the suite's rigged law); SUBCELL = the block area allowed per member below a child's own row (units^2, measured 2026-09-04); SWEEPS = push iterations (fixed: same input, same output)
   const items = new Map();
   const objRad = cnt => Math.max(RUNIT, RUNIT * 0.55 * Math.sqrt(cnt));
-  const angOf = mem => { let sx = 0, sy = 0; for (const t2 of mem) { const w2 = Math.pow(1 - _cmvHash(t2), 2), a2 = _cmvHash("\u2302" + t2) * 2 * Math.PI; sx += w2 * Math.cos(a2); sy += w2 * Math.sin(a2); } return Math.atan2(sy, sx); };
-  const build = (nd, depth) => {                   // one item per mass (kids = child MASSES in membership-angle order; atoms = its loose names in stable hash order) and one per atom
+  const build = (nd, depth) => {                   // one item per mass and one per atom; every object carries the level's coordinate (u, v) from the server's xy in the agg index space: children in served order, then loose atoms
     const it = items.get(nd.id);
-    const kids = (nd.children || []).map(c2 => ({ c2, ang: angOf(_cmwMembers(c2)) })).sort((p2, q2) => p2.ang - q2.ang || (p2.c2.id < q2.c2.id ? -1 : 1)).map(p2 => p2.c2);
-    it.kids = kids.map(c2 => c2.id);
-    it.atoms = (nd.atoms || []).map(t2 => [_cmvHash(t2), t2]).sort((x2, y2) => x2[0] - y2[0] || (x2[1] < y2[1] ? -1 : 1)).map(x2 => x2[1]);
-    it.Rb = it.atoms.length ? SPOT * Math.sqrt(it.atoms.length + 0.5) + RUNIT + 4 : 0;   // the blob's radius: the spiral's outer edge plus margin
-    it.Rr = it.Rb || it.R;                         // what an OPEN mass draws its ring around: its blob if it has atoms, else its branch point
-    for (const t2 of it.atoms) { items.set(t2, { id: t2, x: 0, y: 0, R: RUNIT, fp: 2 * RUNIT + GAP, nd: null, t: t2, ck: t2, lkey: t2, cnt: 1, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], slot: 0, H: 0 }); }
-    for (const c2 of kids) {
-      const R = objRad(_cmwCnt(c2)), mem = _cmwMembers(c2);
-      items.set(c2.id, { id: c2.id, x: 0, y: 0, R, fp: 2 * R + GAP, nd: c2, t: null, ck: "m" + (_cmvHash(mem.join(",")) + "").slice(2, 14), lkey: "L" + tree.wb + "|" + c2.id, cnt: mem.length, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], slot: 0, H: 0 });
+    const xy = nd.xy || [], nc = (nd.children || []).length;
+    it.kids = (nd.children || []).map(c2 => c2.id);
+    it.atoms = (nd.atoms || []).slice();
+    it.Rb = it.atoms.length ? SPOT * Math.sqrt(it.atoms.length + 0.5) + RUNIT + 4 : 0;   // the blob's radius: the sunflower law kept (continuous in the count), the arrangement inside it by coordinates
+    it.Rr = it.Rb || it.R;
+    it.atoms.forEach((t2, ai) => { const c = xy[nc + ai] || [0, 0]; items.set(t2, { id: t2, x: 0, y: 0, R: RUNIT, fp: 2 * RUNIT + GAP, nd: null, t: t2, ck: t2, lkey: t2, cnt: 1, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], u: c[0], v: c[1], h2: _cmvHash(t2), bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 }); });
+    _cmwBlob(it, items, RUNIT, GAP, SWEEPS, GOLD);
+    (nd.children || []).forEach((c2, ci) => {
+      const R = objRad(_cmwCnt(c2)), mem = _cmwMembers(c2), c = xy[ci] || [0, 0];
+      items.set(c2.id, { id: c2.id, x: 0, y: 0, R, fp: 2 * R + GAP, nd: c2, t: null, ck: "m" + (_cmvHash(mem.join(",")) + "").slice(2, 14), lkey: "L" + tree.wb + "|" + c2.id, cnt: mem.length, par: nd.id, depth: depth + 1, a0: 0, a1: 0, kids: [], atoms: [], u: c[0], v: c[1], h2: 0, bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 });
       build(c2, depth + 1);
-    }
+    });
   };
-  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: RUNIT * 2, fp: 4 * RUNIT + GAP, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _cmwCnt(tree.root), par: null, depth: 0, a0: 0, a1: 0, kids: [], atoms: [], slot: 0, H: 0 });
+  items.set(tree.root.id, { id: tree.root.id, x: 0, y: 0, R: RUNIT * 2, fp: 4 * RUNIT + GAP, nd: tree.root, t: null, ck: "root", lkey: "root", cnt: _cmwCnt(tree.root), par: null, depth: 0, a0: 0, a1: 0, kids: [], atoms: [], u: 0, v: 0, h2: 0, bx: 0, by: 0, own: 0, a: 1, bw: 0, bh: 0, cxo: 0, cloud: null, b: 0, d: 0 });
   build(tree.root, 0);
-  const rootIt = items.get(tree.root.id);
-  const closedH = rootIt.kids.reduce((s2, id2) => s2 + items.get(id2).fp, 0) + 2 * rootIt.Rb;   // the root column with every mass closed (+ the root's own blob): what the base fit shows
-  const colW = Math.max(COL, closedH / 3);        // the depth step scales with the column height, so the tree reads across at rest
-  const xOf = it => (it.depth - 1.5) * colW;
-  const lay = { items, rootR: Math.max(closedH / 2, 2 * colW) + RUNIT * 2, kind: ttb ? "ttb" : "ltr", place: null };
-  lay.place = aOf => {
-    const slotOf = id => {                         // bottom-up: a closed mass its footprint; an open mass max(its blob, its child masses' slots)
+  const lay = { items, kind: ttb ? "ttb" : "ltr", place: null, extent: null };
+  lay.place = (aOf, boxW, boxH) => {             // boxW x boxH = the pane's drawing box in px; the pane's breadth:depth in the tree's frame is the shape of every cloud's box. Returns the tree's extent in pane axes
+    const aspect = ttb ? boxW / boxH : boxH / boxW;
+    const sizeOf = id => {                         // bottom-up: a mass's BLOCK = its own row (dot, growing into its blob as it opens) over its child masses' cloud; a partly open mass reserves footprint + a * (open block - footprint) - the tidy tree's slot law in two dimensions
       const it = items.get(id);
-      const H = Math.max(it.kids.reduce((s2, k) => s2 + slotOf(k), 0), 2 * it.Rb, it.fp);
-      const a2 = it.par == null ? 1 : aOf(it);
-      it.H = H; it.slot = it.fp + a2 * Math.max(0, H - it.fp);
-      return it.slot;
+      it.a = it.par == null ? 1 : aOf(it);
+      it.own = it.fp + it.a * Math.max(0, 2 * it.Rb - it.fp);
+      it.Rr = it.Rb ? it.own / 2 : it.R;           // what its ring is drawn around: the blob it has opened so far, or its branch point
+      let W = it.own, D = it.own, cxo = 0;
+      if (it.kids.length) {
+        for (const k of it.kids) { sizeOf(k); }
+        it.cloud = _cmwCloud(it.kids.map(k => items.get(k)), aspect, FILL, SUBCELL, GAP, SWEEPS);
+        const x0 = Math.min(it.cloud.x0, -it.own / 2), x1 = Math.max(it.cloud.x1, it.own / 2);   // the block's breadth: the cloud and the mass's own row, about the mass's centre
+        W = x1 - x0; cxo = (x0 + x1) / 2; D = it.own + COL + it.cloud.y1;
+      } else { it.cloud = null; }
+      it.cxo = it.a * cxo;                           // the block's breadth centre, as an offset from the mass's centre (the cloud need not be symmetric about its parent): the level above places the BLOCK, the mass sits at block centre - cxo
+      it.bw = it.fp + it.a * Math.max(0, W - it.fp); it.bh = it.fp + it.a * Math.max(0, D - it.fp);
     };
-    slotOf(tree.root.id);
-    const place = (id, y) => {                     // top-down: the mass at its column, its blob's atoms spiralling around it, its child masses stacked in the next column and centred on it
+    sizeOf(tree.root.id);
+    const place = (id, b2, d2) => {                // top-down in (breadth, depth): the mass's own row centred at (b2, d2); its atoms at their blob offsets; its cloud hangs COL below, its bounding box centred on the mass; every offset scaled by the mass's openness (the bloom)
       const it = items.get(id);
-      it.x = xOf(it); it.y = y; it.a0 = y - it.H / 2; it.a1 = y + it.H / 2;
-      it.atoms.forEach((t2, i2) => { const at = items.get(t2), r2 = SPOT * Math.sqrt(i2 + 0.5), th2 = i2 * GOLD; at.x = it.x + r2 * Math.cos(th2); at.y = y + r2 * Math.sin(th2); at.a0 = at.y; at.a1 = at.y; });
-      const Hk = it.kids.reduce((s2, k) => s2 + items.get(k).slot, 0);
-      let cy = y - Hk / 2;
-      for (const k of it.kids) { const c2 = items.get(k); place(k, cy + c2.slot / 2); cy += c2.slot; }
+      it.b = b2; it.d = d2; it.a0 = b2 + it.cxo - it.bw / 2; it.a1 = b2 + it.cxo + it.bw / 2;   // the block's breadth span: centred cxo off the mass (the cloud need not be symmetric about its parent)
+      for (const t2 of it.atoms) { const at = items.get(t2); at.b = b2 + it.a * at.bx; at.d = d2 + it.a * at.by; at.a0 = at.b; at.a1 = at.b; }
+      if (it.cloud) {
+        const top = it.own / 2 + COL;                // the cloud's top line, as a depth offset from the mass's centre
+        for (const k of it.kids) { const c2 = items.get(k), p2 = it.cloud.pos.get(k); place(k, b2 + it.a * (p2[0] - c2.cxo), d2 + it.a * (top + p2[1] - c2.bh / 2 + c2.own / 2)); }   // the cloud placed the child's BLOCK; the child's own row sits at the top of its block, its centre cxo left of the block's centre; its subtree hangs inside the block below it
+      }
     };
-    place(tree.root.id, 0);
-    if (ttb) { for (const it of items.values()) { const t2 = it.x; it.x = it.y; it.y = t2; } }   // top -> bottom: the same tree, x and y swapped (a0/a1 then bound x)
+    const root = items.get(tree.root.id);
+    place(tree.root.id, 0, 0);                     // THE ROOT SITS AT THE ORIGIN, always: the tree's frame is its root, never its bounding box (centring the root's block moved the whole picture whenever an object at the cloud's edge moved - the suite's nudge law caught 1,117 objects moving for one, 2026-09-04)
+    for (const it of items.values()) { if (ttb) { it.x = it.b; it.y = it.d; } else { it.x = it.d; it.y = it.b; } }
+    const bx0 = root.cxo - root.bw / 2, bx1 = root.cxo + root.bw / 2, by0 = -root.own / 2, by1 = -root.own / 2 + root.bh;   // the tree's bounds about the origin, breadth then depth
+    return ttb ? { x0: bx0, x1: bx1, y0: by0, y1: by1 } : { x0: by0, x1: by1, y0: bx0, y1: bx1 };
   };
-  lay.place(() => 0);
+  lay.extent = (open, boxW, boxH) => lay.place(() => open ? 1 : 0, boxW, boxH);   // what the ink mode shows at rest - every mass closed ("zoom IS detail") or every mass open ("circle only", "none"): the base fit's bounds in pane axes
+  lay.place(() => 0, 1000, 400);
   return lay;
 }
 function worldEnsure() {                           // adopt the tree for THIS window: "ready" / "stale" (old picture drawable, wanted one in flight) / "computing" / "err". NO TIMERS: the land repaints and re-enters here (the pane's adoption law). The camera is NOT in this key — zoom is projection, never a data frame.
@@ -4674,27 +4730,39 @@ function worldEnsure() {                           // adopt the tree for THIS wi
 }
 function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk of the tree per paint, emitting draw items with camera-derived alphas — and the id sets the colour channel must serve (visible) and should pre-warm (about to open). A closed node accounts its whole count; an opening node's children account themselves: the walk PARTITIONS the measured atoms at every camera state (the selftest pins it).
   if (!_cmw.lay) { return null; }
-  if (!_cmw.base || _cmw.base.key !== W + "x" + H + "|" + _cmw.key) {
-    const R = _cmw.lay.rootR, F = Math.min((W - 40) / (2 * R), (H - 70) / (2 * R));
-    const nb = { key: W + "x" + H + "|" + _cmw.key, F, cx: W / 2, cy: 44 + (H - 44 - 16) / 2, W, H };
-    const ob = _cmwPrevBase;
-    if (ob && _cmwZ) {
-      const fx = ((ob.W / 2 - _cmwZ.tx) / _cmwZ.k - ob.cx) / ob.F, fy = ((ob.H / 2 - _cmwZ.ty) / _cmwZ.k - ob.cy) / ob.F;
-      _cmwZ.tx = nb.W / 2 - _cmwZ.k * (nb.cx + fx * nb.F);
-      _cmwZ.ty = nb.H / 2 - _cmwZ.k * (nb.cy + fy * nb.F);
+  const mode = ($("cmNode") || { value: "zoom" }).value;
+  const alwaysOpen = mode !== "zoom";
+  const smooth = u => { const t2 = Math.max(0, Math.min(1, u)); return t2 * t2 * (3 - 2 * t2); };
+  const bkey = W + "x" + H + "|" + (_cmw.uni || "") + "|" + (_cmw.lay.kind || "nested") + "|" + (alwaysOpen ? "open" : "rest");   // no window in the key: the fit is held while the cursor moves
+  if (!_cmw.base || _cmw.base.key !== bkey) {
+    let nb = (_cmwBaseHeld && _cmwBaseHeld.key === bkey) ? _cmwBaseHeld : null;
+    if (!nb) {
+      const R0 = _cmw.lay.rootR || 0;
+      const fitOf = b2 => Math.min((W - 40) / Math.max(1e-9, b2.x1 - b2.x0), (H - 70) / Math.max(1e-9, b2.y1 - b2.y0));
+      let bnd = _cmw.lay.extent ? _cmw.lay.extent(alwaysOpen, W - 40, H - 70) : { x0: -R0, x1: R0, y0: -R0, y1: R0 };
+      let F = fitOf(bnd);
+      if (_cmw.lay.extent && !alwaysOpen) {        // a big mass's dot can already be past R1 at the closed fit, and this layout grows as it opens - so the rest fit is the FIXED POINT of (fit -> what opens at that fit -> its bounds -> fit): damped steps, then a last conservative step (a smaller fit opens less, so the tree at that fit is inside the pane)
+        const extAt = F2 => _cmw.lay.place(it2 => smooth((it2.R * F2 - WT_R1) / (WT_R2 - WT_R1)), W - 40, H - 70);
+        for (let i2 = 0; i2 < 4; i2++) { F = Math.sqrt(F * fitOf(extAt(F))); }
+        bnd = extAt(F); F = Math.min(F, fitOf(bnd));
+      }
+      nb = { key: bkey, F, cx: W / 2 - F * (bnd.x0 + bnd.x1) / 2, cy: 44 + (H - 44 - 16) / 2 - F * (bnd.y0 + bnd.y1) / 2, W, H };   // the tree's bounds centred in the pane AT THIS MOMENT; the origin (the root) then stays where it is while the cursor moves
     }
-    _cmw.base = nb; _cmwPrevBase = nb;
+    const ob = _cmwPrevBase;
+    if (ob && _cmwZ && ob !== nb) {                // the invariant point is the CONTENT centre (cx, cy - the layout origin at the fit), not the pane's geometric centre: with (W/2, H/2) a base change with a different F moved the tree by 14 * (F_new / F_old - 1) px (the header offset), invisible while F only changed on resize, -12.5px when the ink-mode switch changed the fit 10x (2026-09-03: 11 objects of the open tree outside the pane at k = 1)
+      const fx = ((ob.cx - _cmwZ.tx) / _cmwZ.k - ob.cx) / ob.F, fy = ((ob.cy - _cmwZ.ty) / _cmwZ.k - ob.cy) / ob.F;
+      _cmwZ.tx = nb.cx - _cmwZ.k * (nb.cx + fx * nb.F);
+      _cmwZ.ty = nb.cy - _cmwZ.k * (nb.cy + fy * nb.F);
+    }
+    _cmw.base = nb; _cmwPrevBase = nb; _cmwBaseHeld = nb;
   }
   const B = _cmw.base, Z = _cmwZ;
   const px = it => B.cx + it.x * B.F, py = it => B.cy + it.y * B.F, pr = it => it.R * B.F;
   const dots = [], rings = [], edges = [], ids = new Set(), pref = new Set();
   let accounted = 0;
-  const smooth = u => { const t2 = Math.max(0, Math.min(1, u)); return t2 * t2 * (3 - 2 * t2); };
-  const mode = ($("cmNode") || { value: "zoom" }).value;
-  const alwaysOpen = mode !== "zoom";
   const tidy = _cmw.lay.kind === "ltr" || _cmw.lay.kind === "ttb", treeL = _cmw.lay.kind === "tree" || tidy, radial = _cmw.lay.kind === "tree", links = [];   // TREE: branches parent -> child are the structure's ink; the radial keys its level of detail on the room a wedge gives its children, the tidy tree on the closed dot (like nested)
   const R1 = radial ? WT_A1 : WT_R1, R2 = radial ? WT_A2 : WT_R2;
-  if (tidy) { _cmw.lay.place(it2 => alwaysOpen ? 1 : smooth((it2.R * B.F * Z.k - R1) / (R2 - R1))); }   // the tidy tree of THIS paint's cut: slots from the same cross-fade the ink uses
+  if (tidy) { _cmw.lay.place(it2 => alwaysOpen ? 1 : smooth((it2.R * B.F * Z.k - R1) / (R2 - R1)), W - 40, H - 70); }   // the tidy tree of THIS paint's cut: blocks from the same cross-fade the ink uses, rows to the pane's shape
   const walk = (nd, vis) => {
     const it = _cmw.lay.items.get(nd.id);
     if (!it) { return; }
@@ -6072,6 +6140,9 @@ async function boot() {
   } catch (e) { /* watchlist offline -> S&P still fully usable */ }
   if (new URLSearchParams(location.search).has("selftest")) {   // /?selftest=1 -> smoke suite (globals + watchlist extras loaded now)
     const st = document.createElement("script"); st.src = "selftest.js?v=" + Date.now(); document.body.appendChild(st);
+  }
+  if (new URLSearchParams(location.search).has("study")) {      // /?study=1 -> the continuity study of the co-move pane (study.js: __study.run)
+    const sy = document.createElement("script"); sy.src = "study.js?v=" + Date.now(); document.body.appendChild(sy);
   }
   if (new URLSearchParams(location.search).has("parity")) {     // /?parity=1 -> server-derivation parity
     const pt = document.createElement("script"); pt.src = "parity.js?v=" + Date.now(); document.body.appendChild(pt);
