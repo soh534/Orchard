@@ -37,6 +37,8 @@
   const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
   const range = () => $("stockRange").textContent;
+  const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
+  const sortOn = () => $("sortGroups").checked, setSort = on => { if ($("sortGroups").checked !== on) { $("sortGroups").click(); } };   // sort groups (replaced cluster tiling, 2026-09-05)
   const step = async (name, fn) => { try { await fn(); } catch (e) { log(false, name, e.message || e); } };
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
@@ -66,7 +68,8 @@
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
-  if ($("sizeEven").checked) { click($("sizeEven")); }   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
+  if (rankOn()) { setRank(false); }
+  if (sortOn()) { setSort(false); }                  // deterministic baseline: groups as grouped   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
   if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
   if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
@@ -535,13 +538,14 @@
     const bs = $("bktStart"), be = $("bktEnd"), wasBs = bs.value, wasBe = be.value;
     if (!panelOpen) { click($("dockStrat")); paint(); }
     sl.value = Math.floor(dates.length * 0.55); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
-    const parked = sl.value, fullRange = sl.min === "0" && +sl.max === dates.length - 1;
+    const ownRange = () => { const r2 = cursorRange("map"); return +sl.min === r2.lo && +sl.max === r2.hi; };   // THE MAP'S RANGE IS ITS OWN WINDOWS' (cursorRange, 2026-09-04) - never the strategy's window; before the range law it was the whole calendar
+    const parked = sl.value, fullRange = ownRange();
     $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const afterPick = sl.value, rangeAfterPick = sl.min === "0" && +sl.max === dates.length - 1;
+    const afterPick = sl.value, rangeAfterPick = ownRange();
     bs.value = Math.min(+bs.max - 300, +bs.value + 300); bs.dispatchEvent(new Event("input", { bubbles: true })); bs.dispatchEvent(new Event("change", { bubbles: true })); paint();
     const afterStart = sl.value;
     be.value = Math.max(+be.min + 50, +be.value - 700); be.dispatchEvent(new Event("input", { bubbles: true })); be.dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const afterEnd = sl.value, rangeAfterEnd = sl.min === "0" && +sl.max === dates.length - 1;
+    const afterEnd = sl.value, rangeAfterEnd = ownRange();
     // the reverse direction, pinned in the same breath: moving the MAP must not move the panel's window
     const bsBefore = bs.value, beBefore = be.value;
     sl.value = Math.max(0, +sl.value - 40); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
@@ -794,60 +798,6 @@
     log(ok, "earnLine: gap/loss/mix/guidance/none all explained", ok ? "5 rigged records exact" : ("gap=" + gap.slice(0, 60) + " | loss=" + loss.slice(0, 40) + " | mix=" + mix.slice(0, 40) + " | guid=" + guid.slice(0, 80) + " | none=" + none.slice(0, 40)));
   });
 
-  // 15i — ÷ cluster (PIT) through the REAL select: the SERVED own series lands and draws as a closes-only LINE
-  // (never candles: a residual has no intrabar truth), the header badge names the lens with its facts (β · peers
-  // @ vintage date), the crosshair discloses the peer vintage in force at the hovered bar, and PANNING cannot
-  // change a value: the browser holds ONE served series per (ticker, res, lens) — moving the window re-reads the
-  // same entry (same object, same numbers), it never re-asks per window. (Causality — no bar sees its future, the
-  // rolling fit strictly past — is the SERVER's property now, pinned by construction in `python viz/comove.py`:
-  // peers flat => the residual IS the stock; stock == 2x peers => beta 2 / residual 0; the flat-path rigs.)
-  await step("÷cluster (PIT): served line, badge, crosshair, pan-stable", async () => {
-    const wasOwn = $("ownMode").value, wasView = stockView ? { a: stockView.a, b: stockView.b } : null;
-    const wasSel = selectedTicker;                               // LEAVE AS FOUND: charting a different name here left the Fundamentals check fetching
-    let tk = selectedTicker || _shownStock;                      // uncached XBRL for a stock the suite never opened, so its memo legitimately rebuilt
-    if (!tk || !INSTR[tk] || INSTR[tk].synth || INSTR[tk].extra) {   // every render and it failed twice. earlier checks (sectors view) clear the selection — and a WATCHLIST EXTRA (a non-S&P name like AAOI) inherited from a chip-click check has no ÷cluster lens: the check owns its subject, an S&P member —
-      const cand = stocks.find(x => x.first === 0);            // open one through the REAL search box rather than assuming, and pick a FULL-HISTORY member (first = the record's first day, metadata)
-      if (cand) {
-        $("search").value = cand.t;
-        $("search").dispatchEvent(new Event("input", { bubbles: true }));
-        $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-        paint(); tk = selectedTicker || cand.t;
-      }
-    }
-    if ($("stockInterval").value !== "1D") { $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change", { bubbles: true })); paint(); }   // a daily-family view: the lens applies (intraday parks it, by design)
-    $("ownMode").value = "rclu"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
-    const ekey = () => _candleS.key(tk, "1D", undefined, undefined, undefined, "rclu");
-    await until(() => { const e = _candleS.map[ekey()]; return e && !e.loading; }, 90000);   // the vintage grid is a one-time server cost (disk-cached), then the lens is ~0.2s
-    paint();
-    const e0 = _candleS.map[ekey()];
-    let ok = false, note = "no served entry";
-    if (e0 && e0.err) { note = "server: " + e0.err; }
-    else if (e0 && e0.own && e0.own.none) { note = "lens undefined for " + tk + ": " + e0.own.none; }
-    else if (e0 && e0.candles && e0.candles.length) {
-      const bv = _shownBv, isLine = !!(bv && bv.src === e0 && bv.h.every(v => v == null) && bv.c.some(v => v != null));   // the pane draws THIS entry, closes only
-      const badge = $("stockTk").textContent, badgeOk = /cluster \(PIT/.test(badge) && /peers @/.test(badge) && /own moves/.test(badge);
-      const pc = $("priceChart"), r = pc.getBoundingClientRect();
-      pc.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width * 0.6, clientY: r.top + r.height * 0.5 }));
-      const hov = ($("tip").innerHTML || ""), hovOk = /peers @/.test(hov) && /β/.test(hov);   // the crosshair names the vintage in force + the beta fitted from its past
-      pc.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true, view: window }));
-      const dis = e0.candles.filter(c => c.di % 400 === 0).map(c => c.di), snap0 = dis.map(di => e0.candles.find(c => c.di === di).c.toPrecision(17)).join("|");
-      let panOk = true;
-      for (const v of [{ a: 0, b: 300 }, { a: 900, b: 1100 }, { a: dates.length - 40, b: dates.length - 1 }, { a: 1500, b: 2100 }]) {
-        stockView = { a: v.a, b: v.b }; _stockKey = ""; paint();
-        const e1 = _candleS.map[ekey()];
-        const snap1 = e1 && e1.candles ? dis.map(di => { const c = e1.candles.find(x => x.di === di); return c ? c.c.toPrecision(17) : "n"; }).join("|") : "gone";
-        if (e1 !== e0 || snap1 !== snap0 || !_shownBv || _shownBv.src !== e0) { panOk = false; }
-      }
-      ok = isLine && badgeOk && hovOk && panOk;
-      note = "line=" + isLine + " · badge=" + badgeOk + " (" + (badge.match(/÷ [^·]*·[^·]*/) || [""])[0].trim().slice(0, 40) + ") · crosshair=" + hovOk + " · pan-stable over 4 windows=" + panOk + " · " + e0.candles.length + " served bars, " + (e0.own.pit ? e0.own.pit.vints.length + " vintages from " + dates[e0.own.pit.first] : "");
-    }
-    if (wasView) { stockView = wasView; }
-    $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
-    if (selectedTicker !== wasSel) { selectedTicker = wasSel; _stockKey = ""; }   // put the chart back on whatever the run had open
-    paint();
-    log(ok, "÷cluster (PIT): served line, badge, crosshair, pan-stable", note);
-  });
-
   // 15i3 — ÷ lenses are CLOSES-ONLY series (o/h/l null by design: a residual has no honest intrabar extremes).
   // Every overlay that reads intrabar range must therefore cope, or it derefs null and takes the entire draw
   // down with it (this shipped in ea2be8e: coil + ANY ÷ lens threw and left the chart blank; the suite was
@@ -893,7 +843,7 @@
     for (const id of boxes) { if ($(id) && $(id).checked !== wasBox[id]) { click($(id)); } }
     $("ownMode").value = wasOwn; $("ownMode").dispatchEvent(new Event("change", { bubbles: true }));
     selectedTicker = wasSel; _dockOpen.chart = wasChart; _stockKey = ""; paint();
-    const ok = !bad.length && !errs2.length && served >= 3;
+    const ok = !bad.length && !errs2.length && served >= 2;   // the two served lenses (SPY, pairwise): the PIT cluster lens retired with the old method (2026-09-04); the tree's ÷circle lens is the next job
     log(ok, "÷ lenses: every overlay draws on every served lens",
         ok ? opts.length + " lenses × " + boxes.length + " overlays clean · " + served + " served series drawn as lines, badges named" + (served < opts.length ? " (" + (opts.length - served) + " undefined for " + tkL + ", said so)" : "")
            : (bad.join(" · ") || "uncaught: " + errs2[0]).slice(0, 96));
@@ -958,7 +908,7 @@
   // 15f — Co-move: open via the REAL dock button; the pane must front, compute, and start drawing.
   // Bounded and tolerant of slow machines: settling with nodes on screen already proves the pipeline
   // (compute -> cluster -> layout -> draw); full settle is not awaited.
-  await step("co-move pane: the S&P 500 universe lands and draws under the one method", async () => {
+  await step("clustering pane: the S&P 500 universe lands and draws under the one method", async () => {
     const was = _dockOpen.comove, wasU = $("cmUniverse").value;
     if (!was) { click($("dockComove")); paint(); }
     $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input"));
@@ -981,7 +931,7 @@
     }
     $("cmUniverse").value = wasU; $("cmUniverse").dispatchEvent(new Event("input"));
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
-    log(ok && structOk, "co-move pane: the S&P 500 universe lands and draws under the one method", note);
+    log(ok && structOk, "clustering pane: the S&P 500 universe lands and draws under the one method", note);
   });
 
   // the co-move pane should naturally control the level of detail"). Asserts: the camera's cut PARTITIONS
@@ -989,7 +939,7 @@
   // through their children - the tiling law at world grain); deeper zoom opens MORE rings; the S&P-only
   // controls hide (cut/name/colour-metric) while the colour window stays; scene ownership holds both
   // directions; and switching back restores the S&P strategy untouched.
-  await step("co-move pane: world strategy — camera cut partitions, conjured controls", async () => {
+  await step("clustering pane: world strategy — camera cut partitions, conjured controls", async () => {
     const was = _dockOpen.comove, was2 = $("cmUniverse").value, zWas = { ..._cmwZ }, mWas = $("cmNode").value, lWas = $("cmLayout").value;
     if (!was) { click($("dockComove")); paint(); }
     $("cmNode").value = "zoom";                    // the ring-growth law below assumes "one node until zoomed"; a saved view may carry another cluster-node mode (first run after the checkbox shipped: rings 0→0 under a persisted probe state)
@@ -1065,7 +1015,7 @@
       backOk = _cmw.uni === was2 && $("comovemap").querySelectorAll("circle.wnode").length > 0;
       notes.push("back to " + was2 + ": " + (backOk ? "painted" : "NO FRAME")); }
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
-    log(ok && lawOk && cjOk && gateOk && backOk, "co-move pane: world strategy — camera cut partitions, conjured controls",
+    log(ok && lawOk && cjOk && gateOk && backOk, "clustering pane: world strategy — camera cut partitions, conjured controls",
         (ok ? "" : "no world frame in 180s · ") + notes.join(" · ") + " · " + Math.round((Date.now() - t0w) / 1000) + "s");
   });
 
@@ -1196,6 +1146,104 @@
     log(okA && okT && okOff && okSp, "macro marks: family strokes on the macro atoms, ticks on the masses that hold them, swept under S&P", notes.join(" · ") + " · " + Math.round((Date.now() - t0m) / 1000) + "s");
   });
 
+  // function of its consumer's windows - N-1 sessions of history before it for a trailing window of N, M after it for a
+  // forward window of M - carried by the range input's own min/max, so every mover is clamped by the control. Pane: a
+  // 1-year clustering window and a +1 month return window; frozen with "since freeze": a session after the freeze date,
+  // the structure no longer binding. Map: a 1-year tiling window and a +3 months colour offset (sector grouping: no
+  // clustering job). Steps past either end stay put; the tooltip names both dates.
+  await step("cursor bounds: each cursor's range is its consumer's windows, steps stop at the ends", async () => {
+    const was = { comove: _dockOpen.comove, cmPeriod: $("cmPeriod").value, cmColorWin: $("cmColorWin").value, cmSlider: $("cmSlider").value, slider: $("slider").value, tileWindow: $("tileWindow").value, colorOffset: $("colorOffset").value, mapGroup: $("mapGroup").value, sizeMetric: $("sizeMetric").value, freeze: $("cmFreeze").checked, freezeAt: $("cmFreezeAt").value, sync: $("syncWin").checked };
+    let notes = [], okP = false, okF = false, okM = false;
+    const t0b = Date.now(), last = dates.length - 1;
+    try {
+      if (!was.comove) { click($("dockComove")); paint(); }
+      $("syncWin").checked = false;                // each cursor on its own for the measurement
+      if (was.freeze) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
+      $("cmPeriod").value = "252"; $("cmPeriod").dispatchEvent(new Event("input"));
+      $("cmColorWin").value = "21"; $("cmColorWin").dispatchEvent(new Event("input"));
+      drawComoveView();
+      const cs = $("cmSlider"), pr = cursorRange("pane");
+      cs.value = 0; cs.dispatchEvent(new Event("input")); drawComoveView();
+      const lo1 = +cs.value;
+      cs.value = last; cs.dispatchEvent(new Event("input")); drawComoveView();
+      const hi1 = +cs.value;
+      cmStepBy(1); const hi2 = +cs.value;          // a step past the end stays
+      okP = +cs.min === 251 && +cs.max === last - 21 && pr.lo === 251 && pr.hi === last - 21 && lo1 === 251 && hi1 === last - 21 && hi2 === last - 21 && cs.title.indexOf(dates[251]) >= 0 && cs.title.indexOf(dates[last - 21]) >= 0;
+      notes.push("pane 1y clustering + +1 month return: range " + cs.min + ".." + cs.max + " (want 251.." + (last - 21) + ") · set 0 -> " + lo1 + " · set last -> " + hi1 + " · step past the end -> " + hi2 + " · tooltip " + (cs.title.indexOf(dates[251]) >= 0 ? "names both dates" : "MISSING"));
+      // frozen + since freeze: the structure no longer binds (min = the session after the freeze date), the return window is the freeze one (max = last)
+      const c0 = +cs.value;
+      $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
+      $("cmColorWin").value = "freeze"; $("cmColorWin").dispatchEvent(new Event("input")); drawComoveView();
+      const fr = cursorRange("pane");
+      okF = fr.lo === c0 + 1 && fr.hi === last && +cs.min === c0 + 1 && +cs.max === last && +cs.value === c0 + 1;
+      notes.push("frozen at " + dates[c0] + " with since-freeze: range " + cs.min + ".." + cs.max + " (want " + (c0 + 1) + ".." + last + "), cursor " + cs.value);
+      $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input"));
+      // map: 1y tiling window + a +3 months colour offset under the sector grouping
+      $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
+      $("sizeMetric").value = "return";        // a WINDOWED tiling metric: a point-in-time one (market cap, the default) consumes no tiling window, so that window cannot bind - the conjuring law, and the range law agrees
+      $("tileWindow").value = "252"; $("colorOffset").value = "63"; render(); paint();
+      const sl = $("slider"), mr = cursorRange("map");
+      sl.value = 0; render(); const mlo = +sl.value;
+      sl.value = last; render(); const mhi = +sl.value;
+      $("fwd").click(); const mhi2 = +sl.value;   // the map's own step button (the suite's step() is the step RUNNER)
+      okM = mr.lo >= 251 && mr.hi === last - 63 && +sl.max === last - 63 && mlo === +sl.min && mhi === last - 63 && mhi2 === last - 63;
+      notes.push("map 1y tiling + +3 months colour: range " + sl.min + ".." + sl.max + " (want >=251.." + (last - 63) + ") · set 0 -> " + mlo + " · set last -> " + mhi + " · step past the end -> " + mhi2);
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      $("cmFreeze").checked = was.freeze; $("cmFreezeAt").value = was.freezeAt; cmFreezeOption(was.freeze, was.freezeAt);
+      $("cmPeriod").value = was.cmPeriod; $("cmPeriod").dispatchEvent(new Event("input")); $("cmColorWin").value = was.cmColorWin;
+      $("sizeMetric").value = was.sizeMetric; $("tileWindow").value = was.tileWindow; $("colorOffset").value = was.colorOffset; $("mapGroup").value = was.mapGroup; $("mapGroup").dispatchEvent(new Event("input"));
+      $("syncWin").checked = was.sync;
+      render();                                    // ranges back to the inherited windows before the cursors are put back
+      $("slider").value = was.slider; $("cmSlider").value = was.cmSlider; $("cmSlider").dispatchEvent(new Event("input"));
+      if (!was.comove) { click($("dockComove")); paint(); }
+      render();
+    }
+    log(okP && okF && okM, "cursor bounds: each cursor's range is its consumer's windows, steps stop at the ends", notes.join(" · ") + " · " + Math.round((Date.now() - t0b) / 1000) + "s");
+  });
+
+  // Freeze at the landed frame, step the pane's cursor back one step: the SAME tree stays adopted, every position is
+  // identical, the header says "clusters as of <date>", and the colour signature is the NEW cursor's. Unfreeze: the
+  // cursor's own tree is adopted (its window ends at the cursor).
+  await step("freeze clusters: the tree and every position stay while the cursor moves, colours follow the cursor; unfreeze adopts the cursor's tree", async () => {
+    const was = _dockOpen.comove, wasU = $("cmUniverse").value, wasS = $("cmSlider").value, wasF = $("cmFreeze").checked, wasFa = $("cmFreezeAt").value, wasCW = $("cmColorWin").value, zWas = { ..._cmwZ };
+    let notes = [], okPin = false, okPos = false, okCol = false, okHdr = false, okBack = false;
+    const t0f = Date.now();
+    try {
+      if (!was) { click($("dockComove")); paint(); }
+      if (wasF) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input")); }
+      $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("input"));
+      _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0;
+      const landed = async (wb, ms) => { const t1 = Date.now(); while (Date.now() - t1 < ms) { drawComoveView(); if (_cmw.uni === "world" && _cmw.wb === wb && paneFrameReady() && _cmvShown && String(_cmvShown.sig).indexOf("|" + wb + "|") > 0 && !(_cmwColor(_cmw.vis.ids).loading)) { return true; } await new Promise(r => setTimeout(r, 300)); } return false; };
+      const cur0 = +$("cmSlider").value;
+      if (!(await landed(cur0, 120000))) { notes.push("the cursor's frame never landed"); }
+      const treeKey0 = _cmw.key, snap = () => { const m2 = new Map(); for (const it of _cmw.lay.items.values()) { m2.set(it.id, [it.x, it.y]); } return m2; }, pos0 = snap(), csig0 = _cmwColor(_cmw.vis.ids).sig;
+      $("cmFreeze").checked = true; $("cmFreeze").dispatchEvent(new Event("input"));
+      const step2 = +$("cmStep").value || 5, cur1 = Math.max(0, cur0 - step2);
+      $("cmSlider").value = cur1; $("cmSlider").dispatchEvent(new Event("input"));
+      const t2 = Date.now(); let coloured = false;
+      while (Date.now() - t2 < 120000) { drawComoveView(); const c2 = _cmwColor(_cmw.vis.ids); if (_cmw.key === treeKey0 && paneFrameReady() && !c2.loading && c2.sig !== csig0 && _cmvShown && String(_cmvShown.sig).indexOf(c2.sig) > 0) { coloured = true; break; } await new Promise(r => setTimeout(r, 300)); }
+      okPin = _cmw.key === treeKey0 && _cmw.wb === cur0 && +$("cmSlider").value === cur1;   // the structure stayed at the freeze date while the cursor moved
+      let moved = 0; for (const [id2, p2] of pos0) { const q2 = _cmw.lay.items.get(id2); if (!q2 || Math.hypot(q2.x - p2[0], q2.y - p2[1]) > 1e-9) { moved += 1; } }
+      okPos = moved === 0 && _cmw.lay.items.size === pos0.size;
+      okCol = coloured;
+      const hdr = (document.querySelector("#comovemap g.cm-hdr text") || { textContent: "" }).textContent;
+      okHdr = hdr.indexOf("clusters as of " + dates[cur0]) >= 0;
+      notes.push("frozen at " + dates[cur0] + ", cursor to " + dates[cur1] + ": tree key " + (okPin ? "kept" : "CHANGED") + " · positions moved " + moved + "/" + pos0.size + " · colours " + (coloured ? "re-landed for the cursor" : "did NOT change") + " · header " + (okHdr ? "says the freeze date" : "MISSING: " + hdr.slice(0, 80)));
+      $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input"));
+      okBack = await landed(cur1, 120000);
+      notes.push("unfrozen: " + (okBack ? "the cursor's own tree adopted (" + dates[cur1] + ")" : "the cursor's tree never landed"));
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      $("cmFreeze").checked = wasF; $("cmFreezeAt").value = wasFa; cmFreezeOption(wasF, wasFa); $("cmColorWin").value = wasCW;
+      $("cmUniverse").value = wasU; $("cmUniverse").dispatchEvent(new Event("input"));
+      $("cmSlider").value = wasS; $("cmSlider").dispatchEvent(new Event("input")); Object.assign(_cmwZ, zWas);
+      if (!was) { click($("dockComove")); paint(); }
+      render();
+    }
+    log(okPin && okPos && okCol && okHdr && okBack, "freeze clusters: structure pinned, positions identical, colours follow the cursor, unfreeze re-adopts", notes.join(" · ") + " · " + Math.round((Date.now() - t0f) / 1000) + "s");
+  });
+
   // their parent's wedge, branches parent -> child. Asserts the geometry law on every item (further out than
   // its parent, inside its parent's wedge), the partition, one branch per revealed child under "circle only",
   // no glue chords, the three modes' meaning ("none" = no ink; "zoom" at rest = closed dots, partition kept),
@@ -1309,37 +1357,287 @@
     log(okG && okB && okM && okBack, "tree layout: children outward inside their parent's wedge, branches when open, modes keep their meaning", notes.join(" · ") + " · " + Math.round((Date.now() - t0t) / 1000) + "s");
   });
 
-  // 15g — empirical-subsector treemap: the REAL chip toggles cluster dividers inside the GICS
-  // sectors. Asserts the nesting exists (depth-2 "group" headers), that no tile was lost to the
-  // regrouping (leaf count identical — a partition must conserve its members), and that the flag
-  // reaches the save payload (the fund lesson). Waits passively for the async clustering (15f lesson).
-  await step("treemap: co-move subsector dividers", async () => {
-    const leaves0 = document.querySelectorAll("#map .leaf").length;
-    $("mapGroup").value = "cluster"; $("mapGroup").dispatchEvent(new Event("input")); paint();   // the REAL control: the labeled `group` select in the top bar (the corner-chip v1 "disqualified as a ui" — invisible on busy tiles)
-    const headCount = () => [...$("map").querySelectorAll("text")].map(t => t.querySelector("tspan"))   // read the label TSPAN: the header <text> also carries a <title>, so textContent never ends with "group"
-      .filter(s => s && (/ group$/.test(s.textContent.trim()) || /^other$/.test(s.textContent.trim()))).length;
-    let heads = 0;
-    const t0g = Date.now();
-    while (Date.now() - t0g < 120000) {            // PASSIVE: the compute repaints via its own callback; paint() here would slow the thing it waits for
-      heads = headCount();
-      if (heads > 3) { break; }
-      await new Promise(r => setTimeout(r, 500));
-    }
-    const leaves1 = document.querySelectorAll("#map .leaf").length;
-    saveView();                                    // the VIEW_IDS mechanism must carry the select's value
-    let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY)).mapGroup; } catch (e) {}
+  // treemap"; one clustering algorithm, the treemap draws it). Through the REAL group select. Asserts:
+  // (a) the partition CONSERVES the universe — every name drawn under sectors is drawn under the tree exactly once,
+  //     as a tile or inside ONE collapsed mass (a mass with no room draws as one tile; its members stay in the
+  //     hierarchy), and nothing is invented; a name on the day's list that the window's tree never held sits in the
+  // (b) NESTING — every tile lies inside every ancestor's box, every mass's header inside its own box;
+  // (c) the collapse law (AREA IS DETAIL) — an open mass is at least 22px both ways, a collapsed one is under it in one;
+  // (d) "other" exists exactly when the root has loose atoms, holds exactly them, and is never scored;
+  // (e) the map's adopted tree IS the pane store's entry for the same window and universe (agreement by construction);
+  // (f) the cursor's legal range includes the clustering window;
+  // (g) the legend counts what the frame shows; the saved view carries the select; sectors restore cleanly.
+  await step("treemap: the tree nests, conserves the universe, collapses by room", async () => {
+    const wasG = $("mapGroup").value, wasT = sortOn(), wasE = rankOn();
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }   // the map gets its room (the 2026-08-29 precedent): the collapse law is about ROOM, so the measurement owns the pane; restored after
+    panelOpen = false; _dockKey = "";
+    if (rankOn()) { setRank(false); }
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-    await awaitFrame(() => mapStamp("group") === "sector", 8000);   // the sector /derive is async and the kept CLUSTER frame still shows headers — wait for the resolved sector frame, or `off` false-fails on the stale one
-    const off = document.querySelectorAll("#map .leaf").length === leaves0 && headCount() === 0;
-    log(heads > 3 && leaves1 === leaves0 && saved === "cluster" && off, "treemap: co-move subsector dividers",
-        heads + " group headers · leaves " + leaves0 + "→" + leaves1 + " (conserved=" + (leaves1 === leaves0) + ") · saved=" + saved + " · off restores=" + off);
+    await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 8000);
+    const tk = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t);
+    const sec = new Set(tk());
+    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); setSort(false); paint();
+    await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("text.sub-label").length > 0, 120000);   // PASSIVE: the tree is server-computed (disk-cached after the first ask); the land repaints
+    paint();
+    const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
+    const tiles = leaves.filter(d => d.data.row), nodeTiles = leaves.filter(d => !d.data.row && d.data.nd);
+    const rootD = leaves.length ? leaves[0].ancestors().pop() : null, top = rootD ? (rootD.children || []) : [];
+    const shown = new Set(tiles.map(d => d.data.row.s.t));
+    const inside = new Set(); for (const d of nodeTiles) { for (const L of d.leaves()) { if (L.data.row && sec.has(L.data.row.s.t)) { inside.add(L.data.row.s.t); } } }
+    const twice = [...shown].filter(t => inside.has(t)).length;   // a name is drawn ONCE: as a tile or inside one collapsed mass
+    const all = new Set([...shown, ...inside]);
+    const conserved = sec.size > 50 && all.size === sec.size && [...sec].every(t => all.has(t)) && twice === 0;
+    const eps = 0.51;
+    const inBox = (d, a2) => d.x0 >= a2.x0 - eps && d.x1 <= a2.x1 + eps && d.y0 >= a2.y0 - eps && d.y1 <= a2.y1 + eps;
+    let nested = true; for (const d of leaves) { for (let a2 = d.parent; a2 && a2.depth >= 1; a2 = a2.parent) { if (!inBox(d, a2)) { nested = false; } } }
+    const hdrs = [...$("map").querySelectorAll("text.sector-label, text.sub-label")].map(t => ({ t, d: d3.select(t).datum() })).filter(h => h.d);
+    const hdrIn = hdrs.filter(h => h.d.data.nd).every(h => +h.t.getAttribute("x") >= h.d.x0 && +h.t.getAttribute("x") <= h.d.x1 && +h.t.getAttribute("y") >= h.d.y0 && +h.t.getAttribute("y") <= h.d.y1);
+    const overWide = hdrs.filter(h => h.t.textContent.trim() && h.t.getComputedTextLength() > (h.d.x1 - h.d.x0) - 7 + 0.5).length;   // THE FIT LAW (2026-09-05: the fit is computed off-DOM now): no header's rendered text is wider than its box's room - the browser's own measurement, once per header, is the judge here
+    const fitOk = overWide === 0;
+    const collSet = new Set(nodeTiles), underColl = d => { for (let a2 = d.parent; a2; a2 = a2.parent) { if (collSet.has(a2)) { return true; } } return false; };
+    const masses = rootD ? rootD.descendants().filter(d => d.data.nd) : [], openM = masses.filter(d => !collSet.has(d) && !underColl(d));
+    const openOk = openM.length > 0 && openM.every(d => (d.x1 - d.x0) >= 22 && (d.y1 - d.y0) >= 22);
+    const collOk = nodeTiles.every(d => (d.x1 - d.x0) < 22 || (d.y1 - d.y0) < 22);
+    const wm = comoveWindow("map"), uSet2 = $("mapUniverse").value, ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, uSet2)];
+    const held = new Set(); const walk = nd => { for (const t2 of (nd.atoms || [])) { held.add(t2); } for (const c2 of (nd.children || [])) { walk(c2); } }; if (ent && ent.root) { walk(ent.root); }
+    const rootAtoms = ent && ent.root ? (ent.root.atoms || []).filter(t2 => sec.has(t2)) : [], notHeld = [...sec].filter(t2 => !held.has(t2));
+    const contLeaves = c2 => c2.leaves().filter(L => L.data.row && sec.has(L.data.row.s.t)).length;
+    const other = top.find(c2 => c2.data.name === "other"), cont = top.find(c2 => c2.data.name === "not in the tree");
+    const otherOk = rootAtoms.length ? (!!other && other.data.scoreV == null && contLeaves(other) === rootAtoms.length) : !other;
+    const contOk = notHeld.length ? (!!cont && cont.data.scoreV == null && contLeaves(cont) === notHeld.length) : !cont;
+    const agree = !!ent && !ent.loading && !!ent.root && _mapTree.key === wm.key + "|" + uSet2;
+    const rootMasses = top.filter(c2 => c2.data.nd).length, subs = hdrs.filter(h => h.d.depth >= 2).length;
+    const rangeOk = cursorRange("map").lo >= (+$("cmWindow").value || 126) - 1;
+    const leg = $("legClu").textContent, legN = +((leg.match(/(\d+) masses at the root/) || [])[1]), legC = +((leg.match(/(\d+) mass(?:es)? too small to open/) || [, 0])[1]), legH = +((leg.match(/(\d+) names? not in the tree/) || [, 0])[1]);
+    const legOk = /^clusters · /.test(leg) && legN === rootMasses && legC === nodeTiles.length && legH === notHeld.length;
+    // filtered every g.leaf by its row, and a collapsed mass's tile has none). Through the REAL search box: the object that SHOWS
+    // the name pulses - its own tile, or the collapsed mass holding it, said in the status (the pane's "its mass flickers" law).
+    const errsP = [], onErrP = e => errsP.push(String(e.message || e.error).slice(0, 80));
+    window.addEventListener("error", onErrP);
+    const selWasP = selectedTicker, enter = () => $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const insideL = nodeTiles.length ? nodeTiles[0].leaves().find(L => L.data.row) : null, insideName = insideL ? insideL.data.row.s.t : "";
+    let massPulse = !nodeTiles.length, massSaid = !nodeTiles.length;
+    if (insideName) {
+      $("search").value = insideName; enter();
+      const g2 = [...$("map").querySelectorAll("g.nodeleaf")].find(g => d3.select(g).datum().leaves().some(L => L.data.row && L.data.row.s.t === insideName));
+      massPulse = !!g2 && g2.querySelector("rect").getAttribute("stroke") === "#fff";
+      massSaid = new RegExp(insideName + " sits inside .* collapsed at this pane size").test($("status").textContent);
+    }
+    const tileName = tiles.length ? tiles[0].data.row.s.t : "";
+    $("search").value = tileName; enter();
+    const gT = [...$("map").querySelectorAll("g.leaf")].find(g => { const d2 = d3.select(g).datum(); return d2 && d2.data.row && d2.data.row.s.t === tileName; });
+    const tilePulse = !!gT && gT.querySelector("rect").getAttribute("stroke") === "#fff";
+    window.removeEventListener("error", onErrP);
+    $("search").value = ""; selectedTicker = selWasP; _stockKey = "";
+    const pointOk = !errsP.length && massPulse && massSaid && tilePulse;
+    // under the clusters grouping AND when the drawn frame has names not in the tree; unchecked (a REAL click), the container's
+    // tiles leave the map and nothing else moves, the legend still counts them and says hidden, a search for one says hidden
+    // rather than "not on the map"; re-checked, they return. Under sectors the control does not exist.
+    const drawnSet = () => { const d3s = new Set(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (!d2) { continue; } if (d2.data.row) { d3s.add(d2.data.row.s.t); } else { for (const L of d2.leaves()) { if (L.data.row) { d3s.add(L.data.row.s.t); } } } } return d3s; };
+    const hasCont = () => [...$("map").querySelectorAll("text.sector-label")].some(t => { const d2 = d3.select(t).datum(); return d2 && d2.data.name === "not in the tree"; });
+    const boxWas = $("mapUnheld").checked, shownWith = $("unheldGrp").style.display !== "none";
+    const conjured = notHeld.length ? shownWith : !shownWith;
+    let hideOk = true, hiddenSaid = true, searchSaid = true, backOk = true;
+    if (notHeld.length) {
+      if (!$("mapUnheld").checked) { $("mapUnheld").click(); paint(); }
+      $("mapUnheld").click(); paint();                                     // off
+      const d0 = drawnSet();
+      hideOk = d0.size === sec.size - notHeld.length && notHeld.every(t2 => !d0.has(t2)) && !hasCont() && $("unheldGrp").style.display !== "none";
+      hiddenSaid = /not in the tree this window .*hidden by the checkbox/.test($("legClu").textContent);
+      $("search").value = notHeld[0]; enter();
+      searchSaid = /hidden by the checkbox/.test($("status").textContent);
+      $("search").value = ""; selectedTicker = selWasP; _stockKey = "";
+      $("mapUnheld").click(); paint();                                     // back on
+      const d1 = drawnSet();
+      backOk = d1.size === sec.size && hasCont();
+    }
+    if ($("mapUnheld").checked !== boxWas) { $("mapUnheld").click(); paint(); }
+    const boxOk = conjured && hideOk && hiddenSaid && searchSaid && backOk;
+    saveView(); let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY)).mapGroup; } catch (e) {}
+    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("text.sub-label").length === 0, 8000);
+    const off = $("map").querySelectorAll("text.sub-label").length === 0 && $("map").querySelectorAll("g.nodeleaf").length === 0 && tk().length === sec.size && $("unheldGrp").style.display === "none";   // sectors: no sub-masses, no collapsed tiles, every name a tile, and the checkbox does not exist
+    $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); setSort(wasT);
+    if (rankOn() !== wasE) { setRank(wasE); }
+    Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; paint();
+    log(conserved && nested && hdrIn && openOk && collOk && otherOk && contOk && agree && rootMasses >= 2 && subs >= 1 && rangeOk && legOk && pointOk && boxOk && fitOk && saved === "tree" && off,
+        "treemap: the tree nests, conserves the universe, collapses by room",
+        rootMasses + " masses at the root, " + subs + " deeper headers · " + tiles.length + " tiles + " + inside.size + " inside " + nodeTiles.length + " collapsed = " + all.size + " of " + sec.size + " (conserved=" + conserved + ")" +
+        " · nested=" + nested + " headers inside=" + hdrIn + " fit=" + fitOk + (overWide ? " (" + overWide + " over-wide)" : "") + " · open≥22px=" + openOk + " (" + openM.length + ") collapsed<22px=" + collOk + " · other=" + otherOk + " (" + rootAtoms.length + " loose) · not in the tree=" + contOk + " (" + notHeld.length + ")" +
+        " · pane store agrees=" + agree + " · range from " + dates[cursorRange("map").lo] + "=" + rangeOk + " · legend=" + legOk + " · checkbox: conjured=" + conjured + " hide=" + hideOk + " said=" + hiddenSaid + " search=" + searchSaid + " back=" + backOk +
+        " · point-at: " + (insideName ? insideName + " inside a collapsed mass → its mass pulses=" + massPulse + " said=" + massSaid : "no collapsed mass to point into") + ", tile " + tileName + " pulses=" + tilePulse + (errsP.length ? " THREW: " + errsP[0] : "") +
+        " · saved=" + saved + " · sectors restore=" + off);
+  });
+
+  // principles"): the pane's law on the map. The control lives in the clustering-window group (exists only under the clusters
+  // grouping). Freeze at a cursor, move the cursor back: the SAME tree stays adopted (its key), every name keeps its top mass,
+  // the colours are the new cursor's, the legend says "clusters as of <date> ... FROZEN". "since <date>" is conjured on the
+  // colour window while frozen; selecting it bounds the cursor to the session after the freeze, and the colour legend says
+  // "since <date> (k sessions)" further on. Unfreeze: the option goes, the cursor's own tree is adopted.
+  await step("treemap freeze: the tree stays while the cursor moves, colours follow it, 'since freeze' conjured, unfreeze re-adopts", async () => {
+    const wasG = $("mapGroup").value, wasS = $("slider").value, wasF = $("mapFreeze").checked, wasFa = $("mapFreezeAt").value, wasCO = $("colorOffset").value;
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false; _dockKey = "";
+    let notes = [], okCtl = false, okOpt = false, okPin = false, okMem = false, okCol = false, okLeg = false, okRange = false, okSince = false, okGone = false, okBack = false;
+    const setCur = async k => { $("slider").value = k; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); await until(() => mapStamp("asof") === dates[+$("slider").value] && $("map").querySelectorAll("g.leaf").length > 50, 60000); paint(); };
+    const member = () => { const m2 = new Map(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (!d2) { continue; } const top2 = d2.ancestors().find(a2 => a2.depth === 1), nm = top2 ? String(top2.data.name || "") : ""; if (d2.data.row) { m2.set(d2.data.row.s.t, nm); } else { for (const L of d2.leaves()) { if (L.data.row) { m2.set(L.data.row.s.t, nm); } } } } return m2; };
+    const colSig = () => [...$("map").querySelectorAll("g.leaf rect")].slice(0, 400).map(r => r.getAttribute("fill")).join("");
+    try {
+      $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      okCtl = $("cmWinGrp").style.display === "none";                     // under sectors the freeze control does not exist (its group is conjured with the clustering window)
+      if (wasF) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); }
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      okCtl = okCtl && $("cmWinGrp").style.display !== "none";
+      const last = dates.length - 1, cur0 = last - 10;
+      await setCur(cur0);
+      await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent), 120000); paint();
+      const key0 = _mapTree.key, mem0 = member(), sig0 = colSig();
+      $("mapFreeze").click(); paint();                                     // REAL click: freeze at the cursor
+      okOpt = $("mapFreezeAt").value === dates[cur0] && [...$("colorOffset").options].some(o => o.value === "freeze" && o.textContent === "since " + dates[cur0]) && $("mapFreezeLbl").textContent === "as of " + dates[cur0];
+      const cur1 = cur0 - 5;
+      await setCur(cur1);
+      okPin = _mapTree.key === key0 && +$("slider").value === cur1;      // the structure stayed at the freeze date while the cursor moved back
+      const mem1 = member(); let moved = 0, common = 0; for (const [t2, nm] of mem0) { if (mem1.has(t2)) { common += 1; if (mem1.get(t2) !== nm) { moved += 1; } } }
+      okMem = moved === 0 && common >= 0.95 * mem0.size;
+      okCol = colSig() !== sig0;                                           // the colours are the new cursor's
+      okLeg = /^clusters · as of /.test($("legClu").textContent) && $("legClu").textContent.indexOf(dates[cur0]) >= 0 && /FROZEN/.test($("legClu").textContent);
+      notes.push("frozen at " + dates[cur0] + ", cursor to " + dates[cur1] + ": tree key " + (okPin ? "kept" : "CHANGED") + " · " + moved + "/" + common + " names changed mass · colours re-landed=" + okCol + " · legend=" + okLeg);
+      $("colorOffset").value = "freeze"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true })); paint();   // since freeze: the cursor's legal range starts the session after the freeze
+      const r2 = cursorRange("map"); okRange = r2.lo === cur0 + 1 && +$("slider").value >= cur0 + 1;
+      await setCur(cur0 + 5);
+      await until(() => /since /.test($("legAt").textContent) && $("legAt").style.display !== "none", 60000); paint();
+      okSince = new RegExp("since " + dates[cur0] + " \\(5 sessions\\)").test($("legAt").textContent) && _mapTree.key === key0;
+      notes.push("since freeze: range from " + dates[r2.lo] + "=" + okRange + " · legend '" + $("legAt").textContent.slice(0, 48) + "'=" + okSince);
+      $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("input", { bubbles: true }));
+      $("mapFreeze").click(); paint();                                     // REAL click: unfreeze
+      okGone = ![...$("colorOffset").options].some(o => o.value === "freeze") && $("mapFreezeAt").value === "" && $("mapFreezeLbl").textContent === "";
+      await until(() => mapCluGate() === "ready" && _mapTree.key !== key0 && /into the cursor/.test($("legClu").textContent), 180000); paint();
+      okBack = _mapTree.key !== key0 && /into the cursor/.test($("legClu").textContent);
+      notes.push("unfrozen: option gone=" + okGone + " · the cursor's own tree adopted=" + okBack);
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      $("colorOffset").value = wasCO === "freeze" ? "-21" : wasCO;
+      $("mapFreeze").checked = wasF; $("mapFreezeAt").value = wasFa; mapFreezeOption(wasF, wasFa);
+      $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
+      $("slider").value = wasS; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
+    }
+    log(okCtl && okOpt && okPin && okMem && okCol && okLeg && okRange && okSince && okGone && okBack, "treemap freeze: the tree stays while the cursor moves, colours follow it, 'since freeze' conjured, unfreeze re-adopts",
+        "control conjured with the clustering window=" + okCtl + " · freeze wrote the date + the option=" + okOpt + " · " + notes.join(" · "));
+  });
+
+  // All clusters: every circle of the tree as a PEER box holding exactly the atoms it holds directly (its own dots in the pane),
+  // no nesting, every name once, containers last. Sort groups (one checkbox under GICS sectors, the cluster tree, all clusters;
+  // absent under none and ego): off = as grouped, biggest first (the tree's own order, a sector by what it contains); on = every
+  // group scored as an instrument of the measure and placed by it, at every depth, monotone in the layout order; under
+  // "as rank" the order alone carries it. The measure row: "as area" | "as rank" (the even checkbox's honest form), log only under area.
+  await step("all clusters: every circle a box of its own atoms, every name once; sort groups: as grouped or by the measure, in every grouping", async () => {
+    const wasG = $("mapGroup").value, wasS = sortOn(), wasR = rankOn(), wasM = $("sizeMetric").value;
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false; _dockKey = "";
+    const topOf = () => { const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = leaves.length ? leaves[0].ancestors().pop() : null; return rootD ? (rootD.children || []) : []; };
+    const mono = arr => arr.every((v, k) => k === 0 || v <= arr[k - 1]);
+    let notes = [], okCtl = true, okFlat = false, okOwn = false, okOnce = false, okOrderOff = false, okOrderOn = false, okRank = false, okTreeOff = false, okTreeOn = false, okSecOff = false, okSecOn = false;
+    try {
+      setRank(false); setSort(false);
+      for (const [g, want] of [["none", false], ["ego", false], ["sector", true], ["tree", true], ["flat", true]]) {   // the conjuring law: sort groups exists where there are groups to sort
+        $("mapGroup").value = g; $("mapGroup").dispatchEvent(new Event("input")); paint();
+        if (($("sortGrp").style.display !== "none") !== want) { okCtl = false; notes.push("sort control under " + g + " " + (want ? "missing" : "present")); }
+      }
+      setRank(true); paint(); const logHid = $("sizeLog").parentElement.style.display === "none"; setRank(false); paint();
+      okCtl = okCtl && logHid && $("sizeLog").parentElement.style.display !== "none";   // log exists only under "as area"
+      $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 8000);
+      const sec = new Set([...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t));
+      let top = topOf(); const secVals = top.map(c => c.leaves().reduce((s2, L) => s2 + (L.data.row ? L.data.row.area : 0), 0));   // by what they contain: the tiles' own areas (the correction pass re-weights node values after the sort, so node.value is not the sort key)
+      okSecOff = top.length >= 8 && mono(secVals) && top.every(c => c.data.scoreV == null);   // sectors as grouped: by what they contain, unscored
+      setSort(true); paint(); await until(() => topOf().some(c => c.data.scoreV != null), 30000); paint();
+      top = topOf(); okSecOn = top.filter(c => c.data.scoreV != null).length >= 8 && mono(top.filter(c => c.data.scoreV != null).map(c => c.data.scoreV));
+      setSort(false);
+      $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 120000); paint();
+      const wm = comoveWindow("map"), ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, $("mapUniverse").value)];
+      const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = (nd.atoms || []).filter(t2 => sec.has(t2)); } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
+      const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
+      const drawn = new Map(); let dup = 0, deepest = 0;
+      for (const d of leaves) { deepest = Math.max(deepest, d.depth); for (const t2 of (d.data.row ? [d.data.row.s.t] : d.leaves().filter(L => L.data.row).map(L => L.data.row.s.t))) { if (drawn.has(t2)) { dup += 1; } drawn.set(t2, 1); } }
+      top = topOf();
+      const boxes = top.filter(c => c.data.own), nodesWithOwn = Object.values(own).filter(a2 => a2.length).length;
+      let boxOk = 0; for (const c of boxes) { const tiles = c.leaves().filter(L => L.data.row).map(L => L.data.row.s.t).sort().join(); if (tiles === (own[c.data.id] || []).slice().sort().join()) { boxOk += 1; } }
+      okFlat = boxes.length === nodesWithOwn && deepest === 2 && top.slice(-1)[0].data.container;   // every circle with atoms of its own is a box, nothing nests, the containers sit last
+      okOwn = boxOk === boxes.length;                                              // each box holds exactly its circle's own atoms
+      okOnce = drawn.size === sec.size && dup === 0 && [...sec].every(t2 => drawn.has(t2));   // every name once, the universe conserved
+      const cnts = boxes.map(c => c.data.nd.atoms.length); okOrderOff = mono(cnts);   // as grouped: biggest first
+      setSort(true); paint(); await until(() => /sorted by/.test($("legClu").textContent) && topOf().some(c => c.data.scoreV != null), 60000); paint();
+      top = topOf(); const scA = top.filter(c => c.data.scoreV != null); okOrderOn = scA.length >= boxes.length * 0.8 && mono(scA.map(c => c.data.scoreV));   // sorted: the score order IS the children's order (the layout follows it; node values are re-weighted by the correction pass afterwards, so they are not the law here)
+      setRank(true); paint(); await until(() => window.__evenCell > 0 && topOf().some(c => c.data.scoreV != null), 30000); paint();
+      top = topOf(); const scR = top.filter(c => c.data.scoreV != null); okRank = scR.length >= boxes.length * 0.8 && mono(scR.map(c => c.data.scoreV)) && /sorted by/.test($("legClu").textContent);
+      notes.push(boxes.length + " boxes = " + nodesWithOwn + " circles with own atoms · own atoms exact " + boxOk + "/" + boxes.length + " · " + drawn.size + " names once (dup " + dup + ", depth " + deepest + ") · biggest first=" + okOrderOff + " · sorted: score order=" + okOrderOn + ", as rank=" + okRank);
+      setRank(false); setSort(false);
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("text.sub-label").length > 0, 120000); paint();
+      top = topOf(); const tc = top.filter(c => c.data.nd).map(c => _cmwCnt(c.data.nd));
+      const inner = top.find(c => c.data.nd && c.children && c.children.length > 1 && c.children.some(k => k.data.flat));
+      okTreeOff = mono(tc) && /as grouped, biggest first/.test($("legClu").textContent) && (!inner || inner.children.slice(-1)[0].data.flat === true);   // the tree's own order; a node's own atoms last in its box
+      setSort(true); paint(); await until(() => /sorted by/.test($("legClu").textContent) && topOf().some(c => c.data.scoreV != null), 60000); paint();
+      top = topOf(); const scT = top.filter(c => c.data.scoreV != null); okTreeOn = scT.length >= 2 && mono(scT.map(c => c.data.scoreV));
+      notes.push("cluster tree: as grouped by member count=" + okTreeOff + " · sorted=" + okTreeOn + " · sectors: as grouped=" + okSecOff + ", sorted=" + okSecOn);
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      setSort(wasS); setRank(wasR); $("sizeMetric").value = wasM; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true }));
+      $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
+      Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
+    }
+    log(okCtl && okFlat && okOwn && okOnce && okOrderOff && okOrderOn && okRank && okTreeOff && okTreeOn && okSecOff && okSecOn,
+        "all clusters: every circle a box of its own atoms, every name once; sort groups: as grouped or by the measure, in every grouping",
+        "controls conjured=" + okCtl + " · " + notes.join(" · "));
+  });
+
+  // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
+  // collapsed mass) — the frame's rows are the day's SERVED membership less the names with no value for the
+  // tiling/colour metric (the map's standing "null never draws" law), the macro atoms among them; (b) the
+  // fundamentals a fund cannot have are not offered, and a size left on market cap moves to dollar volume;
+  // (c) the tree drawn is the WORLD's tree (its own key); (d) restoring the S&P brings the options back.
+  await step("treemap: the world universe draws every served atom, funds included", async () => {
+    const wasU = $("mapUniverse").value, wasG = $("mapGroup").value, wasS = $("sizeMetric").value;
+    const dockWas = { ..._dockOpen }, panelWas = panelOpen;
+    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
+    panelOpen = false; _dockKey = "";
+    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
+    $("sizeMetric").value = "marketcap"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
+    $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const i2 = +$("slider").value;
+    await until(() => setMembers("world", i2) && mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && mapStamp("rows") && +mapStamp("rows") > 600 && $("map").querySelectorAll("g.leaf").length > 600, 180000);   // the membership (two fetches), then the world's tree (server-computed, disk-cached after the first ask)
+    paint();
+    const served = (setMembers("world", i2) || []).map(r => r.t), rowsN = +mapStamp("rows");
+    const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
+    const on = new Set(); let twice = 0;
+    for (const d of leaves) { if (d.data.row) { if (on.has(d.data.row.s.t)) { twice++; } on.add(d.data.row.s.t); } else { for (const L of d.leaves()) { if (L.data.row) { if (on.has(L.data.row.s.t)) { twice++; } on.add(L.data.row.s.t); } } } }
+    const drawnOnce = rowsN > 600 && on.size === rowsN && twice === 0 && [...on].every(t2 => served.includes(t2));
+    const macro = served.filter(t2 => INSTR[t2] && String(INSTR[t2].sector || "").startsWith("macro")), macroOn = macro.filter(t2 => on.has(t2));
+    const hidden = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => o.hidden) && [...$("colorMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => o.hidden);
+    const sizeOk = $("sizeMetric").value === "dollarvol";
+    const treeKey = _mapTree.key, worldTree = /\|world$/.test(treeKey);
+    const legH = +(($("legClu").textContent.match(/(\d+) names? not in the tree/) || [, 0])[1]);
+    $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const back = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => !o.hidden);
+    $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); $("sizeMetric").value = wasS; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
+    $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+    Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; paint();
+    const ok = drawnOnce && macro.length >= 10 && macroOn.length === macro.length && hidden && sizeOk && worldTree && back;
+    log(ok, "treemap: the world universe draws every served atom, funds included",
+        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window) · " + macroOn.length + "/" + macro.length + " macro atoms · fundamentals hidden=" + hidden +
+        " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back);
   });
 
   // 15k — treemap header ⌀ averages: (a) rigged construction — two injected members with returns
   // known by construction: mean(+10%,+30%)=+20% then mean(+20%,−20%)=0, so the index must read
   // 100→120→120 from a base bar of 100, with a NULL (not a 1-stock "average") where only one member
-  // has data; (b) the REAL control — a click on a cluster header <text> in `cluster` grouping must
-  // land a "⌀… group" chart, and the watchlist/monitor buttons must hide (a synthetic name must
+  // has data; (b) the REAL control — a click on a mass's header <text> under the `clusters` grouping must
+  // land a "⌀… clusters" chart, and the watchlist/monitor buttons must hide (a synthetic name must
   // never be offered a path into watchlist.txt).
   await step("treemap headers: click charts the ⌀ group average", async () => {
     const selWas = selectedTicker, chartWas = _dockOpen.chart;
@@ -1348,6 +1646,8 @@
     // group through the real path must land server candles whose base bar is exactly 100 and whose header
     // says "group avg" — the browser holds only the group's identity, never a series.
     const two = stocks.filter(s => s.first === 0 && s.last === dates.length - 1).slice(0, 2).map(s => s.t);   // two whole-calendar records (metadata): the server masks each by the universe and bases the average where both are members
+    const ivWas = $("stockInterval").value;         // THE RIG READS DAILY BARS (2026-09-04: a saved view in weekly candles made the first bar a week's close, 101.38, not the base day's 100 - the rig's assumption, not the app's defect): pin the candle size for the measurement, restore after
+    $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("input")); paint();
     chartGroupAvg("rig grp", two, null); paint();
     const gk = Object.keys(_candleS.map).find(k => k.startsWith("⌀rig grp|"));
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
@@ -1356,11 +1656,11 @@
     const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries;   // base bar 100; closes only (o/v null = unknown, not zero); no client series
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none" && $("monAdd").style.display === "none";
-    // (b) the real header path in co-move (NESTED) — BOTH depths, and through the browser's own
+    // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own
     // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
     // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses
     // pointer-events entirely — .sector-label{pointer-events:none} shipped invisible to exactly
-    $("mapGroup").value = "comoven"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
     // LAYOUT NORMALIZATION (2026-08-29): this check asserts header CLICKABILITY, but its pass rode on the
     // INHERITED dock splits — with enough panels open the map narrows until every tight-core block is under
     // the 52px label floor and the tspans are legitimately empty (labels hide when there is no room; that is
@@ -1370,9 +1670,9 @@
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false;                             // the strategy side panel eats map WIDTH too — it is the difference between labeled and label-less tight cores
     _dockKey = ""; paint();
-    const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const s = t2.querySelector("tspan"); return s && / group$/.test(s.textContent.trim()); });
+    const grpTexts = sel => [...$("map").querySelectorAll(sel)].filter(t2 => { const d2 = d3.select(t2).datum(), s = t2.querySelector("tspan"); return d2 && d2.data && d2.data.nd && s && s.textContent.trim(); });   // a MASS's header (its datum carries the node), with its name still on it
     const t0k = Date.now();
-    while (Date.now() - t0k < 120000 && !(grpTexts("text.sector-label").length && grpTexts("text:not(.sector-label)").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
+    while (Date.now() - t0k < 120000 && !(grpTexts("text.sector-label").length && grpTexts("text.sub-label").length)) {   // PASSIVE wait (15f lesson): the compute repaints via its own callback
       await new Promise(r => setTimeout(r, 500));
     }
     const hitClick = cands => {                     // first candidate whose center hit-tests to ITSELF gets the click, on the hit element — none hit-testable = the pointer-events regression
@@ -1390,18 +1690,18 @@
       if (!hitClick(grpTexts(sel))) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
       paint();
       const key = selectedTicker || "", ci = INSTR[key];
-      const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("co-move");
+      const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("clusters");   // the mass's FULL membership, named for the window it was cut over
       if (ci) { delete INSTR[key]; }
       return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + ")" };
     };
-    const d1 = clickDepth("text.sector-label"), d2 = clickDepth("text:not(.sector-label)");   // broad territory header, then a tight-core header inside one
+    const d1 = clickDepth("text.sector-label"), d2 = clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
     delete INSTR["⌀rig grp"];
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = "";   // the user's dock layout back exactly as inherited
-    selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; paint();
+    selectedTicker = selWas; _dockOpen.chart = chartWas; _stockKey = ""; $("stockInterval").value = ivWas; $("stockInterval").dispatchEvent(new Event("input")); paint();
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
         (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
-        " · shown=" + rigShown + " watchHidden=" + watchHid + " · broad " + d1.note + " · tight " + d2.note);
+        " · shown=" + rigShown + " watchHidden=" + watchHid + " · root mass " + d1.note + " · sub-mass " + d2.note);
   });
 
   // 15L — ego treemap: the charted stock's own neighbourhood, as of the CURSOR date. Pins the three
@@ -1415,17 +1715,18 @@
   // scored siblings divide the scored budget) within padding slack; (b) the undef path is HONEST — a
   // metric with no territory-level meaning falls back to member-sum areas AND the status SAYS so.
   await step("territory instruments: areas = scored budget shares, undef says so", async () => {
-    const wasG2 = $("mapGroup").value, wasS2 = $("sizeMetric").value;
+    const wasG2 = $("mapGroup").value, wasS2 = $("sizeMetric").value, wasSort2 = sortOn();
+    setSort(true);                                   // territory INSTRUMENTS exist under sort groups (2026-09-05): unchecked, the sectors are containers
     const dockWas2 = { ..._dockOpen }, panelWas2 = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = ""; paint();
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
     $("sizeMetric").value = "dollarvol"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
     const iNow = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
-    await until(() => { const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays())]; return e && !e.loading && !e.err && $("map").clientWidth > 0; }, 20000); paint();
+    await until(() => { const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays(), $("mapUniverse").value)]; return e && !e.loading && !e.err && $("map").clientWidth > 0; }, 20000); paint();
     let maxDiff = 99, n2 = 0;
     try {
-      const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays())];
+      const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays(), $("mapUniverse").value)];
       const px2 = {};
       for (const g of $("map").querySelectorAll("g.leaf")) {
         const d = d3.select(g).datum(); if (!d || !d.data.row) { continue; }
@@ -1442,7 +1743,7 @@
     $("sizeMetric").value = "rscrowd"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
     const undefOk = await until(() => /territory areas = member sum/.test($("status").textContent), 15000);
     $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input"));
-    $("sizeMetric").value = wasS2; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true }));
+    $("sizeMetric").value = wasS2; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setSort(wasSort2);
     Object.assign(_dockOpen, dockWas2); panelOpen = panelWas2; _dockKey = ""; _stockKey = ""; paint();
     log(n2 >= 8 && maxDiff < 6 && undefOk, "territory instruments: areas = scored budget shares, undef says so",   // 6pts: fixed-px headers/padding eat a bigger SHARE of small territories in a narrow pane (measured 0.34pts at 1279px, 3.9 at 736px); real breakage (legacy areas wearing scored clothes) reads 20+ pts — the threshold separates geometry slack from lies
         n2 + " sectors scored · max pixel-vs-target share diff " + maxDiff.toFixed(2) + " pts · undef metric said so: " + undefOk);
@@ -1453,15 +1754,15 @@
   // cell areas agree map-wide. The contract: EXACTLY uniform within each block, uniform ACROSS blocks
   // within a bounded area ratio, and the naming law (a silenced header is said out loud in the status).
   await step("EVEN keeps the mosaic: block grids agree on a cell size", async () => {
-    const wasG = $("mapGroup").value, wasE = $("sizeEven").checked;
+    const wasG = $("mapGroup").value, wasE = rankOn();
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = ""; paint();
     const f0 = window.__mapFrame || 0;
-    $("mapGroup").value = "cluster"; $("mapGroup").dispatchEvent(new Event("input"));
-    if (!$("sizeEven").checked) { $("sizeEven").click(); }
+    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
+    if (!rankOn()) { setRank(true); }
     _stockKey = ""; paint();
-    await until(() => (window.__mapFrame || 0) > f0 && window.__evenCell > 0 && /co-move subsectors/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 25000); paint();   // the ADOPTED clustering frame (the legend is the frame fact) - not the sectors-while-clustering fallback
+    await until(() => (window.__mapFrame || 0) > f0 && window.__evenCell > 0 && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 25000); paint();   // the ADOPTED clustering frame (the legend is the frame fact) - not the sectors-while-clustering fallback
     const ls = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row);
     const byBlock = d3.group(ls, d => d.parent);
     let blockUniform = true;
@@ -1475,7 +1776,7 @@
     const noName = hdrs.filter(tx => !(tx.querySelector("tspan").textContent || "").trim()).length;
     const owned = bare === 0 || /too narrow to name/.test($("status").textContent);   // wholly silent is allowed ONLY when the frame says so out loud
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
-    if ($("sizeEven").checked !== wasE) { $("sizeEven").click(); }
+    if (rankOn() !== wasE) { setRank(wasE); }
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     log(ls.length > 50 && byBlock.size > 1 && blockUniform && spread <= 3.0 && owned, "EVEN keeps the mosaic: block grids agree on a cell size",
         ls.length + " cells in " + byBlock.size + " blocks \u00b7 uniform within every block: " + blockUniform + " \u00b7 cross-block cell-area spread " + spread.toFixed(2) + "x (bound 3.0) \u00b7 " +
@@ -1530,39 +1831,6 @@
     log(ok, "RS metrics: served, offered, honest nulls", "menu=" + inMenu + " fmt=" + pct + " · rscrowd " + vals.length + " names, " + nulls + " with no crowd (null) · rsrsp " + rvals.length + " values, finite=" + rfin);
   });
 
-  // 15n — pairwise communities ("238 grey are meaningless"). Pins the four properties that make the
-  // mode trustworthy: (a) ANTI-CHAINING by rig — two 3-cliques joined by one bridge edge must stay
-  // TWO communities (chaining was the reason the dendrogram was rejected for the lens); (b) DETERMINISM
-  // — the same matrix twice must give the identical partition (randomness here would be "dragging
-  // changes the shape" at the grouping level, and the two machines must agree); (c) the mode must
-  // explain STRICTLY more of the universe than the dendrogram it sits beside (that is its reason to
-  // exist); (d) the treemap partition conserves leaves.
-  await step("communities: deterministic, explains more, conserves leaves", async () => {
-    // (the anti-chain rig — two 3-cliques joined by one bridge stay TWO communities — is pinned where the Louvain
-    // lives now: `python viz/comove.py`; determinism is checked HERE on the served structure: the same window
-    // asked twice must come back identical — the pane's window and a fresh fetch of it)
-    let det = false, explains = false, note = "co-move not computed", stc = null;
-    const wasG2 = $("mapGroup").value;
-    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-    await awaitFrame(() => mapStamp("group") === "sector", 8000);   // read s0 only from a RESOLVED sector frame, not a kept one
-    const s0 = document.querySelectorAll("#map .leaf").length;
-    $("mapGroup").value = "comovec"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-    await awaitFrame(() => mapStamp("group") === "comovec", 8000);   // read s1 from the RESOLVED comovec frame — the old synchronous read could sample the kept sector frame, making conserved=s1===s0 trivially true
-    const s1 = document.querySelectorAll("#map .leaf").length;
-    { const wm = comoveWindow("map"); stc = _cmvS.map[wm.wa + "|" + wm.wb];   // the TREEMAP's served structure for its own window (the pane no longer holds an S&P matrix - one method, 2026-09-03)
-      if (stc && !stc.loading && stc.mName && stc.nodes) {
-        const again = await fetch(`/comove?wa=${wm.wa}&wb=${wm.wb}`).then(r => r.json());
-        det = !again.error && again.M === stc.M && again.nodes.every((n, k) => n.mi === stc.nodes[k].mi && n.gi === stc.nodes[k].gi) && again.mName.join("|") === stc.mName.join("|");
-        const dg = stc.nodes.filter(p2 => p2.gi < 0).length, cg = stc.nodes.filter(p2 => p2.mi < 0).length;
-        explains = cg < dg;
-        note = "deterministic (served twice)=" + det + " · unexplained " + dg + "→" + cg + " · " + stc.mName.length + " communities";
-      } }
-    $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input")); paint();
-    const conserved = (stc && stc.mName) ? s1 === s0 : true;   // still-computing fallback draws sectors; conservation only claimable once communities exist
-    log(det && explains && conserved, "communities: deterministic, explains more, conserves leaves",
-        note + " · leaves " + s0 + "→" + s1 + " conserved=" + conserved);
-  });
-
   // the chart and disabled their controls; the new one shares only the cursor DATE - last writer wins,
   // both directions, nothing disables, windows stay owned per pane). Asserts: checking adopts the
   // last-touched cursor into the other pane; either slider mirrors to the other while on; the timeline
@@ -1570,16 +1838,18 @@
   await step("sync cursor dates: last writer wins, both directions", async () => {
     const swWas = $("syncWin").checked, sldWas = $("slider").value, cmWas = $("cmSlider").value;
     if (swWas) { click($("syncWin")); } paint();                   // start decoupled
-    $("slider").value = 100; $("slider").dispatchEvent(new Event("input")); paint();   // last touch = the map
+    const rm = cursorRange("map"), rp = cursorRange("pane"), lo = Math.max(rm.lo, rp.lo), hi = Math.min(rm.hi, rp.hi);   // the hand-off shares a DATE; each cursor clamps to ITS legal range (2026-09-04) - so the dates this check passes across must be legal for both
+    const v1 = Math.min(hi, lo + 10), v2 = Math.min(hi, lo + 110), v3 = Math.min(hi, lo + 210);
+    $("slider").value = v1; $("slider").dispatchEvent(new Event("input")); paint();   // last touch = the map
     click($("syncWin")); paint();                                  // ON -> adopts the map's cursor
-    const adopted = +$("cmSlider").value === 100;
-    $("cmSlider").value = 200; $("cmSlider").dispatchEvent(new Event("input")); paint();
-    const mirrored = +$("slider").value === 200;
-    const mkOk = Math.abs(parseFloat(($("tlmarker") && $("tlmarker").style.left) || "-1") - 200 / (dates.length - 1) * 100) < 0.5;
+    const adopted = +$("cmSlider").value === v1;
+    $("cmSlider").value = v2; $("cmSlider").dispatchEvent(new Event("input")); paint();
+    const mirrored = +$("slider").value === v2;
+    const mkOk = Math.abs(parseFloat(($("tlmarker") && $("tlmarker").style.left) || "-1") - v2 / (dates.length - 1) * 100) < 0.5;
     const enabled = ["slider", "tileWindow", "step", "cmWindow", "cmPeriod", "cmSlider"].every(id => !$(id).disabled);
     click($("syncWin")); paint();                                  // OFF
-    $("slider").value = 300; $("slider").dispatchEvent(new Event("input")); paint();
-    const decoupled = +$("cmSlider").value === 200;
+    $("slider").value = v3; $("slider").dispatchEvent(new Event("input")); paint();
+    const decoupled = +$("cmSlider").value === v2;
     $("slider").value = sldWas; $("slider").dispatchEvent(new Event("input"));
     $("cmSlider").value = cmWas; $("cmSlider").dispatchEvent(new Event("input")); paint();
     if (swWas) { click($("syncWin")); } paint();                   // leave as found
