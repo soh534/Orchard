@@ -565,31 +565,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 derivations._progdone(job)
             return
-        # THE CO-MOVE STRUCTURE (viz/comove.py — the browser's _cmvCompute ported): the residual-correlation
-        # matrix over [wa..wb] (base64 float32, row-major), broad clusters / tight cores / Louvain communities with
-        # medoid names, the drawing edges. The browser chooses the window (comoveWindow), the server computes.
-        # /comove?wa=<sessionIdx>&wb=<sessionIdx>[&set=sp500&floor=]   |   /comove?vintages=1 -> the PIT peer vintages
-        if self.path.startswith("/comove"):
-            from urllib.parse import urlparse, parse_qs
-            import comove as _cmv, strategy as _eng, derivations
-            q = parse_qs(urlparse(self.path).query)
-            job = (q.get("job") or [None])[0]
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
-            try:
-                U = _eng.universe((q.get("set") or ["sp500"])[0], float((q.get("floor") or ["50000000"])[0]))
-                if (q.get("vintages") or [""])[0]:
-                    out = {"look": _cmv.PIT_LOOK, "stride": _cmv.PIT_STRIDE, "vintages": _cmv.vintages(U, prog)}
-                else:
-                    wa = int((q.get("wa") or [""])[0]); wb = int((q.get("wb") or [""])[0])
-                    out = _cmv.structure(U, wa, wb)
-                self._reply(json.dumps(out).encode(), code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
-            finally:
-                derivations._progdone(job)
-            return
         # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
         # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
         # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).

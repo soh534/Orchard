@@ -225,9 +225,16 @@ def slice_names(tickers):
 
 
 def _meta(m):
-    """One record's metadata (identity facts only — never a price array): the browser's INSTR shape."""
+    """One record's metadata (identity facts only — never a price array): the browser's INSTR shape. A MACRO ATOM's
+    sector is its FAMILY (for the world universe on the treemap: a fund has no industry, so
+    under the sectors grouping it sits with its family - rates, credit, fx, crypto, metals, energy, agri), labelled
+    'macro · <family>' so it never merges with a GICS sector of the same word (macro energy funds are not oil
+    companies)."""
     d = {k: m.get(k) for k in META_KEYS}
     d["earn"] = m.get("earn") or []
+    fam = MACRO_FAMILY.get(m.get("t"))
+    if fam:
+        d["sector"] = "macro · " + fam
     return d
 
 

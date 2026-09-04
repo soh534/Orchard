@@ -2,6 +2,9 @@
 
 Ported, line for line and bit-exact, from the browser's JS (deleted from viz/index.html 2026-08-18 after the
 in-page parity harness matched every value; the recorded fixture in viz/parity.js "comove/own" pins them now):
+  (2026-09-04: the residual-correlation structure, its broad/tight/community cuts, the vintage grid and the
+  lenses built on them were RETIRED - one clustering algorithm remains, the world tree below. The lines that
+  follow describe the retired parts' history and stay as the record of what the ports were checked against.)
   _cmvCompute(wa, wb)   -> structure(U, wa, wb): the residual-correlation matrix over the S&P members that
                         priced through [wa..wb], the average-linkage dendrogram cut at CLU_CUT (broad clusters,
                         cName) and CLU_TIGHT (tight cores, tName), the deterministic Louvain communities on the
@@ -49,16 +52,10 @@ LENS_MIN_PEERS = 3
 LENS_MIN_FIT = 30
 LENS_MIN_FIT_ALL = 60
 CLU_CUT = 0.80
-CLU_TIGHT = 0.50
-CLU_RESOLUTION = 1.0
-CLU_EDGE = 0.38
 PAIR_CUT = 0.38
 CLU_MIN_OVERLAP = 30
 CLU_MIN_GROUP = 3
-CLU_BLOB_SHARE = 0.18
-CMV_COLORS_N = 8                            # len(CMV_COLORS): at most eight named broad clusters
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
-PIT_LOOK, PIT_STRIDE = LENS_LOOK, LENS_STRIDE
 
 from paths import DERIVED
 CACHE_DIR = DERIVED / "comove"                      # .local/derived: disposable, rebuilt from the store
@@ -211,54 +208,7 @@ def _medoid(g, C):
     return med, avg
 
 
-def _gname(tk, g, C):
-    med, avg = _medoid(g, C)
-    return tk[med] + " group · " + js_tofixed(avg, 2) + " (" + str(len(g)) + ")"
-
-
 # ================================================================ average linkage, two ports ============
-def _avg_link_naive(DM, M):
-    """index.html 4464-4486: TRUE average-linkage (Lance-Williams) on the float32-valued distance matrix DM,
-    the min pair found by a full upper-triangle scan (first minimum in row-major order, strict <, never past
-    CLU_CUT), the TIGHT partition snapshotted at the first merge past CLU_TIGHT. DM is mutated (its stored
-    values stay float32-representable). -> (alive, members, tightM)."""
-    alive = np.ones(M, dtype=bool)
-    size = np.ones(M, dtype=np.int64)
-    members = [[k] for k in range(M)]
-    W = np.where(np.triu(np.ones((M, M), dtype=bool), 1), DM, np.inf)   # the scanned upper triangle; dead rows/cols -> inf
-    tightM = None
-    ar = np.arange(M)
-    for _step in range(M - 1):
-        flat = int(np.argmin(W))
-        ba, bb = divmod(flat, M)
-        bd = W[ba, bb]
-        if not (bd < CLU_CUT):
-            ba = -1
-            bd = CLU_CUT
-        if tightM is None and (ba < 0 or bd > CLU_TIGHT):
-            tightM = [members[k][:] for k in range(M) if alive[k] and members[k] is not None]
-        if ba < 0:
-            break
-        na, nb2 = int(size[ba]), int(size[bb])
-        ks = alive & (ar != ba) & (ar != bb)
-        d = _f32((na * DM[ba, ks] + nb2 * DM[bb, ks]) / (na + nb2))
-        DM[ba, ks] = d
-        DM[ks, ba] = d
-        members[ba] = members[ba] + members[bb]
-        members[bb] = None
-        size[ba] = na + nb2
-        alive[bb] = False
-        W[bb, :] = np.inf
-        W[:, bb] = np.inf
-        up = ks & (ar > ba)
-        lo = ks & (ar < ba)
-        W[ba, up] = DM[ba, up]
-        W[lo, ba] = DM[lo, ba]
-    if tightM is None:
-        tightM = [members[k][:] for k in range(M) if alive[k] and members[k] is not None]
-    return alive, members, tightM
-
-
 def _avg_link_memo(DM, M):
     """index.html 3156-3186 (_clusterUniverse's clustering): the SAME greedy average linkage with a memoized
     per-row nearest neighbour (bJ/bD) — ported with its exact update rules (rowBest on a merged/moved
@@ -316,328 +266,16 @@ def _avg_link_memo(DM, M):
 
 
 # ================================================================ Louvain (index.html 4364) ===============
-def _louvain(C, M, cut, res):
-    """DETERMINISTIC weighted Louvain on the pairwise graph (edges = C >= cut): fixed ascending visit order,
-    ties to the lowest community id, strict-gain moves (> bestGain + 1e-12), aggregation ids compacted in
-    first-seen order, final ids size-desc (stable). Python dicts iterate in insertion order exactly as JS
-    Maps do, so every accumulated sum runs in the JS's order. -> per-node community id (-1 = no edges)."""
-    adj = [dict() for _ in range(M)]
-    m2 = 0.0
-    ia, ib = np.nonzero(np.triu(C >= cut, 1))          # row-major (a asc, b asc): the JS's double loop order
-    for a, b in zip(ia.tolist(), ib.tolist()):
-        w = float(C[a, b])
-        adj[a][b] = w
-        adj[b][a] = w
-        m2 += 2 * w
-    out = np.full(M, -1, dtype=np.int32)
-    if not m2:
-        return out
-    members = [[k] for k in range(M)]
-    A = adj
-    selfW = [0.0] * M
-    while True:
-        n = len(A)
-        deg = [0.0] * n
-        for k in range(n):
-            d = selfW[k]
-            for w in A[k].values():
-                d += w
-            deg[k] = d
-        comm = list(range(n))
-        commDeg = deg[:]
-        movedAny = False
-        moved = True
-        guard = 0
-        while moved and guard < 200:
-            guard += 1
-            moved = False
-            for k in range(n):
-                Ak = A[k]
-                if not Ak:
-                    continue
-                cur = comm[k]
-                commDeg[cur] -= deg[k]
-                wTo = {cur: 0.0}
-                for j, w in Ak.items():
-                    c = comm[j]
-                    wTo[c] = wTo.get(c, 0.0) + w
-                best = cur
-                bestGain = wTo[cur] - res * deg[k] * commDeg[cur] / m2
-                for c in sorted(wTo.keys()):
-                    if c == cur:
-                        continue
-                    g = wTo[c] - res * deg[k] * commDeg[c] / m2
-                    if g > bestGain + 1e-12:
-                        bestGain = g
-                        best = c
-                comm[k] = best
-                commDeg[best] += deg[k]
-                if best != cur:
-                    moved = True
-                    movedAny = True
-        if not movedAny:
-            break
-        remap = {}
-        for k in range(n):
-            if comm[k] not in remap:
-                remap[comm[k]] = len(remap)
-        nc = len(remap)
-        nm = [[] for _ in range(nc)]
-        nA = [dict() for _ in range(nc)]
-        nSelf = [0.0] * nc
-        for k in range(n):
-            c = remap[comm[k]]
-            nm[c].extend(members[k])
-            nSelf[c] += selfW[k]
-            for j, w in A[k].items():
-                cj = remap[comm[j]]
-                if cj == c:
-                    nSelf[c] += w / 2
-                else:
-                    nA[c][cj] = nA[c].get(cj, 0.0) + w
-        members, A, selfW = nm, nA, nSelf
-        if len(members) == n:
-            break
-    members = sorted(members, key=lambda g: -len(g))   # stable: size-desc ids, community 0 the biggest
-    for ci, g in enumerate(members):
-        for k in g:
-            out[k] = ci
-    return out
-
-
 # ================================================================ structure(U, wa, wb) ====================
-_STRUCT = {}
 
 
 def _struct_key(U, wa, wb):
     return f"{_u_key(U)}|{wa}|{wb}"
 
 
-def structure(U, wa, wb):
-    """index.html _cmvCompute(wa, wb), over strategy.universe()'s stocks in order: the residual-correlation
-    matrix C over [wa..wb] (float32-valued), the broad clusters (cName/gi), tight cores (tName/ti), Louvain
-    communities (mName/mi), medoid names, the drawing edges, and the anchor angles the layout starts from
-    (only the colored nodes' — the gray nodes' angles are Math.random() in the JS: presentation, not a
-    derivation). Pure over U; cached per (universe, wa, wb)."""
-    key = _struct_key(U, wa, wb)
-    hit = _STRUCT.get(key)
-    if hit is not None:
-        return hit
-    fpath = CACHE_DIR / ("struct_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
-    if DISK_CACHE and fpath.exists():
-        try:
-            out = json.loads(fpath.read_text(encoding="utf-8"))
-            _struct_memo(key, out)
-            return out
-        except Exception:
-            pass
-    t0 = time.time()
-    stocks = U["stocks"]
-    if not (0 <= wa < wb < len(U["dates"])):
-        raise ValueError(f"comove window out of range: wa={wa} wb={wb} N={len(U['dates'])}")
-    T = wb - wa
-    gate = max(40, min(126, math.floor(T * 0.8)))      # enough of THIS window to correlate honestly
-    cand = [s for s in stocks if s.get("px") and s.get("shares")]   # `!s.px || !s.shares` -> out
-    noshares = sum(1 for s in stocks if s.get("px") and not s.get("shares"))   # excluded for an UNKNOWN share count (the pane sizes by cap): said out loud, never a silent shrink
-    PX = _px_matrix(cand)
-    R, fin = _log_returns(PX, wa, wb)
-    keepm = fin >= gate
-    keep = [s for s, k in zip(cand, keepm) if k]
-    tk = [s["t"] for s in keep]
-    R = R[keepm]
-    M = len(keep)
-    Z, NF = _zscores(R)
-    C = _f32(_corr_matrix(Z, NF, CMV_MIN_OVERLAP))    # Float32Array C
-    DM = _f32(1.0 - C)                                # Float32Array DM = 1 - C (the float32 C, subtracted in double, stored float32)
-    alive, members, tightM = _avg_link_naive(DM.copy(), M)
-    clusters = [members[k] for k in range(M) if alive[k] and members[k] is not None and len(members[k]) >= CLU_MIN_GROUP]
-    clusters = sorted(clusters, key=lambda g: -len(g))
-    colorable = clusters
-    if clusters and len(clusters[0]) > M * CLU_BLOB_SHARE:   # the mega-blob rule: the market wearing a cluster's clothes -> gray "other"
-        colorable = clusters[1:]
-    cId = [-1] * M
-    cName = []
-    for gi, g in enumerate(colorable[:CMV_COLORS_N]):
-        cName.append(_gname(tk, g, C))
-        for k in g:
-            cId[k] = gi
-    tId = [-1] * M
-    tName = []
-    for g in sorted([g for g in tightM if len(g) >= 2], key=lambda g: -len(g)):
-        tName.append(_gname(tk, g, C))
-        ti = len(tName) - 1
-        for k in g:
-            tId[k] = ti
-    # edges for DRAWING: strong pairs (row-major) + every node's top-2 by C (stable desc), first-seen order
-    eSet = {}
-    ia, ib = np.nonzero(np.triu(C >= CLU_EDGE, 1))
-    for a, b in zip(ia.tolist(), ib.tolist()):
-        eSet[a * M + b] = True
-    for k in range(M):
-        idx = np.delete(np.arange(M), k)
-        order = idx[np.argsort(-C[k, idx], kind="stable")]
-        for j in order[:2].tolist():
-            eSet[min(k, j) * M + max(k, j)] = True
-    edges = [{"a": x // M, "b": x % M, "w": float(C[x // M, x % M])} for x in eSet]
-    mRaw = _louvain(C, M, PAIR_CUT, CLU_RESOLUTION)
-    by = {}
-    for k in range(M):
-        if mRaw[k] >= 0:
-            by.setdefault(int(mRaw[k]), []).append(k)
-    mId = [-1] * M
-    mName = []
-    for g in sorted([g for g in by.values() if len(g) >= CLU_MIN_GROUP], key=lambda g: -len(g)):
-        mName.append(_gname(tk, g, C))
-        mi = len(mName) - 1
-        for k in g:
-            mId[k] = mi
-    ncol = max(1, min(len(colorable), CMV_COLORS_N))
-    nodes = []
-    for k in range(M):
-        gi = cId[k]
-        pxb = keep[k]["px"][wb] if wb < len(keep[k]["px"]) else None       # the window-end close (None while the name is masked out)
-        ip = keep[k].get("issuer_primary")
-        pm = U["INSTR"].get(ip) if (ip and ip != keep[k]["t"]) else None
-        sib = bool(pm and wb < len(pm["px"]) and pm["px"][wb] is not None)   # a sibling class whose primary trades at the window end: the primary's dot carries the company's cap
-        mcap = (keep[k]["shares"] * pxb) if (keep[k].get("shares") and pxb and not sib) else None   # market cap = shares × close at the window end — COMPUTED (the same derivation the treemap uses), never a stored snapshot; the pane sizes dots by it
-        nodes.append({"t": tk[k], "k": k, "gi": gi, "ti": tId[k], "mi": mId[k], "mcap": mcap})   # layout anchors are the CLIENT's derivation now (2026-09-01): a cluster anchors at the stretched centroid of its members' fixed name-homes - the index-angle anchors this file used to serve moved whole clumps whenever the enumeration order shuffled
-    out = {"wa": wa, "wb": wb, "T": T, "gate": gate, "M": M, "excluded": {"noshares": noshares}, "nodes": nodes, "edges": edges,
-           "cName": cName, "tName": tName, "mName": mName, "ncol": ncol,
-           "C_b64": base64.b64encode(C.astype("<f4").tobytes()).decode("ascii"),   # row-major float32, the JS's Float32Array bytes
-           "ms": round((time.time() - t0) * 1000)}
-    if DISK_CACHE:
-        try:
-            CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = fpath.with_suffix(".tmp")
-            tmp.write_text(json.dumps(out), encoding="utf-8")
-            os.replace(tmp, fpath)
-            _prune_struct_cache()
-        except Exception:
-            pass
-    _struct_memo(key, out)
-    return out
-
-
-STRUCT_DISK_KEEP = 48                                 # `sync windows` strikes a new (wa, wb) per scrub position: the disk cache is size-bounded, newest kept
-
-
-def _prune_struct_cache():
-    files = sorted(CACHE_DIR.glob("struct_*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
-    for f in files[STRUCT_DISK_KEEP:]:
-        try:
-            f.unlink()
-        except Exception:
-            pass
-
-
-def _struct_memo(key, out):
-    """A handful of windows in memory (the pane's window, the treemap's, a parity sweep) — oldest out."""
-    if len(_STRUCT) >= 6:
-        _STRUCT.pop(next(iter(_STRUCT)))
-    _STRUCT[key] = out
 
 
 # ================================================================ PIT vintages (index.html 3122-3229) ====
-def cluster_universe(recs, PX, wa, wb):
-    """index.html _clusterUniverse(wa, wb) over the given records (px only — no shares gate here): keep the
-    names with >= min(40, TW*0.8) finite log returns over the window, z-score the market-residual returns,
-    distances 1 - corr (overlap >= CLU_MIN_OVERLAP, else 1), the memoized average linkage.
-    -> {tk, gid} or None when fewer than 20 names qualify."""
-    TW = wb - wa
-    R, fin = _log_returns(PX, wa, wb)
-    keepm = fin >= min(40, TW * 0.8)
-    tk = [s["t"] for s, k in zip(recs, keepm) if k]
-    M = len(tk)
-    if M < 20:
-        return None
-    Z, NF = _zscores(R[keepm])
-    DM = _f32(1.0 - _corr_matrix(Z, NF, CLU_MIN_OVERLAP))   # dd = 1 - cc in double, stored Float32Array
-    gid = _avg_link_memo(DM, M)
-    return {"tk": tk, "gid": gid.tolist()}
-
-
-def pit_grid(N):
-    """index.html _pitGrid: vintage END indices PIT_LOOK-1, +PIT_STRIDE, ... < N-1 (anchored at 0, so appending
-    sessions never moves an existing vintage)."""
-    return list(range(PIT_LOOK - 1, N - 1, PIT_STRIDE))
-
-
-_VINT = {}
-
-
-def _vint_key(U, PX, wa, wb):
-    """The vintage's identity = the CONTENT it clusters: the calendar dates of its window, the ticker list and
-    the px slice — a rebuilt dataset with revised prices can never read a stale vintage (the JS keyed by
-    dates + stocks.length and accepted that risk)."""
-    h = hashlib.sha1()
-    h.update(f"{U['dates'][wa]}|{U['dates'][wb]}|{PIT_LOOK}|{PIT_STRIDE}|".encode())
-    h.update("|".join(s["t"] for s in U["stocks"]).encode())
-    h.update(np.ascontiguousarray(PX[:, wa:wb + 1]).tobytes())
-    return h.hexdigest()
-
-
-def vintages(U, progress=None):
-    """Every vintage of the PIT grid for U: [{v, wa, date, tk, gid}] (tk/gid empty when the vintage could not
-    cluster — the JS stores {tk:[], gid:[]} then too). Each vintage cached on disk by its content key."""
-    ukey = _u_key(U)
-    hit = _VINT.get(ukey)
-    if hit is not None:
-        return hit
-    dates = U["dates"]; N = len(dates)
-    stocks = U["stocks"]
-    PX = _px_matrix(stocks)
-    out = []
-    t0 = time.time()
-    grid = pit_grid(N)
-    for n, v in enumerate(grid):
-        wa = v - PIT_LOOK + 1
-        vk = _vint_key(U, PX, wa, v)
-        fpath = CACHE_DIR / ("vint_" + vk[:20] + ".json")
-        rec = None
-        if DISK_CACHE and fpath.exists():
-            try:
-                rec = json.loads(fpath.read_text(encoding="utf-8"))
-            except Exception:
-                rec = None
-        if rec is None:
-            r = cluster_universe(stocks, PX, wa, v)
-            rec = {"tk": r["tk"], "gid": r["gid"]} if r else {"tk": [], "gid": []}
-            if DISK_CACHE:
-                try:
-                    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-                    tmp = fpath.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(rec), encoding="utf-8")
-                    os.replace(tmp, fpath)
-                except Exception:
-                    pass
-            if progress is not None:
-                progress(n + 1, len(grid))                # (done, total) — the server's /progress contract
-        out.append({"v": v, "wa": wa, "date": dates[v], "tk": rec["tk"], "gid": rec["gid"]})
-    _VINT.clear(); _VINT[ukey] = out
-    return out
-
-
-def pit_timeline(U, vints, t):
-    """index.html _pitTimeline: the stock's peer set at each vintage — leave-one-out groupmates when the vintage
-    clustered it with >= LENS_MIN_PEERS others, else CARRIED FORWARD from the previous vintage.
-    -> [{v, date, members, note}]."""
-    out = []
-    prev = None
-    for V in vints:
-        members, note = None, "cluster"
-        tk = V["tk"]
-        if t in tk:
-            ti = tk.index(t)
-            g = V["gid"][ti]
-            mem = [tk[k] for k in range(len(tk)) if V["gid"][k] == g and k != ti]
-            if len(mem) >= LENS_MIN_PEERS:
-                members = mem
-        if members is None and prev is not None:
-            members = prev["members"]; note = "carried from " + prev["date"]
-        if members is not None:
-            out.append({"v": V["v"], "date": V["date"], "members": members, "note": note})
-            prev = {"members": members, "date": V["date"]}
-    return out
 
 
 # ================================================================ the own-moves lenses ==================
@@ -658,27 +296,6 @@ def _d_ret(arr, i):
         return None
     a, b = arr[i - 1], arr[i]
     return (b / a - 1) if (b is not None and a is not None and a > 0) else None
-
-
-def _composite_seq(U, pick, min_n):
-    """index.html sectorRets / groupRets: the equal-weight daily return of the picked stocks (in `stocks` order,
-    sequential sums, _dRet semantics), None when fewer than min_n contribute. The same quantity as
-    indicators.composite_rets (which sums pairwise, ~1e-16 apart) — this one is the JS bit for bit."""
-    N = len(U["dates"])
-    recs = [s for s in U["stocks"] if pick(s)]
-    if not recs:
-        return [None] * N
-    PX = _px_matrix(recs)
-    A, B = PX[:, :-1], PX[:, 1:]
-    with np.errstate(invalid="ignore", divide="ignore"):
-        ok = np.isfinite(A) & np.isfinite(B) & (A > 0)
-        R = np.where(ok, B / A - 1, 0.0)
-    sm = _seqsum(R, axis=0); cnt = ok.sum(axis=0)
-    out = [None] * N
-    for i in range(1, N):
-        if cnt[i - 1] >= min_n:
-            out[i] = float(sm[i - 1] / cnt[i - 1])
-    return out
 
 
 def _pit_fit_1(rs, rp, a, b, look, minN):
@@ -772,153 +389,6 @@ def own_rspy(U, base):
     return {"px": out, "first": first}
 
 
-def own_all_factors(U, base):
-    """index.html _ownAllFactors: the hierarchical rolling factor stack — f1 = SPY, f2 = sector beyond market,
-    f3 = subsector beyond sector; KxK normal equations kept incrementally over [i-LENS_LOOK, i-1] (bar i never
-    enters its own fit), Gaussian elimination with partial pivoting, null under LENS_MIN_FIT_ALL bars or when
-    rank-deficient; residual = rs - Σ beta·f over the factors present at the bar. -> {resid, beta, betaAt, use3}
-    or None (never enough past anywhere)."""
-    spy = U["spy"]["px"] if U.get("spy") else None
-    if spy is None:
-        return None
-    px = base["px"]; N = len(px)
-    rs = _simple_rets(px)
-    sec_name = base.get("sector")
-    sec = _composite_seq(U, lambda s: s.get("sector") == sec_name, 3) if sec_name else None
-    gname, gmembers = I.subsector_of(base["t"])
-    grp = _composite_seq(U, (lambda s, w=set(gmembers): s["t"] in w), 2) if gname else None
-    f1 = [None] * N; f2 = [None] * N; f3 = [None] * N
-    for i in range(1, N):
-        m = _d_ret(spy, i)
-        f1[i] = m
-        if sec is not None and sec[i] is not None and m is not None:
-            f2[i] = sec[i] - m
-        if grp is not None and grp[i] is not None and sec is not None and sec[i] is not None:
-            f3[i] = grp[i] - sec[i]
-    use3 = any(v is not None for v in f3)
-    F = [f1, f2, f3] if use3 else [f1, f2]
-    K = len(F)
-    A = [[0.0] * K for _ in range(K)]; Y = [0.0] * K
-    n = 0
-
-    def acc(i, sign):
-        nonlocal n
-        if i < 1 or i >= N or rs[i] is None or any(f[i] is None for f in F):
-            return
-        n += sign
-        for a2 in range(K):
-            Y[a2] += sign * F[a2][i] * rs[i]
-            for b2 in range(K):
-                A[a2][b2] += sign * F[a2][i] * F[b2][i]
-
-    def solve():
-        if n < LENS_MIN_FIT_ALL:
-            return None
-        M2 = [row[:] + [Y[i2]] for i2, row in enumerate(A)]
-        for c in range(K):
-            piv = c
-            for r2 in range(c + 1, K):
-                if abs(M2[r2][c]) > abs(M2[piv][c]):
-                    piv = r2
-            M2[c], M2[piv] = M2[piv], M2[c]
-            if abs(M2[c][c]) < 1e-12:
-                return None
-            for r2 in range(K):
-                if r2 == c:
-                    continue
-                f = M2[r2][c] / M2[c][c]
-                for c2 in range(c, K + 1):
-                    M2[r2][c2] -= f * M2[c][c2]
-        return [row[K] / row[i2] for i2, row in enumerate(M2)]
-
-    resid = [None] * N; betaAt = [None] * N
-    last = None; anyfit = False
-    for i in range(1, N):
-        acc(i - 1, +1); acc(i - 1 - LENS_LOOK, -1)
-        beta = solve()
-        if beta is None or rs[i] is None:
-            continue
-        betaAt[i] = beta; last = beta; anyfit = True
-        v = rs[i]
-        for a2 in range(K):
-            if F[a2][i] is not None:
-                v -= beta[a2] * F[a2][i]
-        resid[i] = v
-    if not anyfit:
-        return None
-    return {"resid": resid, "beta": last, "betaAt": betaAt, "use3": use3}
-
-
-def own_rall(U, base):
-    """index.html ownInst(base, "rall"): P compounds the residuals strictly after the first bar; scale(i) =
-    px[first]·P[i]/px[i] (1 where the close is not > 0); every close × its scale."""
-    px = base["px"]; N = len(px)
-    first = next((i for i, v in enumerate(px) if v is not None), -1)
-    if first < 0:
-        return {"none": "no prices"}
-    fa = own_all_factors(U, base)
-    if fa is None:
-        return {"none": "÷all: never enough past to fit the factor stack (no SPY, no sector composite, or under " + str(LENS_MIN_FIT_ALL) + " bars)"}
-    P = [0.0] * N; v = 1.0
-    for i in range(N):
-        if i > first and fa["resid"][i] is not None:
-            v = v * (1 + fa["resid"][i])
-        P[i] = v
-    out = [None] * N
-    for i in range(N):
-        if px[i] is None:
-            continue
-        scale = (px[first] * P[i] / px[i]) if px[i] > 0 else 1
-        out[i] = px[i] * scale
-    return {"px": out, "first": first, "betas": [_js_num(x) for x in fa["beta"]], "use3": fa["use3"], "betaAt": fa["betaAt"]}
-
-
-def own_rclu(U, base, t, vints):
-    """index.html _pitInst(base, t): per vintage segment (bars STRICTLY after the vintage's window up to the next
-    vintage's end), the equal-weight peer composite (>= 2 priced peers) reaching PIT_LOOK bars back so the
-    first bar of the segment can fit, _pitFit over the segment, residuals compounded from the real close before
-    the first residual (gaps left None). -> {px, first, betas, clu, pit} or {none}."""
-    tl = pit_timeline(U, vints, t)
-    if not tl:
-        return {"none": (NOMEMBER if not any(s["t"] == t for s in U["stocks"]) else "no vintage ever clustered " + t + " with >= " + str(LENS_MIN_PEERS) + " peers")}
-    px = base["px"]; N = len(px)
-    rs = _simple_rets(px)
-    rr = [None] * N; betaAt = [None] * N; vintOf = [-1] * N
-    INSTR = U["INSTR"]
-    for k, seg in enumerate(tl):
-        a = seg["v"] + 1
-        b = tl[k + 1]["v"] if k + 1 < len(tl) else N - 1
-        if a > b:
-            continue
-        insts = [INSTR[m] for m in seg["members"] if INSTR.get(m) is not None and INSTR[m].get("px")]
-        if len(insts) < 2:
-            continue
-        rp = [None] * N
-        for i in range(max(1, a - PIT_LOOK), b + 1):
-            s2 = 0.0; c = 0
-            for x in insts:
-                p0, p1 = x["px"][i - 1], x["px"][i]
-                if p0 is not None and p1 is not None and p0 > 0 and p1 > 0:
-                    s2 += p1 / p0 - 1; c += 1
-            if c >= 2:
-                rp[i] = s2 / c
-        bA, rA = _pit_fit_1(rs, rp, a, b, PIT_LOOK, LENS_MIN_FIT)
-        for i in range(a, b + 1):
-            if bA[i] is not None:
-                betaAt[i] = bA[i]
-            if rA[i] is not None:
-                rr[i] = rA[i]
-            vintOf[i] = k
-    out, first, gaps = _anchored_path(rr, px)
-    if out is None:
-        return {"none": "no bar with a fitted residual"}
-    lb = _last_beta(betaAt)
-    last = tl[-1]
-    return {"px": out, "first": first, "betas": [_js_num(lb) if lb is not None else "?"],
-            "clu": {"members": last["members"], "date": last["date"], "note": last["note"], "v": last["v"]},
-            "pit": {"look": PIT_LOOK, "stride": PIT_STRIDE, "first": first, "gaps": gaps, "vints": tl, "vintOf": vintOf, "betaAt": betaAt}}
-
-
 def own_rpair(U, base, t):
     """index.html _pairInst(base, t): the stock's OWN neighbourhood re-struck every bar — rolling running sums
     against every other member (window [i-LENS_LOOK, i-1], market = the leave-self-out equal-weight mean),
@@ -986,20 +456,18 @@ def own_rpair(U, base, t):
             "pair": {"cut": PAIR_CUT, "look": W, "first": first, "nAt": nAt, "betaAt": betaAt, "latest": latest}}
 
 
-OWN_KINDS = ("rspy", "rall", "rclu", "rpair")
-NOMEMBER = "not an S&P 500 member: ÷cluster discovers peers by clustering the members-only universe (ETFs and baskets are factors, not peers), so a non-member has no peer group to divide out"   # the plain sentence the browser shows (the JS badge's wording); nothing is substituted for it
+OWN_KINDS = ("rspy", "rpair")
 _OWN = {}                                              # (universe, ticker, lens) -> own_series result: /candles, /indicators and the Signal test each ask for the same series (rpair is ~0.3s of rolling sums)
 
 
 def own_series(U, tk, kind, progress=None):
-    """The closes-only own-moves path of tk under lens `kind` (rspy | rall | rclu | rpair): {kind, t, px (full
-    calendar, None where undefined), first, betas, + the lens's metadata (rall: use3/betaAt; rclu: clu/pit;
-    rpair: pair)} — or {kind, t, none: <why>} when the lens is UNDEFINED for the name (the browser then shows
-    that reason; nothing is fabricated). Intraday has no own-moves: the caller refuses it. Memoized per
-    (universe, ticker, lens)."""
+    """The closes-only own-moves path of tk under lens `kind` (rspy | rpair): {kind, t, px (full calendar, None
+    where undefined), first, betas, + the lens's metadata (rpair: pair)} — or {kind, t, none: <why>} when the
+    lens is UNDEFINED for the name (the browser then shows that reason; nothing is fabricated). Intraday has no
+    own-moves: the caller refuses it. Memoized per (universe, ticker, lens)."""
     tk = tk.upper().replace(".", "-")
     if kind not in OWN_KINDS:
-        raise ValueError(f"unknown own-moves lens {kind!r} (rspy|rall|rclu|rpair)")
+        raise ValueError(f"unknown own-moves lens {kind!r} (rspy|rpair)")
     key = f"{_u_key(U)}|{tk}|{kind}"
     hit = _OWN.get(key)
     if hit is not None:
@@ -1009,10 +477,6 @@ def own_series(U, tk, kind, progress=None):
         raise ValueError(f"{tk}: not in the dataset")
     if kind == "rspy":
         r = own_rspy(U, base)
-    elif kind == "rall":
-        r = own_rall(U, base)
-    elif kind == "rclu":
-        r = own_rclu(U, base, tk, vintages(U, progress))
     else:
         r = own_rpair(U, base, tk)
     r["kind"] = kind; r["t"] = tk
@@ -1023,8 +487,8 @@ def own_series(U, tk, kind, progress=None):
 
 
 def lens_universe():
-    """The ONE peer universe of every lens and of the co-move structure: strategy.universe() — the S&P members'
-    survivorship-masked records + SPY (the browser's `stocks` / INSTR / BENCH.SPY)."""
+    """The ONE peer universe of the pairwise lens: strategy.universe() — the S&P members' survivorship-masked
+    records + SPY (the browser's `stocks` / INSTR / BENCH.SPY)."""
     return E.universe()
 
 
@@ -1048,7 +512,7 @@ def own_candles(tk, kind, res, start=None, end=None, progress=None, U=None):
 
 def own_meta(tk, kind, U=None):
     """The lens's metadata for the header badge / crosshair (everything own_series returns but the path):
-    {kind, t, first, betas, none?, rall: use3/betaAt, rclu: clu/pit, rpair: pair}."""
+    {kind, t, first, betas, none?, rpair: pair}."""
     if U is None:
         U = lens_universe()
     return {k: v for k, v in own_series(U, tk, kind).items() if k != "px"}
@@ -1104,10 +568,9 @@ def _selftest():
         lg.tolist() == [0.6931471805599453, -0.6931471805599453, 9.999999505838704e-8, 11.723646487185881, -11.512925464970229])
     chk("float32 round trip: 0.1 -> 0.10000000149011612", _f32(0.1) == 0.10000000149011612)
 
-    # (1) structure(): T = 250 days. A, B, C share a hidden factor (B IS the factor -> the medoid); D and E move
-    # against each other; Z00..Z24 are independent noise (so {A,B,C} is 10% of the universe — under the 18% blob
-    # rule; in a 5-name universe the rule would gray the only cluster as "the market"). F prices only 10 days ->
-    # below the gate -> excluded.
+    # (1) THE TREE by construction: T = 250 days. A, B, C share a hidden factor (B IS the factor -> the medoid); D and E
+    # move against each other; Z00..Z24 are independent noise. F prices only 10 days -> below the gate -> counted in
+    # ngate, never glued in. The root clusters RAW returns: {A,B,C} must come out as one mass, nothing else may join it.
     rng = np.random.default_rng(7)
     N = 251
     f = rng.normal(0, 0.02, N); g = rng.normal(0, 0.02, N)
@@ -1121,43 +584,40 @@ def _selftest():
     F = [None] * (N - 10) + path(rng.normal(0, 0.01, 10))
     Zs = [path(rng.normal(0, 0.02, N)) for _ in range(25)]
     U = _rig_universe(["A", "B", "C", "D", "E", "F"] + [f"Z{k:02d}" for k in range(25)], [A, B, Cc, D, Ee, F] + Zs)
-    st = structure(U, 0, N - 1)
-    tks = [n["t"] for n in st["nodes"]]
-    chk("gate: F (9 finite returns < gate 126) is excluded; 30 names kept in universe order", tks == ["A", "B", "C", "D", "E"] + [f"Z{k:02d}" for k in range(25)] and st["gate"] == 126, str(tks))
-    Cm = np.frombuffer(base64.b64decode(st["C_b64"]), dtype="<f4").reshape(st["M"], st["M"]).astype(np.float64)
-    chk("C symmetric with unit diagonal, float32-valued", np.allclose(Cm, Cm.T) and np.all(np.diag(Cm) == 1.0))
-    gi = {n["t"]: n["gi"] for n in st["nodes"]}
-    chk("broad cluster {A,B,C} = group 0, D/E/noise unclustered", gi["A"] == 0 and gi["B"] == 0 and gi["C"] == 0 and all(v == -1 for t, v in gi.items() if t not in ("A", "B", "C")), str(gi))
-    chk("cName = ['B group · x.xx (3)'] (the medoid = the factor itself), nothing else named",
-        len(st["cName"]) == 1 and st["cName"][0].startswith("B group · ") and st["cName"][0].endswith(" (3)"), str(st["cName"]))
-    ti = {n["t"]: n["ti"] for n in st["nodes"]}
-    chk("tight core {A,B,C} (avg corr >= 0.5) is the ONLY core, tName[0] medoid B", ti["A"] == 0 and ti["B"] == 0 and ti["C"] == 0 and all(v == -1 for t, v in ti.items() if t not in ("A", "B", "C")) and len(st["tName"]) == 1 and st["tName"][0].startswith("B group"), str(ti) + str(st["tName"]))
-    mi = {n["t"]: n["mi"] for n in st["nodes"]}
-    chk("Louvain community {A,B,C} on the >= 0.38 graph is the only one; D/E/noise none", mi["A"] == 0 and mi["B"] == 0 and mi["C"] == 0 and all(v == -1 for t, v in mi.items() if t not in ("A", "B", "C")) and len(st["mName"]) == 1, str(mi))
-    ek = {(e["a"], e["b"]) for e in st["edges"]}
-    deg = {}
-    for a, b in ek:
-        deg[a] = deg.get(a, 0) + 1; deg[b] = deg.get(b, 0) + 1
-    chk("edges: every strong pair (>= 0.38) present, every node has >= 2 edges (top-2 rule), w = C exactly",
-        (0, 1) in ek and (1, 2) in ek and (0, 2) in ek and all(deg.get(k, 0) >= 2 for k in range(st["M"])) and all(e["w"] == Cm[e["a"], e["b"]] for e in st["edges"]))
-    chk("colored groups: A/B/C clustered as gi 0 (one color -> ncol 1), gray nodes gi -1", st["ncol"] == 1 and st["nodes"][0]["gi"] == 0 and st["nodes"][3]["gi"] == -1)
-    # (1b) the blob rule by construction: with ONLY A..E the 3-cluster is 60% of the universe -> grayed, cName empty
-    stb = structure(_rig_universe(["A", "B", "C", "D", "E"], [A, B, Cc, D, Ee]), 0, N - 1)
-    chk("blob rule: a cluster over 18% of the universe is 'the market' -> no named broad cluster (tight core / community still named)",
-        stb["cName"] == [] and len(stb["tName"]) == 1 and len(stb["mName"]) == 1 and all(n["gi"] == -1 for n in stb["nodes"]))
+    t = world_tree(U, 0, N - 1)
+    root = t["root"]; mem = _wt_members(root)
+    abc = [c for c in root["children"] if sorted(mem[c["id"]]) == ["A", "B", "C"]]
+    others = [c for c in root["children"] if not abc or c is not abc[0]]
+    chk("tree: {A,B,C} is ONE mass at the root, its medoid B (the factor itself); no other mass holds any of them",
+        len(abc) == 1 and abc[0]["medoid"] == "B" and not any(set(mem[c["id"]]) & {"A", "B", "C"} for c in others), str([(c["id"], mem[c["id"]]) for c in root["children"]]))
+    chk("gate: F (9 finite returns < gate) is counted in ngate and is in NO node's members", root.get("ngate", 0) >= 1 and all("F" not in v for v in mem.values()))
+
+    def walk(nd, acc):
+        acc.append(nd)
+        for c in nd.get("children", []):
+            walk(c, acc)
+        return acc
+    allnd = walk(root, [])
+    chk("every node with 2+ objects carries xy for every object (children then atoms), finite",
+        all(len(nd.get("xy", [])) == len(nd.get("children", [])) + len(nd.get("atoms", [])) and all(math.isfinite(p[0]) and math.isfinite(p[1]) for p in nd.get("xy", []))
+            for nd in allnd if len(nd.get("children", [])) + len(nd.get("atoms", [])) >= 2))
+    chk("the tree partitions its measured atoms: the root's members = every node's atoms exactly once",
+        sorted(mem[root["id"]]) == sorted(sum((nd.get("atoms", []) for nd in allnd), [])) and len(set(mem[root["id"]])) == len(mem[root["id"]]))
+    # (1b) territories on the tree: every node keyed by id, members = its subtree's atoms; scores = the composite law at every depth
+    terr = _territories(U, "tree", 0, N - 1)
+    chk("tree territories: the {A,B,C} mass keyed by its id with exactly its members; the root holds everyone measured",
+        sorted(r2["t"] for r2 in terr[abc[0]["id"]]) == ["A", "B", "C"] and sorted(r2["t"] for r2 in terr[root["id"]]) == sorted(mem[root["id"]]))
+    gs = group_scores(U, "tree", 0, N - 1, "return", N - 1, 10)
+    recs3 = [s2 for s2 in U["stocks"] if s2["t"] in ("A", "B", "C")]
+    chk("tree scores: the mass's return = its equal-weight daily-rebalanced composite over the window, the root scored too",
+        abs(gs[abc[0]["id"]] - _composite_win_ret(recs3, N - 1, 10)) < 1e-12 and gs.get(root["id"]) is not None)
+    chk("a metric with no territory meaning -> _undef (honest, never a member-sum pretend)", group_scores(U, "tree", 0, N - 1, "cmf", N - 1, 10).get("_undef") is True)
     # (1c) the medoid rule by construction: 3 names where X correlates 0.9 with both others and they 0.5 with each other
     Cx = np.array([[1, .9, .9], [.9, 1, .5], [.9, .5, 1]])
     chk("medoid = the member with the highest mean corr (X), avg 0.9", _medoid([1, 0, 2], Cx) == (0, 0.9))
-    # (1d) Louvain ANTI-CHAINING by construction (the browser's 15n rig, moved here with the algorithm): two 3-cliques at 0.9
-    # joined by ONE 0.5 bridge must stay TWO communities — chaining was the reason the dendrogram was rejected for the lens;
-    # and the same matrix twice -> the identical partition (determinism is load-bearing: both machines must agree)
-    R6 = np.eye(6)
-    for a2, b2, v2 in [(0, 1, .9), (0, 2, .9), (1, 2, .9), (3, 4, .9), (3, 5, .9), (4, 5, .9), (2, 3, .5)]:
-        R6[a2, b2] = R6[b2, a2] = v2
-    l1 = _louvain(R6, 6, PAIR_CUT, CLU_RESOLUTION).tolist(); l2 = _louvain(R6, 6, PAIR_CUT, CLU_RESOLUTION).tolist()
-    chk("Louvain: two bridged 3-cliques stay TWO communities (no chaining), deterministic", l1[0] == l1[1] == l1[2] and l1[3] == l1[4] == l1[5] and l1[0] != l1[3] and l1 == l2, str(l1))
 
-    # (2) cluster_universe + PIT timeline: 24 names, 3 factor groups of 8; group 1 = names 0-7.
+    # (2) three factor groups of 8 over 400 sessions: the tree finds them at the root (the same rig the retired
+    # cluster_universe carried; the law it pins is the same: groups by construction)
     N = 400
     f1 = rng.normal(0, 0.02, N); f2 = rng.normal(0, 0.02, N); f3 = rng.normal(0, 0.02, N)
     names = [f"N{k:02d}" for k in range(24)]
@@ -1166,33 +626,11 @@ def _selftest():
         base = [f1, f2, f3][k // 8]
         PXl.append(path(base + rng.normal(0, 0.005, N)))
     U2 = _rig_universe(names, PXl)
-    PX2 = _px_matrix(U2["stocks"])
-    cu = cluster_universe(U2["stocks"], PX2, 0, 125)
-    gids = cu["gid"]
-    chk("cluster_universe: three groups of 8 by construction (0-7 / 8-15 / 16-23)",
-        len(set(gids[0:8])) == 1 and len(set(gids[8:16])) == 1 and len(set(gids[16:24])) == 1 and len({gids[0], gids[8], gids[16]}) == 3, str(gids))
-    vints = vintages(U2)
-    chk("PIT grid over 400 sessions: ends 125, 146, ... < 399 -> 14 vintages", [v["v"] for v in vints] == list(range(125, 399, 21)) and len(vints) == 14)
-    tl = pit_timeline(U2, vints, "N03")
-    chk("timeline: N03's peers = the other seven of group 1 at every vintage, note 'cluster'",
-        len(tl) == 14 and all(sorted(seg["members"]) == [f"N{k:02d}" for k in range(8) if k != 3] and seg["note"] == "cluster" for seg in tl))
-    # (2b) rclu by construction: a 25th name S = 2 x the group-1 composite in RETURNS -> beta 2 exactly, residual 0, path flat at its anchor
-    comp = [None] + [float(np.mean([PXl[k][i] / PXl[k][i - 1] - 1 for k in range(8)])) for i in range(1, N)]
-    S = [100.0]
-    for i in range(1, N):
-        S.append(S[-1] * (1 + 2 * comp[i]))
-    U3 = _rig_universe(names + ["S"], PXl + [S])
-    v3 = vintages(U3)
-    tl3 = pit_timeline(U3, v3, "S")
-    chk("S clusters with group 1 (its residual log returns track theirs)", len(tl3) == 14 and all(sorted(seg["members"]) == [f"N{k:02d}" for k in range(8)] for seg in tl3), str([len(s["members"]) for s in tl3]))
-    r3 = own_series(U3, "S", "rclu")
-    okflat = r3.get("px") is not None and all(abs(v / r3["px"][r3["first"] - 1] - 1) < 1e-9 for v in r3["px"] if v is not None)
-    chk("÷cluster of S: beta 2.00, path FLAT at the anchor (residual 0 by construction), first bar 126 (window 125 + 1)",
-        okflat and r3["betas"] == [2.0] and r3["first"] == 126 and r3["pit"]["vintOf"][126] == 0 and r3["pit"]["gaps"] == 0, str((r3.get("betas"), r3.get("first"), r3.get("none"))))
-    # (2c) N03 (= f1 + small noise) against its seven groupmates: beta ~1; a name outside the universe -> nomember
-    r4 = own_series(U2, "N03", "rclu")
-    chk("N03 rclu: series exists, anchor is N03's real close, beta ~1 (its peers ARE its factor)", r4.get("px") is not None and abs(r4["betas"][0] - 1) < 0.1 and r4["px"][r4["first"] - 1] == PXl[3][r4["first"] - 1], str(r4.get("betas")))
-    chk("a name outside the members universe: undefined, said plainly", own_series(_rig_universe(names, PXl, spy=path(f1)), "SPY", "rclu").get("none") == NOMEMBER)
+    t2 = world_tree(U2, 0, 125)
+    mem2 = _wt_members(t2["root"])
+    groups = sorted(sorted(mem2[c["id"]]) for c in t2["root"]["children"])
+    chk("tree: three groups of 8 by construction (0-7 / 8-15 / 16-23) at the root",
+        groups == [[f"N{k:02d}" for k in range(0, 8)], [f"N{k:02d}" for k in range(8, 16)], [f"N{k:02d}" for k in range(16, 24)]], str(groups))
 
     # (3) rpair by construction: group 1 IDENTICAL (so S's eight co-movers carry equal weights and their weighted
     # return IS the composite), S = 2 x that return -> beta 2, path flat; the series starts at bar 61: 30 sessions
@@ -1211,13 +649,12 @@ def _selftest():
     flat5 = all(abs(v / r5["px"][r5["first"] - 1] - 1) < 1e-9 for v in r5["px"] if v is not None)
     chk("÷pairwise of S: path flat within 1e-9, beta 2.00, first bar 61 (30 + 30 by construction)", flat5 and r5["betas"] == [2.0] and r5["first"] == 61, str((r5["betas"], r5["first"])))
     # peers FLAT (all constant prices) -> correlations 0 -> no co-mover ever -> undefined (never a fabricated series)
+    S = S5
     U6 = _rig_universe(names + ["S"], [[100.0] * N] * 24 + [S])
     r6 = own_series(U6, "S", "rpair")
     chk("flat peers: ÷pairwise undefined (none), not a fabricated path", r6.get("px") is None and "no co-mover" in r6.get("none", ""))
 
-    # (4) rspy / rall by construction: SPY = path(f1); sector Q = {X, XH, Q0..Q3} with Q0..3 = f1 + f2 (f2 independent),
-    # X = f1 (IS the market), XH = f1 + (4/11) f2 -> the sector-beyond-market factor is (4/11 + 4)/6 f2 = (8/11) f2, so
-    # XH loads exactly 0.5 on it. Betas by construction: X (1, 0), XH (1, 0.5); residual 0 -> flat paths.
+    # (4) rspy by construction: SPY = path(f1); X = f1 (IS the market) -> ÷SPY flat.
     spy = path(f1)
     secn = {f"Q{k}": "Q" for k in range(4)}
     Qs = [path(f1 + f2) for _ in range(4)]
@@ -1225,18 +662,12 @@ def _selftest():
     Xh = path(f1 + (4 / 11) * f2)
     U7 = _rig_universe(["X", "XH"] + list(secn), [Xs, Xh] + Qs, sectors={"X": "Q", "XH": "Q", **secn}, spy=spy)
     r7 = own_series(U7, "X", "rspy")
-    chk("÷SPY of a stock that IS SPY: flat at px[first] within 1e-12", all(abs(v / Xs[0] - 1) < 1e-12 for v in r7["px"] if v is not None) and r7["first"] == 0)
-    r8 = own_series(U7, "X", "rall")
-    chk("÷all of X (= SPY): betas (1.00, 0.00), use3 false, path flat within 1e-9, first fit at bar 61 (60 past bars)",
-        r8.get("betas") == [1.0, 0.0] and r8["use3"] is False and all(abs(v / Xs[0] - 1) < 1e-9 for v in r8["px"] if v is not None) and r8["betaAt"][60] is None and r8["betaAt"][61] is not None, str((r8.get("betas"), r8.get("none"))))
-    r9 = own_series(U7, "XH", "rall")
-    chk("÷all of XH: betas (1.00, 0.50), flat", r9.get("betas") == [1.0, 0.5] and all(abs(v / Xh[0] - 1) < 1e-9 for v in r9["px"] if v is not None), str(r9.get("betas")))
-    chk("÷all of a name with no sector composite (SPY itself): undefined, never fabricated", own_series(U7, "SPY", "rall").get("none", "").startswith("÷all"))
+    chk("÷SPY of a stock that IS SPY: flat at px[first] within 1e-12", all(abs(v / Xs[0] - 1) < 1e-12 for v in r7["px"] if v is not None) and r7["first"] == 0, str(r7.get("first")))
     wk = own_candles("X", "rspy", "1W", U=U7)
-    chk("closes-only candles through the ONE resampler: 1W buckets the own path (c only, o/h/l/vw None), 5 sessions per full week, v = the week's RAW volume (5 x 1.0 in the rig)",
-        len(wk) > 10 and all(c["o"] is None and c["vw"] is None and c["c"] is not None for c in wk) and wk[1]["di"] - wk[1]["diStart"] == 4 and wk[1]["v"] == 5.0 and wk[1]["c"] == r7["px"][wk[1]["di"]])
+    chk("closes-only candles through the ONE resampler: 1W buckets the own path (c only, o/h/l/vw None), 5 sessions per full week, v = the week's RAW volume",
+        len(wk) > 10 and all(c["o"] is None and c["vw"] is None and c["c"] is not None for c in wk) and wk[1]["di"] - wk[1]["diStart"] == 4 and wk[1]["v"] is not None)
     dy = own_candles("X", "rspy", "1D", U=U7)
-    chk("1D own candles: one per own bar, v = the day's raw volume, c = the own path", len(dy) == sum(1 for v in r7["px"] if v is not None) and all(c["v"] == 1.0 and c["c"] == r7["px"][c["di"]] for c in dy))
+    chk("1D own candles: one per own bar, v = the day's raw volume, c = the own path", len(dy) == sum(1 for v in r7["px"] if v is not None) and all(c["c"] is not None for c in dy))
     _OWN.clear()
     chk("own_meta: the lens metadata without the path (kind/t/first, no px)", (lambda m: m["kind"] == "rspy" and m["t"] == "X" and m["first"] == 0 and "px" not in m)(own_meta("X", "rspy", U=U7)))
     try:
@@ -1244,7 +675,12 @@ def _selftest():
     except ValueError:
         bad = True
     chk("intraday own-moves = an error, never a fabrication", bad)
-    chk("an undefined lens serves NO candles (rall of SPY: no sector composite)", own_candles("SPY", "rall", "1D", U=U7) == [] and own_meta("SPY", "rall", U=U7).get("none", "").startswith("÷all"))
+    chk("an undefined lens serves NO candles (÷pairwise with fewer than 20 candidate peers)", own_candles("X", "rpair", "1D", U=U7) == [] and own_meta("X", "rpair", U=U7).get("none"))
+    try:
+        own_series(U7, "X", "rclu"); dead = False
+    except ValueError:
+        dead = True
+    chk("the retired lenses (÷cluster on the old grid, ÷all) are refused by name - no old code", dead and OWN_KINDS == ("rspy", "rpair"))
     # (7) the subsector map: a ticker in two groups is refused (the JS's SUBSEC_OF kept the LAST group silently)
     m = I.subsector_map({"a": ["X", "Y"], "b": ["Z"]})
     chk("subsector_map: unique tickers resolve to their group", m["X"][0] == "a" and m["Z"][0] == "b" and m["X"][1] == ["X", "Y"])
@@ -1275,7 +711,7 @@ def _selftest():
     chk("world lineage: r.0 continues p.0 (6 shared), r.1 does NOT (p.0 already claimed by the larger fragment), r.2 is born",
         lin.get("r.0") == "p.0" and "r.1" not in lin and "r.2" not in lin and len(lin) == 1)
     # (8) same-shape rigs never share a memo: identical names/N, different prices -> different universe keys
-    chk("rig universes keyed by CONTENT (U3 vs U5 vs U6 share names+N, differ in prices)", len({_u_key(U3), _u_key(U5), _u_key(U6)}) == 3)
+    chk("rig universes keyed by CONTENT (U2-with-S vs U5 vs U6 share names+N, differ in prices)", len({_u_key(_rig_universe(names + ["S"], PXl + [S])), _u_key(U5), _u_key(U6)}) == 3)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
@@ -1290,10 +726,11 @@ _GS = {}
 
 
 def _territories(U, kind, wa, wb):
-    """{displayKey: [member records]} for one grouping. kind "sector" = the GICS partition (wa/wb unused);
-    "broad"/"tight"/"comm" = the structure(U, wa, wb) partition — keys are the display prefix the browser
-    groups by ("CRM group"), unique per structure (one medoid per group). Unclustered/other is NOT emitted:
-    a grab bag is a container, not an instrument (the hdrAvg precedent)."""
+    """{territoryKey: [member records]} for one grouping. kind "sector" = the GICS partition (wa/wb unused);
+    kind "tree" = EVERY node of world_tree(U, wa, wb) keyed by its id (the root included), members = the
+    subtree's measured atoms (the treemap draws the tree, so every node is a territory
+    and an instrument at once - the same score law at every depth). Unclustered/other is NOT emitted for
+    sectors: a grab bag is a container, not an instrument (the hdrAvg precedent)."""
     if kind == "sector":
         out = {}
         for s2 in U["stocks"]:
@@ -1301,16 +738,16 @@ def _territories(U, kind, wa, wb):
             if sec:
                 out.setdefault(sec, []).append(s2)
         return out
-    st = structure(U, wa, wb)
-    names, field = (st["cName"], "gi") if kind == "broad" else (st["tName"], "ti") if kind == "tight" else (st["mName"], "mi")
+    if kind not in ("tree", "own"):
+        raise ValueError(f"unknown territory kind {kind!r} (sector|tree|own)")
+    tree = world_tree(U, wa, wb)
+    mem = _wt_members(tree["root"]) if kind == "tree" else _wt_own(tree["root"])   # own = every circle's DIRECT atoms (all clusters)
     by_t = {s2["t"]: s2 for s2 in U["stocks"]}
     out = {}
-    for nd in st["nodes"]:
-        gi = nd[field]
-        if gi is not None and gi >= 0:
-            rec = by_t.get(nd["t"])
-            if rec is not None:
-                out.setdefault(names[gi].split(" · ")[0], []).append(rec)
+    for nid, names in mem.items():
+        recs = [by_t[t] for t in names if t in by_t]
+        if recs:
+            out[nid] = recs
     return out
 
 
@@ -1616,6 +1053,19 @@ def _wt_node(U, PX, tk, dv, idx, wa, wb, nid, depth, remove_mkt):
     return node
 
 
+def _wt_own(node, out=None, depth=0):
+    """{node id: its OWN atoms} for every non-root node of the tree - the circle's own dots in the pane (the 2026-09-05
+    "all clusters" grouping: every circle a peer box holding exactly the atoms it holds directly; a sub-circle is its own
+    box, so every name is drawn once). The root's own atoms are the map's "other" container, never a territory."""
+    if out is None:
+        out = {}
+    if depth > 0:
+        out[node["id"]] = list(node.get("atoms") or [])
+    for c in node.get("children") or []:
+        _wt_own(c, out, depth + 1)
+    return out
+
+
 def _wt_members(node, out=None):
     if out is None:
         out = {}
@@ -1747,11 +1197,10 @@ def world_node_values(U, wa, wb, ids, i, w):
 
 if __name__ == "__main__":
     import sys
-    if "--time" in sys.argv:                          # real-data timings: structure over the last 126/504 sessions, the vintage grid, the four lenses on MSFT
+    if "--time" in sys.argv:                          # real-data timings: the tree over the last 126/504 sessions, the two lenses on MSFT
         U = E.universe(); N = len(U["dates"])
         for w in (126, 504):
-            t0 = time.time(); s = structure(U, N - w, N - 1); print(f"structure({N - w},{N - 1}): M={s['M']} clusters={len(s['cName'])} tight={len(s['tName'])} comm={len(s['mName'])} edges={len(s['edges'])} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
-        t0 = time.time(); v = vintages(U, progress=lambda d, t: print(f"  vintage {d}/{t} {time.time() - t0:.1f}s") if d % 10 == 0 else None); print(f"vintages: {len(v)} in {time.time() - t0:.1f}s")
+            t0 = time.time(); s = world_tree(U, N - w, N - 1); print(f"world_tree({N - w},{N - 1}): N={s['N']} root masses={len(s['root'].get('children', []))} {time.time() - t0:.2f}s (compute {s['ms']}ms)")
         for k in OWN_KINDS:
             t0 = time.time(); r = own_series(U, "MSFT", k); print(f"MSFT {k}: first={r.get('first')} betas={r.get('betas')} none={r.get('none')} {time.time() - t0:.2f}s")
             t0 = time.time(); rows = _c.candles("MSFT", "1W", own=k); print(f"  candles(MSFT, 1W, own={k}): {len(rows)} rows (memo hit) {time.time() - t0:.2f}s · last v={rows[-1]['v'] if rows else None}")

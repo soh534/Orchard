@@ -129,9 +129,9 @@ def main():
     check(bool(U["_notes"]) and any("share count" in n for n in U["_notes"]),
           "the top-cap strategy REPORTS that it excluded every name", f"notes={U['_notes']}")
     check(held <= {E.CASH}, "...and holds cash rather than ranking by a missing number", f"held={sorted(held)}")
-    stc = comove.structure(U, 0, N - 1)
-    check(stc["M"] == 0 and stc["excluded"]["noshares"] > 0,
-          "co-move REPORTS how many names it excluded for want of a share count", f"M={stc['M']} excluded={stc['excluded']}")
+    wt = comove.world_tree(U, 0, N - 1)
+    check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")) and "root" in wt,
+          "the world tree measures every PRICED name - share counts are not its gate (2026-09-04: the tree replaced the share-gated structure)", f"N={wt['N']}")
     exp = json.loads(dq.members("expanded", 50e6))
     check(len(exp["members"]) == 0, "the expanded universe is empty by its stated type gate, not silently partial",
           f"{len(exp['members'])} members")
@@ -162,9 +162,8 @@ def main():
     bt = E.backtest(U, E.normalize({"strategy": "topcap", "W": 5, "a": 0, "b": len(ds["dates"]) - 1, "momN": 20, "momVol": True}))
     held = {h for h in bt["held"] if isinstance(h, str) and h != E.CASH}
     check(bool(held), "the top-cap strategy holds a real name once share counts exist", f"held={sorted(held)}")
-    stc = comove.structure(U, 0, len(ds["dates"]) - 1)   # M itself is NOT asserted: co-move needs >=40 observations in the window to correlate honestly and this toy store has 12 sessions — that gate is CORRECT behaviour. What discriminates absence from presence is the exclusion count.
-    check(stc["excluded"]["noshares"] <= 1, "co-move's share-count exclusion shrinks to the genuinely-unknown name",
-          f"noshares={stc['excluded']['noshares']} (was every name) · M={stc['M']} under the >=40-observation gate")
+    wt = comove.world_tree(U, 0, len(ds["dates"]) - 1)
+    check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")), "the world tree still measures every priced name once shares exist", f"N={wt['N']}")
 
     # ---------------------------------------------------------------- the store contract's terminal state
     print("\nD. the fact-store contract (a source that will never answer)")
