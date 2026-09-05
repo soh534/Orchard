@@ -249,7 +249,7 @@
     <label>measure</label>
     <select id="sizeMetric" title="THE MEASURE: the yardstick every tile carries, and the criterion when you are testing one (sort groups). Shown as area, or as rank - equal cells in rank order of it."></select>
     <label><input type="checkbox" id="sizeLog"> log</label>
-    <select id="measureAs" title="how the measure tiles: AS AREA - a tile's area is its value (the treemap's own reading); AS RANK - every cell the same size, in rank order of the measure (was the 'even' checkbox): area says nothing, position carries the measure. Log exists only under area."><option value="area" selected>as area</option><option value="rank">as rank</option></select>
+    <select id="measureAs" title="how the measure shows on a tile: AREA - a tile's area is its value (the treemap's own reading); EQUAL - every tile the same size (was the 'even' checkbox). Inside a box the tiles sit by the measure either way, largest first. Log exists only under area."><option value="area" selected>area</option><option value="rank">equal</option></select>
     <label title="veil the SIZE ranking's extreme bands on the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed. Off = a clean color read with no veils; the bands readout in the legend stays either way."><input type="checkbox" id="markBands"> mark</label>
   </div>
   <div class="grp" id="tileWinGrp">
@@ -292,8 +292,12 @@
     <span id="mapFreezeLbl" class="muted" style="font-size:11px"></span><input type="hidden" id="mapFreezeAt">
   </div>
   
-  <div class="grp" id="sortGrp" style="display:none">
-    <label title="SORT GROUPS by the measure (the treemap's two purposes). Unchecked: the groups as grouped - GICS sectors by what they contain, the cluster tree exactly as clustering made it, biggest first, all clusters biggest first. Checked: every group scored as an INSTRUMENT of the measure (a rate as the equal-weight composite, a sum as the sum) and placed by it - sectors, siblings within their box in the cluster tree, every circle in all clusters; under 'as rank' the order alone carries it. Colour the forward return and the picture is the predictive test."><input type="checkbox" id="sortGroups"> sort groups</label>
+  <div class="grp" id="orderGrp" style="display:none">
+    <label>cluster order</label>
+    <select id="cluOrder" title="WHERE CLUSTERS SIT: a property of the clustering, never of the measure. CLUSTERING ORDER = the tree's own order (nested in the cluster tree, read left to right in all clusters; GICS order for sectors). ALPHABETICAL = by the identity name, so a cluster keeps its neighbourhood from frame to frame. Runs at the grouping's scope: among the siblings inside each box in the cluster tree, across every cluster in all clusters.">
+      <option value="tree" selected>clustering order</option>
+      <option value="alpha">alphabetical</option>
+    </select>
   </div>
   <div class="grp" id="unheldGrp" style="display:none">
     <label title="the day's names the clustering window's tree never held (a member on too few of its sessions to be measured): checked, they draw as their own container; unchecked, the treemap shows exactly the population the clustering pane shows. The legend counts them either way. This control exists only while the grouping is clusters and the frame has such names."><input type="checkbox" id="mapUnheld" checked> not in the tree</label>
@@ -3165,6 +3169,7 @@ let _startPending = null;                          // "start" pressed before the
 // The three thresholds the browser still PRINTS (labels only — the values that decide anything are the server's):
 const LENS_MIN_PEERS = 3;                          // ÷pairwise crosshair: fewer co-movers than this and the bar was left blank (comove.LENS_MIN_PEERS)
 const CLU_TIGHT = 0.50;                            // the treemap's ego band label "moves nearly together (≥ 0.50)" (comove.CLU_TIGHT)
+const GICS_ORDER = ["Energy", "Materials", "Industrials", "Consumer Discretionary", "Consumer Staples", "Health Care", "Financials", "Information Technology", "Communication Services", "Utilities", "Real Estate"];   // the sectors' own order (GICS code order): the "clustering order" of the sector grouping
 const PAIR_CUT = 0.38;                             // the treemap's ego band label / status "co-moves (≥ 0.38)" (comove.PAIR_CUT)
 const OWN_LABEL = { rspy: "SPY", rpair: "pairwise" };
 function ownLabel(kind) { return OWN_LABEL[kind] || kind; }
@@ -3581,7 +3586,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "sortGroups", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -5097,7 +5102,7 @@ function render() {
   // exists only while the grouping clusters (ego is pairwise, sector/none consume no clustering).
   $("tileWinGrp").style.display = (sizeM.winFree && !liveWin) ? "none" : "";
   $("cmWinGrp").style.display = _grpClu ? "" : "none";   // the clustering window (and the freeze in it) exists while the grouping reads the tree
-  $("sortGrp").style.display = (_gv0 === "sector" || _grpClu) ? "" : "none";
+  $("orderGrp").style.display = (_gv0 === "sector" || _grpClu) ? "" : "none";
   if (!_grpClu && $("mapFreeze").checked) { $("mapFreeze").checked = false; $("mapFreezeAt").value = ""; mapFreezeOption(false, ""); queueSave(); }   // the freeze is consumed by the clusters: leaving the grouping releases it - no state behind a control that no longer exists
   { const _cm2 = METRICS[colorKey] || {};
     const _cShow = (_cm2.winFree && (+$("colorOffset").value || 0) <= 0) ? "none" : "";   // a window-free color with a POSITIVE offset is an active evaluation shift (value at cursor+N) — an active thing never sits invisible
@@ -5276,7 +5281,7 @@ function render() {
     $("status").textContent = liveWin
       ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / price work around the clock; market cap needs a share count"
          : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
-      : `${rows.length} stocks` + (gsErr ? " · territory scores unavailable (server hiccup — retrying); areas = member sum" : gsUndef ? " · territory areas = member sum (" + sizeM.label + " has no territory-level meaning yet)" : "");
+      : `${rows.length} stocks` + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : "");
   }
 
   // --- EGO: keep only the charted stock's own neighbourhood, as of THE CURSOR DATE (the same set
@@ -5424,17 +5429,17 @@ function render() {
   let unheldN = 0;                                 // the day's names the window's tree never held (the coverage gate): drawn in their own container, counted in the legend
   if (_mapSub) { mT = mapTree(); if (mT) { _cnS.ensure(mT.wa, mT.wb, mT.set); } }   // the identities for the adopted tree
   const rowOf = new Map(rows.map(r => [r.s.t, r]));
-  const treeNode = (nd, depth) => {
+  const treeNode = (nd, depth, ord) => {
     const nm = cluName(nd, mT.wa, mT.wb, mT.set);
-    const kids = (nd.children || []).map(c2 => treeNode(c2, depth + 1)).filter(Boolean);
+    const kids = (nd.children || []).map((c2, k2) => treeNode(c2, depth + 1, k2)).filter(Boolean);
     const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(r => ({ value: r.area, row: r }));
     for (const a2 of atoms) { tickerNode.set(a2.row.s.t, nm); tickerNd.set(a2.row.s.t, nd); }
     if (!kids.length && !atoms.length) { return null; }
     const children = kids.length ? kids.concat(atoms.length ? [{ name: "", flat: true, children: atoms }] : []) : atoms;
-    return { name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, children };
+    return { name: nm, id: nd.id, nd, clu: true, sub: depth >= 2, ord, children };
   };
   const treeTop = () => {                          // the root's masses are the top territories; the root's own loose atoms are "other" - the names that joined no mass: a container, not an instrument (the hdrAvg precedent), never scored
-    const kids = (mT.tree.root.children || []).map(c2 => treeNode(c2, 1)).filter(Boolean);
+    const kids = (mT.tree.root.children || []).map((c2, k2) => treeNode(c2, 1, k2)).filter(Boolean);
     return withContainers(kids);
   };
   const flatTop = () => {
@@ -5444,7 +5449,7 @@ function render() {
         const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(r => ({ value: r.area, row: r }));
         const nm2 = cluName(nd, mT.wa, mT.wb, mT.set);   // THE NAME IS THE IDENTITY
         for (const a2 of atoms) { tickerNode.set(a2.row.s.t, nm2); tickerNd.set(a2.row.s.t, nd); }
-        if (atoms.length) { out.push({ name: nm2, id: nd.id, nd, clu: true, own: true, children: atoms }); }   // a circle with no atoms of its own (only sub-circles) has no box: its sub-circles carry it
+        if (atoms.length) { out.push({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, children: atoms }); }   // ord = the tree read depth-first: the clustering's own order, flattened   // a circle with no atoms of its own (only sub-circles) has no box: its sub-circles carry it
       }
       for (const c2 of (nd.children || [])) { walk(c2, depth + 1); }
     };
@@ -5472,46 +5477,27 @@ function render() {
       ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
     : (gmode === "tree" && mT) ? treeTop()
     : (gmode === "flat" && mT) ? flatTop()          // ALL CLUSTERS: every circle a peer box of its own atoms
-      : [...bySector].map(([name, rs]) => ({ name, children: rs.map(r => ({ value: r.area, row: r })) })) };   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
+      : [...bySector].map(([name, rs]) => ({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(r => ({ value: r.area, row: r })) })) };   // sectors in GICS order (their own order), alphabetical on request   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
   // INSTRUMENT AREAS (the law, both depths): at each sibling level the SCORED territories divide their
   // COLLECTIVE area budget by min-max-remapped score — the same remap law the tiles live under — the
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
   // comparability dies — area = share among siblings at each level.
-  const sortOn = $("sortGroups").checked && (gmode === "sector" || gmode === "tree" || gmode === "flat");
-  if (gsTile && !gsUndef && hier.children && !hier.children.some(d => d.flat)) {
-    const v1 = gsTile[gsKinds[0][0]].values, keyOf = k2 => k2.id || k2.name;   // territory scores keyed by node id (the tree) or by name (sectors)
-    const scored = k2 => !k2.row && !k2.flat && !k2.container && sortOn && v1[keyOf(k2)] != null;   // a group takes a score only under sort groups - sectors, masses, circles alike   // a CLUSTER takes a score only under cluster tiling "score"; a sector always (its position and area carry its score, one level up from the tiles)
-    const walkScore = kids => { for (const k2 of kids) { if (k2.row) { continue; } if (scored(k2)) { k2.scoreV = v1[keyOf(k2)]; } if (k2.children) { walkScore(k2.children); } } };   // the territory's own score, carried on the node at EVERY depth: EVEN orders siblings by it (area says nothing there, so POSITION does)
-    walkScore(hier.children);
-    if (evenSize) { /* EVEN: area carries NOTHING - a territory score must not set it. Ordering keeps the score (above), and the pass below gives every tile ONE size computed from the whole map. */ }
-    else {
-    const leafSum = nd => nd.row ? nd.value : (nd.children || []).reduce((s2, c2) => s2 + leafSum(c2), 0);
-    const mulAll = (nd, f2) => { if (nd.row) { nd.value *= f2; } else { (nd.children || []).forEach(c2 => mulAll(c2, f2)); } };
-    const applyLevel = kids => {                   // INSTRUMENT AREAS at one sibling level: the SCORED siblings divide their COLLECTIVE area budget by min-max-remapped score (the same remap law the tiles live under), the budget being their member-leaf total - unscored siblings keep meaning POPULATION
-      const sc = kids.filter(scored);
-      if (sc.length < 2) { return; }
-      const sv2 = sc.map(k2 => v1[keyOf(k2)]);
-      const mn2 = Math.min(...sv2), rg2 = (Math.max(...sv2) - mn2) || 1;
-      const rem = sv2.map(v2 => 1 + 99 * (v2 - mn2) / rg2);
-      const budget = sc.reduce((s2, k2) => s2 + leafSum(k2), 0), tot = rem.reduce((a2, b2) => a2 + b2, 0);
-      sc.forEach((k2, x2) => { const cur = leafSum(k2); if (cur > 0 && tot > 0) { mulAll(k2, budget * rem[x2] / tot / cur); } });
-    };
-    const applyAll = kids => { applyLevel(kids); for (const k2 of kids) { if (!k2.row && k2.children) { applyAll(k2.children); } } };   // the same law at every depth of the tree
-    applyAll(hier.children);
-    }
-  }
+  const cluAlpha = $("cluOrder").value === "alpha" && (gmode === "sector" || gmode === "tree" || gmode === "flat");
   if (svg.node().style.transform) { svg.node().style.transform = ""; }   // a real draw replaces any divider-drag stretch
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
   _mapShownWH = { w: W0, h: H0 };                  // the drawn size: the divider drag stretches FROM this (projection-only live feedback)
-  const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {   // EGO reads by EVIDENCE, not by size: territories strongest-band-first, tiles
-    if (a.data.ord != null && b.data.ord != null) { return a.data.ord - b.data.ord; }   // strongest-correlation-first, so "closest movers" sit LEFT whichever
-    if (a.data.row && b.data.row && a.data.row.ego && b.data.row.ego) { return b.data.row.ego.c - a.data.row.ego.c; }   // size metric is on. Costs some squareness (squarify wants
-    if (evenSize && a.data.row && b.data.row) { return b.data.row.sz - a.data.row.sz; }   // EVEN grid: identical areas say nothing, so POSITION does — cells in rank order of the raw size values (top-left = highest, reading order), which puts the veiled top/bottom bands at the grid's ends
-    if (!a.data.row && !b.data.row && !!a.data.container !== !!b.data.container) { return a.data.container ? 1 : -1; }   // the containers ("other", "not in the tree") sit LAST among their siblings, sorted or not
-    if (!a.data.row && !b.data.row && !!a.data.flat !== !!b.data.flat) { return a.data.flat ? 1 : -1; }   // a node's own loose atoms sit last in its box, after its sub-masses
-    if (!sortOn && !a.data.row && !b.data.row) { const cnt = x => x.data.own ? x.data.nd.atoms.length : x.data.nd ? _cmwCnt(x.data.nd) : x.value; return cnt(b) - cnt(a); }
-    if (evenSize && a.data.scoreV != null && b.data.scoreV != null) { return b.data.scoreV - a.data.scoreV; }   // EVEN: area says nothing, so POSITION carries the territory's score — the tiles' own rule one level up. This also PRESERVES the ordering the score-driven areas used to give (the guard above would otherwise silently reorder territories by population)
-    return b.value - a.value;                                          // descending area) — worth it: position now MEANS something here, and everywhere else area still rules
+  const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {
+    const A = a.data, B = b.data;
+    if (!A.row && !B.row) {
+      if (!!A.container !== !!B.container) { return A.container ? 1 : -1; }   // the containers ("other", "not in the tree") sit LAST among their siblings
+      if (!!A.flat !== !!B.flat) { return A.flat ? 1 : -1; }                   // a node's own loose atoms sit last in its box, after its sub-masses
+      if (cluAlpha && !A.container && !A.flat) { return String(A.name).localeCompare(String(B.name)); }   // ALPHABETICAL: by identity name - a cluster keeps its neighbourhood from frame to frame
+      if (A.ord != null && B.ord != null) { return A.ord - B.ord; }             // CLUSTERING ORDER: as the server lists the siblings (ego: strongest band first; sectors: GICS order)
+      return b.value - a.value;
+    }
+    if (A.row && B.row && A.row.ego && B.row.ego) { return B.row.ego.c - A.row.ego.c; }   // ego tiles by their co-move weight
+    if (evenSize && A.row && B.row) { return B.row.sz - A.row.sz; }             // EQUAL tiles: identical areas say nothing, so position carries the measure, in rank order of its raw values
+    return b.value - a.value;                                                    // AREA tiles: largest first (squarify's own reading)
   });
   // "changed a lot of view and i kind of dont like it. i prefer the treemap's old way but i want the
   // tiles to be the same size more or less"). The map keeps the treemap's own geometry - squarify lays
@@ -5700,7 +5686,7 @@ function render() {
       el.textContent = _mapTree.lastErr ? "clusters: " + _mapTree.lastErr : "clusters: computing the tree on the server…";   // an errored fetch says so — never "computing" forever
     } else if (_mapSub && mT) {
       el.style.display = ""; el.style.color = "";
-      el.textContent = (gmode === "flat" ? "all clusters · " + (mT.wlbl || "") + " · " + root.children.filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : "clusters · " + (mT.wlbl || "") + " · " + (mT.tree.root.children || []).length + " masses at the root · raw at the root, residual within") + (sortOn ? " · sorted by " + sizeM.label : " · as grouped, biggest first") + (cluIdent(mT.wa, mT.wb, mT.set) ? " · names: identities over " + cluIdent(mT.wa, mT.wb, mT.set).frames + " weekly frames" : (() => { const q2 = _cnS.map[_cnS.key(mT.wa, mT.wb, mT.set)]; return q2 && q2.err ? " · names: this window's MEDOIDS - identities failed: " + q2.err + " (an old server? relaunch)" : " · names: this window's MEDOIDS (they change between frames) - identities computing" + (q2 && q2.prog ? ", frame " + q2.prog.done + " of " + q2.prog.total : "") + "…"; })()) + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "") + (unheldN ? " · " + unheldN + " name" + (unheldN === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + ($("mapUnheld").checked ? "" : " \u00b7 hidden by the checkbox") : "") + ((_mfz && i < _mfz.wb) ? " · IN-SAMPLE: the cursor is before the freeze date, so these colours lie inside the clustering window - not a forward test" : "");   // the tree's own statement of what is drawn - and how much of it the room could open
+      el.textContent = (gmode === "flat" ? "all clusters · " + (mT.wlbl || "") + " · " + root.children.filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : "clusters · " + (mT.wlbl || "") + " · " + (mT.tree.root.children || []).length + " masses at the root · raw at the root, residual within") + (cluAlpha ? " · alphabetical" : " · clustering order") + (cluIdent(mT.wa, mT.wb, mT.set) ? " · names: identities over " + cluIdent(mT.wa, mT.wb, mT.set).frames + " weekly frames" : (() => { const q2 = _cnS.map[_cnS.key(mT.wa, mT.wb, mT.set)]; return q2 && q2.err ? " · names: this window's MEDOIDS - identities failed: " + q2.err + " (an old server? relaunch)" : " · names: this window's MEDOIDS (they change between frames) - identities computing" + (q2 && q2.prog ? ", frame " + q2.prog.done + " of " + q2.prog.total : "") + "…"; })()) + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "") + (unheldN ? " · " + unheldN + " name" + (unheldN === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + ($("mapUnheld").checked ? "" : " \u00b7 hidden by the checkbox") : "") + ((_mfz && i < _mfz.wb) ? " · IN-SAMPLE: the cursor is before the freeze date, so these colours lie inside the clustering window - not a forward test" : "");   // the tree's own statement of what is drawn - and how much of it the room could open
     } else { el.style.display = "none"; }
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
@@ -5882,7 +5868,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "sortGroups", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmStep", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
