@@ -426,10 +426,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive")):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL
+        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/wnames")):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL
             self._proxy(_WORLD_PORT)
             return
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/wnames") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
             self._proxy(_COMPUTE_PORT)
             return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
@@ -912,6 +912,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
+        # of [wa..wb] - counted over the last weekly frames. /wnames?wa=&wb=[&set=world&floor=&job=]  (job -> /progress per frame)
+        if self.path.startswith("/wnames"):
+            from urllib.parse import urlparse, parse_qs
+            import comove as _cmv, strategy as _eng, derivations
+            q = parse_qs(urlparse(self.path).query)
+            job = (q.get("job") or [None])[0]
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            try:
+                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
+                out = _cmv.cluster_names(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]), progress=prog)
+                self._reply(json.dumps(out).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            finally:
+                if job:
+                    try:
+                        derivations._progdone(job)
+                    except Exception:
+                        pass
             return
         # WORLD NODE VALUES: the colour channel at node grain — composite return per frontier node over
         # (i-w..i], same composite law as /gderive. /wderive?wa=&wb=&i=&w=&ids=r.0,r.1[&set=world&floor=]
