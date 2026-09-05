@@ -388,13 +388,38 @@
         (landed ? "lands at " + dates[iPast] : "daily missed: " + range() + " · row=" + tkc + " inINSTR=" + inInstr + " univ=" + univc + " rowSpan=" + spanc + " slider@click=" + sldc + " sync=" + syncc + " after=" + viewc) + (followed ? " · slider inert" : " · slider moved the chart (must not)") + (intraKept ? " · period survives" : " · intraday broke: iv=" + ivAt + " end=" + endAt + " days=" + daysAt) + (fwdOk ? " · forward scrub stays anchored" : " · FORWARD SCRUB TELEPORTED: end=" + _intraEnd));
   });
 
-  // 11 — watchlist chip click charts the name
-  await step("watchlist chip click", async () => {
-    const chip = $("watchlist").querySelector(".wchip");
-    if (!chip) { log(true, "watchlist chip click", "no chips to test"); return; }
-    click(chip); paint();
-    const ok = await until(() => $("stockTk").textContent.includes(chip.dataset.tk), 12000);   // unbaked names fetch first
-    log(ok, "watchlist chip click", chip.dataset.tk);
+  // (a) treemap showing, Chart closed -> the pick only points: the Chart dock stays closed, the status says so; (b) treemap and
+  // clustering pane closed -> the pick opens the chart on the name; (c) the treemap reopened beside the open chart -> a pick charts
+  // (nothing reflows) and the treemap stays. Ends with map + chart open, the state the monitor round-trip below needs.
+  await step("pick law: a chip points while the treemap shows, charts when no view pane shows or the chart is already open", async () => {
+    const chips = [...$("watchlist").querySelectorAll(".wchip")].filter(c => INSTR[c.dataset.tk]);
+    if (chips.length < 2) { log(true, "pick law: a chip points while the treemap shows, charts when no view pane shows or the chart is already open", "fewer than 2 loaded chips to test"); return; }
+    const mapWas = _dockOpen.map, cmWas = _dockOpen.comove;
+    let notes = [], okA = false, okB = false, okC = false;
+    try {
+      if (!_dockOpen.map) { click($("dockMap")); }
+      if (_dockOpen.comove) { click($("dockComove")); }
+      if (_dockOpen.chart) { click($("dockChart")); }
+      paint();
+      click(chips[0]); paint();
+      okA = !_dockOpen.chart && !visible($("stockpane")) && /chart NOT opened/.test($("status").textContent);
+      notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'");
+      click($("dockMap")); paint();                  // no view pane showing
+      click(chips[0]); paint();
+      okB = _dockOpen.chart && await until(() => $("stockTk").textContent.includes(chips[0].dataset.tk), 12000);
+      notes.push("(b) no view pane: chart opened on " + chips[0].dataset.tk + "=" + okB);
+      click($("dockMap")); paint();                  // the treemap back, beside the open chart
+      click(chips[1]); paint();
+      okC = _dockOpen.map && _dockOpen.chart && await until(() => $("stockTk").textContent.includes(chips[1].dataset.tk), 12000);
+      notes.push("(c) chart already open beside the map: charts " + chips[1].dataset.tk + ", map stays=" + okC);
+    } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
+    finally {
+      if (_dockOpen.map !== mapWas) { click($("dockMap")); }
+      if (_dockOpen.comove !== cmWas) { click($("dockComove")); }
+      if (!_dockOpen.chart) { click($("dockChart")); }   // leave the chart open for the monitor round-trip (as the old chip step did)
+      paint();
+    }
+    log(okA && okB && okC, "pick law: a chip points while the treemap shows, charts when no view pane shows or the chart is already open", notes.join(" · "));
   });
 
   // 12 — monitor list: full round-trip through the REAL header button (add -> orange chip row appears -> remove -> row state restored)
