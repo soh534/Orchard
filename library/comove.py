@@ -33,6 +33,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -615,6 +616,33 @@ def _selftest():
         and all(rec["f"][a] < CORE_MIN for a in own2[abc_id] if a not in ("A", "B", "C")))
     chk("identity: every named cluster is named by one of its own atoms, cores are subsets, persistence in [0, 1]",
         all(r["name"] in own2[nid] and set(r["core"]) <= set(own2[nid]) and 0.0 <= r["persist"] <= 1.0 for nid, r in cn["names"].items()))
+    # (1a3) ONE BUILD PER KEY (2026-09-06): threads asking the same tree at once build its root once and share one object; a
+    # concurrent naming builds each frame once; a metric with no territory meaning never builds a tree at all
+    import threading as _th
+    _roots = []
+    _orig_node = globals()["_wt_node"]
+
+    def _counting_node(*a, **k):
+        if a[7] == "r":
+            _roots.append(a[5:7])
+        return _orig_node(*a, **k)
+    globals()["_wt_node"] = _counting_node
+    try:
+        wa3 = 3; _WTREE.clear(); got3 = [None] * 4
+        ths = [_th.Thread(target=lambda j=j: got3.__setitem__(j, world_tree(U, wa3, N - 1))) for j in range(4)]
+        [t.start() for t in ths]; [t.join() for t in ths]
+        chk("one build: 4 threads asking one tree at once -> the root built once, one shared object",
+            len(_roots) == 1 and all(g is got3[0] for g in got3) and got3[0] is not None)
+        _roots.clear(); _WTREE.clear(); _CNAMES.clear(); got4 = [None] * 2
+        ths = [_th.Thread(target=lambda j=j: got4.__setitem__(j, cluster_names(U, wa2, N - 1))) for j in range(2)]
+        [t.start() for t in ths]; [t.join() for t in ths]
+        chk("one build: 2 threads asking one naming at once -> every frame's tree built once (%d frames, %d roots)" % (got4[0]["frames"], len(_roots)),
+            got4[0] is got4[1] and len(_roots) == got4[0]["frames"])
+        _roots.clear(); _WTREE.clear(); _GS.clear()
+        chk("no territory meaning -> undef without a tree (a Price score costs no clustering)",
+            group_scores(U, "own", wa3, N - 1, "price", N - 1, 5).get("_undef") is True and len(_roots) == 0)
+    finally:
+        globals()["_wt_node"] = _orig_node
     # (1b) territories on the tree: every node keyed by id, members = its subtree's atoms; scores = the composite law at every depth
     terr = _territories(U, "tree", 0, N - 1)
     chk("tree territories: the {A,B,C} mass keyed by its id with exactly its members; the root holds everyone measured",
@@ -794,6 +822,12 @@ def group_scores(U, kind, wa, wb, metric, i, w, floor=50e6):
     hit = _GS.get(key)
     if hit is not None:
         return hit
+    if metric not in ("return", "rsrsp", "dollarvol", "marketcap"):   # no territory meaning -> undef BEFORE the partition: a Price score must never cost a world tree (2026-09-06)
+        out = {"_undef": True}
+        if len(_GS) >= 64:
+            _GS.pop(next(iter(_GS)))
+        _GS[key] = out
+        return out
     terr = _territories(U, kind, wa, wb)
     out = {}
     if metric in ("return", "rsrsp"):
@@ -815,8 +849,6 @@ def group_scores(U, kind, wa, wb, metric, i, w, floor=50e6):
             got = [vals.get(r["t"]) for r in recs]
             got = [v for v in got if isinstance(v, (int, float))]
             out[k2] = float(sum(got)) if got else None
-    else:
-        out = {"_undef": True}
     if len(_GS) >= 64:
         _GS.pop(next(iter(_GS)))
     _GS[key] = out
@@ -1089,12 +1121,34 @@ def _wt_members(node, out=None):
     return out
 
 
+_BUILDING = {}
+_BUILDING_GUARD = threading.Lock()
+
+
+def _build_lock(key):
+    with _BUILDING_GUARD:
+        lk = _BUILDING.get(key)
+        if lk is None:
+            lk = _BUILDING[key] = threading.Lock()
+        return lk
+
+
 def world_tree(U, wa, wb):
-    """The full measured hierarchy for the world universe over [wa..wb]; cached (memory + disk)."""
+    """The full measured hierarchy for the world universe over [wa..wb]; cached (memory + disk), built ONCE per key per process
+    (concurrent askers wait for the build in progress and read the cache)."""
     key = _struct_key(U, wa, wb) + "|wtree11"   # wtree11: every node carries xy (fixed-start deflated subspace iteration, Rayleigh-scaled, cohesion-weighted masses, centred, unit RMS)
     hit = _WTREE.get(key)
     if hit is not None:
         return hit
+    with _build_lock(key):
+        hit = _WTREE.get(key)                    # built by whoever held the lock before us
+        if hit is not None:
+            return hit
+        return _world_tree_build(U, wa, wb, key)
+
+
+def _world_tree_build(U, wa, wb, key):
+    """The disk read or the build itself - under the key's build lock only."""
     fpath = CACHE_DIR / ("wtree_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
@@ -1149,6 +1203,14 @@ def cluster_names(U, wa, wb, progress=None):
     hit = _CNAMES.get(key)
     if hit is not None:
         return hit
+    with _build_lock(key):                       # one naming per key per process (the map and the pane may ask the same window at once)
+        hit = _CNAMES.get(key)
+        if hit is not None:
+            return hit
+        return _cluster_names_build(U, wa, wb, key, progress)
+
+
+def _cluster_names_build(U, wa, wb, key, progress):
     fpath = CACHE_DIR / ("cnames_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
@@ -1159,16 +1221,16 @@ def cluster_names(U, wa, wb, progress=None):
             pass
     L = wb - wa
     ends = [wb - j * NAME_STEP for j in range(NAME_FRAMES) if wb - j * NAME_STEP - L >= 0]
-    frames = []
+    owns = []
     for j, e in enumerate(ends):
         if progress:
             progress(j, len(ends))
-        own_j = _wt_own(world_tree(U, e - L, e)["root"])
-        frames.append({a: nid for nid, atoms in own_j.items() for a in atoms})
+        owns.append(_wt_own(world_tree(U, e - L, e)["root"]))
     if progress:
         progress(len(ends), len(ends))
+    frames = [{a: nid for nid, atoms in own_j.items() for a in atoms} for own_j in owns]
     n = len(frames)
-    today = _wt_own(world_tree(U, wa, wb)["root"])
+    today = owns[0]                                  # ends[0] IS wb: today's own clusters are the first frame's - asking the tree again here cost a second read (or, with the 4-slot memory cache long past it and no disk, a second build; rig 1a3 caught it 2026-09-06)
     try:
         dvals = derivations.compute("dollarvol", U.get("kind", "sp500"), U.get("floor", 50e6), wb, NAME_STEP * (NAME_FRAMES - 1) + 63, None) or {}   # over the WHOLE identity horizon, not the trailing 63 sessions: measured 2026-09-05, a 63-session tiebreak flipped two names (TGT/DLTR, SPGI/NDAQ) between two equally-together leaders in one week - the name must not move with a week's volume
     except Exception:

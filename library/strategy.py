@@ -16,6 +16,7 @@ machine epsilon; ledger.resid == 0 is the built-in reconciliation invariant.
 import datetime as dt
 import json
 import math
+import threading
 from pathlib import Path
 
 import candles as _c
@@ -33,6 +34,7 @@ def _jsround(x):
 
 # ---------------------------------------------------------------- the universe matrix -------------------
 _UNI = {}
+_UNI_LOCK = threading.Lock()                     # ONE BUILD (2026-09-06, measured: two requests missing together each built the same universe, 11 s apiece, interleaved on one GIL)
 
 
 def _rec_of(ds, m, mask):
@@ -70,6 +72,13 @@ def universe(kind="sp500", floor=50e6):
     key = (ds["mtime"], kind, float(floor))
     if _UNI.get("key") == key:
         return _UNI["u"]
+    with _UNI_LOCK:                                  # a concurrent asker waits for the build in progress, then reads it
+        if _UNI.get("key") == key:
+            return _UNI["u"]
+        return _universe_build(ds, key, kind, floor)
+
+
+def _universe_build(ds, key, kind, floor):
     rec_of = lambda m, mask: _rec_of(ds, m, mask)
     stocks = []
     for m in ds["recs"]:

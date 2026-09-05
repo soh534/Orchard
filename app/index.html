@@ -205,7 +205,7 @@
   </div>
   <div class="grp sep">
     <label>find</label>
-    <input id="search" type="text" placeholder="any ticker" autocomplete="off" title="S&amp;P names flash on the map; any other US symbol (SIVE, AAOI, …) is fetched from Polygon and charted as a session extra">
+    <input id="search" type="text" placeholder="any ticker" autocomplete="off" title="find a name: its tile flashes on the treemap, the cluster it names flashes too, the clustering pane zooms to it. It is CHARTED only where the chart costs the view nothing - the Chart dock already open, or neither the treemap nor the clustering pane showing (opening a dock moves the tiles). Any other US symbol (SIVE, AAOI, …) is fetched from the dataset as a session extra under the same rule">
     <span id="watchlist" title="watchlist — names outside the S&amp;P 500; click to chart"></span>
     <button id="quizBtn" title="chart-reading quiz — a random stock at a random moment in history, name hidden and the future fenced off. Read the chart with every tool, call higher or lower, then see what actually happened.">🎲 quiz</button>
     <span id="dataStatus" title="market-data freshness — the last session in the file, and when the server last checked Polygon. Green = current; amber = the latest session hasn't posted yet (a refresh keeps retrying); red = the last Polygon check errored. Refreshing the page re-checks." style="font-size:11px;color:#6b7480;cursor:default;white-space:nowrap"></span>
@@ -5178,13 +5178,13 @@ function render() {
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
   let mapLoading = false;                          // a fetch this frame needs is in flight -> keep the last map frame, don't blank
-  let mapWhy = null;
+  const mapWhys = [];
   let _uni = stocks;                               // the treemap's universe: S&P (default), the wider $50M set, or the WORLD (every liquid name + the macro atoms) - one company is ONE entry, this just filters which set
   let _expActive = false;                          // are we ACTUALLY rendering the chosen non-S&P set (its membership for this day landed)? the derivation set MUST match _uni
   applyUniverseMetricOptions();
   const uSet = $("mapUniverse").value;
   const expWait = uSet !== "sp500" && !(function () { const em = setMembers(uSet, i); if (em) { _uni = em; _expActive = true; } return !!em; })();   // members on THIS day = the SERVED umask (one mechanism for expanded and world, 2026-09-04)
-  if (expWait) { mapLoading = true; mapWhy = "the " + uSet + " universe's membership @ " + (dates[i] || "?"); }
+  if (expWait) { mapLoading = true; mapWhys.push("the " + uSet + " universe's membership @ " + (dates[i] || "?")); }
   const uset = _expActive ? uSet : "sp500";
   let mapColorVals = null;                         // the SERVED color-metric values of this frame ({t: value | {v,c}}), one lookup, no client metric math anywhere
   let _coShown = null;                             // the lead-lag frame: {want, used, at} — what offset was asked, what applied (0 past the live edge), and the session the color is FROM; the legend prints it
@@ -5217,8 +5217,8 @@ function render() {
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) {   // fetch in flight — say exactly which metric, at which date, over which window
       mapLoading = true;
-      mapWhy = [!egoSized && !sizeVals ? "tiling " + sizeM.label + " @ " + (dates[i] || "?") + " · " + sizeW + " sessions" : null,
-                !colorVals ? "color " + colorM.label + " @ " + (dates[i + Math.max(0, co)] || "?") + " · " + coW + " sessions" : null].filter(Boolean).join("  +  ");
+      mapWhys.push(...[!egoSized && !sizeVals ? "tiling " + sizeM.label + " @ " + (dates[i] || "?") + " · " + sizeW + " sessions" : null,
+                       !colorVals ? "color " + colorM.label + " @ " + (dates[i + Math.max(0, co)] || "?") + " · " + coW + " sessions" : null].filter(Boolean));
     }
     else {
       for (const s of _uni) {
@@ -5257,25 +5257,27 @@ function render() {
     }
     if (busy) {
       mapLoading = true;
-      mapWhy = "scoring " + (_gm2 === "sector" ? "sectors" : "territories") + " as instruments · " + sizeM.label + " + " + colorM.label + " @ " + (dates[i] || "?");
+      mapWhys.push("scoring " + (_gm2 === "sector" ? "sectors" : "territories") + " as instruments · " + sizeM.label + " + " + colorM.label + " @ " + (dates[i] || "?"));
     } else {
       gsErr = gsKinds.some(([gk]) => gsTile[gk].err || gsColor[gk].err);       // transport/server trouble: legacy areas while the store's transient retry heals — NOT the same truth as
       gsUndef = gsErr || gsKinds.some(([gk]) => gsTile[gk].undef);             // undef (a metric with no DECLARED territory meaning); the status prints each as itself
     }
   }
-  if (!_scrubLive && !mapLoading) {
+  if (!_scrubLive && _mapSub) {
                                                    // one-complete-paint rule belongs to the FRAME, not to any one gesture): EVERY settled cursor
-    if (_mapSub && mapCluGate() === "computing") { mapLoading = true; mapWhy = "clustering the TREEMAP grouping · " + comoveWindow("map").wlbl + " · " + stocks.length + " candidates"; }
-    if (_mapSub && !mapLoading && mapCluGate() === "ready") {
+    // THE TREE IS ASKED FOR WITH THE FRAME'S OTHER INPUTS (2026-09-06, measured with the browser's request timings: this gate used to run only once nothing else was in flight, so the tree request left AFTER the scores landed - and the scores, needing the tree, had built it themselves in the compute child, twice, 9-10 s of every 11 s step; now every input is in flight at once, the server builds the tree once under its lock, the scores read it)
+    const gate3 = mapCluGate();
+    if (gate3 === "computing") { mapLoading = true; mapWhys.push("clustering the TREEMAP grouping · " + comoveWindow("map").wlbl + " · " + stocks.length + " candidates"); }
+    if (gate3 === "ready") {
       const w3 = comoveWindow("map"), s3 = $("mapUniverse").value; _cnS.ensure(w3.wa, w3.wb, s3);
-      if (!cluIdent(w3.wa, w3.wb, s3)) { const q3 = _cnS.map[_cnS.key(w3.wa, w3.wb, s3)]; if (!(q3 && q3.err)) { mapLoading = true; mapWhy = "naming the clusters · " + w3.wlbl + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : ""); } }   // an ERRORED naming never holds the frame (the tree gate's precedent): it paints with medoids and the legend + status name the error
+      if (!cluIdent(w3.wa, w3.wb, s3)) { const q3 = _cnS.map[_cnS.key(w3.wa, w3.wb, s3)]; if (!(q3 && q3.err)) { mapLoading = true; mapWhys.push("naming the clusters · " + w3.wlbl + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : "")); } }   // an ERRORED naming never holds the frame (the tree gate's precedent): it paints with medoids and the legend + status name the error
     }
   }
   if ($("status")._jobPoll) { /* a server-compute bar owns #status (the /progress poll fills it) */ }
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
     const _de = _deriveErr.size || _deriveErr.color;               // a transport failure must never wear the "computing" costume — say it (retries run ~every 4s)
-    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching today's whole-market snapshot" : (mapWhy || "computing on the server"), since: _mapWaitSince });
+    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching today's whole-market snapshot" : (mapWhys.join("  +  ") || "computing on the server"), since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     $("status").textContent = liveWin
@@ -5990,7 +5992,7 @@ $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); pointAt(tk); }   // chart it, and show WHERE it is — on the map and on the co-move pane (the search's pointing)
+  if (INSTR[tk]) { pickName(tk, ""); }             // THE PICK LAW (pickName): chart it where the chart costs the view nothing, else point at it and say so
   else { fetchTicker(tk); }                        // a saved name whose record hasn't landed — fetch on demand
 });
 $("watchAdd").addEventListener("click", e => {
@@ -6018,7 +6020,7 @@ $("monitorlist").addEventListener("click", e => {  // monitor chips chart the na
   const c = e.target.closest(".wchip");
   if (!c) { return; }
   const tk = c.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; render(); pointAt(tk); }   // the same pointing as the watchlist / the search
+  if (INSTR[tk]) { pickName(tk, ""); }             // the same pick law as the watchlist / the search
   else { fetchTicker(tk); }
 });
 $("monAdd").addEventListener("click", e => {       // same loud server-or-nothing pattern as watchAdd
@@ -6146,8 +6148,8 @@ function chartGroupAvg(name, mem, srcLbl, opts) {   // opts {set, atIdx}: the WO
 }
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
   _fetchWant = q; _fetchErr = null;
-  exitSectors();                                    // searching / fetching a specific name always lands on ITS chart
-  selectedTicker = q; _stockKey = ""; render();     // immediately: chart pane shows the fetching placeholder (no more silent nothing)
+  const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
+  if (chartIt) { exitSectors(); selectedTicker = q; _stockKey = ""; render(); }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   $("status").textContent = q + ": loading from the dataset…";
   fetch("/members?names=" + encodeURIComponent(q))
     .then(r => r.json())
@@ -6160,25 +6162,37 @@ function fetchTicker(q) {                          // any-name search: the name'
       if (!extras.some(s => s.t === q)) { rec.session = true; extras.push(rec); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
       if (_fetchWant === q) {                       // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
         _fetchWant = null;
-        selectedTicker = q; _stockKey = ""; render();   // keep the current window/period — the searched stock shows the same dates
-        $("status").textContent = q + " loaded (session only — add to watchlist.txt to keep)";
+        if (chartIt) { selectedTicker = q; _stockKey = ""; render(); }   // keep the current window/period — the searched stock shows the same dates
+        $("status").textContent = q + " loaded (session only — add to watchlist.txt to keep)" + (chartIt ? "" : " · chart NOT opened — the " + _viewShowing() + " is showing (open Chart to chart it)");
+        if (!chartIt) { pointAt(q); }
       }
     })
     .catch(e => { _fetchErr = q + ": " + ((e && e.message) || "fetch failed (server unreachable)"); $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } });
 }
+function chartMayOpen() {
+  return _dockOpen.chart || !(_dockOpen.map || _dockOpen.comove);
+}
+function _viewShowing() { return _dockOpen.map ? "treemap" : "clustering pane"; }
+function pickName(tk, where) {                     // ONE pick for the search, the watchlist chip and the monitor chip: chart it where the law allows, else only POINT at it (the tile pulses, the box named by it flashes, the pane zooms) and SAY the chart stayed closed. `where` = the search's note on a name with no tile ("not on the map at this date", ...)
+  if (chartMayOpen()) {
+    exitSectors();
+    if (selectedTicker !== tk) { selectedTicker = tk; render(); }   // the render opens the Chart dock (the render's own rule) or re-points the open chart; a pick keeps the current window
+    if (where && !$("status")._jobPoll) { $("status").textContent = tk + " pinned" + where; }
+    pointAt(tk);
+    return true;
+  }
+  if (!$("status")._jobPoll) { $("status").textContent = tk + where + " · chart NOT opened — the " + _viewShowing() + " is showing and opening a dock would move its tiles (open Chart to chart it)"; }
+  pointAt(tk);                                     // there it is, and nothing else moves
+  return false;
+}
 function highlight() {
   const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");
   if (!q) return;
-  const match = mapTileOf(q).sel;                 // its own tile, or the collapsed mass holding it - never a filter over rows the collapsed tiles do not have
-  if (match.empty()) {
-    if (INSTR[q] && !INSTR[q].synth) { selectedTicker = q; render();   // not on the map but a known name (watchlist extra / benchmark / off-date member) -> pin its chart (its candles come from /candles)
-      const hiddenU = _mapSub && !$("mapUnheld").checked && _mapUnheld.has(q);   // on the day's list, in no node, and the container is unchecked: say THAT, never "not on the map"
-      $("status").textContent = `${q} pinned${hiddenU ? " (not in the tree this window — hidden by the checkbox)" : INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)"}`; pointAt(q); }   // no tile, but the co-move pane may still hold the name (the world universe is wider than the S&P)
-    else { fetchTicker(q); }                                       // unknown symbol -> pull its record from the dataset on demand
-    return;
-  }
-  if (selectedTicker !== q) { selectedTicker = q; render(); }      // on-map S&P name: chart it too (keeping the current window), not just flash the box
-  pointAt(q);
+  const onMap = !mapTileOf(q).sel.empty();       // its own tile, or the collapsed mass holding it - never a filter over rows the collapsed tiles do not have
+  if (!onMap && !(INSTR[q] && !INSTR[q].synth)) { fetchTicker(q); return; }   // unknown symbol -> pull its record from the dataset on demand (charted under the same law)
+  const hiddenU = !onMap && _mapSub && !$("mapUnheld").checked && _mapUnheld.has(q);   // on the day's list, in no node, and the container is unchecked: say THAT, never "not on the map"
+  const where = onMap ? "" : hiddenU ? " (not in the tree this window — hidden by the checkbox)" : INSTR[q].extra ? " (watchlist — not in the S&P 500)" : " (not on the map at this date)";   // no tile, but the co-move pane may still hold the name (the world universe is wider than the map's day list)
+  pickName(q, where);
 }
 function pulseBox(q) {
   const hdr = svg.selectAll("text.sector-label, text.sub-label").filter(d => !!(d && d.data && d.data.nd && String(d.data.name) === q));
