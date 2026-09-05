@@ -38,7 +38,7 @@
   const visible = el => el && el.offsetParent != null;
   const range = () => $("stockRange").textContent;
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
-  const sortOn = () => $("sortGroups").checked, setSort = on => { if ($("sortGroups").checked !== on) { $("sortGroups").click(); } };   // sort groups (replaced cluster tiling, 2026-09-05)
+  const orderIs = () => $("cluOrder").value, setOrder = v => { $("cluOrder").value = v; $("cluOrder").dispatchEvent(new Event("input", { bubbles: true })); };   // cluster order: "tree" (the clustering's own order) | "alpha" (2026-09-05; replaced sort groups)
   const step = async (name, fn) => { try { await fn(); } catch (e) { log(false, name, e.message || e); } };
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
@@ -69,7 +69,7 @@
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if (rankOn()) { setRank(false); }
-  if (sortOn()) { setSort(false); }                  // deterministic baseline: groups as grouped   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
+  if (orderIs() !== "tree") { setOrder("tree"); }    // deterministic baseline: the clustering's own order   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
   if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
   if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
@@ -1368,7 +1368,7 @@
   // (f) the cursor's legal range includes the clustering window;
   // (g) the legend counts what the frame shows; the saved view carries the select; sectors restore cleanly.
   await step("treemap: the tree nests, conserves the universe, collapses by room", async () => {
-    const wasG = $("mapGroup").value, wasT = sortOn(), wasE = rankOn();
+    const wasG = $("mapGroup").value, wasT = orderIs(), wasE = rankOn();
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }   // the map gets its room (the 2026-08-29 precedent): the collapse law is about ROOM, so the measurement owns the pane; restored after
     panelOpen = false; _dockKey = "";
@@ -1377,7 +1377,7 @@
     await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 8000);
     const tk = () => [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t);
     const sec = new Set(tk());
-    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); setSort(false); paint();
+    $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); setOrder("tree"); paint();
     await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("text.sub-label").length > 0, 400000);   // PASSIVE: the tree is server-computed (disk-cached after the first ask); the land repaints
     paint();
     const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
@@ -1458,7 +1458,7 @@
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
     await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("text.sub-label").length === 0, 8000);
     const off = $("map").querySelectorAll("text.sub-label").length === 0 && $("map").querySelectorAll("g.nodeleaf").length === 0 && tk().length === sec.size && $("unheldGrp").style.display === "none";   // sectors: no sub-masses, no collapsed tiles, every name a tile, and the checkbox does not exist
-    $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); setSort(wasT);
+    $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); setOrder(wasT);
     if (rankOn() !== wasE) { setRank(wasE); }
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; paint();
     log(conserved && nested && hdrIn && openOk && collOk && otherOk && contOk && agree && rootMasses >= 2 && subs >= 1 && rangeOk && legOk && pointOk && boxOk && fitOk && saved === "tree" && off,
@@ -1528,71 +1528,70 @@
         "control conjured with the clustering window=" + okCtl + " · freeze wrote the date + the option=" + okOpt + " · " + notes.join(" · "));
   });
 
-  // All clusters: every circle of the tree as a PEER box holding exactly the atoms it holds directly (its own dots in the pane),
-  // no nesting, every name once, containers last. Sort groups (one checkbox under GICS sectors, the cluster tree, all clusters;
-  // absent under none and ego): off = as grouped, biggest first (the tree's own order, a sector by what it contains); on = every
-  // group scored as an instrument of the measure and placed by it, at every depth, monotone in the layout order; under
-  // "as rank" the order alone carries it. The measure row: "as area" | "as rank" (the even checkbox's honest form), log only under area.
-  await step("all clusters: every circle a box of its own atoms, every name once; sort groups: as grouped or by the measure, in every grouping", async () => {
-    const wasG = $("mapGroup").value, wasS = sortOn(), wasR = rankOn(), wasM = $("sizeMetric").value;
+  // sit by a property of the clustering). All clusters: every circle of the tree as a PEER box holding exactly the atoms it holds
+  // directly, no nesting, every name once, containers last. Cluster order (one dropdown under GICS sectors / cluster tree / all
+  // clusters, absent under none and ego): "clustering order" = the tree's own order (the server's sibling order in the tree, the
+  // tree read depth-first in all clusters, GICS order for sectors); "alphabetical" = by identity name, at the grouping's scope
+  // (siblings inside their box in the tree, every box in all clusters). No group's area is ever set by a score: a box is what it
+  // contains. The tile toggle: "area" | "equal" (log exists only under area).
+  await step("all clusters: every circle a box of its own atoms, every name once; cluster order: the tree's or alphabetical, at the grouping's scope", async () => {
+    const wasG = $("mapGroup").value, wasO = orderIs(), wasR = rankOn();
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
     const topOf = () => { const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = leaves.length ? leaves[0].ancestors().pop() : null; return rootD ? (rootD.children || []) : []; };
-    const mono = arr => arr.every((v, k) => k === 0 || v <= arr[k - 1]);
-    let notes = [], okCtl = true, okFlat = false, okOwn = false, okOnce = false, okOrderOff = false, okOrderOn = false, okRank = false, okTreeOff = false, okTreeOn = false, okSecOff = false, okSecOn = false;
+    const nonDec = arr => arr.every((v, k) => k === 0 || v >= arr[k - 1]);
+    const alphaOk = names => names.every((v, k) => k === 0 || String(names[k - 1]).localeCompare(String(v)) <= 0);
+    let notes = [], okCtl = true, okFlat = false, okOwn = false, okOnce = false, okTreeOrder = false, okAlpha = false, okTreeView = false, okSec = false, okArea = false;
     try {
-      setRank(false); setSort(false);
-      for (const [g, want] of [["none", false], ["ego", false], ["sector", true], ["tree", true], ["flat", true]]) {   // the conjuring law: sort groups exists where there are groups to sort
+      setRank(false); setOrder("tree");
+      for (const [g, want] of [["none", false], ["ego", false], ["sector", true], ["tree", true], ["flat", true]]) {   // the conjuring law: cluster order exists where there are clusters to place
         $("mapGroup").value = g; $("mapGroup").dispatchEvent(new Event("input")); paint();
-        if (($("sortGrp").style.display !== "none") !== want) { okCtl = false; notes.push("sort control under " + g + " " + (want ? "missing" : "present")); }
+        if (($("orderGrp").style.display !== "none") !== want) { okCtl = false; notes.push("order control under " + g + " " + (want ? "missing" : "present")); }
       }
       setRank(true); paint(); const logHid = $("sizeLog").parentElement.style.display === "none"; setRank(false); paint();
-      okCtl = okCtl && logHid && $("sizeLog").parentElement.style.display !== "none";   // log exists only under "as area"
+      okCtl = okCtl && logHid && $("sizeLog").parentElement.style.display !== "none";   // log exists only under "area"
       $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await awaitFrame(() => mapStamp("group") === "sector" && $("map").querySelectorAll("g.leaf").length > 50, 8000);
       const sec = new Set([...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(d => d && d.data.row).map(d => d.data.row.s.t));
-      let top = topOf(); const secVals = top.map(c => c.leaves().reduce((s2, L) => s2 + (L.data.row ? L.data.row.area : 0), 0));   // by what they contain: the tiles' own areas (the correction pass re-weights node values after the sort, so node.value is not the sort key)
-      okSecOff = top.length >= 8 && mono(secVals) && top.every(c => c.data.scoreV == null);   // sectors as grouped: by what they contain, unscored
-      setSort(true); paint(); await until(() => topOf().some(c => c.data.scoreV != null), 30000); paint();
-      top = topOf(); okSecOn = top.filter(c => c.data.scoreV != null).length >= 8 && mono(top.filter(c => c.data.scoreV != null).map(c => c.data.scoreV));
-      setSort(false);
+      let top = topOf();
+      const gics = top.map(c => GICS_ORDER.indexOf(c.data.name)); okSec = top.length >= 8 && nonDec(gics);   // sectors in GICS order
+      setOrder("alpha"); paint(); top = topOf(); okSec = okSec && alphaOk(top.map(c => c.data.name)); setOrder("tree");
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
       const wm = comoveWindow("map"), ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, $("mapUniverse").value)];
-      const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = (nd.atoms || []).filter(t2 => sec.has(t2)); } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
+      const own = {}, walkOrder = []; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = (nd.atoms || []).filter(t2 => sec.has(t2)); if (own[nd.id].length) { walkOrder.push(nd.id); } } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
       const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
       const drawn = new Map(); let dup = 0, deepest = 0;
       for (const d of leaves) { deepest = Math.max(deepest, d.depth); for (const t2 of (d.data.row ? [d.data.row.s.t] : d.leaves().filter(L => L.data.row).map(L => L.data.row.s.t))) { if (drawn.has(t2)) { dup += 1; } drawn.set(t2, 1); } }
       top = topOf();
-      const boxes = top.filter(c => c.data.own), nodesWithOwn = Object.values(own).filter(a2 => a2.length).length;
+      const boxes = top.filter(c => c.data.own), nodesWithOwn = walkOrder.length;
       let boxOk = 0; for (const c of boxes) { const tiles = c.leaves().filter(L => L.data.row).map(L => L.data.row.s.t).sort().join(); if (tiles === (own[c.data.id] || []).slice().sort().join()) { boxOk += 1; } }
       okFlat = boxes.length === nodesWithOwn && deepest === 2 && top.slice(-1)[0].data.container;   // every circle with atoms of its own is a box, nothing nests, the containers sit last
       okOwn = boxOk === boxes.length;                                              // each box holds exactly its circle's own atoms
       okOnce = drawn.size === sec.size && dup === 0 && [...sec].every(t2 => drawn.has(t2));   // every name once, the universe conserved
-      const cnts = boxes.map(c => c.data.nd.atoms.length); okOrderOff = mono(cnts);   // as grouped: biggest first
-      setSort(true); paint(); await until(() => /sorted by/.test($("legClu").textContent) && topOf().some(c => c.data.scoreV != null), 60000); paint();
-      top = topOf(); const scA = top.filter(c => c.data.scoreV != null); okOrderOn = scA.length >= boxes.length * 0.8 && mono(scA.map(c => c.data.scoreV));   // sorted: the score order IS the children's order (the layout follows it; node values are re-weighted by the correction pass afterwards, so they are not the law here)
-      setRank(true); paint(); await until(() => window.__evenCell > 0 && topOf().some(c => c.data.scoreV != null), 30000); paint();
-      top = topOf(); const scR = top.filter(c => c.data.scoreV != null); okRank = scR.length >= boxes.length * 0.8 && mono(scR.map(c => c.data.scoreV)) && /sorted by/.test($("legClu").textContent);
-      notes.push(boxes.length + " boxes = " + nodesWithOwn + " circles with own atoms · own atoms exact " + boxOk + "/" + boxes.length + " · " + drawn.size + " names once (dup " + dup + ", depth " + deepest + ") · biggest first=" + okOrderOff + " · sorted: score order=" + okOrderOn + ", as rank=" + okRank);
-      setRank(false); setSort(false);
+      okTreeOrder = boxes.map(c => c.data.id).join() === walkOrder.join();         // CLUSTERING ORDER: the boxes are the tree read depth-first
+      okArea = boxes.every(c => c.data.scoreV === undefined);   // a box is what it contains: no score is ever attached to a group (node.value itself is re-weighted by the padding-correction pass after layout, so it is not the law here - the 2026-09-05 lesson)
+      setOrder("alpha"); paint(); top = topOf(); okAlpha = alphaOk(top.filter(c => c.data.own).map(c => c.data.name)) && /alphabetical/.test($("legClu").textContent);
+      setOrder("tree");
+      notes.push(boxes.length + " boxes = " + nodesWithOwn + " circles with own atoms · own atoms exact " + boxOk + "/" + boxes.length + " · " + drawn.size + " names once (dup " + dup + ", depth " + deepest + ") · clustering order = the tree read depth-first=" + okTreeOrder + " · alphabetical=" + okAlpha + " · areas = contents=" + okArea);
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("text.sub-label").length > 0, 400000); paint();
-      top = topOf(); const tc = top.filter(c => c.data.nd).map(c => _cmwCnt(c.data.nd));
+      top = topOf(); const rootKids = (ent && ent.root && ent.root.children || []).map(c2 => c2.id);
+      const treeIds = top.filter(c => c.data.nd).map(c => c.data.id);
+      const treeOrder = treeIds.join() === rootKids.filter(id2 => treeIds.includes(id2)).join();   // the root's masses in the server's order
       const inner = top.find(c => c.data.nd && c.children && c.children.length > 1 && c.children.some(k => k.data.flat));
-      okTreeOff = mono(tc) && /as grouped, biggest first/.test($("legClu").textContent) && (!inner || inner.children.slice(-1)[0].data.flat === true);   // the tree's own order; a node's own atoms last in its box
-      setSort(true); paint(); await until(() => /sorted by/.test($("legClu").textContent) && topOf().some(c => c.data.scoreV != null), 60000); paint();
-      top = topOf(); const scT = top.filter(c => c.data.scoreV != null); okTreeOn = scT.length >= 2 && mono(scT.map(c => c.data.scoreV));
-      notes.push("cluster tree: as grouped by member count=" + okTreeOff + " · sorted=" + okTreeOn + " · sectors: as grouped=" + okSecOff + ", sorted=" + okSecOn);
+      setOrder("alpha"); paint(); const top2 = topOf(); const treeAlpha = alphaOk(top2.filter(c => c.data.nd).map(c => c.data.name)); setOrder("tree"); paint();
+      okTreeView = treeOrder && treeAlpha && /clustering order/.test($("legClu").textContent) && (!inner || inner.children.slice(-1)[0].data.flat === true);
+      notes.push("cluster tree: the server's order=" + treeOrder + ", alphabetical=" + treeAlpha + " · sectors: GICS order then alphabetical=" + okSec);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
-      setSort(wasS); setRank(wasR); $("sizeMetric").value = wasM; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true }));
+      setOrder(wasO); setRank(wasR);
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     }
-    log(okCtl && okFlat && okOwn && okOnce && okOrderOff && okOrderOn && okRank && okTreeOff && okTreeOn && okSecOff && okSecOn,
-        "all clusters: every circle a box of its own atoms, every name once; sort groups: as grouped or by the measure, in every grouping",
+    log(okCtl && okFlat && okOwn && okOnce && okTreeOrder && okAlpha && okArea && okTreeView && okSec,
+        "all clusters: every circle a box of its own atoms, every name once; cluster order: the tree's or alphabetical, at the grouping's scope",
         "controls conjured=" + okCtl + " · " + notes.join(" · "));
   });
 
@@ -1755,45 +1754,6 @@
   // scrubbed map is exactly the ÷cluster badge mistake), and under "co-move weight" the AREA RATIO
   // equals the WEIGHT RATIO (the min-max normalisation every other metric uses would stretch any band
   // onto 100:1 — dramatic and false for a metric whose point is "this is the share being subtracted").
-  // by the SAME metric as its tiles — comove.group_scores over composites, /gderive). Checks through the
-  // REAL layout: (a) drawn per-sector pixel shares match the score-derived budget targets (min-max remap,
-  // scored siblings divide the scored budget) within padding slack; (b) the undef path is HONEST — a
-  // metric with no territory-level meaning falls back to member-sum areas AND the status SAYS so.
-  await step("territory instruments: areas = scored budget shares, undef says so", async () => {
-    const wasG2 = $("mapGroup").value, wasS2 = $("sizeMetric").value, wasSort2 = sortOn();
-    setSort(true);                                   // territory INSTRUMENTS exist under sort groups (2026-09-05): unchecked, the sectors are containers
-    const dockWas2 = { ..._dockOpen }, panelWas2 = panelOpen;
-    for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
-    panelOpen = false; _dockKey = ""; paint();
-    $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
-    $("sizeMetric").value = "dollarvol"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
-    const iNow = Math.max(0, Math.min(dates.length - 1, +$("slider").value));
-    await until(() => { const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays(), $("mapUniverse").value)]; return e && !e.loading && !e.err && $("map").clientWidth > 0; }, 20000); paint();
-    let maxDiff = 99, n2 = 0;
-    try {
-      const e = _gsS.map[_gsS.key("sector", -1, -1, "dollarvol", iNow, mapWinDays(), $("mapUniverse").value)];
-      const px2 = {};
-      for (const g of $("map").querySelectorAll("g.leaf")) {
-        const d = d3.select(g).datum(); if (!d || !d.data.row) { continue; }
-        const sec = d.data.row.s.sector; px2[sec] = (px2[sec] || 0) + Math.max(0, d.x1 - d.x0) * Math.max(0, d.y1 - d.y0);
-      }
-      const secs = Object.keys(px2).filter(k => e.values[k] != null);
-      const sv2 = secs.map(k => e.values[k]);
-      const mn2 = Math.min(...sv2), rg2 = (Math.max(...sv2) - mn2) || 1;
-      const rem = sv2.map(v => 1 + 99 * (v - mn2) / rg2);
-      const tot = rem.reduce((a2, b2) => a2 + b2, 0), totPx = secs.reduce((s2, k) => s2 + px2[k], 0);
-      maxDiff = Math.max(...secs.map((k, x) => Math.abs(px2[k] / totPx * 100 - rem[x] / tot * 100)));
-      n2 = secs.length;
-    } catch (e2) {}
-    $("sizeMetric").value = "rscrowd"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
-    const undefOk = await until(() => /territory areas = member sum/.test($("status").textContent), 15000);
-    $("mapGroup").value = wasG2; $("mapGroup").dispatchEvent(new Event("input"));
-    $("sizeMetric").value = wasS2; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setSort(wasSort2);
-    Object.assign(_dockOpen, dockWas2); panelOpen = panelWas2; _dockKey = ""; _stockKey = ""; paint();
-    log(n2 >= 8 && maxDiff < 6 && undefOk, "territory instruments: areas = scored budget shares, undef says so",   // 6pts: fixed-px headers/padding eat a bigger SHARE of small territories in a narrow pane (measured 0.34pts at 1279px, 3.9 at 736px); real breakage (legacy areas wearing scored clothes) reads 20+ pts — the threshold separates geometry slack from lies
-        n2 + " sectors scored · max pixel-vs-target share diff " + maxDiff.toFixed(2) + " pts · undef metric said so: " + undefOk);
-  });
-
   // view... i prefer the treemap's old way but i want the tiles to be the same size more or less").
   // Nested squarify territories, each block an internal grid, a feedback pass bending block weights until
   // cell areas agree map-wide. The contract: EXACTLY uniform within each block, uniform ACROSS blocks

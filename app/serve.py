@@ -824,9 +824,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import derivations
             job = (parse_qs(urlparse(self.path).query).get("job") or [""])[0]
             p = derivations.get_progress(job)
-            if not p and _COMPUTE_PORT:          # not one of OURS (cold minute fetches run here) -> ask the compute child
-                self._proxy(_COMPUTE_PORT)
-                return
+            if not p:                            # not one of OURS (cold minute fetches run here) -> the job lives in exactly ONE child: ask each (2026-09-05: the world child names the clusters, and its bar was invisible - a six-minute hold with only the seconds ticking)
+                import urllib.request
+                for _cp in ([_COMPUTE_PORT] if _COMPUTE_PORT else []) + ([_WORLD_PORT] if _WORLD_PORT else []):
+                    try:
+                        pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}{self.path}", timeout=2).read() or b"{}")
+                        if pj:
+                            p = pj
+                            break
+                    except Exception:
+                        pass
             self._reply(json.dumps(p or {}).encode(), code=200)
             return
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
