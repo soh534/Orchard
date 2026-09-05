@@ -1,5 +1,5 @@
 @echo off
-REM Market Explorer launcher: starts the auto-syncing local server in its OWN
+REM Orchard launcher: starts the auto-syncing local server in its OWN
 REM console window, which opens the browser. The server STAYS RUNNING (Edge
 REM puts idle tabs to sleep, which used to trip the auto-exit watchdog overnight
 REM so a morning refresh hit a dead server). Relaunching this replaces the old
@@ -11,4 +11,4 @@ REM other (_free_port only clears its OWN port), double data pipelines on .local
 REM server died" depended on which tree the browser happened to point at. One port, one tree.
 REM CRLF + ASCII ONLY in this file (2026-08-30): bare-LF endings made cmd eat leading chars
 REM CP932 console; .gitattributes now pins *.bat to CRLF so no editor can regress it.
-start "Orchard Market Explorer" ".venv\Scripts\python.exe" "app\serve.py" 8770 --open
+start "Orchard" ".venv\Scripts\python.exe" "app\serve.py" 8770 --open

@@ -603,6 +603,18 @@ def _selftest():
             for nd in allnd if len(nd.get("children", [])) + len(nd.get("atoms", [])) >= 2))
     chk("the tree partitions its measured atoms: the root's members = every node's atoms exactly once",
         sorted(mem[root["id"]]) == sorted(sum((nd.get("atoms", []) for nd in allnd), [])) and len(set(mem[root["id"]])) == len(mem[root["id"]]))
+    # (1a2) IDENTITY: over a window short enough to leave several weekly frames, the rig's {A,B,C} cluster is together in every
+    # frame -> its name is one of A/B/C (dollar volume breaks the tie), its core is exactly A,B,C, persistence 1, the run = every frame
+    L2 = max(41, min(63, (N - 1) // 2)); wa2 = N - 1 - L2
+    cn = cluster_names(U, wa2, N - 1)
+    own2 = _wt_own(world_tree(U, wa2, N - 1)["root"])
+    abc_id = next((nid for nid, at in own2.items() if {"A", "B", "C"} <= set(at)), None)   # the cluster HOLDING A,B,C - over a short window a noise name may visit it (Z00 did, measured 2026-09-05): the identity must keep the core exact and leave the visitor out
+    rec = cn["names"].get(abc_id) if abc_id else None
+    chk("identity: the cluster holding {A,B,C} is named by one of them, core = exactly A,B,C (a visitor stays out), together in every frame (%d frames)" % cn["frames"],
+        cn["frames"] >= 2 and rec is not None and rec["name"] in ("A", "B", "C") and rec["core"] == ["A", "B", "C"] and rec["persist"] == 1.0 and rec["run"] == cn["frames"]
+        and all(rec["f"][a] < CORE_MIN for a in own2[abc_id] if a not in ("A", "B", "C")))
+    chk("identity: every named cluster is named by one of its own atoms, cores are subsets, persistence in [0, 1]",
+        all(r["name"] in own2[nid] and set(r["core"]) <= set(own2[nid]) and 0.0 <= r["persist"] <= 1.0 for nid, r in cn["names"].items()))
     # (1b) territories on the tree: every node keyed by id, members = its subtree's atoms; scores = the composite law at every depth
     terr = _territories(U, "tree", 0, N - 1)
     chk("tree territories: the {A,B,C} mass keyed by its id with exactly its members; the root holds everyone measured",
@@ -1114,6 +1126,113 @@ def world_tree(U, wa, wb):
     if len(_WTREE) >= 4:
         _WTREE.pop(next(iter(_WTREE)))
     _WTREE[key] = out
+    return out
+
+
+# A cluster is one circle's OWN atoms. Its name should follow it through time, whatever the picture does. Count, over
+# the last NAME_FRAMES weekly frames (window ends wb, wb-NAME_STEP, ..., the same window length), how often each pair of
+# today's cluster-mates were own atoms of ONE shared circle; a member's togetherness f = mean over the other members of
+# frames-together / frames counted. The CORE = members with f >= CORE_MIN; the NAME = the core member with the highest f,
+# near-ties (within one frame) broken by trailing dollar volume (the most tradable carrier), then the ticker (determinism);
+# PERSISTENCE = the share of frames in which at least half the core shared one circle; SINCE = that run back from today.
+# The tree is untouched: this reads it and labels it (the medoid labels a cluster until its identity lands).
+NAME_FRAMES = 26      # the identity horizon: the last 26 frames
+NAME_STEP = 5         # sessions between frames: weekly
+CORE_MIN = 0.5        # a member is core when together with the rest in at least half the frames
+_CNAMES = {}
+
+
+def cluster_names(U, wa, wb, progress=None):
+    """{"wa","wb","frames","step","coreMin","names": {node id: {name, core, f, persist, sinceIdx, run}}} for every
+    non-root node with own atoms of world_tree(U, wa, wb); cached (memory + disk). progress(done, total) per frame."""
+    key = _struct_key(U, wa, wb) + "|cnames2"   # cnames2: the tiebreak's dollar volume spans the identity horizon
+    hit = _CNAMES.get(key)
+    if hit is not None:
+        return hit
+    fpath = CACHE_DIR / ("cnames_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    if DISK_CACHE and fpath.exists():
+        try:
+            out = json.loads(fpath.read_text(encoding="utf-8"))
+            _CNAMES[key] = out
+            return out
+        except Exception:
+            pass
+    L = wb - wa
+    ends = [wb - j * NAME_STEP for j in range(NAME_FRAMES) if wb - j * NAME_STEP - L >= 0]
+    frames = []
+    for j, e in enumerate(ends):
+        if progress:
+            progress(j, len(ends))
+        own_j = _wt_own(world_tree(U, e - L, e)["root"])
+        frames.append({a: nid for nid, atoms in own_j.items() for a in atoms})
+    if progress:
+        progress(len(ends), len(ends))
+    n = len(frames)
+    today = _wt_own(world_tree(U, wa, wb)["root"])
+    try:
+        dvals = derivations.compute("dollarvol", U.get("kind", "sp500"), U.get("floor", 50e6), wb, NAME_STEP * (NAME_FRAMES - 1) + 63, None) or {}   # over the WHOLE identity horizon, not the trailing 63 sessions: measured 2026-09-05, a 63-session tiebreak flipped two names (TGT/DLTR, SPGI/NDAQ) between two equally-together leaders in one week - the name must not move with a week's volume
+    except Exception:
+        dvals = {}
+    if not isinstance(dvals, dict):
+        dvals = {}
+
+    def dv(a):
+        v = dvals.get(a)
+        return float(v) if isinstance(v, (int, float)) and v == v else 0.0
+
+    names = {}
+    for nid, atoms in today.items():
+        if not atoms:
+            continue
+        m = len(atoms) - 1
+        cnt = {a: 0 for a in atoms}
+        if m >= 1 and n:
+            for fr in frames:
+                by = {}
+                for a in atoms:
+                    c = fr.get(a)
+                    if c is not None:
+                        by.setdefault(c, []).append(a)
+                for grp in by.values():
+                    if len(grp) >= 2:
+                        for a in grp:
+                            cnt[a] += len(grp) - 1
+            f = {a: cnt[a] / float(n * m) for a in atoms}
+        else:
+            f = {a: 1.0 for a in atoms}
+        core = [a for a in atoms if f[a] >= CORE_MIN]
+        if not core:
+            core = [max(atoms, key=lambda a: (f[a], dv(a), a))]   # every cluster has a name: its most-together atom
+        fmax = max(f[a] for a in core)
+        lead = [a for a in core if f[a] >= fmax - 1.0 / max(1, n) - 1e-12]
+        name = max(lead, key=lambda a: (dv(a), a))
+        together = []
+        for fr in frames:
+            by = {}
+            for a in core:
+                c = fr.get(a)
+                if c is not None:
+                    by[c] = by.get(c, 0) + 1
+            best = max(by.values()) if by else 0
+            together.append(best * 2 >= len(core))
+        persist = (sum(1 for t in together if t) / float(n)) if n else 0.0
+        run = 0
+        for ok in together:
+            if not ok:
+                break
+            run += 1
+        names[nid] = {"name": name, "core": sorted(core), "f": {a: round(f[a], 3) for a in atoms}, "persist": round(persist, 3),
+                      "sinceIdx": wb - max(0, run - 1) * NAME_STEP, "run": run}
+    out = {"wa": wa, "wb": wb, "frames": n, "step": NAME_STEP, "coreMin": CORE_MIN, "names": names}
+    if DISK_CACHE:
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = fpath.with_suffix(".tmp")
+            tmp.write_text(json.dumps(out), encoding="utf-8")
+            os.replace(tmp, fpath)
+        except Exception:
+            pass
+    _CNAMES[key] = out
     return out
 
 
