@@ -536,7 +536,7 @@
     const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen;
     if (!panelOpen) { click($("dockStrat")); paint(); }
     $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const settled = () => $("chart").childElementCount > 0 && !/computing on the server/.test($("sideHead").textContent);
+    const settled = () => $("chart").childElementCount > 0 && !/backtesting /.test($("sideHead").textContent);
     const ok0 = await until(settled, 90000);                      // the first run of this config may be a real server compute
     const chart0 = $("chart").childElementCount, trades0 = $("tradesList").childElementCount;
     s.value = Math.max(+s.min, Math.min(+s.max - 200, +wasV + 60 + (Date.now() % 37)));   // an offset unlikely to be already cached -> exercises the in-flight path
@@ -654,12 +654,12 @@
     const pos = () => [top("chart"), top("sideDD"), top("sideTrades")];
     const same = (p, q) => p.every((v, k) => Math.abs(v - q[k]) <= 1);             // within a pixel: the flex split of the two lists rounds a fraction either way (the jolt this pins was 40-100px)
     const fmt = p => p.map(v => Math.round(v)).join("/");
-    const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("recomputing") && !/computing on the server/.test($("sideHead").textContent);
+    const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("recomputing") && !/backtesting /.test($("sideHead").textContent);
     $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const ok0 = await until(settled, 90000);
     const p0 = pos(), nodes0 = $("chart").childElementCount;
     $("strategy").value = "topcap"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
-    const busy = $("sideBusy").textContent, kept = $("chart").childElementCount === nodes0 && !/computing on the server/.test($("sideHead").textContent);
+    const busy = $("sideBusy").textContent, kept = $("chart").childElementCount === nodes0 && !/backtesting /.test($("sideHead").textContent);
     const inflight = $("side").classList.contains("recomputing");
     const named = /computing .*Largest market cap.*still .*EMA trend/.test(busy);            // names what is computing AND whose numbers still show
     const p1 = pos();
