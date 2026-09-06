@@ -66,6 +66,7 @@
   if (typeof sectorsMode !== "undefined" && sectorsMode) { click($("sectorsBtn")); }
   if (typeof _dockOpen !== "undefined" && !_dockOpen.map) { click($("dockMap")); }   // a saved layout with the treemap closed would fail every map assertion
   if (typeof _dockOpen !== "undefined" && _dockOpen.comove) { click($("dockComove")); }   // co-move CLOSES for the run: its ~2500-element pane rides every paint() and turned the suite glacial (check 15f reopens it briefly, then restores); the saved layout comes back at the end
+  if ($("mapUniverse").value !== "sp500") { $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved WORLD view put 1088 names and a cold 26-frame naming under every early chart / events check (2026-09-06: five reds from one leftover view); 15g2 exercises the world universe itself
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if (rankOn()) { setRank(false); }
@@ -401,9 +402,11 @@
       if (_dockOpen.comove) { click($("dockComove")); }
       if (_dockOpen.chart) { click($("dockChart")); }
       paint();
+      await until(() => !$("status")._jobPoll, 20000);   // a server-compute bar owns #status while it runs (the derive's per-name poll) - the pick writes its line only into a free status
       click(chips[0]); paint();
-      okA = !_dockOpen.chart && !visible($("stockpane")) && /chart NOT opened/.test($("status").textContent);
-      notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'");
+      const barOwned = !!$("status")._jobPoll;
+      okA = !_dockOpen.chart && !visible($("stockpane")) && (barOwned || /chart NOT opened/.test($("status").textContent));
+      notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'" + (barOwned ? " (a compute bar owned the status - text not judged)" : ""));
       click($("dockMap")); paint();                  // no view pane showing
       click(chips[0]); paint();
       okB = _dockOpen.chart && await until(() => $("stockTk").textContent.includes(chips[0].dataset.tk), 12000);
@@ -1650,7 +1653,7 @@
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); paint();
       const t1 = Date.now(); let paneOk = false;
-      while (Date.now() - t1 < 400000) { drawComoveView(); const e2 = _cmw && _cmw.tree ? cluIdent(_cmw.wa, _cmw.wb, _cmw.uni) : null; if (e2 && _cmw.vis && _cmw.vis.rings.length) { paneOk = _cmw.vis.rings.filter(r => r.it.nd && (r.it.nd.atoms || []).length).every(r => r.nm === e2.names[r.vid].name); break; } await new Promise(r => setTimeout(r, 500)); }
+      while (Date.now() - t1 < 400000) { drawComoveView(); const e2 = _cmw && _cmw.tree ? cluIdent(_cmw.wa, _cmw.wb, _cmw.uni) : null; if (e2 && _cmw.vis && _cmw.vis.rings.length) { paneOk = _cmw.vis.rings.filter(r => r.it.nd && r.it.nd !== _cmw.tree.root && (r.it.nd.atoms || []).length).every(r => e2.names[r.vid] && r.nm === e2.names[r.vid].name); break; } /* the ROOT ring is never named: its own atoms are the "other" container, not a territory */ await new Promise(r => setTimeout(r, 500)); }
       okPane = paneOk;
       notes.push("pane rings carry the served names for their window=" + okPane);
     } catch (e3) { notes.push("THREW: " + (e3 && e3.message || e3)); }
@@ -1912,7 +1915,8 @@
     const t = selectedTicker || _shownStock;
     const st = _fundaS.map[t];
     let sums = true, note = "";
-    if (st && st.q && st.q.length) {
+    if (!svg1) { note = "no stack drawn (the terminal explainer) - the sums law has nothing to sum"; }   // a filer with no decomposable components (AJG, 2026-09-06): the explainer IS the right answer
+    else if (st && st.q && st.q.length) {
       for (const r of st.q) { const tot = r.oi - r.intx - r.tax + r.other;
         if (Math.abs(tot - r.ni) > Math.max(1e6, Math.abs(r.ni) * 0.001)) { sums = false; note = "xbrl " + r.end + " sums " + tot + " vs ni " + r.ni; } }
     } else { note = "no quarters loaded (offline or foreign filer)"; }
