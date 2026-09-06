@@ -759,6 +759,7 @@ const _pageId = Math.random().toString(36).slice(2, 8);      // this page life's
 const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {};   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = {};
 const _deriveFlight = {}, _deriveSettle = {}, _deriveDefer = {};
+function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S&P 500" : String(set || "?"); }   // the universe's short name for every wait label
 function deriveGet(name, set, i, w, chan, cw) {    // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame). cw = the conjured crowd window (rscrowd only) — part of the key and the request
   const k = name + "|" + set + "|" + i + "|" + w + (cw ? "|cw" + cw : "");
   if (k in _deriveCache) { return _deriveCache[k]; }
@@ -780,7 +781,7 @@ function deriveGet(name, set, i, w, chan, cw) {    // -> {ticker: value|{v,c}} o
     if (er && performance.now() - er.at < 4000) { return null; }   // transport-failure backoff: retry ~every 4s, not once per render — and the chip meanwhile says "not answering" (see the fallback bar)
     delete _deriveSettle[ch];
     _deriveBusy[k] = true;
-    const jb = _startJobBar($("status"), "computing on the server");   // fills #status from the server's real compute progress (concurrent size+color: whichever kicks first owns the bar; render() defers via host._jobPoll)
+    const jb = _startJobBar($("status"), (chan === "size" ? "tiling " : chan === "color" ? "color " : chan === "price" ? "price " : "deriving ") + ((METRICS[name] || {}).label || name) + " · " + uniLabel(set) + " @ " + (dates[i] || "?") + " · " + w + " sessions" + (cw ? " · crowd " + cw : ""));
     const ctrl = new AbortController();
     _deriveFlight[ch] = { k, job: jb.job, ctrl };
     fetch(`/derive?name=${encodeURIComponent(name)}&set=${set}&i=${i}&w=${w}${cw ? "&cw=" + cw : ""}&job=${jb.job}`, { signal: ctrl.signal })
@@ -844,7 +845,7 @@ function rankSrvGet(name, params, label) {         // THE List's server path: ev
       _rankFlight = null;
     }
     _rankSrvBusy[k] = true;
-    const jb = _startJobBar($("rankInfo"), label || "computing on the server", () => _rankWant === k);
+    const jb = _startJobBar($("rankInfo"), label || "a List query this code did not name (a bug)", () => _rankWant === k);
     const ctrl = new AbortController();
     _rankFlight = { k, job: jb.job, ctrl };
     fetch(`/derive?name=${name}&${qs}&job=${jb.job}`, { signal: ctrl.signal }).then(r => r.json())
@@ -933,14 +934,16 @@ function _startJobBar(host, label, live) {           // live (optional): () => b
   let stopped = false, myTimer = null;                                                // each poll owns its OWN timer — never touch a sibling's
   host._jobActive = (host._jobActive || 0) + 1;                                       // count of live polls on this host: the treemap fires size+color concurrently, and a fast size derive finishing must NOT kill the slow color derive's poll (the frozen-INDET bug). render() defers to the bar while any poll is live.
   host._jobPoll = true;
+  host._jobLabels = host._jobLabels || {}; host._jobLabels[job] = label;   // every live job on this host is NAMED in the bar (2026-09-06: with specific names, two concurrent derives alternated their labels each tick - the bar now lists both, the frame's own law)
+  const lbl = () => Object.values(host._jobLabels).join("  +  ") || label;
   const dropTick = () => { if (host._barTick && host._barOwner === job) { clearInterval(host._barTick); host._barTick = null; host._barOwner = null; } };   // this job's elapsed ticker (setBar's since-interval) must die WITH the job — an orphaned one repaints the stale bar over every later info line
   const tick = () => {
     if (stopped) { return; }
     fetch("/progress?job=" + job).then(r => r.json()).then(p => {
       if (stopped) { return; }
       if (live && !live()) { dropTick(); return; }                                    // no longer the wanted job: stop painting (and stop ticking) over the current selection's line
-      if (p && p.total) { setBar(host, { label, done: p.done, total: p.total }); }   // REAL fill from the server loop
-      else { setBar(host, { label, since: t0 }); }                                    // not reporting yet -> honest elapsed
+      if (p && p.total) { setBar(host, { label: lbl(), done: p.done, total: p.total }); }   // REAL fill from the server loop (this job's progress, every live job's name)
+      else { setBar(host, { label: lbl(), since: t0 }); }                                    // not reporting yet -> honest elapsed
       host._barOwner = job;                                                           // whichever bar is up now, this job painted it (setBar cleared any earlier ticker)
     }).catch(() => {}).finally(() => { if (!stopped) { myTimer = setTimeout(tick, 300); } });
   };
@@ -949,6 +952,7 @@ function _startJobBar(host, label, live) {           // live (optional): () => b
     if (stopped) { return; }
     stopped = true;
     if (myTimer) { clearTimeout(myTimer); myTimer = null; }                           // clear ONLY this poll's timer
+    if (host._jobLabels) { delete host._jobLabels[job]; }
     dropTick();
     host._jobActive = Math.max(0, (host._jobActive || 1) - 1);
     if (!host._jobActive) {                                                           // last poll gone -> render() reclaims #status; no poll owns the host any more, so no ticker may keep painting it
@@ -3731,7 +3735,8 @@ function renderRankPanel(i, W) {
   _rankAsofI = i;
   _rankWant = "";                                  // no served query wanted until a branch below asks for one (an abandoned scan's bar must not paint over the setup screen / a message)
   const MINDV = 5;                                  // $5M/day floor for impact/depth — else "highest impact" is just the thinnest names by definition
-  const inFlight = () => { if (!$("rankInfo")._jobPoll) { $("rankInfo").textContent = "computing on the server…"; } };   // fetch in flight -> the /progress poll fills #rankInfo with the server's real per-name bar; keep the last table; the land re-renders
+  const mlabel = ($("rankMetric").selectedOptions[0] || { textContent: metric }).textContent.trim();
+  const inFlight = what => { if (!$("rankInfo")._jobPoll) { $("rankInfo").textContent = what + "…"; } };   // fetch in flight, NAMED (what is ranked, over what, when) until the /progress poll fills #rankInfo with the server's real per-name bar   // fetch in flight -> the /progress poll fills #rankInfo with the server's real per-name bar; keep the last table; the land re-renders
   const failed = (what, err) => { $("rankInfo").textContent = what + " failed: " + err; $("rankBody").innerHTML = ""; };
   if (metric === "setup") {                         // the SETUP SCREEN: names where the breakout detector is live at the slider date — the SERVER's detector over the same matrix (viz/tape.setup_screen via /setups); "broke" (act at next open) above "press" (actionable now)
     const nm = univ === "watch" ? [..._permWatch].join(",") : "";
@@ -3743,7 +3748,7 @@ function renderRankPanel(i, W) {
           .then(d => { delete _rankSrvBusy[k]; _rankSrv[k] = d.error ? { error: d.error } : (d.rows || []); _rankSrvSeq++; render(); })
           .catch(() => { delete _rankSrvBusy[k]; });
       }
-      $("rankInfo").textContent = "screening setups on the server…"; $("rankBody").innerHTML = "";
+      $("rankInfo").textContent = "screening setups · " + (univ === "watch" ? "the watchlist" : "S&P 500") + " @ " + (dates[i] || "?") + " · " + W + " sessions…"; $("rankBody").innerHTML = "";
       return;
     }
     const srv = _rankSrv[k];
@@ -3759,8 +3764,9 @@ function renderRankPanel(i, W) {
   const extraOf = t => !!(INSTR[t] && INSTR[t].extra);
   const hist = i < dates.length - 1;
   if ((univ === "market" || tier) && !["rsred", "vsurge", "dsurge", "vshift", "dshift", "cmf", "offex"].includes(metric)) {   // whole US market (optionally one cap tier) over the chosen window: every name in THE dataset with a bar on both window ends, ≥$2 and ≥$2M/day on the cursor day (viz/derivations.marketrows; cap tiers = shares × price, CS/ADRC). RS-red-days / spikes / shifts / CMF / off-exchange / near-EMA need each stock's own history -> they fall through (offex to the cap-tier scan, the rest to the S&P pool)
-    const srv = rankSrvGet("marketrows", { i, w: W, tier }, "computing the whole-market rows");
-    if (!srv) { inFlight(); return; }
+    const whatM = "ranking the " + (tier ? tier + " cap" : "whole US market") + " by " + mlabel + " · " + (dates[a] || "?") + " → " + (dates[i] || "?") + " · " + W + " sessions";
+    const srv = rankSrvGet("marketrows", { i, w: W, tier }, whatM);
+    if (!srv) { inFlight(whatM); return; }
     if (srv.error) { failed("whole-market rows", srv.error); return; }
     const rows = (metric === "impact" || metric === "depth") ? srv.rows.filter(r => r.dvol >= MINDV) : srv.rows;
     const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + srv.b + ", not the latest session" : "";
@@ -3769,8 +3775,9 @@ function renderRankPanel(i, W) {
   }
   if (metric === "offex") {                          // OFF-EXCHANGE share over the window: Σ max(0, daily − minute) ÷ Σ daily, each stock vs ITSELF (a $5 and a $500 name compare fairly). Needs each name's minute volume -> S&P 500 (PIT), the watchlist, or a CAP TIER's TOP-N most-liquid names (per-name minutes make the full tier infeasible; thin names are noise). SERVED: viz/derivations.offexrows — a cold whole-S&P scan is a real minute backfill on the server, the bar fills as names land.
     if (univ === "market") { $("rankInfo").textContent = "off-exchange needs per-name minutes — pick S&P 500, watchlist, or a cap tier (whole market is too many names)"; $("rankBody").innerHTML = ""; return; }
-    const srv = rankSrvGet("offexrows", tier ? { i, w: W, tier } : { ...poolQ, i, w: W }, "computing off-exchange 1-min flow");
-    if (!srv) { inFlight(); return; }
+    const whatO = "off-exchange 1-min flow · " + (tier ? tier + " cap" : wOnly ? "the watchlist" : "S&P 500") + " · " + (dates[a] || "?") + " → " + (dates[i] || "?") + " · " + W + " sessions";
+    const srv = rankSrvGet("offexrows", tier ? { i, w: W, tier } : { ...poolQ, i, w: W }, whatO);
+    if (!srv) { inFlight(whatO); return; }
     if (srv.error) { failed("off-exchange scan", srv.error); return; }
     const res = srv.rows.map(r => ({ ...r, extra: extraOf(r.t) }));
     const warn = hist ? " · ⚠ HISTORICAL — slider at " + srv.b + ", not the latest session" : "";
@@ -3780,8 +3787,9 @@ function renderRankPanel(i, W) {
   }
   // SERVER-computed rows (viz/derivations.rankrows), bit-exact with the JS this replaced (parity.js).
   // The browser only maps + sorts + displays them; sort/filter/display stays client (presentation).
-  const srv = rankSrvGet("rankrows", { ...poolQ, i, w: W }, "computing the leaderboard");   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
-  if (!srv) { inFlight(); return; }
+  const whatL = "ranking " + (wOnly ? "the watchlist" : "S&P 500") + " by " + mlabel + " · " + (dates[a] || "?") + " → " + (dates[i] || "?") + " · " + W + " sessions";
+  const srv = rankSrvGet("rankrows", { ...poolQ, i, w: W }, whatL);   // S&P universe, or the watchlist by names -> {values: {ticker: row}, red: SPY-down-day count}
+  if (!srv) { inFlight(whatL); return; }
   if (srv.error) { failed("leaderboard", srv.error); return; }
   if (metric === "rsred" && srv.red < 3) {         // the metric averages over the window's SPY-down days — with too few, every name is null and the empty state reads as a bug. Say WHY, loudly (the count is the server's, from the same SPY series the rows use).
     $("rankInfo").textContent = dates[a] + " → " + dates[i] + " · only " + srv.red + " SPY-down day" + (srv.red === 1 ? "" : "s") + " (≤−0.5%) in this window — RS · red days needs ≥3";
@@ -5277,13 +5285,14 @@ function render() {
   else if (mapLoading) {                                           // fallback: a fetch in flight with no active poll -> moving stripe + ticking elapsed
     if (!_mapWaitSince) { _mapWaitSince = performance.now(); }
     const _de = _deriveErr.size || _deriveErr.color;               // a transport failure must never wear the "computing" costume — say it (retries run ~every 4s)
-    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching today's whole-market snapshot" : (mapWhys.join("  +  ") || "computing on the server"), since: _mapWaitSince });
+    setBar($("status"), { label: (_de && performance.now() - _de.at < 6000) ? "server not answering — retrying" : liveWin ? "fetching today's whole-market snapshot" : (mapWhys.join("  +  ") || "waiting on an input this frame did not name (a bug — say what you last changed)"), since: _mapWaitSince });
   } else {
     _mapWaitSince = 0; setBar($("status"), null);
     $("status").textContent = liveWin
       ? (!rows.length ? "today · LIVE: this metric needs completed sessions (or day bars outside market hours) — return / price work around the clock; market cap needs a share count"
          : `${rows.length} stocks · today LIVE (15-min delayed) · updated ${new Date(_snap.at).toLocaleTimeString()}`)
       : `${rows.length} stocks` + (gsErr ? " · territory composites unavailable (server hiccup — retrying)" : gsUndef ? " · no thirds readout (" + sizeM.label + " has no territory-level meaning yet)" : "");
+    if (_pickNote && performance.now() - _pickNote.at < 8000 && !liveWin) { $("status").textContent += " · " + _pickNote.text; }   // the last pick's note rides the frame's own line for 8 s (a pick that only pointed says the chart stayed closed and why)
   }
 
   // --- EGO: keep only the charted stock's own neighbourhood, as of THE CURSOR DATE (the same set
@@ -5840,7 +5849,7 @@ function render() {
       : `computing ${STRATEGIES[sk].label} on the server — the numbers below are still ${STRATEGIES[_btShownSk] ? STRATEGIES[_btShownSk].label : _btShownSk}'s`;
     if (panelState === "failed") { panelBlank(`<span style="color:#f0455a">backtest failed: ${E.err}</span>`); }
     else if (panelState === "nothing") { panelBlank('<span class="muted">Signal test — pin a stock and pick a signal chip</span>'); }
-    else if (panelState === "computing") { panelBlank('<b style="color:#e0a52e">computing on the server…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>'); }
+    else if (panelState === "computing") { panelBlank(`<b style="color:#e0a52e">backtesting ${STRATEGIES[sk] ? STRATEGIES[sk].label : sk} · ${dates[a] || "?"} → ${dates[bEnd] || "?"}…</b> <span class="muted">(the first run of a config builds it; later asks are instant)</span>`); }
     else if (panelState === "empty") {           // panel open, NO strategy: an honest empty state (the selector row above it is the invitation)
       panelBlank('<span class="muted">no strategy — pick one above to backtest it</span>');
       if ($("chartHead") && $("chartHead").firstElementChild) { $("chartHead").firstElementChild.textContent = "equity"; }
@@ -6173,15 +6182,17 @@ function chartMayOpen() {
   return _dockOpen.chart || !(_dockOpen.map || _dockOpen.comove);
 }
 function _viewShowing() { return _dockOpen.map ? "treemap" : "clustering pane"; }
+let _pickNote = null;                              // the last pick's note {text, at}: said by render in the status line for a few seconds (a bare status write died at the next render - the suite caught it 2026-09-06; the pane's find note and the IN-SAMPLE note live the same way)
 function pickName(tk, where) {                     // ONE pick for the search, the watchlist chip and the monitor chip: chart it where the law allows, else only POINT at it (the tile pulses, the box named by it flashes, the pane zooms) and SAY the chart stayed closed. `where` = the search's note on a name with no tile ("not on the map at this date", ...)
   if (chartMayOpen()) {
     exitSectors();
     if (selectedTicker !== tk) { selectedTicker = tk; render(); }   // the render opens the Chart dock (the render's own rule) or re-points the open chart; a pick keeps the current window
-    if (where && !$("status")._jobPoll) { $("status").textContent = tk + " pinned" + where; }
+    if (where) { _pickNote = { text: tk + " pinned" + where, at: performance.now() }; render(); }
     pointAt(tk);
     return true;
   }
-  if (!$("status")._jobPoll) { $("status").textContent = tk + where + " · chart NOT opened — the " + _viewShowing() + " is showing and opening a dock would move its tiles (open Chart to chart it)"; }
+  _pickNote = { text: tk + where + " · chart NOT opened — the " + _viewShowing() + " is showing and opening a dock would move its tiles (open Chart to chart it)", at: performance.now() };
+  render();                                        // the note is said by the frame (the status line), and the map is redrawn under the pulse
   pointAt(tk);                                     // there it is, and nothing else moves
   return false;
 }
