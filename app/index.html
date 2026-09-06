@@ -4124,19 +4124,22 @@ function worldFind(q) {
   while (!shown.has(vid) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid = hop ? hop.id : vid; }
   _cmvPulse(d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid));
   const par = it.par != null ? _cmw.lay.items.get(it.par) : null;
-  $("status").textContent = q + " — on the world map" + (par && par.nd ? " · inside " + cluName(par.nd, _cmw.wa, _cmw.wb, _cmw.uni) + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : "");
+  $("status").textContent = q + " — on the world map" + (par && par.nd ? " · inside " + cluName(par.nd, _cmw.wa, _cmw.wb, _cmw.uni, paneStep()) + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : "");
   return true;
 }
-const _cnS = lazyStore((wa, wb, set) => "/wnames?wa=" + wa + "&wb=" + wb + "&set=" + (set || "sp500"), d => d, () => { _stockKey = ""; render(); }, { progress: true });
-function cluIdent(wa, wb, set) { const e = _cnS.map[_cnS.key(wa, wb, set)]; return (e && !e.loading && !e.err && e.names) ? e : null; }
-function cluName(nd, wa, wb, set) { const e = cluIdent(wa, wb, set), r = e && e.names[nd.id]; return r ? r.name : (nd.medoid || nd.id); }   // THE NAME IS THE IDENTITY: the same name next frame while the cluster's core persists; the medoid only until the identity lands
-function cluHover(nd, wa, wb, set) {
-  const e = cluIdent(wa, wb, set), r = e && e.names[nd.id];
-  if (!r) { const q2 = _cnS.map[_cnS.key(wa, wb, set)]; return q2 && q2.err ? " · this window's medoid: identities failed (" + q2.err + ")" : (q2 && q2.loading) ? " \u00b7 this window's medoid: identity computing" + (q2.prog ? " (frame " + q2.prog.done + " of " + q2.prog.total + ")" : "") : ""; }
+function mapStep() { return +$("step").value || 1; }
+function paneStep() { return +$("cmStep").value || 5; }     // the clustering pane's own step: its identities count in ITS cadence (window ownership, extended to cadence)
+function stepName(n) { const o = [...$("step").options].find(o2 => +o2.value === n); return o ? o.textContent.trim() : n + " sessions"; }   // "1 week" for 5, "1 day" for 1, ...
+const _cnS = lazyStore((wa, wb, set, step) => "/wnames?wa=" + wa + "&wb=" + wb + "&set=" + (set || "sp500") + "&step=" + step, d => d, () => { _stockKey = ""; render(); }, { progress: true });
+function cluIdent(wa, wb, set, step) { const e = _cnS.map[_cnS.key(wa, wb, set, step)]; return (e && !e.loading && !e.err && e.names) ? e : null; }
+function cluName(nd, wa, wb, set, step) { const e = cluIdent(wa, wb, set, step), r = e && e.names[nd.id]; return r ? r.name : (nd.medoid || nd.id); }   // THE NAME IS THE IDENTITY: the same name next frame while the cluster's core persists; the medoid only until the identity lands
+function cluHover(nd, wa, wb, set, step) {
+  const e = cluIdent(wa, wb, set, step), r = e && e.names[nd.id];
+  if (!r) { const q2 = _cnS.map[_cnS.key(wa, wb, set, step)]; return q2 && q2.err ? " · this window's medoid: identities failed (" + q2.err + ")" : (q2 && q2.loading) ? " \u00b7 this window's medoid: identity computing" + (q2.prog ? " (frame " + q2.prog.done + " of " + q2.prog.total + ")" : "") : ""; }
   if (r.core.length < 2) { return " · no persistent core among its " + Object.keys(r.f).length + " atoms: named by its most-together one (" + r.name + ", " + Math.round((r.f[r.name] || 0) * e.frames) + " of " + e.frames + " weeks with the others)"; }   // a core of one is not a core: say so rather than "together 26 of 26" for an atom alone
-  return " \u00b7 core " + r.core.length + " of " + Object.keys(r.f).length + " (" + r.core.slice(0, 6).join(" ") + (r.core.length > 6 ? " \u2026" : "") + "), together " + Math.round(r.persist * e.frames) + " of " + e.frames + " weeks" + (r.run > 1 ? ", since " + (dates[r.sinceIdx] || "?") : "");
+  return " \u00b7 core " + r.core.length + " of " + Object.keys(r.f).length + " (" + r.core.slice(0, 6).join(" ") + (r.core.length > 6 ? " \u2026" : "") + "), together " + Math.round(r.persist * e.frames) + " of " + e.frames + " steps of " + stepName(e.step) + (r.run > 1 ? ", since " + (dates[r.sinceIdx] || "?") : "");
 }
-function cluAtomHover(t, nd, wa, wb, set) { const e = nd ? cluIdent(wa, wb, set) : null, r = e && e.names[nd.id]; return (r && r.f[t] != null) ? " \u00b7 with its cluster " + Math.round(r.f[t] * e.frames) + " of " + e.frames + " weeks" : ""; }
+function cluAtomHover(t, nd, wa, wb, set, step) { const e = nd ? cluIdent(wa, wb, set, step) : null, r = e && e.names[nd.id]; return (r && r.f[t] != null) ? " \u00b7 with its cluster " + Math.round(r.f[t] * e.frames) + " of " + e.frames + " steps of " + stepName(e.step) : ""; }
 let _mapClu = { key: "", wa: 0, wb: 0, wlbl: "", inflight: "" };   // the MAP grouping's own adopted clustering window — the pane's _cmv is the PANE's layout state, never shared
 let _mapTree = { key: "", wa: 0, wb: 0, wlbl: "", set: "", inflight: "", lastErr: null };
 let _mapUnheld = new Set();
@@ -4146,12 +4149,12 @@ function mapTree() {
   const sk = _cmwS.key(w.wa, w.wb, undefined, set), have = _cmwS.map[sk];
   if (have && !have.loading && !have.err && have.root) {
     if (_mapTree.key !== w.key + "|" + set) { Object.assign(_mapTree, { key: w.key + "|" + set, wa: w.wa, wb: w.wb, wlbl: w.wlbl, set, inflight: "", lastErr: null }); }
-    return { tree: have, wlbl: w.wlbl, wa: w.wa, wb: w.wb, set };
+    return { tree: have, wlbl: w.wlbl, wa: w.wa, wb: w.wb, set, step: mapStep() };
   }
   if (!_cmwBusy(_mapTree.inflight)) { _mapTree.inflight = sk; _cmwS.ensure(w.wa, w.wb, undefined, set); }
   _mapTree.lastErr = (have && have.err) || null;
   const old = _mapTree.key ? _cmwS.map[_cmwS.key(_mapTree.wa, _mapTree.wb, undefined, _mapTree.set)] : null;   // meanwhile: the last ADOPTED tree keeps drawing, labelled with ITS window
-  if (old && !old.loading && !old.err && old.root) { return { tree: old, wlbl: _mapTree.wlbl, wa: _mapTree.wa, wb: _mapTree.wb, set: _mapTree.set }; }
+  if (old && !old.loading && !old.err && old.root) { return { tree: old, wlbl: _mapTree.wlbl, wa: _mapTree.wa, wb: _mapTree.wb, set: _mapTree.set, step: mapStep() }; }
   return null;                                     // nothing drawable yet: the map draws its still-clustering fallback (plain sectors) until the land repaints
 }
 function mapCluGate() {                            // SYNCHRONOUS-FRAME gate: is the CURSOR's own tree adopted? Kicks the fetch when it is not (the same one-in-flight rule as mapTree), so a held frame can never deadlock
@@ -4867,15 +4870,15 @@ function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk
     const leaf = !((nd.children || []).length + (nd.atoms || []).length);
     const rootOpen = treeL && nd.id === _cmw.tree.root.id;   // in the tree the root is always open: the universe as one dot says nothing, its masses ARE the top of the world
     if ((dR < R1 && !alwaysOpen && !rootOpen) || leaf) {   // CLOSED: one composite dot wearing the mass's return
-      dots.push({ it, vid: nd.id, alpha: vis, atom: false, nm: cluName(nd, _cmw.wa, _cmw.wb, _cmw.uni), cnt: it.cnt });
+      dots.push({ it, vid: nd.id, alpha: vis, atom: false, nm: cluName(nd, _cmw.wa, _cmw.wb, _cmw.uni, paneStep()), cnt: it.cnt });
       ids.add(nd.id);
       accounted += _cmwCnt(nd);
       if (dR > R1 * 0.55) { for (const c2 of nd.children || []) { pref.add(c2.id); } for (const t2 of nd.atoms || []) { pref.add(t2); } }   // approaching the band: pre-warm the reveal's colours
       return;
     }
     const childA = (alwaysOpen || rootOpen) ? 1 : smooth((dR - R1) / (R2 - R1)), fillA = 1 - childA;
-    if (fillA > 0.02) { dots.push({ it, vid: nd.id, alpha: vis * fillA, atom: false, nm: cluName(nd, _cmw.wa, _cmw.wb, _cmw.uni), cnt: it.cnt }); ids.add(nd.id); }
-    if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.wa, _cmw.wb, _cmw.uni), cnt: it.cnt, vid: nd.id }); }
+    if (fillA > 0.02) { dots.push({ it, vid: nd.id, alpha: vis * fillA, atom: false, nm: cluName(nd, _cmw.wa, _cmw.wb, _cmw.uni, paneStep()), cnt: it.cnt }); ids.add(nd.id); }
+    if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.wa, _cmw.wb, _cmw.uni, paneStep()), cnt: it.cnt, vid: nd.id }); }
     const nc = (nd.children || []).length;
     for (const c2 of nd.children || []) { walk(c2, vis * childA); }
     for (const t2 of nd.atoms || []) {
@@ -4920,14 +4923,14 @@ function _worldGate(st) {                          // the frame-atom predicate, 
   if (st === "err") { return { ready: false, why: "world tree: " + (_cmw.err || "?") }; }
   if (st === "computing" || st === "stale") { return { ready: false, why: "clustering pane: computing the tree (" + cmUniverseLabel() + ") · " + comoveWindow("pane").wlbl + "…" }; }
   if (!_cmw.vis) { return { ready: false, why: "cutting the world tree…" }; }
-  { const q3 = _cnS.map[_cnS.key(_cmw.wa, _cmw.wb, _cmw.uni)]; if (!cluIdent(_cmw.wa, _cmw.wb, _cmw.uni) && !(q3 && q3.err)) { return { ready: false, why: "naming the clusters (" + cmUniverseLabel() + ")" + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : "") + "…" }; } }   // the names are a frame input (2026-09-05): the play loop waits for them like it waits for the colours   // LOCKSTEP GUARD (2026-09-02): adoption nulls the visible set and only a PAINT rebuilds it - answering ready on a null set let the play waiter (whose own poll performs the adoption) step past a frame that never painted
+  { const q3 = _cnS.map[_cnS.key(_cmw.wa, _cmw.wb, _cmw.uni, paneStep())]; if (!cluIdent(_cmw.wa, _cmw.wb, _cmw.uni, paneStep()) && !(q3 && q3.err)) { return { ready: false, why: "naming the clusters (" + cmUniverseLabel() + ")" + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : "") + "…" }; } }   // the names are a frame input (2026-09-05): the play loop waits for them like it waits for the colours   // LOCKSTEP GUARD (2026-09-02): adoption nulls the visible set and only a PAINT rebuilds it - answering ready on a null set let the play waiter (whose own poll performs the adoption) step past a frame that never painted
   const c = _cmwColor(_cmw.vis.ids);
   if (c.loading) { return { ready: false, why: c.label }; }
   return { ready: true };
 }
 function drawWorldView(el, W, H) {
   const st = worldEnsure();
-  if (_cmw && _cmw.tree && _cmw.wa != null) { _cnS.ensure(_cmw.wa, _cmw.wb, _cmw.uni); }   // the identities for the adopted tree (dedupes; medoids label until they land)
+  if (_cmw && _cmw.tree && _cmw.wa != null) { _cnS.ensure(_cmw.wa, _cmw.wb, _cmw.uni, paneStep()); }   // the identities for the adopted tree (dedupes; medoids label until they land)
   cmAtSync();
   const svg = d3.select(el);
   if (st !== "ready" && !(st === "stale" && _cmw.lay)) {
@@ -4944,8 +4947,8 @@ function drawWorldView(el, W, H) {
   if (vis.pref.length) { _cmwColor(vis.pref); }    // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
   const frameSig = _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value;
   const dataFrame = !_cmvShown || _cmvShown.sig !== frameSig;   // a WINDOW/CURSOR/colour change is a data frame (atom-gated); a camera move repaints the same frame with placeholders allowed
-  if (dataFrame && !cluIdent(_cmw.wa, _cmw.wb, _cmw.uni)) {
-    const q3 = _cnS.map[_cnS.key(_cmw.wa, _cmw.wb, _cmw.uni)];
+  if (dataFrame && !cluIdent(_cmw.wa, _cmw.wb, _cmw.uni, paneStep())) {
+    const q3 = _cnS.map[_cnS.key(_cmw.wa, _cmw.wb, _cmw.uni, paneStep())];
     if (!(q3 && q3.err) && _cmvShown) { _cmvHoldNote(svg, "naming the clusters (" + cmUniverseLabel() + ") · " + (_cmw.wlbl || "") + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : "") + "…", false); return; }   // an errored naming never holds (the tree gate's precedent); the very first frame has nothing to hold and draws with medoids, the legend saying so
   }
   if (dataFrame && c.loading) {
@@ -5054,7 +5057,7 @@ function drawWorldView(el, W, H) {
     const q = _cmw.hit[hov], v = (c.vals || {})[q.vid];
     const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
     const g2 = hg.append("g");
-    const htxt = q.nm + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, _cmw.wa, _cmw.wb, _cmw.uni) : "");
+    const htxt = q.nm + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, _cmw.wa, _cmw.wb, _cmw.uni, paneStep()) : "");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", "#0d0f12").attr("stroke", "#3a4250").attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", "#e6e6e6").attr("font-size", 11)
       .text(htxt);
@@ -5277,8 +5280,8 @@ function render() {
     const gate3 = mapCluGate();
     if (gate3 === "computing") { mapLoading = true; mapWhys.push("clustering the TREEMAP grouping · " + comoveWindow("map").wlbl + " · " + stocks.length + " candidates"); }
     if (gate3 === "ready") {
-      const w3 = comoveWindow("map"), s3 = $("mapUniverse").value; _cnS.ensure(w3.wa, w3.wb, s3);
-      if (!cluIdent(w3.wa, w3.wb, s3)) { const q3 = _cnS.map[_cnS.key(w3.wa, w3.wb, s3)]; if (!(q3 && q3.err)) { mapLoading = true; mapWhys.push("naming the clusters · " + w3.wlbl + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : "")); } }   // an ERRORED naming never holds the frame (the tree gate's precedent): it paints with medoids and the legend + status name the error
+      const w3 = comoveWindow("map"), s3 = $("mapUniverse").value; _cnS.ensure(w3.wa, w3.wb, s3, mapStep());
+      if (!cluIdent(w3.wa, w3.wb, s3, mapStep())) { const q3 = _cnS.map[_cnS.key(w3.wa, w3.wb, s3, mapStep())]; if (!(q3 && q3.err)) { mapLoading = true; mapWhys.push("naming the clusters over frames " + stepName(mapStep()) + " apart · " + w3.wlbl + (q3 && q3.prog ? " · frame " + q3.prog.done + " of " + q3.prog.total : "")); } }   // an ERRORED naming never holds the frame (the tree gate's precedent): it paints with medoids and the legend + status name the error
     }
   }
   if ($("status")._jobPoll) { /* a server-compute bar owns #status (the /progress poll fills it) */ }
@@ -5438,10 +5441,10 @@ function render() {
   const tickerNode = new Map();                    // each drawn name's CIRCLE: the name of the node whose own atoms hold it (the tooltip says it)
   const tickerNd = new Map();                      // ... and the node itself (the identity's counts ride the tile's hover)
   let unheldN = 0;                                 // the day's names the window's tree never held (the coverage gate): drawn in their own container, counted in the legend
-  if (_mapSub) { mT = mapTree(); if (mT) { _cnS.ensure(mT.wa, mT.wb, mT.set); } }   // the identities for the adopted tree
+  if (_mapSub) { mT = mapTree(); if (mT) { _cnS.ensure(mT.wa, mT.wb, mT.set, mT.step); } }   // the identities for the adopted tree
   const rowOf = new Map(rows.map(r => [r.s.t, r]));
   const treeNode = (nd, depth, ord) => {
-    const nm = cluName(nd, mT.wa, mT.wb, mT.set);
+    const nm = cluName(nd, mT.wa, mT.wb, mT.set, mT.step);
     const kids = (nd.children || []).map((c2, k2) => treeNode(c2, depth + 1, k2)).filter(Boolean);
     const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(r => ({ value: r.area, row: r }));
     for (const a2 of atoms) { tickerNode.set(a2.row.s.t, nm); tickerNd.set(a2.row.s.t, nd); }
@@ -5458,7 +5461,7 @@ function render() {
     const walk = (nd, depth) => {
       if (depth >= 1) {
         const atoms = (nd.atoms || []).map(t2 => rowOf.get(t2)).filter(Boolean).map(r => ({ value: r.area, row: r }));
-        const nm2 = cluName(nd, mT.wa, mT.wb, mT.set);   // THE NAME IS THE IDENTITY
+        const nm2 = cluName(nd, mT.wa, mT.wb, mT.set, mT.step);   // THE NAME IS THE IDENTITY
         for (const a2 of atoms) { tickerNode.set(a2.row.s.t, nm2); tickerNd.set(a2.row.s.t, nd); }
         if (atoms.length) { out.push({ name: nm2, id: nd.id, nd, clu: true, own: true, ord: out.length, children: atoms }); }   // ord = the tree read depth-first: the clustering's own order, flattened   // a circle with no atoms of its own (only sub-circles) has no box: its sub-circles carry it
       }
@@ -5628,7 +5631,7 @@ function render() {
      .attr("class", "sector-label").attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11)
      .style("cursor", d => d.data.container ? null : "pointer")
      .on("click", (e, d) => hdrAvg(d));
-  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : d.data.name + (d.data.own ? " — a circle of the tree, its own " + (d.data.nd.atoms || []).length + " atoms (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + _cmwCnt(d.data.nd) + " atoms)" : "") + (d.data.nd && (d.data.nd.atoms || []).length ? cluHover(d.data.nd, mT.wa, mT.wb, mT.set) : "") + " — click: chart the group's equal-weight average (⌀)");
+  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : d.data.name + (d.data.own ? " — a circle of the tree, its own " + (d.data.nd.atoms || []).length + " atoms (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + _cmwCnt(d.data.nd) + " atoms)" : "") + (d.data.nd && (d.data.nd.atoms || []).length ? cluHover(d.data.nd, mT.wa, mT.wb, mT.set, mT.step) : "") + " — click: chart the group's equal-weight average (⌀)");
   let bareHdrs = 0;                              // headers clipLabels had to empty ENTIRELY - the naming law's yield, counted where the yielding happens
   const clipLabels = sel => {
     const first = sel.nodes()[0]; if (!first) { return; }
@@ -5697,13 +5700,13 @@ function render() {
       el.textContent = _mapTree.lastErr ? "clusters: " + _mapTree.lastErr : "clusters: computing the tree on the server…";   // an errored fetch says so — never "computing" forever
     } else if (_mapSub && mT) {
       el.style.display = ""; el.style.color = "";
-      el.textContent = (gmode === "flat" ? "all clusters · " + (mT.wlbl || "") + " · " + root.children.filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : "clusters · " + (mT.wlbl || "") + " · " + (mT.tree.root.children || []).length + " masses at the root · raw at the root, residual within") + (cluAlpha ? " · alphabetical" : " · clustering order") + (cluIdent(mT.wa, mT.wb, mT.set) ? " · names: identities over " + cluIdent(mT.wa, mT.wb, mT.set).frames + " weekly frames" : (() => { const q2 = _cnS.map[_cnS.key(mT.wa, mT.wb, mT.set)]; return q2 && q2.err ? " · names: this window's MEDOIDS - identities failed: " + q2.err + " (an old server? relaunch)" : " · names: this window's MEDOIDS (they change between frames) - identities computing" + (q2 && q2.prog ? ", frame " + q2.prog.done + " of " + q2.prog.total : "") + "…"; })()) + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "") + (unheldN ? " · " + unheldN + " name" + (unheldN === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + ($("mapUnheld").checked ? "" : " \u00b7 hidden by the checkbox") : "") + ((_mfz && i < _mfz.wb) ? " · IN-SAMPLE: the cursor is before the freeze date, so these colours lie inside the clustering window - not a forward test" : "");   // the tree's own statement of what is drawn - and how much of it the room could open
+      el.textContent = (gmode === "flat" ? "all clusters · " + (mT.wlbl || "") + " · " + root.children.filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : "clusters · " + (mT.wlbl || "") + " · " + (mT.tree.root.children || []).length + " masses at the root · raw at the root, residual within") + (cluAlpha ? " · alphabetical" : " · clustering order") + (cluIdent(mT.wa, mT.wb, mT.set, mT.step) ? " · names: identities over " + cluIdent(mT.wa, mT.wb, mT.set, mT.step).frames + " frames, " + stepName(mT.step) + " apart" : (() => { const q2 = _cnS.map[_cnS.key(mT.wa, mT.wb, mT.set, mT.step)]; return q2 && q2.err ? " · names: this window's MEDOIDS - identities failed: " + q2.err + " (an old server? relaunch)" : " · names: this window's MEDOIDS (they change between frames) - identities computing" + (q2 && q2.prog ? ", frame " + q2.prog.done + " of " + q2.prog.total : "") + "…"; })()) + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "") + (unheldN ? " · " + unheldN + " name" + (unheldN === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + ($("mapUnheld").checked ? "" : " \u00b7 hidden by the checkbox") : "") + ((_mfz && i < _mfz.wb) ? " · IN-SAMPLE: the cursor is before the freeze date, so these colours lie inside the clustering window - not a forward test" : "");   // the tree's own statement of what is drawn - and how much of it the room could open
     } else { el.style.display = "none"; }
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
   if (_mapSub && mT && _mfz && i < _mfz.wb && !$("status")._jobPoll) { $("status").textContent += " · IN-SAMPLE: frozen as of " + _mfz.date + ", cursor before it - the colours lie inside the clustering window, not a forward test"; }
-  if (_mapSub && mT && !cluIdent(mT.wa, mT.wb, mT.set) && !$("status")._jobPoll) {
-    const q2 = _cnS.map[_cnS.key(mT.wa, mT.wb, mT.set)];
+  if (_mapSub && mT && !cluIdent(mT.wa, mT.wb, mT.set, mT.step) && !$("status")._jobPoll) {
+    const q2 = _cnS.map[_cnS.key(mT.wa, mT.wb, mT.set, mT.step)];
     $("status").textContent += q2 && q2.err ? " · cluster names are this window's medoids: identities failed (" + q2.err + ")" : " · cluster names are this window's medoids until the identities land" + (q2 && q2.prog ? " (frame " + q2.prog.done + " of " + q2.prog.total + ")" : "");
   }
 
