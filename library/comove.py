@@ -607,13 +607,24 @@ def _selftest():
     # (1a2) IDENTITY: over a window short enough to leave several weekly frames, the rig's {A,B,C} cluster is together in every
     # frame -> its name is one of A/B/C (dollar volume breaks the tie), its core is exactly A,B,C, persistence 1, the run = every frame
     L2 = max(41, min(63, (N - 1) // 2)); wa2 = N - 1 - L2
-    cn = cluster_names(U, wa2, N - 1)
+    cn = cluster_names(U, wa2, N - 1, 5)
     own2 = _wt_own(world_tree(U, wa2, N - 1)["root"])
     abc_id = next((nid for nid, at in own2.items() if {"A", "B", "C"} <= set(at)), None)   # the cluster HOLDING A,B,C - over a short window a noise name may visit it (Z00 did, measured 2026-09-05): the identity must keep the core exact and leave the visitor out
     rec = cn["names"].get(abc_id) if abc_id else None
     chk("identity: the cluster holding {A,B,C} is named by one of them, core = exactly A,B,C (a visitor stays out), together in every frame (%d frames)" % cn["frames"],
         cn["frames"] >= 2 and rec is not None and rec["name"] in ("A", "B", "C") and rec["core"] == ["A", "B", "C"] and rec["persist"] == 1.0 and rec["run"] == cn["frames"]
         and all(rec["f"][a] < CORE_MIN for a in own2[abc_id] if a not in ("A", "B", "C")))
+    # cluster's run reaches back (frames-1)*3 sessions, and the record says its step; a step below 1 is refused
+    cn3 = cluster_names(U, wa2, N - 1, 3)
+    want3 = len([j for j in range(NAME_FRAMES) if N - 1 - 3 * j - L2 >= 0])
+    rec3 = cn3["names"].get(abc_id) if abc_id else None
+    chk("identity frames follow the step: step 3 -> %d frames 3 sessions apart, the {A,B,C} run reaches back (frames-1)*3, step recorded" % want3,
+        cn3["frames"] == want3 and cn3["step"] == 3 and rec3 is not None and rec3["run"] == want3 and rec3["sinceIdx"] == N - 1 - (want3 - 1) * 3)
+    try:
+        cluster_names(U, wa2, N - 1, 0); bad_step = False
+    except ValueError:
+        bad_step = True
+    chk("identity refuses a step below 1 session", bad_step)
     chk("identity: every named cluster is named by one of its own atoms, cores are subsets, persistence in [0, 1]",
         all(r["name"] in own2[nid] and set(r["core"]) <= set(own2[nid]) and 0.0 <= r["persist"] <= 1.0 for nid, r in cn["names"].items()))
     # (1a3) ONE BUILD PER KEY (2026-09-06): threads asking the same tree at once build its root once and share one object; a
@@ -634,7 +645,7 @@ def _selftest():
         chk("one build: 4 threads asking one tree at once -> the root built once, one shared object",
             len(_roots) == 1 and all(g is got3[0] for g in got3) and got3[0] is not None)
         _roots.clear(); _WTREE.clear(); _CNAMES.clear(); got4 = [None] * 2
-        ths = [_th.Thread(target=lambda j=j: got4.__setitem__(j, cluster_names(U, wa2, N - 1))) for j in range(2)]
+        ths = [_th.Thread(target=lambda j=j: got4.__setitem__(j, cluster_names(U, wa2, N - 1, 5))) for j in range(2)]
         [t.start() for t in ths]; [t.join() for t in ths]
         chk("one build: 2 threads asking one naming at once -> every frame's tree built once (%d frames, %d roots)" % (got4[0]["frames"], len(_roots)),
             got4[0] is got4[1] and len(_roots) == got4[0]["frames"])
@@ -1184,22 +1195,23 @@ def _world_tree_build(U, wa, wb, key):
 
 
 # A cluster is one circle's OWN atoms. Its name should follow it through time, whatever the picture does. Count, over
-# the last NAME_FRAMES weekly frames (window ends wb, wb-NAME_STEP, ..., the same window length), how often each pair of
 # today's cluster-mates were own atoms of ONE shared circle; a member's togetherness f = mean over the other members of
 # frames-together / frames counted. The CORE = members with f >= CORE_MIN; the NAME = the core member with the highest f,
 # near-ties (within one frame) broken by trailing dollar volume (the most tradable carrier), then the ticker (determinism);
 # PERSISTENCE = the share of frames in which at least half the core shared one circle; SINCE = that run back from today.
 # The tree is untouched: this reads it and labels it (the medoid labels a cluster until its identity lands).
-NAME_FRAMES = 26      # the identity horizon: the last 26 frames
-NAME_STEP = 5         # sessions between frames: weekly
+NAME_FRAMES = 26
 CORE_MIN = 0.5        # a member is core when together with the rest in at least half the frames
 _CNAMES = {}
 
 
-def cluster_names(U, wa, wb, progress=None):
+def cluster_names(U, wa, wb, step, progress=None):
     """{"wa","wb","frames","step","coreMin","names": {node id: {name, core, f, persist, sinceIdx, run}}} for every
-    non-root node with own atoms of world_tree(U, wa, wb); cached (memory + disk). progress(done, total) per frame."""
-    key = _struct_key(U, wa, wb) + "|cnames2"   # cnames2: the tiebreak's dollar volume spans the identity horizon
+    non-root node with own atoms of world_tree(U, wa, wb), counted over NAME_FRAMES frames STEP sessions apart (the consumer's
+    own step); cached (memory + disk). progress(done, total) per frame."""
+    if not isinstance(step, int) or step < 1:
+        raise ValueError(f"the identity's step must be a positive session count, got {step!r}")
+    key = _struct_key(U, wa, wb) + f"|cnames3|{step}"   # cnames3: frames STEP sessions apart (the consumer's step), the tiebreak's dollar volume over that horizon
     hit = _CNAMES.get(key)
     if hit is not None:
         return hit
@@ -1207,10 +1219,10 @@ def cluster_names(U, wa, wb, progress=None):
         hit = _CNAMES.get(key)
         if hit is not None:
             return hit
-        return _cluster_names_build(U, wa, wb, key, progress)
+        return _cluster_names_build(U, wa, wb, step, key, progress)
 
 
-def _cluster_names_build(U, wa, wb, key, progress):
+def _cluster_names_build(U, wa, wb, step, key, progress):
     fpath = CACHE_DIR / ("cnames_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
@@ -1220,7 +1232,7 @@ def _cluster_names_build(U, wa, wb, key, progress):
         except Exception:
             pass
     L = wb - wa
-    ends = [wb - j * NAME_STEP for j in range(NAME_FRAMES) if wb - j * NAME_STEP - L >= 0]
+    ends = [wb - j * step for j in range(NAME_FRAMES) if wb - j * step - L >= 0]   # the cursor, then every STEP sessions back: a step of any size shares 25 of these with the step before it
     owns = []
     for j, e in enumerate(ends):
         if progress:
@@ -1232,7 +1244,7 @@ def _cluster_names_build(U, wa, wb, key, progress):
     n = len(frames)
     today = owns[0]                                  # ends[0] IS wb: today's own clusters are the first frame's - asking the tree again here cost a second read (or, with the 4-slot memory cache long past it and no disk, a second build; rig 1a3 caught it 2026-09-06)
     try:
-        dvals = derivations.compute("dollarvol", U.get("kind", "sp500"), U.get("floor", 50e6), wb, NAME_STEP * (NAME_FRAMES - 1) + 63, None) or {}   # over the WHOLE identity horizon, not the trailing 63 sessions: measured 2026-09-05, a 63-session tiebreak flipped two names (TGT/DLTR, SPGI/NDAQ) between two equally-together leaders in one week - the name must not move with a week's volume
+        dvals = derivations.compute("dollarvol", U.get("kind", "sp500"), U.get("floor", 50e6), wb, min(wb, step * (NAME_FRAMES - 1) + 63), None) or {}   # over the WHOLE identity horizon, not the trailing 63 sessions: measured 2026-09-05, a 63-session tiebreak flipped two names (TGT/DLTR, SPGI/NDAQ) between two equally-together leaders in one week - the name must not move with a week's volume
     except Exception:
         dvals = {}
     if not isinstance(dvals, dict):
@@ -1284,8 +1296,8 @@ def _cluster_names_build(U, wa, wb, key, progress):
                 break
             run += 1
         names[nid] = {"name": name, "core": sorted(core), "f": {a: round(f[a], 3) for a in atoms}, "persist": round(persist, 3),
-                      "sinceIdx": wb - max(0, run - 1) * NAME_STEP, "run": run}
-    out = {"wa": wa, "wb": wb, "frames": n, "step": NAME_STEP, "coreMin": CORE_MIN, "names": names}
+                      "sinceIdx": wb - max(0, run - 1) * step, "run": run}
+    out = {"wa": wa, "wb": wb, "frames": n, "step": step, "coreMin": CORE_MIN, "names": names}
     if DISK_CACHE:
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)

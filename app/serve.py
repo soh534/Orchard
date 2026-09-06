@@ -931,7 +931,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
-        # of [wa..wb] - counted over the last weekly frames. /wnames?wa=&wb=[&set=world&floor=&job=]  (job -> /progress per frame)
+        # /wnames?wa=&wb=&step=[&set=world&floor=&job=]  (job -> /progress per frame); a missing step is a client bug -> 400
         if self.path.startswith("/wnames"):
             from urllib.parse import urlparse, parse_qs
             import comove as _cmv, strategy as _eng, derivations
@@ -940,7 +940,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
             try:
                 U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
-                out = _cmv.cluster_names(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]), progress=prog)
+                out = _cmv.cluster_names(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]), int((q.get("step") or [""])[0]), progress=prog)
                 self._reply(json.dumps(out).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
