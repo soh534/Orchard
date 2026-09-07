@@ -531,16 +531,15 @@ def _rig_dates(N):
     return out
 
 
-def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None, vols=None):
-    """A hand-built universe: names x N prices (None allowed) -> the U shape strategy.universe() returns. vols = {ticker: a
-    constant daily volume} (1.0 elsewhere) - the leader rig needs a known dollar-volume order."""
+def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None):
+    """A hand-built universe: names x N prices (None allowed) -> the U shape strategy.universe() returns."""
     M, N = len(names), len(PX[0])
     dates = dates or _rig_dates(N)
     stocks = []
     for k, t in enumerate(names):
         px = [None if (v is None or v != v) else float(v) for v in PX[k]]
         stocks.append({"t": t, "name": t, "sector": (sectors or {}).get(t, "S"), "shares": shares, "px": px,
-                       "o": px, "h": px, "l": px, "vol": [float((vols or {}).get(t, 1.0))] * N, "vw": px})
+                       "o": px, "h": px, "l": px, "vol": [1.0] * N, "vw": px})
     INSTR = {s["t"]: s for s in stocks}
     spyrec = None
     if spy is not None:
@@ -585,7 +584,7 @@ def _selftest():
     D = path(g); Ee = path(-g + rng.normal(0, 0.003, N))
     F = [None] * (N - 10) + path(rng.normal(0, 0.01, 10))
     Zs = [path(rng.normal(0, 0.02, N)) for _ in range(25)]
-    U = _rig_universe(["A", "B", "C", "D", "E", "F"] + [f"Z{k:02d}" for k in range(25)], [A, B, Cc, D, Ee, F] + Zs, vols={"B": 50.0})   # B trades 50x the others: the leader rig's known order
+    U = _rig_universe(["A", "B", "C", "D", "E", "F"] + [f"Z{k:02d}" for k in range(25)], [A, B, Cc, D, Ee, F] + Zs)
     t = world_tree(U, 0, N - 1)
     root = t["root"]; mem = _wt_members(root)
     abc = [c for c in root["children"] if sorted(mem[c["id"]]) == ["A", "B", "C"]]
@@ -605,24 +604,27 @@ def _selftest():
             for nd in allnd if len(nd.get("children", [])) + len(nd.get("atoms", [])) >= 2))
     chk("the tree partitions its measured atoms: the root's members = every node's atoms exactly once",
         sorted(mem[root["id"]]) == sorted(sum((nd.get("atoms", []) for nd in allnd), [])) and len(set(mem[root["id"]])) == len(mem[root["id"]]))
-    # B trades 50x A and C, so the {A,B,C} circle's leader is B in both scopes; every own leader is one of the node's own atoms and
-    # every all leader one of its members, the values are dollar sums; the root is never named; the declared rule is dollarvol
-    ld = cluster_leaders(U, 0, N - 1)
-    own1 = _wt_own(root)
-    chk("leaders: the circle holding {A,B,C} is led by B (50x the volume) in both scopes; the root is unnamed; LEADER_RULE is dollarvol",
-        ld[abc[0]["id"]]["own"]["t"] == "B" and ld[abc[0]["id"]]["all"]["t"] == "B" and root["id"] not in ld and LEADER_RULE == "dollarvol")
-    chk("leaders: every own leader is one of the node's own atoms, every all leader one of its members, dollar sums > 0",
-        all((r["own"] is None or r["own"]["t"] in own1[nid]) and r["all"]["t"] in mem[nid] and r["all"]["v"] > 0 for nid, r in ld.items()))
-    # (1a2c) THE LEADER IS PRESENT ON THE DAY: P trades 100x but its series ends before the cursor (a renamed ticker) -> the circle
-    # {P,Q,R} is led by Q, the most traded member with a price at the cursor; P still counts as a member of the window's tree
-    rngL = np.random.default_rng(11); NL = 250; fL = rngL.normal(0, 0.02, NL)
-    P = path(fL + rngL.normal(0, 0.003, NL)); Q = path(fL + rngL.normal(0, 0.003, NL)); R = path(fL + rngL.normal(0, 0.003, NL))
-    P[-3:] = [None, None, None]
-    UL = _rig_universe(["P", "Q", "R"] + [f"Y{k:02d}" for k in range(12)], [P, Q, R] + [path(rngL.normal(0, 0.02, NL)) for _ in range(12)], vols={"P": 100.0, "Q": 10.0})
-    ldL = cluster_leaders(UL, 0, NL - 1); memL = _wt_members(world_tree(UL, 0, NL - 1)["root"])
-    pqr = next((nid for nid, at in memL.items() if {"P", "Q", "R"} <= set(at) and len(at) <= 5), None)
-    chk("leaders: a member whose series ended before the cursor never leads - {P,Q,R} with P 100x but dead at the cursor is led by Q",
-        pqr is not None and ldL[pqr]["all"]["t"] == "Q" and "P" in memL[pqr])
+    # cap (rig shares equal -> the highest price at the cursor). Continuity: the same circle at [3..N-1], matched mutually to the
+    # first, KEEPS that name and its chain; asked again with no prev, the registry answers the same; every own name is one of the
+    # node's own atoms and every all name one of its members; the root is never named.
+    n1 = cluster_names(U, 0, N - 4)
+    own_a = _wt_own(world_tree(U, 0, N - 4)["root"]); mem_a = _wt_members(world_tree(U, 0, N - 4)["root"])
+    abc1 = next(nid for nid, at in own_a.items() if {"A", "B", "C"} <= set(at))
+    cap1 = max(("A", "B", "C"), key=lambda t: U["INSTR"][t]["px"][N - 4])
+    chk("names: a newborn circle is named by its largest market cap (rig: the highest price at the cursor) in both scopes, the root unnamed",
+        n1[abc1]["own"] == cap1 and n1[abc1]["all"] == cap1 and root["id"] not in n1 and n1[abc1]["chain"] == f"{N - 4}:{abc1}")
+    chk("names: every own name is one of the node's own atoms, every all name one of its members",
+        all((r["own"] is None or r["own"] in own_a[nid]) and r["all"] in mem_a[nid] for nid, r in n1.items()))
+    n2 = cluster_names(U, 3, N - 1, prev_wb=N - 4)
+    own_b = _wt_own(world_tree(U, 3, N - 1)["root"])
+    abc2 = next(nid for nid, at in own_b.items() if {"A", "B", "C"} <= set(at))
+    chk("names: the continued circle keeps its name and its chain across the step (matched mutually to its predecessor)",
+        n2[abc2]["own"] == n1[abc1]["own"] and n2[abc2]["chain"] == n1[abc1]["chain"] and world_lineage(U, 3, N - 1, N - 4).get(abc2) == abc1)
+    chk("names: the registry is fixed at the first arrival - asked again without a prev, the same names come back",
+        cluster_names(U, 3, N - 1) is n2)
+    ev = world_events(U, 3, N - 1, N - 4)
+    chk("events: the continued circle says continues (its predecessor, the shared count), not born",
+        ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"])
     # (1a3) ONE BUILD PER KEY (2026-09-06): threads asking the same tree at once build its root once and share one object; a
     # metric with no territory meaning never builds a tree at all
     import threading as _th
@@ -750,8 +752,14 @@ def _selftest():
     # keeps the seat, the smaller is born, an unrelated node matches nothing, and the map is one-to-one.
     lin = _wt_lineage_match({"r.0": list("ABCDEF"), "r.1": list("GH"), "r.2": list("XYZ")},
                             {"p.0": list("ABCDEFGH"), "p.9": list("QRS")})
-    chk("world lineage: r.0 continues p.0 (6 shared), r.1 does NOT (p.0 already claimed by the larger fragment), r.2 is born",
+    chk("world lineage: r.0 continues p.0 (6 shared, mutual), r.1 does NOT (p.0's largest overlap is r.0), r.2 is born",
         lin.get("r.0") == "p.0" and "r.1" not in lin and "r.2" not in lin and len(lin) == 1)
+    # (7d) events on hand-built maps: a split (r.1 born out of p.0), a merge (p.9 ended in r.3, which continues p.5), a plain birth
+    bc, bp, sh = _wt_best_matches({"r.0": list("ABCDEF"), "r.1": list("GH"), "r.2": list("XYZ"), "r.3": list("MNOQRS")},
+                                  {"p.0": list("ABCDEFGH"), "p.9": list("QRS"), "p.5": list("MNO")})
+    mm = {c: pp for c, pp in bc.items() if bp.get(pp) == c}
+    chk("events relation: r.0<->p.0 mutual, r.1's best is p.0 (a fragment), r.3<->p.5 mutual on the tie by id, p.9's best is r.3 (ended in it), r.2 matches nothing",
+        mm == {"r.0": "p.0", "r.3": "p.5"} and bc.get("r.1") == "p.0" and bp.get("p.9") == "r.3" and "r.2" not in bc)
     # (8) same-shape rigs never share a memo: identical names/N, different prices -> different universe keys
     chk("rig universes keyed by CONTENT (U2-with-S vs U5 vs U6 share names+N, differ in prices)", len({_u_key(_rig_universe(names + ["S"], PXl + [S])), _u_key(U5), _u_key(U6)}) == 3)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
@@ -1185,91 +1193,170 @@ def _world_tree_build(U, wa, wb, key):
     return out
 
 
-# A cluster is named by its LEADER in the frame: the member with the largest dollar volume over the clustering window - the
-# member where the money in this cluster trades. Presentational only (the tree is untouched; the name is read off it after the
-# fact), a function of the frame alone (stepping, playing and scrubbing are one case), and never a member who is not in it
-# ("a cluster can't be named with a kid who isn't in the cluster"). Two scopes per node: own = over the node's OWN atoms (the
-# all-clusters box, the circle a ticker sits in), all = over its whole membership (a mass header, the pane's ring). The rule is
-# ONE declared function so it can be swapped ("either way it should be easy to change that later"). Replaced the 26-frame
-# togetherness identity of 09-05, whose count flipped a name on its third decimal (DKS -> M, caught 2026-09-07).
-LEADER_RULE = "dollarvol"
-_LEADERS = {}
+# ONE identification rule: a circle in one frame IS the circle in the other with the MUTUAL largest member overlap - symmetric,
+# direction-free, no thresholds ("i just want to be clear at first that cluster can be identified if we have two frames, and it
+# doesn't matter if its step forward or backward"). Hung on it, all presentational (the tree is untouched, nothing flows back):
+#   NAMES by continuity - a matched node keeps its name while the bearer is still a member (a cluster can't be named with a kid
+#     who isn't in it), else its leader; a newborn is named by its leader = the member with the largest market cap at the cursor
+#     (price x shares, free), the medoid when no member has a cap (funds); ties by ticker. The rule is ONE declared function.
+#   A CHAIN id per lineage (a newborn starts one, a continued node inherits it) - the client keeps a lineage's place by it.
+#   EVENTS from the same best-match relation: continues / born / split (other current nodes were born out of my predecessor) /
+#     merged (other previous nodes ended in me).
+# The names live in a REGISTRY per tree (memory + disk, keyed by the tree's cache key, so a dataset rebuild resets it with the
+# trees): the FIRST arrival at a window fixes its names, so stepping back and forth never renames anything; a scrub across
+# years matches little and starts fresh where it must - the same rule, honestly failing. Two scopes per node: own = over the
+# node's own atoms (the all-clusters box), all = over its whole membership (a mass header, the pane's ring).
+LEADER_RULE = "marketcap"
+_NAMES = {}
 
 
-def _leader_dollarvol(recs, wa, wb):
-    """{ticker: dollar volume summed over sessions wa..wb, in DOLLARS} - px * vol per session, NaN-safe. The records carry
-    volume in millions of shares (dataset_query: vol / scales["vol"]), so px * vol is millions of dollars: scaled here once."""
-    if not recs:
+def _leader_marketcap(recs, wa, wb):
+    """{ticker: market cap at the cursor (price x shares)} for the records that have both."""
+    out = {}
+    for r in recs:
+        px, sh = r["px"][wb], r.get("shares")
+        if px is not None and sh:
+            out[r["t"]] = float(px) * float(sh)
+    return out
+
+
+_LEADER_RULES = {"marketcap": _leader_marketcap}
+
+
+def _wt_best_matches(cur_mem, prev_mem):
+    """(best_c, best_p, shared): best_c[cid] = the previous node with the largest overlap with cid, best_p the same the other way,
+    shared[(cid, pid)] = the shared count. The overlap is the share of the union (Jaccard), not the raw count: an ancestor holds
+    every member of its descendants, so by raw count a circle would tie with, or lose to, the parent mass above it - by share it
+    is its own predecessor's twin (9 of 11 beats 10 of 100). Ties by the node id. A node sharing no member has no best."""
+    where = {}
+    for pid, mem in prev_mem.items():
+        for t in mem:
+            where.setdefault(t, []).append(pid)
+    shared = {}
+    for cid, mem in cur_mem.items():
+        for t in mem:
+            for pid in where.get(t, ()):
+                shared[(cid, pid)] = shared.get((cid, pid), 0) + 1
+    jac = {(cid, pid): n / float(len(cur_mem[cid]) + len(prev_mem[pid]) - n) for (cid, pid), n in shared.items()}
+    best_c, best_p = {}, {}
+    for (cid, pid), j in jac.items():
+        bc = best_c.get(cid)
+        if bc is None or j > jac[(cid, bc)] or (j == jac[(cid, bc)] and pid < bc):
+            best_c[cid] = pid
+        bp = best_p.get(pid)
+        if bp is None or j > jac[(bp, pid)] or (j == jac[(bp, pid)] and cid < bp):
+            best_p[pid] = cid
+    return best_c, best_p, shared
+
+
+def _wt_lineage_match(cur_mem, prev_mem):
+    """THE IDENTIFICATION RULE: {curId: prevId} for the MUTUAL largest overlaps between two trees' {nodeId: [members]} maps -
+    a node continues the previous node it overlaps most (as a share of the union), if that node's own largest overlap is it.
+    Symmetric, threshold-free, one-to-one by construction; a split's larger fragment keeps the seat, the smaller is born."""
+    best_c, best_p, _ = _wt_best_matches(cur_mem, prev_mem)
+    return {cid: pid for cid, pid in best_c.items() if best_p.get(pid) == cid}
+
+
+def world_events(U, wa, wb, prev_wb):
+    """{curId: {prev, shared, ofCur, ofPrev, split, merged}} between the tree at [wa..wb] and the same-length tree ending at
+    prev_wb - the same best-match relation the identification reads: split = other current nodes were born out of my
+    predecessor; merged = other previous nodes ended in me (their largest overlap is me, not mutually)."""
+    L = wb - wa
+    pa = prev_wb - L
+    if not (0 <= pa < prev_wb < len(U["dates"])) or prev_wb == wb:
         return {}
-    PX = _px_matrix(recs)[:, wa:wb + 1]
-    V = EW._matrix(recs, "vol")[:, wa:wb + 1]
-    with np.errstate(invalid="ignore"):
-        dv = np.nansum(np.where(np.isfinite(PX) & np.isfinite(V), PX * V, 0.0), axis=1) * 1e6
-    return {r["t"]: float(v) for r, v in zip(recs, dv)}
+    cur = _wt_members(world_tree(U, wa, wb)["root"])
+    prev = _wt_members(world_tree(U, pa, prev_wb)["root"])
+    best_c, best_p, shared = _wt_best_matches(cur, prev)
+    match = {cid: pid for cid, pid in best_c.items() if best_p.get(pid) == cid}
+    out = {}
+    for cid in cur:
+        pid = match.get(cid)
+        ev = {"prev": pid, "shared": shared.get((cid, pid), 0) if pid else 0, "ofCur": len(cur[cid]), "ofPrev": len(prev[pid]) if pid else 0}
+        ev["split"] = bool(pid) and any(c2 != cid and best_c.get(c2) == pid for c2 in cur)
+        ev["merged"] = any(p2 != pid and best_p.get(p2) == cid for p2 in prev)
+        out[cid] = ev
+    return out
 
 
-_LEADER_RULES = {"dollarvol": _leader_dollarvol}
+def _nodes_of(root):
+    """[(node, depth)] of the tree, the root included at depth 0."""
+    out = []
+
+    def walk(nd, d):
+        out.append((nd, d))
+        for c in nd.get("children") or []:
+            walk(c, d + 1)
+    walk(root, 0)
+    return out
 
 
-def cluster_leaders(U, wa, wb):
-    """{node id: {"own": {"t", "v"} | None, "all": {"t", "v"}}} for every non-root node of world_tree(U, wa, wb): the leader over
-    the node's own atoms and over its whole membership, by LEADER_RULE; ties (practically impossible with dollar sums) by ticker."""
-    key = _struct_key(U, wa, wb) + "|leaders1|" + LEADER_RULE
-    hit = _LEADERS.get(key)
+def cluster_names(U, wa, wb, prev_wb=None):
+    """THE NAME REGISTRY for the tree at [wa..wb]: {nodeId: {"own": t|None, "all": t, "chain": str}} for every non-root node -
+    fixed at the first arrival (memory + disk), computed then by continuity from the registered names at prev_wb when there are
+    any (the matched node keeps its name while the bearer is still inside; the chain is inherited), else by the leaders."""
+    key = _struct_key(U, wa, wb) + "|names1|" + LEADER_RULE
+    hit = _NAMES.get(key)
     if hit is not None:
         return hit
+    fpath = CACHE_DIR / ("names_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    if DISK_CACHE and fpath.exists():
+        try:
+            out = json.loads(fpath.read_text(encoding="utf-8"))
+            _NAMES[key] = out
+            return out
+        except Exception:
+            pass
     tree = world_tree(U, wa, wb)
     own, mem = _wt_own(tree["root"]), _wt_members(tree["root"])
     by_t = {s2["t"]: s2 for s2 in U["stocks"]}
     names = sorted({t for atoms in mem.values() for t in atoms if t in by_t})
     score = _LEADER_RULES[LEADER_RULE]([by_t[t] for t in names], wa, wb)
-    alive = {t for t in names if by_t[t]["px"][wb] is not None}   # PRESENT ON THE DAY: a ticker whose series ended inside the window (MMC, FI - renamed tickers, 2026-01) still sits in the year's tree, but a leader must be a kid in the cluster TODAY
+    alive = {t for t in names if by_t[t]["px"][wb] is not None}
 
-    def lead(atoms):
-        cands = [t for t in atoms if t in score]
-        if not cands:
+    def leader(nd, atoms):
+        live = [t for t in atoms if t in alive] or [t for t in atoms if t in by_t]
+        if not live:
             return None
-        live = [t for t in cands if t in alive] or cands
-        t = min(live, key=lambda a: (-score[a], a))
-        return {"t": t, "v": score[t]}
+        with_cap = [t for t in live if score.get(t)]
+        if with_cap:
+            return min(with_cap, key=lambda t: (-score[t], t))
+        md = nd.get("medoid")
+        return md if md in live else min(live)
+    L = wb - wa
+    prev_names, match = {}, {}
+    if prev_wb is not None and prev_wb != wb and 0 <= prev_wb - L < prev_wb < len(U["dates"]):
+        pkey = _struct_key(U, prev_wb - L, prev_wb) + "|names1|" + LEADER_RULE
+        prev_names = _NAMES.get(pkey) or {}
+        if not prev_names and DISK_CACHE:
+            pf = CACHE_DIR / ("names_" + hashlib.sha1(pkey.encode()).hexdigest()[:16] + ".json")
+            if pf.exists():
+                try:
+                    prev_names = json.loads(pf.read_text(encoding="utf-8"))
+                except Exception:
+                    prev_names = {}
+        if prev_names:
+            match = world_lineage(U, wa, wb, prev_wb)
     out = {}
-    for nid, atoms in mem.items():
-        if nid == tree["root"]["id"]:
+    for nd, depth in _nodes_of(tree["root"]):
+        if depth == 0:
             continue
-        out[nid] = {"own": lead(own.get(nid) or []), "all": lead(atoms)}
-    if len(_LEADERS) >= 16:
-        _LEADERS.pop(next(iter(_LEADERS)))
-    _LEADERS[key] = out
-    return out
-
-
-def _wt_lineage_match(cur_mem, prev_mem):
-    """THE CONTINUATION RULE (carry on the world view, computed on the server):
-    cur_mem / prev_mem = {nodeId: [members]} for two trees. A node CONTINUES the previous-window node it
-    shares the most members with, one-to-one, globally greedy by shared count (the biggest shared
-    membership wins the inherited seat - a split's larger fragment keeps the seat, the smaller is born),
-    accepted only at >= 2 shared and >= 30% of the smaller side. Ties break on the node ids, so the map
-    is a pure function of the two trees. -> {curId: prevId}."""
-    where = {}
-    for pid, mem in prev_mem.items():
-        for t in mem:
-            where.setdefault(t, []).append(pid)
-    cand = []
-    for cid, mem in cur_mem.items():
-        cnt = {}
-        for t in mem:
-            for pid in where.get(t, ()):
-                cnt[pid] = cnt.get(pid, 0) + 1
-        for pid, ov in cnt.items():
-            if ov >= 2 and ov >= 0.3 * min(len(mem), len(prev_mem[pid])):
-                cand.append((-ov, cid, pid))
-    cand.sort()
-    out, taken = {}, set()
-    for _negov, cid, pid in cand:
-        if cid in out or pid in taken:
-            continue
-        out[cid] = pid
-        taken.add(pid)
+        nid = nd["id"]
+        inherited = prev_names.get(match.get(nid)) if match.get(nid) else None
+        own_atoms, all_atoms = own.get(nid) or [], mem.get(nid) or []
+        rec = {"own": None, "all": None, "chain": (inherited or {}).get("chain") or f"{wb}:{nid}"}
+        rec["all"] = inherited["all"] if inherited and inherited.get("all") in all_atoms else leader(nd, all_atoms)
+        rec["own"] = (inherited["own"] if inherited and inherited.get("own") in own_atoms else leader(nd, own_atoms)) if own_atoms else None
+        out[nid] = rec
+    if DISK_CACHE:
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = fpath.with_suffix(".tmp")
+            tmp.write_text(json.dumps(out), encoding="utf-8")
+            os.replace(tmp, fpath)
+        except Exception:
+            pass
+    _NAMES[key] = out
     return out
 
 

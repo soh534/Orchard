@@ -1587,7 +1587,7 @@
       setOrder("alpha"); paint(); top = topOf(); okSec = okSec && alphaOk(top.map(c => c.data.name)); setOrder("tree");
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
-      const wm = comoveWindow("map"), ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, $("mapUniverse").value)];
+      const wm = comoveWindow("map"), ent = mapTree().tree;
       const own = {}, walkOrder = []; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = (nd.atoms || []).filter(t2 => sec.has(t2)); if (own[nd.id].length) { walkOrder.push(nd.id); } } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
       const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
       const drawn = new Map(); let dup = 0, deepest = 0;
@@ -1614,7 +1614,7 @@
       notes.push("cluster tree: the server's order=" + treeOrder + ", alphabetical=" + treeAlpha + " · sectors: GICS order then alphabetical=" + okSec);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
-      setOrder(wasO); setRank(wasR);
+      setOrder(wasO); setRank(wasR); _follow = null;
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     }
@@ -1623,42 +1623,65 @@
         "controls conjured=" + okCtl + " · " + notes.join(" · "));
   });
 
-  // the clustering window, read off the served tree - presentational, a function of the frame alone (no naming fetch, no hold),
-  // never a member who is not in it. Asserts: every all-clusters box is named by one of its own atoms and by the served own leader;
-  // the tree view's mass headers carry the served all leader and it sits inside the box; the pane's rings carry the all leader for
-  // their window; hover says the leader and its dollars; the legend says leaders; the names do not change with the step.
-  await step("cluster names are leaders: the largest-volume member, served with the tree, on both panes, step-independent", async () => {
+  // the previously shown window's node keeps that name while the bearer is still inside, else its leader (the largest market cap
+  // at the cursor); a newborn is named by its leader; the registry fixes a window's names at first arrival. Chains give places
+  // (the continuity order), events give marks (✦ born, ⑂ split, ⋈ merged), follow outlines a chain across frames. Asserts: every
+  // all-clusters box is named by one of its own atoms and by the served own name and carries a chain; mass headers = the served
+  // all name, inside the box; the pane's rings; hover says the lineage; the legend says continuity; names ignore the step; across
+  // one weekly step the kept chains keep their names (unless the bearer left) and their relative slots, newborns wear ✦, and the
+  // followed chain is outlined or reported lost.
+  await step("cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", async () => {
     const wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasCm = _dockOpen.comove, wasCU = $("cmUniverse").value, wasSt = $("step").value;
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
-    let notes = [], okFlat = false, okTree = false, okPane = false, okHover = false, okLeg = false, okStep = false;
+    let notes = [], okFlat = false, okTree = false, okPane = false, okHover = false, okLeg = false, okStep = false, okCont2 = false;
     try {
       $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 120000); paint();
-      const wm = comoveWindow("map"), ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, "sp500")];
+      const wm = comoveWindow("map"), ent = mapTree().tree;   // the map's own adopted entry (it carries the prev it was matched against)
       const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = nd.atoms || []; } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
       const topOf = () => { const lv = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = lv.length ? lv[0].ancestors().pop() : null; return rootD ? rootD.children : []; };
       const boxes = topOf().filter(c => c.data.own);
-      okFlat = !!(ent && ent.leaders) && boxes.length > 10 && boxes.every(c => own[c.data.id].includes(c.data.name) && ent.leaders[c.data.id] && ent.leaders[c.data.id].own && c.data.name === ent.leaders[c.data.id].own.t);
+      okFlat = !!(ent && ent.names) && boxes.length > 10 && boxes.every(c => own[c.data.id].includes(c.data.name) && ent.names[c.data.id] && c.data.name === ent.names[c.data.id].own && !!c.data.chain);
       const hov = boxes.length ? cluHover(boxes[0].data.nd, ent, "own") : "";
-      okHover = /leader [A-Z.\-]+ · \$[\d.,]+[TBM]? traded over the window/.test(hov);
-      okLeg = /names: leaders \(the largest dollar volume over the window\)/.test($("legClu").textContent);
+      okHover = /lineage since \d{4}-\d{2}-\d{2}/.test(hov);
+      okLeg = /names: by continuity/.test($("legClu").textContent);
       const names0 = boxes.map(c => c.data.id + "=" + c.data.name).join();
       $("step").value = wasSt === "1" ? "5" : "1"; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
       okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the cadence is not an input to a name
       $("step").value = wasSt; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      notes.push(boxes.length + " boxes named by their own leader=" + okFlat + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
+      notes.push(boxes.length + " boxes named by the registry's own name=" + okFlat + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
+      // CONTINUITY across one weekly step: the boxes matched to the previous frame keep their name and chain; under the continuity
+      // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
+      const chains0 = new Map(boxes.map(c => [c.data.chain, c.data.name]));
+      setOrder("chain"); paint();
+      const slot0 = topOf().filter(c => c.data.own).map(c => c.data.chain);
+      _follow = { chain: boxes[0].data.chain, name: boxes[0].data.name, lastWb: wm.wb }; paint();
+      const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
+      $("step").value = "5"; $("step").dispatchEvent(new Event("input", { bubbles: true })); click($("fwd")); paint();
+      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").wb === wm.wb + 5 && /^\d+ stocks/.test($("status").textContent), 120000); paint();
+      const ent2 = mapTree().tree, boxes2 = topOf().filter(c => c.data.own);
+      const kept = boxes2.filter(c => chains0.has(c.data.chain));
+      const okCont = !!(ent2 && ent2.events) && kept.length > boxes2.length / 2 && kept.every(c => c.data.name === chains0.get(c.data.chain) || !own[c.data.id] || !own[c.data.id].includes(chains0.get(c.data.chain)));   // a kept chain keeps its name unless the bearer left (then the registry re-named it, by the rule)
+      const slot1 = boxes2.map(c => c.data.chain).filter(ch => chains0.has(ch));
+      const okSlots = slot1.join() === slot0.filter(ch => slot1.includes(ch)).join();   // the kept lineages sit in the same relative order
+      const marks = boxes2.filter(c => c.data.mark).length, born = boxes2.filter(c => cluEvent(c.data.nd, ent2) && !cluEvent(c.data.nd, ent2).prev).length;
+      const okMarks = boxes2.every(c => { const ev = cluEvent(c.data.nd, ent2); return ev && ((!ev.prev) === (c.data.mark === "\u2726")); });   // a newborn wears ✦ and only a newborn
+      const okFollow1 = (!!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent)) || /LOST this frame/.test($("status").textContent);
+      _follow = null; click($("back")); paint();
+      notes.push("continuity: " + kept.length + " of " + boxes2.length + " boxes kept their chain, names kept=" + okCont + " · slots kept=" + okSlots + " · marks " + marks + " (born " + born + ") consistent=" + okMarks + " · follow outlined=" + (okFollow0 && okFollow1));
+      okCont2 = okCont && okSlots && okMarks && okFollow0 && okFollow1;
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent), 120000); paint();
-      const masses = topOf().filter(c => c.data.nd);
-      okTree = masses.length > 3 && masses.every(c => ent.leaders[c.data.id] && c.data.name === ent.leaders[c.data.id].all.t && c.leaves().some(L => L.data.row && L.data.row.s.t === c.data.name));   // a mass header = the all leader, and the leader sits inside the box
+      const masses = topOf().filter(c => c.data.nd), entT = mapTree().tree;   // the entry adopted NOW (the step back re-fetched frame 0 against its neighbour; the registry's names are the same)
+      okTree = masses.length > 3 && masses.every(c => entT.names[c.data.id] && c.data.name === entT.names[c.data.id].all && _cmwMembers(c.data.nd).includes(c.data.name));   // a mass header = the served all name, and the bearer is a MEMBER of the mass (it may sit in a sub-circle collapsed at this pane size, so membership, not the drawn leaves, is the law)
       notes.push(masses.length + " mass headers = the all leader, inside their box=" + okTree);
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); paint();
       const t1 = Date.now();
-      while (Date.now() - t1 < 120000) { drawComoveView(); const tr = _cmw && _cmw.tree; if (tr && tr.leaders && _cmw.vis && _cmw.vis.rings.length) { okPane = _cmw.vis.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.leaders[r.vid] && r.nm === tr.leaders[r.vid].all.t); break; } await new Promise(r => setTimeout(r, 500)); }
+      while (Date.now() - t1 < 120000) { drawComoveView(); const tr = _cmw && _cmw.tree; if (tr && tr.names && _cmw.vis && _cmw.vis.rings.length) { okPane = _cmw.vis.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.names[r.vid] && r.nm === tr.names[r.vid].all); break; } await new Promise(r => setTimeout(r, 500)); }
       notes.push("pane rings carry the all leader for their window=" + okPane);
     } catch (e3) { notes.push("THREW: " + (e3 && e3.message || e3)); }
     finally {
@@ -1669,7 +1692,7 @@
       $("step").value = wasSt; $("step").dispatchEvent(new Event("input", { bubbles: true }));
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     }
-    log(okFlat && okTree && okPane && okHover && okLeg && okStep, "cluster names are leaders: the largest-volume member, served with the tree, on both panes, step-independent", notes.join(" · ") + " · legend=" + okLeg);
+    log(okFlat && okTree && okPane && okHover && okLeg && okStep && okCont2, "cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", notes.join(" · ") + " · legend=" + okLeg);
   });
 
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
