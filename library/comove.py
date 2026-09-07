@@ -531,15 +531,16 @@ def _rig_dates(N):
     return out
 
 
-def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None):
-    """A hand-built universe: names x N prices (None allowed) -> the U shape strategy.universe() returns."""
+def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None, vols=None):
+    """A hand-built universe: names x N prices (None allowed) -> the U shape strategy.universe() returns. vols = {ticker: a
+    constant daily volume} (1.0 elsewhere) - the leader rig needs a known dollar-volume order."""
     M, N = len(names), len(PX[0])
     dates = dates or _rig_dates(N)
     stocks = []
     for k, t in enumerate(names):
         px = [None if (v is None or v != v) else float(v) for v in PX[k]]
         stocks.append({"t": t, "name": t, "sector": (sectors or {}).get(t, "S"), "shares": shares, "px": px,
-                       "o": px, "h": px, "l": px, "vol": [1.0] * N, "vw": px})
+                       "o": px, "h": px, "l": px, "vol": [float((vols or {}).get(t, 1.0))] * N, "vw": px})
     INSTR = {s["t"]: s for s in stocks}
     spyrec = None
     if spy is not None:
@@ -584,7 +585,7 @@ def _selftest():
     D = path(g); Ee = path(-g + rng.normal(0, 0.003, N))
     F = [None] * (N - 10) + path(rng.normal(0, 0.01, 10))
     Zs = [path(rng.normal(0, 0.02, N)) for _ in range(25)]
-    U = _rig_universe(["A", "B", "C", "D", "E", "F"] + [f"Z{k:02d}" for k in range(25)], [A, B, Cc, D, Ee, F] + Zs)
+    U = _rig_universe(["A", "B", "C", "D", "E", "F"] + [f"Z{k:02d}" for k in range(25)], [A, B, Cc, D, Ee, F] + Zs, vols={"B": 50.0})   # B trades 50x the others: the leader rig's known order
     t = world_tree(U, 0, N - 1)
     root = t["root"]; mem = _wt_members(root)
     abc = [c for c in root["children"] if sorted(mem[c["id"]]) == ["A", "B", "C"]]
@@ -604,31 +605,26 @@ def _selftest():
             for nd in allnd if len(nd.get("children", [])) + len(nd.get("atoms", [])) >= 2))
     chk("the tree partitions its measured atoms: the root's members = every node's atoms exactly once",
         sorted(mem[root["id"]]) == sorted(sum((nd.get("atoms", []) for nd in allnd), [])) and len(set(mem[root["id"]])) == len(mem[root["id"]]))
-    # (1a2) IDENTITY: over a window short enough to leave several weekly frames, the rig's {A,B,C} cluster is together in every
-    # frame -> its name is one of A/B/C (dollar volume breaks the tie), its core is exactly A,B,C, persistence 1, the run = every frame
-    L2 = max(41, min(63, (N - 1) // 2)); wa2 = N - 1 - L2
-    cn = cluster_names(U, wa2, N - 1, 5)
-    own2 = _wt_own(world_tree(U, wa2, N - 1)["root"])
-    abc_id = next((nid for nid, at in own2.items() if {"A", "B", "C"} <= set(at)), None)   # the cluster HOLDING A,B,C - over a short window a noise name may visit it (Z00 did, measured 2026-09-05): the identity must keep the core exact and leave the visitor out
-    rec = cn["names"].get(abc_id) if abc_id else None
-    chk("identity: the cluster holding {A,B,C} is named by one of them, core = exactly A,B,C (a visitor stays out), together in every frame (%d frames)" % cn["frames"],
-        cn["frames"] >= 2 and rec is not None and rec["name"] in ("A", "B", "C") and rec["core"] == ["A", "B", "C"] and rec["persist"] == 1.0 and rec["run"] == cn["frames"]
-        and all(rec["f"][a] < CORE_MIN for a in own2[abc_id] if a not in ("A", "B", "C")))
-    # cluster's run reaches back (frames-1)*3 sessions, and the record says its step; a step below 1 is refused
-    cn3 = cluster_names(U, wa2, N - 1, 3)
-    want3 = len([j for j in range(NAME_FRAMES) if N - 1 - 3 * j - L2 >= 0])
-    rec3 = cn3["names"].get(abc_id) if abc_id else None
-    chk("identity frames follow the step: step 3 -> %d frames 3 sessions apart, the {A,B,C} run reaches back (frames-1)*3, step recorded" % want3,
-        cn3["frames"] == want3 and cn3["step"] == 3 and rec3 is not None and rec3["run"] == want3 and rec3["sinceIdx"] == N - 1 - (want3 - 1) * 3)
-    try:
-        cluster_names(U, wa2, N - 1, 0); bad_step = False
-    except ValueError:
-        bad_step = True
-    chk("identity refuses a step below 1 session", bad_step)
-    chk("identity: every named cluster is named by one of its own atoms, cores are subsets, persistence in [0, 1]",
-        all(r["name"] in own2[nid] and set(r["core"]) <= set(own2[nid]) and 0.0 <= r["persist"] <= 1.0 for nid, r in cn["names"].items()))
+    # B trades 50x A and C, so the {A,B,C} circle's leader is B in both scopes; every own leader is one of the node's own atoms and
+    # every all leader one of its members, the values are dollar sums; the root is never named; the declared rule is dollarvol
+    ld = cluster_leaders(U, 0, N - 1)
+    own1 = _wt_own(root)
+    chk("leaders: the circle holding {A,B,C} is led by B (50x the volume) in both scopes; the root is unnamed; LEADER_RULE is dollarvol",
+        ld[abc[0]["id"]]["own"]["t"] == "B" and ld[abc[0]["id"]]["all"]["t"] == "B" and root["id"] not in ld and LEADER_RULE == "dollarvol")
+    chk("leaders: every own leader is one of the node's own atoms, every all leader one of its members, dollar sums > 0",
+        all((r["own"] is None or r["own"]["t"] in own1[nid]) and r["all"]["t"] in mem[nid] and r["all"]["v"] > 0 for nid, r in ld.items()))
+    # (1a2c) THE LEADER IS PRESENT ON THE DAY: P trades 100x but its series ends before the cursor (a renamed ticker) -> the circle
+    # {P,Q,R} is led by Q, the most traded member with a price at the cursor; P still counts as a member of the window's tree
+    rngL = np.random.default_rng(11); NL = 250; fL = rngL.normal(0, 0.02, NL)
+    P = path(fL + rngL.normal(0, 0.003, NL)); Q = path(fL + rngL.normal(0, 0.003, NL)); R = path(fL + rngL.normal(0, 0.003, NL))
+    P[-3:] = [None, None, None]
+    UL = _rig_universe(["P", "Q", "R"] + [f"Y{k:02d}" for k in range(12)], [P, Q, R] + [path(rngL.normal(0, 0.02, NL)) for _ in range(12)], vols={"P": 100.0, "Q": 10.0})
+    ldL = cluster_leaders(UL, 0, NL - 1); memL = _wt_members(world_tree(UL, 0, NL - 1)["root"])
+    pqr = next((nid for nid, at in memL.items() if {"P", "Q", "R"} <= set(at) and len(at) <= 5), None)
+    chk("leaders: a member whose series ended before the cursor never leads - {P,Q,R} with P 100x but dead at the cursor is led by Q",
+        pqr is not None and ldL[pqr]["all"]["t"] == "Q" and "P" in memL[pqr])
     # (1a3) ONE BUILD PER KEY (2026-09-06): threads asking the same tree at once build its root once and share one object; a
-    # concurrent naming builds each frame once; a metric with no territory meaning never builds a tree at all
+    # metric with no territory meaning never builds a tree at all
     import threading as _th
     _roots = []
     _orig_node = globals()["_wt_node"]
@@ -644,11 +640,6 @@ def _selftest():
         [t.start() for t in ths]; [t.join() for t in ths]
         chk("one build: 4 threads asking one tree at once -> the root built once, one shared object",
             len(_roots) == 1 and all(g is got3[0] for g in got3) and got3[0] is not None)
-        _roots.clear(); _WTREE.clear(); _CNAMES.clear(); got4 = [None] * 2
-        ths = [_th.Thread(target=lambda j=j: got4.__setitem__(j, cluster_names(U, wa2, N - 1, 5))) for j in range(2)]
-        [t.start() for t in ths]; [t.join() for t in ths]
-        chk("one build: 2 threads asking one naming at once -> every frame's tree built once (%d frames, %d roots)" % (got4[0]["frames"], len(_roots)),
-            got4[0] is got4[1] and len(_roots) == got4[0]["frames"])
         _roots.clear(); _WTREE.clear(); _GS.clear()
         chk("no territory meaning -> undef without a tree (a Price score costs no clustering)",
             group_scores(U, "own", wa3, N - 1, "price", N - 1, 5).get("_undef") is True and len(_roots) == 0)
@@ -1194,119 +1185,61 @@ def _world_tree_build(U, wa, wb, key):
     return out
 
 
-# A cluster is one circle's OWN atoms. Its name should follow it through time, whatever the picture does. Count, over
-# today's cluster-mates were own atoms of ONE shared circle; a member's togetherness f = mean over the other members of
-# frames-together / frames counted. The CORE = members with f >= CORE_MIN; the NAME = the core member with the highest f,
-# near-ties (within one frame) broken by trailing dollar volume (the most tradable carrier), then the ticker (determinism);
-# PERSISTENCE = the share of frames in which at least half the core shared one circle; SINCE = that run back from today.
-# The tree is untouched: this reads it and labels it (the medoid labels a cluster until its identity lands).
-NAME_FRAMES = 26
-CORE_MIN = 0.5        # a member is core when together with the rest in at least half the frames
-_CNAMES = {}
+# A cluster is named by its LEADER in the frame: the member with the largest dollar volume over the clustering window - the
+# member where the money in this cluster trades. Presentational only (the tree is untouched; the name is read off it after the
+# fact), a function of the frame alone (stepping, playing and scrubbing are one case), and never a member who is not in it
+# ("a cluster can't be named with a kid who isn't in the cluster"). Two scopes per node: own = over the node's OWN atoms (the
+# all-clusters box, the circle a ticker sits in), all = over its whole membership (a mass header, the pane's ring). The rule is
+# ONE declared function so it can be swapped ("either way it should be easy to change that later"). Replaced the 26-frame
+# togetherness identity of 09-05, whose count flipped a name on its third decimal (DKS -> M, caught 2026-09-07).
+LEADER_RULE = "dollarvol"
+_LEADERS = {}
 
 
-def cluster_names(U, wa, wb, step, progress=None):
-    """{"wa","wb","frames","step","coreMin","names": {node id: {name, core, f, persist, sinceIdx, run}}} for every
-    non-root node with own atoms of world_tree(U, wa, wb), counted over NAME_FRAMES frames STEP sessions apart (the consumer's
-    own step); cached (memory + disk). progress(done, total) per frame."""
-    if not isinstance(step, int) or step < 1:
-        raise ValueError(f"the identity's step must be a positive session count, got {step!r}")
-    key = _struct_key(U, wa, wb) + f"|cnames3|{step}"   # cnames3: frames STEP sessions apart (the consumer's step), the tiebreak's dollar volume over that horizon
-    hit = _CNAMES.get(key)
+def _leader_dollarvol(recs, wa, wb):
+    """{ticker: dollar volume summed over sessions wa..wb, in DOLLARS} - px * vol per session, NaN-safe. The records carry
+    volume in millions of shares (dataset_query: vol / scales["vol"]), so px * vol is millions of dollars: scaled here once."""
+    if not recs:
+        return {}
+    PX = _px_matrix(recs)[:, wa:wb + 1]
+    V = EW._matrix(recs, "vol")[:, wa:wb + 1]
+    with np.errstate(invalid="ignore"):
+        dv = np.nansum(np.where(np.isfinite(PX) & np.isfinite(V), PX * V, 0.0), axis=1) * 1e6
+    return {r["t"]: float(v) for r, v in zip(recs, dv)}
+
+
+_LEADER_RULES = {"dollarvol": _leader_dollarvol}
+
+
+def cluster_leaders(U, wa, wb):
+    """{node id: {"own": {"t", "v"} | None, "all": {"t", "v"}}} for every non-root node of world_tree(U, wa, wb): the leader over
+    the node's own atoms and over its whole membership, by LEADER_RULE; ties (practically impossible with dollar sums) by ticker."""
+    key = _struct_key(U, wa, wb) + "|leaders1|" + LEADER_RULE
+    hit = _LEADERS.get(key)
     if hit is not None:
         return hit
-    with _build_lock(key):                       # one naming per key per process (the map and the pane may ask the same window at once)
-        hit = _CNAMES.get(key)
-        if hit is not None:
-            return hit
-        return _cluster_names_build(U, wa, wb, step, key, progress)
+    tree = world_tree(U, wa, wb)
+    own, mem = _wt_own(tree["root"]), _wt_members(tree["root"])
+    by_t = {s2["t"]: s2 for s2 in U["stocks"]}
+    names = sorted({t for atoms in mem.values() for t in atoms if t in by_t})
+    score = _LEADER_RULES[LEADER_RULE]([by_t[t] for t in names], wa, wb)
+    alive = {t for t in names if by_t[t]["px"][wb] is not None}   # PRESENT ON THE DAY: a ticker whose series ended inside the window (MMC, FI - renamed tickers, 2026-01) still sits in the year's tree, but a leader must be a kid in the cluster TODAY
 
-
-def _cluster_names_build(U, wa, wb, step, key, progress):
-    fpath = CACHE_DIR / ("cnames_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
-    if DISK_CACHE and fpath.exists():
-        try:
-            out = json.loads(fpath.read_text(encoding="utf-8"))
-            _CNAMES[key] = out
-            return out
-        except Exception:
-            pass
-    L = wb - wa
-    ends = [wb - j * step for j in range(NAME_FRAMES) if wb - j * step - L >= 0]   # the cursor, then every STEP sessions back: a step of any size shares 25 of these with the step before it
-    owns = []
-    for j, e in enumerate(ends):
-        if progress:
-            progress(j, len(ends))
-        owns.append(_wt_own(world_tree(U, e - L, e)["root"]))
-    if progress:
-        progress(len(ends), len(ends))
-    frames = [{a: nid for nid, atoms in own_j.items() for a in atoms} for own_j in owns]
-    n = len(frames)
-    today = owns[0]                                  # ends[0] IS wb: today's own clusters are the first frame's - asking the tree again here cost a second read (or, with the 4-slot memory cache long past it and no disk, a second build; rig 1a3 caught it 2026-09-06)
-    try:
-        dvals = derivations.compute("dollarvol", U.get("kind", "sp500"), U.get("floor", 50e6), wb, min(wb, step * (NAME_FRAMES - 1) + 63), None) or {}   # over the WHOLE identity horizon, not the trailing 63 sessions: measured 2026-09-05, a 63-session tiebreak flipped two names (TGT/DLTR, SPGI/NDAQ) between two equally-together leaders in one week - the name must not move with a week's volume
-    except Exception:
-        dvals = {}
-    if not isinstance(dvals, dict):
-        dvals = {}
-
-    def dv(a):
-        v = dvals.get(a)
-        return float(v) if isinstance(v, (int, float)) and v == v else 0.0
-
-    names = {}
-    for nid, atoms in today.items():
-        if not atoms:
+    def lead(atoms):
+        cands = [t for t in atoms if t in score]
+        if not cands:
+            return None
+        live = [t for t in cands if t in alive] or cands
+        t = min(live, key=lambda a: (-score[a], a))
+        return {"t": t, "v": score[t]}
+    out = {}
+    for nid, atoms in mem.items():
+        if nid == tree["root"]["id"]:
             continue
-        m = len(atoms) - 1
-        cnt = {a: 0 for a in atoms}
-        if m >= 1 and n:
-            for fr in frames:
-                by = {}
-                for a in atoms:
-                    c = fr.get(a)
-                    if c is not None:
-                        by.setdefault(c, []).append(a)
-                for grp in by.values():
-                    if len(grp) >= 2:
-                        for a in grp:
-                            cnt[a] += len(grp) - 1
-            f = {a: cnt[a] / float(n * m) for a in atoms}
-        else:
-            f = {a: 1.0 for a in atoms}
-        core = [a for a in atoms if f[a] >= CORE_MIN]
-        if not core:
-            core = [max(atoms, key=lambda a: (f[a], dv(a), a))]   # every cluster has a name: its most-together atom
-        fmax = max(f[a] for a in core)
-        lead = [a for a in core if f[a] >= fmax - 1.0 / max(1, n) - 1e-12]
-        name = max(lead, key=lambda a: (dv(a), a))
-        together = []
-        for fr in frames:
-            by = {}
-            for a in core:
-                c = fr.get(a)
-                if c is not None:
-                    by[c] = by.get(c, 0) + 1
-            best = max(by.values()) if by else 0
-            together.append(best * 2 >= len(core))
-        persist = (sum(1 for t in together if t) / float(n)) if n else 0.0
-        run = 0
-        for ok in together:
-            if not ok:
-                break
-            run += 1
-        names[nid] = {"name": name, "core": sorted(core), "f": {a: round(f[a], 3) for a in atoms}, "persist": round(persist, 3),
-                      "sinceIdx": wb - max(0, run - 1) * step, "run": run}
-    out = {"wa": wa, "wb": wb, "frames": n, "step": step, "coreMin": CORE_MIN, "names": names}
-    if DISK_CACHE:
-        try:
-            CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = fpath.with_suffix(".tmp")
-            tmp.write_text(json.dumps(out), encoding="utf-8")
-            os.replace(tmp, fpath)
-        except Exception:
-            pass
-    _CNAMES[key] = out
+        out[nid] = {"own": lead(own.get(nid) or []), "all": lead(atoms)}
+    if len(_LEADERS) >= 16:
+        _LEADERS.pop(next(iter(_LEADERS)))
+    _LEADERS[key] = out
     return out
 
 

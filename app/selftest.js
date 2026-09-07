@@ -1623,57 +1623,53 @@
         "controls conjured=" + okCtl + " · " + notes.join(" · "));
   });
 
-  // cluster (one circle's own atoms) over the last weekly frames; both panes draw the served name, the medoid only until it
-  // lands, and the legend says which. Asserts: the names land for the map's window; every name is one of its cluster's own
-  // atoms, cores are subsets, persistence in [0, 1]; under all clusters every box's name is the served one; the pane's rings
-  // and dots carry the served names for ITS window; the hover text carries the counts; the legend says "identities over".
-  await step("cluster identity: served names on both panes, each a member of its own cluster, counts in hover", async () => {
-    const wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasCm = _dockOpen.comove, wasCU = $("cmUniverse").value;
+  // the clustering window, read off the served tree - presentational, a function of the frame alone (no naming fetch, no hold),
+  // never a member who is not in it. Asserts: every all-clusters box is named by one of its own atoms and by the served own leader;
+  // the tree view's mass headers carry the served all leader and it sits inside the box; the pane's rings carry the all leader for
+  // their window; hover says the leader and its dollars; the legend says leaders; the names do not change with the step.
+  await step("cluster names are leaders: the largest-volume member, served with the tree, on both panes, step-independent", async () => {
+    const wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasCm = _dockOpen.comove, wasCU = $("cmUniverse").value, wasSt = $("step").value;
     const dockWas = { ..._dockOpen }, panelWas = panelOpen;
     for (const dk of Object.keys(_dockOpen)) { if (dk !== "map") { _dockOpen[dk] = false; } }
     panelOpen = false; _dockKey = "";
-    let notes = [], okLand = false, okOwn = false, okMap = false, okPane = false, okHover = false, okLeg = false, okStep = false;
+    let notes = [], okFlat = false, okTree = false, okPane = false, okHover = false, okLeg = false, okStep = false;
     try {
       $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 400000); paint();
-      const wm = comoveWindow("map");
-      const st0 = +$("step").value || 1;
-      okLand = await until(() => !!cluIdent(wm.wa, wm.wb, "sp500", st0), 400000); paint();   // up to 26 trees on a cold server (each cached after)
-      const e = cluIdent(wm.wa, wm.wb, "sp500", st0), ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, "sp500")];
+      await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent), 120000); paint();
+      const wm = comoveWindow("map"), ent = _cmwS.map[_cmwS.key(wm.wa, wm.wb, undefined, "sp500")];
       const own = {}; const walk = (nd, d2) => { if (d2 >= 1) { own[nd.id] = nd.atoms || []; } for (const c2 of (nd.children || [])) { walk(c2, d2 + 1); } }; if (ent && ent.root) { walk(ent.root, 0); }
-      const recs = e ? Object.entries(e.names) : [];
-      okOwn = recs.length > 10 && recs.every(([nid, r]) => (own[nid] || []).includes(r.name) && r.core.every(t2 => (own[nid] || []).includes(t2)) && r.persist >= 0 && r.persist <= 1);
-      const top = (() => { const lv = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = lv.length ? lv[0].ancestors().pop() : null; return rootD ? rootD.children : []; })();
-      const boxes = top.filter(c => c.data.own);
-      okMap = boxes.length > 10 && boxes.every(c => e && e.names[c.data.id] && c.data.name === e.names[c.data.id].name);
-      const hov = boxes.length ? cluHover(boxes[0].data.nd, wm.wa, wm.wb, "sp500", st0) : "";
-      okHover = /core \d+ of \d+ \(.*\), together \d+ of \d+ steps of /.test(hov);
-      okLeg = /names: identities over \d+ frames, .+ apart/.test($("legClu").textContent);
-      // session apart lands for the same window, says step 1, and its runs reach back at most 25 sessions
-      const stWas = $("step").value; $("step").value = "1"; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      const okDaily = await until(() => !!cluIdent(wm.wa, wm.wb, "sp500", 1), 400000); paint();
-      const e1 = cluIdent(wm.wa, wm.wb, "sp500", 1);
-      okStep = okDaily && !!e1 && e1.step === 1 && e1.frames === 26 && Object.values(e1.names).every(r => r.sinceIdx >= wm.wb - 25 && r.sinceIdx <= wm.wb) && /1 day apart/.test($("legClu").textContent);
-      notes.push("frames follow the step: daily naming landed=" + okDaily + " step=" + (e1 && e1.step) + " frames=" + (e1 && e1.frames) + " legend says 1 day apart=" + /1 day apart/.test($("legClu").textContent));
-      $("step").value = stWas; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      notes.push(recs.length + " clusters named (" + (e ? e.frames : "?") + " frames) · names own=" + okOwn + " · map boxes carry them=" + okMap + " · hover '" + hov.slice(0, 60) + "'");
+      const topOf = () => { const lv = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = lv.length ? lv[0].ancestors().pop() : null; return rootD ? rootD.children : []; };
+      const boxes = topOf().filter(c => c.data.own);
+      okFlat = !!(ent && ent.leaders) && boxes.length > 10 && boxes.every(c => own[c.data.id].includes(c.data.name) && ent.leaders[c.data.id] && ent.leaders[c.data.id].own && c.data.name === ent.leaders[c.data.id].own.t);
+      const hov = boxes.length ? cluHover(boxes[0].data.nd, ent, "own") : "";
+      okHover = /leader [A-Z.\-]+ · \$[\d.,]+[TBM]? traded over the window/.test(hov);
+      okLeg = /names: leaders \(the largest dollar volume over the window\)/.test($("legClu").textContent);
+      const names0 = boxes.map(c => c.data.id + "=" + c.data.name).join();
+      $("step").value = wasSt === "1" ? "5" : "1"; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      okStep = topOf().filter(c => c.data.own).map(c => c.data.id + "=" + c.data.name).join() === names0;   // the cadence is not an input to a name
+      $("step").value = wasSt; $("step").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      notes.push(boxes.length + " boxes named by their own leader=" + okFlat + " · hover '" + hov.slice(0, 50) + "' · step-independent=" + okStep);
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent), 120000); paint();
+      const masses = topOf().filter(c => c.data.nd);
+      okTree = masses.length > 3 && masses.every(c => ent.leaders[c.data.id] && c.data.name === ent.leaders[c.data.id].all.t && c.leaves().some(L => L.data.row && L.data.row.s.t === c.data.name));   // a mass header = the all leader, and the leader sits inside the box
+      notes.push(masses.length + " mass headers = the all leader, inside their box=" + okTree);
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); paint();
-      const t1 = Date.now(); let paneOk = false;
-      while (Date.now() - t1 < 400000) { drawComoveView(); const e2 = _cmw && _cmw.tree ? cluIdent(_cmw.wa, _cmw.wb, _cmw.uni, paneStep()) : null; if (e2 && _cmw.vis && _cmw.vis.rings.length) { paneOk = _cmw.vis.rings.filter(r => r.it.nd && r.it.nd !== _cmw.tree.root && (r.it.nd.atoms || []).length).every(r => e2.names[r.vid] && r.nm === e2.names[r.vid].name); break; } /* the ROOT ring is never named: its own atoms are the "other" container, not a territory */ await new Promise(r => setTimeout(r, 500)); }
-      okPane = paneOk;
-      notes.push("pane rings carry the served names for their window=" + okPane);
+      const t1 = Date.now();
+      while (Date.now() - t1 < 120000) { drawComoveView(); const tr = _cmw && _cmw.tree; if (tr && tr.leaders && _cmw.vis && _cmw.vis.rings.length) { okPane = _cmw.vis.rings.filter(r => r.it.nd && r.it.nd !== tr.root).every(r => tr.leaders[r.vid] && r.nm === tr.leaders[r.vid].all.t); break; } await new Promise(r => setTimeout(r, 500)); }
+      notes.push("pane rings carry the all leader for their window=" + okPane);
     } catch (e3) { notes.push("THREW: " + (e3 && e3.message || e3)); }
     finally {
       if (_dockOpen.comove !== wasCm) { click($("dockComove")); }
       $("cmUniverse").value = wasCU; $("cmUniverse").dispatchEvent(new Event("input"));
       $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
+      $("step").value = wasSt; $("step").dispatchEvent(new Event("input", { bubbles: true }));
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     }
-    log(okLand && okOwn && okMap && okPane && okHover && okLeg && okStep, "cluster identity: served names on both panes, each a member of its own cluster, counts in hover",
-        "landed=" + okLand + " · " + notes.join(" · ") + " · legend=" + okLeg + " · frames follow the step=" + okStep);
+    log(okFlat && okTree && okPane && okHover && okLeg && okStep, "cluster names are leaders: the largest-volume member, served with the tree, on both panes, step-independent", notes.join(" · ") + " · legend=" + okLeg);
   });
 
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
