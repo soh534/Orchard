@@ -1658,7 +1658,7 @@
       const chains0 = new Map(boxes.map(c => [c.data.chain, c.data.name]));
       setOrder("chain"); paint();
       const slot0 = topOf().filter(c => c.data.own).map(c => c.data.chain);
-      _follow = { chain: boxes[0].data.chain, name: boxes[0].data.name, lastWb: wm.wb }; paint();
+      _follow = { nodeId: boxes[0].data.id, wb: wm.wb, name: boxes[0].data.name }; paint();
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
       $("step").value = "5"; $("step").dispatchEvent(new Event("input", { bubbles: true })); click($("fwd")); paint();
       await until(() => mapCluGate() === "ready" && /^all clusters/.test($("legClu").textContent) && comoveWindow("map").wb === wm.wb + 5 && /^\d+ stocks/.test($("status").textContent), 120000); paint();
