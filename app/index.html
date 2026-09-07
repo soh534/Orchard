@@ -294,9 +294,10 @@
   
   <div class="grp" id="orderGrp" style="display:none">
     <label>cluster order</label>
-    <select id="cluOrder" title="WHERE CLUSTERS SIT: a property of the clustering, never of the measure. CLUSTERING ORDER = the tree's own order the first time a cluster is seen, and the cluster keeps that place from frame to frame (its identity across frames); newborns take the places after the last; GICS order for sectors. ALPHABETICAL = by name (a renamed or newborn cluster moves to its letter). Runs at the grouping's scope: among the siblings inside each box in the cluster tree, across every cluster in all clusters.">
+    <select id="cluOrder" title="WHERE CLUSTERS SIT: a property of the clustering, never of the measure. CLUSTERING ORDER = the tree's own order the first time a cluster is seen, and the cluster keeps that place from frame to frame (its identity across frames); newborns take the places after the last; GICS order for sectors. ALPHABETICAL = by name (a renamed or newborn cluster moves to its letter). MEASURE = by the mean of the atoms' measure values, largest first (in the cluster tree a cluster is compared with its siblings, in all clusters every circle with every other). Runs at the grouping's scope: among the siblings inside each box in the cluster tree, across every cluster in all clusters.">
       <option value="tree" selected>clustering order</option>
       <option value="alpha">alphabetical</option>
+      <option value="measure">measure</option>
     </select>
   </div>
   <div class="grp" id="unheldGrp" style="display:none">
@@ -5497,8 +5498,10 @@ function render() {
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
   // comparability dies — area = share among siblings at each level.
   const cluAlpha = $("cluOrder").value === "alpha" && (gmode === "sector" || gmode === "tree" || gmode === "flat");
-  if (!["tree", "alpha"].includes($("cluOrder").value)) { $("cluOrder").value = "tree"; }   // a saved "continuity" (the short-lived third option, 2026-09-07) is clustering order now
-  const cluChainOrd = $("cluOrder").value !== "alpha" && (gmode === "tree" || gmode === "flat");
+  if (!["tree", "alpha", "measure"].includes($("cluOrder").value)) { $("cluOrder").value = "tree"; }   // a saved "continuity" (the short-lived third option, 2026-09-07) is clustering order now
+  const cluMeasure = $("cluOrder").value === "measure" && (gmode === "sector" || gmode === "tree" || gmode === "flat");
+  const aggOf = n => { if (n.__agg === undefined) { const vals = n.leaves().filter(L => L.data && L.data.row && L.data.row.sz != null && isFinite(L.data.row.sz)).map(L => L.data.row.sz); n.__agg = vals.length ? d3.mean(vals) : null; } return n.__agg; };
+  const cluChainOrd = $("cluOrder").value === "tree" && (gmode === "tree" || gmode === "flat");
   if (cluChainOrd) {                               // slots are given in the tree's own order at first sight and never reassigned - a box moves only when the structure moved
     const seen = []; const walk3 = (nd) => { for (const c2 of (nd.children || [])) { seen.push(c2); walk3(c2); } }; if (mT && mT.tree) { walk3(mT.tree.root); }
     for (const nd of seen) { const ch = cluChain(nd, mT.tree); if (ch && !_chainSlot.has(ch)) { _chainSlot.set(ch, _chainSlot.size); } }
@@ -5512,6 +5515,7 @@ function render() {
       if (!!A.container !== !!B.container) { return A.container ? 1 : -1; }   // the containers ("other", "not in the tree") sit LAST among their siblings
       if (!!A.flat !== !!B.flat) { return A.flat ? 1 : -1; }                   // a node's own loose atoms sit last in its box, after its sub-masses
       if (cluAlpha && !A.container && !A.flat) { return String(A.name).localeCompare(String(B.name)); }
+      if (cluMeasure && !A.container && !A.flat) { const x = aggOf(a), y = aggOf(b); if (x != null || y != null) { return x == null ? 1 : y == null ? -1 : y - x; } }   // MEASURE: the mean of the atoms' values, largest first, the valueless last
       if (cluChainOrd && !A.container && !A.flat && A.chain && B.chain) { return (_chainSlot.get(A.chain) ?? 1e9) - (_chainSlot.get(B.chain) ?? 1e9); }   // CONTINUITY: by the lineage's slot   // ALPHABETICAL: by identity name - a cluster keeps its neighbourhood from frame to frame
       if (A.ord != null && B.ord != null) { return A.ord - B.ord; }             // CLUSTERING ORDER: as the server lists the siblings (ego: strongest band first; sectors: GICS order)
       return b.value - a.value;
@@ -5711,7 +5715,7 @@ function render() {
       el.textContent = _mapTree.lastErr ? "clusters: " + _mapTree.lastErr : "clusters: computing the tree on the server…";   // an errored fetch says so — never "computing" forever
     } else if (_mapSub && mT) {
       el.style.display = ""; el.style.color = "";
-      el.textContent = (gmode === "flat" ? "all clusters · " + (mT.wlbl || "") + " · " + root.children.filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : "clusters · " + (mT.wlbl || "") + " · " + (mT.tree.root.children || []).length + " masses at the root · raw at the root, residual within") + (cluAlpha ? " · alphabetical" : " · clustering order") + " · names: by continuity (a lineage keeps its name while the bearer stays; a newborn takes its largest market cap)" + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "") + (unheldN ? " · " + unheldN + " name" + (unheldN === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + ($("mapUnheld").checked ? "" : " \u00b7 hidden by the checkbox") : "") + ((_mfz && i < _mfz.wb) ? " · IN-SAMPLE: the cursor is before the freeze date, so these colours lie inside the clustering window - not a forward test" : "");   // the tree's own statement of what is drawn - and how much of it the room could open
+      el.textContent = (gmode === "flat" ? "all clusters · " + (mT.wlbl || "") + " · " + root.children.filter(c2 => c2.data.own).length + " circles with atoms of their own, every name once" : "clusters · " + (mT.wlbl || "") + " · " + (mT.tree.root.children || []).length + " masses at the root · raw at the root, residual within") + (cluAlpha ? " · alphabetical" : cluMeasure ? " · by " + sizeM.label + " (mean of the atoms)" : " · clustering order") + " · names: by continuity (a lineage keeps its name while the bearer stays; a newborn takes its largest market cap)" + (collapsed.size ? " · " + collapsed.size + " mass" + (collapsed.size === 1 ? "" : "es") + " too small to open at this pane size" : "") + (unheldN ? " · " + unheldN + " name" + (unheldN === 1 ? "" : "s") + " not in the tree this window (a member on too few of its sessions to be measured)" + ($("mapUnheld").checked ? "" : " \u00b7 hidden by the checkbox") : "") + ((_mfz && i < _mfz.wb) ? " · IN-SAMPLE: the cursor is before the freeze date, so these colours lie inside the clustering window - not a forward test" : "");   // the tree's own statement of what is drawn - and how much of it the room could open
     } else { el.style.display = "none"; }
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
