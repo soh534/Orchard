@@ -5640,7 +5640,7 @@ function render() {
   const secG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth === 1)).join("text")   // depth-1 headers: sectors, or the tree's top masses
      .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
      .style("cursor", d => d.data.container ? null : "pointer")
-     .on("click", (e, d) => { if (e.shiftKey && d.data.chain) { followToggle(d); } else { hdrAvg(d); } });
+     .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
   secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : d.data.name + (d.data.own ? " — a circle of the tree, its own " + (d.data.nd.atoms || []).length + " atoms (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + _cmwCnt(d.data.nd) + " atoms)" : "") + (d.data.nd && (d.data.nd.atoms || []).length ? cluHover(d.data.nd, mT.tree, d.data.own ? "own" : "all") : "") + " — click: chart the group's equal-weight average (⌀)");
   let bareHdrs = 0;                              // headers clipLabels had to empty ENTIRELY - the naming law's yield, counted where the yielding happens
   const clipLabels = sel => {
@@ -5696,7 +5696,7 @@ function render() {
   { const subG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth >= 2)).join("text")   // deeper headers: the tree's sub-masses, dimmer and smaller with depth
        .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", "#8a93a0")
        .style("cursor", "pointer")
-       .on("click", (e, d) => { if (e.shiftKey && d.data.chain) { followToggle(d); } else { hdrAvg(d); } });
+       .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
     subG.append("tspan").text(d => d.data.name);
     subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(gsAgg(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, gsAgg(d)));   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
@@ -5747,21 +5747,31 @@ function render() {
        .attr("stroke", "#0d0f12").attr("stroke-width", 0.6)
        .on("mousemove", (e, d) => { tip.innerHTML = `<b>${d.data.name}</b> &middot; a mass of the tree, ${d.data.nd ? _cmwCnt(d.data.nd) : "?"} atoms<br><span class="muted">too small to open at this pane size (${Math.round(d.x1 - d.x0)}×${Math.round(d.y1 - d.y0)}px) — widen the pane or use EVEN to see inside</span><br>${colorM.label}: ${(v2 => v2 == null ? "—" : fmt(colorKey, v2))(gsAgg(d))}`; placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
-       .on("click", (e, d) => { if (e.shiftKey && d.data.chain) { followToggle(d); } else { hdrAvg(d); } });
+       .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
     nodeG.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")
        .attr("x", 3).attr("y", d => Math.min(12, (d.y1 - d.y0) - 2)).attr("font-size", d => Math.max(7, Math.min(10, (d.x1 - d.x0) / 4)))
        .attr("fill", d => { const v2 = gsAgg(d); return textColor(v2 == null ? "#3a3f47" : color(v2)); })
        .text(d => d.data.name).style("pointer-events", "none");
   }
   if (slide) { leaf.select("rect").filter(d => !!prevPos.get("t:" + d.data.row.s.t)).transition().duration(350).attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0)); }
-  if (_follow) {                                   // FOLLOW: the box carrying the followed chain is outlined every frame; absent -> "lost", with the last frame it was seen in
-    const hit = root.descendants().find(d => d.data && d.data.chain === _follow.chain);
+  if (_follow && mT) {                             // FOLLOW: carried forward through the served match, then outlined
+    let how = "";
+    if (mT.wb !== _follow.wb) {                    // a new frame: where did the followed node go?
+      const tr = mT.tree, lin = tr.lineage || {}, evs = tr.events || {};
+      if (tr.prevWb === _follow.wb) {              // the frame shown before is the one it was followed in: the match applies
+        const cont = Object.keys(lin).find(cid => lin[cid] === _follow.nodeId);
+        const absorbedBy = cont ? null : Object.keys(evs).find(cid => (evs[cid].absorbed || []).includes(_follow.nodeId));
+        if (cont) { _follow.nodeId = cont; _follow.wb = mT.wb; }
+        else if (absorbedBy) { _follow.nodeId = absorbedBy; _follow.wb = mT.wb; how = " (merged into it this frame)"; }
+      }
+    }
+    const hit = mT.wb === _follow.wb ? root.descendants().find(d => d.data && d.data.id === _follow.nodeId && d.data.nd) : null;
     if (hit) {
-      _follow.lastWb = mT ? mT.wb : _follow.lastWb; _follow.name = hit.data.name;
+      _follow.name = hit.data.name;
       svg.append("rect").attr("class", "followbox").attr("x", hit.x0).attr("y", hit.y0).attr("width", Math.max(0, hit.x1 - hit.x0)).attr("height", Math.max(0, hit.y1 - hit.y0))
          .attr("fill", "none").attr("stroke", "#ffd166").attr("stroke-width", 2.5).attr("pointer-events", "none");
-      if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + hit.data.name + "'s cluster (shift+click its header to stop)"; }
-    } else if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + _follow.name + ": LOST this frame (last seen " + (dates[_follow.lastWb] || "?") + "; the lineage is not in this tree)"; }
+      if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + hit.data.name + "'s cluster" + how + " (shift+click its header to stop)"; }
+    } else if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + _follow.name + ": LOST this frame (last seen " + (dates[_follow.wb] || "?") + (mT.wb !== _follow.wb && mT.tree.prevWb !== _follow.wb ? "; this frame was not matched against that one - step back to it and forward again" : "; no node continues it or absorbed it") + ")"; }
   }
   if (_bandMark) {                                 // the bands readout's EXTREME cohorts, faintly ON the map: top 20% = a light veil + solid hairline, bottom 20% = a dark veil + dashed hairline (the three interior bands stay unmarked — five veil shades would bury the color metric). Opacities stay whisper-quiet so the color METRIC's reading barely shifts; membership comes from the readout's own sort (one source). pointer-events none: the fill rect keeps the tooltip and click
     leaf.filter(d => _bandMark.top.has(d.data.row.s.t)).append("rect")
@@ -6229,8 +6239,8 @@ function highlight() {
   pickName(q, where);
 }
 function followToggle(d) {                         // shift+click on a header: follow this lineage, or stop following it
-  if (_follow && _follow.chain === d.data.chain) { _follow = null; }
-  else { _follow = { chain: d.data.chain, name: d.data.name, lastWb: _mapTree.key ? _mapTree.wb : null }; }
+  if (_follow && _follow.nodeId === d.data.id && _follow.wb === _mapTree.wb) { _follow = null; }
+  else { _follow = { nodeId: d.data.id, wb: _mapTree.wb, name: d.data.name }; }
   _stockKey = ""; render();
 }
 function pulseBox(q) {

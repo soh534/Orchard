@@ -624,7 +624,19 @@ def _selftest():
         cluster_names(U, 3, N - 1) is n2)
     ev = world_events(U, 3, N - 1, N - 4)
     chk("events: the continued circle says continues (its predecessor, the shared count), not born",
-        ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"])
+        ev[abc2]["prev"] == abc1 and ev[abc2]["shared"] >= 3 and not ev[abc2]["merged"] and ev[abc2]["absorbed"] == [])
+    # against its neighbour, the matched circle's chain RESOLVES to the older lineage's id - and the neighbour, served against
+    # it, agrees. Nothing in the registry's names changes.
+    _NAMES.clear(); _CHAIN_ALIAS.clear()
+    s1 = cluster_names(U, 6, N - 1)                  # a scrub lands here first: fresh chains
+    own_s = _wt_own(world_tree(U, 6, N - 1)["root"]); abcS = next(nid for nid, at in own_s.items() if {"A", "B", "C"} <= set(at))
+    s0 = cluster_names(U, 0, N - 7)                  # its neighbour, reached later, also fresh
+    own_0 = _wt_own(world_tree(U, 0, N - 7)["root"]); abc0 = next(nid for nid, at in own_0.items() if {"A", "B", "C"} <= set(at))
+    chk("seam: two windows reached independently carry two chains for one circle", s1[abcS]["chain"] != s0[abc0]["chain"])
+    r1 = cluster_names_resolved(U, 6, N - 1, prev_wb=N - 7)
+    r0 = cluster_names_resolved(U, 0, N - 7, prev_wb=N - 1)
+    chk("seam: served against each other, both resolve the circle to ONE chain, the older lineage's (born at the earlier window); the names are untouched",
+        r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["own"] == s1[abcS]["own"] and r0[abc0]["own"] == s0[abc0]["own"])
     # (1a3) ONE BUILD PER KEY (2026-09-06): threads asking the same tree at once build its root once and share one object; a
     # metric with no territory meaning never builds a tree at all
     import threading as _th
@@ -1274,9 +1286,89 @@ def world_events(U, wa, wb, prev_wb):
         pid = match.get(cid)
         ev = {"prev": pid, "shared": shared.get((cid, pid), 0) if pid else 0, "ofCur": len(cur[cid]), "ofPrev": len(prev[pid]) if pid else 0}
         ev["split"] = bool(pid) and any(c2 != cid and best_c.get(c2) == pid for c2 in cur)
-        ev["merged"] = any(p2 != pid and best_p.get(p2) == cid for p2 in prev)
+        ev["absorbed"] = [p2 for p2 in prev if p2 != pid and best_p.get(p2) == cid]   # the previous nodes whose largest overlap is me without my choosing them: they ended in me (a merge) - the follow rides this
+        ev["merged"] = bool(ev["absorbed"])
         out[cid] = ev
     return out
+
+
+_CHAIN_ALIAS = {}
+
+
+def _chain_alias_key(U, L):
+    return _u_key(U) + "|chains1|" + str(L)
+
+
+def _chain_aliases(U, L):
+    """{younger chain id: older chain id} for this universe + window length (memory + disk)."""
+    key = _chain_alias_key(U, L)
+    hit = _CHAIN_ALIAS.get(key)
+    if hit is not None:
+        return hit
+    out = {}
+    fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+    if DISK_CACHE and fpath.exists():
+        try:
+            out = json.loads(fpath.read_text(encoding="utf-8"))
+        except Exception:
+            out = {}
+    _CHAIN_ALIAS[key] = out
+    return out
+
+
+def _chain_save(U, L):
+    if not DISK_CACHE:
+        return
+    key = _chain_alias_key(U, L)
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
+        tmp = fpath.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_CHAIN_ALIAS.get(key) or {}), encoding="utf-8")
+        os.replace(tmp, fpath)
+    except Exception:
+        pass
+
+
+def _chain_resolve(alias, ch):
+    seen = 0
+    while ch in alias and seen < 1000:
+        ch = alias[ch]
+        seen += 1
+    return ch
+
+
+def _chain_birth(ch):
+    try:
+        return int(str(ch).split(":", 1)[0])
+    except Exception:
+        return 1 << 30
+
+
+def cluster_names_resolved(U, wa, wb, prev_wb=None):
+    """The registry's names for [wa..wb] with every chain RESOLVED through the aliases - and, when prev_wb's registry exists, the
+    two windows RECONCILED first: matched nodes carrying two different chains alias the younger (born later) to the older, so
+    a lineage reached from two directions ends up with one id (the seam a follow fell through, 2026-09-07)."""
+    raw = cluster_names(U, wa, wb, prev_wb)
+    L = wb - wa
+    alias = _chain_aliases(U, L)
+    if prev_wb is not None and prev_wb != wb and 0 <= prev_wb - L < prev_wb < len(U["dates"]):
+        pkey = _struct_key(U, prev_wb - L, prev_wb) + "|names1|" + LEADER_RULE
+        prev_names = _NAMES.get(pkey)
+        if prev_names:
+            changed = False
+            for cid, pid in world_lineage(U, wa, wb, prev_wb).items():
+                a, b = raw.get(cid), prev_names.get(pid)
+                if not a or not b:
+                    continue
+                ca, cb = _chain_resolve(alias, a["chain"]), _chain_resolve(alias, b["chain"])
+                if ca != cb:
+                    young, old = (ca, cb) if (_chain_birth(ca), ca) > (_chain_birth(cb), cb) else (cb, ca)
+                    alias[young] = old
+                    changed = True
+            if changed:
+                _chain_save(U, L)
+    return {nid: dict(r, chain=_chain_resolve(alias, r["chain"])) for nid, r in raw.items()}
 
 
 def _nodes_of(root):

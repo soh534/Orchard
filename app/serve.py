@@ -925,7 +925,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = dict(out, lineage=_cmv.world_lineage(U, wa_, wb_, int(prev)), prevWb=int(prev))   # a shallow copy: the cached tree object is never mutated
                 import dataset_query as _dq
                 pw = int(prev) if prev.isdigit() else None
-                out = dict(out, macro=_dq.MACRO_FAMILY, names=_cmv.cluster_names(U, wa_, wb_, pw), events=(_cmv.world_events(U, wa_, wb_, pw) if pw is not None else {}))
+                out = dict(out, macro=_dq.MACRO_FAMILY, names=_cmv.cluster_names_resolved(U, wa_, wb_, pw), events=(_cmv.world_events(U, wa_, wb_, pw) if pw is not None else {}))
                 self._reply(json.dumps(out).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
