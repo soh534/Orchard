@@ -715,7 +715,7 @@ const METRICS = {
   price:     { label: "Price", signed: false, winFree: true },
   dollarvol: { label: "Dollar volume (window)", signed: false },
   dvspike: { label: "$vol spike (loudest day)", signed: false },   // the List screen's exact quantity (derivations._peak_of), served as a size metric: the window's loudest day's $ volume vs the name's own prior-20-day median. The GREEN screen's definition is untouched — greenness stays the screen's business
-  align: { label: "Spectrum alignment (window = max period)", signed: false },
+  align: { label: "Spectrum alignment (window = max period)", signed: false, zeroOk: true },
   alignvel: { label: "Alignment slope (day over day; window = max period)", signed: true },
   alignacc: { label: "Alignment concavity (day vs prior day; window = max period)", signed: true },   // today's change minus yesterday's — the instantaneous second difference; positive = the curve bending upward
   cmf:       { label: "Money flow (CMF, window)", signed: true },
@@ -5220,7 +5220,7 @@ function render() {
         const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's live P/E value for the label — never recomputed on the client
         if (sizeKey === "pe") { sz = sz ? sz.v : null; }
         if (colorKey === "pe") { cl = cl ? cl.c : null; }
-        if (sz == null || sz <= 0 || cl == null) continue;
+        if (sz == null || cl == null || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;   // the same law as the historical frame: equal tiles draw every valued name; area drops a non-positive unsigned value unless zero is declared real
         rows.push({ s, sz, cl, peV });
       }
     }
@@ -5242,7 +5242,7 @@ function render() {
         const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's P/E value for the label (captured before cl is narrowed to its color) — the client never recomputes px/eps
         if (sizeKey === "pe") { sz = sz ? sz.v : null; }          // pe serves {v,c}: value = v, color = the sector-relative log-ratio c
         if (colorKey === "pe") { cl = cl ? cl.c : null; }
-        if (sz == null || (sz <= 0 && !sizeM.signed && !sizeM.zeroOk) || cl == null) continue;   // null never draws; non-positive drops only for UNSIGNED metrics (no $ volume = no tile) UNLESS the metric declares zero a REAL value (zeroOk: leader age 0 = "not a leader", a fact). A SIGNED size (rs vs crowd, slope, concavity) draws its FULL range — the min-max area remap handles it (most negative = smallest tile); dropping the negative half made the map lie about the market (found 2026-08-26 when alignment slope drew 154 of ~480)
+        if (sz == null || cl == null || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;
         rows.push({ s, sz, cl, peV });
       }
       if (colorKey === "pe") {                                    // recover per-sector median P/E from the served {v,c}: med = v / 2^c (exact for every member) — presentation algebra on served data, the labels need it

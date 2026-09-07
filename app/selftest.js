@@ -1816,6 +1816,31 @@
   // scrubbed map is exactly the ÷cluster badge mistake), and under "co-move weight" the AREA RATIO
   // equals the WEIGHT RATIO (the min-max normalisation every other metric uses would stretch any band
   // onto 100:1 — dramatic and false for a metric whose point is "this is the share being subtracted").
+  // lost most of their names - a 0 alignment (no EMA pair bullish, a sell-off's fact) was treated as "no tile" - and the survivors'
+  // tiles ballooned). Law: under equal tiles a zero or a negative is a rank, never a missing tile; the drawn count equals the names
+  // with both a measure and a colour value. Alignment also declares zero a real value, so the area mode keeps them too.
+  await step("equal tiles draw every valued name: a zero measure is a rank, not a missing tile", async () => {
+    const wasSize = $("sizeMetric").value, wasRank = rankOn();
+    let okEq = false, okArea = false, note = "";
+    try {
+      $("sizeMetric").value = "align"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setRank(true); paint();
+      await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10, 60000); paint();
+      const i = +$("slider").value, mem = (setMembers($("mapUniverse").value, i) || stocks).map(s => s.t);
+      const sz = deriveGet("align", $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, i, +$("tileWindow").value || 21, "size", 0) || {};
+      const co = +$("colorOffset").value, cl = deriveGet($("colorMetric").value, $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, i + Math.max(0, co), Math.abs(co) || 21, "color", 0) || {};
+      const has = (m, t) => { const v = m[t]; return v != null && (typeof v === "number" ? isFinite(v) : v.v != null); };
+      const valued = mem.filter(t => has(sz, t) && has(cl, t)), zeros = valued.filter(t => sz[t] === 0).length;
+      const drawn = +($("status").textContent.match(/^(\d+) stocks/) || [0, 0])[1];
+      okEq = valued.length > 0 && drawn === valued.length;
+      setRank(false); paint(); await until(() => /^\d+ stocks/.test($("status").textContent), 30000); paint();
+      const drawnA = +($("status").textContent.match(/^(\d+) stocks/) || [0, 0])[1];
+      okArea = drawnA === valued.length;                // zeroOk: the area mode keeps the zeros too
+      note = "valued " + valued.length + " (zeros " + zeros + ") · drawn equal " + drawn + " · drawn area " + drawnA;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("sizeMetric").value = wasSize; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setRank(wasRank); paint(); }
+    log(okEq && okArea, "equal tiles draw every valued name: a zero measure is a rank, not a missing tile", note);
+  });
+
   // view... i prefer the treemap's old way but i want the tiles to be the same size more or less").
   // Nested squarify territories, each block an internal grid, a feedback pass bending block weights until
   // cell areas agree map-wide. The contract: EXACTLY uniform within each block, uniform ACROSS blocks
