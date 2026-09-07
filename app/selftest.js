@@ -1592,20 +1592,21 @@
       const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean);
       const drawn = new Map(); let dup = 0, deepest = 0;
       for (const d of leaves) { deepest = Math.max(deepest, d.depth); for (const t2 of (d.data.row ? [d.data.row.s.t] : d.leaves().filter(L => L.data.row).map(L => L.data.row.s.t))) { if (drawn.has(t2)) { dup += 1; } drawn.set(t2, 1); } }
-      top = topOf();
+      _chainSlot.clear(); paint(); top = topOf();   // clustering order across frames = a lineage's first-seen slot: seed the slots from THIS frame, so the order is the tree's own (the 2026-09-08 fold)
       const boxes = top.filter(c => c.data.own), nodesWithOwn = walkOrder.length;
       let boxOk = 0; for (const c of boxes) { const tiles = c.leaves().filter(L => L.data.row).map(L => L.data.row.s.t).sort().join(); if (tiles === (own[c.data.id] || []).slice().sort().join()) { boxOk += 1; } }
       okFlat = boxes.length === nodesWithOwn && deepest === 2 && top.slice(-1)[0].data.container;   // every circle with atoms of its own is a box, nothing nests, the containers sit last
       okOwn = boxOk === boxes.length;                                              // each box holds exactly its circle's own atoms
       okOnce = drawn.size === sec.size && dup === 0 && [...sec].every(t2 => drawn.has(t2));   // every name once, the universe conserved
-      okTreeOrder = boxes.map(c => c.data.id).join() === walkOrder.join();         // CLUSTERING ORDER: the boxes are the tree read depth-first
+      okTreeOrder = boxes.map(c => c.data.id).join() === walkOrder.join();         // CLUSTERING ORDER: the boxes are the tree read depth-first (at first sight; a lineage then keeps its slot)
+      paint(); okTreeOrder = okTreeOrder && topOf().filter(c => c.data.own).map(c => c.data.id).join() === walkOrder.join();   // and a repaint keeps it
       okArea = boxes.every(c => c.data.scoreV === undefined);   // a box is what it contains: no score is ever attached to a group (node.value itself is re-weighted by the padding-correction pass after layout, so it is not the law here - the 2026-09-05 lesson)
       setOrder("alpha"); paint(); top = topOf(); okAlpha = alphaOk(top.filter(c => c.data.own).map(c => c.data.name)) && /alphabetical/.test($("legClu").textContent);
       setOrder("tree");
       notes.push(boxes.length + " boxes = " + nodesWithOwn + " circles with own atoms · own atoms exact " + boxOk + "/" + boxes.length + " · " + drawn.size + " names once (dup " + dup + ", depth " + deepest + ") · clustering order = the tree read depth-first=" + okTreeOrder + " · alphabetical=" + okAlpha + " · areas = contents=" + okArea);
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("text.sub-label").length > 0, 400000); paint();
-      top = topOf(); const rootKids = (ent && ent.root && ent.root.children || []).map(c2 => c2.id);
+      _chainSlot.clear(); paint(); top = topOf(); const rootKids = (ent && ent.root && ent.root.children || []).map(c2 => c2.id);
       const treeIds = top.filter(c => c.data.nd).map(c => c.data.id);
       const treeOrder = treeIds.join() === rootKids.filter(id2 => treeIds.includes(id2)).join();   // the root's masses in the server's order
       const inner = top.find(c => c.data.nd && c.children && c.children.length > 1 && c.children.some(k => k.data.flat));
@@ -1656,7 +1657,6 @@
       // CONTINUITY across one weekly step: the boxes matched to the previous frame keep their name and chain; under the continuity
       // order a kept lineage keeps its slot; FOLLOW outlines the followed chain on the next frame too
       const chains0 = new Map(boxes.map(c => [c.data.chain, c.data.name]));
-      setOrder("chain"); paint();
       const slot0 = topOf().filter(c => c.data.own).map(c => c.data.chain);
       _follow = { nodeId: boxes[0].data.id, wb: wm.wb, name: boxes[0].data.name }; paint();
       const okFollow0 = !!$("map").querySelector("rect.followbox") && /following /.test($("status").textContent);
