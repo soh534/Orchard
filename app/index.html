@@ -6230,7 +6230,7 @@ function highlight() {
 }
 function followToggle(d) {                         // shift+click on a header: follow this lineage, or stop following it
   if (_follow && _follow.chain === d.data.chain) { _follow = null; }
-  else { _follow = { chain: d.data.chain, name: d.data.name, lastWb: mT ? mT.wb : null }; }
+  else { _follow = { chain: d.data.chain, name: d.data.name, lastWb: _mapTree.key ? _mapTree.wb : null }; }
   _stockKey = ""; render();
 }
 function pulseBox(q) {
