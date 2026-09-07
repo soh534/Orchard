@@ -1570,7 +1570,7 @@
     const topOf = () => { const leaves = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean); const rootD = leaves.length ? leaves[0].ancestors().pop() : null; return rootD ? (rootD.children || []) : []; };
     const nonDec = arr => arr.every((v, k) => k === 0 || v >= arr[k - 1]);
     const alphaOk = names => names.every((v, k) => k === 0 || String(names[k - 1]).localeCompare(String(v)) <= 0);
-    let notes = [], okCtl = true, okFlat = false, okOwn = false, okOnce = false, okTreeOrder = false, okAlpha = false, okTreeView = false, okSec = false, okArea = false;
+    let notes = [], okCtl = true, okFlat = false, okOwn = false, okOnce = false, okTreeOrder = false, okAlpha = false, okTreeView = false, okSec = false, okArea = false, okMeasure = false;
     try {
       setRank(false); setOrder("tree");
       for (const [g, want] of [["none", false], ["ego", false], ["sector", true], ["tree", true], ["flat", true]]) {   // the conjuring law: cluster order exists where there are clusters to place
@@ -1602,6 +1602,10 @@
       paint(); okTreeOrder = okTreeOrder && topOf().filter(c => c.data.own).map(c => c.data.id).join() === walkOrder.join();   // and a repaint keeps it
       okArea = boxes.every(c => c.data.scoreV === undefined);   // a box is what it contains: no score is ever attached to a group (node.value itself is re-weighted by the padding-correction pass after layout, so it is not the law here - the 2026-09-05 lesson)
       setOrder("alpha"); paint(); top = topOf(); okAlpha = alphaOk(top.filter(c => c.data.own).map(c => c.data.name)) && /alphabetical/.test($("legClu").textContent);
+      const meanOf = c => { const v = c.leaves().filter(L => L.data.row && L.data.row.sz != null).map(L => L.data.row.sz); return v.length ? d3.mean(v) : -Infinity; };
+      const nonInc = arr => arr.every((v, k) => k === 0 || v <= arr[k - 1]);
+      setOrder("measure"); paint(); top = topOf();
+      okMeasure = nonInc(top.filter(c => c.data.own).map(meanOf)) && / · by /.test($("legClu").textContent);
       setOrder("tree");
       notes.push(boxes.length + " boxes = " + nodesWithOwn + " circles with own atoms · own atoms exact " + boxOk + "/" + boxes.length + " · " + drawn.size + " names once (dup " + dup + ", depth " + deepest + ") · clustering order = the tree read depth-first=" + okTreeOrder + " · alphabetical=" + okAlpha + " · areas = contents=" + okArea);
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
@@ -1611,6 +1615,9 @@
       const treeOrder = treeIds.join() === rootKids.filter(id2 => treeIds.includes(id2)).join();   // the root's masses in the server's order
       const inner = top.find(c => c.data.nd && c.children && c.children.length > 1 && c.children.some(k => k.data.flat));
       setOrder("alpha"); paint(); const top2 = topOf(); const treeAlpha = alphaOk(top2.filter(c => c.data.nd).map(c => c.data.name)); setOrder("tree"); paint();
+      setOrder("measure"); paint(); const top3 = topOf();   // in the cluster tree, siblings inside each box sit by their means, the root's masses too
+      const treeMeasure = nonInc(top3.filter(c => c.data.nd).map(meanOf)) && top3.filter(c => c.data.nd && c.children).every(c => nonInc(c.children.filter(k => k.data.nd && !k.data.flat && !k.data.container).map(meanOf)));
+      okMeasure = okMeasure && treeMeasure; setOrder("tree"); paint();
       okTreeView = treeOrder && treeAlpha && /clustering order/.test($("legClu").textContent) && (!inner || inner.children.slice(-1)[0].data.flat === true);
       notes.push("cluster tree: the server's order=" + treeOrder + ", alphabetical=" + treeAlpha + " · sectors: GICS order then alphabetical=" + okSec);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
@@ -1619,9 +1626,9 @@
       $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input"));
       Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; _stockKey = ""; paint();
     }
-    log(okCtl && okFlat && okOwn && okOnce && okTreeOrder && okAlpha && okArea && okTreeView && okSec,
+    log(okCtl && okFlat && okOwn && okOnce && okTreeOrder && okAlpha && okArea && okTreeView && okSec && okMeasure,
         "all clusters: every circle a box of its own atoms, every name once; cluster order: the tree's or alphabetical, at the grouping's scope",
-        "controls conjured=" + okCtl + " · " + notes.join(" · "));
+        "controls conjured=" + okCtl + " · measure order (means, largest first; siblings in the tree)=" + okMeasure + " · " + notes.join(" · "));
   });
 
   // the previously shown window's node keeps that name while the bearer is still inside, else its leader (the largest market cap
