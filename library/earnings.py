@@ -156,7 +156,7 @@ def _is_current(ticker):
         if newest is not None:
             import datetime as _d2
             age = (_d2.date.today() - _d2.date.fromisoformat(newest)).days
-            if age > 80 and time.time() - p.stat().st_mtime > 86400:
+            if age > 80 and fs.checked_older_than(EARN, ticker, 86400):   # throttled to once a day by the bookkeeping beside the fact (2026-09-08: the file's mtime no longer moves on an unchanged re-check)
                 return False
         return True
     except Exception:
@@ -224,6 +224,7 @@ def sweep(tickers, progress=None, abort_after=5):
                     break
         if progress is not None:
             progress(n, total, "earnings dates")
+    fs.flush_checked(EARN)                                 # the pass's bookkeeping lands once, beside the facts
     present = sum(1 for t in tickers if fact_file(EARN, t).exists())
     rep.update(present=present, missing=len(tickers) - present)
     return rep

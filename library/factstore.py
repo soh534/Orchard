@@ -26,6 +26,14 @@ is drawn, so no store may draw it differently.
 Every write is atomic (temp + os.replace) under a per-writer temp name - the server and a script may refresh
 the same name at the same moment - and every file name goes through paths.fact_file, which is case-safe
 (Polygon's lowercase class/warrant suffixes are distinct symbols that Windows would otherwise fold together).
+
+A FACT FILE MOVES ONLY WHEN THE FACT CHANGES (2026-09-08). A re-fetch that returns exactly what is stored leaves
+the file untouched - its mtime is the dataset's rebuild trigger (refresh.dataset_stale), and a stamp rewritten
+inside it rebuilt the whole dataset and orphaned every world tree on every daily re-check of a name whose next
+filing had not landed. WHEN a name was last checked is bookkeeping, and it lives BESIDE the facts: the folder's
+_checked.json ({ticker: stamp}), read by every staleness rule (checked_at / checked_older_than), written by the
+sweeps at their end (flush_checked) and every 200 checks in between. The index is built once from the records'
+own `fetched` stamps where it does not exist yet (the migration off stamps-inside-facts).
 """
 
 import datetime as dt
@@ -45,15 +53,138 @@ def _stamp(now=None):
     return (now or dt.datetime.now()).isoformat(timespec="seconds")
 
 
+CHECKED_INDEX = "_checked.json"                  # the folder's bookkeeping: {ticker: when last CHECKED} - beside the facts, never in them (no symbol carries "_")
+_CK = {}                                         # folder -> {"map", "mtime", "dirty"}: the index, loaded once per process
+_CK_LOCK = threading.Lock()
+_CK_FLUSH_EVERY = 200                            # unflushed checks before the index is written mid-sweep (a crash loses at most this many: re-checked next pass)
+
+
+def _ck_path(folder):
+    return folder / CHECKED_INDEX
+
+
+def _ck_disk(folder):
+    p = _ck_path(folder)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")), p.stat().st_mtime
+    except (OSError, ValueError):
+        return None, None
+
+
+def _ck_migrate(folder):
+    """No index yet: build it ONCE from the records' own `fetched` stamps (the migration off stamps-inside-facts)."""
+    m = {}
+    if folder.exists():
+        for name in os.listdir(folder):
+            if not name.endswith(".json") or name.startswith("_"):
+                continue
+            try:
+                st = json.loads((folder / name).read_text()).get("fetched")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if st:
+                m[fact_ticker(name)] = st
+    return m
+
+
+def _ck(folder):
+    """The folder's index: loaded once; re-read when another process wrote it (our unflushed entries win); built by
+    migration when it does not exist. Under _CK_LOCK."""
+    key = str(folder)
+    ent = _CK.get(key)
+    if ent is None:
+        m, disk_m = _ck_disk(folder)
+        if m is None:
+            m = _ck_migrate(folder)
+            ent = {"map": m, "mtime": None, "dirty": set(m)}
+            _CK[key] = ent
+            _ck_flush(folder)
+        else:
+            ent = {"map": m, "mtime": disk_m, "dirty": set()}
+            _CK[key] = ent
+        return ent
+    try:
+        disk_m = _ck_path(folder).stat().st_mtime
+    except OSError:
+        disk_m = None
+    if disk_m is not None and disk_m != ent["mtime"]:       # another process wrote the index: take it, keep our unflushed entries
+        m, disk_m2 = _ck_disk(folder)
+        if m is not None:
+            for t in ent["dirty"]:
+                m[t] = ent["map"].get(t)
+            ent["map"] = m
+            ent["mtime"] = disk_m2
+    return ent
+
+
+def _ck_flush(folder):
+    ent = _CK.get(str(folder))
+    if ent is None or not ent["dirty"]:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    p = _ck_path(folder)
+    tmp = p.with_name(f"{p.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(ent["map"]), encoding="utf-8")
+    os.replace(tmp, p)
+    ent["dirty"] = set()
+    try:
+        ent["mtime"] = p.stat().st_mtime
+    except OSError:
+        ent["mtime"] = None
+
+
+def checked_at(folder, ticker):
+    """When `ticker` was last checked against its source (ISO, naive local) - None if never."""
+    with _CK_LOCK:
+        return _ck(folder)["map"].get(ticker)
+
+
+def checked_older_than(folder, ticker, seconds, now=None):
+    """Is the last check older than `seconds`? Never checked counts as older."""
+    st = checked_at(folder, ticker)
+    if not st:
+        return True
+    try:
+        then = dt.datetime.fromisoformat(st)
+    except ValueError:
+        return True
+    if then.tzinfo is not None:
+        then = then.replace(tzinfo=None)
+    return ((now or dt.datetime.now()) - then).total_seconds() > seconds
+
+
+def note_checked(folder, ticker, now=None):
+    """Bookkeeping: `ticker` was checked now - beside the facts, never in them."""
+    with _CK_LOCK:
+        ent = _ck(folder)
+        ent["map"][ticker] = _stamp(now)
+        ent["dirty"].add(ticker)
+        if len(ent["dirty"]) >= _CK_FLUSH_EVERY:
+            _ck_flush(folder)
+
+
+def flush_checked(folder):
+    """Write the folder's index: a sweep at its end, a lone on-demand check at once."""
+    with _CK_LOCK:
+        _ck_flush(folder)
+
+
 def write(folder, ticker, payload, now=None):
-    """Store one name's record (a FACT or an ABSENCE), stamped, atomically. Returns the stored record."""
+    """Store one name's record (a FACT or an ABSENCE), stamped, atomically - ONLY IF THE FACT CHANGED. A re-fetch that
+    returns what is already stored leaves the file untouched (its mtime is the dataset's rebuild trigger) and moves only
+    the bookkeeping beside it. Returns the stored record."""
     rec = dict(payload)
     rec["fetched"] = _stamp(now)
+    cur = read(folder, ticker)
+    if cur is not None and {k: v for k, v in cur.items() if k != "fetched"} == {k: v for k, v in rec.items() if k != "fetched"}:
+        note_checked(folder, ticker, now)
+        return cur
     folder.mkdir(parents=True, exist_ok=True)
     f = fact_file(folder, ticker)
     tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(rec))
     os.replace(tmp, f)
+    note_checked(folder, ticker, now)
     return rec
 
 
@@ -91,7 +222,7 @@ def terminal(exc):
 def status(folder, expected):
     """EXPECTED - PRESENT = the work, for one store (cheap: file names only, never a read). An ABSENCE is a
     record, so it counts as present: a store whose remaining names can never be served IS complete."""
-    present = {fact_ticker(f) for f in os.listdir(folder) if f.endswith(".json")} if folder.exists() else set()
+    present = {fact_ticker(f) for f in os.listdir(folder) if f.endswith(".json") and not f.startswith("_")} if folder.exists() else set()   # the index is bookkeeping, not a record
     missing = [t for t in expected if t not in present]
     return {"expected": len(expected), "present": len(expected) - len(missing),
             "missing": len(missing), "missing_first": missing[:3]}
@@ -139,6 +270,33 @@ def _selftest():
                   urllib.error.URLError("dns"), TimeoutError(), OSError()):
             if terminal(e):
                 fails.append(f"{type(e).__name__} judged terminal - a transient failure would be stored as a permanent absence")
+        # THE FACT FILE MOVES ONLY WHEN THE FACT CHANGES (2026-09-08): a re-fetch that returns the stored payload leaves the file
+        # and its stamp alone and moves the bookkeeping beside it; a changed payload rewrites; an absence re-confirmed is untouched;
+        # the staleness reads the bookkeeping; the index is not a record; without an index it is seeded from the records' stamps
+        import time as _t
+        fA = fact_file(d, "AAA"); m0 = fA.stat().st_mtime; s0 = read(d, "AAA")["fetched"]
+        _t.sleep(0.05)
+        later = dt.datetime.now() + dt.timedelta(seconds=90)
+        write(d, "AAA", {"q": [1, 2]}, later)
+        if fA.stat().st_mtime != m0 or read(d, "AAA")["fetched"] != s0:
+            fails.append("an unchanged fact was rewritten (its mtime is the dataset's rebuild trigger)")
+        if checked_at(d, "AAA") != _stamp(later):
+            fails.append(f"the check was not noted beside the fact: {checked_at(d, 'AAA')}")
+        write(d, "AAA", {"q": [1, 2, 3]}, later)
+        if read(d, "AAA")["q"] != [1, 2, 3] or read(d, "AAA")["fetched"] != _stamp(later):
+            fails.append("a changed fact was not rewritten")
+        mB = fact_file(d, "BBB").stat().st_mtime; _t.sleep(0.05)
+        write_absent(d, "BBB", "edgar-404", {"q": []}, later)
+        if fact_file(d, "BBB").stat().st_mtime != mB:
+            fails.append("an absence re-confirmed was rewritten")
+        if not checked_older_than(d, "AAA", 60, later + dt.timedelta(seconds=61)) or checked_older_than(d, "AAA", 60, later + dt.timedelta(seconds=10)):
+            fails.append("checked_older_than does not read the bookkeeping")
+        flush_checked(d)
+        if not _ck_path(d).exists() or "_checked" in {fact_ticker(f) for f in os.listdir(d) if f.endswith(".json") and not f.startswith("_")}:
+            fails.append("the index is missing or reads as a record")
+        _CK.pop(str(d), None); _ck_path(d).unlink()              # no index: the next read seeds it from the records' own stamps
+        if checked_at(d, "AAA") != _stamp(later) or not _ck_path(d).exists():
+            fails.append(f"the migration did not seed the index from the records: {checked_at(d, 'AAA')}")
         write(d, "CCC", {"q": []})                               # the store completes when the last name lands
         if status(d, exp)["missing"] != 1 or count_absent(d, exp) != 1:
             fails.append(f"after filling: {status(d, exp)} absent={count_absent(d, exp)}")
