@@ -43,6 +43,7 @@ import numpy as np
 import candles as _c
 import strategy as E
 import strategy_wild as EW
+import dataset_query as dq
 import indicators as I
 
 # ---- THE LENS PARAMETERS (index.html ~3102-3117), same names, same values ------------------------------
@@ -60,6 +61,30 @@ CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRI
 
 from paths import DERIVED
 CACHE_DIR = DERIVED / "comove"                      # .local/derived: disposable, rebuilt from the store
+_SWEPT_FOR = None                                  # the dataset mtime the cache dir was last swept for: once per process per dataset
+_DEAD_BY_MTIME = ("wtree_", "names_", "chains_")   # kinds whose key embeds the dataset mtime (_u_key): older than the dataset = unreadable forever
+_RETIRED_KINDS = ("cnames_", "struct_", "vint_")   # kinds no code writes or reads any more (the 26-frame identity and its structures, retired 2026-09-07)
+
+
+def _sweep_dead(bm):
+    """Delete the cache files that can never be read again: the mtime-keyed kinds older than the dataset (bm = its mtime; every
+    such key embeds it, so a rebuilt dataset orphans them all - 2026-09-08's rebuild-every-pass loop left 5,115 files / 217 MB
+    behind), and the retired kinds outright. Once per process per dataset. A file another process is reading vanishes into
+    that reader's except and is rebuilt, never misread. Returns the count."""
+    global _SWEPT_FOR
+    if _SWEPT_FOR == bm or not CACHE_DIR.exists():
+        return 0
+    _SWEPT_FOR = bm
+    n = 0
+    for f in CACHE_DIR.iterdir():
+        nm = f.name
+        try:
+            if nm.startswith(_RETIRED_KINDS) or (nm.startswith(_DEAD_BY_MTIME) and f.stat().st_mtime < bm):
+                f.unlink()
+                n += 1
+        except OSError:
+            pass
+    return n
 DISK_CACHE = True                           # the rigs flip this off
 _seqsum = EW._seqsum
 
@@ -568,6 +593,23 @@ def _selftest():
     chk("v8_log == Math.log on pinned values (node 22)",
         lg.tolist() == [0.6931471805599453, -0.6931471805599453, 9.999999505838704e-8, 11.723646487185881, -11.512925464970229])
     chk("float32 round trip: 0.1 -> 0.10000000149011612", _f32(0.1) == 0.10000000149011612)
+
+    # (0b) THE CACHE SWEEP (2026-09-08): a file of an mtime-keyed kind older than the dataset is dead by construction (its key embeds
+    # the mtime), a retired kind is dead outright, a newer file and an unknown kind stay, and the sweep runs once per dataset
+    import tempfile as _tf, shutil as _sh
+    _td = Path(_tf.mkdtemp(prefix="orchard-sweep-")); _cd = globals()["CACHE_DIR"]; globals()["CACHE_DIR"] = _td; globals()["_SWEPT_FOR"] = None
+    try:
+        bm = 1700000000.0
+        for nm, age in (("wtree_old.json", -10), ("wtree_new.json", 10), ("names_old.json", -10), ("chains_old.json", -10), ("cnames_new.json", 10),
+                        ("struct_old.json", -10), ("vint_new.json", 10), ("other_old.json", -10), ("wtree_half.tmp", -10)):
+            (_td / nm).write_text("{}"); os.utime(_td / nm, (bm + age, bm + age))
+        n1 = _sweep_dead(bm); left = sorted(f.name for f in _td.iterdir())
+        (_td / "wtree_late.json").write_text("{}"); os.utime(_td / "wtree_late.json", (bm - 5, bm - 5))
+        n2 = _sweep_dead(bm); n3 = _sweep_dead(bm + 1)
+        chk("cache sweep: the dead by construction go (older mtime-keyed, retired kinds, temps), newer and unknown kinds stay, once per dataset",
+            n1 == 7 and left == ["other_old.json", "wtree_new.json"] and n2 == 0 and n3 == 1, f"swept {n1}, left {left}, again {n2}, new dataset {n3}")
+    finally:
+        globals()["CACHE_DIR"] = _cd; globals()["_SWEPT_FOR"] = None; _sh.rmtree(_td, ignore_errors=True)
 
     # (1) THE TREE by construction: T = 250 days. A, B, C share a hidden factor (B IS the factor -> the medoid); D and E
     # move against each other; Z00..Z24 are independent noise. F prices only 10 days -> below the gate -> counted in
@@ -1192,6 +1234,7 @@ def _world_tree_build(U, wa, wb, key):
     root = _wt_node(U, PX, tk, dv, list(range(len(stocks))), wa, wb, "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world
     out = {"wa": wa, "wb": wb, "N": len(stocks), "root": root, "ms": round((time.time() - t0) * 1000)}
     if DISK_CACHE:
+        _sweep_dead(dq._load()["mtime"])            # the rebuilt dataset's orphans go before the first new file lands (once per process per dataset)
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = fpath.with_suffix(".tmp")

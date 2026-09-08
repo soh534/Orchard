@@ -157,11 +157,16 @@ def _write_json(p, obj):
 
 
 def calendar(root=None):
-    """The store's calendar fact: {"anchor", "start", "sessions", "checked"}; empty when never fetched."""
+    """The store's calendar fact: {"anchor", "start", "sessions"}, plus "checked" from its bookkeeping sidecar
+    (calendar_checked.json: WHEN it was last asked). Never inside the fact: the fact's mtime is the dataset's
+    rebuild trigger (refresh.dataset_stale), and a no-change re-ask must not move it - 2026-09-08, a holiday
+    target Polygon never posts re-wrote the fact every pass, rebuilt the dataset every ~5 min (~1 min of CPU
+    each), and orphaned every cached world tree (a play paid ~25 s on the frame after each rebuild)."""
     root = Path(root or DAYS)
     c = _read_json(root / "calendar.json", {})
+    bk = _read_json(root / "calendar_checked.json", {})
     return {"anchor": c.get("anchor", ANCHOR), "start": START, "sessions": [d for d in c.get("sessions", []) if d >= START],
-            "checked": c.get("checked")}
+            "checked": bk.get("checked")}
 
 
 def store_status(root=None, target=None):
@@ -416,9 +421,11 @@ def _sync(progress, root, fetch, now, target, ref_root):
         fr = START if not cal["sessions"] else (dt.date.fromisoformat(cal["sessions"][-1]) + dt.timedelta(days=1)).isoformat()
         try:
             new = [d for d in fetch.anchor_sessions(fr, str(target)) if START <= d <= str(target)]
-            cal["sessions"] = sorted(set(cal["sessions"]) | set(new))
-            cal["checked"] = now.isoformat(timespec="seconds")
-            _write_json(root / "calendar.json", cal)
+            grown = sorted(set(cal["sessions"]) | set(new))
+            if grown != cal["sessions"]:                                  # the FACT changed: write it, and only then (its mtime rebuilds the dataset)
+                cal["sessions"] = grown
+                _write_json(root / "calendar.json", {k: v for k, v in cal.items() if k != "checked"})
+            _write_json(root / "calendar_checked.json", {"checked": now.isoformat(timespec="seconds")})   # bookkeeping beside the fact, never in it
         except Exception as e:
             rep["errors"].append(f"calendar ({ANCHOR}): {str(e)[:160]}")
     expected = cal["sessions"]
@@ -827,10 +834,17 @@ def _selftest():
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if got != [S[2], S[6]] or rep["fetched"] != 2:
             fails.append(f"hole: requested {got}, fetched {rep['fetched']}")
-        # (c) interrupted run: the fetcher dies after 4 grouped calls -> only complete files exist, no temps; the next run asks exactly the rest
+        # (c) interrupted run: the fetcher dies after 4 grouped calls -> only complete files exist, no temps; the next run asks exactly the rest.
+        # ONE worker for this pass: the abort counts CONSECUTIVE failures in completion order, and with 8 workers the four slow
+        # successes (each writes a file) land at thread-dependent moments among the eight instant failures - a success inside the
+        # run resets the count and the pass ends un-aborted (1 green run in 6 on either version, 2026-09-08). Sequential = submission order.
         shutil.rmtree(root)
         fk = _Fake(S); fk.fail_after = 4
-        rep = sync(root=root, fetch=fk, now=now, target=tgt)
+        par = globals()["PARALLEL"]; globals()["PARALLEL"] = 1
+        try:
+            rep = sync(root=root, fetch=fk, now=now, target=tgt)
+        finally:
+            globals()["PARALLEL"] = par
         have = ds.sessions_present(root)
         if len(have) != 4 or list(root.glob("*.tmp")) or not rep["errors"] or not rep["aborted"]:
             fails.append(f"interrupted: {len(have)} files, temps={list(root.glob('*.tmp'))}, errors={len(rep['errors'])}, aborted={rep['aborted']}")
