@@ -679,6 +679,23 @@ def _selftest():
     r0 = cluster_names_resolved(U, 0, N - 7, prev_wb=N - 1)
     chk("seam: served against each other, both resolve the circle to ONE chain, the older lineage's (born at the earlier window); the names are untouched",
         r1[abcS]["chain"] == r0[abc0]["chain"] == s0[abc0]["chain"] and r1[abcS]["own"] == s1[abcS]["own"] and r0[abc0]["own"] == s0[abc0]["own"])
+    # parent's - (1+r)/(1+ref)-1, the chart's ÷ form; the root stays raw in every lens (its reference is the numeraire); an atom's
+    # parent is the node that owns it; a mass under the parent lens whose parent is the root reads the same as under the world lens
+    tL = world_tree(U, 3, N - 1); rootId = tL["root"]["id"]; parL = _wt_parents(tL["root"]); tks = {s["t"] for s in U["stocks"]}
+    kidL = (tL["root"].get("children") or [{}])[0].get("id")
+    atomL = next((t for t, pp in parL.items() if pp != rootId and t in tks), None)   # an atom owned below the root
+    idsL = [x for x in (rootId, kidL, atomL) if x]
+    vRaw = world_node_values(U, 3, N - 1, idsL, N - 1, 21)
+    vWorld = world_node_values(U, 3, N - 1, idsL, N - 1, 21, lens="world")
+    vPar = world_node_values(U, 3, N - 1, idsL, N - 1, 21, lens="parent")
+    ratio = lambda x, y: (1.0 + x) / (1.0 + y) - 1.0
+    ownerV = world_node_values(U, 3, N - 1, [parL[atomL]], N - 1, 21)[parL[atomL]] if atomL else None
+    chk("colour lens: the root raw in every lens, a mass ÷ world = (1+r)/(1+world)-1 (= ÷ parent for a root child), an atom ÷ parent against the node that owns it",
+        kidL is not None and atomL is not None and vWorld[rootId] == vRaw[rootId] == vPar[rootId]
+        and abs(vWorld[kidL] - ratio(vRaw[kidL], vRaw[rootId])) < 1e-12 and vPar[kidL] == vWorld[kidL]
+        and abs(vPar[atomL] - ratio(vRaw[atomL], ownerV)) < 1e-12
+        and abs(vWorld[atomL] - ratio(vRaw[atomL], vRaw[rootId])) < 1e-12,
+        f"root {vRaw.get(rootId)} · {kidL} raw {vRaw.get(kidL)} ÷world {vWorld.get(kidL)} · {atomL} raw {vRaw.get(atomL)} ÷parent {vPar.get(atomL)} (owner {parL.get(atomL)})")
     # (1a3) ONE BUILD PER KEY (2026-09-06): threads asking the same tree at once build its root once and share one object; a
     # metric with no territory meaning never builds a tree at all
     import threading as _th
@@ -1518,30 +1535,74 @@ def world_lineage(U, wa, wb, prev_wb):
     return out
 
 
-def world_node_values(U, wa, wb, ids, i, w):
-    """{nodeId: composite return over (i-w..i]} for the requested frontier nodes — the colour channel at
-    node grain, the same composite law as group_scores (equal-weight daily-rebalanced, >=2 contributors);
-    a single-atom node's composite IS the atom, served as its own return."""
-    tree = world_tree(U, wa, wb)
-    mem = _wt_members(tree["root"])
-    by_t = {s["t"]: s for s in U["stocks"]}
+LENSES = ("raw", "world", "parent")                # the pane's colour lens: what a node's return is measured against - the numeraire (dollars), the root's composite, its parent's
+
+
+def _wt_parents(root):
+    """{id: parent id} for every non-root node AND every atom (an atom's parent is the node that OWNS it; the root's own atoms
+    are the root's)."""
     out = {}
-    for nid in ids:
+
+    def walk(nd):
+        for t in nd.get("atoms") or []:
+            out[t] = nd["id"]
+        for c in nd.get("children") or []:
+            out[c["id"]] = nd["id"]
+            walk(c)
+    walk(root)
+    return out
+
+
+def world_node_values(U, wa, wb, ids, i, w, lens="raw"):
+    """{nodeId: return over (i-w..i]} for the requested frontier nodes - the colour channel at node grain, the same composite
+    law as group_scores (equal-weight daily-rebalanced, >=2 contributors); a single-atom node's composite IS the atom, served
+    as its own return. THE LENS (the conservation picture): "raw" measures against the numeraire (dollars),
+    "world" against the root's composite, "parent" against the parent's - (1+r)/(1+ref)-1, the chart's ÷ form. The root's
+    reference is the numeraire in every lens (raw at the root, relative within: the tree's own law), a "+" union's parent is its
+    parts' parent, and a reference without a value leaves the node without one."""
+    if lens not in LENSES:
+        raise ValueError(f"unknown colour lens {lens!r}")
+    tree = world_tree(U, wa, wb)
+    root_id = tree["root"]["id"]
+    mem = _wt_members(tree["root"])
+    par = _wt_parents(tree["root"]) if lens != "raw" else {}
+    by_t = {s["t"]: s for s in U["stocks"]}
+    memo = {}
+
+    def raw(nid):
+        if nid in memo:
+            return memo[nid]
         names = []
-        for part in nid.split("+"):                # composite ids ("a+b+BIL"): a zoom-out frontier object ABOVE a node's own children — the client cuts the served agg merge order and asks for the union of node ids + loose atom tickers
+        for part in nid.split("+"):                # composite ids ("a+b+BIL"): a zoom-out frontier object ABOVE a node's own children - the client cuts the served agg merge order and asks for the union of node ids + loose atoms
             names += mem.get(part) or ([part] if part in by_t else [])
-        if not names:
-            out[nid] = None
-            continue
         recs = [by_t[t] for t in names if t in by_t]
         if len(recs) >= 2:
-            out[nid] = _composite_win_ret(recs, i, w)
+            v = _composite_win_ret(recs, i, w)
         elif len(recs) == 1:
             a = recs[0]["px"]
-            out[nid] = (a[i] / a[i - w] - 1.0) if (i - w >= 0 and i < len(a) and a[i] and a[i - w] and a[i - w] > 0) else None
+            v = (a[i] / a[i - w] - 1.0) if (i - w >= 0 and i < len(a) and a[i] and a[i - w] and a[i - w] > 0) else None
         else:
-            out[nid] = None
+            v = None
+        memo[nid] = v
+        return v
+
+    def ref(nid):
+        if lens == "raw" or nid == root_id:
+            return None
+        if lens == "world":
+            return root_id
+        return par.get(nid.split("+")[0])
+
+    out = {}
+    for nid in ids:
+        v, r = raw(nid), ref(nid)
+        if r is None:
+            out[nid] = v
+            continue
+        vr = raw(r)
+        out[nid] = ((1.0 + v) / (1.0 + vr) - 1.0) if (v is not None and vr is not None and vr > -1.0) else None
     return out
+
 
 if __name__ == "__main__":
     import sys

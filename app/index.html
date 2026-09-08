@@ -392,6 +392,8 @@
 <div class="grp">
     <span id="cmColWinLbl">return window</span>
     <select id="cmColorWin" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the NEXT N sessions (the lead-lag read at this pane's clock)."><option value="-252">-1 year</option><option value="-126">-6 months</option><option value="-63">-3 months</option><option value="-21" selected>-1 month</option><option value="-5">-1 week</option><option value="-1">-1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
+    <span id="cmLensLbl">colour vs</span>
+    <select id="cmLens" title="WHAT A CIRCLE'S RETURN IS MEASURED AGAINST (the conservation picture). dollars: the raw return. ÷ world: (1+r)/(1+the world's return)-1 - the root ring alone carries the world's own move, and green is where the money stayed relatively (cash, the defensives, whatever fell less than the world). ÷ its parent: the same against the cluster the circle sits in. The root is raw in every lens (its reference is the numeraire): the tree's own law, raw at the root and relative within. The server computes it beside the composite (library/comove.py world_node_values)."><option value="raw" selected>dollars</option><option value="world">÷ world</option><option value="parent">÷ its parent</option></select>
   </div>
 </div>
 <svg id="comovemap"></svg>
@@ -3592,7 +3594,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmLens", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4584,7 +4586,7 @@ function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
 function cmUniverseLabel() { return cmUniverse() === "world" ? "world" : "S&P 500"; }
 const _cmwS = lazyStore((wa, wb, prev, set) => "/world?wa=" + wa + "&wb=" + wb + (prev != null ? "&prev=" + prev : "") + "&set=" + (set || "sp500"), d => d, () => { _cmvRepaint(); });
 let _cmwPrevLay = null;                            // the last PAINTED world frame's layout {wb, items}: what an inherited position is inherited FROM. Presentation memory only - the matching itself is the server's
-const _cmwV = lazyStore((wa, wb, i, w, ids, set) => "/wderive?wa=" + wa + "&wb=" + wb + "&i=" + i + "&w=" + w + "&ids=" + encodeURIComponent(ids) + "&set=" + (set || "sp500"), d => d, () => { _cmvRepaint(); });
+const _cmwV = lazyStore((wa, wb, i, w, ids, set, lens) => "/wderive?wa=" + wa + "&wb=" + wb + "&i=" + i + "&w=" + w + "&ids=" + encodeURIComponent(ids) + "&set=" + (set || "sp500") + "&lens=" + (lens || "raw"), d => d, () => { _cmvRepaint(); });
 function _cmwBusy(k) { const e = k && _cmwS.map[k]; return !!(e && e.loading); }
 function _cmwCnt(nd) {                             // measured members under a node (atoms + children, recursive). Gated members are NOT here — they are in ngate, printed loudly, never glued in silently
   if (nd.__cnt == null) { nd.__cnt = (nd.atoms || []).length + (nd.children || []).reduce((s, c) => s + _cmwCnt(c), 0); }
@@ -4922,17 +4924,18 @@ function _cmwColor(ids) {                          // the world colour channel f
   const wb2 = fz ? cur : Math.max(0, Math.min(dates.length - 1, _cmw.wb != null ? _cmw.wb : cur));
   const co = sinceF ? -want : (want > 0 ? ((wb2 + want <= dates.length - 1) ? want : 0) : want);   // since-freeze reads as a TRAILING window of (cursor - freeze) sessions ending at the cursor
   const w2 = Math.abs(co) || (sinceF ? 0 : 21);
+  const lens = $("cmLens").value, lensLbl = lens === "world" ? " ÷ world" : lens === "parent" ? " ÷ its parent" : "";   // THE LENS: what the return is measured against (dollars | the root's composite | the parent's) - part of the channel's identity (key, sig, label), so a lens change is a data frame the gate holds for
   if (sinceF && w2 === 0) { return { vals: {}, sig: wb2 + "|since0", fill: () => "#3a3f47", label: "object return since " + fz.date + ": no session after the freeze yet" }; }
-  if (!ids || !ids.length) { return { vals: {}, sig: wb2 + "|" + co, fill: () => "#3a3f47", label: "" }; }
-  const e2 = _cmwV.ensure(_cmw.wa, _cmw.wb, wb2 + Math.max(0, co), w2, ids.join(","), _cmw.uni);
-  if (e2.loading) { return { loading: true, sig: wb2 + "|" + co, label: "computing returns for " + ids.length + " objects…" }; }
-  if (e2.err) { return { sig: wb2 + "|" + co, label: "object returns: " + e2.err, vals: {}, fill: () => "#3a3f47" }; }
+  if (!ids || !ids.length) { return { vals: {}, sig: wb2 + "|" + co + "|" + lens, fill: () => "#3a3f47", label: "" }; }
+  const e2 = _cmwV.ensure(_cmw.wa, _cmw.wb, wb2 + Math.max(0, co), w2, ids.join(","), _cmw.uni, lens);
+  if (e2.loading) { return { loading: true, sig: wb2 + "|" + co + "|" + lens, label: "computing returns for " + ids.length + " objects" + lensLbl + "…" }; }
+  if (e2.err) { return { sig: wb2 + "|" + co + "|" + lens, label: "object returns: " + e2.err, vals: {}, fill: () => "#3a3f47" }; }
   const vals = e2.values || {};
   const band = DAILY_BAND * Math.sqrt(w2);
   const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
-  return { vals, sig: wb2 + "|" + co,
+  return { vals, sig: wb2 + "|" + co + "|" + lens,
            fill: id => { const v = vals[id]; return (typeof v === "number" && isFinite(v)) ? scale(v) : "#3a3f47"; },
-           label: (sinceF ? "object return since " + fz.date + " (" + w2 + " sessions)" : "object return " + (co > 0 ? "@ +" + co + "d forward" : co < 0 ? "over " + (-co) + "d into the cursor" : "at the cursor (a +window past the last settled session)")) + (fz ? " · at " + dates[cur] : "") };
+           label: (sinceF ? "object return since " + fz.date + " (" + w2 + " sessions)" : "object return " + (co > 0 ? "@ +" + co + "d forward" : co < 0 ? "over " + (-co) + "d into the cursor" : "at the cursor (a +window past the last settled session)")) + (fz ? " · at " + dates[cur] : "") + lensLbl };
 }
 function _worldGate(st) {                          // the frame-atom predicate, world strategy: tree + the CURRENT visible set's colours paint together or not at all. Camera-only repaints never come here — zoom is projection, and mid-gesture reveals may paint placeholder-gray until their pre-warmed colours land.
   if (st === "err") { return { ready: false, why: "world tree: " + (_cmw.err || "?") }; }
@@ -4949,10 +4952,10 @@ function drawWorldView(el, W, H) {
   const vis = (st === "ready" || (st === "stale" && _cmw.lay)) ? _cmwWalk(W, H) : null;   // the cut of the ADOPTED structure under the current camera (stale: the old structure is kept while the cursor's own tree is in flight)
   if (vis) { _cmw.vis = vis; if (vis.pref.length) { _cmwColor(vis.pref); } }   // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
   const c = vis ? _cmwColor(vis.ids) : null;
-  const frameSig = vis ? _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value : null;
+  const frameSig = vis ? _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : "") : null;   // the frame's COMPLETE identity: structure, colour channel (window + lens), the visible set's mode, the macro marks - everything that changes what is drawn. The tween guard skips a repaint of "the same frame" for 420 ms, so an identity that misses a thing leaves that thing unpainted (2026-09-08: zoom -> solid landed inside the window and stayed unpainted; then the marks toggle after a mode change kept its ticks)
   const dataFrame = !vis || !_cmvShown || _cmvShown.sig !== frameSig;   // a WINDOW/CURSOR/colour change is a data frame (atom-gated); a camera move repaints the same frame with placeholders allowed
   const gate = _worldGate(st);
-  if (dataFrame && !gate.ready) { _cmvHoldNote(svg, gate.why, st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long
+  if (!gate.ready) { _cmvHoldNote(svg, gate.why, st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long. EVERY paint, not only a data frame: a node-mode change or a camera reveal changes the visible set without changing the frame's sig, and their colours are in flight just the same (a reveal's are pre-warmed one level below the frontier, so its hold is rare and brief) - suite 15g9 caught zoom -> solid painting 213 grey rings (2026-09-08)
   if (!vis) { return; }
   if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig && !_cmvScrub) { return; }
   let world = svg.select("g.cmvworld");
@@ -5923,7 +5926,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmLens", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmStep", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
