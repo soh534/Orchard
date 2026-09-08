@@ -1704,6 +1704,26 @@
     log(okFlat && okTree && okPane && okHover && okLeg && okStep && okCont2, "cluster names by continuity: kept across a step while the bearer stays, chains keep their slot, marks and follow", notes.join(" · ") + " · legend=" + okLeg);
   });
 
+  // by its composite return, no atom dots; the header says so; switching back to circle only brings the dots back.
+  await step("solid circles: every circle filled by its return, no atom dots", async () => {
+    const wasCm = _dockOpen.comove, wasMode = $("cmNode").value;
+    let ok = false, note = "";
+    try {
+      if (!wasCm) { click($("dockComove")); paint(); }
+      $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const t1 = Date.now(); let rings = [], dots = 0, filled = 0;
+      while (Date.now() - t1 < 120000) { drawComoveView(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; if (rings.length > 3 && filled === rings.length && _cmw.vis && _cmw.vis.mode === "solid" && !_cmwColor(_cmw.vis.ids).loading) { break; }   // a real return colour on every circle (never the #3a3f47 placeholder of a colour still loading) await new Promise(r => setTimeout(r, 400)); }
+      const hdr = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;
+      ok = rings.length > 3 && filled === rings.length && dots === 0 && /filled by their return, no atom dots/.test(hdr);
+      note = rings.length + " circles, " + filled + " filled, " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
+      $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint(); drawComoveView();
+      const back = $("comovemap").querySelectorAll("circle.wnode").length > 10;
+      ok = ok && back; note += " · circle only brings the dots back=" + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("cmNode").value = wasMode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
+    log(ok, "solid circles: every circle filled by its return, no atom dots", note);
+  });
+
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
   // collapsed mass) — the frame's rows are the day's SERVED membership less the names with no value for the
   // tiling/colour metric (the map's standing "null never draws" law), the macro atoms among them; (b) the

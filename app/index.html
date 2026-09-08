@@ -365,9 +365,10 @@
       <option value="world">world (all liquid names + macro atoms)</option>
     </select>
     <label id="cmNodeLbl">cluster node</label>
-    <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view. ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible atoms; the mass itself paints nothing, no glue lines. NONE: atoms only, no cluster ink. Positions are the same in all three - only the ink changes.">
+    <select id="cmNode" title="WHAT A CLUSTER'S NODE IS MADE OF on the world view. ONE NODE UNTIL ZOOMED: a mass is a solid dot coloured by its composite return until the wheel opens it into a circle with its contents (the camera is the level of detail). CIRCLE ONLY, SOLID RETURN: circle only with every circle filled solid by its composite return over the colour window and no atom dots. CIRCLE ONLY: the S&amp;P look - every cluster wears its outline circle and label at every zoom around its always-visible atoms; the mass itself paints nothing, no glue lines. NONE: atoms only, no cluster ink. Positions are the same in all three - only the ink changes.">
       <option value="zoom" selected>one node until zoomed</option>
       <option value="ring">circle only (the S&amp;P look)</option>
+      <option value="solid">circle only, solid return</option>
       <option value="none">none (atoms only)</option>
     </select>
     <label id="cmLayoutLbl">layout</label>
@@ -4889,12 +4890,15 @@ function _cmwWalk(W, H) {                          // THE CAMERA'S CUT: one walk
     }
     const childA = (alwaysOpen || rootOpen) ? 1 : smooth((dR - R1) / (R2 - R1)), fillA = 1 - childA;
     if (fillA > 0.02) { dots.push({ it, vid: nd.id, alpha: vis * fillA, atom: false, nm: cluName(nd, _cmw.tree, "all"), cnt: it.cnt }); ids.add(nd.id); }
-    if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.tree, "all"), cnt: it.cnt, vid: nd.id }); }
+    if (mode !== "none") { rings.push({ it, alpha: vis * childA, nm: cluName(nd, _cmw.tree, "all"), cnt: it.cnt, vid: nd.id }); if (mode === "solid") { ids.add(nd.id); } }
     const nc = (nd.children || []).length;
     for (const c2 of nd.children || []) { walk(c2, vis * childA); }
     for (const t2 of nd.atoms || []) {
       const ai = _cmw.lay.items.get(t2);
-      if (ai) { dots.push({ it: ai, vid: t2, alpha: vis * childA, atom: true, nm: t2, cnt: 1 }); ids.add(t2); accounted += 1; }
+      if (!ai) { continue; }
+      accounted += 1;
+      if (mode === "solid") { continue; }          // SOLID: circle only, no atom dots - the circle's fill is the return; the atoms stay counted, hoverable through the circle, findable by search
+      dots.push({ it: ai, vid: t2, alpha: vis * childA, atom: true, nm: t2, cnt: 1 }); ids.add(t2);
     }
     if (treeL && mode !== "none") {                // BRANCHES: this open node to each child it reveals (a mass or a loose atom), fading in with the children
       for (const c2 of nd.children || []) { const ci2 = _cmw.lay.items.get(c2.id); if (ci2) { links.push({ a: it, b: ci2, alpha: vis * childA, key: it.lkey + ">" + ci2.lkey }); } }
@@ -5009,7 +5013,8 @@ function drawWorldView(el, W, H) {
       .attr("cx", d => (prev.get(d.it.lkey) || { x: PX(d) }).x).attr("cy", d => (prev.get(d.it.lkey) || { y: PY(d) }).y)
       .attr("fill", "rgba(90,100,115,0.05)").attr("stroke", "#4a5563");
     const all = ent.merge(sel).attr("stroke-width", 1 / Z.k);
-    const paint = s2 => s2.attr("cx", d => PX(d)).attr("cy", d => PY(d)).attr("r", d => vis.prr(d.it)).attr("opacity", d => d.alpha);
+    const paint = s2 => s2.attr("cx", d => PX(d)).attr("cy", d => PY(d)).attr("r", d => vis.prr(d.it)).attr("opacity", d => d.alpha)
+      .attr("fill", d => vis.mode === "solid" ? (c.fill ? c.fill(d.vid) : "#3a3f47") : "rgba(90,100,115,0.05)");   // SOLID: the circle wears its composite return (a child drawn after its parent covers its share; the parent's colour shows around it)
     if (_tw) { paint(all.transition("cmtw").duration(DUR).ease(EASE)); } else { paint(all); }
   }
   { const sel = ng.selectAll("circle.wnode").data(vis.dots, d => d.it.lkey);
@@ -5070,7 +5075,7 @@ function drawWorldView(el, W, H) {
   hdrG.selectAll("*").remove();
   hdrG.append("rect").attr("x", 0).attr("y", 0).attr("width", W).attr("height", marks ? 50 : 40).attr("fill", "#0d0f12").attr("opacity", 0.88);
   hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
-     .text(cmUniverseLabel() + " · " + _cmwStructLbl() + " · " + (vis.mode === "none" ? vis.dots.length + " atoms, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " atoms in " + vis.rings.length + " circles," : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(_cmw.tree.root) + " measured atoms" + (_cmw.tree.root.ngate ? " (" + _cmw.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
+     .text(cmUniverseLabel() + " · " + _cmwStructLbl() + " · " + (vis.mode === "none" ? vis.dots.length + " atoms, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " atoms in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, no atom dots, holding " + vis.accounted + " atoms" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(_cmw.tree.root) + " measured atoms" + (_cmw.tree.root.ngate ? " (" + _cmw.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + (c.label || ""));
   if (marks) {                                     // the family legend: what the outlines and ticks mean
     let lx = 10;
