@@ -71,6 +71,7 @@
   if ($("colorMetric").value !== "return") { $("colorMetric").value = "return"; $("colorMetric").dispatchEvent(new Event("input", { bubbles: true })); }
   if ($("cmNode").value !== "zoom") { $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved "solid" node mode draws no atom dots, and the pane's landing check reads them (2026-09-08)
   if ($("cmLens").value !== "raw") { $("cmLens").value = "raw"; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: the colour lens starts at dollars (2026-09-08)
+  if ($("clusterTile").value !== "members") { $("clusterTile").value = "members"; $("clusterTile").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: member tiles (2026-09-08)
   _cmCurRestored = false; _cmCurInit = false;      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
@@ -1811,6 +1812,40 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("cmLens").value = wasLens; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "colour lens: ÷ world serves (1+r)/(1+world)-1 with the root raw, the pane names it, and it lands as one frame", note);
+  });
+
+  // visible box (masses at every depth; every box under all clusters) wears the mean of its members' colour values through the
+  // metric's own scale, children after parents; the control is conjured only for clustering groupings (GICS untouched).
+  await step("cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", async () => {
+    const wasG = $("mapGroup").value, wasT = $("clusterTile").value, wasMap = _dockOpen.map, wasCm = _dockOpen.comove;
+    let ok = false, note = "";
+    try {
+      if (_dockOpen.comove) { click($("dockComove")); }
+      if (!_dockOpen.map) { click($("dockMap")); }
+      $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      const hiddenUnderSectors = $("clusterTileGrp").style.display === "none";
+      $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10 && $("clusterTileGrp").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
+      const leavesBefore = $("map").querySelectorAll("g.leaf").length;
+      $("clusterTile").value = "solid"; $("clusterTile").dispatchEvent(new Event("input")); paint();
+      await until(() => window.__solidTiles && window.__solidTiles.boxes > 0 && $("map").querySelectorAll("g.solidbox").length === window.__solidTiles.boxes, 60000); paint();
+      const st = window.__solidTiles, rects = [...$("map").querySelectorAll("g.solidbox rect")];
+      const leavesSolid = $("map").querySelectorAll("g.leaf").length;
+      const fillsOk = rects.length === st.boxes && rects.every((r, k) => r.getAttribute("fill") === st.fills[k].fill) && st.fills.every(f => (f.mean == null) === (f.fill === "#3a3f47"));
+      const valued = st.fills.filter(f => f.mean != null).length;
+      let orderOk = true; { const ds = [...$("map").querySelectorAll("g.solidbox")].map(g => g.__data__); for (let k = 1; k < ds.length; k++) { if (ds[k].depth < ds[k - 1].depth) { orderOk = false; } } }
+      const deeper = st.fills.filter(f => f.depth >= 2).length;
+      const g1 = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && g.__data__.depth === 1 && g.__data__.leaves().some(L => L.data && L.data.row && L.data.row.cl != null));   // the mean law on one box, recomputed from the rows the map holds
+      let lawOk = false, lawNote = "no box";
+      if (g1) { const d = g1.__data__, vals = d.leaves().filter(L => L.data && L.data.row && L.data.row.cl != null && isFinite(L.data.row.cl)).map(L => L.data.row.cl); const m = d3.mean(vals); const f = st.fills.find(x => x.id === (d.data.id || d.data.name)); lawOk = !!f && Math.abs(f.mean - m) < 1e-12; lawNote = (d.data.name || "?") + ": mean of " + vals.length + " members " + (100 * m).toFixed(2) + "% \u00b7 the box's " + (f ? (100 * f.mean).toFixed(2) + "%" : "?"); }
+      $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();   // all clusters, solid: every box one tile
+      await until(() => window.__solidTiles && window.__solidTiles.boxes > 0 && $("map").querySelectorAll("g.solidbox").length === window.__solidTiles.boxes && /all clusters/.test($("legClu").textContent), 400000); paint();
+      const flatBoxes = window.__solidTiles.boxes, flatLeaves = $("map").querySelectorAll("g.leaf").length;
+      ok = hiddenUnderSectors && leavesBefore > 10 && leavesSolid === 0 && fillsOk && orderOk && deeper > 0 && valued > 3 && lawOk && flatBoxes > 3 && flatLeaves === 0;
+      note = "hidden under GICS=" + hiddenUnderSectors + " \u00b7 tree: " + leavesBefore + " member tiles -> " + leavesSolid + " \u00b7 " + st.boxes + " solid boxes (" + valued + " valued, " + deeper + " nested), fills=" + fillsOk + ", children after parents=" + orderOk + " \u00b7 " + lawNote + " \u00b7 all clusters: " + flatBoxes + " boxes, " + flatLeaves + " member tiles";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("clusterTile").value = wasT; $("clusterTile").dispatchEvent(new Event("input")); $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
+    log(ok, "cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", note);
   });
 
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a

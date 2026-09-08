@@ -303,6 +303,10 @@
   <div class="grp" id="unheldGrp" style="display:none">
     <label title="the day's names the clustering window's tree never held (a member on too few of its sessions to be measured): checked, they draw as their own container; unchecked, the treemap shows exactly the population the clustering pane shows. The legend counts them either way. This control exists only while the grouping is clusters and the frame has such names."><input type="checkbox" id="mapUnheld" checked> not in the tree</label>
   </div>
+  <div class="grp" id="clusterTileGrp" style="display:none">
+    <span>cluster tile</span>
+    <select id="clusterTile" title="THE CLUSTER TILE (the pane's 'cluster node' for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: the mean of its atoms' values); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
+  </div>
   <div class="grp" id="egoWinGrp" style="display:none">
     <label>crowd window</label>
     <select id="egoWin" title="the EGO grouping's crowd definition: the charted stock's peers, corr-weighted over this many sessions ending at the cursor (the crowd window is a control, never a hidden constant — 126 is only the default). The chart's ÷pairwise lens keeps its own standing definition. No −1 month: peer correlations need 30 shared sessions.">
@@ -3594,7 +3598,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmLens", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "cmPeriod", "cmColorWin", "cmLens", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -5647,6 +5651,26 @@ function render() {
   });
   const underCollapsed = d => { let anc = d.parent; while (anc) { if (collapsed.has(anc)) { return true; } anc = anc.parent; } return false; };
   const hdrNodes = root.descendants().filter(d => d.depth >= 1 && d.children && !(d.data && d.data.flat) && !single1(d) && !collapsed.has(d) && !underCollapsed(d));
+  // tiles; every visible box (a mass at any depth, or a box of all clusters) wears the mean of its members' colour values through the
+  // same scale a name gets; children are drawn after their parents so each covers its share and the parent's colour stays around it;
+  // a collapsed box is just a box. Containers ("other", "not in the tree") are not clusters and draw nothing.
+  const solidTiles = (gmode === "tree" || gmode === "flat") && $("clusterTile").value === "solid";
+  const solidFill = d => { const v2 = secMean(d); return (v2 == null || !isFinite(v2)) ? "#3a3f47" : color(v2); };
+  if (solidTiles) {
+    const boxes = root.descendants().filter(d => d.depth >= 1 && d.children && d.data && d.data.nd && !(d.data && d.data.flat) && !underCollapsed(d)).sort((a, b) => a.depth - b.depth);
+    const solidG = svg.append("g").attr("class", "solidboxes").selectAll("g").data(boxes).join("g").attr("class", "solidbox").attr("transform", d => `translate(${d.x0},${d.y0})`);
+    solidG.append("rect")
+       .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
+       .attr("fill", d => solidFill(d))
+       .attr("stroke", "#0d0f12").attr("stroke-width", 0.6)
+       .on("mousemove", (e, d) => { const v2 = secMean(d); tip.innerHTML = `<b>${d.data.name}</b> &middot; ${d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${colorM.label}: ${(v2 == null || !isFinite(v2)) ? "no value among its members" : fmt(colorKey, v2) + " (the mean of its members)"}</span>`; placeTip(e); })
+       .on("mouseleave", () => tip.style.opacity = 0)
+       .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
+    solidG.filter(d => collapsed.has(d) && (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")   // a collapsed box has no header of its own: its name, as the collapsed tile always wore it
+       .attr("x", 3).attr("y", d => Math.min(12, (d.y1 - d.y0) - 2)).attr("font-size", d => Math.max(7, Math.min(10, (d.x1 - d.x0) / 4)))
+       .attr("fill", d => textColor(solidFill(d))).text(d => d.data.name).style("pointer-events", "none");
+    window.__solidTiles = { boxes: boxes.length, fills: boxes.map(d => { const v2 = secMean(d); const nul = (v2 == null || !isFinite(v2)); return { id: d.data.id || d.data.name, depth: d.depth, mean: nul ? null : v2, fill: nul ? "#3a3f47" : color(v2), n: d.leaves().filter(L => L.data && L.data.row).length }; }) };   // the frame fact for the suite
+  } else { window.__solidTiles = null; }
   const secG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth === 1)).join("text")   // depth-1 headers: sectors, or the tree's top masses
      .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
      .style("cursor", d => d.data.container ? null : "pointer")
@@ -5699,17 +5723,17 @@ function render() {
   if (slide) { secG.filter(d => !!(d.data.chain && prevPos.get("c:" + d.data.chain))).transition().duration(350).attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11); }
   secG.append("tspan").text(d => d.data.name + (d.data.mark ? " " + d.data.mark : ""));
   secG.append("tspan").attr("dx", 6)
-     .style("fill", d => secColor(gsAgg(d)))
+     .style("fill", d => solidTiles ? textColor(solidFill(d)) : secColor(gsAgg(d)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
                                   : fmt(colorKey, gsAgg(d)));
   clipLabels(secG);
   { const subG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth >= 2)).join("text")   // deeper headers: the tree's sub-masses, dimmer and smaller with depth
-       .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", "#8a93a0")
+       .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", d => solidTiles ? textColor(solidFill(d)) : "#8a93a0")
        .style("cursor", "pointer")
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
     subG.append("tspan").text(d => d.data.name);
     subG.append("tspan").attr("dx", 5)
-       .style("fill", d => secColor(gsAgg(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, gsAgg(d)));   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
+       .style("fill", d => solidTiles ? textColor(solidFill(d)) : secColor(gsAgg(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, solidTiles ? secMean(d) : gsAgg(d)));   // under the cluster tile the number IS the box's colour value (the members' mean)   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
     clipLabels(subG);
     subG.append("title").text(d => d.data.name + " — a mass of the tree at depth " + d.depth + " (" + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms): its box holds its sub-masses and its own atoms · measured over " + ((mT && mT.wlbl) || "") + " · click: chart its equal-weight average (⌀)");
   }
@@ -5726,10 +5750,11 @@ function render() {
     } else { el.style.display = "none"; }
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
+  $("clusterTileGrp").style.display = (gmode === "tree" || gmode === "flat") ? "" : "none";
   if (_mapSub && mT && _mfz && i < _mfz.wb && !$("status")._jobPoll) { $("status").textContent += " · IN-SAMPLE: frozen as of " + _mfz.date + ", cursor before it - the colours lie inside the clustering window, not a forward test"; }
 
   // leaves
-  const leaf = svg.append("g").selectAll("g").data(root.leaves().filter(d => d.data && d.data.row && !underCollapsed(d))).join("g")   // a hierarchy with NO territories (ego mode before a stock is charted) leaves the ROOT as its own leaf, and the root carries no row; a leaf under a collapsed mass is drawn by its mass's tile instead
+  const leaf = svg.append("g").selectAll("g").data(solidTiles ? [] : root.leaves().filter(d => d.data && d.data.row && !underCollapsed(d))).join("g")   // a hierarchy with NO territories (ego mode before a stock is charted) leaves the ROOT as its own leaf, and the root carries no row; a leaf under a collapsed mass is drawn by its mass's tile instead
      .attr("class", "leaf").attr("transform", d => { const p2 = slide && prevPos.get("t:" + d.data.row.s.t); return p2 ? `translate(${p2.x},${p2.y})` : `translate(${d.x0},${d.y0})`; });   // charted) leaves the ROOT as its own leaf, and the root carries no row —
   leaf.each(d => { _mapPrevPos.set("t:" + d.data.row.s.t, { x: d.x0, y: d.y0, w: d.x1 - d.x0, h: d.y1 - d.y0 }); });
   if (slide) { leaf.filter(d => !!prevPos.get("t:" + d.data.row.s.t)).transition().duration(350).attr("transform", d => `translate(${d.x0},${d.y0})`); }
@@ -5749,7 +5774,7 @@ function render() {
      })
      .on("mouseleave", () => tip.style.opacity = 0)
      .on("click", (e, d) => { chartAtCursor(d.data.row.s.t); });   // a scrubbed-back map opens the chart AT the cursor date (live edge: plain open)
-  { const nodeG = svg.append("g").selectAll("g").data([...collapsed]).join("g")   // COLLAPSED MASSES: one tile each, wearing the mass's composite return and its name (the pane's closed dot)
+  { const nodeG = svg.append("g").selectAll("g").data(solidTiles ? [] : [...collapsed]).join("g")   // COLLAPSED MASSES: one tile each, wearing the mass's composite return and its name (the pane's closed dot)
        .attr("class", "leaf nodeleaf").attr("transform", d => `translate(${d.x0},${d.y0})`);
     nodeG.append("rect")
        .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
@@ -5926,7 +5951,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "cmPeriod", "cmColorWin", "cmLens", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "cmPeriod", "cmColorWin", "cmLens", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmStep", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
