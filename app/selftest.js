@@ -69,6 +69,8 @@
   if ($("mapUniverse").value !== "sp500") { $("mapUniverse").value = "sp500"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved WORLD view put 1088 names and a cold 26-frame naming under every early chart / events check (2026-09-06: five reds from one leftover view); 15g2 exercises the world universe itself
   if ($("sizeMetric").value !== "price") { $("sizeMetric").value = "price"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: a saved measure with zero-area tiles (spectrum alignment, 2026-09-08) starved the tile-click and veil checks
   if ($("colorMetric").value !== "return") { $("colorMetric").value = "return"; $("colorMetric").dispatchEvent(new Event("input", { bubbles: true })); }
+  if ($("cmNode").value !== "zoom") { $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved "solid" node mode draws no atom dots, and the pane's landing check reads them (2026-09-08)
+  _cmCurRestored = false; _cmCurInit = false;      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
   if (rankOn()) { setRank(false); }
@@ -404,9 +406,10 @@
       if (_dockOpen.comove) { click($("dockComove")); }
       if (_dockOpen.chart) { click($("dockChart")); }
       paint();
-      await until(() => !$("status")._jobPoll, 20000);   // a server-compute bar owns #status while it runs (the derive's per-name poll) - the pick writes its line only into a free status
+      const owned = () => !!$("status")._jobPoll || _mapWaitSince > 0;   // #status is owned by a compute bar (the derive's per-name poll) OR by the treemap's own hold (scoring / tiling waits set no poll) - the pick writes its line only into a free status
+      await until(() => !owned(), 90000);
       click(chips[0]); paint();
-      const barOwned = !!$("status")._jobPoll;
+      const barOwned = owned();
       okA = !_dockOpen.chart && !visible($("stockpane")) && (barOwned || /chart NOT opened/.test($("status").textContent));
       notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'" + (barOwned ? " (a compute bar owned the status - text not judged)" : ""));
       click($("dockMap")); paint();                  // no view pane showing
@@ -956,8 +959,8 @@
       const lvl1 = kids.length === 1 ? (kids[0].children || []) : kids;   // one mass -> its residual children; a split root -> its masses
       let medOk = 0;
       for (const c2 of lvl1) { if (c2.medoid && _cmwMembers(c2).indexOf(c2.medoid) >= 0) { medOk += 1; } }   // the medoid law at every node: the name IS a member (the server picks the most central by correlation)
-      structOk = n >= 400 && n <= 520 && lvl1.length >= 3 && medOk === lvl1.length && _cmw.vis.accounted === n;
-      note = n + " S&P atoms measured · root " + (kids.length === 1 ? "one mass -> " + lvl1.length + " residual clusters" : kids.length + " raw masses") + " · medoid in members " + medOk + "/" + lvl1.length + " · camera partition " + _cmw.vis.accounted + "=" + n + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
+      structOk = n >= 400 && n <= 520 && lvl1.length >= 2 && medOk === lvl1.length && _cmw.vis.accounted === n;   // >= 2: a root with one mass and no residual children is the degenerate tree worth catching; how MANY masses is the data's (the COVID year 2020-03 -> 2021-03 gives [483, 6], the live edge 13)
+      note = n + " S&P atoms measured · " + dates[_cmw.wa] + " -> " + dates[_cmw.wb] + " · root " + (kids.length === 1 ? "one mass -> " + lvl1.length + " residual clusters" : kids.length + " raw masses") + " · medoid in members " + medOk + "/" + lvl1.length + " · camera partition " + _cmw.vis.accounted + "=" + n + " · " + Math.round((Date.now() - t0c) / 1000) + "s";
     }
     $("cmUniverse").value = wasU; $("cmUniverse").dispatchEvent(new Event("input"));
     if (!was) { click($("dockComove")); paint(); }  // restore the user's layout
@@ -1711,17 +1714,40 @@
     try {
       if (!wasCm) { click($("dockComove")); paint(); }
       $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();
-      const t1 = Date.now(); let rings = [], dots = 0, filled = 0;
-      while (Date.now() - t1 < 120000) { drawComoveView(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; if (rings.length > 3 && filled === rings.length && _cmw.vis && _cmw.vis.mode === "solid" && !_cmwColor(_cmw.vis.ids).loading) { break; }   // a real return colour on every circle (never the #3a3f47 placeholder of a colour still loading) await new Promise(r => setTimeout(r, 400)); }
+      const t1 = Date.now(); let rings = [], dots = 0, filled = 0, valueless = 0;
+      while (Date.now() - t1 < 120000) { drawComoveView(); rings = [...$("comovemap").querySelectorAll("circle.wring")]; dots = $("comovemap").querySelectorAll("circle.wnode").length; filled = rings.filter(r => { const f = r.getAttribute("fill") || ""; return /^(#|rgb\()/.test(f) && f !== "#3a3f47" && !/rgba\(90,100,115/.test(f); }).length; const cc = _cmw.vis ? _cmwColor(_cmw.vis.ids) : { loading: true }; valueless = cc.loading || !cc.vals ? 0 : rings.filter(r => { const d = r.__data__ || {}, vid = d.vid || d.id; return (r.getAttribute("fill") || "") === "#3a3f47" && (vid in cc.vals) && cc.vals[vid] == null; }).length; if (rings.length > 3 && filled + valueless === rings.length && _cmw.vis && _cmw.vis.mode === "solid" && !cc.loading) { break; } /* a real return colour on every circle, or the channel's own null for it (a composite needs >= 2 priced contributors every day of the window: a member under the liquidity floor on one day is a gap - HP and RIG in {HAL, HP, RIG} at 2020-08-03) - never the #3a3f47 placeholder of a colour still loading */ await new Promise(r => setTimeout(r, 400)); }
       const hdr = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;
-      ok = rings.length > 3 && filled === rings.length && dots === 0 && /filled by their return, no atom dots/.test(hdr);
-      note = rings.length + " circles, " + filled + " filled, " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
+      ok = rings.length > 3 && filled + valueless === rings.length && dots === 0 && /filled by their return, no atom dots/.test(hdr);
+      note = rings.length + " circles, " + filled + " filled, " + valueless + " valueless (the channel served null), " + dots + " atom dots · header '" + hdr.slice(0, 70) + "'";
       $("cmNode").value = "ring"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint(); drawComoveView();
       const back = $("comovemap").querySelectorAll("circle.wnode").length > 10;
       ok = ok && back; note += " · circle only brings the dots back=" + back;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("cmNode").value = wasMode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "solid circles: every circle filled by its return, no atom dots", note);
+  });
+
+  // none of the treemap's inputs (members, derive, gderive, world, wderive) and must not put a bar on the status line; opening the
+  // dock again asks for them.
+  await step("a closed treemap asks for nothing: no metric, membership, score or tree request on a step", async () => {
+    const wasMap = _dockOpen.map, wasCm = _dockOpen.comove, sl = +$("slider").value;
+    let ok = false, note = "";
+    try {
+      if (_dockOpen.comove) { click($("dockComove")); }
+      if (_dockOpen.map) { click($("dockMap")); }
+      paint(); await new Promise(r => setTimeout(r, 400));
+      const n0 = performance.getEntriesByType("resource").length;
+      $("slider").value = Math.max(0, sl - 47); render(); paint();   // a fresh cursor: every input of a shown treemap would be a new fetch
+      await new Promise(r => setTimeout(r, 1500));
+      const asked = performance.getEntriesByType("resource").slice(n0).map(e => e.name.replace(/^.*?:\/\/[^/]+/, "")).filter(u => /^\/(members|derive|gderive|world|wderive)\b/.test(u) && !/name=(rankrows|marketrows|offexrows)/.test(u));   // the List's own rows are the List's business, not the treemap's
+      const bar = !!$("status")._jobPoll || /·\s*\d+s\b/.test($("status").textContent) || !!$("status").querySelector(".bar");
+      click($("dockMap")); paint();
+      const reopened = await until(() => performance.getEntriesByType("resource").slice(n0).some(e => /\/derive\?|\/members\?/.test(e.name)) || /^\d+ stocks/.test($("status").textContent), 15000);
+      ok = asked.length === 0 && !bar && reopened;
+      note = "closed: " + asked.length + " treemap requests" + (asked.length ? " (" + asked.slice(0, 3).join(", ") + ")" : "") + ", bar=" + bar + " · reopened asks again=" + reopened;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("slider").value = sl; if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
+    log(ok, "a closed treemap asks for nothing: no metric, membership, score or tree request on a step", note);
   });
 
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
@@ -1848,8 +1874,10 @@
       $("sizeMetric").value = "align"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); setRank(true); paint();
       await until(() => /^\d+ stocks/.test($("status").textContent) && $("map").querySelectorAll("g.leaf").length > 10, 60000); paint();
       const i = +$("slider").value, mem = (setMembers($("mapUniverse").value, i) || stocks).map(s => s.t);
-      const sz = deriveGet("align", $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, i, +$("tileWindow").value || 21, "size", 0) || {};
-      const co = +$("colorOffset").value, cl = deriveGet($("colorMetric").value, $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, i + Math.max(0, co), Math.abs(co) || 21, "color", 0) || {};
+      const uniK = $("mapUniverse").value === "sp500" ? "sp500" : $("mapUniverse").value, pick = pre => { const key = Object.keys(_deriveCache).find(k2 => k2.startsWith(pre)); return key ? (_deriveCache[key] || {}) : {}; };   // the map's OWN served values for this cursor (its windows are the metric's business - a winFree metric like alignment carries its own): read the store by prefix, never re-derive the key
+      const preS = "align|" + uniK + "|" + i + "|", preC = $("colorMetric").value + "|" + uniK + "|" + (i + Math.max(0, +$("colorOffset").value)) + "|";
+      await until(() => Object.keys(_deriveCache).some(k2 => k2.startsWith(preS)) && Object.keys(_deriveCache).some(k2 => k2.startsWith(preC)), 60000); paint();   // the STORE says the values landed (the landing itself renders): the status text and the leaf count above were the previous measure's frame, kept while the alignment fetch was in flight - read that way the step saw an empty store ("valued 0", 2026-09-08)
+      const sz = pick(preS), cl = pick(preC);
       const has = (m, t) => { const v = m[t]; return v != null && (typeof v === "number" ? isFinite(v) : v.v != null); };
       const valued = mem.filter(t => has(sz, t) && has(cl, t)), zeros = valued.filter(t => sz[t] === 0).length;
       const drawn = +($("status").textContent.match(/^(\d+) stocks/) || [0, 0])[1];
