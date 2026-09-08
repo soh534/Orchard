@@ -4950,7 +4950,7 @@ function drawWorldView(el, W, H) {
     const why = st === "err" ? "world tree: " + (_cmw.err || "?") : "clustering pane: computing the tree (" + cmUniverseLabel() + ") · " + comoveWindow("pane").wlbl + "…";
     if (_cmvShown) { _cmvHoldNote(svg, why, st === "err"); return; }
     svg.selectAll("*").remove();
-    svg.append("text").attr("x", 16).attr("y", 24).attr("fill", st === "err" ? "#f0455a" : "#9aa3ad").attr("font-size", 12).text(why);
+    _cmvHoldNote(svg, why, st === "err");
     return;
   }
   const vis = _cmwWalk(W, H);
@@ -5077,18 +5077,25 @@ function drawWorldView(el, W, H) {
   hdrG.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("fill", "#9aa3ad").attr("font-size", 11)
      .text(cmUniverseLabel() + " · " + _cmwStructLbl() + " · " + (vis.mode === "none" ? vis.dots.length + " atoms, no cluster circles," : vis.mode === "ring" ? vis.dots.length + " atoms in " + vis.rings.length + " circles," : vis.mode === "solid" ? vis.rings.length + " circles filled by their return, no atom dots, holding " + vis.accounted + " atoms" : vis.dots.length + " objects (" + vis.rings.length + " open)") + " of " + _cmwCnt(_cmw.tree.root) + " measured atoms" + (_cmw.tree.root.ngate ? " (" + _cmw.tree.root.ngate + " not priced this window)" : "") + " · raw at the root, residual within · wheel = zoom IS detail · dashed = opposed");
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + (c.label || ""));
+  if (st === "stale") { _cmvHoldNote(svg, "clustering pane: computing the tree (" + cmUniverseLabel() + ") \u00b7 " + comoveWindow("pane").wlbl + "\u2026", false); }
+  else if (!c.loading) { _cmvHoldEnd(); }
   if (marks) {                                     // the family legend: what the outlines and ticks mean
     let lx = 10;
     hdrG.append("text").attr("x", lx).attr("y", 43).attr("font-size", 10).attr("fill", "#9aa3ad").text("macro marks:"); lx += 70;
     for (const f of Object.keys(WT_FAMC)) { hdrG.append("circle").attr("cx", lx + 4).attr("cy", 40).attr("r", 3.5).attr("fill", WT_FAMC[f]); hdrG.append("text").attr("x", lx + 11).attr("y", 43).attr("fill", "#9aa3ad").attr("font-size", 10).text(f); lx += 11 + f.length * 5.8 + 10; }
   }
 }
+let _cmvHold = null;
 function _cmvHoldNote(svg, txt, isErr) {           // the frame atom's voice, spoken from the pane's TOP header line: the held picture stays, its header becomes the status, and the next complete paint rebuilds the header fresh
   let ht = svg.select("text.cmvhdr");
   if (ht.empty()) { ht = svg.append("text").attr("class", "cmvhdr").attr("x", 10).attr("y", 16).attr("font-size", 11); }
   const showing = (_cmvShown && _cmvShown.wlbl && txt.indexOf("showing") < 0) ? " \u00b7 showing " + _cmvShown.wlbl : "";   // the colour channel's own hold label may already say what is being shown
-  ht.attr("fill", isErr ? "#f0455a" : "#e0a52e").text("\u23f3 " + txt + showing);
+  if (!_cmvHold || _cmvHold.txt !== txt) { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold.tick); } _cmvHold = { txt, since: performance.now(), tick: null }; }   // a new reason restarts the clock; the same reason keeps counting
+  const line = () => "\u23f3 " + txt + showing + " \u00b7 " + Math.round((performance.now() - _cmvHold.since) / 1000) + "s";
+  ht.attr("fill", isErr ? "#f0455a" : "#e0a52e").text(line());
+  if (!_cmvHold.tick) { _cmvHold.tick = setInterval(() => { const el2 = $("comovemap"), t2 = el2 ? d3.select(el2).select("text.cmvhdr") : null; if (!_cmvHold || !t2 || t2.empty()) { return; } t2.text(line()); }, 1000); }
 }
+function _cmvHoldEnd() { if (_cmvHold && _cmvHold.tick) { clearInterval(_cmvHold.tick); } _cmvHold = null; }   // a complete frame landed: the wait is over
 function paneFrameReady() { return _worldGate(worldEnsure()).ready; }   // the gate in question form, for the play loop
 let _cmPlaying = null;                             // the co-move pane's own play token — its clock, its transport
 let _cmCurInit = false, _cmCurRestored = false;   // the co-move pane's cursor: parked at the live edge on the first frame, unless a saved view restored a deliberate one
@@ -5196,6 +5203,7 @@ function render() {
   if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
   tlMark();                                        // the timeline marker prints the LAST-TOUCHED cursor (map or pane) - one rule, tlMark
 
+  if (dockPresent.map) {
   // metric values for every stock at this frame: SERVER-computed (historical) or the live snapshot.
   const rows = [];
   let mapLoading = false;                          // a fetch this frame needs is in flight -> keep the last map frame, don't blank
@@ -5856,6 +5864,10 @@ function render() {
   }
   }   // end if (dockPresent.map)
 
+  } else {                                         // the treemap is closed: it owns nothing this frame - no hold, no bar, no status line of its own (a fresh pick note still rides the line)
+    _mapSub = false; _mapWaitSince = 0; setBar($("status"), null);
+    if (!$("status")._jobPoll) { $("status").textContent = (_pickNote && performance.now() - _pickNote.at < 8000) ? _pickNote.text : ""; }
+  }
   if (dockPresent.comove && !_cursorPend.pane) { drawComoveView(); }   // the pane rides its own clock; a cursor-queued pane paint is about to run, so the inline call yields to it (one paint per frame)
 
   // --- strategy overlay: gold = holding, green = bought today, red = sold today; + HUD ---
