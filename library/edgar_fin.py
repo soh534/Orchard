@@ -55,7 +55,7 @@ def cik_for(ticker):
     return earnings.cik_of(ticker.upper().replace(".", "-"))
 
 
-def ensure_quarters(tk, now=None):
+def ensure_quarters(tk, now=None, flush=True):
     """THE quarters-store writer — the ingest (for the fact universe) and the chart's on-demand path (any viewed name)
     both come through here: {q: [...], fetched} from QUARTERS/{tk}.json, (re)fetched when the record is missing, when
     a newer quarter must exist (the EARN store's newest announcement postdates the newest stored quarter by more than
@@ -72,7 +72,7 @@ def ensure_quarters(tk, now=None):
         return cur, False
     stale = cur is None
     if not stale and not cur.get("q"):
-        stale = _t.time() - f.stat().st_mtime > 86400
+        stale = fs.checked_older_than(QUARTERS, tk, 86400)      # daily, by the bookkeeping beside the fact (2026-09-08)
     if not stale and cur.get("q") and "oi" not in cur["q"][0]:
         stale = True
     if not stale:
@@ -80,7 +80,7 @@ def ensure_quarters(tk, now=None):
         ann = earnings.latest_announcement(tk)
         due = (ann and newest and (dt.date.fromisoformat(ann) - dt.date.fromisoformat(newest)).days > 20) \
            or (newest and (dt.date.today() - dt.date.fromisoformat(newest)).days > 100)
-        if due and _t.time() - f.stat().st_mtime > 86400:
+        if due and fs.checked_older_than(QUARTERS, tk, 86400):
             stale = True
     if not stale:
         return cur, False
@@ -88,9 +88,15 @@ def ensure_quarters(tk, now=None):
         rec = quarters(tk)
     except Exception as e:
         if fs.terminal(e):                                      # companyfacts 404: this filer has no XBRL and never will
-            return fs.write_absent(QUARTERS, tk, "edgar-404", {"q": []}, now), True
+            out = fs.write_absent(QUARTERS, tk, "edgar-404", {"q": []}, now)
+            if flush:
+                fs.flush_checked(QUARTERS)
+            return out, True
         raise
-    return fs.write(QUARTERS, tk, rec, now), True
+    out = fs.write(QUARTERS, tk, rec, now)
+    if flush:                                                   # the on-demand path (a viewed name) has no sweep to flush for it
+        fs.flush_checked(QUARTERS)
+    return out, True
 
 
 def sweep_quarters(tickers, progress=None, abort_after=5):
@@ -106,7 +112,7 @@ def sweep_quarters(tickers, progress=None, abort_after=5):
     consecutive = 0
     for n, t in enumerate(todo, 1):
         try:
-            rec, did = ensure_quarters(t)
+            rec, did = ensure_quarters(t, flush=False)
             if did:
                 rep["fetched"] += 1
                 if fs.is_absent(rec):
@@ -124,6 +130,7 @@ def sweep_quarters(tickers, progress=None, abort_after=5):
                 break
         if progress is not None:
             progress(n, total, "quarterly filings")
+    fs.flush_checked(QUARTERS)                                 # the pass's bookkeeping lands once, beside the facts
     present = sum(1 for t in tickers if fact_file(QUARTERS, t).exists())
     rep.update(present=present, missing=len(tickers) - present)
     return rep

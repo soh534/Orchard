@@ -129,7 +129,7 @@ def run():
 
     # -- eps plausibility: filed eps must imply a sane share count (BE filer scale-error class)
     bad_eps = []
-    fin_files = list(QUARTERS.glob("*.json"))
+    fin_files = [f for f in QUARTERS.glob("*.json") if not f.name.startswith("_")]   # the folder's _checked.json is bookkeeping, not a record (2026-09-08)
     for f in fin_files:
         try:
             rows = json.loads(f.read_text()).get("q", [])

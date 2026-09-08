@@ -325,7 +325,7 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
     names' records after FACTS_REFRESH_DAYS) — the same contract prices got: expected − present = the work,
     a few in flight, one atomic file each, resumable, progress in real counts, consecutive failures abort the pass."""
     tickers = _tickers_index(root, fresh)
-    present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json")} if ref.exists() else set()
+    present = {fact_ticker(f) for f in os.listdir(ref) if f.endswith(".json") and not f.startswith("_")} if ref.exists() else set()   # the index is bookkeeping, not a record
     missing = [t for t in tickers if t not in present]
     stale = []
     for t in tickers:                                                 # once per pass: every stamp (the status never does this)
@@ -335,7 +335,7 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
             except (OSError, ValueError):
                 stale.append(t)                                       # unreadable -> re-fetch
                 continue
-            if r.get("active", True) and _due(r.get("fetched"), now, FACTS_REFRESH_DAYS * 86400):
+            if r.get("active", True) and _due(fs.checked_at(ref, t), now, FACTS_REFRESH_DAYS * 86400):   # WHEN it was last checked lives beside the facts (2026-09-08), never in the record
                 stale.append(t)                                       # a delisted name never changes: fetched once, never again
     todo = missing + stale
     fx = {"expected": len(tickers), "present": len(tickers) - len(missing), "missing": len(missing), "stale": len(stale),
@@ -368,6 +368,7 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
                     progress(done, total, "facts")
         if fx["fetched"]:
             rep["changed"] = True
+    fs.flush_checked(ref)                                             # the pass's bookkeeping lands once, beside the facts
     fx["present"] = sum(1 for t in tickers if fact_file(ref, t).exists())
     fx["missing"] = len(tickers) - fx["present"]
     return fx
@@ -1048,7 +1049,7 @@ def _selftest():
             fact_file(ref2, t).unlink()
         fk.calls.clear(); fk.fail_after = 1
         rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=3 * CAL_COOLDOWN), target=tgt)
-        landed = sorted(f.stem for f in ref2.glob("*.json"))
+        landed = sorted(f.stem for f in ref2.glob("*.json") if not f.name.startswith("_"))   # the folder's index is bookkeeping, not a record
         if len(landed) != 3 or any(f.suffix == ".tmp" for f in ref2.iterdir()):
             fails.append(f"an interrupted facts pass left {landed} + temps {[f.name for f in ref2.glob('*.tmp')]}")
         fk.fail_after = None; fk.calls.clear()
@@ -1058,10 +1059,10 @@ def _selftest():
         if asked != want or facts_status(root2, ref2)["missing"] != 0:
             fails.append(f"after the interruption the next pass asked for {asked}, expected {want}; status {facts_status(root2, ref2)}")
         # (f4) staleness: an ACTIVE record older than FACTS_REFRESH_DAYS is re-fetched; a delisted one never is
+        import factstore as _fsm                                    # the rig's own `fs` is its facts report, not the module
         for t, days in (("AAA", FACTS_REFRESH_DAYS + 10), ("CCC", FACTS_REFRESH_DAYS + 10), ("BBB", 3)):
-            r = json.loads(fact_file(ref2, t).read_text())
-            r["fetched"] = (n0 - dt.timedelta(days=days)).isoformat(timespec="seconds")
-            fact_file(ref2, t).write_text(json.dumps(r))
+            _fsm.note_checked(ref2, t, n0 - dt.timedelta(days=days))   # WHEN a name was last checked is the bookkeeping beside the facts (2026-09-08), never the stamp inside the record
+        _fsm.flush_checked(ref2)
         fk.calls.clear()
         rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=5 * CAL_COOLDOWN), target=tgt)
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")

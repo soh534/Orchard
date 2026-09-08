@@ -76,6 +76,12 @@ def _newest_mtime(d, keep=None):
     return newest
 
 
+def _is_fact_file(name):
+    """A per-name record of a fact store; the folder's _checked.json is bookkeeping (WHEN a name was last checked) and
+    must never rebuild the dataset (2026-09-08)."""
+    return name.endswith(".json") and not name.startswith("_")
+
+
 def _is_store_fact(name):
     """A session file or the calendar: what the dataset is built from. settle.json / splits.json are
     bookkeeping that changes on every pass — a rebuild trigger on them would rebuild every 5 minutes."""
@@ -93,7 +99,7 @@ def dataset_stale():
     if DS_BUILDER.stat().st_mtime > bm:
         return True
     from paths import DAYS, EARN, QUARTERS, REF
-    return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN), _newest_mtime(QUARTERS), _newest_mtime(REF)) > bm
+    return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
 
 
 def _worker():
