@@ -4946,23 +4946,14 @@ function drawWorldView(el, W, H) {
   const st = worldEnsure();
   cmAtSync();
   const svg = d3.select(el);
-  if (st !== "ready" && !(st === "stale" && _cmw.lay)) {
-    const why = st === "err" ? "world tree: " + (_cmw.err || "?") : "clustering pane: computing the tree (" + cmUniverseLabel() + ") · " + comoveWindow("pane").wlbl + "…";
-    if (_cmvShown) { _cmvHoldNote(svg, why, st === "err"); return; }
-    svg.selectAll("*").remove();
-    _cmvHoldNote(svg, why, st === "err");
-    return;
-  }
-  const vis = _cmwWalk(W, H);
+  const vis = (st === "ready" || (st === "stale" && _cmw.lay)) ? _cmwWalk(W, H) : null;   // the cut of the ADOPTED structure under the current camera (stale: the old structure is kept while the cursor's own tree is in flight)
+  if (vis) { _cmw.vis = vis; if (vis.pref.length) { _cmwColor(vis.pref); } }   // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
+  const c = vis ? _cmwColor(vis.ids) : null;
+  const frameSig = vis ? _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value : null;
+  const dataFrame = !vis || !_cmvShown || _cmvShown.sig !== frameSig;   // a WINDOW/CURSOR/colour change is a data frame (atom-gated); a camera move repaints the same frame with placeholders allowed
+  const gate = _worldGate(st);
+  if (dataFrame && !gate.ready) { _cmvHoldNote(svg, gate.why, st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long
   if (!vis) { return; }
-  _cmw.vis = vis;
-  const c = _cmwColor(vis.ids);
-  if (vis.pref.length) { _cmwColor(vis.pref); }    // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
-  const frameSig = _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value;
-  const dataFrame = !_cmvShown || _cmvShown.sig !== frameSig;   // a WINDOW/CURSOR/colour change is a data frame (atom-gated); a camera move repaints the same frame with placeholders allowed
-  if (dataFrame && c.loading) {
-    if (_cmvShown) { _cmvHoldNote(svg, c.label, false); return; }
-  }
   if (performance.now() < _cmvTweenLive && _cmvShown && _cmvShown.sig === frameSig && !_cmvScrub) { return; }
   let world = svg.select("g.cmvworld");
   if (world.empty()) {

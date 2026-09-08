@@ -1750,6 +1750,37 @@
     log(ok, "a closed treemap asks for nothing: no metric, membership, score or tree request on a step", note);
   });
 
+  // second later): with nothing painted and nothing held, a tree whose colours are in flight shows the wait line alone - never a
+  // grey structure. The paint asks _worldGate, the play loop's own readiness.
+  await step("the pane's first frame holds until its colours land: the wait line, never a grey structure", async () => {
+    const wasCm = _dockOpen.comove, wasWin = $("cmColorWin").value, wasNode = $("cmNode").value;
+    let ok = false, note = "";
+    try {
+      if (!wasCm) { click($("dockComove")); paint(); }
+      $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); paint();   // solid: every circle wears a colour, so a grey structure is unmistakable
+      await until(() => paneFrameReady(), 120000); drawComoveView();   // a complete frame first (the tree and its colours)
+      d3.select($("comovemap")).selectAll("*").remove(); _cmvShown = null;   // the page's first frame: nothing painted, nothing held
+      const fresh = wasWin === "-126" ? "-63" : "-126";                     // a colour key this page has not fetched: the tree is ready, the colours are in flight
+      $("cmColorWin").value = fresh; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); drawComoveView();
+      const hdr0 = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;   // read SYNCHRONOUSLY: the hold is written by the paint itself
+      const rings0 = $("comovemap").querySelectorAll("circle.wring").length;
+      const t1 = Date.now(); let greyFrames = 0, samples = 0;
+      while (Date.now() - t1 < 60000) {
+        const rings = [...$("comovemap").querySelectorAll("circle.wring")];
+        samples += 1;
+        if (rings.length && rings.every(r => (r.getAttribute("fill") || "") === "#3a3f47")) { greyFrames += 1; }
+        const h = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;
+        if (rings.length > 3 && !/⏳/.test(h)) { break; }
+        await new Promise(r => setTimeout(r, 40));
+      }
+      const landed = $("comovemap").querySelectorAll("circle.wring").length;
+      ok = rings0 === 0 && /⏳ computing returns/.test(hdr0) && greyFrames === 0 && landed > 3;
+      note = "at the paint: " + rings0 + " circles, header '" + hdr0.slice(0, 48) + "' · " + samples + " samples, all-grey frames " + greyFrames + " · landed " + landed + " circles in " + (Date.now() - t1) + " ms";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("cmColorWin").value = wasWin; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
+    log(ok, "the pane's first frame holds until its colours land: the wait line, never a grey structure", note);
+  });
+
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
   // collapsed mass) — the frame's rows are the day's SERVED membership less the names with no value for the
   // tiling/colour metric (the map's standing "null never draws" law), the macro atoms among them; (b) the
