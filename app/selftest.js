@@ -1829,7 +1829,7 @@
       const leavesBefore = $("map").querySelectorAll("g.leaf").length;
       $("clusterTile").value = "solid"; $("clusterTile").dispatchEvent(new Event("input")); paint();
       await until(() => window.__solidTiles && window.__solidTiles.boxes > 0 && $("map").querySelectorAll("g.solidbox").length === window.__solidTiles.boxes, 60000); paint();
-      const st = window.__solidTiles, rects = [...$("map").querySelectorAll("g.solidbox rect")];
+      const st = window.__solidTiles, rects = [...$("map").querySelectorAll("g.solidbox rect.solidfill")];
       const leavesSolid = $("map").querySelectorAll("g.leaf").length;
       const fillsOk = rects.length === st.boxes && rects.every((r, k) => r.getAttribute("fill") === st.fills[k].fill) && st.fills.every(f => (f.mean == null) === (f.fill === "#3a3f47"));
       const valued = st.fills.filter(f => f.mean != null).length;
@@ -1838,11 +1838,15 @@
       const g1 = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && g.__data__.depth === 1 && g.__data__.leaves().some(L => L.data && L.data.row && L.data.row.cl != null));   // the mean law on one box, recomputed from the rows the map holds
       let lawOk = false, lawNote = "no box";
       if (g1) { const d = g1.__data__, vals = d.leaves().filter(L => L.data && L.data.row && L.data.row.cl != null && isFinite(L.data.row.cl)).map(L => L.data.row.cl); const m = d3.mean(vals); const f = st.fills.find(x => x.id === (d.data.id || d.data.name)); lawOk = !!f && Math.abs(f.mean - m) < 1e-12; lawNote = (d.data.name || "?") + ": mean of " + vals.length + " members " + (100 * m).toFixed(2) + "% \u00b7 the box's " + (f ? (100 * f.mean).toFixed(2) + "%" : "?"); }
-      $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();   // all clusters, solid: every box one tile
+      const gOpen = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && !g.__data__.data.container && g.__data__.children && g.__data__.children.length > 1 && !g.querySelector("text"));   // an open, headed box: its fill must be exactly its members' footprint, below the header strip
+      let footOk = false, footNote = "no open box";
+      if (gOpen) { const d = gOpen.__data__, r = gOpen.querySelector("rect.solidfill"); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const c2 of d.children) { x0 = Math.min(x0, c2.x0); y0 = Math.min(y0, c2.y0); x1 = Math.max(x1, c2.x1); y1 = Math.max(y1, c2.y1); } footOk = Math.abs(+r.getAttribute("width") - (x1 - x0)) < 1e-6 && Math.abs(+r.getAttribute("height") - (y1 - y0)) < 1e-6 && Math.abs(+r.getAttribute("y") - (y0 - d.y0)) < 1e-6 && (y0 - d.y0) > 0 && !!gOpen.querySelector("rect.solidbg"); footNote = (d.data.name || "?") + ": fill " + Math.round(+r.getAttribute("width")) + "x" + Math.round(+r.getAttribute("height")) + " = its members' footprint, header strip " + Math.round(y0 - d.y0) + "px kept dark"; }
+      $("mapGroup").value = "flat"; $("mapGroup").dispatchEvent(new Event("input")); paint();   // all clusters, solid: every box one tile, the "other" container included
       await until(() => window.__solidTiles && window.__solidTiles.boxes > 0 && $("map").querySelectorAll("g.solidbox").length === window.__solidTiles.boxes && /all clusters/.test($("legClu").textContent), 400000); paint();
       const flatBoxes = window.__solidTiles.boxes, flatLeaves = $("map").querySelectorAll("g.leaf").length;
-      ok = hiddenUnderSectors && leavesBefore > 10 && leavesSolid === 0 && fillsOk && orderOk && deeper > 0 && valued > 3 && lawOk && flatBoxes > 3 && flatLeaves === 0;
-      note = "hidden under GICS=" + hiddenUnderSectors + " \u00b7 tree: " + leavesBefore + " member tiles -> " + leavesSolid + " \u00b7 " + st.boxes + " solid boxes (" + valued + " valued, " + deeper + " nested), fills=" + fillsOk + ", children after parents=" + orderOk + " \u00b7 " + lawNote + " \u00b7 all clusters: " + flatBoxes + " boxes, " + flatLeaves + " member tiles";
+      const otherG = [...$("map").querySelectorAll("g.solidbox")].find(g => g.__data__ && g.__data__.data.container), otherOk = !otherG || !!otherG.querySelector("rect.solidfill");   // the "other" container is a box like any other: one tile, never a black hole
+      ok = hiddenUnderSectors && leavesBefore > 10 && leavesSolid === 0 && fillsOk && orderOk && deeper > 0 && valued > 3 && lawOk && footOk && flatBoxes > 3 && flatLeaves === 0 && otherOk;
+      note = "hidden under GICS=" + hiddenUnderSectors + " \u00b7 tree: " + leavesBefore + " member tiles -> " + leavesSolid + " \u00b7 " + st.boxes + " solid boxes (" + valued + " valued, " + deeper + " nested), fills=" + fillsOk + ", children after parents=" + orderOk + " \u00b7 " + lawNote + " \u00b7 " + footNote + " \u00b7 all clusters: " + flatBoxes + " boxes, " + flatLeaves + " member tiles, other filled=" + otherOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("clusterTile").value = wasT; $("clusterTile").dispatchEvent(new Event("input")); $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", note);
