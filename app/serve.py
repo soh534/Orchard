@@ -942,7 +942,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
                 ids = [s for s in (q.get("ids") or [""])[0].split(",") if s]
                 out = _cmv.world_node_values(U, int((q.get("wa") or [""])[0]), int((q.get("wb") or [""])[0]),
-                                             ids, int((q.get("i") or ["0"])[0]), int((q.get("w") or ["1"])[0]))
+                                             ids, int((q.get("i") or ["0"])[0]), int((q.get("w") or ["1"])[0]),
+                                             lens=(q.get("lens") or ["raw"])[0])   # raw | world | parent: what the return is measured against
                 self._reply(json.dumps({"values": out}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
