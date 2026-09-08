@@ -5651,25 +5651,36 @@ function render() {
   });
   const underCollapsed = d => { let anc = d.parent; while (anc) { if (collapsed.has(anc)) { return true; } anc = anc.parent; } return false; };
   const hdrNodes = root.descendants().filter(d => d.depth >= 1 && d.children && !(d.data && d.data.flat) && !single1(d) && !collapsed.has(d) && !underCollapsed(d));
-  // tiles; every visible box (a mass at any depth, or a box of all clusters) wears the mean of its members' colour values through the
-  // same scale a name gets; children are drawn after their parents so each covers its share and the parent's colour stays around it;
-  // a collapsed box is just a box. Containers ("other", "not in the tree") are not clusters and draw nothing.
+  // tiles; every visible box (a mass at any depth, a box of all clusters, a container such as "other") wears ONE colour - the mean of its
+  // members' colour values through the same scale a name gets - over the FOOTPRINT ITS MEMBER TILES HAD: the box's interior below its
+  // the first cut: "the tile only view seems to take more space with color than the members view"). Boxes are drawn parents first: each
+  // box lays its dark background over its parent's fill (its header strip stays dark, as it always was), then its own fill inside, so a
+  // parent's colour survives only in the gaps around its children. A collapsed box is one tile over its whole box, as the collapsed tile
+  // always was; a container is a box like any other (the first cut left "other" black - "im not sure why the other part is blacked out").
   const solidTiles = (gmode === "tree" || gmode === "flat") && $("clusterTile").value === "solid";
   const solidFill = d => { const v2 = secMean(d); return (v2 == null || !isFinite(v2)) ? "#3a3f47" : color(v2); };
+  const solidInner = d => {                        // the footprint the member tiles had: the bounding box of the children, relative to the box; a collapsed box is all footprint
+    if (collapsed.has(d) || !d.children || !d.children.length) { return { x: 0, y: 0, w: Math.max(0, d.x1 - d.x0), h: Math.max(0, d.y1 - d.y0) }; }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c2 of d.children) { x0 = Math.min(x0, c2.x0); y0 = Math.min(y0, c2.y0); x1 = Math.max(x1, c2.x1); y1 = Math.max(y1, c2.y1); }
+    return { x: x0 - d.x0, y: y0 - d.y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
+  };
   if (solidTiles) {
-    const boxes = root.descendants().filter(d => d.depth >= 1 && d.children && d.data && d.data.nd && !(d.data && d.data.flat) && !underCollapsed(d)).sort((a, b) => a.depth - b.depth);
+    const boxes = root.descendants().filter(d => d.depth >= 1 && d.children && !(d.data && d.data.flat) && !underCollapsed(d)).sort((a, b) => a.depth - b.depth);
     const solidG = svg.append("g").attr("class", "solidboxes").selectAll("g").data(boxes).join("g").attr("class", "solidbox").attr("transform", d => `translate(${d.x0},${d.y0})`);
-    solidG.append("rect")
-       .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0))
+    solidG.filter(d => !collapsed.has(d)).append("rect").attr("class", "solidbg")   // the box's own background over its parent's fill: the header strip stays dark, as in members mode
+       .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0)).attr("fill", "#0d0f12");
+    solidG.append("rect").attr("class", "solidfill")
+       .attr("x", d => solidInner(d).x).attr("y", d => solidInner(d).y).attr("width", d => solidInner(d).w).attr("height", d => solidInner(d).h)
        .attr("fill", d => solidFill(d))
        .attr("stroke", "#0d0f12").attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { const v2 = secMean(d); tip.innerHTML = `<b>${d.data.name}</b> &middot; ${d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${colorM.label}: ${(v2 == null || !isFinite(v2)) ? "no value among its members" : fmt(colorKey, v2) + " (the mean of its members)"}</span>`; placeTip(e); })
+       .on("mousemove", (e, d) => { const v2 = secMean(d); tip.innerHTML = `<b>${d.data.name}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${colorM.label}: ${(v2 == null || !isFinite(v2)) ? "no value among its members" : fmt(colorKey, v2) + " (the mean of its members)"}</span>`; placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
-    solidG.filter(d => collapsed.has(d) && (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")   // a collapsed box has no header of its own: its name, as the collapsed tile always wore it
-       .attr("x", 3).attr("y", d => Math.min(12, (d.y1 - d.y0) - 2)).attr("font-size", d => Math.max(7, Math.min(10, (d.x1 - d.x0) / 4)))
+    solidG.filter(d => (collapsed.has(d) || single1(d)) && solidInner(d).w > 26 && solidInner(d).h > 11).append("text")   // a box with no header of its own (collapsed, or holding one name): its name on its tile, as the collapsed tile always wore it
+       .attr("x", d => solidInner(d).x + 3).attr("y", d => solidInner(d).y + Math.min(12, solidInner(d).h - 2)).attr("font-size", d => Math.max(7, Math.min(10, solidInner(d).w / 4)))
        .attr("fill", d => textColor(solidFill(d))).text(d => d.data.name).style("pointer-events", "none");
-    window.__solidTiles = { boxes: boxes.length, fills: boxes.map(d => { const v2 = secMean(d); const nul = (v2 == null || !isFinite(v2)); return { id: d.data.id || d.data.name, depth: d.depth, mean: nul ? null : v2, fill: nul ? "#3a3f47" : color(v2), n: d.leaves().filter(L => L.data && L.data.row).length }; }) };   // the frame fact for the suite
+    window.__solidTiles = { boxes: boxes.length, fills: boxes.map(d => { const v2 = secMean(d); const nul = (v2 == null || !isFinite(v2)); return { id: d.data.id || d.data.name, depth: d.depth, mean: nul ? null : v2, fill: nul ? "#3a3f47" : color(v2), n: d.leaves().filter(L => L.data && L.data.row).length, inner: solidInner(d), collapsed: collapsed.has(d), container: !!d.data.container }; }) };   // the frame fact for the suite
   } else { window.__solidTiles = null; }
   const secG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth === 1)).join("text")   // depth-1 headers: sectors, or the tree's top masses
      .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
@@ -5723,17 +5734,17 @@ function render() {
   if (slide) { secG.filter(d => !!(d.data.chain && prevPos.get("c:" + d.data.chain))).transition().duration(350).attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11); }
   secG.append("tspan").text(d => d.data.name + (d.data.mark ? " " + d.data.mark : ""));
   secG.append("tspan").attr("dx", 6)
-     .style("fill", d => solidTiles ? textColor(solidFill(d)) : secColor(gsAgg(d)))
+     .style("fill", d => secColor(solidTiles ? secMean(d) : gsAgg(d)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
                                   : fmt(colorKey, gsAgg(d)));
   clipLabels(secG);
   { const subG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth >= 2)).join("text")   // deeper headers: the tree's sub-masses, dimmer and smaller with depth
-       .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", d => solidTiles ? textColor(solidFill(d)) : "#8a93a0")
+       .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", "#8a93a0")
        .style("cursor", "pointer")
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
     subG.append("tspan").text(d => d.data.name);
     subG.append("tspan").attr("dx", 5)
-       .style("fill", d => solidTiles ? textColor(solidFill(d)) : secColor(gsAgg(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, solidTiles ? secMean(d) : gsAgg(d)));   // under the cluster tile the number IS the box's colour value (the members' mean)   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
+       .style("fill", d => secColor(solidTiles ? secMean(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, solidTiles ? secMean(d) : gsAgg(d)));   // under the cluster tile the number IS the box's colour value (the members' mean)   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
     clipLabels(subG);
     subG.append("title").text(d => d.data.name + " — a mass of the tree at depth " + d.depth + " (" + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms): its box holds its sub-masses and its own atoms · measured over " + ((mT && mT.wlbl) || "") + " · click: chart its equal-weight average (⌀)");
   }
