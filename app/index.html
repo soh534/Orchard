@@ -49,7 +49,8 @@
   #slider { width: 360px; }
   #stage { flex: 1 1 auto; min-height: 0; display: flex; }
   #mapcol { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  #map, #comovemap { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; display: block; }
+  #map, #comovemap, #map2, #comovemap2 { flex: 1 1 0; min-width: 0; min-height: 0; width: auto; display: block; }   /* inside .splitwrap: one svg fills the row, two share it (the prediction split, 2026-09-09) */
+  .splitwrap { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
   #mappane, #comovepane { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; }
   #mapBar, #cmBar { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
                     padding: 4px 8px; background: #12151a; border-bottom: 1px solid #262b33; font-size: 11px; }
@@ -306,6 +307,8 @@
   <div class="grp" id="clusterTileGrp" style="display:none">
     <span>cluster tile</span>
     <select id="clusterTile" title="THE CLUSTER TILE (the pane's 'cluster node' for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: the mean of its atoms' values); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
+    <span id="mapPredictLbl" style="display:none">prediction</span>
+    <select id="mapPredict" style="display:none" title="THE NET'S ANSWERS on the treemap (the plan's bridge): each cluster box wears the net's answer for its forward ÷ world path at the colour offset (+N), or the surprise (realised − answered), or split: the same frame twice. Needs a clustering grouping on the world universe, a + colour offset and a ledger on this machine."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
   <div class="grp" id="egoWinGrp" style="display:none">
     <label>crowd window</label>
@@ -340,7 +343,7 @@
     <span id="legBands" class="muted" style="display:none;margin-left:6px" title="the SIZE metric's ranking in five 20% bands (by RANK of the raw size values, not by tile area — layout and size-normalization play no part), each band the EQUAL-WEIGHT mean of the color metric, printed top→bottom. With a lead-lag offset this reads: how did the outcome ladder down the metric's ranking, this frame. The two EXTREME bands are marked faintly ON the map: top 20% = light veil + solid hairline, bottom 20% = dark veil + dashed hairline."></span>
   </div>
 </div>
-<svg id="map"></svg>
+<div class="splitwrap"><svg id="map"></svg><svg id="map2" style="display:none"></svg></div>
 </div>
 <div id="comovepane"><!-- co-move owns its OWN period ("co-move tab should get its own period selector") -->
 <div id="cmBar">
@@ -398,9 +401,11 @@
     <select id="cmColorWin" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the NEXT N sessions (the lead-lag read at this pane's clock)."><option value="-252">-1 year</option><option value="-126">-6 months</option><option value="-63">-3 months</option><option value="-21" selected>-1 month</option><option value="-5">-1 week</option><option value="-1">-1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
     <span id="cmLensLbl">colour vs</span>
     <select id="cmLens" title="WHAT A CIRCLE'S RETURN IS MEASURED AGAINST (the conservation picture). dollars: the raw return. ÷ world: (1+r)/(1+the world's return)-1 - the root ring alone carries the world's own move, and green is where the money stayed relatively (cash, the defensives, whatever fell less than the world). ÷ its parent: the same against the cluster the circle sits in. The root is raw in every lens (its reference is the numeraire): the tree's own law, raw at the root and relative within. The server computes it beside the composite (library/comove.py world_node_values)."><option value="raw" selected>dollars</option><option value="world">÷ world</option><option value="parent">÷ its parent</option></select>
+    <span id="cmPredictLbl" style="display:none">prediction</span>
+    <select id="cmPredict" style="display:none" title="THE NET'S ANSWERS (the plan 'The film and the net'): the cluster's forward ÷ world path as the net answered it on the day at the cursor, read at this pane's + return window - the ledger written before each day was revealed (learn to X, replay from X). the net's answer: every circle wears the answer; surprise: the realised basket outcome minus the answer (what the net did not know); split: the same frame twice, the actual colours left, the net's right. Needs a + return window (the net answers forward) and a ledger on this machine (python library/deepnet.py --train / --replay)."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
 </div>
-<svg id="comovemap"></svg>
+<div class="splitwrap"><svg id="comovemap"></svg><svg id="comovemap2" style="display:none"></svg></div>
 </div>
 <div id="fundpane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12;padding:6px 10px">
   <div id="fundHead" style="flex:0 0 auto;font-size:12px;color:#9aa3ad;padding:2px 0 6px"></div>
@@ -3598,7 +3603,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "cmPeriod", "cmColorWin", "cmLens", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmLens", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4590,6 +4595,55 @@ function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
 function cmUniverseLabel() { return cmUniverse() === "world" ? "world" : "S&P 500"; }
 const _cmwS = lazyStore((wa, wb, prev, set) => "/world?wa=" + wa + "&wb=" + wb + (prev != null ? "&prev=" + prev : "") + "&set=" + (set || "sp500"), d => d, () => { _cmvRepaint(); });
 let _cmwPrevLay = null;                            // the last PAINTED world frame's layout {wb, items}: what an inherited position is inherited FROM. Presentation memory only - the matching itself is the server's
+let _predMeta = null;                              // the ledgers on this machine (/predict?meta=1 at boot): none -> the prediction controls are not conjured
+const _predV = lazyStore((wa, wb, h, set, run) => "/predict?wa=" + wa + "&wb=" + wb + "&h=" + h + "&set=" + (set || "world") + (run ? "&run=" + run : ""), d => d, () => { render(); });   // the net's answers for a frame's nodes at horizon h: {values: {nodeId: {p, y}}, ...}; the land repaints whichever pane asked
+function _predRun() { return (_predMeta && _predMeta.runs && _predMeta.runs.length) ? _predMeta.runs[_predMeta.runs.length - 1].run : null; }
+function _predShow() {                             // THE CONJURING LAW: the prediction controls exist only where the net has answers - a ledger on this machine; on the map only under a clustering grouping of the world universe
+  const on = !!_predRun();
+  for (const id of ["cmPredict", "cmPredictLbl"]) { if ($(id)) { $(id).style.display = on ? "" : "none"; } }
+  const g = $("mapGroup") ? $("mapGroup").value : "";
+  const mapOn = on && (g === "tree" || g === "flat") && $("mapUniverse") && $("mapUniverse").value === "world";
+  for (const id of ["mapPredict", "mapPredictLbl"]) { if ($(id)) { $(id).style.display = mapOn ? "" : "none"; } }
+  if (!on) { if ($("cmPredict")) { $("cmPredict").value = "off"; } if ($("mapPredict")) { $("mapPredict").value = "off"; } }
+  else if (!mapOn && $("mapPredict")) { $("mapPredict").value = "off"; }
+}
+function _pct(v) { return (v == null || !isFinite(v)) ? "" : ((100 * v > 0 ? "+" : "") + (100 * v).toFixed(1) + "%"); }
+function _predChannel(wa, wb, co, set, mode) {     // the net's answers as a colour channel for a frame's nodes (the same shape as _cmwColor: vals, fill, label, sig, loading) - "predicted" = the answer at +co, "surprise" = realised - answered; the net answers FORWARD, so a trailing window has nothing to show
+  const run = _predRun();
+  if (!run) { return { vals: {}, sig: "pred|none", fill: () => "#3a3f47", label: "no ledger on this machine (python library/deepnet.py --train / --replay)" }; }
+  if (!(co > 0)) { return { vals: {}, sig: "pred|" + mode + "|" + wb + "|" + co, fill: () => "#3a3f47", label: "the net answers forward: pick a + window to see " + (mode === "surprise" ? "the surprise" : "its answer") }; }
+  const e = _predV.ensure(wa, wb, co, set, run);
+  if (e.loading) { return { loading: true, sig: "pred|" + mode + "|" + wb + "|" + co, label: "fetching the net's answers @ +" + co + "d (run " + run + ")\u2026" }; }
+  if (e.err) { return { sig: "pred|" + mode + "|" + wb + "|" + co, label: "the net's answers: " + e.err, vals: {}, fill: () => "#3a3f47" }; }
+  const raw = e.values || {}, vals = {};
+  for (const id of Object.keys(raw)) { const r = raw[id]; vals[id] = mode === "surprise" ? ((r.y != null && r.p != null) ? r.y - r.p : null) : r.p; }
+  const band = DAILY_BAND * Math.sqrt(co);
+  const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
+  const label = (mode === "surprise" ? "surprise = realised \u2212 the net's answer" : "the net's answer: \u00f7 world path") + " @ +" + co + "d \u00b7 run " + run
+    + (e.note ? " \u00b7 " + e.note : (e.exact != null ? " \u00b7 " + e.exact + " clusters matched" + (e.inexact ? ", " + e.inexact + " by overlap" : "") + (e.unmatched ? ", " + e.unmatched + " without an answer" : "") : ""));
+  return { vals, sig: "pred|" + mode + "|" + wb + "|" + co, fill: id => { const v = vals[id]; return (typeof v === "number" && isFinite(v)) ? scale(v) : "#3a3f47"; }, label };
+}
+function _cmwCo() {                                // the pane colour's signed window, the same arithmetic _cmwColor uses (the prediction channel and the gate read it)
+  const fz = cmFrozen(), cur = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
+  const sinceF = fz && $("cmColorWin").value === "freeze";
+  const want = sinceF ? Math.max(0, cur - fz.wb) : (+$("cmColorWin").value || -21);
+  const wb2 = fz ? cur : Math.max(0, Math.min(dates.length - 1, _cmw.wb != null ? _cmw.wb : cur));
+  return sinceF ? -want : (want > 0 ? ((wb2 + want <= dates.length - 1) ? want : 0) : want);
+}
+function _cmvMirror() {
+  const el2 = $("comovemap2"); if (!el2) { return; }
+  const split = $("cmPredict") && $("cmPredict").value === "split";
+  el2.style.display = split ? "" : "none";
+  if (!split || !_cmw.vis) { return; }
+  const src = $("comovemap");
+  el2.innerHTML = src.innerHTML;
+  const ch = _predChannel(_cmw.wa, _cmw.wb, _cmwCo(), _cmw.uni, "predicted");
+  const rings = [...src.querySelectorAll("circle.wring")], rings2 = [...el2.querySelectorAll("circle.wring")];
+  rings.forEach((r, i) => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); if (rings2[i]) { rings2[i].setAttribute("fill", ch.fill ? ch.fill(vid) : "#3a3f47"); } });
+  for (const dot of el2.querySelectorAll("circle.wnode")) { dot.setAttribute("fill", "#3a3f47"); }   // the net answers per cluster: atoms carry no answer
+  const hd = el2.querySelector("text.cmvhdr"); if (hd) { hd.textContent = (ch.loading ? "\u23f3 " : "") + ch.label; hd.setAttribute("fill", "#e0a52e"); }
+  const texts = el2.querySelectorAll("text"); if (texts.length > 1 && /^colour:/.test(texts[1].textContent)) { texts[1].textContent = "colour: " + ch.label; }
+}
 const _cmwV = lazyStore((wa, wb, i, w, ids, set, lens) => "/wderive?wa=" + wa + "&wb=" + wb + "&i=" + i + "&w=" + w + "&ids=" + encodeURIComponent(ids) + "&set=" + (set || "sp500") + "&lens=" + (lens || "raw"), d => d, () => { _cmvRepaint(); });
 function _cmwBusy(k) { const e = k && _cmwS.map[k]; return !!(e && e.loading); }
 function _cmwCnt(nd) {                             // measured members under a node (atoms + children, recursive). Gated members are NOT here — they are in ngate, printed loudly, never glued in silently
@@ -4931,6 +4985,8 @@ function _cmwColor(ids) {                          // the world colour channel f
   const lens = $("cmLens").value, lensLbl = lens === "world" ? " ÷ world" : lens === "parent" ? " ÷ its parent" : "";   // THE LENS: what the return is measured against (dollars | the root's composite | the parent's) - part of the channel's identity (key, sig, label), so a lens change is a data frame the gate holds for
   if (sinceF && w2 === 0) { return { vals: {}, sig: wb2 + "|since0", fill: () => "#3a3f47", label: "object return since " + fz.date + ": no session after the freeze yet" }; }
   if (!ids || !ids.length) { return { vals: {}, sig: wb2 + "|" + co + "|" + lens, fill: () => "#3a3f47", label: "" }; }
+  const pm = $("cmPredict") ? $("cmPredict").value : "off";
+  if (pm === "predicted" || pm === "surprise") { return _predChannel(_cmw.wa, _cmw.wb, co, _cmw.uni, pm); }   // THE NET'S ANSWERS as the picture's colour (split keeps the actual here and mirrors the answer)
   const e2 = _cmwV.ensure(_cmw.wa, _cmw.wb, wb2 + Math.max(0, co), w2, ids.join(","), _cmw.uni, lens);
   if (e2.loading) { return { loading: true, sig: wb2 + "|" + co + "|" + lens, label: "computing returns for " + ids.length + " objects" + lensLbl + "…" }; }
   if (e2.err) { return { sig: wb2 + "|" + co + "|" + lens, label: "object returns: " + e2.err, vals: {}, fill: () => "#3a3f47" }; }
@@ -4947,6 +5003,7 @@ function _worldGate(st) {                          // the frame-atom predicate, 
   if (!_cmw.vis) { return { ready: false, why: "cutting the world tree…" }; }
   const c = _cmwColor(_cmw.vis.ids);
   if (c.loading) { return { ready: false, why: c.label }; }
+  if ($("cmPredict") && $("cmPredict").value === "split") { const pc = _predChannel(_cmw.wa, _cmw.wb, _cmwCo(), _cmw.uni, "predicted"); if (pc.loading) { return { ready: false, why: pc.label }; } }   // the split's two halves land together or not at all
   return { ready: true };
 }
 function drawWorldView(el, W, H) {
@@ -4956,7 +5013,7 @@ function drawWorldView(el, W, H) {
   const vis = (st === "ready" || (st === "stale" && _cmw.lay)) ? _cmwWalk(W, H) : null;   // the cut of the ADOPTED structure under the current camera (stale: the old structure is kept while the cursor's own tree is in flight)
   if (vis) { _cmw.vis = vis; if (vis.pref.length) { _cmwColor(vis.pref); } }   // pre-warm the reveal one level below the frontier (fire the fetch; the land repaints)
   const c = vis ? _cmwColor(vis.ids) : null;
-  const frameSig = vis ? _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : "") : null;   // the frame's COMPLETE identity: structure, colour channel (window + lens), the visible set's mode, the macro marks - everything that changes what is drawn. The tween guard skips a repaint of "the same frame" for 420 ms, so an identity that misses a thing leaves that thing unpainted (2026-09-08: zoom -> solid landed inside the window and stayed unpainted; then the marks toggle after a mode change kept its ticks)
+  const frameSig = vis ? _cmw.key + "|" + (c.sig || "") + "|" + $("cmColorWin").value + "|" + vis.mode + ($("cmMacro").checked ? "|macro" : "") + "|" + ($("cmPredict") ? $("cmPredict").value : "off") : null;   // the frame's COMPLETE identity: structure, colour channel (window + lens), the visible set's mode, the macro marks - everything that changes what is drawn. The tween guard skips a repaint of "the same frame" for 420 ms, so an identity that misses a thing leaves that thing unpainted (2026-09-08: zoom -> solid landed inside the window and stayed unpainted; then the marks toggle after a mode change kept its ticks)
   const dataFrame = !vis || !_cmvShown || _cmvShown.sig !== frameSig;   // a WINDOW/CURSOR/colour change is a data frame (atom-gated); a camera move repaints the same frame with placeholders allowed
   const gate = _worldGate(st);
   if (!gate.ready) { _cmvHoldNote(svg, gate.why, st === "err"); return; }   // not ready: the held picture stays, or the wait line stands alone; the header says WHAT it waits for and for how long. EVERY paint, not only a data frame: a node-mode change or a camera reveal changes the visible set without changing the frame's sig, and their colours are in flight just the same (a reveal's are pre-warmed one level below the frontier, so its hold is rare and brief) - suite 15g9 caught zoom -> solid painting 213 grey rings (2026-09-08)
@@ -5077,6 +5134,7 @@ function drawWorldView(el, W, H) {
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + (c.label || ""));
   if (st === "stale") { _cmvHoldNote(svg, "clustering pane: computing the tree (" + cmUniverseLabel() + ") \u00b7 " + comoveWindow("pane").wlbl + "\u2026", false); }
   else if (!c.loading) { _cmvHoldEnd(); }
+  _cmvMirror();                                    // the split's second half rides every complete paint
   if (marks) {                                     // the family legend: what the outlines and ticks mean
     let lx = 10;
     hdrG.append("text").attr("x", lx).attr("y", 43).attr("font-size", 10).attr("fill", "#9aa3ad").text("macro marks:"); lx += 70;
@@ -5288,6 +5346,13 @@ function render() {
     } else {
       gsErr = gsKinds.some(([gk]) => gsTile[gk].err || gsColor[gk].err);       // transport/server trouble: legacy areas while the store's transient retry heals — NOT the same truth as
       gsUndef = gsErr || gsKinds.some(([gk]) => gsTile[gk].undef);             // undef (a metric with no DECLARED territory meaning); the status prints each as itself
+    }
+    {                                              // THE NET'S ANSWERS (2026-09-09): a prediction mode asks the ledger for the adopted window's nodes; in flight = a hold like any metric (the frame atom)
+      const pmode = ($("mapPredict") && $("mapPredict").style.display !== "none") ? $("mapPredict").value : "off";
+      if (pmode !== "off" && _mapSub && _mapTree.key) {
+        const pc = _predChannel(_mapTree.wa, _mapTree.wb, co, _mapTree.set || uSet, pmode === "surprise" ? "surprise" : "predicted");
+        if (pc.loading) { mapLoading = true; mapWhys.push(pc.label.replace(/\u2026$/, "")); }
+      }
     }
   }
   if (!_scrubLive && _mapSub) {
@@ -5657,31 +5722,50 @@ function render() {
   // box lays its dark background over its parent's fill (its header strip stays dark, as it always was), then its own fill inside, so a
   // parent's colour survives only in the gaps around its children. A collapsed box is one tile over its whole box, as the collapsed tile
   // always was; a container is a box like any other (the first cut left "other" black - "im not sure why the other part is blacked out").
-  const solidTiles = (gmode === "tree" || gmode === "flat") && $("clusterTile").value === "solid";
-  const solidFill = d => { const v2 = secMean(d); return (v2 == null || !isFinite(v2)) ? "#3a3f47" : color(v2); };
+  const predMode = ($("mapPredict") && $("mapPredict").style.display !== "none" && mT) ? $("mapPredict").value : "off";   // off | predicted | surprise | split
+  const predOn = predMode === "predicted" || predMode === "surprise";
+  const pch = (predMode !== "off" && mT) ? _predChannel(mT.wa, mT.wb, co, mT.set || uSet, predMode === "surprise" ? "surprise" : "predicted") : null;   // the net's answers for THIS frame's tree (the adopted window)
+  const solidTiles = ((gmode === "tree" || gmode === "flat") && $("clusterTile").value === "solid") || predOn;   // a prediction is per cluster: the boxes are the objects that carry it
+  const boxValue = d => (predOn && pch && pch.vals) ? pch.vals[d.data.id] : secMean(d);     // the box's own number: its members' mean, or under a prediction mode the net's answer / the surprise for its node
+  const solidFill = d => { const v2 = boxValue(d); return (v2 == null || !isFinite(v2)) ? "#3a3f47" : ((predOn && pch && pch.fill) ? pch.fill(d.data.id) : color(v2)); };
+  const boxLabel = predOn && pch ? pch.label : (colorM.label + " (the mean of its members)");
   const solidInner = d => {                        // the footprint the member tiles had: the bounding box of the children, relative to the box; a collapsed box is all footprint
     if (collapsed.has(d) || !d.children || !d.children.length) { return { x: 0, y: 0, w: Math.max(0, d.x1 - d.x0), h: Math.max(0, d.y1 - d.y0) }; }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const c2 of d.children) { x0 = Math.min(x0, c2.x0); y0 = Math.min(y0, c2.y0); x1 = Math.max(x1, c2.x1); y1 = Math.max(y1, c2.y1); }
     return { x: x0 - d.x0, y: y0 - d.y0, w: Math.max(0, x1 - x0), h: Math.max(0, y1 - y0) };
   };
-  if (solidTiles) {
-    const boxes = root.descendants().filter(d => d.depth >= 1 && d.children && !(d.data && d.data.flat) && !underCollapsed(d)).sort((a, b) => a.depth - b.depth);
-    const solidG = svg.append("g").attr("class", "solidboxes").selectAll("g").data(boxes).join("g").attr("class", "solidbox").attr("transform", d => `translate(${d.x0},${d.y0})`);
+  const drawSolid = (target, fillOf, valueOf, allNames, labelOf) => {   // the solid boxes into a target svg: the main picture, or the split's mirror (the same layout, another colour source)
+    const boxes = root.descendants().filter(d => d.depth >= 1 && d.children && !(d.data && d.data.flat) && !underCollapsed(d)).sort((a2, b2) => a2.depth - b2.depth);
+    const solidG = target.append("g").attr("class", "solidboxes").selectAll("g").data(boxes).join("g").attr("class", "solidbox").attr("transform", d => `translate(${d.x0},${d.y0})`);
     solidG.filter(d => !collapsed.has(d)).append("rect").attr("class", "solidbg")   // the box's own background over its parent's fill: the header strip stays dark, as in members mode
        .attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0)).attr("fill", "#0d0f12");
     solidG.append("rect").attr("class", "solidfill")
        .attr("x", d => solidInner(d).x).attr("y", d => solidInner(d).y).attr("width", d => solidInner(d).w).attr("height", d => solidInner(d).h)
-       .attr("fill", d => solidFill(d))
+       .attr("fill", d => fillOf(d))
        .attr("stroke", "#0d0f12").attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { const v2 = secMean(d); tip.innerHTML = `<b>${d.data.name}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${colorM.label}: ${(v2 == null || !isFinite(v2)) ? "no value among its members" : fmt(colorKey, v2) + " (the mean of its members)"}</span>`; placeTip(e); })
+       .on("mousemove", (e, d) => { const v2 = valueOf(d); tip.innerHTML = `<b>${d.data.name}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${labelOf}: ${(v2 == null || !isFinite(v2)) ? "no value" : (predOn || labelOf === (pch && pch.label) ? _pct(v2) : fmt(colorKey, v2))}</span>`; placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
-    solidG.filter(d => (collapsed.has(d) || single1(d)) && solidInner(d).w > 26 && solidInner(d).h > 11).append("text")   // a box with no header of its own (collapsed, or holding one name): its name on its tile, as the collapsed tile always wore it
+    solidG.filter(d => (allNames || collapsed.has(d) || single1(d)) && solidInner(d).w > 26 && solidInner(d).h > 11).append("text")   // a box with no header of its own (collapsed, or holding one name) wears its name on its tile; the mirror names every box
        .attr("x", d => solidInner(d).x + 3).attr("y", d => solidInner(d).y + Math.min(12, solidInner(d).h - 2)).attr("font-size", d => Math.max(7, Math.min(10, solidInner(d).w / 4)))
-       .attr("fill", d => textColor(solidFill(d))).text(d => d.data.name).style("pointer-events", "none");
-    window.__solidTiles = { boxes: boxes.length, fills: boxes.map(d => { const v2 = secMean(d); const nul = (v2 == null || !isFinite(v2)); return { id: d.data.id || d.data.name, depth: d.depth, mean: nul ? null : v2, fill: nul ? "#3a3f47" : color(v2), n: d.leaves().filter(L => L.data && L.data.row).length, inner: solidInner(d), collapsed: collapsed.has(d), container: !!d.data.container }; }) };   // the frame fact for the suite
+       .attr("fill", d => textColor(fillOf(d))).text(d => d.data.name + (allNames ? " " + _pct(valueOf(d)) : "")).style("pointer-events", "none");
+    return boxes;
+  };
+  if (solidTiles) {
+    const boxes = drawSolid(svg, solidFill, boxValue, false, boxLabel);
+    window.__solidTiles = { boxes: boxes.length, fills: boxes.map(d => { const v2 = boxValue(d); const nul = (v2 == null || !isFinite(v2)); return { id: d.data.id || d.data.name, depth: d.depth, mean: nul ? null : v2, fill: solidFill(d), n: d.leaves().filter(L => L.data && L.data.row).length, inner: solidInner(d), collapsed: collapsed.has(d), container: !!d.data.container }; }), pred: predOn ? predMode : null };   // the frame fact for the suite
   } else { window.__solidTiles = null; }
+  if (predMode === "split" && pch) {               // THE SPLIT: the same layout twice - the actual picture here, the net's answers in the second svg (solid boxes, every one named with its answer)
+    $("map2").style.display = "";
+    const svg2 = d3.select("#map2"); svg2.selectAll("*").remove();
+    if (pch.loading) { svg2.append("text").attr("x", 10).attr("y", 16).attr("fill", "#e0a52e").attr("font-size", 11).text("\u23f3 " + pch.label); }
+    else {
+      const boxes2 = drawSolid(svg2, d => (pch.fill ? pch.fill(d.data.id) : "#3a3f47"), d => pch.vals[d.data.id], true, pch.label);
+      svg2.append("text").attr("x", 10).attr("y", 12).attr("fill", "#e0a52e").attr("font-size", 10).text(pch.label).style("pointer-events", "none");
+      window.__mapMirror = { boxes: boxes2.length };
+    }
+  } else { $("map2").style.display = "none"; window.__mapMirror = null; }
   const secG = svg.append("g").selectAll("text").data(hdrNodes.filter(d => d.depth === 1)).join("text")   // depth-1 headers: sectors, or the tree's top masses
      .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
      .style("cursor", d => d.data.container ? null : "pointer")
@@ -5734,7 +5818,7 @@ function render() {
   if (slide) { secG.filter(d => !!(d.data.chain && prevPos.get("c:" + d.data.chain))).transition().duration(350).attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11); }
   secG.append("tspan").text(d => d.data.name + (d.data.mark ? " " + d.data.mark : ""));
   secG.append("tspan").attr("dx", 6)
-     .style("fill", d => secColor(solidTiles ? secMean(d) : gsAgg(d)))
+     .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
                                   : fmt(colorKey, gsAgg(d)));
   clipLabels(secG);
@@ -5744,7 +5828,7 @@ function render() {
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
     subG.append("tspan").text(d => d.data.name);
     subG.append("tspan").attr("dx", 5)
-       .style("fill", d => secColor(solidTiles ? secMean(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : fmt(colorKey, solidTiles ? secMean(d) : gsAgg(d)));   // under the cluster tile the number IS the box's colour value (the members' mean)   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
+       .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : (predOn ? _pct(boxValue(d)) : fmt(colorKey, solidTiles ? boxValue(d) : gsAgg(d))));   // under the cluster tile the number IS the box's colour value (the members' mean)   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
     clipLabels(subG);
     subG.append("title").text(d => d.data.name + " — a mass of the tree at depth " + d.depth + " (" + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms): its box holds its sub-masses and its own atoms · measured over " + ((mT && mT.wlbl) || "") + " · click: chart its equal-weight average (⌀)");
   }
@@ -5762,6 +5846,7 @@ function render() {
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
   $("clusterTileGrp").style.display = (gmode === "tree" || gmode === "flat") ? "" : "none";
+  _predShow();
   if (_mapSub && mT && _mfz && i < _mfz.wb && !$("status")._jobPoll) { $("status").textContent += " · IN-SAMPLE: frozen as of " + _mfz.date + ", cursor before it - the colours lie inside the clustering window, not a forward test"; }
 
   // leaves
@@ -5962,7 +6047,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "cmPeriod", "cmColorWin", "cmLens", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmLens", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmStep", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
@@ -6365,6 +6450,7 @@ async function boot() {
     }
     return null;
   };
+  _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
   const [uni, bench, dd, subs, stratMeta] = await Promise.all([
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
     fetch("/members?names=SPY,RSP").then(r => r.json()).catch(() => ({ members: [] })),   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes

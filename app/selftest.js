@@ -72,6 +72,7 @@
   if ($("cmNode").value !== "zoom") { $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved "solid" node mode draws no atom dots, and the pane's landing check reads them (2026-09-08)
   if ($("cmLens").value !== "raw") { $("cmLens").value = "raw"; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: the colour lens starts at dollars (2026-09-08)
   if ($("clusterTile").value !== "members") { $("clusterTile").value = "members"; $("clusterTile").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: member tiles (2026-09-08)
+  for (const id of ["cmPredict", "mapPredict"]) { if ($(id) && $(id).value !== "off") { $(id).value = "off"; $(id).dispatchEvent(new Event("input", { bubbles: true })); } }   // deterministic baseline: no prediction mode (2026-09-09)
   _cmCurRestored = false; _cmCurInit = false;      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
   $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));   // deterministic baseline: cluster-grouped treemap tiles change the tile-click checks' geometry (15g exercises the control itself)
   $("colorOffset").value = "-21"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));   // deterministic baseline: a persisted FUTURE offset shifts every map color to cursor+offset values, so map-color waits can never settle (the 2026-08-26 hang); −21 trailing evaluates AT the cursor ("now" is gone — color owns its window)
@@ -1850,6 +1851,62 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("clusterTile").value = wasT; $("clusterTile").dispatchEvent(new Event("input")); $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
     log(ok, "cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", note);
+  });
+
+  // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
+  // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
+  await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
+    let ok = false, note = "";
+    const wasCm = _dockOpen.comove, wasMap = _dockOpen.map, wasWin = $("cmColorWin").value, wasNode = $("cmNode").value, wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasOff = $("colorOffset").value, wasCmU = $("cmUniverse").value;
+    try {
+      if (!_predMeta || !_predMeta.runs || !_predMeta.runs.length) {
+        ok = $("cmPredict").style.display === "none" && $("mapPredict").style.display === "none";
+        note = "no ledger on this machine: the controls stay unconjured=" + ok + " (train and replay the net to test the rest)";
+      } else {
+        if (!_dockOpen.comove) { click($("dockComove")); }
+        $("cmUniverse").value = "world"; $("cmUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+        $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true }));
+        $("cmColorWin").value = "5"; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true }));
+        const run = _predMeta.runs[_predMeta.runs.length - 1];
+        const mid = Math.round((dates.indexOf(run.start_date) + dates.indexOf(run.through_date)) / 2);
+        $("cmSlider").value = mid; cmAtSync(); paint();
+        $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
+        await until(() => paneFrameReady(), 180000); drawComoveView();
+        const ch = _predChannel(_cmw.wa, _cmw.wb, _cmwCo(), _cmw.uni, "predicted");
+        const rings = [...$("comovemap").querySelectorAll("circle.wring")];
+        const worn = rings.filter(r => { const d = r.__data__; return d && r.getAttribute("fill") === ch.fill(d.vid); }).length;
+        const colLine = ([...$("comovemap").querySelectorAll("text")].find(t => /^colour:/.test(t.textContent)) || {}).textContent || "";
+        $("cmPredict").value = "split"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
+        await until(() => paneFrameReady(), 180000); drawComoveView();
+        const r1 = $("comovemap").querySelectorAll("circle.wring").length, r2 = $("comovemap2").querySelectorAll("circle.wring").length;
+        const same = r1 > 3 && r1 === r2 && [...$("comovemap").querySelectorAll("circle.wring")].every((r, i) => { const m = $("comovemap2").querySelectorAll("circle.wring")[i]; return m && m.getAttribute("cx") === r.getAttribute("cx") && m.getAttribute("r") === r.getAttribute("r"); });
+        const differs = [...$("comovemap").querySelectorAll("circle.wring")].some((r, i) => $("comovemap2").querySelectorAll("circle.wring")[i].getAttribute("fill") !== r.getAttribute("fill"));
+        // the map
+        if (!_dockOpen.map) { click($("dockMap")); }
+        $("mapUniverse").value = "world"; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+        $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input"));
+        $("colorOffset").value = "5"; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true }));
+        $("slider").value = mid; render(); paint();
+        await until(() => /^\d+ stocks/.test($("status").textContent) && $("mapPredict").style.display !== "none" && /clusters/.test($("legClu").textContent), 400000); paint();
+        $("mapPredict").value = "predicted"; $("mapPredict").dispatchEvent(new Event("input")); paint();
+        await until(() => window.__solidTiles && window.__solidTiles.pred === "predicted" && !$("status")._jobPoll && !_mapWaitSince, 180000); paint();
+        const st = window.__solidTiles, pm = _predChannel(_mapTree.wa, _mapTree.wb, 5, "world", "predicted");
+        const mapWorn = st ? st.fills.filter(f => f.fill === (pm.fill ? pm.fill(f.id) : "")).length : 0;
+        $("mapPredict").value = "split"; $("mapPredict").dispatchEvent(new Event("input")); paint();
+        await until(() => window.__mapMirror && window.__mapMirror.boxes > 0 && $("map2").querySelectorAll("g.solidbox").length === window.__mapMirror.boxes, 180000); paint();
+        const b2 = $("map2").querySelectorAll("g.solidbox").length;
+        ok = worn > 3 && worn === rings.length && /the net's answer/.test(colLine) && same && differs && st && mapWorn > 3 && mapWorn === st.boxes && b2 > 3;
+        note = "pane @ " + dates[mid] + ": " + worn + "/" + rings.length + " circles wear the answer · colour line '" + colLine.slice(0, 50) + "' · split: " + r1 + " = " + r2 + " circles, same places=" + same + ", colours differ=" + differs + " · map: " + mapWorn + "/" + (st ? st.boxes : "?") + " boxes wear the answer · split mirror " + b2 + " boxes";
+      }
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      $("cmPredict").value = "off"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); $("mapPredict").value = "off"; $("mapPredict").dispatchEvent(new Event("input"));
+      $("cmColorWin").value = wasWin; $("cmColorWin").dispatchEvent(new Event("change", { bubbles: true })); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true }));
+      $("cmUniverse").value = wasCmU; $("cmUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+      $("colorOffset").value = wasOff; $("colorOffset").dispatchEvent(new Event("change", { bubbles: true })); $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
+      if (_dockOpen.map !== wasMap) { click($("dockMap")); } if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint();
+    }
+    log(ok, "prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", note);
   });
 
   // Through the REAL universe select. Asserts: (a) every row of the frame is drawn exactly once (tile, or inside a
