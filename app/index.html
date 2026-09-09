@@ -5972,6 +5972,7 @@ function render() {
       mel.setAttribute("data-focus", $("mapGroup").value === "ego" ? (selectedTicker || _shownStock || "") : "");
       mel.setAttribute("data-live", liveWin ? "1" : "0");
       mel.setAttribute("data-rows", rows.length);
+      window.__frameRows = rows.map(r => r.s.t);   // frame fact: the names this frame has a value for (the served names less the valueless - "null never draws"); the suite's world step reads it
       mel.setAttribute("data-size", sizeKey);
       mel.setAttribute("data-color", colorKey);
     }

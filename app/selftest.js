@@ -1582,7 +1582,7 @@
     const alphaOk = names => names.every((v, k) => k === 0 || String(names[k - 1]).localeCompare(String(v)) <= 0);
     let notes = [], okCtl = true, okFlat = false, okOwn = false, okOnce = false, okTreeOrder = false, okAlpha = false, okTreeView = false, okSec = false, okArea = false, okMeasure = false;
     try {
-      setRank(false); setOrder("tree");
+      setRank(false); setOrder("tree"); _chainSlot.clear();   // FIRST SIGHT from a clean slate: chains now persist across windows and rebuilds (content keys, 2026-09-09), so slots given in earlier steps' frames would rightly carry into this one - the law under test is "the tree's order at first sight, then the slot"
       for (const [g, want] of [["none", false], ["ego", false], ["sector", true], ["tree", true], ["flat", true]]) {   // the conjuring law: cluster order exists where there are clusters to place
         $("mapGroup").value = g; $("mapGroup").dispatchEvent(new Event("input")); paint();
         if (($("orderGrp").style.display !== "none") !== want) { okCtl = false; notes.push("order control under " + g + " " + (want ? "missing" : "present")); }
@@ -1609,7 +1609,9 @@
       okOwn = boxOk === boxes.length;                                              // each box holds exactly its circle's own atoms
       okOnce = drawn.size === sec.size && dup === 0 && [...sec].every(t2 => drawn.has(t2));   // every name once, the universe conserved
       okTreeOrder = boxes.map(c => c.data.id).join() === walkOrder.join();         // CLUSTERING ORDER: the boxes are the tree read depth-first (at first sight; a lineage then keeps its slot)
-      paint(); okTreeOrder = okTreeOrder && topOf().filter(c => c.data.own).map(c => c.data.id).join() === walkOrder.join();   // and a repaint keeps it
+      if (!okTreeOrder) { const bo = boxes.map(c => c.data.id); let k = 0; while (k < bo.length && bo[k] === walkOrder[k]) { k += 1; } notes.push("order diverges at " + k + ": boxes " + bo.slice(Math.max(0, k - 1), k + 3).join(",") + " (slots " + boxes.slice(Math.max(0, k - 1), k + 3).map(c => _chainSlot.get(c.data.chain)).join(",") + ") vs walk " + walkOrder.slice(Math.max(0, k - 1), k + 3).join(",")); }
+      const bo1 = boxes.map(c => c.data.id).join(); paint(); const bo2 = topOf().filter(c => c.data.own).map(c => c.data.id).join(); if (bo1 !== bo2) { notes.push("a repaint moved the boxes"); }
+      okTreeOrder = okTreeOrder && bo2 === walkOrder.join();   // and a repaint keeps it
       okArea = boxes.every(c => c.data.scoreV === undefined);   // a box is what it contains: no score is ever attached to a group (node.value itself is re-weighted by the padding-correction pass after layout, so it is not the law here - the 2026-09-05 lesson)
       setOrder("alpha"); paint(); top = topOf(); okAlpha = alphaOk(top.filter(c => c.data.own).map(c => c.data.name)) && /alphabetical/.test($("legClu").textContent);
       const meanOf = c => { const v = c.leaves().filter(L => L.data.row && L.data.row.sz != null).map(L => L.data.row.sz); return v.length ? d3.mean(v) : -Infinity; };
@@ -1872,12 +1874,14 @@
         $("cmSlider").value = mid; cmAtSync(); paint();
         $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
         await until(() => paneFrameReady(), 180000); drawComoveView();
+        await new Promise(r => setTimeout(r, 450));   // the rings' fills TWEEN into the new colour (380 ms): read them settled, as the position reads do
         const ch = _predChannel(_cmw.wa, _cmw.wb, _cmwCo(), _cmw.uni, "predicted");
         const rings = [...$("comovemap").querySelectorAll("circle.wring")];
-        const worn = rings.filter(r => { const d = r.__data__; return d && r.getAttribute("fill") === ch.fill(d.vid); }).length;
+        const worn = rings.filter(r => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); return vid && r.getAttribute("fill") === ch.fill(vid); }).length;   // a ring's datum carries its node under `it` (the mirror reads it the same way)
         const colLine = ([...$("comovemap").querySelectorAll("text")].find(t => /^colour:/.test(t.textContent)) || {}).textContent || "";
         $("cmPredict").value = "split"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
         await until(() => paneFrameReady(), 180000); drawComoveView();
+        await new Promise(r => setTimeout(r, 450)); _cmvMirror();   // settled, then the mirror of the settled frame
         const r1 = $("comovemap").querySelectorAll("circle.wring").length, r2 = $("comovemap2").querySelectorAll("circle.wring").length;
         const same = r1 > 3 && r1 === r2 && [...$("comovemap").querySelectorAll("circle.wring")].every((r, i) => { const m = $("comovemap2").querySelectorAll("circle.wring")[i]; return m && m.getAttribute("cx") === r.getAttribute("cx") && m.getAttribute("r") === r.getAttribute("r"); });
         const differs = [...$("comovemap").querySelectorAll("circle.wring")].some((r, i) => $("comovemap2").querySelectorAll("circle.wring")[i].getAttribute("fill") !== r.getAttribute("fill"));
@@ -1931,6 +1935,7 @@
     for (const d of leaves) { if (d.data.row) { if (on.has(d.data.row.s.t)) { twice++; } on.add(d.data.row.s.t); } else { for (const L of d.leaves()) { if (L.data.row) { if (on.has(L.data.row.s.t)) { twice++; } on.add(L.data.row.s.t); } } } }
     const drawnOnce = rowsN > 600 && on.size === rowsN && twice === 0 && [...on].every(t2 => served.includes(t2));
     const macro = served.filter(t2 => INSTR[t2] && String(INSTR[t2].sector || "").startsWith("macro")), macroOn = macro.filter(t2 => on.has(t2));
+    const valued = new Set(window.__frameRows || []), macroValued = macro.filter(t2 => valued.has(t2)), macroNull = macro.filter(t2 => !valued.has(t2));   // a macro atom without a value that day is under the same law as every name: null never draws (IBIT on 2023-11-02 - Polygon carries no bar for it between 2023-05 and its 2024-01 launch)
     const hidden = [...$("sizeMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => o.hidden) && [...$("colorMetric").options].filter(o => FUND_METRICS.has(o.value)).every(o => o.hidden);
     const sizeOk = $("sizeMetric").value === "dollarvol";
     const treeKey = _mapTree.key, worldTree = /\|world$/.test(treeKey);
@@ -1940,9 +1945,9 @@
     $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); $("sizeMetric").value = wasS; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true }));
     $("mapUniverse").value = wasU; $("mapUniverse").dispatchEvent(new Event("change", { bubbles: true }));
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = ""; paint();
-    const ok = drawnOnce && macro.length >= 10 && macroOn.length === macro.length && hidden && sizeOk && worldTree && back;
+    const ok = drawnOnce && macroValued.length >= 10 && macroOn.length === macroValued.length && macroNull.every(t2 => !on.has(t2)) && hidden && sizeOk && worldTree && back;
     log(ok, "treemap: the world universe draws every served atom, funds included",
-        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window) · " + macroOn.length + "/" + macro.length + " macro atoms · fundamentals hidden=" + hidden +
+        served.length + " served on " + dates[i2] + ", " + rowsN + " with values, " + on.size + " drawn (once each=" + drawnOnce + "; " + legH + " not in the tree this window) · " + macroOn.length + "/" + macroValued.length + " valued macro atoms drawn" + (macroNull.length ? " (" + macroNull.length + " without a value that day: " + macroNull.join(",") + ")" : "") + " · fundamentals hidden=" + hidden +
         " · size→dollar volume=" + sizeOk + " · world tree=" + worldTree + " · S&P restores the options=" + back);
   });
 
