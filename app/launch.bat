@@ -11,4 +11,7 @@ REM other (_free_port only clears its OWN port), double data pipelines on .local
 REM server died" depended on which tree the browser happened to point at. One port, one tree.
 REM CRLF + ASCII ONLY in this file (2026-08-30): bare-LF endings made cmd eat leading chars
 REM CP932 console; .gitattributes now pins *.bat to CRLF so no editor can regress it.
+REM PROVISION (2026-09-09): the venv follows requirements.txt and an NVIDIA card gets the CUDA torch (app\provision.py,
+REM idempotent) - the same first-launch path that provisions the store: no machine-specific setup for the film or the net.
+".venv\Scripts\python.exe" "app\provision.py"
 start "Orchard" ".venv\Scripts\python.exe" "app\serve.py" 8770 --open
