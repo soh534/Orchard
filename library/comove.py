@@ -624,6 +624,19 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL ") + name + (("  " + note) if note else ""))
 
+    # ---- 0d THE ONE-NODE LAW (2026-09-09): a chain names exactly one node in a frame - the resolution cuts a wrong merge, the seam refuses one
+    raw0 = {"A": {"chain": "10:A"}, "B": {"chain": "12:B"}, "C": {"chain": "14:C"}}
+    al0 = {"14:C": "12:B", "12:B": "10:A"}                     # every node resolves to 10:A: two wrong merges
+    res0, cut0 = _chain_unique(raw0, al0, {"A": 5, "B": 3, "C": 2})
+    chk("0d one node per chain: the direct bearer keeps the id, the others fall back to their own identities",
+        res0 == {"A": "10:A", "B": "12:B", "C": "14:C"} and cut0 and al0 == {}, f"{res0} alias {al0}")
+    raw1 = {"P": {"chain": "20:P"}, "Q": {"chain": "22:Q"}}
+    al1 = {"20:P": "9:Z", "22:Q": "9:Z"}                       # neither is the direct bearer: the larger membership keeps the seat
+    res1, cut1 = _chain_unique(raw1, al1, {"P": 2, "Q": 7})
+    chk("0d ... without a direct bearer the larger membership keeps the seat", res1 == {"P": "20:P", "Q": "9:Z"} and cut1 and al1 == {"22:Q": "9:Z"}, f"{res1} alias {al1}")
+    chk("0d the seam refuses a merge that would put one id on two nodes of a frame at hand",
+        not _chain_merge_ok("12:B", "10:A", {"A": "10:A", "B": "12:B"}, {"P": "10:A"}) and _chain_merge_ok("12:B", "10:A", {"B": "12:B"}, {"P": "10:A"}))
+
     # (0) the JS-arithmetic helpers, by known values
     chk("toFixed ties away from zero (0.125 -> 0.13, -0.125 -> -0.13), 1.005 -> 1.00 (binary below the tie)",
         js_tofixed(0.125) == "0.13" and js_tofixed(-0.125) == "-0.13" and js_tofixed(1.005) == "1.00" and js_tofixed(0.5) == "0.50")
@@ -1455,6 +1468,51 @@ def _chain_birth(ch):
         return 1 << 30
 
 
+def _chain_merge_ok(young, old, cur_chains, prev_chains):
+    """THE ONE-NODE LAW at the seam (2026-09-09): merging two ids is a contradiction when, in either frame at hand, more than one
+    node would then carry the merged id - the two are distinct lineages there (a split's fragment beside its parent), not one
+    lineage reached from two directions. `cur_chains` / `prev_chains` = the frames' RESOLVED chains per node."""
+    pair = (young, old)
+    return sum(1 for c in cur_chains.values() if c in pair) <= 1 and sum(1 for c in prev_chains.values() if c in pair) <= 1
+
+
+def _chain_unique(raw, alias, size):
+    """THE ONE-NODE LAW in a frame (2026-09-09; the suite's all-clusters order fell on it: a parent and its child both resolved to
+    one chain, so two boxes shared a slot): resolve every node's chain through the aliases; where two nodes land on one id, the
+    id stays with its DIRECT bearer (the node the forward identification gave it to), else with the larger membership (a split's
+    larger fragment keeps the seat), and each other node's last alias link into that id is CUT, so it resolves to the identity it
+    had before the wrong merge. Returns ({nid: chain}, cut) - `cut` says the registry changed and wants saving."""
+    cut = False
+    for _ in range(10000):
+        res = {nid: _chain_resolve(alias, r["chain"]) for nid, r in raw.items()}
+        by = {}
+        for nid, ch in res.items():
+            by.setdefault(ch, []).append(nid)
+        dup = [(ch, nids) for ch, nids in by.items() if len(nids) > 1]
+        if not dup:
+            return res, cut
+        made = False
+        for ch, nids in dup:
+            direct = [n for n in nids if raw[n]["chain"] == ch]
+            keep = direct[0] if direct else max(nids, key=lambda n: (size.get(n, 0), n))
+            for n in nids:
+                if n == keep:
+                    continue
+                c0, prev, hops = raw[n]["chain"], None, 0
+                while c0 in alias and c0 != ch and hops < 1000:
+                    prev, c0 = c0, alias[c0]
+                    hops += 1
+                if prev is not None and alias.get(prev) == ch:
+                    del alias[prev]
+                    cut = made = True
+                elif raw[n]["chain"] in alias:                 # a one-hop path straight into ch
+                    del alias[raw[n]["chain"]]
+                    cut = made = True
+        if not made:                                           # a duplicate with no alias behind it (a raw registry written by older code): nothing to cut - serve it as it is rather than spin
+            return res, cut
+    return {nid: _chain_resolve(alias, r["chain"]) for nid, r in raw.items()}, cut
+
+
 def cluster_names_resolved(U, wa, wb, prev_wb=None):
     """The registry's names for [wa..wb] with every chain RESOLVED through the aliases - and, when prev_wb's registry exists, the
     two windows RECONCILED first: matched nodes carrying two different chains alias the younger (born later) to the older, so
@@ -1462,11 +1520,11 @@ def cluster_names_resolved(U, wa, wb, prev_wb=None):
     raw = cluster_names(U, wa, wb, prev_wb)
     L = wb - wa
     alias = _chain_aliases(U, L)
+    changed = False
     if prev_wb is not None and prev_wb != wb and 0 <= prev_wb - L < prev_wb < len(U["dates"]):
         pkey = _struct_key(U, prev_wb - L, prev_wb) + "|names1|" + LEADER_RULE
         prev_names = _NAMES.get(pkey)
         if prev_names:
-            changed = False
             for cid, pid in world_lineage(U, wa, wb, prev_wb).items():
                 a, b = raw.get(cid), prev_names.get(pid)
                 if not a or not b:
@@ -1474,11 +1532,17 @@ def cluster_names_resolved(U, wa, wb, prev_wb=None):
                 ca, cb = _chain_resolve(alias, a["chain"]), _chain_resolve(alias, b["chain"])
                 if ca != cb:
                     young, old = (ca, cb) if (_chain_birth(ca), ca) > (_chain_birth(cb), cb) else (cb, ca)
+                    cur_ch = {n: _chain_resolve(alias, r["chain"]) for n, r in raw.items()}
+                    prev_ch = {n: _chain_resolve(alias, r["chain"]) for n, r in prev_names.items()}
+                    if not _chain_merge_ok(young, old, cur_ch, prev_ch):
+                        continue                               # two lineages side by side in a frame at hand: not one lineage reached twice
                     alias[young] = old
                     changed = True
-            if changed:
-                _chain_save(U, L)
-    return {nid: dict(r, chain=_chain_resolve(alias, r["chain"])) for nid, r in raw.items()}
+    size = {nid: len(m) for nid, m in _wt_members(world_tree(U, wa, wb)["root"]).items()}
+    res, cut = _chain_unique(raw, alias, size)
+    if changed or cut:
+        _chain_save(U, L)
+    return {nid: dict(r, chain=res[nid]) for nid, r in raw.items()}
 
 
 def _nodes_of(root):
