@@ -61,25 +61,27 @@ CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRI
 
 from paths import DERIVED
 CACHE_DIR = DERIVED / "comove"                      # .local/derived: disposable, rebuilt from the store
-_SWEPT_FOR = None                                  # the dataset mtime the cache dir was last swept for: once per process per dataset
-_DEAD_BY_MTIME = ("wtree_", "names_", "chains_")   # kinds whose key embeds the dataset mtime (_u_key): older than the dataset = unreadable forever
+_SWEPT_FOR = None                                  # the day the cache dir was last swept: once per process per day
+_AGED_KINDS = ("wtree_", "names_")                 # content-addressed kinds: never stale, only unused - swept by age (a housekeeping budget)
 _RETIRED_KINDS = ("cnames_", "struct_", "vint_")   # kinds no code writes or reads any more (the 26-frame identity and its structures, retired 2026-09-07)
+CACHE_KEEP_DAYS = 60                               # a tree or registry file untouched for this long is swept; chains are never swept (tiny, and the continuity's memory)
 
 
-def _sweep_dead(bm):
-    """Delete the cache files that can never be read again: the mtime-keyed kinds older than the dataset (bm = its mtime; every
-    such key embeds it, so a rebuilt dataset orphans them all - 2026-09-08's rebuild-every-pass loop left 5,115 files / 217 MB
-    behind), and the retired kinds outright. Once per process per dataset. A file another process is reading vanishes into
-    that reader's except and is rebuilt, never misread. Returns the count."""
+def _sweep_dead(now_ts):
+    """Housekeeping, once per process per day: the retired kinds go outright; a content-addressed file (tree, registry) goes when
+    it has not been touched for CACHE_KEEP_DAYS - it cannot be stale (its key is the content it was built from, 2026-09-09), it
+    can only be unused. A file another process is reading vanishes into that reader's except and is rebuilt. Returns the count."""
     global _SWEPT_FOR
-    if _SWEPT_FOR == bm or not CACHE_DIR.exists():
+    day = int(now_ts // 86400)
+    if _SWEPT_FOR == day or not CACHE_DIR.exists():
         return 0
-    _SWEPT_FOR = bm
+    _SWEPT_FOR = day
     n = 0
+    cut = now_ts - CACHE_KEEP_DAYS * 86400
     for f in CACHE_DIR.iterdir():
         nm = f.name
         try:
-            if nm.startswith(_RETIRED_KINDS) or (nm.startswith(_DEAD_BY_MTIME) and f.stat().st_mtime < bm):
+            if nm.startswith(_RETIRED_KINDS) or (nm.startswith(_AGED_KINDS) and f.stat().st_mtime < cut):
                 f.unlink()
                 n += 1
         except OSError:
@@ -161,6 +163,36 @@ def v8_log(x):
 def _px_matrix(recs):
     """M x N float64 of px, NaN where the browser has null (strategy_wild._matrix)."""
     return EW._matrix(recs, "px")
+
+
+def _px_of(U):
+    """The universe's px matrix (its priced names, in order), built once per universe object: the content every tree is a
+    function of, and the content the tree's key is hashed from."""
+    px = U.get("_px")
+    if px is None:
+        px = _px_matrix([s for s in U["stocks"] if s.get("px")])
+        U["_px"] = px
+    return px
+
+
+def _tickers_of(U):
+    tk = U.get("_tk")
+    if tk is None:
+        tk = "|".join(s["t"] for s in U["stocks"] if s.get("px"))
+        U["_tk"] = tk
+    return tk
+
+
+def price_fp(U):
+    """The identity of the universe's whole price content (every priced name, every session): what the film and the wild core
+    are functions of. Two datasets that differ only in facts or in a volume share this fingerprint."""
+    fp = U.get("_price_fp")
+    if fp is None:
+        h = hashlib.sha1(np.ascontiguousarray(_px_of(U)).tobytes())
+        h.update(_tickers_of(U).encode())
+        fp = h.hexdigest()[:16]
+        U["_price_fp"] = fp
+    return fp
 
 
 def _u_key(U):
@@ -296,7 +328,13 @@ def _avg_link_memo(DM, M):
 
 
 def _struct_key(U, wa, wb):
-    return f"{_u_key(U)}|{wa}|{wb}"
+    """THE IDENTITY OF THE STRUCTURE over [wa..wb]: what it is a function of - the universe (kind, floor, its roster) and the
+    prices inside the window, hashed - never the dataset's mtime (2026-09-09: a volume revision on one recent session rebuilt
+    the dataset and, under mtime keys, orphaned every tree back to 2019; a tree of a window whose prices did not change is the
+    same tree). The dates name the window so the key reads; the hash is the truth."""
+    h = hashlib.sha1(np.ascontiguousarray(_px_of(U)[:, wa:wb + 1]).tobytes())
+    h.update(_tickers_of(U).encode())
+    return f"{U.get('kind')}|{U.get('floor')!r}|{U['dates'][wa]}|{U['dates'][wb]}|{h.hexdigest()[:16]}"
 
 
 
@@ -594,22 +632,32 @@ def _selftest():
         lg.tolist() == [0.6931471805599453, -0.6931471805599453, 9.999999505838704e-8, 11.723646487185881, -11.512925464970229])
     chk("float32 round trip: 0.1 -> 0.10000000149011612", _f32(0.1) == 0.10000000149011612)
 
-    # (0b) THE CACHE SWEEP (2026-09-08): a file of an mtime-keyed kind older than the dataset is dead by construction (its key embeds
-    # the mtime), a retired kind is dead outright, a newer file and an unknown kind stay, and the sweep runs once per dataset
+    # (0b) THE CACHE SWEEP (2026-09-09): a retired kind goes outright; a content-addressed kind goes only when untouched for
+    # CACHE_KEEP_DAYS; chains and unknown kinds stay; the sweep runs once per process per day
     import tempfile as _tf, shutil as _sh
     _td = Path(_tf.mkdtemp(prefix="orchard-sweep-")); _cd = globals()["CACHE_DIR"]; globals()["CACHE_DIR"] = _td; globals()["_SWEPT_FOR"] = None
     try:
-        bm = 1700000000.0
-        for nm, age in (("wtree_old.json", -10), ("wtree_new.json", 10), ("names_old.json", -10), ("chains_old.json", -10), ("cnames_new.json", 10),
-                        ("struct_old.json", -10), ("vint_new.json", 10), ("other_old.json", -10), ("wtree_half.tmp", -10)):
-            (_td / nm).write_text("{}"); os.utime(_td / nm, (bm + age, bm + age))
-        n1 = _sweep_dead(bm); left = sorted(f.name for f in _td.iterdir())
-        (_td / "wtree_late.json").write_text("{}"); os.utime(_td / "wtree_late.json", (bm - 5, bm - 5))
-        n2 = _sweep_dead(bm); n3 = _sweep_dead(bm + 1)
-        chk("cache sweep: the dead by construction go (older mtime-keyed, retired kinds, temps), newer and unknown kinds stay, once per dataset",
-            n1 == 7 and left == ["other_old.json", "wtree_new.json"] and n2 == 0 and n3 == 1, f"swept {n1}, left {left}, again {n2}, new dataset {n3}")
+        now_ = 1700000000.0; old_ = now_ - (CACHE_KEEP_DAYS + 1) * 86400; fresh_ = now_ - 86400
+        for nm, ts in (("wtree_old.json", old_), ("wtree_new.json", fresh_), ("names_old.json", old_), ("chains_old.json", old_), ("cnames_new.json", fresh_),
+                       ("struct_old.json", old_), ("vint_new.json", fresh_), ("other_old.json", old_), ("wtree_half.tmp", old_)):
+            (_td / nm).write_text("{}"); os.utime(_td / nm, (ts, ts))
+        n1 = _sweep_dead(now_); left = sorted(f.name for f in _td.iterdir())
+        (_td / "wtree_late.json").write_text("{}"); os.utime(_td / "wtree_late.json", (old_, old_))
+        n2 = _sweep_dead(now_ + 60); n3 = _sweep_dead(now_ + 86400)
+        chk("cache sweep: retired kinds and aged trees/registries go, chains and fresh files and unknown kinds stay, once per day",
+            n1 == 6 and left == ["chains_old.json", "other_old.json", "wtree_new.json"] and n2 == 0 and n3 == 1, f"swept {n1}, left {left}, same day {n2}, next day {n3}")
     finally:
         globals()["CACHE_DIR"] = _cd; globals()["_SWEPT_FOR"] = None; _sh.rmtree(_td, ignore_errors=True)
+    # (0c) CONTENT KEYS (2026-09-09): two universes with the same prices inside a window share the tree's key whatever else differs;
+    # a price inside the window changes it; the chain registry's key names only the universe and the window length
+    _Ua = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
+    _Ub = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
+    _Ub["stocks"][0]["px"][39] += 1.0; _Ub.pop("_px", None)                     # a price OUTSIDE the window [0..30]
+    _Uc = _rig_universe(["A", "B", "C", "D", "E", "F"], [[100 + k + 0.1 * j for j in range(40)] for k in range(6)])
+    _Uc["stocks"][0]["px"][10] += 1.0; _Uc.pop("_px", None)                     # a price INSIDE the window
+    chk("a tree's key is its window's content: the same under a change outside the window, another under a change inside",
+        _struct_key(_Ua, 0, 30) == _struct_key(_Ub, 0, 30) and _struct_key(_Ua, 0, 30) != _struct_key(_Uc, 0, 30) and _struct_key(_Ua, 0, 30) != _struct_key(_Ua, 0, 31)
+        and _chain_alias_key(_Ua, 31) == _chain_alias_key(_Uc, 31) and price_fp(_Ua) != price_fp(_Ub))
 
     # (1) THE TREE by construction: T = 250 days. A, B, C share a hidden factor (B IS the factor -> the medoid); D and E
     # move against each other; Z00..Z24 are independent noise. F prices only 10 days -> below the gate -> counted in
@@ -1244,14 +1292,14 @@ def _world_tree_build(U, wa, wb, key):
     if not (0 <= wa < wb < len(U["dates"])):
         raise ValueError(f"world tree window out of range: wa={wa} wb={wb}")
     stocks = [s for s in U["stocks"] if s.get("px")]
-    PX = _px_matrix(stocks)
+    PX = _px_of(U)
     tk = [s["t"] for s in stocks]
     with np.errstate(invalid="ignore"):
         dv = np.nan_to_num(PX[:, wa:wb + 1]).sum(axis=1)   # crude window activity for the topdv fallback name
     root = _wt_node(U, PX, tk, dv, list(range(len(stocks))), wa, wb, "r", 0, False)   # ROOT: remove_mkt=False — RAW correlations; there is nothing above the world
     out = {"wa": wa, "wb": wb, "N": len(stocks), "root": root, "ms": round((time.time() - t0) * 1000)}
     if DISK_CACHE:
-        _sweep_dead(dq._load()["mtime"])            # the rebuilt dataset's orphans go before the first new file lands (once per process per dataset)
+        _sweep_dead(time.time())                    # housekeeping before the first new file lands (once per process per day)
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = fpath.with_suffix(".tmp")
@@ -1356,7 +1404,9 @@ _CHAIN_ALIAS = {}
 
 
 def _chain_alias_key(U, L):
-    return _u_key(U) + "|chains1|" + str(L)
+    """The chain registry's home: the universe and the window length - never the dataset's mtime, so cluster continuity
+    outlives every rebuild (2026-09-09; before, it restarted from the leaders every data day)."""
+    return f"{U.get('kind')}|{U.get('floor')!r}|chains1|{L}"
 
 
 def _chain_aliases(U, L):
