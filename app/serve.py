@@ -437,7 +437,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /derivelive stays local (the snapshot cache lives here); /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # /cancel fans out to both (idempotent — the job lives in exactly one of us).
-        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
+        if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/predict") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
             self._proxy(_WORLD_PORT)
             return
         if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
@@ -929,6 +929,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._reply(json.dumps(out).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
+        # THE NET'S ANSWERS (2026-09-09): /predict?wa=&wb=&h=&set=[&run=] -> {"values": {nodeId: {"p": the answer at h, "y": the
+        # realised target}}, ...} - the ledger's clusters matched to this frame's nodes by their member sets; /predict?meta=1 ->
+        # the ledgers on this machine. World family: it needs the frame's tree.
+        if self.path.startswith("/predict"):
+            from urllib.parse import urlparse, parse_qs
+            import deepnet as _dn, strategy as _eng
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                if q.get("meta"):
+                    self._reply(json.dumps(_dn.ledger_meta()).encode(), code=200)
+                    return
+                U = _eng.universe((q.get("set") or ["world"])[0], float((q.get("floor") or ["50000000"])[0]))
+                out = _dn.predict_values(U, int(q["wa"][0]), int(q["wb"][0]), int((q.get("h") or ["5"])[0]), run=(q.get("run") or [None])[0])
+                self._reply(json.dumps(out).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
