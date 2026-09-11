@@ -70,7 +70,6 @@
   if ($("sizeMetric").value !== "price") { $("sizeMetric").value = "price"; $("sizeMetric").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: a saved measure with zero-area tiles (spectrum alignment, 2026-09-08) starved the tile-click and veil checks
   if ($("colorMetric").value !== "return") { $("colorMetric").value = "return"; $("colorMetric").dispatchEvent(new Event("input", { bubbles: true })); }
   if ($("cmNode").value !== "zoom") { $("cmNode").value = "zoom"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); }   // deterministic baseline: a saved "solid" node mode draws no atom dots, and the pane's landing check reads them (2026-09-08)
-  if ($("cmLens").value !== "raw") { $("cmLens").value = "raw"; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: the colour lens starts at dollars (2026-09-08)
   if ($("clusterTile").value !== "members") { $("clusterTile").value = "members"; $("clusterTile").dispatchEvent(new Event("input", { bubbles: true })); }   // deterministic baseline: member tiles (2026-09-08)
   for (const id of ["cmPredict", "mapPredict"]) { if ($(id) && $(id).value !== "off") { $(id).value = "off"; $(id).dispatchEvent(new Event("input", { bubbles: true })); } }   // deterministic baseline: no prediction mode (2026-09-09)
   _cmCurRestored = false; _cmCurInit = false;      // deterministic baseline: the pane's cursor parks at the LIVE EDGE on its next paint (the pane's own init law). The view is re-saved on pagehide/beforeunload, so a storage clear before the navigation never sticks: the last probe's pane cursor (2021-03-01, the COVID year: an S&P root of two masses) became a run's start state (2026-09-08)
@@ -1788,34 +1787,6 @@
     log(ok, "the pane's first frame holds until its colours land: the wait line, never a grey structure", note);
   });
 
-  // composite and the root stays raw; the served values obey (1+r)/(1+world)-1 against the raw channel, the painted channel IS
-  // the served one, the header names the lens, and the switch is a data frame (the old picture holds with the wait line).
-  await step("colour lens: ÷ world serves (1+r)/(1+world)-1 with the root raw, the pane names it, and it lands as one frame", async () => {
-    const wasCm = _dockOpen.comove, wasLens = $("cmLens").value, wasNode = $("cmNode").value;
-    let ok = false, note = "";
-    try {
-      if (!wasCm) { click($("dockComove")); paint(); }
-      $("cmNode").value = "solid"; $("cmNode").dispatchEvent(new Event("change", { bubbles: true }));
-      $("cmLens").value = "raw"; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); paint();
-      await until(() => paneFrameReady(), 120000); drawComoveView();
-      const ids = _cmw.vis.ids.slice(), co = +$("cmColorWin").value || -21, iC = _cmw.wb + Math.max(0, co), wC = Math.abs(co) || 21;   // the channel's own window arithmetic (not frozen in the suite)
-      const url = lens => "/wderive?wa=" + _cmw.wa + "&wb=" + _cmw.wb + "&i=" + iC + "&w=" + wC + "&ids=" + encodeURIComponent(ids.concat(["r"]).join(",")) + "&set=" + _cmw.uni + "&lens=" + lens;
-      const [raw, world] = await Promise.all([fetch(url("raw")).then(r => r.json()), fetch(url("world")).then(r => r.json())]);   // the SERVED law, root included
-      $("cmLens").value = "world"; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
-      const hdr0 = ($("comovemap").querySelector("text.cmvhdr") || { textContent: "" }).textContent;   // at the switch, synchronously: the hold
-      const held0 = [...$("comovemap").querySelectorAll("circle.wring")].filter(r => (r.getAttribute("fill") || "") !== "#3a3f47").length;
-      await until(() => paneFrameReady(), 120000); drawComoveView();
-      const painted = _cmwColor(_cmw.vis.ids).vals, rv = raw.values, wv = world.values, rootV = rv["r"];
-      const law = (a, b) => (1 + a) / (1 + b) - 1;
-      let checked = 0, off = 0, same = 0;
-      for (const id of ids) { const a = rv[id], b = wv[id]; if (typeof a !== "number" || typeof b !== "number") { continue; } checked += 1; if (Math.abs(b - (id === "r" ? a : law(a, rootV))) > 1e-9) { off += 1; } if (painted[id] === b) { same += 1; } }
-      const colLine = ([...$("comovemap").querySelectorAll("text")].find(t => /^colour:/.test(t.textContent)) || {}).textContent || "";
-      ok = checked > 10 && off === 0 && same === checked && typeof rootV === "number" && wv["r"] === rootV && /÷ world/.test(colLine) && /⏳ computing returns/.test(hdr0) && held0 > 3;
-      note = checked + " circles: " + off + " off the law, " + same + " painted as served · root raw " + (typeof rootV === "number" ? (100 * rootV).toFixed(2) + "%" : rootV) + " kept=" + (wv["r"] === rootV) + " · colour line '" + colLine.slice(0, 64) + "' · at the switch '" + hdr0.slice(0, 44) + "', " + held0 + " coloured circles held";
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("cmLens").value = wasLens; $("cmLens").dispatchEvent(new Event("input", { bubbles: true })); $("cmNode").value = wasNode; $("cmNode").dispatchEvent(new Event("change", { bubbles: true })); if (_dockOpen.comove !== wasCm) { click($("dockComove")); } paint(); }
-    log(ok, "colour lens: ÷ world serves (1+r)/(1+world)-1 with the root raw, the pane names it, and it lands as one frame", note);
-  });
 
   // visible box (masses at every depth; every box under all clusters) wears the mean of its members' colour values through the
   // metric's own scale, children after parents; the control is conjured only for clustering groupings (GICS untouched).

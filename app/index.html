@@ -308,7 +308,7 @@
     <span>cluster tile</span>
     <select id="clusterTile" title="THE CLUSTER TILE (the pane's 'cluster node' for the map). members = every name its own tile inside its cluster's box. tile only, solid colour = no member tiles: every box wears ONE colour, the mean of its members' values of the colour metric through the same scale a name gets (a cluster's value: the mean of its atoms' values); a child box is drawn inside its parent covering its share, the parent's colour stays around it - the pane's nested 'circle only, solid return'. Shown only while the grouping is a clustering (cluster tree | all clusters)."><option value="members" selected>members</option><option value="solid">tile only, solid colour</option></select>
     <span id="mapPredictLbl" style="display:none">prediction</span>
-    <select id="mapPredict" style="display:none" title="THE NET'S ANSWERS on the treemap (the plan's bridge): each cluster box wears the net's answer for its forward ÷ world path at the colour offset (+N), or the surprise (realised − answered), or split: the same frame twice. Needs a clustering grouping on the world universe, a + colour offset and a ledger on this machine."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
+    <select id="mapPredict" style="display:none" title="THE NET'S ANSWERS on the treemap (the plan's bridge): each cluster box wears the net's answer for its forward return path at the colour offset (+N), or the surprise (realised − answered), or split: the same frame twice. Needs a clustering grouping on the world universe, a + colour offset and a ledger on this machine."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
   <div class="grp" id="egoWinGrp" style="display:none">
     <label>crowd window</label>
@@ -399,10 +399,8 @@
 <div class="grp">
     <span id="cmColWinLbl">return window</span>
     <select id="cmColorWin" title="the pane colour's OWN signed window, anchored at THIS pane's cursor: -N = a trailing window ending at the cursor, +N = the outcome over the NEXT N sessions (the lead-lag read at this pane's clock)."><option value="-252">-1 year</option><option value="-126">-6 months</option><option value="-63">-3 months</option><option value="-21" selected>-1 month</option><option value="-5">-1 week</option><option value="-1">-1 day</option><option value="1">+1 day</option><option value="5">+1 week</option><option value="21">+1 month</option><option value="63">+3 months</option><option value="126">+6 months</option><option value="252">+1 year</option></select>
-    <span id="cmLensLbl">colour vs</span>
-    <select id="cmLens" title="WHAT A CIRCLE'S RETURN IS MEASURED AGAINST (the conservation picture). dollars: the raw return. ÷ world: (1+r)/(1+the world's return)-1 - the root ring alone carries the world's own move, and green is where the money stayed relatively (cash, the defensives, whatever fell less than the world). ÷ its parent: the same against the cluster the circle sits in. The root is raw in every lens (its reference is the numeraire): the tree's own law, raw at the root and relative within. The server computes it beside the composite (library/comove.py world_node_values)."><option value="raw" selected>dollars</option><option value="world">÷ world</option><option value="parent">÷ its parent</option></select>
     <span id="cmPredictLbl" style="display:none">prediction</span>
-    <select id="cmPredict" style="display:none" title="THE NET'S ANSWERS (the plan 'The film and the net'): the cluster's forward ÷ world path as the net answered it on the day at the cursor, read at this pane's + return window - the ledger written before each day was revealed (learn to X, replay from X). the net's answer: every circle wears the answer; surprise: the realised basket outcome minus the answer (what the net did not know); split: the same frame twice, the actual colours left, the net's right. Needs a + return window (the net answers forward) and a ledger on this machine (python library/deepnet.py --train / --replay)."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
+    <select id="cmPredict" style="display:none" title="THE NET'S ANSWERS (the plan 'The film and the net'): the cluster's forward return path as the net answered it on the day at the cursor, read at this pane's + return window - the ledger written before each day was revealed (learn to X, replay from X). the net's answer: every circle wears the answer; surprise: the realised basket outcome minus the answer (what the net did not know); split: the same frame twice, the actual colours left, the net's right. Needs a + return window (the net answers forward) and a ledger on this machine (python library/deepnet.py --train / --replay)."><option value="off" selected>off</option><option value="predicted">the net's answer</option><option value="surprise">surprise: realised − answered</option><option value="split">split: actual | the net</option></select>
   </div>
 </div>
 <div class="splitwrap"><svg id="comovemap"></svg><svg id="comovemap2" style="display:none"></svg></div>
@@ -3603,7 +3601,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmLens", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4617,9 +4615,11 @@ function _predChannel(wa, wb, co, set, mode) {     // the net's answers as a col
   if (e.err) { return { sig: "pred|" + mode + "|" + wb + "|" + co, label: "the net's answers: " + e.err, vals: {}, fill: () => "#3a3f47" }; }
   const raw = e.values || {}, vals = {};
   for (const id of Object.keys(raw)) { const r = raw[id]; vals[id] = mode === "surprise" ? ((r.y != null && r.p != null) ? r.y - r.p : null) : r.p; }
-  const band = DAILY_BAND * Math.sqrt(co);
+  const hAns = (e.h != null && isFinite(e.h)) ? e.h : co;   // the horizon the ledger ACTUALLY answered (r4 answers one day; an older run the path at +co): the label and the colour band say that horizon, never the window's
+  const band = DAILY_BAND * Math.sqrt(hAns);
   const scale = d3.scaleDiverging(PALETTE).domain([-band, 0, band]).clamp(true);
-  const label = (mode === "surprise" ? "surprise = realised \u2212 the net's answer" : "the net's answer: \u00f7 world path") + " @ +" + co + "d \u00b7 run " + run
+  const kind = e.target === "relative" ? " \u00f7 world" : "";
+  const label = (mode === "surprise" ? "surprise = realised" + kind + " \u2212 the net's answer" : "the net's answer: return" + kind) + " @ +" + hAns + "d" + (hAns !== co ? " (the window is +" + co + "d)" : "") + " \u00b7 run " + run
     + (e.note ? " \u00b7 " + e.note : (e.exact != null ? " \u00b7 " + e.exact + " clusters matched" + (e.inexact ? ", " + e.inexact + " by overlap" : "") + (e.unmatched ? ", " + e.unmatched + " without an answer" : "") : ""));
   return { vals, sig: "pred|" + mode + "|" + wb + "|" + co, fill: id => { const v = vals[id]; return (typeof v === "number" && isFinite(v)) ? scale(v) : "#3a3f47"; }, label };
 }
@@ -4637,6 +4637,7 @@ function _cmvMirror() {
   if (!split || !_cmw.vis) { return; }
   const src = $("comovemap");
   el2.innerHTML = src.innerHTML;
+  for (const ghost of el2.querySelectorAll(".cm-exit")) { ghost.remove(); }   // whatever is still leaving the actual frame never enters the mirror
   const ch = _predChannel(_cmw.wa, _cmw.wb, _cmwCo(), _cmw.uni, "predicted");
   const rings = [...src.querySelectorAll("circle.wring")], rings2 = [...el2.querySelectorAll("circle.wring")];
   rings.forEach((r, i) => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); if (rings2[i]) { rings2[i].setAttribute("fill", ch.fill ? ch.fill(vid) : "#3a3f47"); } });
@@ -4982,7 +4983,7 @@ function _cmwColor(ids) {                          // the world colour channel f
   const wb2 = fz ? cur : Math.max(0, Math.min(dates.length - 1, _cmw.wb != null ? _cmw.wb : cur));
   const co = sinceF ? -want : (want > 0 ? ((wb2 + want <= dates.length - 1) ? want : 0) : want);   // since-freeze reads as a TRAILING window of (cursor - freeze) sessions ending at the cursor
   const w2 = Math.abs(co) || (sinceF ? 0 : 21);
-  const lens = $("cmLens").value, lensLbl = lens === "world" ? " ÷ world" : lens === "parent" ? " ÷ its parent" : "";   // THE LENS: what the return is measured against (dollars | the root's composite | the parent's) - part of the channel's identity (key, sig, label), so a lens change is a data frame the gate holds for
+  const lens = "raw", lensLbl = "";
   if (sinceF && w2 === 0) { return { vals: {}, sig: wb2 + "|since0", fill: () => "#3a3f47", label: "object return since " + fz.date + ": no session after the freeze yet" }; }
   if (!ids || !ids.length) { return { vals: {}, sig: wb2 + "|" + co + "|" + lens, fill: () => "#3a3f47", label: "" }; }
   const pm = $("cmPredict") ? $("cmPredict").value : "off";
@@ -5034,7 +5035,7 @@ function drawWorldView(el, W, H) {
   hullG.selectAll(":not(.wring)").remove(); eg.selectAll(":not(.wedge):not(.wlink)").remove();
   const _tw = !!(_cmvShown && _cmvShown.sig !== frameSig && !_cmvScrub);
   const DUR = 380, EASE = d3.easeCubicOut;
-  if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; }); }
+  if (_tw) { _cmvTweenLive = performance.now() + 420; svg.transition("cmtwflag").duration(400).on("end interrupt", () => { _cmvTweenLive = 0; setTimeout(_cmvMirror, 0); }); }
   const hov = _cmv.hover;
   const PX = d => vis.px(d.it), PY = d => vis.py(d.it), PR = d => vis.pr(d.it);
   const marks = !!($("cmMacro") && $("cmMacro").checked), fam = (marks && _cmw.tree && _cmw.tree.macro) || {};
@@ -5063,7 +5064,7 @@ function drawWorldView(el, W, H) {
     function B2x(it) { return vis.px(it); } function B2y(it) { return vis.py(it); }
   }
   { const sel = hullG.selectAll("circle.wring").data(vis.rings, d => d.it.lkey);
-    sel.exit().call(s2 => _tw ? s2.transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());
+    sel.exit().call(s2 => _tw ? s2.classed("cm-exit", true).transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());   // an exiting element is MARKED: the split's copy drops it whatever the timer order (2026-09-10)
     const ent = sel.enter().append("circle").attr("class", "wring").style("pointer-events", "none")
       .attr("cx", d => (prev.get(d.it.lkey) || { x: PX(d) }).x).attr("cy", d => (prev.get(d.it.lkey) || { y: PY(d) }).y)
       .attr("fill", "rgba(90,100,115,0.05)").attr("stroke", "#4a5563");
@@ -5073,7 +5074,7 @@ function drawWorldView(el, W, H) {
     if (_tw) { paint(all.transition("cmtw").duration(DUR).ease(EASE)); } else { paint(all); }
   }
   { const sel = ng.selectAll("circle.wnode").data(vis.dots, d => d.it.lkey);
-    sel.exit().call(s2 => _tw ? s2.transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());
+    sel.exit().call(s2 => _tw ? s2.classed("cm-exit", true).transition("cmtw").duration(200).attr("opacity", 0).remove() : s2.remove());   // an exiting element is MARKED: the split's copy drops it whatever the timer order (2026-09-10)
     const ent = sel.enter().append("circle").attr("class", "wnode")
       .attr("cx", d => (prev.get(d.it.lkey) || { x: PX(d) }).x).attr("cy", d => (prev.get(d.it.lkey) || { y: PY(d) }).y)
       .attr("r", d => Math.max(PR(d), (d.atom ? 1.8 : 3) / Z.k)).style("cursor", "pointer");
@@ -5134,7 +5135,7 @@ function drawWorldView(el, W, H) {
   hdrG.append("text").attr("x", 10).attr("y", 30).attr("font-size", 10).attr("fill", c.loading ? "#e0a52e" : "#9aa3ad").text("colour: " + (c.label || ""));
   if (st === "stale") { _cmvHoldNote(svg, "clustering pane: computing the tree (" + cmUniverseLabel() + ") \u00b7 " + comoveWindow("pane").wlbl + "\u2026", false); }
   else if (!c.loading) { _cmvHoldEnd(); }
-  _cmvMirror();                                    // the split's second half rides every complete paint
+  if (!_tw) { _cmvMirror(); }                      // the split's second half rides every complete paint - at once when nothing moves, at the tween's end when it does (above)
   if (marks) {                                     // the family legend: what the outlines and ticks mean
     let lx = 10;
     hdrG.append("text").attr("x", lx).attr("y", 43).attr("font-size", 10).attr("fill", "#9aa3ad").text("macro marks:"); lx += 70;
@@ -5166,7 +5167,7 @@ function render() {
     cmAtSync(); }                                              // ONE transcription of the readout rule (see cmAtSync)
   const i = Math.max(mr.lo, Math.min(mr.hi, +$("slider").value));   // THE CURSOR - declared before anything reads it, inside its legal range
   $("slider").value = i;
-  const sizeW = liveWin ? 1 : mapWinDays(), stratW = +$("stratWindow").value;   // the TILING metric's own window
+  const sizeW = (liveWin || (METRICS[$("sizeMetric").value] || {}).winFree) ? 1 : mapWinDays(), stratW = +$("stratWindow").value;
   const _gv0 = $("mapGroup").value, _grpClu = _gv0 === "tree" || _gv0 === "flat";   // the groupings that READ THE TREE (cluster tree, all clusters): they share the clustering window, the freeze, the not-in-the-tree box
   const _mfz = _grpClu ? mapFrozen() : null, _sinceF = !!(_mfz && $("colorOffset").value === "freeze"), _since0 = _sinceF && i - _mfz.wb <= 0;
   const _coSel = _sinceF ? -Math.max(1, i - _mfz.wb) : (+$("colorOffset").value || -21);   // the COLOR's own signed window - its control's, always (cursor-sync shares the DATE, never a window); since-freeze reads as a TRAILING window of (cursor - freeze) sessions
@@ -5302,7 +5303,7 @@ function render() {
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) {   // fetch in flight — say exactly which metric, at which date, over which window
       mapLoading = true;
-      mapWhys.push(...[!egoSized && !sizeVals ? "tiling " + sizeM.label + " @ " + (dates[i] || "?") + " · " + sizeW + " sessions" : null,
+      mapWhys.push(...[!egoSized && !sizeVals ? "tiling " + sizeM.label + " @ " + (dates[i] || "?") + (sizeM.winFree ? "" : " · " + sizeW + " sessions") : null,
                        !colorVals ? "color " + colorM.label + " @ " + (dates[i + Math.max(0, co)] || "?") + " · " + coW + " sessions" : null].filter(Boolean));
     }
     else {
@@ -6048,7 +6049,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmLens", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmStep", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
