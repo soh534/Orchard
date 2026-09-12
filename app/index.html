@@ -21,7 +21,7 @@
   .grp { display: flex; gap: 6px; align-items: center; }
   .grp label { color: #9aa3ad; }
   .grp.sep { border-left: 1px solid #2a3038; padding-left: 16px; }
-  #status { margin-left: auto; min-width: 72px; }
+  #status { margin-left: auto; min-width: 72px; flex: 1 1 0; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* ONE LINE, ALWAYS (a search's note wrapped the header bar, the treemap's canvas shrank a row, the next full render re-laid the tiles into it and the note's expiry moved them back): the frame's words never resize the stage - the progress bar's own law, now the whole line's; the full line rides the title on hover */
   select, button { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
                    border-radius: 5px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
@@ -6353,6 +6353,7 @@ function chartMayOpen() {
 }
 function _viewShowing() { return _dockOpen.map ? "treemap" : "clustering pane"; }
 let _pickNote = null;                              // the last pick's note {text, at}: said by render in the status line for a few seconds (a bare status write died at the next render - the suite caught it 2026-09-06; the pane's find note and the IN-SAMPLE note live the same way)
+new MutationObserver(() => { const s = $("status"), t = s.textContent; if (s.title !== t) { s.title = t; } }).observe($("status"), { childList: true, characterData: true, subtree: true });   // the status is one line: whatever the frame says, in full, is on hover
 function pickName(tk, where) {                     // ONE pick for the search, the watchlist chip and the monitor chip: chart it where the law allows, else only POINT at it (the tile pulses, the box named by it flashes, the pane zooms) and SAY the chart stayed closed. `where` = the search's note on a name with no tile ("not on the map at this date", ...)
   if (chartMayOpen()) {
     exitSectors();

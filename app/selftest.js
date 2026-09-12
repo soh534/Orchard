@@ -1826,6 +1826,36 @@
     log(ok, "cluster tile: solid colour fills every box by its members' mean, no member tiles, children over parents, conjured only for clusterings", note);
   });
 
+  // pick's note wrapped the header bar, the map's canvas shrank by a row, the next full render re-laid the tiles into it and the
+  // note's expiry moved them back). Rigged: a status line far longer than the header is wide; real: the search's own note.
+  await step("status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", async () => {
+    const wasG = $("mapGroup").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, tileWas = $("tileWindow").value;
+    let ok = false, note = "";
+    try {
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }   // the treemap showing, the chart closed: the pick's no-chart note
+      if ($("tileWindow").value === "today") { $("tileWindow").value = "21"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
+      _dockKey = ""; $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
+      await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
+      const bar0 = $("bar").clientHeight, h0 = $("map").clientHeight, w0 = $("map").clientWidth;
+      const was = $("status").textContent;
+      $("status").textContent = "a status line far longer than the header is wide " + "x ".repeat(600);
+      await new Promise(r => setTimeout(r, 0));                         // the title mirror lands on the next task
+      const rigOk = $("bar").clientHeight === bar0 && $("map").clientHeight === h0 && $("status").title === $("status").textContent;
+      $("status").textContent = was;
+      const snap = () => { const m = new Map(); for (const g of $("map").querySelectorAll("g.leaf")) { const d2 = d3.select(g).datum(); if (d2 && d2.data.row) { m.set(d2.data.row.s.t, [d2.x0, d2.y0, d2.x1, d2.y1].map(Math.round).join()); } } return m; };
+      const s0 = snap(); const tk = [...s0.keys()][0];
+      $("search").value = tk; $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 150));                       // the naming pass says its words after the layout
+      const bar1 = $("bar").clientHeight, h1 = $("map").clientHeight, said = /chart NOT opened/.test($("status").textContent);
+      paint();                                                          // the next full render: no tile may move
+      const s1 = snap(); let moved = 0; for (const [t2, p] of s0) { if (s1.get(t2) !== p) { moved += 1; } }
+      ok = rigOk && bar1 === bar0 && h1 === h0 && $("map").clientWidth === w0 && said && moved === 0;
+      note = "rigged 600-word line: header " + bar0 + "px, canvas " + h0 + "px kept=" + rigOk + " · search " + tk + ": note said=" + said + ", header " + bar1 + "px, canvas " + h1 + "px, tiles moved on the next render " + moved;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("search").value = ""; selectedTicker = selWas; $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if ($("tileWindow").value !== tileWas) { $("tileWindow").value = tileWas; $("tileWindow").dispatchEvent(new Event("change")); } Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, "status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
