@@ -1601,7 +1601,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         continue;
       }
       const cUp = "#22d3ee", cDn = "#ff4dd2";
-      if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1, dash: "3,3" }); }   // the stop's level while in the trade, its distance resolved to a percent
+      if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id }); }
       for (const v of (S.vlines || {})[r.spec] || []) { vlines.push({ t: v.t, color: v.dir === "up" ? cUp : cDn, dash: "4,3", ind: d.id }); }
       for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
@@ -1995,7 +1995,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       halo(svg.append("text").attr("x", bx).attr("y", yBase - bh - 3).attr("text-anchor", "middle").attr("fill", col).attr("font-size", 8).text(fmtNum(e.eps)));
     }
   }
-  for (const L of lines) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += (pen ? "L" : "M") + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }   // a null LIFTS THE PEN: no data = no line. The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
+  for (const L of lines) { let d = "", pen = false; for (let t = a; t <= b; t++) { const vv = L.arr[t]; if (vv == null) { pen = false; continue; } d += pen ? (L.step ? "H" + x(t).toFixed(1) + "V" + y(vv).toFixed(1) : "L" + x(t).toFixed(1) + "," + y(vv).toFixed(1)) : "M" + x(t).toFixed(1) + "," + y(vv).toFixed(1); pen = true; } svg.append("path").attr("d", d).attr("fill", "none").attr("stroke", L.color).attr("stroke-width", L.w).attr("stroke-dasharray", L.dash || null); }   // a null LIFTS THE PEN: no data = no line; L.step = a stair (the value holds through the bar, then steps) - a resting order's level The old path bridged interior gaps with a straight segment — invisible until the alignment hi/lo split, the first line with nulls in the MIDDLE (every other line only warms up)
   if (opts.rays) { for (const ry of opts.rays) {   // wall-level rays: the defended price, drawn from the absorption bar until price closes through it
     const a2 = Math.max(a, ry.a), b2 = Math.min(b, ry.b);
     if (a2 > b2 || ry.p == null || ry.p < lo || ry.p > hi) { continue; }
