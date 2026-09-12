@@ -489,6 +489,54 @@ def _trail_atr_pct(highs, los, closes, win=63):
     return out
 
 
+WIG_MIN = 20                                       # closed one-bar turns needed before the wiggle is defined (a fresh listing has no wiggle yet: no threshold, no pivot can confirm)
+
+
+def _wiggle_pct(highs, los, closes, min_n=WIG_MIN):
+    """THE STOCK'S OWN WIGGLE, window-free (a swing unit with no time window): per bar, the median size of every ONE-BAR TURN closed so far over the whole history. A one-bar turn = a local
+    maximum of the wicks (higher than the bar before, at least the bar after); its size = the fall to the lowest low before a
+    higher high, as a fraction of the high; minima mirrored. A property of the instrument, not of the last quarter; causal (a
+    turn counts once a later bar has closed it, as of each bar); defined once `min_n` turns are closed. O(N log N): open
+    extremes on a stack, each carrying the extreme reached since it, merged downward as they close."""
+    import bisect
+    N = len(closes)
+    H = [highs[i] if highs is not None and highs[i] is not None else closes[i] for i in range(N)]
+    L = [los[i] if los is not None and los[i] is not None else closes[i] for i in range(N)]
+    out = [None] * N
+    sizes = []                                     # the closed turns' sizes, sorted
+    open_h = []                                    # open maxima [price, lowest low since]: prices fall from bottom to top
+    open_l = []                                    # open minima [price, highest high since]: prices rise from bottom to top
+    pp_h = pp_l = prev_h = prev_l = None
+    for i in range(N):
+        h, l, c = H[i], L[i], closes[i]
+        if h is None or l is None or c is None:
+            out[i] = out[i - 1] if i else None    # a missing bar carries the unit forward
+            continue
+        while open_h and open_h[-1][0] <= h:       # this bar's high closes every open maximum at or below it
+            pr, ml = open_h.pop()
+            if open_h:
+                open_h[-1][1] = min(open_h[-1][1], ml)
+            bisect.insort(sizes, (pr - ml) / pr)
+        while open_l and open_l[-1][0] >= l:       # this bar's low closes every open minimum at or above it
+            pr, mh = open_l.pop()
+            if open_l:
+                open_l[-1][1] = max(open_l[-1][1], mh)
+            bisect.insort(sizes, (mh - pr) / pr)
+        if open_h:
+            open_h[-1][1] = min(open_h[-1][1], l)  # the top carries this bar's low; the older ones receive it when the top closes
+        if open_l:
+            open_l[-1][1] = max(open_l[-1][1], h)
+        if pp_h is not None and prev_h > pp_h and prev_h >= h:   # the previous bar was a one-bar maximum: this bar shows it
+            open_h.append([prev_h, l])
+        if pp_l is not None and prev_l < pp_l and prev_l <= l:   # ... or a one-bar minimum
+            open_l.append([prev_l, h])
+        pp_h, pp_l, prev_h, prev_l = prev_h, prev_l, h, l
+        if len(sizes) >= min_n:
+            m = len(sizes) // 2
+            out[i] = sizes[m] if len(sizes) % 2 else (sizes[m - 1] + sizes[m]) / 2
+    return out
+
+
 def _swing_pivots(highs, los, thr, state=None):
     """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf}. `state`, when given,
     is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed."""
@@ -616,21 +664,22 @@ def _swing_rects(sig, closes):
 
 
 def _swing_family(name, ps, cands):
-    """One of swings|swbreak|swtrail (fixed % = ps[0]) or their `atr` twins (k = ps[0] x trailing ATR%),
+    """One of swings|swbreak|swtrail (fixed % = ps[0]), their `atr` twins (k = ps[0] x trailing ATR%) or their `wig` twins (k = ps[0] x the stock's own wiggle, window-free),
     over the candle series -> {cols, marks, vlines, rects, meta}. Bar-space indices."""
     highs = [c.get("h") for c in cands]; los = [c.get("l") for c in cands]; cl = [c.get("c") for c in cands]
     hasHL = any(h is not None for h in highs) and any(l is not None for l in los)
     H = highs if hasHL else cl; L = los if hasHL else cl
-    atr_mode = name.endswith("atr")
-    base = name[:-3] if atr_mode else name
-    k = float(ps[0]) if ps else (2.0 if atr_mode else 3.0)
-    thr = [(v * k if v is not None else None) for v in _trail_atr_pct(H, L, cl)] if atr_mode else k / 100.0
+    atr_mode = name.endswith("atr"); wig_mode = name.endswith("wig")
+    base = name[:-3] if (atr_mode or wig_mode) else name
+    k = float(ps[0]) if ps else (2.0 if (atr_mode or wig_mode) else 3.0)
+    unit = _trail_atr_pct(H, L, cl) if atr_mode else _wiggle_pct(H, L, cl) if wig_mode else None   # the yardstick per bar: a typical day's range (windowed) or the stock's own wiggle (window-free)
+    thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
     last_thr = None
-    if atr_mode:
+    if unit is not None:
         for v in reversed(thr):
             if v is not None:
                 last_thr = v; break
-    meta = {"thrLast": last_thr, "atr": atr_mode, "k": k}
+    meta = {"thrLast": last_thr, "atr": atr_mode, "wig": wig_mode, "k": k}
     if base == "swings":
         sw = _swing_lines(H, L, thr)
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
@@ -679,7 +728,7 @@ def _series_asof(fn, name, ps, cands, i1):
     return r
 
 
-SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swbreak", "swbreakatr", "swtrail", "swtrailatr")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
+SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swingswig", "swbreak", "swbreakatr", "swbreakwig", "swtrail", "swtrailatr", "swtrailwig")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -1417,6 +1466,19 @@ def _selftest():
     chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
     chk("every pivot carries its CONFIRMATION LEVEL: the low 99 confirmed at 108.9 (+10 %), the high 121 at 108.9 (-10 %), the low 107 at 117.7",
         all(abs(v["lvl"] - w) < 1e-9 for v, w in zip(piv, (108.9, 108.9, 117.7))), str([round(v["lvl"], 3) for v in piv]))
+    # THE WIGGLE (window-free unit): wicks = closes 100,104,100,106,101,110,103,112 - one-bar maxima 104@1 (closed at bar 3 by 106: fell to 100,
+    # 3.846 %), 106@3 (closed at 5: fell to 101, 4.717 %), 110@5 (closed at 7: fell to 103, 6.364 %); the minima 100@2, 101@4, 103@6 never
+    # see a lower low, so they stay open and count for nothing - the median walks 3.846 -> 4.282 -> 4.717 %
+    wc = [100, 104, 100, 106, 101, 110, 103, 112]
+    wg = _wiggle_pct(wc, wc, wc, min_n=1)
+    chk("wiggle: the running median of the CLOSED one-bar turns' sizes, as of each bar", wg[2] is None and abs(wg[3] - 0.038462) < 1e-6 and abs(wg[4] - 0.038462) < 1e-6 and abs(wg[5] - 0.042815) < 1e-6 and abs(wg[6] - 0.042815) < 1e-6 and abs(wg[7] - 0.047170) < 1e-6, str([round(v, 6) if v is not None else None for v in wg]))
+    chk("wiggle: undefined until min_n turns are closed (a fresh listing has no wiggle)", _wiggle_pct(wc, wc, wc, min_n=2)[4] is None and abs(_wiggle_pct(wc, wc, wc, min_n=2)[5] - 0.042815) < 1e-6)
+    chk("wiggle is causal: the tape cut at bar 5 reads the same unit at bar 5", abs(_wiggle_pct(wc[:6], wc[:6], wc[:6], min_n=1)[5] - wg[5]) < 1e-12)
+    rw0 = _swing_family("swingswig", [2], [{"h": v, "l": v, "c": v} for v in wc])
+    chk("swingswig on a tape too short for the wiggle: no unit, no threshold, no pivot (a fresh listing)", rw0["meta"]["wig"] and rw0["meta"]["thrLast"] is None and all(v is None for v in rw0["cols"]["zig"]), str(rw0["meta"]))
+    saw = [v for j in range(30) for v in (100 + j, 105 + j)]   # a rising sawtooth: 29 one-bar maxima close with sizes 4/(105+j); the minima never see a lower low; median = the 15th smallest = 4/119
+    rw = _swing_family("swingswig", [2], [{"h": v, "l": v, "c": v} for v in saw])
+    chk("swingswig: the threshold is k x the wiggle per bar, the meta says wig and the resolved %", rw["meta"]["wig"] and not rw["meta"]["atr"] and abs(rw["meta"]["thrLast"] - 2 * 4 / 119) < 1e-9, str(rw["meta"]))
     sw = _swing_lines(hs, ls, 0.10)
     chk("levels held from each pivot's CONFIRMATION bar: ph null before 3 then 121; pl 99 from bar 1, 107 from bar 5", sw["ph"][2] is None and sw["ph"][3] == 121 and sw["ph"][5] == 121 and sw["pl"][0] is None and sw["pl"][1] == 99 and sw["pl"][4] == 99 and sw["pl"][5] == 107)
     chk("swing tail: from the last confirmed turn (low@3, 107) to the running high as of the end (bar 5, 130), nothing before it",
