@@ -1037,11 +1037,13 @@ function signalCol(d, spec) {                       // the served column the Sig
   const suf = (bk === "swings") ? ":zig" : (bk === "swbreak" || bk === "swturn") ? ":sig" : (bk === "macd" || bk === "fmacd" || bk === "frate") ? ":hist" : bk === "impact" ? ":impact" : "";
   return base + "~d".repeat(nd) + suf;
 }
+function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn"); }   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
+function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; }
 function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the visible bar range for window-relative chips
   const d = activeInds.find(x => x.id === signalIndId);
   if (!selectedTicker || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
   const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b);
-  return { tk: selectedTicker, spec, col: signalCol(d, spec), ex: signalExec, i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
+  return { tk: selectedTicker, spec, col: signalCol(d, spec), ex: sigIsReader(d) ? "close" : signalExec,   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
            own: chartOwn(selectedTicker) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
 }
 function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
@@ -1088,7 +1090,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${selectedTicker || "—"}</b> &middot; ` +
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
-      ` <span class="muted">@${signalExec === "close" ? "close" : "open"}</span></div>`;
+      ` <span class="muted">${sigIsReader(sd) ? "@ its own fills" : "@" + (signalExec === "close" ? "close" : "open")}</span></div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
@@ -2343,7 +2345,7 @@ function populateSigPick() {                      // the signal picker lists onl
   $("sigPick").innerHTML = '<option value="">off</option>' +
     cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
   $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
-  $("sigExec").style.display = signalIndId == null ? "none" : "";   // the exec toggle only matters while a signal is active
+  sigExecShow();                                   // the exec toggle only matters while a signal is active, and never for a swing reader
   $("sigExec").value = signalExec;
 }
 let paneWeights = { price: 4, vol: 1 };          // draggable pane heights (flex-grow); subpanes keyed by "ind"+id
@@ -3112,7 +3114,7 @@ $("sigPick").addEventListener("change", () => {                               //
   } else if ($("strategy").value === "signal") {
     $("strategy").value = "none"; selectedTicker = null;
   }
-  $("sigExec").style.display = signalIndId == null ? "none" : "";   // reveal/hide the exec toggle to match
+  sigExecShow();                                   // reveal/hide the exec toggle to match
   _stockKey = ""; render();                    // signal config changed -> the served backtest is keyed by it
 });
 $("sigExec").addEventListener("change", () => {                              // switch the Signal test between next-open and this-close fills

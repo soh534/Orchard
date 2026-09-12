@@ -1937,6 +1937,23 @@
     log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
   });
 
+  await step("signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", async () => {
+    const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = "AAPL";
+      const rd = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", stop: { kind: "trail", unit: "wig", k: 2 } };
+      const md = { key: "macd", id: _indSeq++, color: pickIndColor(), mode: "classic" };
+      activeInds.push(rd, md); renderChips();
+      signalIndId = rd.id; sigExecShow(); const cfgR = signalCfg(); const hiddenR = $("sigExec").style.display === "none";
+      signalIndId = md.id; sigExecShow(); const cfgM = signalCfg(); const shownM = $("sigExec").style.display !== "none";
+      ok = hiddenR && cfgR && cfgR.ex === "close" && /^swturnwigtrailwig:2,2b/.test(cfgR.spec) && shownM && cfgM && cfgM.ex === signalExec;
+      note = "reader: box hidden=" + hiddenR + ", ex=" + (cfgR && cfgR.ex) + ", spec " + (cfgR && cfgR.spec) + " \u00b7 MACD: box shown=" + shownM + ", ex=" + (cfgM && cfgM.ex);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas; sigExecShow(); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
