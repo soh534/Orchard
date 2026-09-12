@@ -511,9 +511,9 @@ def _swing_pivots(highs, los, thr, state=None):
         if d <= 0 and l <= loP:
             loI, loP = i, l
         if d >= 0 and hiI < i and l <= hiP * (1 - t):
-            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i}); d = -1; loI, loP = i, l
+            piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i, "lvl": hiP * (1 - t)}); d = -1; loI, loP = i, l
         elif d <= 0 and loI < i and h >= loP * (1 + t):
-            piv.append({"i": loI, "px": loP, "hi": False, "conf": i}); d = 1; hiI, hiP = i, h
+            piv.append({"i": loI, "px": loP, "hi": False, "conf": i, "lvl": loP * (1 + t)}); d = 1; hiI, hiP = i, h
     if state is not None:
         state.update({"d": d, "hiI": hiI, "hiP": hiP, "loI": loI, "loP": loP})
     return piv
@@ -633,7 +633,7 @@ def _swing_family(name, ps, cands):
     meta = {"thrLast": last_thr, "atr": atr_mode, "k": k}
     if base == "swings":
         sw = _swing_lines(H, L, thr)
-        marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up"} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known
+        marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
     trail = (base == "swtrail")
     res = _swing_trail(H, L, cl, thr) if trail else None
@@ -1415,6 +1415,8 @@ def _selftest():
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]
     piv = _swing_pivots(hs, ls, 0.10)
     chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
+    chk("every pivot carries its CONFIRMATION LEVEL: the low 99 confirmed at 108.9 (+10 %), the high 121 at 108.9 (-10 %), the low 107 at 117.7",
+        all(abs(v["lvl"] - w) < 1e-9 for v, w in zip(piv, (108.9, 108.9, 117.7))), str([round(v["lvl"], 3) for v in piv]))
     sw = _swing_lines(hs, ls, 0.10)
     chk("levels held from each pivot's CONFIRMATION bar: ph null before 3 then 121; pl 99 from bar 1, 107 from bar 5", sw["ph"][2] is None and sw["ph"][3] == 121 and sw["ph"][5] == 121 and sw["pl"][0] is None and sw["pl"][1] == 99 and sw["pl"][4] == 99 and sw["pl"][5] == 107)
     chk("swing tail: from the last confirmed turn (low@3, 107) to the running high as of the end (bar 5, 130), nothing before it",

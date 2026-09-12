@@ -1590,7 +1590,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         lines.push({ name: "unconfirmed leg", arr: C[r.spec + ":tail"] || [], color: d.color, w: 1.2, dash: "6,4" });   // the leg the eye sees but the rule has not confirmed: to the running extreme, dashed
         lines.push({ name: "known from", arr: C[r.spec + ":knownh"] || [], color: d.color, w: 0.8, dash: "1,3" });      // a turn's price from its own bar to the bar that confirmed it: the delay, drawn
         lines.push({ name: "known from", arr: C[r.spec + ":knownl"] || [], color: d.color, w: 0.8, dash: "1,3" });
-        for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: d.color, hollow: true, r: 3.5, ind: d.id }); }   // hollow = the bar on which the turn became known
+        for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, lvl: m.lvl, color: d.color, hollow: true, r: 3.5, ind: d.id }); }   // hollow = the bar on which the turn became known; lvl = the confirmation level, drawn as a dotted stem from the triangle
         lines.push({ name: "prior high", arr: C[r.spec + ":ph"] || [], color: "#13c08a", w: 1, dash: "5,4" });
         lines.push({ name: "prior low", arr: C[r.spec + ":pl"] || [], color: "#f0455a", w: 1, dash: "5,4" });
         continue;
@@ -1819,7 +1819,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   for (const L of lines) { for (let t = a; t <= b; t++) { if (L.arr[t] != null) { vals.push(L.arr[t]); } } }
   if (hist) { for (let t = a; t <= b; t++) { if (hist[t] != null) { vals.push(hist[t]); } } }
   if (bars) { vals.push(0); for (let t = a; t <= b; t++) { if (bars.arr[t] != null) { vals.push(bars.arr[t]); } } }
-  if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); } } }   // fit the open-price markers too
+  if (opts.markers) { for (const mk of opts.markers) { if (mk.t >= a && mk.t <= b && mk.v != null) { vals.push(mk.v); if (mk.lvl != null) { vals.push(mk.lvl); } } } }   // fit the open-price markers too, and a swing's confirmation level
   if (opts.candles) { const c = opts.candles; for (let t = a; t <= b; t++) { if (c.h[t] != null) { vals.push(c.h[t]); } if (c.l[t] != null) { vals.push(c.l[t]); } } }   // candles must fit the full high-low range
   if (opts.curves) { const cv = opts.curves; for (let t = a; t <= b; t++) { if (cv.h[t] != null) { vals.push(cv.h[t]); } if (cv.l[t] != null) { vals.push(cv.l[t]); } } }   // so must the curvy strokes
   if (opts.profile && !opts.profile.peaks) { vals.push(opts.profile.lo, opts.profile.hi); }   // window-scoped profiles must fit the price axis; the all-history LEDGERS must NOT stretch it (their lo/hi span years — the axis would look y-locked to the all-time range), they clip to the visible window instead
@@ -2004,6 +2004,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (mk.t < a || mk.t > b || mk.v == null) { continue; }
     const mx = x(mk.t), my = y(mk.v) + (mk.dy || 0), r = mk.r || 4.5;
     if (mk.dy) { svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", y(mk.v)).attr("y2", my + (mk.dy > 0 ? -r : r)).attr("stroke", mk.color).attr("stroke-width", 1).attr("opacity", 0.7 * (mk.op || 1)); }   // stem from the bar to the floated glyph
+    if (mk.lvl != null) {
+      const ly = y(mk.lvl);
+      svg.append("line").attr("x1", mx).attr("x2", mx).attr("y1", my).attr("y2", ly).attr("stroke", mk.color).attr("stroke-width", 1).attr("stroke-dasharray", "1,3").attr("opacity", 0.9);
+      svg.append("line").attr("x1", mx - _slot / 2).attr("x2", mx + _slot / 2).attr("y1", ly).attr("y2", ly).attr("stroke", mk.color).attr("stroke-width", 1).attr("opacity", 0.9);
+    }
     const dd = mk.dir === "up" ? `M${mx},${(my - r).toFixed(1)} L${(mx - r).toFixed(1)},${(my + r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my + r * 0.8).toFixed(1)} Z`
                                : `M${mx},${(my + r).toFixed(1)} L${(mx - r).toFixed(1)},${(my - r * 0.8).toFixed(1)} L${(mx + r).toFixed(1)},${(my - r * 0.8).toFixed(1)} Z`;
     svg.append("path").attr("d", dd).attr("fill", mk.hollow ? "none" : mk.color).attr("stroke", mk.hollow ? mk.color : (mk.outline || "#0b0d10")).attr("stroke-width", mk.hollow ? 1.4 : (mk.outline ? 1 : 0.6)).attr("opacity", mk.op || 1);   // hollow = breakout-flavor wall signal; dimmed = graded weak
