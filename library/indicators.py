@@ -659,45 +659,63 @@ def _swing_turn(sw, closes):
     return out
 
 
-def _apply_stop(raw, closes, kind, dist, sw, bars):
-    """A STOP over an entry rule's state: in a trade from a +1 flip, the position also leaves when the close
-    falls below the stop - trailing (the peak close less dist[i]), fixed (the entry close less dist[entry]), swing (the last
-    confirmed swing low), or after `bars` bars (time); the rule's own flip still exits. Having left early, the state stays -1 until
-    the rule flips -1 and +1 again: a fresh entry, never a re-entry mid-leg. Returns (sig, the stop's level while in the trade)."""
-    N = len(closes); sig = [None] * N; stopA = [None] * N
-    s, entry_i, peak, fixed_lvl = -1, None, None, None
+def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None):
+    """A STOP over an entry rule's state, as a RESTING ORDER (the old code compared the close to the level
+    and sold at the close - "instead of behaving like an actual trailing stop"). The level in force DURING a bar is set by the
+    bars before it: trailing = the peak close so far less the distance, fixed = the entry close less the distance, swing = the
+    last confirmed swing low; placed at the entry's close, in force from the next bar. It fills the first bar whose low touches
+    it - at the level, or at the open when the bar opens through it (a gap). The time stop leaves at the close of its bar; the
+    rule's own flip still leaves at the close, after the stop had its chance during the bar. Having left early, the state stays
+    -1 until the rule flips -1 and +1 again. Returns (sig, the level in force per bar, {exit bar: fill price})."""
+    N = len(closes); sig = [None] * N; stopA = [None] * N; fills = {}
+    s, entry_i, peak, lvl, fixed_lvl = -1, None, None, None, None
     dist_at = (lambda i: dist[i]) if isinstance(dist, list) else (lambda i: dist)
     for i in range(N):
         p = closes[i]; r = raw[i]
         if p is None:
             sig[i] = s
             continue
-        if s == 1 and r != 1:
-            s = -1                                             # the rule's own exit
-        elif s == -1 and r == 1 and (i == 0 or raw[i - 1] != 1):
-            s, entry_i, peak = 1, i, p                         # a fresh entry: the rule flipped to +1 on this bar
-            d0 = dist_at(i) if kind == "fixed" else None
-            fixed_lvl = p * (1 - d0) if (kind == "fixed" and d0 is not None) else None
         if s == 1:
+            if kind == "time":
+                if bars and i - entry_i >= bars:
+                    s = -1; fills[i] = p; sig[i] = s
+                    continue
+            elif lvl is not None:
+                stopA[i] = lvl                                 # the level in force during this bar
+                o = opens[i] if opens is not None and opens[i] is not None else p
+                lo = lows[i] if lows is not None and lows[i] is not None else p
+                if o <= lvl:
+                    s = -1; fills[i] = o; sig[i] = s           # opened through the stop: filled at the open
+                    continue
+                if lo <= lvl:
+                    s = -1; fills[i] = lvl; sig[i] = s         # traded at the stop: filled at the level
+                    continue
+            if r != 1:
+                s = -1; sig[i] = s                             # the rule's own exit, at the close
+                continue
             if p > peak:
                 peak = p
-            lvl = None
             if kind == "trail":
-                d = dist_at(i); lvl = peak * (1 - d) if d is not None else None
+                d = dist_at(i); lvl = peak * (1 - d) if d is not None else lvl
             elif kind == "fixed":
                 lvl = fixed_lvl
             elif kind == "swing":
                 lvl = sw["pl"][i]
-            hit = (lvl is not None and p < lvl) or (kind == "time" and bars and i - entry_i >= bars)
-            if hit and i != entry_i:
-                s = -1; stopA[i] = lvl; sig[i] = s              # the level shown on the exit bar too
-                continue
+            sig[i] = s
+            continue
+        if r == 1 and (i == 0 or raw[i - 1] != 1):             # a fresh entry at this close: the stop is placed, in force from the next bar
+            s, entry_i, peak = 1, i, p
+            d0 = dist_at(i) if kind in ("trail", "fixed") else None
+            lvl = (p * (1 - d0) if d0 is not None else None) if kind in ("trail", "fixed") else sw["pl"][i] if kind == "swing" else None
+            fixed_lvl = lvl if kind == "fixed" else None
             stopA[i] = lvl
         sig[i] = s
-    return sig, stopA
+    return sig, stopA, fills
 
 
-def _swing_rects(sig, closes):
+def _swing_rects(sig, closes, fills=None):
+    """Trade rectangles from a +1/-1 state: bought at the flip's close, sold at the flip's close - or at the stop's FILL when the
+    exit came from a resting order (fills = {exit bar: price})."""
     out = []; buy = None
     for t in range(1, len(closes)):
         if closes[t] is None or sig[t] == sig[t - 1]:
@@ -705,7 +723,7 @@ def _swing_rects(sig, closes):
         if sig[t] == 1:
             buy = {"t": t, "p": closes[t]}
         elif buy is not None:
-            out.append({"a": buy["t"], "b": t, "p0": buy["p"], "p1": closes[t], "open": False}); buy = None
+            out.append({"a": buy["t"], "b": t, "p0": buy["p"], "p1": fills[t] if (fills and t in fills) else closes[t], "open": False}); buy = None
     if buy is not None:
         e = len(closes) - 1
         while e > buy["t"] and closes[e] is None:
@@ -783,25 +801,26 @@ def _swing_family(name, ps, cands):
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
     raw = _swing_break(H, L, cl, thr) if q["entry"] == "swbreak" else _swing_turn(sw, cl)
-    sig, stopA = raw, None
+    sig, stopA, fills = raw, None, {}
     if q["stop"]:
         st = q["stop"]
         k2 = float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)
         su = _swing_unit(q["stunit"], H, L, cl) if q["stunit"] in ("atr", "wig") else None
         dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
-        sig, stopA = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None)
+        opens = [c.get("o") for c in cands] if hasHL else None
+        sig, stopA, fills = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None)
         meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _last(dist) if isinstance(dist, list) else dist})
     marks, vlines = [], []
     for t in range(1, len(cl)):
         if cl[t] is None or sig[t] == sig[t - 1]:
             continue
-        marks.append({"t": t, "v": cl[t], "dir": "up" if sig[t] == 1 else "down"})
+        marks.append({"t": t, "v": fills.get(t, cl[t]), "dir": "up" if sig[t] == 1 else "down"})   # a stop's exit mark sits at its FILL
         vlines.append({"t": t, "dir": "up" if sig[t] == 1 else "down"})
     rects = []
-    for tr in _swing_rects(sig, cl):                              # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them
+    for tr in _swing_rects(sig, cl, fills):                       # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill)
         pk = 0.0; dd = 0.0; cl_ = 0.0; ep = cl[tr["a"]]
         for t2 in range(tr["a"], tr["b"] + 1):
-            v = cl[t2]
+            v = cl[t2] if t2 != tr["b"] else tr["p1"]            # the exit bar counts at the fill
             if v is None:
                 continue
             if v > pk:
@@ -810,7 +829,7 @@ def _swing_family(name, ps, cands):
                 dd = max(dd, 1 - v / pk)
             if ep and ep > 0:
                 cl_ = max(cl_, 1 - v / ep)
-        pct = ((cl[tr["b"]] / cl[tr["a"]] - 1) * 100) if (cl[tr["a"]] and cl[tr["b"]] and cl[tr["a"]] > 0) else None
+        pct = ((tr["p1"] / tr["p0"] - 1) * 100) if (tr["p0"] and tr["p1"] and tr["p0"] > 0) else None
         rects.append(dict(tr, pct=pct, dd=dd * 100, cl=cl_ * 100))
     cols = {"sig": sig}
     if stopA is not None:
@@ -1608,8 +1627,15 @@ def _selftest():
     dip = [100, 111, 121, 113, 125, 112]                 # the low@0 confirms at bar 1 (111 >= 110); 121 is never confirmed (113 > 108.9); the high@4 (125) confirms at bar 5 (112 <= 112.5): turn = [-1, 1, 1, 1, 1, -1]
     dc = [{"h": v, "l": v, "c": v} for v in dip]
     r_tr = _swing_family("swturntrailpct", [10, 5], dc)
-    chk("trailing stop 5 %: the peak 121 sets 114.95, the 113 close leaves at bar 3, no re-entry while the rule stays +1; the level rides the column",
-        r_tr["cols"]["sig"] == [-1, 1, 1, -1, -1, -1] and abs(r_tr["cols"]["stop"][2] - 114.95) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"]) for x in r_tr["rects"]] == [(1, 3)] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]))
+    chk("trailing stop 5 %: placed at 105.45 on the 111 entry, in force at bar 2; the 121 close lifts it to 114.95 for bar 3; bar 3 opens at 113 through it - filled at the open; no re-entry while the rule stays +1",
+        r_tr["cols"]["sig"] == [-1, 1, 1, -1, -1, -1] and abs(r_tr["cols"]["stop"][1] - 105.45) < 1e-9 and abs(r_tr["cols"]["stop"][2] - 105.45) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"], x["p1"]) for x in r_tr["rects"]] == [(1, 3, 113)] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]))
+    wk = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 105, "h": 111, "l": 105, "c": 111}, {"o": 115, "h": 121, "l": 118, "c": 121}, {"o": 120, "h": 122, "l": 112, "c": 119}, {"o": 118, "h": 119, "l": 116, "c": 117}]
+    r_wk = _swing_family("swturntrailpct", [10, 5], wk)
+    chk("a resting stop: 114.95 in force at bar 3 (peak close 121 x 0.95); the low 112 touches it while the close 119 sits above - filled AT THE LEVEL, the rect ends at 114.95, the mark sits at the fill",
+        r_wk["cols"]["sig"] == [-1, 1, 1, -1, -1] and abs(r_wk["cols"]["stop"][3] - 114.95) < 1e-9 and [(x["a"], x["b"], x["p0"], round(x["p1"], 2), round(x["pct"], 2)) for x in r_wk["rects"]] == [(1, 3, 111, 114.95, 3.56)] and [(m["t"], m["dir"], round(m["v"], 2)) for m in r_wk["marks"]] == [(1, "up", 111), (3, "down", 114.95)], str(r_wk["rects"]) + str(r_wk["marks"]))
+    wk2 = [dict(b) for b in wk]; wk2[3] = {"o": 110, "h": 122, "l": 108, "c": 119}
+    r_wk2 = _swing_family("swturntrailpct", [10, 5], wk2)
+    chk("a gap through the stop: bar 3 opens at 110 below 114.95 - filled at the open, not at the level", [(x["b"], x["p1"]) for x in r_wk2["rects"]] == [(3, 110)], str(r_wk2["rects"]))
     r_fx = _swing_family("swturnfixedpct", [10, 5], dc)
     chk("fixed stop 5 %: 105.45 from the 111 entry, never hit - the rule's flip at bar 5 exits", r_fx["cols"]["sig"] == [-1, 1, 1, 1, 1, -1] and abs(r_fx["cols"]["stop"][4] - 105.45) < 1e-9 and [(x["a"], x["b"]) for x in r_fx["rects"]] == [(1, 5)], str(r_fx["cols"]))
     r_sw = _swing_family("swturnswing", [10], dc)
