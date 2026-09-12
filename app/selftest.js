@@ -1954,6 +1954,31 @@
     log(ok, "signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", note);
   });
 
+  // the bars their size, the backtest window and the scrubber untouched, the list's scroll kept, no selected state, ⟨ returns.
+  await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
+    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      if (!panelOpen) { click($("dockStrat")); }
+      $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+      _panelList = "trades"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();
+      await until(() => document.querySelectorAll("#tradesList .trow[data-i]").length > 3, 60000);
+      const rows = [...document.querySelectorAll("#tradesList .trow[data-i]")], row = rows[rows.length - 1];
+      const a0 = $("bktStart").value, b0 = $("bktEnd").value, s0 = $("slider").value, res0 = $("stockInterval").value, span0 = _ssb - _ssa + 1, nav0 = _navBack.length;
+      sc.scrollTop = 200; const sc0 = sc.scrollTop;
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
+      const mid = Math.round((+row.dataset.i + +row.dataset.o) / 2), span1 = _ssb - _ssa + 1;
+      const centred = _ssa <= mid && mid <= _ssb && Math.abs((_ssa + _ssb) / 2 - mid) <= 1 + span1 * 0.05;
+      const untouched = $("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0 && $("stockInterval").value === res0 && span1 === span0;
+      const noBtn = !document.getElementById("zoomBack"), scrollKept = sc.scrollTop === sc0, navGrew = _navBack.length === nav0 + 1;
+      ok = centred && untouched && noBtn && scrollKept && navGrew && selectedTicker === row.dataset.tk;
+      note = "trade " + row.dataset.tk + " " + dates[+row.dataset.i] + " -> " + dates[+row.dataset.o] + ": centred=" + centred + " (window " + dates[_ssa] + " .. " + dates[_ssb] + ") \u00b7 span " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " \u00b7 backtest window/scrubber untouched=" + ($("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0) + " \u00b7 no back button=" + noBtn + " \u00b7 list scroll " + sc0 + " -> " + sc.scrollTop + " \u00b7 \u27e8 armed=" + navGrew;
+      if (navGrew) { navBack(); }
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { _panelList = wasList; _listKey = ""; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; } selectedTicker = tkWas; _stockKey = ""; paint(); }
+    log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {

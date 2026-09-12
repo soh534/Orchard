@@ -179,8 +179,6 @@
   .trow .pnl.up { color: #13c08a; }
   .trow .pnl.down { color: #f0455a; }
   .trow .tmeta { color: #9aa3ad; font-size: 11px; margin-top: 1px; clear: both; }
-  #zoomBack { font: inherit; font-size: 11px; font-weight: normal; margin-left: 6px; background: #20242b; color: #7ad1ff; border: 1px solid #313842; border-radius: 4px; cursor: pointer; padding: 0 6px; }
-  #zoomBack:hover { background: #2a3038; }
   #bktRange { margin: 4px 0 2px; }
   .bktrow { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
   .bktrow input[type=range] { flex: 1; min-width: 0; }
@@ -1124,8 +1122,7 @@ const fmtP = v => v == null ? "—" : v.toFixed(2);
 let _listKey = "";
 function renderTradeList(bt) {
   const legs = bt.legs;
-  $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>` +
-    (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
+  $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>`;
   let html = "";
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
     const L = legs[k], _lr = (L.retDir != null ? L.retDir : L.ret), cls = _lr == null ? "" : (_lr >= 0 ? "up" : "down");
@@ -1156,8 +1153,7 @@ function renderLedger(E) {                     // the served ledger: every buy/s
   const cost = e => (e.w == null || !(e.w > 0)) ? ""                        // what the buy COMMITTED: the share of the portfolio it took, and that share in cash on THAT day's book (server: viz/strategy.ledger)
     : `<b>${(e.w * 100).toFixed(1)}%</b> of book · <b>$${Math.round(e.cost * _ledCap).toLocaleString("en-US")}</b> · `;
   const okResid = Math.abs(L.resid) < 1e-9;        // arithmetic as share-of-start, but nobody misreads −$1,585 as a position weight (the DDOG −16.2% incident)
-  $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`
-    + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
+  $("tradesHdr").innerHTML = _listToggle("ledger") + `Ledger <span class="muted">(${L.ev.length} events · newest first)</span>`;
   let html = `<div style="padding:4px 5px;border-bottom:1px solid #2a3038;font-size:11px;line-height:1.65">`
     + `<div class="muted">on a $<input id="ledCap" type="number" min="100" step="100" value="${_ledCap}" style="width:64px;font-size:11px"> start → <b style="color:#e6e6e6">$${Math.round((1 + L.curve) * _ledCap).toLocaleString("en-US")}</b> (${L.curve >= 0 ? "+" : ""}${(L.curve * 100).toFixed(1)}%)</div>`
     + `<div>realized <b style="color:${L.realized >= 0 ? "#13c08a" : "#f0455a"}">${money(L.realized)}</b> `
@@ -1198,8 +1194,7 @@ function renderHoldings(bt, i) {                  // basket: the current holding
   const h = bt.held[i], names = (typeof h === "object" && h) ? Object.keys(h) : [];
   const inv = names.reduce((s, tk) => s + h[tk], 0);
   const grossW = names.reduce((s, tk) => s + Math.abs(h[tk]), 0), anyShort = names.some(tk => h[tk] < 0);
-  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${names.length}${names.length ? ", " + (anyShort ? (inv * 100).toFixed(0) + "% net · " + (grossW * 100).toFixed(0) + "% gross" : (inv * 100).toFixed(0) + "% inv") : ""})</span>`
-    + (_preZoom ? ` <button id="zoomBack" title="back to the window from before you clicked a trade (Esc)">↩ back</button>` : "");
+  $("tradesHdr").innerHTML = _listToggle("holdings") + `Holdings <span class="muted">(${names.length}${names.length ? ", " + (anyShort ? (inv * 100).toFixed(0) + "% net · " + (grossW * 100).toFixed(0) + "% gross" : (inv * 100).toFixed(0) + "% inv") : ""})</span>`;
   if (!names.length) { $("tradesList").innerHTML = `<div class="muted" style="padding:3px 4px">— cash (before the first rebalance / de-risked)</div>`; return; }
   const legAt = {};                              // each name's OPEN leg at the cursor date -> its true entry day + fill (survives rebalances that kept the name)
   for (const L of bt.legs) { if (L.inIdx <= i && i <= L.outIdx) { const p = legAt[L.ticker]; if (!p || L.inIdx > p.inIdx) { legAt[L.ticker] = L; } } }
@@ -1352,12 +1347,11 @@ function navApply(s) {
   _stockKey = ""; render();
 }
 function navBack() {
-  if (_preZoom) { zoomBack(); return; }            // a trade-zoom is the most recent jump — ⟨ undoes it FULLY (chart + backtest sliders + scrubber), same as the trades header's ↩ / Esc
   if (!_navBack.length) { return; }
   _navFwd.push(viewSnap()); navApply(_navBack.pop()); navBtns();
 }
 function navFwd() { if (!_navFwd.length) { return; } _navBack.push(viewSnap()); navApply(_navFwd.pop()); navBtns(); }
-function navBtns() { $("navBackBtn").disabled = !_navBack.length && !_preZoom; $("navFwdBtn").disabled = !_navFwd.length; }
+function navBtns() { $("navBackBtn").disabled = !_navBack.length; $("navFwdBtn").disabled = !_navFwd.length; }
 $("navBackBtn").addEventListener("click", () => { navBack(); });   // the buttons were rendered but never wired — Alt+arrows had a (broken) gate, clicks had nothing
 $("navFwdBtn").addEventListener("click", () => { navFwd(); });
 let SUBSECTORS = {}, SUBSEC_OF = {};              // curated subsector peer groups (viz/subsectors.json) — filled at boot; the server reads the same file for the composite/residual indicators
@@ -3552,7 +3546,6 @@ $("tradesHdr").addEventListener("click", e => {          // the panel's list-mod
   _panelList = b.dataset.list; _listKey = ""; render(); queueSave();
 });
 $("stockFollow").addEventListener("click", e => { if (e.target.classList.contains("flink")) { selectedTicker = null; render(); } });   // jump back to the strategy's stock
-let _preZoom = null;   // window + scrubber before a trade-zoom, so "↩ back" / Esc can restore it
 $("tradesList").addEventListener("click", e => {
   const row = e.target.closest(".trow");
   if (!row) { return; }
@@ -3566,31 +3559,15 @@ $("tradesList").addEventListener("click", e => {
     return;
   }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
-  if (_preZoom == null) { _preZoom = { a: +$("bktStart").value, b: +$("bktEnd").value, i: +$("slider").value, tk: selectedTicker, sv: stockView, iv: $("stockInterval").value }; navBtns(); }   // arm ⟨ too — it maps to this restore while a trade-zoom is live
-  selectedTicker = row.dataset.tk;                                         // show THIS trade's stock on the chart
-  $("bktStart").value = row.dataset.i; $("bktEnd").value = row.dataset.o;   // zoom the window to this trade's span
-  lastA = +row.dataset.i; lastB = +row.dataset.o;                           // keep fix-period width consistent
-  $("slider").value = row.dataset.o;                                        // land on the exit -> HUD shows the trade's realized P&L
-  const N = dates.length, ti = +row.dataset.i, to = +row.dataset.o;         // aim the STOCK CHART at the trade too: its span + context padding
-  const pad = Math.max(5, Math.round((to - ti) * 0.35), Math.ceil((30 - (to - ti)) / 2));   // >=30 visible bars so a 1-day trade still has context
-  stockView = { a: Math.max(0, ti - pad), b: Math.min(N - 1, to + pad) };
-  if ($("stockInterval").value !== "1D") { $("stockInterval").value = "1D"; }   // trade spans are daily-scale; intraday would ignore the zoom
-  render();
+  // charts window to that place, without changing candle size or window width"): the same law as the ledger rows above - the trade's
+  // midpoint lands at the centre of the CURRENT span, the bars stay their size, the backtest's window and the scrubber are untouched, and
+  // ⟨ returns to where you were. The trade-zoom (its own window, its ↩ back button, Esc) is retired.
+  const N = dates.length, ti = +row.dataset.i, to = +row.dataset.o, mid = Math.round((ti + to) / 2);
+  navPush();
+  selectedTicker = row.dataset.tk; _dockOpen.chart = true;                  // show THIS trade's stock on the chart
+  const spanD = (view && typeof view.span === "number") ? view.span : Math.max(1, _ssb - _ssa + 1);
+  setView({ anchor: Math.min(N - 1, mid + Math.floor(spanD / 2)) });        // anchor = right edge, so the trade's midpoint sits at the centre; span and resolution as they are
 });
-function zoomBack() {                                  // restore the window + scrubber from before the trade-zoom
-  if (!_preZoom) { return; }
-  $("bktStart").value = _preZoom.a; $("bktEnd").value = _preZoom.b;
-  lastA = _preZoom.a; lastB = _preZoom.b;
-  applyCursorRange("map");                        // the map cursor's legal range (the value below is clamped by it)
-  $("slider").value = _preZoom.i; selectedTicker = _preZoom.tk;
-  stockView = _preZoom.sv !== undefined ? _preZoom.sv : null;               // restore the stock-chart view (and interval) from before the trade-zoom
-  if (_preZoom.iv) { $("stockInterval").value = _preZoom.iv; }
-  _preZoom = null;
-  navBtns();
-  render();
-}
-$("tradesHdr").addEventListener("click", e => { if (e.target.id === "zoomBack") { zoomBack(); } });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { zoomBack(); } });
 let panelOpen = false;
 
 function populateStrategySelect() {                // the strategy picker lists the SERVER's registry (labels from /strategies) — filled once the metadata lands at boot, before the saved view restores its pick
