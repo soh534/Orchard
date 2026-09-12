@@ -646,6 +646,57 @@ def _swing_trail(highs, los, closes, thr):
     return {"sig": out, "stop": stopA}
 
 
+def _swing_turn(sw, closes):
+    """SWING TURN: +1 from an up-triangle
+    (a low confirmed) until the next down-triangle (a high confirmed) - the state flips at the confirmation itself, a leg earlier
+    than the break; fills at the triangle bar's close, the family's convention."""
+    N = len(closes); out = [None] * N; s = -1
+    flips = {v["conf"]: (-1 if v["hi"] else 1) for v in sw["piv"]}
+    for i in range(N):
+        if i in flips:
+            s = flips[i]
+        out[i] = s
+    return out
+
+
+def _apply_stop(raw, closes, kind, dist, sw, bars):
+    """A STOP over an entry rule's state: in a trade from a +1 flip, the position also leaves when the close
+    falls below the stop - trailing (the peak close less dist[i]), fixed (the entry close less dist[entry]), swing (the last
+    confirmed swing low), or after `bars` bars (time); the rule's own flip still exits. Having left early, the state stays -1 until
+    the rule flips -1 and +1 again: a fresh entry, never a re-entry mid-leg. Returns (sig, the stop's level while in the trade)."""
+    N = len(closes); sig = [None] * N; stopA = [None] * N
+    s, entry_i, peak, fixed_lvl = -1, None, None, None
+    dist_at = (lambda i: dist[i]) if isinstance(dist, list) else (lambda i: dist)
+    for i in range(N):
+        p = closes[i]; r = raw[i]
+        if p is None:
+            sig[i] = s
+            continue
+        if s == 1 and r != 1:
+            s = -1                                             # the rule's own exit
+        elif s == -1 and r == 1 and (i == 0 or raw[i - 1] != 1):
+            s, entry_i, peak = 1, i, p                         # a fresh entry: the rule flipped to +1 on this bar
+            d0 = dist_at(i) if kind == "fixed" else None
+            fixed_lvl = p * (1 - d0) if (kind == "fixed" and d0 is not None) else None
+        if s == 1:
+            if p > peak:
+                peak = p
+            lvl = None
+            if kind == "trail":
+                d = dist_at(i); lvl = peak * (1 - d) if d is not None else None
+            elif kind == "fixed":
+                lvl = fixed_lvl
+            elif kind == "swing":
+                lvl = sw["pl"][i]
+            hit = (lvl is not None and p < lvl) or (kind == "time" and bars and i - entry_i >= bars)
+            if hit and i != entry_i:
+                s = -1; stopA[i] = lvl; sig[i] = s              # the level shown on the exit bar too
+                continue
+            stopA[i] = lvl
+        sig[i] = s
+    return sig, stopA
+
+
 def _swing_rects(sig, closes):
     out = []; buy = None
     for t in range(1, len(closes)):
@@ -663,30 +714,83 @@ def _swing_rects(sig, closes):
     return out
 
 
+SWING_ENTRIES = ("swbreak", "swturn")            # the readers of the swings
+SWING_UNITS = ("", "atr", "wig")                   # the swing threshold's unit suffix: percent (none), x ATR, x wiggle
+STOP_KINDS = ("trail", "fixed", "swing", "time")
+STOP_UNITS = ("atr", "wig", "pct")
+
+
+def _swing_names():
+    """Every swing spec name: swings + unit; entry + unit [+ stop [+ stop unit]]."""
+    names = ["swings" + u for u in SWING_UNITS]
+    for e in SWING_ENTRIES:
+        for su in SWING_UNITS:
+            names += [e + su, e + su + "swing", e + su + "time"] + [e + su + st + u for st in ("trail", "fixed") for u in STOP_UNITS]
+    return names
+
+
+def _swing_parse(name):
+    """'swturnwigtrailatr' -> entry swturn, sunit wig, stop trail, stunit atr; 'swingsatr' -> entry swings, sunit atr."""
+    for e in ("swings",) + SWING_ENTRIES:
+        if name.startswith(e):
+            rest = name[len(e):]
+            break
+    else:
+        raise ValueError(f"not a swing spec: {name!r}")
+    sunit = ""
+    for u in ("atr", "wig"):
+        if rest.startswith(u):
+            sunit, rest = u, rest[len(u):]
+            break
+    stop = stunit = ""
+    for st in STOP_KINDS:
+        if rest.startswith(st):
+            stop, rest = st, rest[len(st):]
+            break
+    if stop in ("trail", "fixed") and rest in STOP_UNITS:
+        stunit, rest = rest, ""
+    if rest or (stop in ("trail", "fixed") and not stunit):
+        raise ValueError(f"bad swing spec name {name!r}")
+    return {"entry": e, "sunit": sunit, "stop": stop, "stunit": stunit}
+
+
+def _swing_unit(kind, H, L, cl):
+    """The yardstick per bar: a typical day's range (x ATR, windowed), the stock's own wiggle (window-free), or none (percent)."""
+    return _trail_atr_pct(H, L, cl) if kind == "atr" else _wiggle_pct(H, L, cl) if kind == "wig" else None
+
+
+def _last(vals):
+    for v in reversed(vals):
+        if v is not None:
+            return v
+    return None
+
+
 def _swing_family(name, ps, cands):
-    """One of swings|swbreak|swtrail (fixed % = ps[0]), their `atr` twins (k = ps[0] x trailing ATR%) or their `wig` twins (k = ps[0] x the stock's own wiggle, window-free),
-    over the candle series -> {cols, marks, vlines, rects, meta}. Bar-space indices."""
+    """The swings at a unit and k (swings | swingsatr | swingswig -> the structure: zig, tail, known-from, prior high/low, the
+    triangles with their confirmation levels), or a READER of them (swbreak | swturn, + the swing unit, + a stop and its unit:
+    the state, the flips, the trade rectangles, the stop's level). Params: k[, the stop's k or bars]. Bar-space indices."""
     highs = [c.get("h") for c in cands]; los = [c.get("l") for c in cands]; cl = [c.get("c") for c in cands]
     hasHL = any(h is not None for h in highs) and any(l is not None for l in los)
     H = highs if hasHL else cl; L = los if hasHL else cl
-    atr_mode = name.endswith("atr"); wig_mode = name.endswith("wig")
-    base = name[:-3] if (atr_mode or wig_mode) else name
-    k = float(ps[0]) if ps else (2.0 if (atr_mode or wig_mode) else 3.0)
-    unit = _trail_atr_pct(H, L, cl) if atr_mode else _wiggle_pct(H, L, cl) if wig_mode else None   # the yardstick per bar: a typical day's range (windowed) or the stock's own wiggle (window-free)
+    q = _swing_parse(name)
+    k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
+    unit = _swing_unit(q["sunit"], H, L, cl)
     thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
-    last_thr = None
-    if unit is not None:
-        for v in reversed(thr):
-            if v is not None:
-                last_thr = v; break
-    meta = {"thrLast": last_thr, "atr": atr_mode, "wig": wig_mode, "k": k}
-    if base == "swings":
-        sw = _swing_lines(H, L, thr)
+    meta = {"thrLast": _last(thr) if unit is not None else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k}
+    sw = _swing_lines(H, L, thr)
+    if q["entry"] == "swings":
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
-    trail = (base == "swtrail")
-    res = _swing_trail(H, L, cl, thr) if trail else None
-    sig = res["sig"] if trail else _swing_break(H, L, cl, thr)
+    raw = _swing_break(H, L, cl, thr) if q["entry"] == "swbreak" else _swing_turn(sw, cl)
+    sig, stopA = raw, None
+    if q["stop"]:
+        st = q["stop"]
+        k2 = float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)
+        su = _swing_unit(q["stunit"], H, L, cl) if q["stunit"] in ("atr", "wig") else None
+        dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
+        sig, stopA = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None)
+        meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _last(dist) if isinstance(dist, list) else dist})
     marks, vlines = [], []
     for t in range(1, len(cl)):
         if cl[t] is None or sig[t] == sig[t - 1]:
@@ -709,8 +813,8 @@ def _swing_family(name, ps, cands):
         pct = ((cl[tr["b"]] / cl[tr["a"]] - 1) * 100) if (cl[tr["a"]] and cl[tr["b"]] and cl[tr["a"]] > 0) else None
         rects.append(dict(tr, pct=pct, dd=dd * 100, cl=cl_ * 100))
     cols = {"sig": sig}
-    if trail:
-        cols["stop"] = res["stop"]
+    if stopA is not None:
+        cols["stop"] = stopA
     return {"cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
 
 
@@ -728,7 +832,7 @@ def _series_asof(fn, name, ps, cands, i1):
     return r
 
 
-SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swingswig", "swbreak", "swbreakatr", "swbreakwig", "swtrail", "swtrailatr", "swtrailwig")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
+SERIES_FN = {n: _swing_family for n in _swing_names()}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -1495,6 +1599,27 @@ def _selftest():
     chk("swing break: +1 once the CLOSE exceeds the latest confirmed swing high (bar 5: 130 > 121)", sig[4] == -1 and sig[5] == 1, str(sig))
     r = _swing_family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["open"] is True)
+    chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
+        _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "sunit": "wig", "stop": "trail", "stunit": "atr"} and _swing_parse("swbreak") == {"entry": "swbreak", "sunit": "", "stop": "", "stunit": ""}
+        and _swing_parse("swturnatrswing") == {"entry": "swturn", "sunit": "atr", "stop": "swing", "stunit": ""} and _swing_parse("swingswig")["entry"] == "swings" and len(SERIES_FN) == 57 and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
+    rt = _swing_family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
+    chk("swing turn: +1 at the up-triangle (bar 1), -1 at the down-triangle (bar 3), +1 at bar 5; rects triangle to triangle at the closes; marks at the flips",
+        rt["cols"]["sig"] == [-1, 1, 1, -1, -1, 1] and [(x["a"], x["b"], x["p0"], x["p1"], x["open"]) for x in rt["rects"]] == [(1, 3, 110, 108, False), (5, 5, 130, 130, True)] and [(m["t"], m["dir"]) for m in rt["marks"]] == [(1, "up"), (3, "down"), (5, "up")], str(rt["cols"]["sig"]) + str(rt["rects"]))
+    dip = [100, 111, 121, 113, 125, 112]                 # the low@0 confirms at bar 1 (111 >= 110); 121 is never confirmed (113 > 108.9); the high@4 (125) confirms at bar 5 (112 <= 112.5): turn = [-1, 1, 1, 1, 1, -1]
+    dc = [{"h": v, "l": v, "c": v} for v in dip]
+    r_tr = _swing_family("swturntrailpct", [10, 5], dc)
+    chk("trailing stop 5 %: the peak 121 sets 114.95, the 113 close leaves at bar 3, no re-entry while the rule stays +1; the level rides the column",
+        r_tr["cols"]["sig"] == [-1, 1, 1, -1, -1, -1] and abs(r_tr["cols"]["stop"][2] - 114.95) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"]) for x in r_tr["rects"]] == [(1, 3)] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]))
+    r_fx = _swing_family("swturnfixedpct", [10, 5], dc)
+    chk("fixed stop 5 %: 105.45 from the 111 entry, never hit - the rule's flip at bar 5 exits", r_fx["cols"]["sig"] == [-1, 1, 1, 1, 1, -1] and abs(r_fx["cols"]["stop"][4] - 105.45) < 1e-9 and [(x["a"], x["b"]) for x in r_fx["rects"]] == [(1, 5)], str(r_fx["cols"]))
+    r_sw = _swing_family("swturnswing", [10], dc)
+    chk("last-swing-low stop: the level is the confirmed low (100), never hit here", r_sw["cols"]["sig"] == [-1, 1, 1, 1, 1, -1] and r_sw["cols"]["stop"][2] == 100 and r_sw["meta"]["stop"] == "swing", str(r_sw["cols"]))
+    r_tm = _swing_family("swturntime", [10, 2], dc)
+    chk("time stop 2 bars: in at bar 1, out at bar 3", r_tm["cols"]["sig"] == [-1, 1, 1, -1, -1, -1] and [(x["a"], x["b"]) for x in r_tm["rects"]] == [(1, 3)], str(r_tm["cols"]["sig"]))
+    r_bt = _swing_family("swbreaktrailpct", [10, 5], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
+    chk("swing break with a trailing stop: the 130 break enters at bar 5, the stop sits at 123.5 = 130 x 0.95", r_bt["cols"]["sig"][5] == 1 and abs(r_bt["cols"]["stop"][5] - 123.5) < 1e-9 and r_bt["meta"]["stopUnit"] == "pct", str(r_bt["cols"]["stop"]))
+    r_nd = _swing_family("swturnwigtrailatr", [], dc)
+    chk("a reader on a tape too short for the wiggle: no swings, no trades, the stop's defaults in the meta (k 2, stop k 2)", r_nd["rects"] == [] and r_nd["meta"]["k"] == 2.0 and r_nd["meta"]["stopK"] == 2.0 and r_nd["meta"]["stopUnit"] == "atr", str(r_nd["meta"]))
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted
     highs = [101, 102, 103, 130, 104, 103, 102, 102, 103, 104, 113, 131, 132, 95]; los = [99, 100, 101, 105, 96, 95, 94, 90, 95, 96, 99, 100, 120, 80]
     px = [100, 101, 102, 112, 100, 99, 98, 101, 100, 102, 110, 131, 125, 85]

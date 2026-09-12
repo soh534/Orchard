@@ -1886,6 +1886,37 @@
     log(ok, "chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", note);
   });
 
+  // chip at its unit and k brings one; the spec composes entry + swing unit + stop + stop unit; the server answers the state and the level.
+  await step("swing readers: the stop conjures with a reader, its boxes with the stop; a reader brings its swings chip; the spec composes and the server answers with the state and the stop", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      const stopHiddenUnderSwings = $("indStop").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const stopShown = $("indStop").style.display !== "none", boxesHiddenUnderNone = $("indStopK").style.display === "none" && $("indStopBars").style.display === "none";
+      $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change"));
+      const distShown = $("indStopK").style.display !== "none" && $("indStopUnit").style.display !== "none" && $("indStopBars").style.display === "none";
+      $("indStop").value = "time"; $("indStop").dispatchEvent(new Event("change"));
+      const barsShown = $("indStopBars").style.display !== "none" && $("indStopK").style.display === "none";
+      $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indStopUnit").value = "atr"; $("indStopUnit").dispatchEvent(new Event("change")); $("indStopK").value = "1.5";
+      const swingsBefore = activeInds.filter(x => x.key === "swings" && x.unit === "wig" && x.period === 2).length;
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn");
+      const brought = activeInds.filter(x => x.key === "swings" && x.unit === "wig" && x.period === 2).length === swingsBefore + 1;
+      const spec = d ? indSpec(d, 0, 10) : "";
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const cols = r && r.cols ? Object.keys(r.cols) : [];
+      const answered = cols.includes(spec + ":sig") && cols.includes(spec + ":stop") && !!(r.meta && r.meta[spec] && r.meta[spec].stop === "trail");
+      ok = stopHiddenUnderSwings && stopShown && boxesHiddenUnderNone && distShown && barsShown && !!d && spec === "swturnwigtrailatr:2,1.5b" && /swing turn 2\u00d7wiggle \u00b7 trailing 1\.5\u00d7ATR/.test(indLabel(d)) && brought && answered;
+      note = "stop conjured under a reader=" + stopShown + " (hidden under swings=" + stopHiddenUnderSwings + ") \u00b7 boxes: none->" + boxesHiddenUnderNone + " trailing->" + distShown + " time->" + barsShown + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 swings chip brought=" + brought + " \u00b7 server answered=" + answered + " (" + cols.length + " cols)";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing readers: the stop conjures with a reader, its boxes with the stop; a reader brings its swings chip; the spec composes and the server answers with the state and the stop", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
