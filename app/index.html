@@ -1497,7 +1497,7 @@ function indSpec(d, a, b) {
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "vwap" || d.key === "rvwap" || d.key === "nvwap") { return d.key + ":b"; }
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
-  if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") { return d.key + (d.unit === "atr" ? "atr" : "") + ":" + d.period + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
+  if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") { return d.key + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + ":" + d.period + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
   if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0) + "b"; }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
   if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0) + "b"; }   // return from the previous close in gapless painting, else from the open
   if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0) + (d.unit === "d" ? "d" : "b"); }   // ratio (0) or rolling n-BAR %: bars of this view by default (the labels say bars; the ratio's level is the same either way — it telescopes); DAYS as the option = the daily relationship landed on the candles
@@ -1584,7 +1584,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (d.key === "swings" || d.key === "swbreak" || d.key === "swtrail") {   // the swing family: lines + marks + day-lines + trade rectangles, all from the server (bar space)
       const S = src(r), meta = (S.meta || {})[r.spec] || {};
-      const thrLbl = meta.atr ? d.period + "×ATR" + (meta.thrLast != null ? " → " + (meta.thrLast * 100).toFixed(1) + "%" : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved %
+      const thrLbl = (meta.atr || meta.wig) ? d.period + (meta.wig ? "×wiggle" : "×ATR") + (meta.thrLast != null ? " → " + (meta.thrLast * 100).toFixed(1) + "%" : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved %
       if (d.key === "swings") {
         lines.push({ name: "swings " + thrLbl, arr: C[r.spec + ":zig"] || [], color: d.color, w: 1.2 });
         lines.push({ name: "unconfirmed leg", arr: C[r.spec + ":tail"] || [], color: d.color, w: 1.2, dash: "6,4" });   // the leg the eye sees but the rule has not confirmed: to the running extreme, dashed
@@ -2280,6 +2280,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   return x;
 }
 function residRollN(d) { const n = +d.period; return (n >= 2 && n <= 500) ? n : 21; }   // saved chips predate the parameter — default a month of bars
+function swThrLbl(d) { return d.period + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" : "%"); }   // the swing family's threshold in its unit
 function indLabel(d) {                            // chip + pane label
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
@@ -2302,9 +2303,9 @@ function indLabel(d) {                            // chip + pane label
     return (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : ""));
   }
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
-  if (d.key === "swings") { return "swings " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }   // the period box holds k (xATR mode) or the reversal % (legacy)
-  if (d.key === "swbreak") { return "swing break " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
-  if (d.key === "swtrail") { return "swing break+trail " + (d.unit === "atr" ? d.period + "\u00d7ATR" : d.period + "%"); }
+  if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
+  if (d.key === "swbreak") { return "swing break " + swThrLbl(d); }
+  if (d.key === "swtrail") { return "swing break+trail " + swThrLbl(d); }
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
   if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
@@ -3019,17 +3020,17 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
-  else if (key === "swings" || key === "swbreak" || key === "swtrail") { const v = +$("indPeriod").value; d.period = v > 0 ? Math.round(v * 100) / 100 : ($("indUnit").value === "atr" ? 2 : 3); }   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
+  else if (key === "swings" || key === "swbreak" || key === "swtrail") { const v = +$("indPeriod").value; d.period = v > 0 ? Math.round(v * 100) / 100 : ($("indUnit").value === "pct" ? 3 : 2); }   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "spectrum", "align", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
   if (["rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // the residual family: bars of the view by default (roll n BARS, the spectrum's 5b..252b); days = the daily relationship landed on the candles   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
-  if ((key === "swings" || key === "swbreak" || key === "swtrail") && $("indUnit").value === "atr") { d.unit = "atr"; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
+  if ((key === "swings" || key === "swbreak" || key === "swtrail") && ($("indUnit").value === "atr" || $("indUnit").value === "wig")) { d.unit = $("indUnit").value; }   // trailing threshold: period = k, theta(t) = k x trailing ATR% (legacy chips without unit stay fixed-%)
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-function swingParamLbl() { $("indPeriodLbl").textContent = $("indUnit").value === "atr" ? "k \u00d7ATR" : "thr %"; }   // the box names what the number IS under the chosen unit: a multiple of the trailing ATR, or a percent
+function swingParamLbl() { const u = $("indUnit").value; $("indPeriodLbl").textContent = u === "atr" ? "k \u00d7ATR" : u === "wig" ? "k \u00d7wiggle" : "thr %"; }   // the box names what the number IS under the chosen unit: a multiple of the trailing ATR, or a percent
 $("indUnit").addEventListener("change", () => { const v = $("indType").value; if (v === "swings" || v === "swbreak" || v === "swtrail") { swingParamLbl(); } });
 const IND_PARAM = { ema: "period", spectrum: "max period", align: "max period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swtrail: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
@@ -3040,7 +3041,7 @@ $("indType").addEventListener("change", () => {
   $("indPeriodLbl").style.display = p ? "" : "none";
   $("indPeriodLbl").textContent = p || "";
   const swType = v === "swings" || v === "swbreak" || v === "swtrail";
-  if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
+  if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="wig">\u00d7wiggle</option><option value="pct">%</option>'; }
   $("indPeriod").min = swType ? "0.1" : "1"; $("indPeriod").step = swType ? "0.1" : "1";   // a threshold takes decimals and goes below 1; a period is whole bars
   if (swType) { swingParamLbl(); }
   else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)

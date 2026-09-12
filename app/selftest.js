@@ -1857,7 +1857,7 @@
   });
 
   // add handler floored every parameter at 2, a law for periods in bars applied to a threshold; the box said "thr %" under x ATR).
-  await step("chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, an empty box takes the server's default, the box names the unit", async () => {
+  await step("chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
     try {
@@ -1872,13 +1872,18 @@
       const d2 = activeInds[activeInds.length - 1];
       $("indUnit").value = "atr"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = ""; $("indAdd").click();
       const d3 = activeInds[activeInds.length - 1];
-      ok = activeInds.length === n0 + 3 && d1.key === "swings" && d1.unit === "atr" && d1.period === 1 && indSpec(d1, 0, 10) === "swingsatr:1b"
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change"));
+      const lblWig = $("indPeriodLbl").textContent;
+      $("indPeriod").value = "1"; $("indAdd").click();
+      const d4 = activeInds[activeInds.length - 1];
+      ok = activeInds.length === n0 + 4 && d1.key === "swings" && d1.unit === "atr" && d1.period === 1 && indSpec(d1, 0, 10) === "swingsatr:1b"
         && d2.unit !== "atr" && d2.period === 1.5 && indSpec(d2, 0, 10) === "swings:1.5b" && d3.unit === "atr" && d3.period === 2
-        && /1\u00d7ATR/.test(indLabel(d1)) && /1\.5%/.test(indLabel(d2)) && lblAtr === "k \u00d7ATR" && lblPct === "thr %";
-      note = "added " + (activeInds.length - n0) + ": " + [d1, d2, d3].map(indLabel).join(" \u00b7 ") + " \u00b7 specs " + [indSpec(d1, 0, 10), indSpec(d2, 0, 10), indSpec(d3, 0, 10)].join(",") + " \u00b7 box labels " + lblAtr + " / " + lblPct;
+        && d4.unit === "wig" && d4.period === 1 && indSpec(d4, 0, 10) === "swingswig:1b" && /1\u00d7wiggle/.test(indLabel(d4))
+        && /1\u00d7ATR/.test(indLabel(d1)) && /1\.5%/.test(indLabel(d2)) && lblAtr === "k \u00d7ATR" && lblPct === "thr %" && lblWig === "k \u00d7wiggle";
+      note = "added " + (activeInds.length - n0) + ": " + [d1, d2, d3, d4].map(indLabel).join(" \u00b7 ") + " \u00b7 specs " + [indSpec(d1, 0, 10), indSpec(d2, 0, 10), indSpec(d3, 0, 10), indSpec(d4, 0, 10)].join(",") + " \u00b7 box labels " + lblAtr + " / " + lblPct + " / " + lblWig;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, an empty box takes the server's default, the box names the unit", note);
+    log(ok, "chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", note);
   });
 
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
