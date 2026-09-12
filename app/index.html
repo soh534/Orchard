@@ -3014,6 +3014,7 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
+  else if (key === "swings" || key === "swbreak" || key === "swtrail") { const v = +$("indPeriod").value; d.period = v > 0 ? Math.round(v * 100) / 100 : ($("indUnit").value === "atr" ? 2 : 3); }   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "spectrum", "align", "sma", "kama", "vwema", "rsi", "atr", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
   if (["rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // the residual family: bars of the view by default (roll n BARS, the spectrum's 5b..252b); days = the daily relationship landed on the candles   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
@@ -3023,6 +3024,8 @@ $("indAdd").addEventListener("click", () => {
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if ($("indType").value === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
+function swingParamLbl() { $("indPeriodLbl").textContent = $("indUnit").value === "atr" ? "k \u00d7ATR" : "thr %"; }   // the box names what the number IS under the chosen unit: a multiple of the trailing ATR, or a percent
+$("indUnit").addEventListener("change", () => { const v = $("indType").value; if (v === "swings" || v === "swbreak" || v === "swtrail") { swingParamLbl(); } });
 const IND_PARAM = { ema: "period", spectrum: "max period", align: "max period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swtrail: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
 $("indType").addEventListener("change", () => {
   const v = $("indType").value, macd = ["macd", "fmacd", "frate"].includes(v), deriv = v === "deriv";
@@ -3033,6 +3036,8 @@ $("indType").addEventListener("change", () => {
   $("indPeriodLbl").textContent = p || "";
   const swType = v === "swings" || v === "swbreak" || v === "swtrail";
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="pct">%</option>'; }   // trailing threshold by default — "it will choose the threshold based on the past"
+  $("indPeriod").min = swType ? "0.1" : "1"; $("indPeriod").step = swType ? "0.1" : "1";   // a threshold takes decimals and goes below 1; a period is whole bars
+  if (swType) { swingParamLbl(); }
   else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
   $("indUnit").style.display = (["ema", "spectrum", "align", "sma", "kama", "vwema", "rsi", "atr", "macd", "rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone

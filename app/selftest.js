@@ -1856,6 +1856,31 @@
     log(ok, "status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", note);
   });
 
+  // add handler floored every parameter at 2, a law for periods in bars applied to a threshold; the box said "thr %" under x ATR).
+  await step("chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, an empty box takes the server's default, the box names the unit", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      $("indUnit").value = "atr"; $("indUnit").dispatchEvent(new Event("change"));
+      const lblAtr = $("indPeriodLbl").textContent;
+      $("indPeriod").value = "1"; $("indAdd").click();
+      const d1 = activeInds[activeInds.length - 1];
+      $("indUnit").value = "pct"; $("indUnit").dispatchEvent(new Event("change"));
+      const lblPct = $("indPeriodLbl").textContent;
+      $("indPeriod").value = "1.5"; $("indAdd").click();
+      const d2 = activeInds[activeInds.length - 1];
+      $("indUnit").value = "atr"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = ""; $("indAdd").click();
+      const d3 = activeInds[activeInds.length - 1];
+      ok = activeInds.length === n0 + 3 && d1.key === "swings" && d1.unit === "atr" && d1.period === 1 && indSpec(d1, 0, 10) === "swingsatr:1b"
+        && d2.unit !== "atr" && d2.period === 1.5 && indSpec(d2, 0, 10) === "swings:1.5b" && d3.unit === "atr" && d3.period === 2
+        && /1\u00d7ATR/.test(indLabel(d1)) && /1\.5%/.test(indLabel(d2)) && lblAtr === "k \u00d7ATR" && lblPct === "thr %";
+      note = "added " + (activeInds.length - n0) + ": " + [d1, d2, d3].map(indLabel).join(" \u00b7 ") + " \u00b7 specs " + [indSpec(d1, 0, 10), indSpec(d2, 0, 10), indSpec(d3, 0, 10)].join(",") + " \u00b7 box labels " + lblAtr + " / " + lblPct;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, an empty box takes the server's default, the box names the unit", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
