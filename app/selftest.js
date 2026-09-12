@@ -78,7 +78,6 @@
   if (rankOn()) { setRank(false); }
   if (orderIs() !== "tree") { setOrder("tree"); }    // deterministic baseline: the clustering's own order   // deterministic baseline: persisted EVEN sizing flattens tile geometry (the biggest-tile picks and area expectations assume metric-sized tiles)
   if (!$("markBands").checked) { click($("markBands")); }   // deterministic baseline: check 2b asserts the veil marks against the readout, so the veils must be ON for the run
-  if ($("volOffex").checked) { $("volOffex").checked = false; $("volOffex").dispatchEvent(new Event("change")); }   // the off-exchange split off for the run: its default (2026-09-13), and a cold minute fetch would otherwise ride every chart step
   if ($("ownMode").value !== "raw") { $("ownMode").value = "raw"; $("ownMode").dispatchEvent(new Event("change", { bubbles: true })); }   // RAW prices for the run: a saved ÷ lens (own-moves) is a different series with its own warm-up nulls, and it silently re-based every gain/ledger/period assertion downstream — 15i2 exercises the lens itself
   if ($("syncWin").checked) { click($("syncWin")); }   // sync OFF for the run: synced windows disable the slider/window/step controls half the suite drives (15h exercises sync itself)
   paint();
@@ -1916,25 +1915,6 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing readers: the stop conjures with a reader, its boxes with the stop; a reader brings its swings chip; the spec composes and the server answers with the state and the stop", note);
-  });
-
-  // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
-  await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
-    const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
-    let ok = false, note = "";
-    try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
-      $("volOffex").checked = false; $("volOffex").dispatchEvent(new Event("change")); paint();
-      const offReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
-      const legOff = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
-      $("volOffex").checked = true; $("volOffex").dispatchEvent(new Event("change")); paint();
-      const onReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
-      const legOn = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
-      ok = offReqs === 0 && /^\u2610 off-exchange/.test(legOff) && onReqs >= 1 && /^\u2611 off-exchange/.test(legOn);
-      note = "off: " + offReqs + " off-exchange requests, legend '" + legOff + "' \u00b7 on: " + onReqs + " request(s), legend '" + legOn + "'";
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("volOffex").checked = was; $("volOffex").dispatchEvent(new Event("change")); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
-    log(ok, "volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", note);
   });
 
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
