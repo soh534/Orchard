@@ -1490,7 +1490,7 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
 }
 const IND_SERVER = { ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swtrail: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
-const IND_WINDOWED = new Set(["rvwap", "cmffine"]);   // window-relative (rvwap) or window-fed (cmffine needs the visible range's minute months): requested with the visible bar range
+const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swtrail"]);
 function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
@@ -1587,6 +1587,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       const thrLbl = meta.atr ? d.period + "×ATR" + (meta.thrLast != null ? " → " + (meta.thrLast * 100).toFixed(1) + "%" : "") : d.period + "%";   // the DUK law: an adaptive threshold SHOWS its resolved %
       if (d.key === "swings") {
         lines.push({ name: "swings " + thrLbl, arr: C[r.spec + ":zig"] || [], color: d.color, w: 1.2 });
+        lines.push({ name: "unconfirmed leg", arr: C[r.spec + ":tail"] || [], color: d.color, w: 1.2, dash: "6,4" });   // the leg the eye sees but the rule has not confirmed: to the running extreme, dashed
+        lines.push({ name: "known from", arr: C[r.spec + ":knownh"] || [], color: d.color, w: 0.8, dash: "1,3" });      // a turn's price from its own bar to the bar that confirmed it: the delay, drawn
+        lines.push({ name: "known from", arr: C[r.spec + ":knownl"] || [], color: d.color, w: 0.8, dash: "1,3" });
+        for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: d.color, hollow: true, r: 3.5, ind: d.id }); }   // hollow = the bar on which the turn became known
         lines.push({ name: "prior high", arr: C[r.spec + ":ph"] || [], color: "#13c08a", w: 1, dash: "5,4" });
         lines.push({ name: "prior low", arr: C[r.spec + ":pl"] || [], color: "#f0455a", w: 1, dash: "5,4" });
         continue;

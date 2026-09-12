@@ -489,8 +489,9 @@ def _trail_atr_pct(highs, los, closes, win=63):
     return out
 
 
-def _swing_pivots(highs, los, thr):
-    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf}."""
+def _swing_pivots(highs, los, thr, state=None):
+    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf}. `state`, when given,
+    is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed."""
     N = len(highs)
     th = (lambda i: thr[i]) if isinstance(thr, list) else (lambda i: thr)
     piv = []
@@ -513,11 +514,14 @@ def _swing_pivots(highs, los, thr):
             piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i}); d = -1; loI, loP = i, l
         elif d <= 0 and loI < i and h >= loP * (1 + t):
             piv.append({"i": loI, "px": loP, "hi": False, "conf": i}); d = 1; hiI, hiP = i, h
+    if state is not None:
+        state.update({"d": d, "hiI": hiI, "hiP": hiP, "loI": loI, "loP": loP})
     return piv
 
 
 def _swing_lines(highs, los, thr):
-    piv = _swing_pivots(highs, los, thr)
+    st = {}
+    piv = _swing_pivots(highs, los, thr, st)
     N = len(highs)
     zig, ph, pl = [None] * N, [None] * N, [None] * N
     for k in range(1, len(piv)):
@@ -529,7 +533,20 @@ def _swing_lines(highs, los, thr):
         arr = ph if v["hi"] else pl
         for i in range(v["conf"], N):
             arr[i] = v["px"]
-    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl}
+    tail = [None] * N
+    if piv and st.get("d"):
+        last = piv[-1]
+        ci, cp = (st["hiI"], st["hiP"]) if st["d"] > 0 else (st["loI"], st["loP"])
+        if ci > last["i"]:
+            span = ci - last["i"]
+            for i in range(last["i"], ci + 1):
+                tail[i] = last["px"] + (cp - last["px"]) * (i - last["i"]) / span
+    knownh, knownl = [None] * N, [None] * N            # WHEN A TURN BECAME KNOWN: its price held from its bar to its confirming bar (the delay, drawn); highs and lows apart so stretches never collide
+    for v in piv:
+        arr = knownh if v["hi"] else knownl
+        for i in range(v["i"], v["conf"] + 1):
+            arr[i] = v["px"]
+    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl, "tail": tail, "knownh": knownh, "knownl": knownl}
 
 
 def _swing_break(highs, los, closes, thr):
@@ -616,7 +633,8 @@ def _swing_family(name, ps, cands):
     meta = {"thrLast": last_thr, "atr": atr_mode, "k": k}
     if base == "swings":
         sw = _swing_lines(H, L, thr)
-        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"]}, "marks": [], "vlines": [], "rects": [], "meta": meta}
+        marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up"} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known
+        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
     trail = (base == "swtrail")
     res = _swing_trail(H, L, cl, thr) if trail else None
     sig = res["sig"] if trail else _swing_break(H, L, cl, thr)
@@ -645,6 +663,20 @@ def _swing_family(name, ps, cands):
     if trail:
         cols["stop"] = res["stop"]
     return {"cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
+
+
+def _series_asof(fn, name, ps, cands, i1):
+    """A whole-series indicator computed on the bars up to the client's last VISIBLE bar (i1), its columns padded back to the
+    tape's length. The bars after the
+    viewport are the future, and a turn only they confirm is not yet a turn (a scrubbed chart drew the leg to a
+    high that only the following weeks confirmed)."""
+    N = len(cands)
+    hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
+    r = fn(name, ps, cands[:hi + 1])
+    if hi < N - 1:
+        pad = N - 1 - hi
+        r["cols"] = {k: (list(v) + [None] * pad) for k, v in r["cols"].items()}
+    return r
 
 
 SERIES_FN = {n: _swing_family for n in ("swings", "swingsatr", "swbreak", "swbreakatr", "swtrail", "swtrailatr")}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
@@ -1270,7 +1302,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             continue
         name, ps, unit = parse_spec(spec)
         if name in SERIES_FN:                                    # whole-series indicators (the swing family): several columns + marks/vlines/rects, bar unit
-            r = SERIES_FN[name](name, ps, cands)
+            r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], r["rects"], r["meta"]
@@ -1385,6 +1417,16 @@ def _selftest():
     chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
     sw = _swing_lines(hs, ls, 0.10)
     chk("levels held from each pivot's CONFIRMATION bar: ph null before 3 then 121; pl 99 from bar 1, 107 from bar 5", sw["ph"][2] is None and sw["ph"][3] == 121 and sw["ph"][5] == 121 and sw["pl"][0] is None and sw["pl"][1] == 99 and sw["pl"][4] == 99 and sw["pl"][5] == 107)
+    chk("swing tail: from the last confirmed turn (low@3, 107) to the running high as of the end (bar 5, 130), nothing before it",
+        sw["tail"][2] is None and sw["tail"][3] == 107 and abs(sw["tail"][4] - 118.5) < 1e-9 and sw["tail"][5] == 130, str(sw["tail"]))
+    chk("a turn is drawn as known from its confirming bar: 121 held over bars 2..3, 107 over 3..5, 99 over 0..1",
+        sw["knownh"][2] == 121 and sw["knownh"][3] == 121 and sw["knownh"][4] is None and sw["knownl"][0] == 99 and sw["knownl"][1] == 99 and sw["knownl"][2] is None and sw["knownl"][3] == 107 and sw["knownl"][5] == 107, str((sw["knownh"], sw["knownl"])))
+    sw4 = _swing_lines(hs[:5], ls[:5], 0.10)   # the same tape cut before bar 5: the low at 3 is not yet a turn
+    chk("causal: cut before the confirming bar, 121 -> 107 is only the dashed tail, the confirmed turns are unchanged, nothing repaints",
+        [(v["i"], v["px"]) for v in sw4["piv"]] == [(0, 99), (2, 121)] and sw4["tail"][2] == 121 and sw4["tail"][3] == 107 and sw4["tail"][4] is None and sw4["zig"][3] is None, str(sw4["tail"]))
+    r5 = _series_asof(_swing_family, "swings", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)], 4)
+    chk("as of the visible end (bar 4): the low at 3 is not a turn, the zig stops at 121@2, the tail runs 121 -> 107, columns padded to the tape, marks only for turns known by then",
+        r5["cols"]["zig"][3] is None and r5["cols"]["tail"][2] == 121 and r5["cols"]["tail"][3] == 107 and len(r5["cols"]["zig"]) == 6 and r5["cols"]["zig"][5] is None and [(m["t"], m["dir"]) for m in r5["marks"]] == [(1, "up"), (3, "down")], str(r5["marks"]))
     sig = _swing_break(hs, ls, cs_, 0.10)
     chk("swing break: +1 once the CLOSE exceeds the latest confirmed swing high (bar 5: 130 > 121)", sig[4] == -1 and sig[5] == 1, str(sig))
     r = _swing_family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
