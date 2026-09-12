@@ -261,8 +261,8 @@ def apply_exits(U, held, cfg):
 class Decide:
     """A prep's product: decide(i) -> CASH | ticker | {tk: w}, plus the optional per-day side channels the
     ladders / resting stops attach (fills, adds, buyF)."""
-    def __init__(self, fn, fills=None, adds=None, buyF=None):
-        self.fn, self.fills, self.adds, self.buyF = fn, fills, adds, buyF
+    def __init__(self, fn, fills=None, adds=None, buyF=None, exits=None):
+        self.fn, self.fills, self.adds, self.buyF, self.exits = fn, fills, adds, buyF, exits   # exits = {day: price}: the position held through day-1 left ON that day at the price (a swing reader's stop fill, 2026-09-13)
 
     def __call__(self, i):
         return self.fn(i)
@@ -273,11 +273,12 @@ def decisions(U, strat, cfg):
     strategies else 1 (next open); noReb strategies replay the prep's target SETS as a SHARE BOOK."""
     dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
     decide = strat["prep"](cfg, U) if strat.get("prep") else None
-    lag = 0 if ((strat["key"] == "signal" and cfg.get("signalExec") == "close") or strat.get("fillClose")) else 1
+    lag = 0 if ((strat["key"] == "signal" and (cfg.get("signalExec") == "close" or _reader_spec(cfg.get("spec")))) or strat.get("fillClose")) else 1   # a swing reader fills at the close by its own definition
     held = [CASH] * N
     for i in range(1, N):
         held[i] = decide(i - lag) if decide is not None else CASH
     fills = decide.fills if (decide is not None and decide.fills) else None
+    exits = decide.exits if (decide is not None and decide.exits) else None
     adds = decide.adds if (decide is not None and decide.adds) else None
     buyF = decide.buyF if (decide is not None and decide.buyF) else None
     if strat.get("noReb"):
@@ -327,10 +328,10 @@ def decisions(U, strat, cfg):
                 held[i] = w3
             else:
                 held[i] = CASH
-    return {"held": held, "fills": fills, "adds": adds, "buyF": buyF}
+    return {"held": held, "fills": fills, "adds": adds, "buyF": buyF, "exits": exits}
 
 
-def trade_legs(U, held, a, b, PF, fills):
+def trade_legs(U, held, a, b, PF, fills, exits=None):
     dates, INSTR = U["dates"], U["INSTR"]; legs = []; s0 = a
     for i in range(a + 1, b + 2):
         if i > b or held[i] != held[i - 1]:
@@ -338,8 +339,11 @@ def trade_legs(U, held, a, b, PF, fills):
             if t != CASH:
                 s = INSTR.get(t); inP = _pf(s, PF, s0)
                 stopF = fills.get(i - 1) if fills else None
+                exF = exits.get(i) if (exits and i <= b) else None    # a reader's own exit: ON day i, at its fill
                 isOpen = (i > b) and stopF is None
-                if stopF is not None:
+                if exF is not None:
+                    outP = exF; outIdx = i; stopF = exF
+                elif stopF is not None:
                     outP = stopF; outIdx = i - 1
                 elif isOpen:
                     outP = (s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)) if s is not None else None; outIdx = b
@@ -667,6 +671,16 @@ def prep_xover(cfg, U):
     return Decide(lambda i: scaled[i] if scaled[i] is not None else CASH)
 
 
+def _reader_spec(spec):
+    """True when a Signal-test spec is a swing READER (swing break / swing turn, any unit, any stop): its fills are its own."""
+    try:
+        import indicators as I
+        name = str(spec or "").split(":")[0]
+        return name in I.SERIES_FN and I._swing_parse(name)["entry"] in I.SWING_ENTRIES
+    except Exception:
+        return False
+
+
 def prep_signal(cfg, U):
     """The Signal test: long the ticker while the chip's series is > 0. The series is the SERVER's own
     indicator (viz/indicators.py, the same spec the chart draws) over the ticker's daily candles — the
@@ -683,12 +697,21 @@ def prep_signal(cfg, U):
     vals = r["cols"].get(col)
     if vals is None:
         raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")
+    exits = None
+    if _reader_spec(spec):
+        exits = {}
+        for rc in (r.get("rects") or {}).get(spec) or []:
+            bar = cands[rc["b"]] if (not rc.get("open") and rc["b"] < len(cands)) else None
+            if bar is None or bar.get("di") is None or bar.get("c") is None:
+                continue
+            if abs(rc["p1"] - bar["c"]) > 1e-9:       # a stop's fill (an exit at the flip's close needs no override)
+                exits[bar["di"]] = rc["p1"]
     N = len(U["dates"]); sig = [None] * N
     for c, v in zip(cands, vals):
         if c.get("di") is None:                       # the FORMING bar (today, still trading): the engine consumes SETTLED sessions only — a backtest may never read a bar that is still changing (the chart may show it; the strategy layer must not)
             continue
         sig[c["di"]] = v
-    return Decide(lambda i: tk if (0 <= i < N and sig[i] is not None and sig[i] > 0) else CASH)
+    return Decide(lambda i: tk if (0 <= i < N and sig[i] is not None and sig[i] > 0) else CASH, exits=exits)
 
 
 STRATEGIES = {
@@ -726,14 +749,17 @@ def backtest(U, cfg):
     xcfg = {"s": cfg.get("exitStop") or "", "t": int(cfg.get("exitTime") or 0), "cool": int(cfg.get("exitCool") or 0)}
     xOn = bool(xcfg["s"] or xcfg["t"]) and not basket
     D = decisions(U, strat, cfg)
-    held = D["held"]; hFills, hAdds, hBuyF = D["fills"], D["adds"], D["buyF"]
+    held = D["held"]; hFills, hAdds, hBuyF, hExits = D["fills"], D["adds"], D["buyF"], D.get("exits")
     fills = None; exit_ = None
     if xOn:
         X = apply_exits(U, held, xcfg); held = X["held"]; fills = X["fills"]; exit_ = {"stops": X["nStops"], "time": X["nTime"], "whip": X["nWhip"]}
-    PF = "px" if ((cfg["strategy"] == "signal" and cfg.get("signalExec") == "close") or strat.get("fillClose")) else "o"
+    PF = "px" if ((cfg["strategy"] == "signal" and (cfg.get("signalExec") == "close" or _reader_spec(cfg.get("spec")))) or strat.get("fillClose")) else "o"
     eq = [1.0] * N
     for i in range(a + 1, b + 1):
-        if fills and fills.get(i - 1) is not None and isinstance(held[i - 1], str) and held[i - 1] != CASH:
+        if hExits and hExits.get(i) is not None and isinstance(held[i - 1], str) and held[i - 1] != CASH:   # A READER'S OWN EXIT (2026-09-13): the position held through i-1 left ON day i at the reader's fill - the step ends at that fill, not at the day's price
+            s = INSTR.get(held[i - 1]); pa = _pf(s, PF, i - 1)
+            r = (hExits[i] / pa - 1) if (pa is not None and pa > 0) else 0.0
+        elif fills and fills.get(i - 1) is not None and isinstance(held[i - 1], str) and held[i - 1] != CASH:
             s = INSTR.get(held[i - 1]); pa = _pf(s, PF, i - 1)
             r = (fills[i - 1] / pa - 1) if (pa is not None and pa > 0) else 0.0
         else:
@@ -763,7 +789,7 @@ def backtest(U, cfg):
     if basket:
         legs = basket_legs(U, held, a, b, PF, hFills)
     else:
-        legs = trade_legs(U, held, a, b, PF, fills)
+        legs = trade_legs(U, held, a, b, PF, fills, hExits)
     return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "fills": hFills, "adds": hAdds, "buyF": hBuyF, "dd": drawdown_tracks(eq, a, b),
             "ddBench": drawdown_tracks(spyEq, a, b) if spyEq[a] is not None else None, "legs": legs, "exit": exit_, "basket": basket, "a": a, "b": b}
 
