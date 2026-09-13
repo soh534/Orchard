@@ -517,10 +517,12 @@ def _wiggle_pct(highs, los, closes, min_n=WIG_MIN):
 
 
 def _swing_pivots(highs, los, thr, state=None):
-    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf}. `state`, when given,
-    is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed."""
+    """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf, lvl}. `state`, when
+    given, is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed.
+    PLACEABLE BY CONSTRUCTION: the level a bar is judged against is the one that could rest on the book from the previous close - the running
+    extreme as of the previous bar (a bar never confirms its own extreme) and the unit as of the previous bar (thr[i-1])."""
     N = len(highs)
-    th = (lambda i: thr[i]) if isinstance(thr, list) else (lambda i: thr)
+    th = (lambda i: (thr[i - 1] if i >= 1 else None)) if isinstance(thr, list) else (lambda i: thr)   # the unit placed at the previous close
     piv = []
     d, hiI, hiP, loI, loP = 0, -1, None, -1, None
     for i in range(N):
@@ -1604,6 +1606,12 @@ def _selftest():
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]
     piv = _swing_pivots(hs, ls, 0.10)
     chk("swing pivots: bootstrap low@0 (99, conf 1: 110 >= 99*1.1), high@2 (121, conf 3), low@3 (107, conf 5)", [(v["i"], v["px"], v["hi"], v["conf"]) for v in piv] == [(0, 99, False, 1), (2, 121, True, 3), (3, 107, False, 5)], str(piv))
+    pv_u = _swing_pivots([100, 110, 121, 108, 112, 115], [99, 109, 120, 107, 111, 114], [0.10] * 5 + [0.05])
+    chk("the unit in force is the previous bar's: with the unit dropping to 5 % ON bar 5, bar 5 (115) does not confirm the 107 low - the level placed at bar 4's close was 117.7, not 112.35",
+        [(v["i"], v["conf"]) for v in pv_u] == [(1, 2), (2, 3)], str(pv_u))
+    pv_v = _swing_pivots([100, 101, 100, 100], [100, 99, 90, 100], 0.10)
+    chk("a same-bar V never confirms its own extreme: bar 2 makes the 90 low and rallies past 99 within the bar, yet the low confirms at bar 3, against the 99 level placed at bar 2's close",
+        [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4)) for v in pv_v] == [(1, 101, True, 2, 90.9), (2, 90, False, 3, 99.0)], str(pv_v))
     chk("every pivot carries its CONFIRMATION LEVEL: the low 99 confirmed at 108.9 (+10 %), the high 121 at 108.9 (-10 %), the low 107 at 117.7",
         all(abs(v["lvl"] - w) < 1e-9 for v, w in zip(piv, (108.9, 108.9, 117.7))), str([round(v["lvl"], 3) for v in piv]))
     wh = [101, 103, 102, 106, 104]; wl = [99, 101, 100, 104, 102]; wcl = [100, 102, 101, 105, 103]   # true ranges 2, 3 (103 less the prior close 100), 2, 5, 3 -> 0.02, 0.029412, 0.019802, 0.047619, 0.029126
