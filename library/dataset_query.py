@@ -265,7 +265,7 @@ def members(kind="sp500", floor=50e6, i=None):
 
 
 def members_named(tickers):
-    """Metadata records for specific tickers (benchmarks, watchlist / monitor names, any-name search) —
+    """Metadata records for specific tickers (benchmarks, watchlist names, any-name search) —
     the dataset's identity facts about a name, no universe. A name the dataset lacks is simply absent."""
     ds = _load()
     want = {t.upper().replace(".", "-") for t in tickers}

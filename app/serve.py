@@ -389,17 +389,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
-        # Persist a ticker to one of the saved lists: /watchlist -> researchv2/watchlist.txt (every
-        # watched name), /monitor -> researchv2/monitor.txt (names being stalked for an entry).
-        # Same store rules for both: deduped, one per line, git-synced, server-authoritative; writes
+        # Persist a ticker to the watchlist: /watchlist -> library/data/watchlist.txt (every watched name;
+        # the monitor list, a second one, was removed 2026-09-13 - it duplicated the watchlist).
+        # Store rules: deduped, one per line, git-synced, server-authoritative; writes
         # are ATOMIC (temp+replace) so a crash can't truncate the list — a failure is loud, never silent.
-        if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
+        if self.path.startswith("/watchlist"):
             import re
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("add") or [""])[0].strip().upper()
             rm = (q.get("remove") or [""])[0].strip().upper()
-            fn = "watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt"
+            fn = "watchlist.txt"
             wf = HERE.parent / "library" / "data" / fn
             if rm and re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", rm):     # remove: rewrite without that name (comments kept)
                 lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
@@ -983,10 +983,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             self._reply(json.dumps(out).encode(), code=200)
             return
-        # The live saved lists — watchlist.txt (every watched name) / monitor.txt (stalking an
-        # entry). The viz syncs from these at load so a just-added name shows without a rebuild.
-        if self.path.startswith("/watchlist") or self.path.startswith("/monitor"):
-            wf = HERE.parent / "library" / "data" / ("watchlist.txt" if self.path.startswith("/watchlist") else "monitor.txt")
+        # The live saved list — watchlist.txt (every watched name). The viz syncs from it at load so a
+        # just-added name shows without a rebuild.
+        if self.path.startswith("/watchlist"):
+            wf = HERE.parent / "library" / "data" / "watchlist.txt"
             names = []
             if wf.exists():
                 for l in wf.read_text(encoding="utf-8").splitlines():

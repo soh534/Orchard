@@ -271,14 +271,14 @@ def ensure_members_mirror(root=None):
 
 def fact_universe():
     """The names whose EDGAR facts the ingest OWNS (earnings dates, quarterly filings): the survivorship-free S&P
-    universe (every point-in-time member) + the watchlist and monitor names — what the cross-sectional views read
+    universe (every point-in-time member) + the watchlist names — what the cross-sectional views read
     (the S&P treemap's P/E, the EPS bars of every chartable saved name). EDGAR payloads are heavy (a large filer's
     companyfacts runs to megabytes), so the whole 24k-name market is NOT swept: a name outside this set is fetched on
     view (edgar_fin.ensure_quarters through viz/fundq) — the same writer, a different trigger."""
     import sp500_universe as spu
     names = set(spu.universe())
     here = Path(__file__).resolve().parent
-    for fn in ("watchlist.txt", "monitor.txt"):
+    for fn in ("watchlist.txt",):
         p = here / fn
         if p.exists():
             for line in p.read_text(encoding="utf-8").splitlines():
@@ -507,7 +507,7 @@ def _sync(progress, root, fetch, now, target, ref_root):
             rep["facts"] = _sync_facts(fetch, root, ref_root, now, progress, rep, sorted(fresh))
         except Exception as e:
             rep["errors"].append(f"facts: {str(e)[:160]}")
-    # 6./7. THE EDGAR FACTS for the fact universe (S&P point-in-time members + watchlist + monitor): earnings
+    # 6./7. THE EDGAR FACTS for the fact universe (S&P point-in-time members + watchlist): earnings
     #    dates, then quarterly filings — after the reference records (they are where the CIK comes from), never
     #    on an aborted pass; each store under the same contract (expected − present = the work, atomic files,
     #    due-driven refresh, consecutive failures abort). Only the real fetcher does this (a rig's fake has no EDGAR).
