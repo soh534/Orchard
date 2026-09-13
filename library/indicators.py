@@ -681,20 +681,24 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
 
 
 def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None):
-    """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (the 2026-09-14
-    ask for a bidirectional reader): side +1 = the long taken while the state is +1, side -1 = the short taken while it is -1.
-    The level in force DURING a bar is set by the bars before it - trailing = the best close so far (the peak for a long, the
-    trough for a short) less / plus the distance, fixed = the ENTRY FILL less / plus the distance, swing = the last confirmed
-    swing low (long) / high (short) - placed at the entry, in force from the next bar; it fills the first bar whose low (long) /
-    high (short) touches it, at the level, or at the open when the bar opens through it. The rule's own exit is a resting order
-    too (rule_fills); when both would fill on one bar the one reached FIRST fills - the higher for a long (the way down), the
-    lower for a short (the way up); at one price the rule's own exit is the one named. The time stop leaves at the close of its
-    bar. Having left early, the position stays flat until the rule's next fill on this side. Returns (the POSITION per bar: side
-    while in, 0 while out; the level per bar; {entry bar: fill}; {exit bar: fill}; {exit bar: why}) - why = "signal" (the rule's
-    own exit) | "stop" | "time"."""
-    N = len(closes); pos = [0] * N; stopA = [None] * N; entries = {}; exits = {}; whys = {}
+    """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (side +1 = the long
+    taken while the state is +1, side -1 = the short while it is -1; the bidirectional reader). The stop is LIVE FROM
+    THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the best close
+    so far (the peak for a long, the trough for a short) less / plus the distance, fixed = the fill less / plus the distance,
+    swing = the last confirmed swing low (long) / high (short) - and judged on the ENTRY BAR itself as far as a daily bar can
+    order it: an entry at the open leaves the whole bar after it, so the bar's low (high) decides; an entry at a level inside
+    the bar is judged by the CLOSE, the last print; a low beyond the stop with the close back above it is left to the next bar.
+    From the next bar on: the level in force during a bar is set by the bars before it; it fills at the level when the low
+    (high) touches it, at the open when the bar opens through it. The rule's own exit is a resting order too (rule_fills); when
+    both would fill on one bar the one reached FIRST fills - the higher for a long (the way down), the lower for a short (the
+    way up); at one price the rule's own exit is the one named. The time stop leaves at the close of its bar. Having left early,
+    the position stays flat until the rule's next fill on this side. Returns (the POSITION per bar: side while in at the close,
+    0 otherwise; the level per bar; the FILLS in time order: [(bar, "in" | "out", price, why)], why = "entry" | "signal" (the
+    rule's own exit) | "stop" | "time")."""
+    N = len(closes); pos = [0] * N; stopA = [None] * N; fl = []
     rule_fills = rule_fills or {}
     sgn = 1 if side > 0 else -1
+    beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
     dist_at = (lambda i: dist[i]) if isinstance(dist, list) else (lambda i: dist)
     for i in range(N):
@@ -702,6 +706,8 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
         if p is None:
             pos[i] = side if inpos else 0
             continue
+        o = opens[i] if opens is not None and opens[i] is not None else p
+        x = (lows[i] if lows is not None and lows[i] is not None else p) if sgn > 0 else (highs[i] if highs is not None and highs[i] is not None else p)   # the adverse extreme of the bar
         if inpos:
             cands = []
             if kind == "time":
@@ -709,24 +715,16 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     cands.append((p, "time"))                      # time: leaves at the close
             elif lvl is not None:
                 stopA[i] = lvl                                     # the level in force during this bar
-                o = opens[i] if opens is not None and opens[i] is not None else p
-                if sgn > 0:
-                    x = lows[i] if lows is not None and lows[i] is not None else p
-                    if o <= lvl:
-                        cands.append((o, "stop"))                  # opened through the stop: filled at the open
-                    elif x <= lvl:
-                        cands.append((lvl, "stop"))                # traded at the stop: filled at the level
-                else:
-                    x = highs[i] if highs is not None and highs[i] is not None else p
-                    if o >= lvl:
-                        cands.append((o, "stop"))
-                    elif x >= lvl:
-                        cands.append((lvl, "stop"))
+                if beyond(o, lvl):
+                    cands.append((o, "stop"))                      # opened through the stop: filled at the open
+                elif beyond(x, lvl):
+                    cands.append((lvl, "stop"))                    # traded at the stop: filled at the level
             if r != side:
                 cands.append((rule_fills.get(i, p), "signal"))     # the rule's own exit, at its resting level (or the close for a rule without one)
             if cands:
                 px = max(cd[0] for cd in cands) if sgn > 0 else min(cd[0] for cd in cands)   # the level reached first: the higher on the way down, the lower on the way up
-                inpos = False; exits[i] = px; whys[i] = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px); pos[i] = 0
+                why = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px)
+                inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
                 continue
             if (p > best) if sgn > 0 else (p < best):
                 best = p
@@ -738,48 +736,66 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 lvl = sw["pl"][i] if sgn > 0 else sw["ph"][i]
             pos[i] = side
             continue
-        if i in rule_fills and r == side:                          # the rule's fill on this side: a fresh entry at it; the stop is placed from it, in force from the next bar
+        if i in rule_fills and r == side:                          # the rule's fill on this side: a fresh entry at it; the stop is placed from it and is LIVE FROM THE FILL
             pe = rule_fills[i]
             inpos, entry_i, best = True, i, pe
-            entries[i] = pe
+            fl.append((i, "in", pe, "entry"))
             d0 = dist_at(i) if kind in ("trail", "fixed") else None
             lvl = (pe * (1 - sgn * d0) if d0 is not None else None) if kind in ("trail", "fixed") else (sw["pl"][i] if sgn > 0 else sw["ph"][i]) if kind == "swing" else None
             fixed_lvl = lvl if kind == "fixed" else None
             stopA[i] = lvl
+            if lvl is not None:                                    # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
+                at_open = abs(pe - o) < 1e-12
+                if beyond(x, lvl) if at_open else beyond(p, lvl):
+                    inpos = False; fl.append((i, "out", lvl, "stop"))
         pos[i] = side if inpos else 0
-    return pos, stopA, entries, exits, whys
+    return pos, stopA, fl
 
 
 def _position(raw, rfills, side):
     """The POSITION a reader holds from its state and its fills, with no stop: side +1 = long while the state is +1, -1 = short
-    while it is -1, 0 = both (the state itself, a stop-and-reverse at every fill). Flat until the first fill. Returns (pos,
-    {entry bar: fill}, {exit bar: fill})."""
-    N = len(raw); pos = [0] * N; entries = {}; exits = {}; cur = 0
+    while it is -1, 0 = both (the state itself, a stop-and-reverse at every fill). Flat until the first fill. Returns (pos, the
+    fills in time order [(bar, "in" | "out", price, why)])."""
+    N = len(raw); pos = [0] * N; fl = []; cur = 0
     for i in range(N):
         if i in rfills:
             new = raw[i] if (side == 0 or raw[i] == side) else 0
             if cur != 0 and new != cur:
-                exits[i] = rfills[i]
+                fl.append((i, "out", rfills[i], "signal"))
             if new != 0 and new != cur:
-                entries[i] = rfills[i]
+                fl.append((i, "in", rfills[i], "entry"))
             cur = new
         pos[i] = cur
-    return pos, entries, exits
+    return pos, fl
 
 
-def _swing_rects(pos, closes, entries=None, exits=None, whys=None):
-    """Trade rectangles from a POSITION series (+1 long, 0 flat, -1 short): a rect runs from the bar the position was taken to the
-    bar it left, at the reader's FILLS where it has them ({bar: price}, a resting order's level or the open through it), else at
-    the bar's close. Each rect says its SIDE and WHY it ended (whys = {bar: why}): "signal" (the rule's own exit), "stop", "time",
-    or "open" - still held at the tape's end, marked at its last real close."""
+def _merge_fills(lists):
+    """One time-ordered list from the sides' lists (each already in order): at a bar, the side whose events start with an "out"
+    (closing what was open before the bar) goes first, then the side that enters - a flip reads out / in, a same-bar round trip
+    stays in / out."""
+    bars = sorted({f[0] for L in lists for f in L})
+    out = []
+    for t in bars:
+        groups = [[f for f in L if f[0] == t] for L in lists]
+        groups = [g for g in groups if g]
+        groups.sort(key=lambda g: 0 if g[0][1] == "out" else 1)
+        for g in groups:
+            out += g
+    return out
+
+
+def _swing_rects(closes, fills, sides=None):
+    """Trade rectangles from the reader's FILLS in time order ([(bar, "in" | "out", price, why)], the side of each "in" given in
+    `sides` as {index in fills: +1 | -1}, else long): an "in" opens a rect at its fill, the next "out" closes it at its fill on
+    its own bar - the same bar for a same-day stop-out. Each rect says its SIDE and WHY it ended ("signal", "stop", "time", or
+    "open" - still held at the tape's end, marked at its last real close)."""
     out = []; cur = None
-    for t in range(1, len(closes)):
-        if closes[t] is None or pos[t] == pos[t - 1]:
-            continue
-        if cur is not None:
-            out.append({"a": cur["t"], "b": t, "p0": cur["p"], "p1": exits[t] if (exits and t in exits) else closes[t], "side": "long" if cur["s"] > 0 else "short", "why": whys[t] if (whys and t in whys) else "signal"}); cur = None
-        if pos[t] != 0:
-            cur = {"t": t, "s": pos[t], "p": entries[t] if (entries and t in entries) else closes[t]}
+    for k, (t, act, px, why) in enumerate(fills):
+        if act == "out":
+            if cur is not None:
+                out.append({"a": cur["t"], "b": t, "p0": cur["p"], "p1": px, "side": "long" if cur["s"] > 0 else "short", "why": why}); cur = None
+        else:
+            cur = {"t": t, "p": px, "s": (sides or {}).get(k, 1)}
     if cur is not None:
         e = len(closes) - 1
         while e > cur["t"] and closes[e] is None:
@@ -868,41 +884,59 @@ def _swing_family(name, ps, cands):
     raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
     side = q["side"]; sides = (1, -1) if side == "both" else (-1,) if side == "short" else (1,)
     meta["side"] = side
+    pos = [0] * len(cl); stopA = None; lists = []; sideOf = {}
     if q["stop"]:
         st = q["stop"]
         k2 = float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)
         su = _swing_unit(q["stunit"], H, L, cl) if q["stunit"] in ("atr", "wig") else None
         dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
-        pos = [0] * len(cl); stopA = [None] * len(cl); entries = {}; exits = {}; whys = {}
+        stopA = [None] * len(cl)
         for sd in sides:                                          # the stop applies per side; the sides never hold at once
-            p_, sa, en, ex, wh = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None)
+            p_, sa, fl = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None)
             for i in range(len(cl)):
                 if p_[i]:
                     pos[i] = p_[i]
                 if sa[i] is not None:
                     stopA[i] = sa[i]
-            entries.update(en); exits.update(ex); whys.update(wh)
+            lists.append([(f, sd) for f in fl])
         meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _last(dist) if isinstance(dist, list) else dist})
     else:
-        pos, entries, exits = _position(raw, rfills, 0 if side == "both" else -1 if side == "short" else 1); stopA = None; whys = None
-    sig = pos                                                    # the served series IS the position: +1 long, 0 flat, -1 short
+        for sd in sides:
+            p_, fl = _position(raw, rfills, sd if side != "both" else 0)
+            for i in range(len(cl)):
+                if p_[i]:
+                    pos[i] = p_[i]
+            lists.append([(f, (f[2] and (raw[f[0]] if side == "both" else sd))) for f in fl])
+            if side == "both":
+                break
+    tagged = _merge_fills([[f for f, _ in L] for L in lists])
+    sideAt = {}
+    for L in lists:                                              # the side of each "in", by identity of the fill
+        for f, sd in L:
+            if f[1] == "in":
+                sideAt[(f[0], f[2])] = (raw[f[0]] if side == "both" else sd)
+    fills = tagged
+    for k, f in enumerate(fills):
+        if f[1] == "in":
+            sideOf[k] = sideAt.get((f[0], f[2]), 1)
+    sig = pos                                                    # the served series IS the position at the close: +1 long, 0 flat, -1 short
     marks, vlines = [], []
-    for t in range(1, len(cl)):
-        if cl[t] is None or pos[t] == pos[t - 1]:
-            continue
-        ex = exits.get(t) if pos[t - 1] != 0 else None; en = entries.get(t) if pos[t] != 0 else None   # every mark sits at its FILL; a flip at one price is ONE order (stop and reverse), one mark
-        if ex is not None and en is not None and abs(ex - en) < 1e-12:
-            marks.append({"t": t, "v": en, "dir": "up" if pos[t] > 0 else "down"})
+    k = 0
+    while k < len(fills):                                        # every mark sits at its FILL; a flip at one price is ONE order (stop and reverse), one mark
+        t, act, px, why = fills[k]
+        if act == "out" and k + 1 < len(fills) and fills[k + 1][1] == "in" and fills[k + 1][0] == t and abs(fills[k + 1][2] - px) < 1e-12:
+            marks.append({"t": t, "v": px, "dir": "up" if sideOf.get(k + 1, 1) > 0 else "down"}); k += 2; continue
+        if act == "in":
+            marks.append({"t": t, "v": px, "dir": "up" if sideOf.get(k, 1) > 0 else "down"})
         else:
-            if pos[t - 1] != 0:
-                marks.append({"t": t, "v": ex if ex is not None else cl[t], "dir": "down" if pos[t - 1] > 0 else "up"})   # the leaving order: a long sells, a short buys
-            if pos[t] != 0:
-                marks.append({"t": t, "v": en if en is not None else cl[t], "dir": "up" if pos[t] > 0 else "down"})
+            prev_in = max((j for j in range(k) if fills[j][1] == "in"), default=None)
+            marks.append({"t": t, "v": px, "dir": "down" if (prev_in is None or sideOf.get(prev_in, 1) > 0) else "up"})   # the leaving order: a long sells, a short buys
+        k += 1
     rects = []
-    for tr in _swing_rects(pos, cl, entries, exits, whys):        # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill); each rect says its side and why it ended
+    for tr in _swing_rects(cl, fills, sideOf):                   # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill); each rect says its side and why it ended
         short = tr["side"] == "short"; best = None; dd = 0.0; cl_ = 0.0; ep = tr["p0"]   # the cost measure runs from the ENTRY FILL; a short's adverse move is UP
-        for t2 in range(tr["a"], tr["b"] + 1):
-            v = tr["p0"] if t2 == tr["a"] else tr["p1"] if t2 == tr["b"] else cl[t2]   # the entry and exit bars count at their fills
+        path = [tr["p0"]] + [cl[t2] for t2 in range(tr["a"] + 1, tr["b"])] + [tr["p1"]]   # the entry and exit bars count at their fills (a one-bar trade: the entry, then the exit)
+        for v in path:
             if v is None:
                 continue
             if not short:
@@ -1758,6 +1792,20 @@ def _selftest():
     r_fx = _swing_family("swturnfixedpct", [10, 5], dc)
     chk("fixed stop 5 %: 104.5 from the 110 entry fill, never hit - the rule's own resting exit at bar 5 fills at the high's level 112.5 (125 x 0.9)", r_fx["cols"]["sig"] == [0, 1, 1, 1, 1, 0] and abs(r_fx["cols"]["stop"][4] - 104.5) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_fx["rects"]] == [(1, 5, 110, 112.5)], str(r_fx["cols"]) + str(r_fx["rects"]))
     chk("the fixed stop never hit: the rect ended by the rule's own exit, why signal", r_fx["rects"][0]["why"] == "signal", str(r_fx["rects"]))
+    nv = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 92, "h": 93, "l": 90, "c": 91}, {"o": 105, "h": 106, "l": 95, "c": 96}, {"o": 97, "h": 98, "l": 96, "c": 97}]   # the 90 low confirms at bar 2 (o 105 > 99): a gap up, bought at the OPEN 105; the day then falls to 95, through a 2.5 % stop at 102.375
+    r_nv = _swing_family("swturnfixedpct", [10, 2.5], nv)
+    chk("the NVDA shape: bought at the open (a gap through the level), the whole bar is after the fill - the stop fills AT 102.375 that same bar, a one-bar trade of -2.5 %, not the -9.5 % of waiting a day",
+        r_nv["cols"]["sig"] == [0, 0, 0, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], round(x["pct"], 2)) for x in r_nv["rects"]] == [(2, 2, 105, 102.375, "stop", -2.5)] and [(m["t"], m["dir"]) for m in r_nv["marks"]] == [(2, "up"), (2, "down")], str(r_nv["cols"]["sig"]) + str(r_nv["rects"]))
+    lv = [dict(b) for b in nv]; lv[2] = {"o": 98, "h": 106, "l": 95, "c": 96}   # bought at the 99 LEVEL inside the bar; the low 95 is beyond the 96.525 stop but the close 96 is too: the close, the last print, says stopped
+    r_lv = _swing_family("swturnfixedpct", [10, 2.5], lv)
+    chk("a level entry judged by the close: bought at 99, the bar closes at 96 below the 96.525 stop - stopped that bar at the level", [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_lv["rects"]] == [(2, 2, 99, 96.525, "stop")], str(r_lv["rects"]))
+    lv2 = [dict(b) for b in nv]; lv2[2] = {"o": 98, "h": 106, "l": 95, "c": 100}   # the low 95 beyond the stop, the close 100 back above it: the bar cannot order it - left to the next bar; bar 3 (l 96 <= 96.525) then fills it
+    r_lv2 = _swing_family("swturnfixedpct", [10, 2.5], lv2)
+    chk("a level entry with the low beyond the stop but the close above it is left to the next bar, which fills it at the level", [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_lv2["rects"]] == [(2, 3, 99, 96.525, "stop")], str(r_lv2["rects"]))
+    fb = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 111, "h": 112, "l": 110, "c": 111}, {"o": 99, "h": 106, "l": 98, "c": 105}]   # long from 110 (bar 1, opened through); bar 2 gaps to 99 through the 100.8 turn level (the 112 high x 0.9): the long leaves at 99, the short opens at 99, its 5 % stop at 103.95 is reached by the 106 high the same bar
+    r_fb = _swing_family("swturnbothtrailpct", [10, 5], fb)
+    chk("a flip and a same-bar stop-out: the long leaves at the open 99, the short opens there and is stopped at 103.95 by the bar's high - three fills on one bar, two rects, flat at the close",
+        r_fb["cols"]["sig"] == [0, 1, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_fb["rects"]] == [(1, 2, 111, 99, "long", "signal"), (2, 2, 99, 103.95, "short", "stop")], str(r_fb["cols"]["sig"]) + str(r_fb["rects"]))
     r_sw = _swing_family("swturnswing", [10], dc)
     chk("last-swing-low stop: the level is the confirmed low (100), never hit here", r_sw["cols"]["sig"] == [0, 1, 1, 1, 1, 0] and r_sw["cols"]["stop"][2] == 100 and r_sw["meta"]["stop"] == "swing", str(r_sw["cols"]))
     r_tm = _swing_family("swturntime", [10, 2], dc)
@@ -1769,11 +1817,13 @@ def _selftest():
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted
     highs = [101, 102, 103, 130, 104, 103, 102, 102, 103, 104, 113, 131, 132, 95]; los = [99, 100, 101, 105, 96, 95, 94, 90, 95, 96, 99, 100, 120, 80]
     px = [100, 101, 102, 112, 100, 99, 98, 101, 100, 102, 110, 131, 125, 85]
-    tr = _swing_rects([1 if v == 1 else 0 for v in _swing_break(highs, los, px, 0.10)], px)
+    sb = _swing_break(highs, los, px, 0.10); sbf = [(t, "in" if sb[t] == 1 else "out", px[t], "entry" if sb[t] == 1 else "signal") for t in range(1, len(px)) if sb[t] != sb[t - 1]]
+    tr = _swing_rects(px, sbf)
     chk("swing rects: one CLOSED losing trade — bought at the 131 break-close (bar 11), sold at the 85 breakdown-close (bar 13)", tr == [{"a": 11, "b": 13, "p0": 131, "p1": 85, "side": "long", "why": "signal"}], str(tr))
-    chk("swing rects: still long -> an OPEN rect to the edge, mark-to-market", _swing_rects([0, 0, 1, 1, 1], [10, 11, 12, 13, 14]) == [{"a": 2, "b": 4, "p0": 12, "p1": 14, "side": "long", "why": "open"}])
-    chk("swing rects: a null tail walks the open edge back to the last REAL close", _swing_rects([0, 1, 1, 1, 1], [10, 12, 13, None, None]) == [{"a": 1, "b": 2, "p0": 12, "p1": 13, "side": "long", "why": "open"}])
-    chk("swing rects: a short rect from a -1 position, its fills on both ends", _swing_rects([0, -1, -1, 0, 0], [10, 12, 13, 11, 11], {1: 12.5}, {3: 11.2}) == [{"a": 1, "b": 3, "p0": 12.5, "p1": 11.2, "side": "short", "why": "signal"}])
+    chk("swing rects: still long -> an OPEN rect to the edge, mark-to-market", _swing_rects([10, 11, 12, 13, 14], [(2, "in", 12, "entry")]) == [{"a": 2, "b": 4, "p0": 12, "p1": 14, "side": "long", "why": "open"}])
+    chk("swing rects: a null tail walks the open edge back to the last REAL close", _swing_rects([10, 12, 13, None, None], [(1, "in", 12, "entry")]) == [{"a": 1, "b": 2, "p0": 12, "p1": 13, "side": "long", "why": "open"}])
+    chk("swing rects: a short rect from its fills, in at 12.5 on bar 1 and out at 11.2 on bar 3", _swing_rects([10, 12, 13, 11, 11], [(1, "in", 12.5, "entry"), (3, "out", 11.2, "signal")], {0: -1}) == [{"a": 1, "b": 3, "p0": 12.5, "p1": 11.2, "side": "short", "why": "signal"}])
+    chk("swing rects: a same-bar round trip is a one-bar rect", _swing_rects([10, 12, 13], [(1, "in", 12.5, "entry"), (1, "out", 12.0, "stop"), (2, "in", 13, "entry")]) == [{"a": 1, "b": 1, "p0": 12.5, "p1": 12.0, "side": "long", "why": "stop"}, {"a": 2, "b": 2, "p0": 13, "p1": 13, "side": "long", "why": "open"}])
     r_bo = _swing_family("swturnboth", [10], dc)
     chk("bidirectional turn on the dip tape: long from the 110 level at bar 1, reversed to short at 112.5 on bar 5 (the high's level), the short open; one mark per flip; the short's gain is the fall",
         r_bo["cols"]["sig"] == [0, 1, 1, 1, 1, -1] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_bo["rects"]] == [(1, 5, 110, 112.5, "long", "signal"), (5, 5, 112.5, 112, "short", "open")]
