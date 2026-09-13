@@ -793,8 +793,7 @@ def _swing_family(name, ps, cands):
     for t in range(1, len(cl)):
         if cl[t] is None or sig[t] == sig[t - 1]:
             continue
-        marks.append({"t": t, "v": fills.get(t, cl[t]), "dir": "up" if sig[t] == 1 else "down"})   # a stop's exit mark sits at its FILL
-        vlines.append({"t": t, "dir": "up" if sig[t] == 1 else "down"})
+        marks.append({"t": t, "v": fills.get(t, cl[t]), "dir": "up" if sig[t] == 1 else "down"})
     rects = []
     for tr in _swing_rects(sig, cl, fills):                       # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill)
         pk = 0.0; dd = 0.0; cl_ = 0.0; ep = cl[tr["a"]]
