@@ -1521,7 +1521,7 @@ function indRequests(a, b) {                          // the visible chips the s
   return out;
 }
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
-  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], strips: [], earn: [], earnBars: [], macro: [], vol: {} }; }
+  if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
   const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
   reqs = reqs.filter(r => r.kind !== "flow");
@@ -1545,8 +1545,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else if (st3.cols) { vol.offexFrac = st3.cols["offex:20b:frac"] || null; vol.offexHot = st3.cols["offex:20b:hot"] || null; }
   }
   reqs = reqs.filter(r => r.kind !== "vol");
-  const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], strips = [], earn = [], earnBars = [], macro = [];
-  let stripRow = 0;
+  const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [];
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
   for (const r of reqs) {
@@ -1590,12 +1589,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       const cUp = "#22d3ee", cDn = "#ff4dd2";
       if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id }); }
-      const thrPct = (meta.thrLast != null ? meta.thrLast * 100 : +d.period) || 1;   // the chip's own threshold, in percent: the unit a trade's size is read against
-      for (const tr of (S.rects || {})[r.spec] || []) {
-        trades.push({ ...tr, ind: d.id });
-        if (tr.pct != null) { strips.push({ a: tr.a, b: tr.b, pct: tr.pct, k: Math.min(1, Math.abs(tr.pct) / (3 * thrPct)), row: stripRow, ind: d.id }); }   // green / red across the trade's span, full intensity at three thresholds
-      }
-      stripRow += 1;
+      for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
       continue;
     }
     if (d.key === "nvwap") {                         // net $VWAP anchored at birth: the SERVER's running value AT the window's right edge, drawn as one horizontal line over the window (its meaning: the average cost of everything ever traded, as of the viewing edge)
@@ -1656,7 +1650,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, strips, earn, earnBars, macro, vol };
+  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol };
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter
@@ -1895,13 +1889,24 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     }
   }
   if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? "#13c08a" : "#f0455a").attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
-  if (opts.strips) {
-    const base = H0 - pb - 4 - (opts.ribbon ? 4 : 0);
-    for (const st of opts.strips) {
-      const a2 = Math.max(a, st.a), b2 = Math.min(b, st.b);
-      if (a2 > b2) { continue; }
-      svg.append("rect").attr("class", "tstrip").attr("data-ind", st.ind).attr("data-pct", st.pct.toFixed(2)).attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", base - 4 * st.row).attr("height", 3)
-        .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.2 + 0.8 * st.k);
+  if (opts.trades) {
+    const groups = new Map();
+    for (const tr of opts.trades) {
+      const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
+      if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
+      const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, key = tr.ind != null ? "chip" + tr.ind : "strategy";
+      if (!groups.has(key)) { groups.set(key, []); }
+      groups.get(key).push({ a2, b2, pct });
+    }
+    const base = H0 - pb - 5 - (opts.ribbon ? 4 : 0);
+    let row = 0;
+    for (const [key, list] of groups) {
+      const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
+      for (const st of list) {
+        svg.append("rect").attr("class", "tstrip").attr("data-src", key).attr("data-pct", st.pct.toFixed(2)).attr("x", x(st.a2) - _slot / 2).attr("width", Math.max(1, x(st.b2) - x(st.a2) + _slot)).attr("y", base - 5 * row).attr("height", 4)
+          .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx);
+      }
+      row += 1;
     }
   }
   if (refs) { for (const r of refs) { if (r >= lo && r <= hi) { svg.append("line").attr("x1", pl).attr("x2", W0 - pr).attr("y1", y(r)).attr("y2", y(r)).attr("stroke", "#2a3038").attr("stroke-dasharray", "2,2"); } } }
@@ -2848,7 +2853,6 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   if (evEarn) { priceOpts.earn = evEarn; priceOpts.earnLabel = true; priceOpts.earnBars = ind.earnBars; }
   if (evMacro) { priceOpts.macro = evMacro; priceOpts.macroLabel = true; }
   if (ind && ind.ribbon && ind.ribbon.length) { priceOpts.ribbon = ind.ribbon; }
-  if (ind && ind.strips && ind.strips.length) { priceOpts.strips = ind.strips; }   // the swing readers' trade strips (gain / loss bands along the bottom, one row per reader)
   if (note) { priceOpts.noteTL = note; }            // fetch-state hint (e.g. an extension in flight), top-left
   const ownM = bv.src && bv.src.own;                // an own-moves series: the served lens metadata rides into the crosshair — per-bar peer vintage / co-mover count + the beta fitted from its past (day-indexed on the server; mapped onto this bv's bars — presentation)
   if (ownM && ownM.pit && ownM.pit.vintOf) { priceOpts.pit = { vints: ownM.pit.vints, vintOf: bvDayCol(bv, ownM.pit.vintOf), betaAt: bvDayCol(bv, ownM.pit.betaAt) }; }
