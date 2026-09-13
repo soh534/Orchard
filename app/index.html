@@ -1118,7 +1118,7 @@ function renderTradeList(bt) {
     const L = legs[k], _lr = (L.retDir != null ? L.retDir : L.ret), cls = _lr == null ? "" : (_lr >= 0 ? "up" : "down");
     const pct = _lr == null ? "—" : (_lr >= 0 ? "+" : "") + (_lr * 100).toFixed(1) + "%";
     html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
-      `<span class="pnl ${cls}">${pct}${L.open ? " ·open" : ""}${L.stopped ? " ·stop" : ""}</span>` +
+      `<span class="pnl ${cls}">${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
       `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
   }
   $("tradesList").innerHTML = html;
@@ -1878,7 +1878,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
       .attr("fill", tc).attr("opacity", 0.13)
-      .attr("stroke", tc).attr("stroke-width", 1).attr("stroke-opacity", 0.4).attr("stroke-dasharray", tr.open ? "4,3" : null);
+      .attr("stroke", tc).attr("stroke-width", 1).attr("stroke-opacity", 0.4).attr("stroke-dasharray", tr.why === "open" ? "4,3" : null);
   } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
     const [p0, p1] = opts.pinSpan, a2 = Math.max(a, p0), b2 = Math.min(b, p1);
@@ -2028,7 +2028,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
     const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, gain = pct >= 0;   // real-price % when the path supplied it (own-moves charts)
-    const parts = [(pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.open ? " · open" : "")];   // dd/cost only when real; cost hidden when the trade never went underwater
+    const parts = [(pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "")];   // the label says why the trade ended (open / stop / time; the rule's own exit carries none); dd/cost only when real; cost hidden when the trade never went underwater
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
     if (tr.cl != null && tr.cl >= 0.05) { parts.push("cost −" + tr.cl.toFixed(1) + "%"); }
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
@@ -2269,7 +2269,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         html += `<br><span style="color:${tp >= 0 ? "#13c08a" : "#f0455a"}">trade ${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
           + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
           + (tr.cl != null && tr.cl >= 0.05 ? ` · cost −${tr.cl.toFixed(1)}%` : "")
-          + (tr.open ? " · open" : "") + `</span>`;
+          + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + `</span>`;
       } }
       if (hist && hist[t] != null) { html += `<br>${opts.histShort || "hist"}: ${fmtNum((opts.histSigned ? opts.histSigned[t] : hist[t]))}`; }
       if (bars && bars.arr[t] != null) {
@@ -2819,11 +2819,11 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
   for (const L of (legs || [])) {
-    const ai = at(L.inIdx), bi = L.open ? bv.n - 1 : at(L.outIdx);
+    const ai = at(L.inIdx), bi = at(L.outIdx);
     if (ai < 0) { continue; }
     markers.push({ t: ai, v: lv(ai, L.inPrice), dir: "up", color: "#22d3ee" });
-    if (!L.open && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); }
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, open: !!L.open }); }
+    if (L.why !== "open" && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, why: L.why }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); } }
   return { markers, vlines, trades };
