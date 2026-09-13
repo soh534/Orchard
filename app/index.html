@@ -479,6 +479,7 @@
       <select id="indStopUnit" style="display:none" title="the stop's distance unit: a typical day's range over the last 63 bars (x ATR), the stock's lifetime median day's range (x wiggle, no window), or a percent"><option value="atr">×ATR</option><option value="wig">×wiggle</option><option value="pct">%</option></select>
       <span id="indStopKLbl" style="font-size:11px;color:#6b7480;display:none">k</span><input id="indStopK" type="number" min="0.1" step="0.1" value="2" style="width:44px;display:none" title="the stop's distance: k in the chosen unit (an empty box takes the default: 2 units, or 5 %)">
       <span id="indStopBarsLbl" style="font-size:11px;color:#6b7480;display:none">bars</span><input id="indStopBars" type="number" min="1" step="1" value="10" style="width:44px;display:none" title="the time stop: leave after this many bars in the trade">
+      <span id="indSideLbl" style="font-size:11px;color:#6b7480;display:none">side</span><select id="indSide" style="display:none" title="THE SIDE of a swing reader: long = in after an up-turn, flat after a down-turn; bidirectional = long after an up-turn, short after a down-turn, one stop-and-reverse order at each turn; short = the mirror of long. A stop on a short sits above and trails the trough close."><option value="">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
       <button id="indAdd">+ add</button>
@@ -1077,7 +1078,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     const sd = activeInds.find(d => d.id === signalIndId);
     _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${selectedTicker || "—"}</b> &middot; ` +
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
-      (h === CASH ? '<span class="muted">flat</span>' : '<span style="color:#13c08a">long</span>') +
+      (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:#f0455a">short</span>' : '<span style="color:#13c08a">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
       ` <span class="muted">${sigIsReader(sd) ? "@ its own fills" : "@" + (signalExec === "close" ? "close" : "open")}</span></div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
@@ -1119,7 +1120,7 @@ function renderTradeList(bt) {
     const pct = _lr == null ? "—" : (_lr >= 0 ? "+" : "") + (_lr * 100).toFixed(1) + "%";
     html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
-      `<div class="tmeta">${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
+      `<div class="tmeta">${L.short ? "short · " : ""}${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
   }
   $("tradesList").innerHTML = html;
 }
@@ -1870,14 +1871,19 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (opts.heat.name) { const ht = svg.append("text").attr("x", pl + 4).attr("y", pt - 3).attr("fill", "#9aa3ad").attr("font-size", 10).text(opts.heat.name); if (opts.heat.tip) { ht.style("cursor", "help").append("title").text(opts.heat.tip); } }
   }
   if (opts.shades) { for (const sp of opts.shades) { const a2 = Math.max(a, sp.a), b2 = Math.min(b, sp.b); if (a2 > b2) { continue; } svg.append("rect").attr("x", x(a2) - _slot / 2).attr("width", Math.max(1, x(b2) - x(a2) + _slot)).attr("y", pt).attr("height", Math.max(0, H0 - pt - pb)).attr("fill", sp.color || "#7ad1ff").attr("opacity", sp.op || 0.08); } }   // consolidation / absorption shading (under everything)
-  if (opts.trades) { for (const tr of opts.trades) {   // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
+  if (opts.trades) {
+    if (svg.select("defs.hatch").empty()) {
+      const defs = svg.append("defs").attr("class", "hatch");
+      for (const [id, col] of [["hatch-g", "#13c08a"], ["hatch-r", "#f0455a"]]) { defs.append("pattern").attr("id", id).attr("patternUnits", "userSpaceOnUse").attr("width", 6).attr("height", 6).append("path").attr("d", "M0,6 L6,0").attr("stroke", col).attr("stroke-width", 1.6); }
+    }
+    for (const tr of opts.trades) {                  // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);   // flip closes — the rect IS the P&L as a shape. Fill UNDER the candles (they stay readable);
     if (a2 > b2 || tr.p0 == null || tr.p1 == null) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
-    const gain = (tr.pct != null ? tr.pct >= 0 : tr.p1 >= tr.p0), tc = gain ? "#13c08a" : "#f0455a";   // fill color follows the REAL outcome too
+    const gain = (tr.pct != null ? tr.pct >= 0 : tr.p1 >= tr.p0), tc = gain ? "#13c08a" : "#f0455a", isShort = tr.side === "short" || tr.short === true;   // fill color follows the REAL outcome too (a short's pct is its gain); a short box is hatched
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
-      .attr("fill", tc).attr("opacity", 0.52)
+      .attr("fill", isShort ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", 0.52)
       .attr("stroke", tc).attr("stroke-width", 1).attr("stroke-opacity", 0.4).attr("stroke-dasharray", tr.why === "open" ? "4,3" : null);
   } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
@@ -2311,7 +2317,8 @@ function swStopLbl(d) {
   const st = d.stop; if (!st) { return ""; }
   return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) : st.kind === "swing" ? "last swing low" : "time " + st.bars + "b");
 }
-function swSpecName(d) { return d.key + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") : ""); }   // the server's composed name: entry + the swing's unit + the stop + the stop's unit
+function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
+function swSpecName(d) { return d.key + (d.side || "") + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") : ""); }   // the server's composed name: entry + the swing's unit + the stop + the stop's unit
 function swThrLbl(d) { return d.period + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" : "%"); }   // the swing family's threshold in its unit
 function indLabel(d) {                            // chip + pane label
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
@@ -2336,8 +2343,8 @@ function indLabel(d) {                            // chip + pane label
   }
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
   if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
-  if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swStopLbl(d); }
-  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swStopLbl(d); }
+  if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d); }
+  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d); }
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
   if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
@@ -2835,9 +2842,9 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
   for (const L of (legs || [])) {
     const ai = at(L.inIdx), bi = at(L.outIdx);
     if (ai < 0) { continue; }
-    markers.push({ t: ai, v: lv(ai, L.inPrice), dir: "up", color: "#22d3ee" });
-    if (L.why !== "open" && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); }
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, why: L.why }); }
+    markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? "#ff4dd2" : "#22d3ee" });
+    if (L.why !== "open" && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: L.short ? "up" : "down", color: L.short ? "#22d3ee" : "#ff4dd2" }); }   // the closing order: a sell for a long, a buy for a short
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, why: L.why, short: !!L.short }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); } }
   return { markers, vlines, trades };
@@ -3052,7 +3059,8 @@ $("indAdd").addEventListener("click", () => {
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
   if (key === "swbreak" || key === "swturn") {
-    const st = $("indStop").value;
+    const st = $("indStop").value, sd = $("indSide").value;
+    if (sd) { d.side = sd; }
     if (st === "trail" || st === "fixed") { const kv = +$("indStopK").value, su = $("indStopUnit").value; d.stop = { kind: st, unit: su, k: kv > 0 ? Math.round(kv * 100) / 100 : (su === "pct" ? 5 : 2) }; }
     else if (st === "swing") { d.stop = { kind: "swing" }; }
     else if (st === "time") { d.stop = { kind: "time", bars: Math.max(1, Math.round(+$("indStopBars").value || 10)) }; }
@@ -3064,6 +3072,7 @@ $("indAdd").addEventListener("click", () => {
 function swingStopCtl() {
   const v = $("indType").value, reader = v === "swbreak" || v === "swturn", st = reader ? $("indStop").value : "";
   $("indStopLbl").style.display = $("indStop").style.display = reader ? "" : "none";
+  $("indSideLbl").style.display = $("indSide").style.display = reader ? "" : "none";
   const dist = st === "trail" || st === "fixed";
   $("indStopUnit").style.display = $("indStopK").style.display = $("indStopKLbl").style.display = dist ? "" : "none";
   $("indStopBarsLbl").style.display = $("indStopBars").style.display = st === "time" ? "" : "none";

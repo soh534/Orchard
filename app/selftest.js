@@ -1901,6 +1901,35 @@
     log(ok, "swing readers: the stop conjures with a reader, its boxes with the stop; a reader brings its swings chip; the spec composes and the server answers with the state and the stop", note);
   });
 
+  // bidirectional = long after an up-turn, short after a down-turn; the served series is the POSITION (+1 / 0 / -1); the rects say
+  // their side and carry the trade's gain (a short gains when the price falls); a short box is hatched.
+  await step("swing readers: the side select conjures with a reader; bidirectional composes into the spec and the label; the server answers a position of both sides with long and short rects, a short's gain the fall; the short boxes are hatched on the chart", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, sideWas = $("indSide").value, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      const sideHiddenUnderSwings = $("indSide").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const sideShown = $("indSide").style.display !== "none";
+      $("indSide").value = "both"; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const sig = (r.cols || {})[spec + ":sig"] || [], rects = (r.rects || {})[spec] || [];
+      const vals = new Set(sig.filter(v => v != null)), sides = new Set(rects.map(x => x.side));
+      const gainOk = rects.every(x => x.pct == null || Math.abs(x.pct - (x.side === "short" ? (1 - x.p1 / x.p0) : (x.p1 / x.p0 - 1)) * 100) < 1e-6);
+      const alternate = rects.every((x, i2) => i2 === 0 || x.side !== rects[i2 - 1].side) && rects.every((x, i2) => i2 === 0 || x.a === rects[i2 - 1].b);   // bidirectional: every rect starts where the last one ended, the sides alternate
+      _stockKey = ""; paint();
+      const hatched = await until(() => document.querySelector("#priceChart rect[fill^='url(#hatch-']"), 60000);
+      ok = sideHiddenUnderSwings && sideShown && !!d && d.side === "both" && spec === "swturnbothwig:2b" && /swing turn 2\u00d7wiggle \u00b7 bidirectional/.test(indLabel(d)) && vals.has(1) && vals.has(-1) && sides.has("long") && sides.has("short") && gainOk && alternate && hatched;
+      note = "side conjured under a reader=" + sideShown + " (hidden under swings=" + sideHiddenUnderSwings + ") \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 position values " + [...vals].join(",") + " \u00b7 " + rects.length + " rects, sides " + [...sides].join(",") + ", gains right=" + gainOk + ", alternating and contiguous=" + alternate + " \u00b7 short boxes hatched=" + hatched;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indSide").value = sideWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "swing readers: the side select conjures with a reader; bidirectional composes into the spec and the label; the server answers a position of both sides with long and short rects, a short's gain the fall; the short boxes are hatched on the chart", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
