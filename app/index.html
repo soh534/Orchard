@@ -1599,7 +1599,6 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       const cUp = "#22d3ee", cDn = "#ff4dd2";
       if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id }); }
-      for (const v of (S.vlines || {})[r.spec] || []) { vlines.push({ t: v.t, color: v.dir === "up" ? cUp : cDn, dash: "4,3", ind: d.id }); }
       for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
       continue;
     }
@@ -2812,11 +2811,11 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
   for (const L of (legs || [])) {
     const ai = at(L.inIdx), bi = L.open ? bv.n - 1 : at(L.outIdx);
     if (ai < 0) { continue; }
-    markers.push({ t: ai, v: lv(ai, L.inPrice), dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" });
-    if (!L.open && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); vlines.push({ t: bi, color: "#ff4dd2", dash: "4,3" }); }
+    markers.push({ t: ai, v: lv(ai, L.inPrice), dir: "up", color: "#22d3ee" });
+    if (!L.open && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: "down", color: "#ff4dd2" }); }
     if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, open: !!L.open }); }
   }
-  for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); vlines.push({ t: ai, color: "#22d3ee", dash: "4,3" }); } }
+  for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); } }
   return { markers, vlines, trades };
 }
 function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = tradesLayer(...): the strategy's trades on this chart (null when off)   // ind = indLayer(...): server-computed overlays + subpanes aligned to bv (null while they load — candles draw now, the layer lands on the next frame)
