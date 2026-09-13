@@ -535,14 +535,17 @@ def _swing_pivots(highs, los, thr, state=None):
         if hiP is None:
             hiI = loI = i; hiP = h; loP = l
             continue
-        if d >= 0 and h >= hiP:
-            hiI, hiP = i, h
-        if d <= 0 and l <= loP:
-            loI, loP = i, l
+        # previous bar set the level; a bar that crosses it fills there whatever else the bar did; only a bar that confirms nothing
+        # moves the running extremes
         if d >= 0 and hiI < i and l <= hiP * (1 - t):
             piv.append({"i": hiI, "px": hiP, "hi": True, "conf": i, "lvl": hiP * (1 - t)}); d = -1; loI, loP = i, l
         elif d <= 0 and loI < i and h >= loP * (1 + t):
             piv.append({"i": loI, "px": loP, "hi": False, "conf": i, "lvl": loP * (1 + t)}); d = 1; hiI, hiP = i, h
+        else:
+            if d >= 0 and h >= hiP:
+                hiI, hiP = i, h
+            if d <= 0 and l <= loP:
+                loI, loP = i, l
     if state is not None:
         state.update({"d": d, "hiI": hiI, "hiP": hiP, "loI": loI, "loP": loP})
     return piv
@@ -1612,6 +1615,15 @@ def _selftest():
     pv_v = _swing_pivots([100, 101, 100, 100], [100, 99, 90, 100], 0.10)
     chk("a same-bar V never confirms its own extreme: bar 2 makes the 90 low and rallies past 99 within the bar, yet the low confirms at bar 3, against the 99 level placed at bar 2's close",
         [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4)) for v in pv_v] == [(1, 101, True, 2, 90.9), (2, 90, False, 3, 99.0)], str(pv_v))
+    # THE RESTING ORDER IS JUDGED BEFORE THE BAR MOVES THE EXTREMES: a bar that makes a new low and then rallies through the level that
+    # rested from the OLD low fills there (the order was on the book); a bar that makes a new high and then dips through the level
+    # from the OLD high sells there - it does not get to hold on and sell later, higher, from the new high
+    pv_b = _swing_pivots([100, 100, 99, 106], [100, 88, 85, 100], 0.10)   # bar 1 confirms the 100 high (88 <= 90); the 88 low rests a buy at 96.8; bar 2 dips to 85 then rallies to 99: filled at 96.8 ON bar 2
+    chk("a buy resting from the old low fills on the bar that crosses it, even though that bar made a new low first: the 88 low confirms at bar 2 at 96.8, not at bar 3 from 85",
+        [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4)) for v in pv_b] == [(0, 100, True, 1, 90.0), (1, 88, False, 2, 96.8)], str(pv_b))
+    pv_s = _swing_pivots([100, 111, 118, 100], [99, 105, 99, 90], 0.10)   # bar 1 confirms the 99 low (111 >= 108.9); the 111 high rests a sell at 99.9; bar 2 rallies to 118 then dips to 99: sold at 99.9 ON bar 2
+    chk("a sell resting from the old high fills on the bar that crosses it, even though that bar made a new high first: the 111 high confirms at bar 2 at 99.9, not later from 118",
+        [(v["i"], v["px"], v["hi"], v["conf"], round(v["lvl"], 4)) for v in pv_s] == [(0, 99, False, 1, 108.9), (1, 111, True, 2, 99.9)], str(pv_s))
     chk("every pivot carries its CONFIRMATION LEVEL: the low 99 confirmed at 108.9 (+10 %), the high 121 at 108.9 (-10 %), the low 107 at 117.7",
         all(abs(v["lvl"] - w) < 1e-9 for v, w in zip(piv, (108.9, 108.9, 117.7))), str([round(v["lvl"], 3) for v in piv]))
     wh = [101, 103, 102, 106, 104]; wl = [99, 101, 100, 104, 102]; wcl = [100, 102, 101, 105, 103]   # true ranges 2, 3 (103 less the prior close 100), 2, 5, 3 -> 0.02, 0.029412, 0.019802, 0.047619, 0.029126
@@ -1669,7 +1681,7 @@ def _selftest():
         r_wk["cols"]["sig"] == [-1, 1, 1, -1, -1] and abs(r_wk["cols"]["stop"][3] - 114.95) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), round(x["p1"], 2), round(x["pct"], 2)) for x in r_wk["rects"]] == [(1, 3, 110, 114.95, 4.5)] and [(m["t"], m["dir"], round(m["v"], 2)) for m in r_wk["marks"]] == [(1, "up", 110), (3, "down", 114.95)], str(r_wk["rects"]) + str(r_wk["marks"]))
     wk2 = [dict(b) for b in wk]; wk2[3] = {"o": 110, "h": 122, "l": 108, "c": 119}
     r_wk2 = _swing_family("swturntrailpct", [10, 5], wk2)
-    chk("a gap through the stop: bar 3 opens at 110 below 114.95 - filled at the open, not at the level", [(x["b"], x["p1"]) for x in r_wk2["rects"]] == [(3, 110)], str(r_wk2["rects"]))
+    chk("a gap through the stop: bar 3 opens at 110 below 114.95 - filled at the open, not at the level", [(x["b"], x["p1"]) for x in r_wk2["rects"]] == [(3, 110), (4, 117)], str(r_wk2["rects"]))
     r_fx = _swing_family("swturnfixedpct", [10, 5], dc)
     chk("fixed stop 5 %: 104.5 from the 110 entry fill, never hit - the rule's own resting exit at bar 5 fills at the high's level 112.5 (125 x 0.9)", r_fx["cols"]["sig"] == [-1, 1, 1, 1, 1, -1] and abs(r_fx["cols"]["stop"][4] - 104.5) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_fx["rects"]] == [(1, 5, 110, 112.5)], str(r_fx["cols"]) + str(r_fx["rects"]))
     r_sw = _swing_family("swturnswing", [10], dc)
