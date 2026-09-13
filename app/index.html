@@ -1877,7 +1877,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
-      .attr("fill", tc).attr("opacity", 0.13)
+      .attr("fill", tc).attr("opacity", 0.26)
       .attr("stroke", tc).attr("stroke-width", 1).attr("stroke-opacity", 0.4).attr("stroke-dasharray", tr.why === "open" ? "4,3" : null);
   } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
