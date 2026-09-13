@@ -1962,6 +1962,21 @@
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
   });
 
+  // through the same request the panel makes, for a name whose first bar lies inside the window.
+  await step("signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", async () => {
+    let ok = false, note = "";
+    try {
+      const late = Object.values(INSTR).filter(s => s && !s.synth && s.first != null && s.first > 400 && s.first < dates.length - 300 && stocks.some(x => x.t === s.t)).sort((x, y) => y.first - x.first)[0];
+      if (!late) { throw new Error("no late-listed name in the universe to test with"); }
+      const a = Math.max(0, late.first - 200), b = dates.length - 1, spec = "swturnwig:2b";
+      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close&i0=" + a + "&i1=" + b).then(r => r.json());
+      const eq = d.bt.spyEq, first = eq.findIndex((v, i) => i >= a && v != null);
+      ok = first >= late.first && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first, b + 1).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
+      note = late.t + " listed " + dates[late.first] + ", window from " + dates[a] + ": buy & hold starts " + (first >= 0 ? dates[first] : "never") + " at " + (first >= 0 ? eq[first] : "-") + ", drawdown served=" + !!d.bt.ddBench;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
