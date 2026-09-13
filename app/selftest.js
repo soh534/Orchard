@@ -2001,6 +2001,59 @@
     log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade", note);
   });
 
+  // its fill, for a reason (signal / stop / time / open at the window's end); the chart and the list read the leg as it is.
+  await step("trades layer: a box ends on the leg's own last day - an open leg at a past window end ends there, not at the chart's last bar - and carries why; the sell mark only for a closed leg", async () => {
+    const n0 = activeInds.length;
+    let ok = false, note = "";
+    try {
+      const d0 = 1000, bv = { n: 40, res: "1D", src: null, c: Array.from({ length: 40 }, (_, m) => 100 + m), dayStartOf: m => d0 + m, dateIndexOf: m => d0 + m };
+      activeInds.push({ key: "trades", id: _indSeq++, color: pickIndColor(), auto: true });
+      const legs = [
+        { ticker: "X", inIdx: d0 + 2, outIdx: d0 + 5, inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
+        { ticker: "X", inIdx: d0 + 8, outIdx: d0 + 12, inPrice: 100, outPrice: 104, ret: 0.04, why: "signal" },
+        { ticker: "X", inIdx: d0 + 20, outIdx: d0 + 25, inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },   // the window ended at d0+25, inside the bars: the box ends there
+      ];
+      const T = tradesLayer(bv, legs, []);
+      const tr = T.trades, downs = T.markers.filter(m => m.dir === "down").map(m => m.t);
+      ok = tr.length === 3 && tr[0].a === 2 && tr[0].b === 5 && tr[0].why === "stop" && tr[1].b === 12 && tr[1].why === "signal" && tr[2].a === 20 && tr[2].b === 25 && tr[2].why === "open" && downs.length === 2 && downs[0] === 5 && downs[1] === 12;
+      note = "boxes " + tr.map(t => t.a + "-" + t.b + ":" + t.why).join(" ") + " · sell marks at bars " + downs.join(",") + " (the bars end at 39)";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); }
+    log(ok, "trades layer: a box ends on the leg's own last day - an open leg at a past window end ends there, not at the chart's last bar - and carries why; the sell mark only for a closed leg", note);
+  });
+
+  await step("trade list: the tag says why a leg ended - open, stop, time - and the strategy's own exit carries none", async () => {
+    let ok = false, note = "";
+    const was = { hdr: $("tradesHdr").innerHTML, list: $("tradesList").innerHTML };
+    try {
+      renderTradeList({ legs: [
+        { ticker: "X", inIdx: 10, outIdx: 12, inDate: "d10", outDate: "d12", inPrice: 100, outPrice: 104, ret: 0.04, why: "signal" },
+        { ticker: "X", inIdx: 14, outIdx: 15, inDate: "d14", outDate: "d15", inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
+        { ticker: "X", inIdx: 20, outIdx: 30, inDate: "d20", outDate: "d30", inPrice: 100, outPrice: 99, ret: -0.01, why: "time" },
+        { ticker: "X", inIdx: 40, outIdx: 50, inDate: "d40", outDate: "d50", inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },
+      ] });
+      const tags = [...document.querySelectorAll("#tradesList .trow .pnl")].map(el => el.textContent.trim());   // newest first
+      ok = tags.length === 4 && tags[0] === "+1.0% ·open" && tags[1] === "-1.0% ·time" && tags[2] === "-7.0% ·stop" && tags[3] === "+4.0%";
+      note = tags.join(" | ");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("tradesHdr").innerHTML = was.hdr; $("tradesList").innerHTML = was.list; }
+    log(ok, "trade list: the tag says why a leg ended - open, stop, time - and the strategy's own exit carries none", note);
+  });
+
+  await step("signal test: a reader with the panel's stop over a window ending in the past - every leg ends inside the window, an open leg at the window's end at that close, every leg says why, the stop's legs say stop", async () => {
+    let ok = false, note = "";
+    try {
+      const b = dates.length - 400, a = b - 500, spec = "swturnwig:4b";   // a 4 x wiggle turn with a 7 % stop under it: the stop is the tighter of the two, so some legs end by it
+      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&momN=20&momVol=1&exitStop=f7&exitTime=0&exitCool=0&ticker=AAPL&spec=" + spec + "&col=" + spec + ":sig&exec=close&i0=" + a + "&i1=" + b).then(r => r.json());
+      const legs = d.bt.legs, whys = new Set(legs.map(L => L.why)), open = legs.filter(L => L.why === "open"), stops = legs.filter(L => L.why === "stop");
+      const inside = legs.every(L => L.inIdx >= a && L.outIdx <= b && L.outIdx >= L.inIdx), named = legs.every(L => ["signal", "stop", "time", "open"].includes(L.why));
+      const openOk = open.every(L => L.outIdx === b && d.bt.prices && Math.abs(L.outPrice - d.bt.prices[L.ticker]) < 1e-9);
+      ok = legs.length > 5 && inside && named && openOk && open.length <= 1 && stops.length > 0 && stops.every(L => L.ret < 0);
+      note = legs.length + " legs in " + dates[a] + " → " + dates[b] + ": inside=" + inside + ", whys " + [...whys].join(",") + ", " + stops.length + " by the stop (all losses=" + stops.every(L => L.ret < 0) + "), open " + open.length + (open.length ? " ending " + dates[open[0].outIdx] + " at its close=" + openOk : "");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "signal test: a reader with the panel's stop over a window ending in the past - every leg ends inside the window, an open leg at the window's end at that close, every leg says why, the stop's legs say stop", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {

@@ -241,7 +241,7 @@ def _selftest():
     nstop = 0
     for L in out["bt"]["legs"]:
         f = bk["fills"].get(L["outIdx"], {}).get(L["ticker"])
-        if f is not None and not L["open"]:
+        if f is not None and L["why"] != "open":
             assert abs(L["outPrice"] - f) < 1e-12, f"leg fill mismatch {L['ticker']}@{L['outIdx']}"
             # the stop is armed at the LATEST week boundary before the fill (a carried leg's inPrice
             # is an earlier week's entry — the leg persists while the name stays selected)

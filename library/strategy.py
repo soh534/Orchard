@@ -159,8 +159,32 @@ def _pf(rec, PF, i):
     return a[i] if a is not None else None
 
 
+def step_parts(INSTR, held, i, PF, hFills=None, hExits=None, hEntries=None):
+    """THE ONE STEP (2026-09-13): the day-i return (i-1 -> i) of every name on the book at day i-1's close, as {tk: (w, r)} -
+    the equity compounds the sum of w x r, the ledger attributes each name's part to its leg; one computation, two readers. A
+    single name is the book with weight 1, stepping FILL TO FILL: bought on day i-1 at its entry fill (else that day's price),
+    left on day i at its exit fill (else that day's price) - a stop's day steps to the stop's fill, never through a close the
+    position did not see. A basket steps price to price, a ladder's stop fill (hFills) standing in for the day's price."""
+    h = held[i - 1]
+    if h == CASH or h is None:
+        return {}
+    if isinstance(h, str):
+        s = INSTR.get(h); fresh = (i - 1 == 0) or held[i - 2] != h
+        pa = hEntries[i - 1] if (fresh and hEntries and hEntries.get(i - 1) is not None) else _pf(s, PF, i - 1)
+        X = hExits.get(i) if (hExits and held[i] != h) else None
+        pb = X["px"] if X is not None else _pf(s, PF, i)
+        return {h: (1.0, (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0)}
+    fd = hFills.get(i) if hFills else None
+    out = {}
+    for tk, w in h.items():
+        s = INSTR.get(tk); pa = _pf(s, PF, i - 1)
+        pb = fd[tk] if (fd is not None and fd.get(tk) is not None) else _pf(s, PF, i)
+        out[tk] = (w, (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0)
+    return out
+
+
 def hold_ret(INSTR, h, i, PF, fills_day=None):
-    """Day-i return (i-1 -> i) of holding h: CASH | ticker | {ticker: weight}."""
+    """Day-i return (i-1 -> i) of holding h: CASH | ticker | {ticker: weight}, price to price (the momentum sheets)."""
     if h == CASH or h is None:
         return 0.0
     if isinstance(h, str):
@@ -197,64 +221,106 @@ def atr_series(inst):
 
 
 # ---------------------------------------------------------------- the exit layer ---------------------
-def apply_exits(U, held, cfg):
-    """Stop-loss / time exits ON TOP of a single-name strategy: fills like real stop orders (intraday at the
-    stop, at the open when the day gaps through). cfg = {s: ""|"f7"|"a2"|"t10"..., t: int, cool: int}."""
+def apply_exits(U, held, cfg, PF, exits=None, entries=None):
+    """The EXIT LAYER on top of a single-name strategy - a stop (fixed / ATR / trailing) and a time exit - as RESTING ORDERS, in
+    THE ONE CONVENTION of the trade layer (2026-09-13): a position leaves ON the day of its fill, at the fill, for a reason, and
+    held[i] is the book at day i's close. The stop is placed from the ENTRY FILL (the strategy's own, else its price that day)
+    and is in force from the NEXT day, whatever the fill - a daily book cannot hold a same-day round trip, and the reader's own
+    stop speaks the same law. It fills at the level when the low touches it, at the open when the day opens through it. The time exit is judged at
+    the close (not profitable after N days) and fills at the next day's open. When the strategy's own exit falls on a stop's
+    day the FIRST FILL IN TIME wins: an exit at the open is the first print; a resting level (a reader's) against the stop's
+    level - the higher fills, being reached first on the way down; an exit at the close is the last, after any stop touched
+    during the day; at one price the strategy's own exit is the one named. Both write ONE channel, exits = {day: {px, why}},
+    why = "signal" (the strategy's own) | "stop" | "time". Cooldown: days after a stop or time exit before the same name may be
+    re-bought. cfg = {s: ""|"f7"|"a2"|"t10"..., t: int, cool: int}. Returns {held, exits, nStops, nTime, nWhip}."""
     dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
     s_, t_, cool = cfg["s"], cfg["t"], cfg["cool"]
-    heldX = [CASH] * N; fills = {}; lastStop = {}
-    cur = CASH; s0 = -1; E = None; hiC = None; stop = None
-    nStops = nTime = nWhip = 0
+    exits = exits or {}; entries = entries or {}
+    heldX = [CASH] * N; out = {}; lastStop = {}
+    st = {"cur": CASH, "s0": -1, "E": None, "hiC": None, "stop": None, "timeDue": False, "nStops": 0, "nTime": 0, "nWhip": 0}
     atr_cache = {}
+    PREF = {"signal": 0, "stop": 1, "time": 2}
+
     def atr_of(inst):
         k = inst["t"]
         if k not in atr_cache:
             atr_cache[k] = atr_series(inst)
         return atr_cache[k]
+
+    def bar(inst, i):
+        return (inst["o"][i] if inst.get("o") is not None else None, inst["l"][i] if inst.get("l") is not None else None, inst["px"][i])
+
+    def stop_cands(inst, i):                                       # (when, price, why): when 0 = at the open, 1 = a level touched during the day, 2 = at the close
+        stop = st["stop"]
+        if stop is None:
+            return []
+        o, l, c = bar(inst, i)
+        if stop.get("pct") is not None and st["hiC"] is not None:
+            stop["lvl"] = max(stop["lvl"], st["hiC"] * (1 - stop["pct"]))   # trailing: the peak close BEFORE this day less the distance
+        if o is not None and o <= stop["lvl"]:
+            return [(0, o, "stop")]
+        if l is not None and l <= stop["lvl"]:
+            return [(1, stop["lvl"], "stop")]
+        if l is None and c is not None and c <= stop["lvl"]:
+            return [(2, c, "stop")]
+        return []
+
+    def leave(i, cands):
+        when, px, why = min(cands, key=lambda cd: (cd[0], -cd[1], PREF[cd[2]]))   # the first fill in time; among levels the higher; at one price the strategy's own
+        out[i] = {"px": px, "why": why}
+        if why in ("stop", "time"):
+            st["nStops" if why == "stop" else "nTime"] += 1; lastStop[st["cur"]] = {"day": i, "fill": px}
+        st["cur"] = CASH; st["stop"] = None; st["timeDue"] = False
+
     for i in range(N):
         want = held[i] if isinstance(held[i], str) else CASH
         if want != CASH and lastStop.get(want) and i - lastStop[want]["day"] <= cool:
             want = CASH
-        if cur != CASH and want != cur:
-            cur = CASH
-        if cur == CASH and want != CASH:
+        cur = st["cur"]
+        if cur != CASH:
+            inst = INSTR[cur]; o, l, c = bar(inst, i)
+            cands = []
+            if st["timeDue"]:                                      # the time exit rests as a market-on-open order
+                fo = o if o is not None else c
+                if fo is not None:
+                    cands.append((0, fo, "time"))
+            else:
+                cands += stop_cands(inst, i)
+            if want != cur:                                        # the strategy leaves today (or switches), at its own fill
+                X = exits.get(i)
+                if X is not None:
+                    cands.append((2 if X["why"] == "time" else 0 if (o is not None and X["px"] == o) else 1, X["px"], X["why"]))
+                else:
+                    p = _pf(inst, PF, i)
+                    if p is not None:
+                        cands.append((0 if PF == "o" else 2, p, "signal"))
+            if cands:
+                leave(i, cands)
+                if want != CASH and lastStop.get(want) and i - lastStop[want]["day"] <= cool:
+                    want = CASH
+            else:
+                if t_ and (i - st["s0"] + 1) >= t_ and c is not None and st["E"] is not None and c <= st["E"]:
+                    st["timeDue"] = True                           # judged at this close: fills at the next open
+                if c is not None and (st["hiC"] is None or c > st["hiC"]):
+                    st["hiC"] = c
+        if st["cur"] == CASH and want != CASH:
             inst = INSTR.get(want)
-            cur = want; s0 = i; E = inst["o"][i] if (inst is not None and inst.get("o") is not None) else None; hiC = E; stop = None
+            E = entries.get(i) if entries.get(i) is not None else _pf(inst, PF, i)
+            st.update(cur=want, s0=i, E=E, hiC=E, stop=None, timeDue=False)
             ls = lastStop.get(want)
             if ls and E is not None and i - ls["day"] <= 21 and E > ls["fill"]:
-                nWhip += 1
+                st["nWhip"] += 1
             if E is not None and s_:
                 if s_[0] == "f":
-                    stop = {"lvl": E * (1 - float(s_[1:]) / 100)}
+                    st["stop"] = {"lvl": E * (1 - float(s_[1:]) / 100)}
                 elif s_[0] == "a":
                     a0 = atr_of(inst)[i - 1] if i > 0 else None
                     if a0 is not None:
-                        stop = {"lvl": E - float(s_[1:]) * a0}
+                        st["stop"] = {"lvl": E - float(s_[1:]) * a0}
                 elif s_[0] == "t":
-                    stop = {"pct": float(s_[1:]) / 100, "lvl": E * (1 - float(s_[1:]) / 100)}
-        if cur == CASH:
-            continue
-        heldX[i] = cur
-        inst = INSTR[cur]; o = inst["o"][i] if inst.get("o") is not None else None; l = inst["l"][i] if inst.get("l") is not None else None; c = inst["px"][i]
-        if stop is not None:
-            if stop.get("pct") is not None and hiC is not None:
-                stop["lvl"] = max(stop["lvl"], hiC * (1 - stop["pct"]))
-            F = None
-            if o is not None and o <= stop["lvl"]:
-                F = o
-            elif l is not None and l <= stop["lvl"]:
-                F = stop["lvl"]
-            elif l is None and c is not None and c <= stop["lvl"]:
-                F = c
-            if F is not None:
-                fills[i] = F; nStops += 1; lastStop[cur] = {"day": i, "fill": F}
-                cur = CASH; stop = None; continue
-        if t_ and (i - s0 + 1) >= t_ and c is not None and E is not None and c <= E:
-            nTime += 1; lastStop[cur] = {"day": i, "fill": c}
-            cur = CASH; stop = None; continue
-        if c is not None and (hiC is None or c > hiC):
-            hiC = c
-    return {"held": heldX, "fills": fills, "nStops": nStops, "nTime": nTime, "nWhip": nWhip}
+                    st["stop"] = {"pct": float(s_[1:]) / 100, "lvl": E * (1 - float(s_[1:]) / 100)}
+        heldX[i] = st["cur"]
+    return {"held": heldX, "exits": out, "nStops": st["nStops"], "nTime": st["nTime"], "nWhip": st["nWhip"]}
 
 
 # ---------------------------------------------------------------- decisions / backtest -----------------
@@ -332,26 +398,26 @@ def decisions(U, strat, cfg):
     return {"held": held, "fills": fills, "adds": adds, "buyF": buyF, "exits": exits, "entries": entries}
 
 
-def trade_legs(U, held, a, b, PF, fills, exits=None, entries=None):
+def trade_legs(U, held, a, b, PF, exits=None, entries=None):
+    """The legs of a single-name book over [a, b], in THE ONE CONVENTION (2026-09-13): a leg runs from its entry fill (the
+    strategy's own, else the price of its first day) to its exit fill on the day it left - the exits channel says the price and
+    WHY ("signal": the strategy's own exit, "stop", "time"); a day it left without a fill in the channel is priced at that day's
+    price, why "signal"; a leg still held at b ends AT b, marked at b's close, why "open"."""
     dates, INSTR = U["dates"], U["INSTR"]; legs = []; s0 = a
     for i in range(a + 1, b + 2):
         if i > b or held[i] != held[i - 1]:
             t = held[i - 1]
             if t != CASH:
-                s = INSTR.get(t); inP = entries[s0] if (entries and entries.get(s0) is not None) else _pf(s, PF, s0)   # a reader's own entry fill
-                stopF = fills.get(i - 1) if fills else None
-                exF = exits.get(i) if (exits and i <= b) else None    # a reader's own exit: ON day i, at its fill
-                isOpen = (i > b) and stopF is None
-                if exF is not None:
-                    outP = exF; outIdx = i; stopF = exF
-                elif stopF is not None:
-                    outP = stopF; outIdx = i - 1
-                elif isOpen:
-                    outP = (s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)) if s is not None else None; outIdx = b
+                s = INSTR.get(t); inP = entries[s0] if (entries and entries.get(s0) is not None) else _pf(s, PF, s0)
+                X = exits.get(i) if (exits and i <= b) else None
+                if X is not None:
+                    outP, outIdx, why = X["px"], i, X["why"]
+                elif i > b:
+                    outP = (s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)) if s is not None else None; outIdx = b; why = "open"
                 else:
-                    outP = _pf(s, PF, i); outIdx = i
+                    outP = _pf(s, PF, i); outIdx = i; why = "signal"
                 legs.append({"ticker": t, "inIdx": s0, "inDate": dates[s0], "inPrice": inP, "outIdx": outIdx, "outDate": dates[outIdx], "outPrice": outP,
-                             "ret": (outP / inP - 1) if (inP and outP and inP > 0) else None, "open": isOpen, "stopped": stopF is not None})
+                             "ret": (outP / inP - 1) if (inP and outP and inP > 0) else None, "why": why})
             s0 = i
     return legs
 
@@ -382,7 +448,7 @@ def basket_legs(U, held, a, b, PF, fills):
                 ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
                 short = bool(isinstance(held[st], dict) and (held[st].get(tk) or 0) < 0)   # bool(): ladder books hold numpy floats, and a numpy bool poisons json.dumps
                 legs.append({"ticker": tk, "inIdx": st, "inDate": dates[st], "inPrice": inP, "outIdx": b if isEnd else i, "outDate": dates[b if isEnd else i], "outPrice": outP,
-                             "ret": ret, "short": short, "retDir": (-ret if (short and ret is not None) else ret), "open": isEnd})
+                             "ret": ret, "short": short, "retDir": (-ret if (short and ret is not None) else ret), "why": ("open" if isEnd else "stop" if fillP is not None else "signal")})
                 del open_[tk]
         if cur is not None:
             for tk in cur:
@@ -700,16 +766,14 @@ def prep_signal(cfg, U):
         raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")
     exits = entries = None
     if _reader_spec(spec):
-        exits = {}; entries = {}
+        exits = {}; entries = {}                      # ONE CONVENTION with the exit layer: the day the position left, its fill and why (its own turn / break = "signal", its own stop, its own time stop)
         for rc in (r.get("rects") or {}).get(spec) or []:
             ba = cands[rc["a"]] if rc["a"] < len(cands) else None
-            if ba is not None and ba.get("di") is not None and ba.get("c") is not None and abs(rc["p0"] - ba["c"]) > 1e-9:
+            if ba is not None and ba.get("di") is not None:
                 entries[ba["di"]] = rc["p0"]
-            bar = cands[rc["b"]] if (not rc.get("open") and rc["b"] < len(cands)) else None
-            if bar is None or bar.get("di") is None or bar.get("c") is None:
-                continue
-            if abs(rc["p1"] - bar["c"]) > 1e-9:       # a fill away from the close (an exit at the close needs no override)
-                exits[bar["di"]] = rc["p1"]
+            bar = cands[rc["b"]] if (rc["why"] != "open" and rc["b"] < len(cands)) else None
+            if bar is not None and bar.get("di") is not None:
+                exits[bar["di"]] = {"px": rc["p1"], "why": rc["why"]}
     N = len(U["dates"]); sig = [None] * N
     for c, v in zip(cands, vals):
         if c.get("di") is None:                       # the FORMING bar (today, still trading): the engine consumes SETTLED sessions only — a backtest may never read a bar that is still changing (the chart may show it; the strategy layer must not)
@@ -754,23 +818,13 @@ def backtest(U, cfg):
     xOn = bool(xcfg["s"] or xcfg["t"]) and not basket
     D = decisions(U, strat, cfg)
     held = D["held"]; hFills, hAdds, hBuyF, hExits, hEntries = D["fills"], D["adds"], D["buyF"], D.get("exits"), D.get("entries")
-    fills = None; exit_ = None
-    if xOn:
-        X = apply_exits(U, held, xcfg); held = X["held"]; fills = X["fills"]; exit_ = {"stops": X["nStops"], "time": X["nTime"], "whip": X["nWhip"]}
     PF = "px" if ((cfg["strategy"] == "signal" and (cfg.get("signalExec") == "close" or _reader_spec(cfg.get("spec")))) or strat.get("fillClose")) else "o"
+    exit_ = None
+    if xOn:                                                      # the exit layer writes into the SAME channel as the strategy's own fills: one convention, one reader of it below
+        X = apply_exits(U, held, xcfg, PF, hExits, hEntries); held = X["held"]; hExits = X["exits"]; exit_ = {"stops": X["nStops"], "time": X["nTime"], "whip": X["nWhip"]}
     eq = [1.0] * N
     for i in range(a + 1, b + 1):
-        fresh = isinstance(held[i - 1], str) and held[i - 1] != CASH and (i - 1 == 0 or held[i - 2] != held[i - 1])   # the position was opened ON day i-1
-        if (hExits or hEntries) and isinstance(held[i - 1], str) and held[i - 1] != CASH and ((hExits and hExits.get(i) is not None) or (fresh and hEntries and hEntries.get(i - 1) is not None)):
-            s = INSTR.get(held[i - 1])                             # A READER'S OWN FILLS (2026-09-13): bought ON day i-1 at its entry fill, and/or left ON day i at its exit fill - the step runs fill to fill, not price to price
-            pa = hEntries[i - 1] if (fresh and hEntries and hEntries.get(i - 1) is not None) else _pf(s, PF, i - 1)
-            pb = hExits[i] if (hExits and hExits.get(i) is not None) else _pf(s, PF, i)
-            r = (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0
-        elif fills and fills.get(i - 1) is not None and isinstance(held[i - 1], str) and held[i - 1] != CASH:
-            s = INSTR.get(held[i - 1]); pa = _pf(s, PF, i - 1)
-            r = (fills[i - 1] / pa - 1) if (pa is not None and pa > 0) else 0.0
-        else:
-            r = hold_ret(INSTR, held[i - 1], i, PF, hFills.get(i) if hFills else None)
+        r = sum(w * rr for w, rr in step_parts(INSTR, held, i, PF, hFills, hExits, hEntries).values())   # THE ONE STEP: the same computation the ledger attributes
         if hBuyF and hBuyF.get(i):
             for tk, trs in hBuyF[i].items():
                 s2 = INSTR.get(tk); pc = _pf(s2, PF, i)
@@ -799,8 +853,8 @@ def backtest(U, cfg):
     if basket:
         legs = basket_legs(U, held, a, b, PF, hFills)
     else:
-        legs = trade_legs(U, held, a, b, PF, fills, hExits, hEntries)
-    return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "fills": hFills, "adds": hAdds, "buyF": hBuyF, "dd": drawdown_tracks(eq, a, b),
+        legs = trade_legs(U, held, a, b, PF, hExits, hEntries)
+    return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "fills": hFills, "exits": hExits, "entries": hEntries, "adds": hAdds, "buyF": hBuyF, "dd": drawdown_tracks(eq, a, b),
             "ddBench": drawdown_tracks(spyEq, a0, b) if a0 is not None else None, "legs": legs, "exit": exit_, "basket": basket, "a": a, "b": b, "benchStart": a0}
 
 
@@ -829,15 +883,8 @@ def ledger(U, bt):
                 for k in ks:
                     if legs[k]["inIdx"] < i <= legs[k]["outIdx"]:
                         pnl[k] += c2; break
-        h = held[i - 1]
-        if not isinstance(h, dict):
-            continue
-        for tk, w in h.items():
-            s = INSTR.get(tk); pa = _pf(s, PF, i - 1)
-            pb = bt["fills"][i][tk] if (bt.get("fills") and bt["fills"].get(i) is not None and bt["fills"][i].get(tk) is not None) else _pf(s, PF, i)
-            if not (pa is not None and pa > 0) or pb is None:
-                continue
-            c = base * w * (pb / pa - 1)
+        for tk, (w, rr) in step_parts(INSTR, held, i, PF, bt.get("fills"), bt.get("exits"), bt.get("entries")).items():   # THE ONE STEP, attributed: a single name reconciles like a basket
+            c = base * w * rr
             ks = byTk.get(tk)
             if not ks:
                 continue
@@ -869,18 +916,18 @@ def ledger(U, bt):
         wIn = _wt(L["inIdx"], L["ticker"])
         ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "date": L["inDate"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried")),
                    "w": wIn, "cost": wIn * eq[L["inIdx"]], "short": bool(L.get("short"))})
-        if not L["open"]:
+        if L["why"] != "open":
             ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "date": L["outDate"], "price": L["outPrice"], "leg": k,
                        "ret": (L.get("retDir") if L.get("retDir") is not None else L["ret"]), "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
     ev.sort(key=lambda x: (-x["idx"], 0 if x["kind"] == "sell" else 1, x["tk"]))   # newest first; sells before buys on a day; then ticker
     realized = 0.0; openPnl = 0.0
     for k, L in enumerate(legs):
-        if L["open"]:
+        if L["why"] == "open":
             openPnl += pnl[k]
         else:
             realized += pnl[k]
     curve = eq[bt["b"]] - eq[bt["a"]]
-    return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, "nLegs": len(legs), "nOpen": sum(1 for L in legs if L["open"])}
+    return {"ev": ev, "pnl": pnl, "realized": realized, "openPnl": openPnl, "curve": curve, "resid": realized + openPnl - curve, "nLegs": len(legs), "nOpen": sum(1 for L in legs if L["why"] == "open")}
 
 
 def _same_hold(a, b):
@@ -1012,3 +1059,100 @@ def run(cfg):
     chk = check_strategy(U, strat, cfg, decisions(U, strat, cfg)["held"])
     return {"bt": bt, "ledger": led, "check": chk, "warmup": cfg["warmup"], "a": cfg["a"], "b": cfg["b"], "label": strat.get("label"),
             "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
+
+
+# ---------------------------------------------------------------- selftest ------------------------------
+def _rig_universe(px, o, h, l):
+    N = len(px); rec = {"t": "X", "px": list(px), "o": list(o), "h": list(h), "l": list(l)}
+    return {"dates": ["d%02d" % i for i in range(N)], "stocks": [rec], "INSTR": {"X": rec}, "spy": None, "kind": "rig", "floor": 0.0}
+
+
+def _selftest():
+    """THE ONE CONVENTION OF THE TRADE LAYER (2026-09-13), by construction: a position leaves on the day of its fill, at the fill,
+    for a reason - the exit layer's stops and time exits, a reader's own resting exits and the window's end all speak it; the
+    equity steps fill to fill with no phantom close on a stop's day; the first fill in time wins a day; an open leg ends at the
+    window's end."""
+    fails = []
+
+    def chk(name, cond, detail=""):
+        if not cond:
+            fails.append(name + (": " + str(detail) if detail else ""))
+    px = [100, 100, 100, 110, 120, 100, 104, 108, 100, 100, 100, 100]
+    o_ = [100, 100, 100, 105, 118, 100, 102, 106, 100, 100, 100, 100]
+    h_ = [100, 100, 100, 112, 121, 100, 105, 109, 100, 100, 100, 100]
+    l_ = [100, 100, 100, 104, 90, 100, 101, 100, 100, 100, 100, 100]
+    N = len(px); U = _rig_universe(px, o_, h_, l_)
+    days = lambda ds: ["X" if i in ds else CASH for i in range(N)]
+    keys = []
+
+    def strat(W, fill_close=True, exits=None, entries=None):     # the rig strategy's decisions ARE the wanted book; decisions() lags a next-open strategy by one day, so its fn answers for the day after
+        key = "_rig%d" % len(keys); keys.append(key)
+        fn = (lambda i: W[i] if 0 <= i < N else CASH) if fill_close else (lambda i: W[i + 1] if 0 <= i + 1 < N else CASH)
+        STRATEGIES[key] = {"key": key, "label": key, "prep": lambda cfg, U2: Decide(fn, exits=exits, entries=entries), "fillClose": fill_close}
+        return key
+
+    def run_(key, a=0, b=N - 1, s="", t=0, cool=0):
+        return backtest(U, {"strategy": key, "W": 5, "a": a, "b": b, "momN": 20, "momVol": True, "exitStop": s, "exitTime": t, "exitCool": cool, "ticker": "", "spec": "", "signalExec": "open"})
+    L = lambda bt: [(x["inIdx"], x["outIdx"], round(x["inPrice"], 4), round(x["outPrice"], 4), x["why"]) for x in bt["legs"]]
+    near = lambda a2, b2: abs(a2 - b2) < 1e-9
+    # A: a fixed 7 % stop from the entry fill (100 -> 93); day 4 lows to 90 with the open above the stop: filled AT 93 ON day 4 - the book is flat at day 4's close, the equity steps 110 -> 93 (no phantom 120), the leg says stop; the strategy still wants the name, so it re-enters the next day (cool 0) and leaves by its own rule at day 7's close
+    btA = run_(strat(days({2, 3, 4, 5, 6})), s="f7")
+    chk("stop: fills on its own day at the level, the leg says stop, the book is flat that day", L(btA) == [(2, 4, 100, 93, "stop"), (5, 7, 100, 108, "signal")] and btA["held"][4] == CASH and btA["exit"]["stops"] == 1, L(btA))
+    chk("stop: the equity steps to the fill, never through the close the position did not see", near(btA["eq"][3], 1.1) and near(btA["eq"][4], 1.1 * 93 / 110) and near(btA["eq"][5], 1.1 * 93 / 110) and near(btA["eq"][7], 1.1 * 93 / 110 * 1.08), btA["eq"][:8])
+    ledA = ledger(U, btA)
+    chk("the ledger reconciles a single name's legs to the curve: -7 % on the stopped leg, +8 % x 0.93 on the second, no residual", abs(ledA["resid"]) < 1e-9 and near(ledA["pnl"][0], 1.1 * 93 / 110 - 1.0) and near(ledA["pnl"][1], 1.1 * 93 / 110 * 0.08), (ledA["resid"], ledA["pnl"]))
+    btA5 = run_(strat(days({2, 3, 4, 5, 6})), s="f7", cool=5)
+    chk("cooldown counts from the fill day: cool 5 blocks days 4..9, the strategy's wish on 5 and 6 buys nothing", L(btA5) == [(2, 4, 100, 93, "stop")], L(btA5))
+    btA1 = run_(strat(days({2, 3, 4, 5, 6, 7})), s="f7", cool=1)
+    chk("cool 1: day 5 blocked, re-entry on day 6", L(btA1) == [(2, 4, 100, 93, "stop"), (6, 8, 104, 100, "signal")], L(btA1))
+    # B: the day opens through the stop: filled at the open
+    U2 = _rig_universe(px, [100, 100, 100, 105, 88, 100, 102, 106, 100, 100, 100, 100], h_, l_)
+    btB = backtest(U2, {"strategy": keys[0], "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True, "exitStop": "f7", "exitTime": 0, "exitCool": 5, "ticker": "", "spec": "", "signalExec": "open"})
+    chk("a gap through the stop fills at the open", L(btB) == [(2, 4, 100, 88, "stop")], L(btB))
+    # C: the reader's own exit falls the day AFTER the stop: the stop took the position on day 4, the reader's day-5 fill never happens
+    btC = run_(strat(days({2, 3, 4}), exits={5: {"px": 99, "why": "signal"}}), s="f7")
+    chk("a reader's exit the day after a stop: the stop's fill stands, the reader's is never used, the equity is flat after", L(btC) == [(2, 4, 100, 93, "stop")] and near(btC["eq"][5], 1.1 * 93 / 110), L(btC))
+    # D: the same day, two resting levels - the higher fills first on the way down
+    btD1 = run_(strat(days({2, 3}), exits={4: {"px": 95, "why": "signal"}}), s="f7")
+    btD2 = run_(strat(days({2, 3}), exits={4: {"px": 95, "why": "signal"}}), s="f3")
+    chk("same day, the reader's level 95 above the stop's 93: the reader's exit fills", L(btD1) == [(2, 4, 100, 95, "signal")], L(btD1))
+    chk("same day, the stop's 97 above the reader's 95: the stop fills", L(btD2) == [(2, 4, 100, 97, "stop")], L(btD2))
+    # E: an exit at the close is the last print of the day - a stop touched during the day comes first; an exit at the open is the first print and beats it
+    btE1 = run_(strat(days({2, 3}), exits={4: {"px": 120, "why": "time"}}), s="f7")
+    chk("a reader's time exit at the close against a stop touched intraday: the stop, at 93", L(btE1) == [(2, 4, 100, 93, "stop")], L(btE1))
+    btE2 = run_(strat(days({2, 3})), s="f7")
+    chk("a close-executed strategy's own exit against a stop touched intraday: the stop, at 93", L(btE2) == [(2, 4, 100, 93, "stop")], L(btE2))
+    btE3 = run_(strat(days({2, 3}), fill_close=False), s="f7")
+    chk("a next-open strategy's own exit at the open beats a stop touched later that day: signal, at the open 118", L(btE3) == [(2, 4, 100, 118, "signal")], L(btE3))
+    btE4 = backtest(U2, {"strategy": keys[-1], "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True, "exitStop": "f7", "exitTime": 0, "exitCool": 0, "ticker": "", "spec": "", "signalExec": "open"})
+    chk("both at the open (a gap through the stop on the strategy's own exit day): one price 88, named the strategy's own", L(btE4) == [(2, 4, 100, 88, "signal")], L(btE4))
+    # F: the time exit - judged at the close (not above the entry after N days), filled at the NEXT OPEN, why time; for a close-executed strategy too
+    btF = run_(strat(days(set(range(2, 9)))), t=2, cool=10)
+    chk("time exit: judged at day 5's close (100 <= 100 after 2 days), filled at day 6's open 102, why time", L(btF) == [(2, 6, 100, 102, "time")] and btF["exit"]["time"] == 1 and near(btF["eq"][6], 1.02), L(btF))
+    # G: a leg still held at a window end in the PAST ends AT the window's end, marked at that close
+    btG = run_(strat(days(set(range(2, 12)))), b=6)
+    chk("an open leg ends at the window's end (day 6), not at the data's end", L(btG) == [(2, 6, 100, 104, "open")], L(btG))
+    # H: the stop is placed from the READER'S ENTRY FILL (96, its level), not the close: 96 x 0.93 = 89.28 is never touched (day 4's low 90)
+    btH = run_(strat(days({2, 3, 4, 5, 6}), entries={2: 96}), s="f7")
+    chk("the stop from the reader's entry fill: 89.28 never touched, the leg runs to its own exit from 96", L(btH) == [(2, 7, 96, 108, "signal")] and near(btH["eq"][3], 110 / 96), L(btH))
+    # I: the stop is in force from the day AFTER the entry, whatever the fill (a daily book holds no same-day round trip): bought at day 2's open with day 2's low at 92, the 93 stop waits for day 4
+    U3 = _rig_universe(px, o_, h_, [100, 100, 92, 104, 90, 100, 101, 100, 100, 100, 100, 100])
+    btI = backtest(U3, {"strategy": strat(days({2, 3, 4}), fill_close=False), "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True, "exitStop": "f7", "exitTime": 0, "exitCool": 5, "ticker": "", "spec": "", "signalExec": "open"})
+    chk("the stop is in force from the day after the entry: day 2's low 92 does not fill the 93 stop placed that day; day 4's 90 does", L(btI) == [(2, 4, 100, 93, "stop")], L(btI))
+    # J: the reader's own channel with no exit layer - fill to fill, why as the reader said
+    btJ = run_(strat(days({2, 3, 4}), exits={5: {"px": 99, "why": "signal"}}, entries={2: 96}))
+    chk("a reader's own fills, no exit layer: in at 96, out at 99, why signal", L(btJ) == [(2, 5, 96, 99, "signal")] and near(btJ["eq"][5], 99 / 96), L(btJ))
+    # K: the channel and the book agree - every fill day is a transition of the exit layer's held
+    X = apply_exits(U, days({2, 3, 4, 5, 6}), {"s": "f7", "t": 0, "cool": 0}, "px")
+    chk("every day in the channel is a day the book changed", all(X["held"][i] == CASH and X["held"][i - 1] != CASH for i in X["exits"]) and sorted(X["exits"]) == [4, 7], (X["exits"], X["held"]))
+    for k in keys:
+        STRATEGIES.pop(k, None)
+    if fails:
+        raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
+    print("strategy selftest OK: the trade layer's one convention - %d checks" % 18)
+
+
+if __name__ == "__main__":
+    import sys
+    if "--selftest" in sys.argv:
+        _selftest()
