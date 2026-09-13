@@ -168,12 +168,13 @@ def step_parts(INSTR, held, i, PF, hFills=None, hExits=None, hEntries=None):
     h = held[i - 1]
     if h == CASH or h is None:
         return {}
-    if isinstance(h, str):
-        s = INSTR.get(h); fresh = (i - 1 == 0) or held[i - 2] != h
+    one, w = _one_name(h, channels=bool(hExits or hEntries))
+    if one is not None:                                          # one name, long or short: the side is the sign of the weight (a short gains when the price falls)
+        s = INSTR.get(one); fresh = (i - 1 == 0) or held[i - 2] != h
         pa = hEntries[i - 1] if (fresh and hEntries and hEntries.get(i - 1) is not None) else _pf(s, PF, i - 1)
         X = hExits.get(i) if (hExits and held[i] != h) else None
         pb = X["px"] if X is not None else _pf(s, PF, i)
-        return {h: (1.0, (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0)}
+        return {one: (w, (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0)}
     fd = hFills.get(i) if hFills else None
     out = {}
     for tk, w in h.items():
@@ -220,6 +221,19 @@ def atr_series(inst):
     return out
 
 
+# ---------------------------------------------------------------- the one-name book ------------------
+def _one_name(h, channels=True):
+    """A ONE-NAME BOOK (2026-09-14): a single-name strategy holds a ticker string (long) or {ticker: w} with the side in the sign
+    of w (a reader short). Returns (name, w) or (None, 0) for cash / a basket. With channels=False a one-name dict book is not
+    taken as single (the baskets' price-to-price step)."""
+    if isinstance(h, str) and h != CASH:
+        return h, 1.0
+    if channels and isinstance(h, dict) and len(h) == 1:
+        tk = next(iter(h))
+        return tk, float(h[tk])
+    return None, 0.0
+
+
 # ---------------------------------------------------------------- the exit layer ---------------------
 def apply_exits(U, held, cfg, PF, exits=None, entries=None):
     """The EXIT LAYER on top of a single-name strategy - a stop (fixed / ATR / trailing) and a time exit - as RESTING ORDERS, in
@@ -232,12 +246,14 @@ def apply_exits(U, held, cfg, PF, exits=None, entries=None):
     level - the higher fills, being reached first on the way down; an exit at the close is the last, after any stop touched
     during the day; at one price the strategy's own exit is the one named. Both write ONE channel, exits = {day: {px, why}},
     why = "signal" (the strategy's own) | "stop" | "time". Cooldown: days after a stop or time exit before the same name may be
-    re-bought. cfg = {s: ""|"f7"|"a2"|"t10"..., t: int, cool: int}. Returns {held, exits, nStops, nTime, nWhip}."""
+    re-taken. A ONE-NAME BOOK may be short ({name: -1}, a reader's side, 2026-09-14): everything mirrors - the stop above, from
+    the trough close, the high touching it, the lower of two levels first on the way up, the time exit on "not below the entry".
+    cfg = {s: ""|"f7"|"a2"|"t10"..., t: int, cool: int}. Returns {held, exits, nStops, nTime, nWhip}."""
     dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
     s_, t_, cool = cfg["s"], cfg["t"], cfg["cool"]
     exits = exits or {}; entries = entries or {}
     heldX = [CASH] * N; out = {}; lastStop = {}
-    st = {"cur": CASH, "s0": -1, "E": None, "hiC": None, "stop": None, "timeDue": False, "nStops": 0, "nTime": 0, "nWhip": 0}
+    st = {"cur": CASH, "name": None, "sd": 1, "s0": -1, "E": None, "hiC": None, "stop": None, "timeDue": False, "nStops": 0, "nTime": 0, "nWhip": 0}   # hiC = the best close since the entry: the peak for a long, the trough for a short
     atr_cache = {}
     PREF = {"signal": 0, "stop": 1, "time": 2}
 
@@ -248,37 +264,46 @@ def apply_exits(U, held, cfg, PF, exits=None, entries=None):
         return atr_cache[k]
 
     def bar(inst, i):
-        return (inst["o"][i] if inst.get("o") is not None else None, inst["l"][i] if inst.get("l") is not None else None, inst["px"][i])
+        return (inst["o"][i] if inst.get("o") is not None else None, inst["h"][i] if inst.get("h") is not None else None, inst["l"][i] if inst.get("l") is not None else None, inst["px"][i])
 
-    def stop_cands(inst, i):                                       # (when, price, why): when 0 = at the open, 1 = a level touched during the day, 2 = at the close
-        stop = st["stop"]
+    def stop_cands(inst, i):                                       # (when, price, why): when 0 = at the open, 1 = a level touched during the day, 2 = at the close; mirrored for a short (the level above, the high touching it)
+        stop = st["stop"]; sd = st["sd"]
         if stop is None:
             return []
-        o, l, c = bar(inst, i)
+        o, h, l, c = bar(inst, i)
         if stop.get("pct") is not None and st["hiC"] is not None:
-            stop["lvl"] = max(stop["lvl"], st["hiC"] * (1 - stop["pct"]))   # trailing: the peak close BEFORE this day less the distance
-        if o is not None and o <= stop["lvl"]:
+            stop["lvl"] = (max(stop["lvl"], st["hiC"] * (1 - stop["pct"])) if sd > 0 else min(stop["lvl"], st["hiC"] * (1 + stop["pct"])))   # trailing: the best close BEFORE this day less (long) / plus (short) the distance
+        x = l if sd > 0 else h
+        hit = (lambda v: v <= stop["lvl"]) if sd > 0 else (lambda v: v >= stop["lvl"])
+        if o is not None and hit(o):
             return [(0, o, "stop")]
-        if l is not None and l <= stop["lvl"]:
+        if x is not None and hit(x):
             return [(1, stop["lvl"], "stop")]
-        if l is None and c is not None and c <= stop["lvl"]:
+        if x is None and c is not None and hit(c):
             return [(2, c, "stop")]
         return []
 
     def leave(i, cands):
-        when, px, why = min(cands, key=lambda cd: (cd[0], -cd[1], PREF[cd[2]]))   # the first fill in time; among levels the higher; at one price the strategy's own
+        sd = st["sd"]
+        when, px, why = min(cands, key=lambda cd: (cd[0], -cd[1] * sd, PREF[cd[2]]))   # the first fill in time; among levels the one reached first (the higher on the way down, the lower on the way up); at one price the strategy's own
         out[i] = {"px": px, "why": why}
         if why in ("stop", "time"):
-            st["nStops" if why == "stop" else "nTime"] += 1; lastStop[st["cur"]] = {"day": i, "fill": px}
-        st["cur"] = CASH; st["stop"] = None; st["timeDue"] = False
+            st["nStops" if why == "stop" else "nTime"] += 1; lastStop[st["name"]] = {"day": i, "fill": px, "sd": sd}
+        st["cur"] = CASH; st["name"] = None; st["stop"] = None; st["timeDue"] = False
+
+    def wanted(i):
+        nm, w = _one_name(held[i])
+        if nm is None:
+            return CASH, None, 1
+        if lastStop.get(nm) and i - lastStop[nm]["day"] <= cool:   # the cooldown: days after a stop or time exit before the same name may be taken again, either side
+            return CASH, None, 1
+        return held[i], nm, (1 if w > 0 else -1)
 
     for i in range(N):
-        want = held[i] if isinstance(held[i], str) else CASH
-        if want != CASH and lastStop.get(want) and i - lastStop[want]["day"] <= cool:
-            want = CASH
+        want, wname, wsd = wanted(i)
         cur = st["cur"]
         if cur != CASH:
-            inst = INSTR[cur]; o, l, c = bar(inst, i)
+            inst = INSTR[st["name"]]; sd = st["sd"]; o, h, l, c = bar(inst, i)
             cands = []
             if st["timeDue"]:                                      # the time exit rests as a market-on-open order
                 fo = o if o is not None else c
@@ -296,29 +321,28 @@ def apply_exits(U, held, cfg, PF, exits=None, entries=None):
                         cands.append((0 if PF == "o" else 2, p, "signal"))
             if cands:
                 leave(i, cands)
-                if want != CASH and lastStop.get(want) and i - lastStop[want]["day"] <= cool:
-                    want = CASH
+                want, wname, wsd = wanted(i)                       # the cooldown counts from this fill
             else:
-                if t_ and (i - st["s0"] + 1) >= t_ and c is not None and st["E"] is not None and c <= st["E"]:
-                    st["timeDue"] = True                           # judged at this close: fills at the next open
-                if c is not None and (st["hiC"] is None or c > st["hiC"]):
+                if t_ and (i - st["s0"] + 1) >= t_ and c is not None and st["E"] is not None and ((c <= st["E"]) if sd > 0 else (c >= st["E"])):
+                    st["timeDue"] = True                           # judged at this close (not profitable after N days): fills at the next open
+                if c is not None and (st["hiC"] is None or ((c > st["hiC"]) if sd > 0 else (c < st["hiC"]))):
                     st["hiC"] = c
         if st["cur"] == CASH and want != CASH:
-            inst = INSTR.get(want)
+            inst = INSTR.get(wname); sd = wsd
             E = entries.get(i) if entries.get(i) is not None else _pf(inst, PF, i)
-            st.update(cur=want, s0=i, E=E, hiC=E, stop=None, timeDue=False)
-            ls = lastStop.get(want)
-            if ls and E is not None and i - ls["day"] <= 21 and E > ls["fill"]:
-                st["nWhip"] += 1
+            st.update(cur=want, name=wname, sd=sd, s0=i, E=E, hiC=E, stop=None, timeDue=False)
+            ls = lastStop.get(wname)
+            if ls and E is not None and i - ls["day"] <= 21 and ((E > ls["fill"]) if sd > 0 else (E < ls["fill"])):
+                st["nWhip"] += 1                                   # re-taken worse within a month of the stop
             if E is not None and s_:
                 if s_[0] == "f":
-                    st["stop"] = {"lvl": E * (1 - float(s_[1:]) / 100)}
+                    st["stop"] = {"lvl": E * (1 - sd * float(s_[1:]) / 100)}
                 elif s_[0] == "a":
                     a0 = atr_of(inst)[i - 1] if i > 0 else None
                     if a0 is not None:
-                        st["stop"] = {"lvl": E - float(s_[1:]) * a0}
+                        st["stop"] = {"lvl": E - sd * float(s_[1:]) * a0}
                 elif s_[0] == "t":
-                    st["stop"] = {"pct": float(s_[1:]) / 100, "lvl": E * (1 - float(s_[1:]) / 100)}
+                    st["stop"] = {"pct": float(s_[1:]) / 100, "lvl": E * (1 - sd * float(s_[1:]) / 100)}
         heldX[i] = st["cur"]
     return {"held": heldX, "exits": out, "nStops": st["nStops"], "nTime": st["nTime"], "nWhip": st["nWhip"]}
 
@@ -406,8 +430,9 @@ def trade_legs(U, held, a, b, PF, exits=None, entries=None):
     dates, INSTR = U["dates"], U["INSTR"]; legs = []; s0 = a
     for i in range(a + 1, b + 2):
         if i > b or held[i] != held[i - 1]:
-            t = held[i - 1]
-            if t != CASH:
+            t, w = _one_name(held[i - 1])
+            if t is not None:
+                short = w < 0
                 s = INSTR.get(t); inP = entries[s0] if (entries and entries.get(s0) is not None) else _pf(s, PF, s0)
                 X = exits.get(i) if (exits and i <= b) else None
                 if X is not None:
@@ -416,8 +441,9 @@ def trade_legs(U, held, a, b, PF, exits=None, entries=None):
                     outP = (s["px"][b] if s["px"][b] is not None else _pf(s, PF, b)) if s is not None else None; outIdx = b; why = "open"
                 else:
                     outP = _pf(s, PF, i); outIdx = i; why = "signal"
+                ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
                 legs.append({"ticker": t, "inIdx": s0, "inDate": dates[s0], "inPrice": inP, "outIdx": outIdx, "outDate": dates[outIdx], "outPrice": outP,
-                             "ret": (outP / inP - 1) if (inP and outP and inP > 0) else None, "why": why})
+                             "ret": ret, "why": why, "short": short, "retDir": (-ret if (short and ret is not None) else ret)})
             s0 = i
     return legs
 
@@ -779,7 +805,10 @@ def prep_signal(cfg, U):
         if c.get("di") is None:                       # the FORMING bar (today, still trading): the engine consumes SETTLED sessions only — a backtest may never read a bar that is still changing (the chart may show it; the strategy layer must not)
             continue
         sig[c["di"]] = v
-    return Decide(lambda i: tk if (0 <= i < N and sig[i] is not None and sig[i] > 0) else CASH, exits=exits, entries=entries)
+    def decide(i):                                    # the reader's POSITION (2026-09-14): +1 = the name long, -1 = the name short (a one-name book with weight -1), 0 = cash
+        v = sig[i] if 0 <= i < N else None
+        return CASH if (v is None or v == 0) else (tk if v > 0 else {tk: -1.0})
+    return Decide(decide, exits=exits, entries=entries)
 
 
 STRATEGIES = {
@@ -1145,11 +1174,33 @@ def _selftest():
     # K: the channel and the book agree - every fill day is a transition of the exit layer's held
     X = apply_exits(U, days({2, 3, 4, 5, 6}), {"s": "f7", "t": 0, "cool": 0}, "px")
     chk("every day in the channel is a day the book changed", all(X["held"][i] == CASH and X["held"][i - 1] != CASH for i in X["exits"]) and sorted(X["exits"]) == [4, 7], (X["exits"], X["held"]))
+    # THE SHORT SIDE (2026-09-14): a one-name book {X: -1} steps fill to fill with the sign flipped, the legs say short, the exit layer mirrors
+    SH = {"X": -1.0}
+    def book(ds_long, ds_short):
+        return ["X" if i in ds_long else SH if i in ds_short else CASH for i in range(N)]
+    btS1 = run_(strat(book(set(), {2, 3, 4}), exits={5: {"px": 90, "why": "signal"}}, entries={2: 96}))
+    eqS1 = (1 - (110 / 96 - 1)) * (1 - (120 / 110 - 1)) * (1 - (90 / 120 - 1))
+    chk("a short leg, fill to fill: in at 96, out at 90, the leg says short with the gain as retDir, the equity steps with the sign flipped",
+        [(x["inIdx"], x["outIdx"], x["inPrice"], x["outPrice"], x["why"], x["short"], round(x["retDir"], 6)) for x in btS1["legs"]] == [(2, 5, 96, 90, "signal", True, round(-(90 / 96 - 1), 6))] and near(btS1["eq"][5], eqS1) and abs(ledger(U, btS1)["resid"]) < 1e-9, (L(btS1), btS1["eq"][:6]))
+    btS2 = run_(strat(book({2, 3, 4}, {5, 6, 7}), exits={5: {"px": 105, "why": "signal"}}, entries={2: 100, 5: 105}))
+    chk("the flip day: the long leaves at 105 on day 5 and the short opens there the same day - two legs, one price, the equity through the fill",
+        L(btS2) == [(2, 5, 100, 105, "signal"), (5, 8, 105, 100, "signal")] and [x["short"] for x in btS2["legs"]] == [False, True] and near(btS2["eq"][5], 1.2 * 105 / 120) and near(btS2["eq"][6], 1.2 * 105 / 120 * (1 - (104 / 105 - 1))) and abs(ledger(U, btS2)["resid"]) < 1e-9, (L(btS2), btS2["eq"][:9]))
+    U4 = _rig_universe(px, [100, 100, 100, 105, 118, 100, 102, 106, 100, 100, 100, 100], [100, 100, 100, 112, 121, 100, 105, 109, 100, 100, 100, 100], l_)
+    btS3 = backtest(U4, {"strategy": strat(book(set(), {2, 3, 4, 5, 6})), "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True, "exitStop": "f7", "exitTime": 0, "exitCool": 5, "ticker": "", "spec": "", "signalExec": "open"})
+    chk("a short's fixed stop sits above (107 from 100): day 3's high 112 touches it with the open 105 below - filled AT 107, why stop, the leg a loss",
+        L(btS3) == [(2, 3, 100, 107, "stop")] and btS3["legs"][0]["short"] and near(btS3["legs"][0]["retDir"], -0.07) and btS3["exit"]["stops"] == 1, L(btS3))
+    btS4 = run_(strat(book(set(), set(range(2, 9)))), t=2, cool=10)
+    chk("a short's time exit: not below the entry after 2 days (110 >= 100 at day 3's close), filled at day 4's open 118, why time", L(btS4) == [(2, 4, 100, 118, "time")] and btS4["exit"]["time"] == 1, L(btS4))
+    btS5a = run_(strat(book(set(), {2}), exits={3: {"px": 104, "why": "signal"}}), s="f7")
+    btS5b = run_(strat(book(set(), {2}), exits={3: {"px": 108, "why": "signal"}}), s="f6")
+    btS5c = run_(strat(book(set(), {2}), exits={3: {"px": 104, "why": "signal"}}), s="f3")
+    chk("same day, a short's resting exit against its stop above - the LOWER fills first on the way up: the reader's 104 beats the stop's 107; the stop's 106 beats the reader's 108; a stop the day opens through (103 under the 105 open) fills at the open, the first print",
+        L(btS5a) == [(2, 3, 100, 104, "signal")] and L(btS5b) == [(2, 3, 100, 106, "stop")] and L(btS5c) == [(2, 3, 100, 105, "stop")], (L(btS5a), L(btS5b), L(btS5c)))
     for k in keys:
         STRATEGIES.pop(k, None)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the trade layer's one convention - %d checks" % 18)
+    print("strategy selftest OK: the trade layer's one convention, both sides - %d checks" % 23)
 
 
 if __name__ == "__main__":
