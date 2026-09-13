@@ -783,22 +783,25 @@ def backtest(U, cfg):
     for i in range(b + 1, N):
         eq[i] = eq[b]
     spyEq = [None] * N
+    # listed after the window's first day has no price at `a`; the line is normalised at the first priced day in the window instead
+    # of being dropped whole, and its drawdown runs from there
     if cfg["strategy"] == "signal":
         s = INSTR.get(cfg.get("ticker") or "")
-        if s is not None and s.get(PF) is not None and s[PF][a] is not None and s[PF][a] > 0:
-            for i in range(a, b + 1):
-                spyEq[i] = (s[PF][i] / s[PF][a]) if s[PF][i] is not None else None
+        ser = s.get(PF) if s is not None else None
     elif U["spy"] is not None:
-        so = U["spy"]["o"]
-        if so[a] is not None and so[a] > 0:
-            for i in range(a, b + 1):
-                spyEq[i] = (so[i] / so[a]) if so[i] is not None else None
+        ser = U["spy"]["o"]
+    else:
+        ser = None
+    a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
+    if a0 is not None:
+        for i in range(a0, b + 1):
+            spyEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
     if basket:
         legs = basket_legs(U, held, a, b, PF, hFills)
     else:
         legs = trade_legs(U, held, a, b, PF, fills, hExits, hEntries)
     return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "fills": hFills, "adds": hAdds, "buyF": hBuyF, "dd": drawdown_tracks(eq, a, b),
-            "ddBench": drawdown_tracks(spyEq, a, b) if spyEq[a] is not None else None, "legs": legs, "exit": exit_, "basket": basket, "a": a, "b": b}
+            "ddBench": drawdown_tracks(spyEq, a0, b) if a0 is not None else None, "legs": legs, "exit": exit_, "basket": basket, "a": a, "b": b, "benchStart": a0}
 
 
 def ledger(U, bt):
