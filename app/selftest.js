@@ -1979,7 +1979,7 @@
 
   // trade rectangle, whatever drew it - two reader chips and the Signal test's own trades make three rows; the colour follows the
   // sign; the intensity is relative to each source's largest trade on screen, never below half.
-  await step("trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade", async () => {
+  await step("trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", async () => {
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
     let ok = false, note = "";
     try {
@@ -1990,15 +1990,20 @@
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = r1.id; sigExecShow(); _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       const rowsNow = () => new Set([...document.querySelectorAll("#priceChart rect.tstrip")].map(el => el.getAttribute("data-src"))).size;
       await until(() => rowsNow() >= 3, 120000); paint();
-      const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
+      const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), w: +el.getAttribute("width"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
       const srcs = new Set(strips.map(st => st.src)), ys = new Set(strips.map(st => st.y));
       const colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a")), floorOk = strips.every(st => st.op >= 0.5 - 1e-9 && st.op <= 1 + 1e-9);
       const fullOk = [...srcs].every(src => { const g = strips.filter(st => st.src === src); const mx = Math.max(...g.map(st => Math.abs(st.pct))); return g.some(st => Math.abs(Math.abs(st.pct) - mx) < 1e-9 && st.op > 0.999); });   // each source's largest trade is full intensity
-      ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk;
-      note = strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows \u00b7 colour follows the sign=" + colourOk + " \u00b7 floor 0.5=" + floorOk + " \u00b7 each source's largest at full=" + fullOk;
+      const lbls = [...document.querySelectorAll("#priceChart text.tstripLbl")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), y: +el.getAttribute("y"), fill: el.getAttribute("fill"), txt: el.textContent }));
+      const fmt = v => (v >= 0 ? "+" : "") + v.toFixed(1) + "%", wide = st => st.w >= fmt(st.pct).length * 5.4 + 4;
+      const lblOf = st => lbls.filter(lb => lb.src === st.src && Math.abs(lb.pct - st.pct) < 1e-9 && lb.x >= st.x - 1e-6 && lb.x <= st.x + st.w + 1e-6 && lb.y < st.y && lb.y > st.y - 14);
+      const numOk = strips.every(st => lblOf(st).length === (wide(st) ? 1 : 0)) && lbls.every(lb => lb.txt === fmt(lb.pct) && lb.fill === (lb.pct >= 0 ? "#13c08a" : "#f0455a")) && lbls.length === strips.filter(wide).length;
+      const ysSorted = [...ys].sort((p2, q2) => q2 - p2), pitchOk = ysSorted.every((v, i) => i === 0 || Math.abs(ysSorted[i - 1] - v - 14) < 1e-6);
+      ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0;
+      note = strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows \u00b7 colour follows the sign=" + colourOk + " \u00b7 floor 0.5=" + floorOk + " \u00b7 each source's largest at full=" + fullOk + " \u00b7 numbers above the wide bands (" + lbls.length + " of " + strips.length + ")=" + numOk + " \u00b7 rows 14 px apart=" + pitchOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
-    log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade", note);
+    log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", note);
   });
 
   // its fill, for a reason (signal / stop / time / open at the window's end); the chart and the list read the leg as it is.
