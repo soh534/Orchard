@@ -3121,7 +3121,7 @@ $("sigPick").addEventListener("change", () => {                               //
     if (!selectedTicker && _shownStock) { selectedTicker = _shownStock; }     // pin whatever stock is on the chart so the test has a subject
     $("strategy").value = "signal";
   } else if ($("strategy").value === "signal") {
-    $("strategy").value = "none"; selectedTicker = null;
+    $("strategy").value = "none";
   }
   sigExecShow();                                   // reveal/hide the exec toggle to match
   _stockKey = ""; render();                    // signal config changed -> the served backtest is keyed by it
@@ -3142,9 +3142,9 @@ $("indChips").addEventListener("click", e => {
   const idx = +cx.dataset.idx, removed = activeInds[idx];
   activeInds.splice(idx, 1);
   if ($("indType").value === "deriv") { populateIndSource(); }               // keep the source list in sync after a removal too
-  if (removed && removed.id === signalIndId) {                                // removed the indicator we were signal-testing
+  if (removed && removed.id === signalIndId) {
     signalIndId = null;
-    if ($("strategy").value === "signal") { $("strategy").value = "none"; selectedTicker = null; }
+    if ($("strategy").value === "signal") { $("strategy").value = "none"; }
   }
   renderChips(); _stockKey = ""; render();
 });

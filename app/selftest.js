@@ -1938,6 +1938,31 @@
   });
 
   // the bars their size, the backtest window and the scrubber untouched, the list's scroll kept, no selected state, ⟨ returns.
+  // 2026-08: the pin is the CHART state, the strategy is the PANEL state): the real x on the tested chip, and the picker set to none,
+  // end the test and leave the charted stock where it was.
+  await step("signal test: removing its chip, or picking no signal, ends the test and keeps the chart and its stock", async () => {
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      const rd = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      activeInds.push(rd); renderChips();
+      $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = rd.id; sigExecShow(); paint();
+      const idx = activeInds.indexOf(rd);
+      click(document.querySelector("#indChips .cx[data-idx=\"" + idx + "\"]"));   // the real x on the tested chip
+      const a1 = selectedTicker === "AAPL" && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null && !activeInds.includes(rd);
+      const rd2 = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      activeInds.push(rd2); renderChips();
+      $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = rd2.id; populateSigPick(); paint();
+      $("sigPick").value = ""; $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker set to none
+      const a2 = selectedTicker === "AAPL" && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null;
+      ok = a1 && a2;
+      note = "x on the tested chip: stock kept=" + (selectedTicker === "AAPL") + ", chart open=" + _dockOpen.chart + ", strategy none=" + ($("strategy").value === "none") + " · picker to none: " + a2;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "signal test: removing its chip, or picking no signal, ends the test and keeps the chart and its stock", note);
+  });
+
   await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
     const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight, tkWas = selectedTicker;
     let ok = false, note = "";
