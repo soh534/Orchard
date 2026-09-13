@@ -1977,26 +1977,28 @@
     log(ok, "signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", note);
   });
 
-  // bands exist for every drawn trade, the colour follows the sign, the intensity the size, two readers make two rows.
-  await step("trade strip: every reader trade draws a green or red band along the bottom, its intensity growing with the trade's size, one row per reader chip", async () => {
-    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+  // trade rectangle, whatever drew it - two reader chips and the Signal test's own trades make three rows; the colour follows the
+  // sign; the intensity is relative to each source's largest trade on screen, never below half.
+  await step("trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade", async () => {
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
       const r1 = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
-      activeInds.push(r1, r2); renderChips(); paint();
-      await until(() => document.querySelectorAll("#priceChart rect.tstrip").length > 6, 60000); paint();
-      const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ ind: +el.getAttribute("data-ind"), pct: +el.getAttribute("data-pct"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
-      const rows = new Set(strips.map(st => st.y)).size, colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a"));
-      const byInd = new Map(); for (const st of strips) { if (!byInd.has(st.ind)) { byInd.set(st.ind, new Set()); } byInd.get(st.ind).add(st.y); }
-      const oneRowEach = [...byInd.values()].every(ys => ys.size === 1);
-      const sorted = strips.slice().sort((p, q) => Math.abs(p.pct) - Math.abs(q.pct));
-      const intensityOk = sorted.length > 1 && sorted[0].op <= sorted[sorted.length - 1].op && strips.every(st => st.op >= 0.2 && st.op <= 1.0001);
-      ok = strips.length > 6 && rows === 2 && colourOk && oneRowEach && intensityOk;
-      note = strips.length + " bands, " + rows + " rows for 2 readers (one row each=" + oneRowEach + "), colour follows the sign=" + colourOk + ", intensity follows the size=" + intensityOk + " (smallest " + (sorted[0] ? sorted[0].pct + "% at " + sorted[0].op.toFixed(2) : "?") + ", largest " + (sorted.length ? sorted[sorted.length - 1].pct + "% at " + sorted[sorted.length - 1].op.toFixed(2) : "?") + ")";
+      activeInds.push(r1, r2); renderChips();
+      if (!panelOpen) { click($("dockStrat")); }
+      $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = r1.id; sigExecShow(); _dockFocusPanel = "strategy"; _dockKey = ""; paint();
+      const rowsNow = () => new Set([...document.querySelectorAll("#priceChart rect.tstrip")].map(el => el.getAttribute("data-src"))).size;
+      await until(() => rowsNow() >= 3, 120000); paint();
+      const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
+      const srcs = new Set(strips.map(st => st.src)), ys = new Set(strips.map(st => st.y));
+      const colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a")), floorOk = strips.every(st => st.op >= 0.5 - 1e-9 && st.op <= 1 + 1e-9);
+      const fullOk = [...srcs].every(src => { const g = strips.filter(st => st.src === src); const mx = Math.max(...g.map(st => Math.abs(st.pct))); return g.some(st => Math.abs(Math.abs(st.pct) - mx) < 1e-9 && st.op > 0.999); });   // each source's largest trade is full intensity
+      ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk;
+      note = strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows \u00b7 colour follows the sign=" + colourOk + " \u00b7 floor 0.5=" + floorOk + " \u00b7 each source's largest at full=" + fullOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
-    log(ok, "trade strip: every reader trade draws a green or red band along the bottom, its intensity growing with the trade's size, one row per reader chip", note);
+    finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade", note);
   });
 
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
