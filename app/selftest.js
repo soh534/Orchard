@@ -1977,6 +1977,28 @@
     log(ok, "signal test: a name listed after the window's first day still gets its buy & hold line and drawdown, from its first priced day", note);
   });
 
+  // bands exist for every drawn trade, the colour follows the sign, the intensity the size, two readers make two rows.
+  await step("trade strip: every reader trade draws a green or red band along the bottom, its intensity growing with the trade's size, one row per reader chip", async () => {
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      const r1 = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      activeInds.push(r1, r2); renderChips(); paint();
+      await until(() => document.querySelectorAll("#priceChart rect.tstrip").length > 6, 60000); paint();
+      const strips = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => ({ ind: +el.getAttribute("data-ind"), pct: +el.getAttribute("data-pct"), y: +el.getAttribute("y"), op: +el.getAttribute("opacity"), fill: el.getAttribute("fill") }));
+      const rows = new Set(strips.map(st => st.y)).size, colourOk = strips.every(st => st.fill === (st.pct >= 0 ? "#13c08a" : "#f0455a"));
+      const byInd = new Map(); for (const st of strips) { if (!byInd.has(st.ind)) { byInd.set(st.ind, new Set()); } byInd.get(st.ind).add(st.y); }
+      const oneRowEach = [...byInd.values()].every(ys => ys.size === 1);
+      const sorted = strips.slice().sort((p, q) => Math.abs(p.pct) - Math.abs(q.pct));
+      const intensityOk = sorted.length > 1 && sorted[0].op <= sorted[sorted.length - 1].op && strips.every(st => st.op >= 0.2 && st.op <= 1.0001);
+      ok = strips.length > 6 && rows === 2 && colourOk && oneRowEach && intensityOk;
+      note = strips.length + " bands, " + rows + " rows for 2 readers (one row each=" + oneRowEach + "), colour follows the sign=" + colourOk + ", intensity follows the size=" + intensityOk + " (smallest " + (sorted[0] ? sorted[0].pct + "% at " + sorted[0].op.toFixed(2) : "?") + ", largest " + (sorted.length ? sorted[sorted.length - 1].pct + "% at " + sorted[sorted.length - 1].op.toFixed(2) : "?") + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "trade strip: every reader trade draws a green or red band along the bottom, its intensity growing with the trade's size, one row per reader chip", note);
+  });
+
   // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
   // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
