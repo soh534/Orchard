@@ -2018,6 +2018,31 @@
     log(ok, "strategy: one path for every change - the Signal test entered through the picker brings the trades chip, the tested chip x ends the test and takes it, a new pick brings it back", note);
   });
 
+  // request, the readout and the chart's follow read it - never the chart's pin at request time.
+  await step("signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, sigStockWas = _sigStock;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();
+      const rd = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      activeInds.push(rd); renderChips(); signalIndId = rd.id;
+      $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the SELECT starts the test: its stock is the chart's
+      const a1 = _sigStock === "AAPL" && signalCfg() && signalCfg().tk === "AAPL" && /AAPL/.test($("sideHead").textContent);
+      click($("dockChart"));                                                    // the real chart-close control: the pin goes, the test keeps its stock
+      const a2 = selectedTicker === null && _sigStock === "AAPL" && signalCfg() && signalCfg().tk === "AAPL" && /AAPL/.test($("sideHead").textContent);
+      click($("dockChart")); paint();                                            // reopened: the chart follows the test's stock
+      const a3 = _dockOpen.chart && selectedTicker === null && _shownStock === "AAPL";
+      selectedTicker = "MSFT"; _stockKey = ""; paint();                          // a pin while the test runs = test this
+      const a4 = _sigStock === "MSFT" && signalCfg().tk === "MSFT";
+      $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the test ends: its stock goes
+      const a5 = _sigStock === null && signalIndId === null;
+      ok = a1 && a2 && a3 && a4 && a5;
+      note = "select starts on the chart's stock=" + a1 + " \u00b7 chart closed, stock kept=" + a2 + " \u00b7 reopened, chart follows it=" + a3 + " \u00b7 a pin moves it=" + a4 + " \u00b7 ended, dropped=" + a5;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); signalIndId = sigWas; _sigStock = sigStockWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", note);
+  });
+
   await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
     const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight, tkWas = selectedTicker;
     let ok = false, note = "";

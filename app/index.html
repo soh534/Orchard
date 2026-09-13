@@ -1029,11 +1029,11 @@ function signalCol(d, spec) {                       // the served column the Sig
 function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn"); }   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
 function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; }
 function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the visible bar range for window-relative chips
-  const d = activeInds.find(x => x.id === signalIndId);
-  if (!selectedTicker || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
+  const d = activeInds.find(x => x.id === signalIndId), tk = _sigStock;   // the test's own stock (setSigStock), never the chart's pin
+  if (!tk || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
   const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b);
-  return { tk: selectedTicker, spec, col: signalCol(d, spec), ex: sigIsReader(d) ? "close" : signalExec,   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
-           own: chartOwn(selectedTicker) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
+  return { tk, spec, col: signalCol(d, spec), ex: sigIsReader(d) ? "close" : signalExec,   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
+           own: chartOwn(tk) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
 }
 function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
   const sc = sk === "signal" ? signalCfg() : null;
@@ -1076,7 +1076,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
   let _line1;
   if (_sk === "signal") {                      // self-label: "Signal test · <stock> · <signal> · long/flat"
     const sd = activeInds.find(d => d.id === signalIndId);
-    _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${selectedTicker || "—"}</b> &middot; ` +
+    _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${_sigStock || "(click a stock)"}</b> &middot; ` +   // the test's own stock (setSigStock); without one the line says what to do
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:#f0455a">short</span>' : '<span style="color:#13c08a">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
       ` <span class="muted">${sigIsReader(sd) ? "@ its own fills" : "@" + (signalExec === "close" ? "close" : "open")}</span></div>`;
@@ -1347,7 +1347,8 @@ $("navBackBtn").addEventListener("click", () => { navBack(); });   // the button
 $("navFwdBtn").addEventListener("click", () => { navFwd(); });
 let SUBSECTORS = {}, SUBSEC_OF = {};              // curated subsector peer groups (viz/subsectors.json) — filled at boot; the server reads the same file for the composite/residual indicators
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
-let signalIndId = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, last-shown stock, chart benchmark label
+let signalIndId = null, _sigStock = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, THE TEST'S OWN STOCK (set by setSigStock alone: from the chart when the test starts, moved by a pin while it runs, cleared when it ends), the stock the chart shows, chart benchmark label
+function setSigStock(tk) { if (tk !== _sigStock) { _sigStock = tk || null; _stockKey = ""; } }   // THE ONE WRITER of the Signal test's stock (2026-09-14): the test is "this rule on this stock" and the stock is the test's own state, never read off the chart's pin at request time
 let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
 const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a", "#2dd4bf", "#ff6b6b", "#a3e635", "#93a7ff"];   // 10 hues, spaced for a dark background
 function pickIndColor() {                          // first color NOT worn by an active chip — the old blind ++ cycle handed the 7th chip the 1st chip's color, and removals never freed one
@@ -2968,7 +2969,7 @@ function drawStock(t, i, a, b, legs, adds) {
   const vm = $("viewMode").value;                // interval: "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday (read above, with the lens)
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     // THE one render path: every resolution (1m..4h intraday, 1D/1W/1M daily-family) fetches /candles
     // and draws whatever comes back. Resolution differences live in the fetch bookkeeping, never in rendering.
@@ -3121,7 +3122,8 @@ function syncStrategyInd() {                                // ensure the chart 
 }
 function setStrategy(v) {
   $("strategy").value = v;
-  if (v !== "signal") { signalIndId = null; }      // leaving the Signal test drops its chosen signal
+  if (v === "signal") { setSigStock(_shownStock); }   // THE TEST'S STOCK (2026-09-14): what the chart shows at this moment - pinned or followed - becomes the test's own; a later pin moves it (render), the chart follows it when unpinned
+  else { signalIndId = null; setSigStock(null); }   // leaving the Signal test drops its chosen signal and its stock
   syncStrategyInd();                               // the previous strategy auto chips go, this one come: the trades chip whenever a strategy is on - a chip removed with x returns on the next pick, whatever picked it
   sigExecShow();
   _stockKey = ""; render();                        // keep the current period/zoom - never auto-reset it
@@ -3131,8 +3133,7 @@ $("sigPick").addEventListener("change", () => {                               //
   const v = $("sigPick").value;
   signalIndId = v === "" ? null : +v;
   if (signalIndId != null) {
-    if (!selectedTicker && _shownStock) { selectedTicker = _shownStock; }     // pin whatever stock is on the chart so the test has a subject
-    setStrategy("signal");                         // a pick IS a strategy pick: the trades chip comes with it
+    setStrategy("signal");                         // a pick IS a strategy pick: the trades chip comes with it; the test takes the chart's stock as its own
   } else if ($("strategy").value === "signal") {
     setStrategy("none");                           // no signal = no Signal test; the charted stock stays
   } else {
@@ -3669,7 +3670,7 @@ function saveView() {
   const v = { _at: Date.now() };
   _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
   v.sliderAtEnd = +$("slider").value >= cursorRange("map").hi;   // was the treemap cursor on its legal edge? -> follow new sessions on reload
@@ -3715,6 +3716,7 @@ function loadView() {
   }
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
+  if ("_sigStock" in v) { _sigStock = v._sigStock || null; }   // the test's own stock rides with the layout (the writer is bypassed here on purpose: a restore is not an event)
   if ("signalExec" in v) { signalExec = v.signalExec; }
   if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
   if (v._dockSizes && typeof v._dockSizes === "object") {
@@ -5297,12 +5299,14 @@ function render() {
     $("bktStartDate").min = $("bktEndDate").min = dates[warmup];
     $("bktStartDate").max = $("bktEndDate").max = dates[dates.length - 1];
   }
-  // individual-stock chart: the clicked stock, else the strategy's held stock
+  // individual-stock chart: the clicked stock, else the strategy's own stock (the Signal test's subject; another strategy's held stock)
+  if (sk === "signal" && selectedTicker) { setSigStock(selectedTicker); }   // a pin while the test runs = "test this": the test's stock moves with it (the pin's changes all land here)
   let stockT = selectedTicker;
+  if (!stockT && sk === "signal") { stockT = _sigStock; }   // unpinned, the chart follows the test's own stock - the strategy's stock IS its subject
   const E = stratActive ? btNow(sk, stratW, a, bEnd) : null;   // the served backtest for this config (null while the server computes; {err} on failure; {empty} = a Signal test with nothing to test)
   const bt = (E && E.bt) ? E.bt : null;
   const heldNow = bt ? bt.held[bEnd] : CASH;   // "holds now" = at the panel's own window end, not wherever the map slider sits
-  if (!stockT && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // baskets hold many names -> no auto-pin (click a holding instead)
+  if (!stockT && sk !== "signal" && typeof heldNow === "string" && heldNow !== CASH) { stockT = heldNow; }   // another strategy: the chart follows its held stock; baskets hold many names -> no auto-pin (click a holding instead)
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = chartable(stockT);
   $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
