@@ -198,7 +198,7 @@
   // pre-listing emptiness right after "start"). Prefer a saved chip with a MID-CALENDAR listing
   // date — on a full-history name the wall coincides with index 0 and can't catch that bug.
   await step("start is a wall: ◀ and drag can't pass it", async () => {
-    const ipoChip = [...document.querySelectorAll("#watchlist .wchip, #monitorlist .wchip")]
+    const ipoChip = [...document.querySelectorAll("#watchlist .wchip")]
       .map(c => { const s = INSTR[c.dataset.tk]; return { c, f: (s && s.first != null) ? s.first : -1 }; })   // first = the record's first day (metadata) — the same fact chartFloor reads
       .filter(x => x.f > 0)
       .sort((a, b) => b.f - a.f)[0];                 // SHORTEST history wins (latest first-bar): the most discriminating wall fixture, and short enough that check 6d (6M -> Max highlight) gets to run on it too
@@ -398,7 +398,7 @@
 
   // (a) treemap showing, Chart closed -> the pick only points: the Chart dock stays closed, the status says so; (b) treemap and
   // clustering pane closed -> the pick opens the chart on the name; (c) the treemap reopened beside the open chart -> a pick charts
-  // (nothing reflows) and the treemap stays. Ends with map + chart open, the state the monitor round-trip below needs.
+  // (nothing reflows) and the treemap stays. Ends with map + chart open.
   await step("pick law: a chip points while the treemap shows, charts when no view pane shows or the chart is already open", async () => {
     const chips = [...$("watchlist").querySelectorAll(".wchip")].filter(c => INSTR[c.dataset.tk]);
     if (chips.length < 2) { log(true, "pick law: a chip points while the treemap shows, charts when no view pane shows or the chart is already open", "fewer than 2 loaded chips to test"); return; }
@@ -427,31 +427,14 @@
     finally {
       if (_dockOpen.map !== mapWas) { click($("dockMap")); }
       if (_dockOpen.comove !== cmWas) { click($("dockComove")); }
-      if (!_dockOpen.chart) { click($("dockChart")); }   // leave the chart open for the monitor round-trip (as the old chip step did)
+      if (!_dockOpen.chart) { click($("dockChart")); }   // leave the chart open (as the old chip step did)
       paint();
     }
     log(okA && okB && okC, "pick law: a chip points while the treemap shows, charts when no view pane shows or the chart is already open", notes.join(" · "));
   });
 
-  // 12 — monitor list: full round-trip through the REAL header button (add -> orange chip row appears -> remove -> row state restored)
-  await step("monitor 👁 add/remove round-trip", async () => {
-    if (!visible($("stockpane")) || !$("monAdd").dataset.tk) { log(true, "monitor 👁 add/remove round-trip", "no chart open to test with"); return; }
-    const tk = $("monAdd").dataset.tk, had = _permMon.has(tk);
-    if (had) {                                       // NEVER round-trip a REAL saved entry: remove->re-add races server-side and can leave it deleted (2026-07-11: the suite ate AAOI from monitor.txt this way)
-      log(true, "monitor 👁 add/remove round-trip", tk + " already monitored — mutation SKIPPED, this check covered nothing (the POST plumbing is covered by the next check)");
-      return;
-    }
-    click($("monAdd"));
-    const okAdd = await until(() => _permMon.has(tk) !== had && $("monitorlist").querySelectorAll(".wchip").length === _permMon.size, 8000);
-    click($("monAdd"));                              // toggle straight back — the suite must leave monitor.txt as it found it
-    const okBack = await until(() => _permMon.has(tk) === had && ($("monGrp").style.display === "none") === (_permMon.size === 0), 8000);
-    log(okAdd && okBack, "monitor 👁 add/remove round-trip", tk + (okAdd && okBack ? " added → removed, row " + (_permMon.size ? "kept" : "hidden") : " round-trip failed — check the server"));
-  });
-
   // 12b — POST reply plumbing. Non-mutating BY CONSTRUCTION: the bad-ticker branch never writes, so
-  // unlike the round-trip above this can never touch monitor.txt — and it covers the branch that the
-  // round-trip skips whenever the charted name is already saved (i.e. always, in practice: the suite
-  // opens AAOI and AAOI is always monitored, so that check has been green-but-empty since 2026-07-11).
+  // it can never touch watchlist.txt.
   // 2026-07-22: the serve.py _reply refactor left REMOVE and BAD-TICKER calling send_response() with
   // no end_headers/write, so every save-list reply died mid-flight — watchlist.txt was rewritten on
   // disk while the UI said "NOT REMOVED — server unreachable". A 13-endpoint byte-diff could not see
@@ -2079,7 +2062,7 @@
   // known by construction: mean(+10%,+30%)=+20% then mean(+20%,−20%)=0, so the index must read
   // 100→120→120 from a base bar of 100, with a NULL (not a 1-stock "average") where only one member
   // has data; (b) the REAL control — a click on a mass's header <text> under the `clusters` grouping must
-  // land a "⌀… clusters" chart, and the watchlist/monitor buttons must hide (a synthetic name must
+  // land a "⌀… clusters" chart, and the watchlist button must hide (a synthetic name must
   // never be offered a path into watchlist.txt).
   await step("treemap headers: click charts the ⌀ group average", async () => {
     const selWas = selectedTicker, chartWas = _dockOpen.chart;
@@ -2097,7 +2080,7 @@
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
     const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries;   // base bar 100; closes only (o/v null = unknown, not zero); no client series
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
-    const watchHid = $("watchAdd").style.display === "none" && $("monAdd").style.display === "none";
+    const watchHid = $("watchAdd").style.display === "none";
     // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own
     // HIT-TEST: elementFromPoint at the label's center must resolve to the header text, and the
     // click is dispatched ON THE HIT. A synthetic dispatch on the element itself bypasses

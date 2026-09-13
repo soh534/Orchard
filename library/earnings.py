@@ -9,8 +9,8 @@ before the first session that opens on the news. acceptanceDateTime -> ET tells 
 gap (after-close => next session; before-open => that session).
 
 CIK = the reference record's (Polygon, `ref/` — ONE road for the filer id; the CSV's CIK column and the SEC ticker
-map are not read). The universe swept is the ingest's fact universe (S&P point-in-time members + the watchlist and
-monitor names); the ingest calls sweep() on every pass — due-driven, so steady state is a handful of fetches a day.
+map are not read). The universe swept is the ingest's fact universe (S&P point-in-time members + the watchlist
+names); the ingest calls sweep() on every pass — due-driven, so steady state is a handful of fetches a day.
 SEC rules: identifying User-Agent, <10 req/s.
 """
 
