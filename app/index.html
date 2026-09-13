@@ -3110,21 +3110,25 @@ function syncStrategyInd() {                                // ensure the chart 
   if (strat && $("strategy").value !== "none") { activeInds.unshift({ key: "trades", auto: true, id: _indSeq++, color: "#22d3ee" }); }   // the strategy's trades ride the chip grammar: click = hide (faded), ✕ = remove until the next strategy pick
   renderChips();
 }
-$("strategy").addEventListener("change", () => {
-  if ($("strategy").value !== "signal") { signalIndId = null; }
-  syncStrategyInd(); _stockKey = ""; render();                                 // keep the current period/zoom — don't auto-reset it
-});
+function setStrategy(v) {
+  $("strategy").value = v;
+  if (v !== "signal") { signalIndId = null; }      // leaving the Signal test drops its chosen signal
+  syncStrategyInd();                               // the previous strategy auto chips go, this one come: the trades chip whenever a strategy is on - a chip removed with x returns on the next pick, whatever picked it
+  sigExecShow();
+  _stockKey = ""; render();                        // keep the current period/zoom - never auto-reset it
+}
+$("strategy").addEventListener("change", () => { setStrategy($("strategy").value); });
 $("sigPick").addEventListener("change", () => {                               // turn an indicator into a single-stock long/flat backtest
   const v = $("sigPick").value;
   signalIndId = v === "" ? null : +v;
   if (signalIndId != null) {
     if (!selectedTicker && _shownStock) { selectedTicker = _shownStock; }     // pin whatever stock is on the chart so the test has a subject
-    $("strategy").value = "signal";
+    setStrategy("signal");                         // a pick IS a strategy pick: the trades chip comes with it
   } else if ($("strategy").value === "signal") {
-    $("strategy").value = "none";
+    setStrategy("none");                           // no signal = no Signal test; the charted stock stays
+  } else {
+    sigExecShow(); _stockKey = ""; render();
   }
-  sigExecShow();                                   // reveal/hide the exec toggle to match
-  _stockKey = ""; render();                    // signal config changed -> the served backtest is keyed by it
 });
 $("sigExec").addEventListener("change", () => {                              // switch the Signal test between next-open and this-close fills
   signalExec = $("sigExec").value;
@@ -3144,7 +3148,7 @@ $("indChips").addEventListener("click", e => {
   if ($("indType").value === "deriv") { populateIndSource(); }               // keep the source list in sync after a removal too
   if (removed && removed.id === signalIndId) {
     signalIndId = null;
-    if ($("strategy").value === "signal") { $("strategy").value = "none"; }
+    if ($("strategy").value === "signal") { setStrategy("none"); }
   }
   renderChips(); _stockKey = ""; render();
 });
