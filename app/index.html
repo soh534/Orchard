@@ -2046,12 +2046,16 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         .text(txt);
     });
   } }
-  for (const lb of _stripLbls) {
-    const txt = (lb.pct >= 0 ? "+" : "") + lb.pct.toFixed(1) + "%";
-    if (lb.w < txt.length * 5.4 + 4) { continue; }
-    svg.append("text").attr("class", "tstripLbl").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", lb.cx).attr("y", lb.y).attr("text-anchor", "middle")
-      .attr("fill", lb.pct >= 0 ? "#13c08a" : "#f0455a").attr("font-size", 9).attr("font-weight", 600).attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 2.5)
-      .text(txt);
+  {
+    const lastRight = new Map();
+    for (const lb of [..._stripLbls].sort((p2, q2) => p2.key < q2.key ? -1 : p2.key > q2.key ? 1 : p2.cx - q2.cx)) {
+      const txt = (lb.pct >= 0 ? "+" : "") + lb.pct.toFixed(1) + "%", tw = txt.length * 5.4, cx = Math.min(Math.max(lb.cx, pl + tw / 2), W0 - pr - tw / 2);   // kept inside the pane at its edges
+      if (cx - tw / 2 < (lastRight.has(lb.key) ? lastRight.get(lb.key) : -Infinity) + 2) { continue; }
+      lastRight.set(lb.key, cx + tw / 2);
+      svg.append("text").attr("class", "tstripLbl").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", cx).attr("y", lb.y).attr("text-anchor", "middle")
+        .attr("fill", lb.pct >= 0 ? "#13c08a" : "#f0455a").attr("font-size", 9).attr("font-weight", 600).attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 2.5)
+        .text(txt);
+    }
   }
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
