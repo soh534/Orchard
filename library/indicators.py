@@ -683,8 +683,9 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
 def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None):
     """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (side +1 = the long
     taken while the state is +1, side -1 = the short while it is -1; the bidirectional reader). The stop is LIVE FROM
-    THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the best close
-    so far (the peak for a long, the trough for a short) less / plus the distance, fixed = the fill less / plus the distance,
+    THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the running HIGH
+    since the fill (the running low for a short) less / plus the distance, as IBKR's trailing stop trails (
+    on the entry bar only the close is surely after a level fill, the bar's extreme after an open fill), fixed = the fill less / plus the distance,
     swing = the last confirmed swing low (long) / high (short) - and judged on the ENTRY BAR itself as far as a daily bar can
     order it: an entry at the open leaves the whole bar after it, so the bar's low (high) decides; an entry at a level inside
     the bar is judged by the CLOSE, the last print; a low beyond the stop with the close back above it is left to the next bar.
@@ -726,8 +727,9 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 why = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px)
                 inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
                 continue
-            if (p > best) if sgn > 0 else (p < best):
-                best = p
+            ext = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
+            if (ext > best) if sgn > 0 else (ext < best):
+                best = ext
             if kind == "trail":
                 d = dist_at(i); lvl = best * (1 - sgn * d) if d is not None else lvl
             elif kind == "fixed":
@@ -748,6 +750,13 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 at_open = abs(pe - o) < 1e-12
                 if beyond(x, lvl) if at_open else beyond(p, lvl):
                     inpos = False; fl.append((i, "out", lvl, "stop"))
+            if inpos and kind == "trail":                          # the trail after the entry bar: from the bar's extreme when the fill was the open (the whole bar after it), else from the close (the one print surely after the fill)
+                fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
+                ext = (fav if at_open else p) if lvl is not None else p
+                if (ext > best) if sgn > 0 else (ext < best):
+                    best = ext
+                d0 = dist_at(i)
+                lvl = best * (1 - sgn * d0) if d0 is not None else lvl
         pos[i] = side if inpos else 0
     return pos, stopA, fl
 
@@ -1775,8 +1784,8 @@ def _selftest():
     dip = [100, 111, 121, 113, 125, 112]                 # the low@0 confirms at bar 1 (111 >= 110); 121 is never confirmed (113 > 108.9); the high@4 (125) confirms at bar 5 (112 <= 112.5): turn = [-1, 1, 1, 1, 1, -1]
     dc = [{"h": v, "l": v, "c": v} for v in dip]
     r_tr = _swing_family("swturntrailpct", [10, 5], dc)
-    chk("trailing stop 5 %: the entry fills at the 110 level (100 x 1.1), the stop is placed from it at 104.5, in force at bar 2; the 121 close lifts it to 114.95 for bar 3; bar 3 opens at 113 through it - filled at the open; no re-entry while the rule stays +1",
-        r_tr["cols"]["sig"] == [0, 1, 1, 0, 0, 0] and abs(r_tr["cols"]["stop"][1] - 104.5) < 1e-9 and abs(r_tr["cols"]["stop"][2] - 104.5) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"], R(x["p0"]), x["p1"]) for x in r_tr["rects"]] == [(1, 3, 110, 113)] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]) + str(r_tr["rects"]))
+    chk("trailing stop 5 %: the entry fills at the 110 level (100 x 1.1), the stop is placed from it at 104.5 and the entry bar's 111 close lifts it to 105.45 for bar 2; the 121 high lifts it to 114.95 for bar 3; bar 3 opens at 113 through it - filled at the open; no re-entry while the rule stays +1",
+        r_tr["cols"]["sig"] == [0, 1, 1, 0, 0, 0] and abs(r_tr["cols"]["stop"][1] - 104.5) < 1e-9 and abs(r_tr["cols"]["stop"][2] - 105.45) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"], R(x["p0"]), x["p1"]) for x in r_tr["rects"]] == [(1, 3, 110, 113)] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]) + str(r_tr["rects"]))
     wk = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 105, "h": 111, "l": 105, "c": 111}, {"o": 115, "h": 121, "l": 118, "c": 121}, {"o": 120, "h": 122, "l": 112, "c": 119}, {"o": 118, "h": 119, "l": 116, "c": 117}]
     r_wk = _swing_family("swturntrailpct", [10, 5], wk)
     chk("a resting stop: in at the 110 level (bar 1 opened at 105, below it); 114.95 in force at bar 3 (peak close 121 x 0.95); the low 112 touches it while the close 119 sits above - filled AT THE LEVEL, the rect runs 110 -> 114.95, the marks sit at the fills",
@@ -1786,6 +1795,9 @@ def _selftest():
     chk("a gap through the stop: bar 3 opens at 110 below 114.95 - filled at the open, not at the level", [(x["b"], x["p1"]) for x in r_wk2["rects"]] == [(3, 110), (4, 117)], str(r_wk2["rects"]))
     chk("a rect says why it ended: the SLV trade ended by its trailing stop, the gap case by its stop at the open (110 above the rule's 108.9), the re-entry still open",
         r_wk["rects"][0]["why"] == "stop" and [x["why"] for x in r_wk2["rects"]] == ["stop", "open"], str(r_wk["rects"]) + str(r_wk2["rects"]))
+    wkh = [dict(b) for b in wk]; wkh[2] = {"o": 115, "h": 125, "l": 118, "c": 121}   # bar 2 prints 125 and closes 121: the trail follows the HIGH, 118.75 for bar 3, and bar 3's low 112 fills it there
+    r_wkh = _swing_family("swturntrailpct", [10, 5], wkh)
+    chk("the trail follows the high, not the close: 125 x 0.95 = 118.75 in force at bar 3, filled there", abs(r_wkh["cols"]["stop"][3] - 118.75) < 1e-9 and [(x["b"], round(x["p1"], 2), x["why"]) for x in r_wkh["rects"]][:1] == [(3, 118.75, "stop")], str(r_wkh["cols"]["stop"]) + str(r_wkh["rects"]))
     wk3 = [dict(b) for b in wk]; wk3[3] = {"o": 105, "h": 122, "l": 104, "c": 119}   # bar 3 opens at 105, through the stop (114.95) AND the rule's level (108.9): both fill at the open
     r_wk3 = _swing_family("swturntrailpct", [10, 5], wk3)
     chk("a gap through the stop and the rule's level at once: one price, the open 105, named the rule's own exit", [(x["b"], x["p1"], x["why"]) for x in r_wk3["rects"]][:1] == [(3, 105, "signal")], str(r_wk3["rects"]))
@@ -1835,8 +1847,8 @@ def _selftest():
         r_bt2["cols"]["sig"] == [0, 1, 1, 0, 0, -1] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_bt2["rects"]] == [(1, 3, 110, 113, "long", "stop"), (5, 5, 112.5, 112, "short", "open")] and abs(r_bt2["cols"]["stop"][5] - 118.125) < 1e-9, str(r_bt2["cols"]) + str(r_bt2["rects"]))
     dn = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 95, "h": 95, "l": 89, "c": 89}, {"o": 85, "h": 88, "l": 82, "c": 82}, {"o": 84, "h": 90, "l": 83, "c": 86}, {"o": 86, "h": 87, "l": 85, "c": 86}]   # the 100 high confirms at bar 1 (89 <= 90): short at the 90 level; the trough close 82 sets a 5 % trail at 86.1 for bar 3; bar 3's high 90 touches it
     r_st = _swing_family("swturnshorttrailpct", [10, 5], dn)
-    chk("a short's trailing stop is above and trails the trough close: 94.5 from the 90 entry, 86.1 after the 82 close, filled AT 86.1 when bar 3's high reaches it; the short gained 4.33 %",
-        r_st["cols"]["sig"] == [0, -1, -1, 0, 0] and abs(r_st["cols"]["stop"][2] - 94.5) < 1e-9 and abs(r_st["cols"]["stop"][3] - 86.1) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"], round(x["pct"], 2)) for x in r_st["rects"]] == [(1, 3, 90, 86.1, "short", "stop", 4.33)], str(r_st["cols"]) + str(r_st["rects"]))
+    chk("a short's trailing stop is above and trails the running low: 94.5 from the 90 entry, 93.45 after the entry bar's 89 close, 86.1 after the 82 low, filled AT 86.1 when bar 3's high reaches it; the short gained 4.33 %",
+        r_st["cols"]["sig"] == [0, -1, -1, 0, 0] and abs(r_st["cols"]["stop"][1] - 94.5) < 1e-9 and abs(r_st["cols"]["stop"][2] - 93.45) < 1e-9 and abs(r_st["cols"]["stop"][3] - 86.1) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"], round(x["pct"], 2)) for x in r_st["rects"]] == [(1, 3, 90, 86.1, "short", "stop", 4.33)], str(r_st["cols"]) + str(r_st["rects"]))
     dn2 = [dict(b) for b in dn]; dn2[3] = {"o": 84, "h": 91, "l": 83, "c": 86}   # bar 3 also reaches the up-turn's level 90.2 (the 82 low x 1.1): the LOWER level fills first on the way up
     r_s8 = _swing_family("swturnshorttrailpct", [10, 8], dn2); r_s12 = _swing_family("swturnshorttrailpct", [10, 12], dn2)
     chk("a short's stop against the rule's own exit on one bar - the lower fills first on the way up: trail 8 % (88.56) beats the 90.2 turn level; trail 12 % (91.84) loses to it, why signal",
