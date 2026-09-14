@@ -391,7 +391,7 @@ def apply_exits(U, held, cfg, PF, hDay=None):
     dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
     s_, t_, cool = cfg["s"], cfg["t"], cfg["cool"]
     heldX = [CASH] * N; out = {}; lastStop = {}
-    st = {"cur": CASH, "name": None, "sd": 1, "s0": -1, "E": None, "hiC": None, "stop": None, "timeDue": False, "nStops": 0, "nTime": 0, "nWhip": 0}   # hiC = the best close since the entry: the peak for a long, the trough for a short
+    st = {"cur": CASH, "name": None, "sd": 1, "s0": -1, "E": None, "hiC": None, "stop": None, "timeDue": False, "nStops": 0, "nTime": 0, "nWhip": 0}   # hiC = the running extreme since the fill (the high for a long, the low for a short): the trail's basis
     atr_cache = {}
 
     def atr_of(inst):
@@ -488,8 +488,9 @@ def apply_exits(U, held, cfg, PF, hDay=None):
         if st["cur"] != CASH:                                      # judged at the close: the time exit (not profitable after N days) fills at the next open; the trail's best close
             if t_ and (i - st["s0"] + 1) >= t_ and c is not None and st["E"] is not None and ((c <= st["E"]) if st["sd"] > 0 else (c >= st["E"])):
                 st["timeDue"] = True
-            if c is not None and (st["hiC"] is None or ((c > st["hiC"]) if st["sd"] > 0 else (c < st["hiC"]))):
-                st["hiC"] = c
+            ext = c if opened_at == 1 else ((h if st["sd"] > 0 else l) if (h is not None and l is not None) else c)
+            if ext is not None and (st["hiC"] is None or ((ext > st["hiC"]) if st["sd"] > 0 else (ext < st["hiC"]))):
+                st["hiC"] = ext
         heldX[i] = st["cur"]
     return {"held": heldX, "dayfills": out, "nStops": st["nStops"], "nTime": st["nTime"], "nWhip": st["nWhip"]}
 
@@ -1337,6 +1338,9 @@ def _selftest():
     # K: the record and the book agree - every out is a day the book changed
     X = apply_exits(U, days({2, 3, 4, 5, 6}), {"s": "f7", "t": 0, "cool": 0}, "px")
     chk("every out in the record is a day the book changed", all(X["held"][i] == CASH and X["held"][i - 1] != CASH for i, evs in X["dayfills"].items() if any(e["a"] == "out" for e in evs)) and sorted(i for i, evs in X["dayfills"].items() if any(e["a"] == "out" for e in evs)) == [4, 7], (X["dayfills"], X["held"]))
+    # THE TRAIL FOLLOWS THE HIGH (2026-09-15): bought at day 2's close (100); day 3 prints a 112 high and closes 110 - an 8 % trail sits at 103.04 for day 4 (from the high), not 101.2 (from the close); day 4's low 90 fills it there
+    btTR = run_(strat(days({2, 3, 4, 5, 6})), s="t8", cool=5)
+    chk("the trailing stop follows the running high: 112 x 0.92 = 103.04, filled on day 4", L(btTR) == [(2, 4, 100, 103.04, "stop")], L(btTR))
     # THE SHORT SIDE (2026-09-14): a one-name book {X: -1} steps fill to fill with the sign flipped, the legs say short, the exit layer mirrors
     btS1 = run_(strat(book(set(), {2, 3, 4}), dayfills=DF(d2=[("in", 96, "entry", -1)], d5=[("out", 90, "signal", -1)])))
     eqS1 = (1 - (110 / 96 - 1)) * (1 - (120 / 110 - 1)) * (1 - (90 / 120 - 1))
@@ -1365,7 +1369,7 @@ def _selftest():
         STRATEGIES.pop(k, None)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the trade layer's one record, the stop live from the fill - %d checks" % 27)
+    print("strategy selftest OK: the trade layer's one record, the stop live from the fill - %d checks" % 28)
 
 
 if __name__ == "__main__":
