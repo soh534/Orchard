@@ -661,8 +661,11 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
     """SWING BREAK as RESTING ORDERS: +1 on the first bar whose high touches the
     last confirmed swing high (the level known at the previous close), filled there or at the open through it; -1 on the first bar
     whose low touches the last confirmed swing low; never both on one bar (the entry wins). Returns (sig, {bar: fill}). The
-    close-based _swing_break stays for the engine's ported strategies."""
-    N = len(closes); out = [None] * N; s = -1; fills = {}
+    close-based _swing_break stays for the engine's ported strategies. The state is 0 until the first break and flips on EITHER
+    level from either state (2026-09-15: the reader could not open with a short - a down-break counted only while the state was
+    +1, so a tape that fell first was sat out until its first up-break); on a flat book that touches both levels on one bar the
+    level nearer the open is the one reached first."""
+    N = len(closes); out = [None] * N; s = 0; fills = {}
     ph, pl = sw["ph"], sw["pl"]
     for i in range(N):
         if closes[i] is None or i == 0:
@@ -672,9 +675,17 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
         h = highs[i] if highs is not None and highs[i] is not None else closes[i]
         l = lows[i] if lows is not None and lows[i] is not None else closes[i]
         up, dn = ph[i - 1], pl[i - 1]                        # the levels in force during this bar: known at the previous close
-        if s != 1 and up is not None and h >= up:
+        hitU = s != 1 and up is not None and h >= up
+        hitD = s != -1 and dn is not None and l <= dn
+        if hitU and hitD:                                    # flat, both levels reached on one bar: the bar left its open toward the nearer one first
+            o_ = o if o is not None else closes[i]
+            if o_ - dn <= up - o_:
+                hitU = False
+            else:
+                hitD = False
+        if hitU:
             s = 1; fills[i] = _fill_up(o, up)
-        elif s == 1 and dn is not None and l <= dn:
+        elif hitD:
             s = -1; fills[i] = _fill_down(o, dn)
         out[i] = s
     return out, fills
@@ -1983,6 +1994,14 @@ def _selftest():
     chk("else break cancelled: the rule's next fill (the bar-5 down-turn) cancels the resting buy before it fills - no entry, the wait line ends", [(x["a"], x["b"]) for x in r_bc["rects"]] == [(1, 3)] and r_bc["meta"]["broke"] == 0 and all(v is None for v in r_bc["cols"]["wait"]), str(r_bc["rects"]) + str(r_bc["cols"]["wait"]))
     r_bo = _swing_family("swturnroombrk", [10, 2], [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 124, "h": 126, "l": 123, "c": 125}])
     chk("else break through a gap: bar 5 opens at 124, above the resting 121 - filled at the open", [(x["a"], R(x["p0"])) for x in r_bo["rects"]][-1] == (5, 124), str(r_bo["rects"]))
+    fd = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 95]]   # the low 108 (bar 3) is confirmed at bar 4; bar 5's 106 takes it out
+    r_fd = _swing_family("swbreakboth", [10], fd); r_fl = _swing_family("swbreak", [10], fd)
+    chk("swing break, bidirectional, on a tape that falls first: the short opens at bar 5 at the taken-out low 108 with no long before it; long-only takes nothing",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_fd["rects"]] == [(5, 6, 108, 95, "short", "open")] and r_fd["cols"]["sig"] == [0, 0, 0, 0, 0, -1, -1] and r_fd["rects"] is not None and r_fl["rects"] == [] and r_fl["cols"]["sig"] == [0] * 7, str(r_fd["rects"]) + str(r_fd["cols"]["sig"]) + str(r_fl["rects"]))
+    bb = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 118, "h": 122, "l": 107, "c": 110}]
+    r_bb = _swing_family("swbreakboth", [10], bb)
+    chk("a flat book touching both levels on one bar: the open 118 is nearer the high 121 than the low 108 - the long fills at 121, nothing else that bar",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"]) for x in r_bb["rects"]] == [(5, 5, 121, 110, "long")] and r_bb["cols"]["sig"][5] == 1, str(r_bb["rects"]) + str(r_bb["cols"]["sig"]))
     r_nd = _swing_family("swturnwigtrailatr", [], dc)
     chk("a reader on a tape too short for the wiggle: no swings, no trades, the stop's defaults in the meta (k 2, stop k 2)", r_nd["rects"] == [] and r_nd["meta"]["k"] == 2.0 and r_nd["meta"]["stopK"] == 2.0 and r_nd["meta"]["stopUnit"] == "atr", str(r_nd["meta"]))
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted
