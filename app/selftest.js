@@ -1972,6 +1972,30 @@
     log(ok, "swing turn: the room box conjures for the turn reader only; room 2 composes into the spec and the label; the server takes fewer turns and marks the refused ones hollow with a stem to the prior extreme", note);
   });
 
+  // next turn cancels it.
+  await step("swing turn: else break conjures with a room number; room 2 -> break composes into the spec and the label; the server takes more turns than room alone and fewer than no room, and serves the resting level while it waits", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, roomWas = $("indRoom").value, brkWas = $("indRoomBrk").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input"));
+      const hiddenWithoutRoom = $("indRoomBrkLbl").style.display === "none";
+      $("indRoom").value = "2"; $("indRoom").dispatchEvent(new Event("input"));
+      const shownWithRoom = $("indRoomBrkLbl").style.display !== "none";
+      $("indRoomBrk").checked = true; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = "";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r1, r0] = await Promise.all([spec, "swturnwigroom:1,2b", "swturnwig:1b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const n = ((r.rects || {})[spec] || []).length, nRoom = ((r1.rects || {})["swturnwigroom:1,2b"] || []).length, nPlain = ((r0.rects || {})["swturnwig:1b"] || []).length;
+      const wait = (r.cols || {})[spec + ":wait"] || [], waiting = wait.filter(v => v != null).length, m = r.meta && r.meta[spec];
+      ok = hiddenWithoutRoom && shownWithRoom && !!d && d.roomBrk === true && spec === "swturnwigroombrk:1,2b" && /room 2 \u2192 break/.test(indLabel(d)) && n > nRoom && n <= nPlain && waiting > 0 && !!m && m.brk === true && m.broke > 0;
+      note = "else break: hidden without room=" + hiddenWithoutRoom + ", shown with room=" + shownWithRoom + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rects " + n + " (room alone " + nRoom + ", no room " + nPlain + ") \u00b7 " + (m && m.broke) + " breaks filled, " + waiting + " bars with a resting level";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indRoom").value = roomWas; $("indRoomBrk").checked = brkWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing turn: else break conjures with a room number; room 2 -> break composes into the spec and the label; the server takes more turns than room alone and fewer than no room, and serves the resting level while it waits", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };

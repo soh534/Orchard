@@ -480,6 +480,7 @@
       <span id="indStopKLbl" style="font-size:11px;color:#6b7480;display:none">k</span><input id="indStopK" type="number" min="0.1" step="0.1" value="2" style="width:44px;display:none" title="the stop's distance: k in the chosen unit (an empty box takes the default: 2 units, or 5 %)">
       <span id="indStopBarsLbl" style="font-size:11px;color:#6b7480;display:none">bars</span><input id="indStopBars" type="number" min="1" step="1" value="10" style="width:44px;display:none" title="the time stop: leave after this many bars in the trade">
       <span id="indRoomLbl" style="font-size:11px;color:#6b7480;display:none">room</span><input id="indRoom" type="number" min="0" step="0.5" value="" placeholder="off" style="width:44px;display:none" title="ROOM: take a turn only when the prior extreme sits at least this many units beyond its level - the prior swing high above a long entry, the prior swing low below a short entry; a level already past the prior extreme has open room. Empty = off. The toll is two units for a turn: room 2 means the trade can at least break even at the old top. A refused turn is drawn hollow with a stem to the extreme it lacked room to reach.">
+      <label id="indRoomBrkLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="ELSE BREAK: a turn the room gate refuses leaves a resting entry at the prior extreme that was in the way - a buy-stop at the prior swing high, a sell-stop at the prior swing low - in force from the next bar until the rule's next turn cancels it; it fills at the level when the bar reaches it, at the open when the bar opens through it. The resting level draws as a dotted stair while it waits."><input type="checkbox" id="indRoomBrk"> else break</label>
       <span id="indSideLbl" style="font-size:11px;color:#6b7480;display:none">side</span><select id="indSide" style="display:none" title="THE SIDE of a swing reader: long = in after an up-turn, flat after a down-turn; bidirectional = long after an up-turn, short after a down-turn, one stop-and-reverse order at each turn; short = the mirror of long. A stop on a short sits above and trails the trough close."><option value="">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -1590,6 +1591,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         continue;
       }
       const cUp = "#22d3ee", cDn = "#ff4dd2";
+      if (C[r.spec + ":wait"]) { lines.push({ name: "resting entry at the prior extreme", arr: C[r.spec + ":wait"] || [], color: d.color, w: 1.2, dash: "2,3", step: true }); }
       if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id, hollow: !!m.hollow, lvl: m.lvl, note: m.note }); }
       for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
@@ -2320,8 +2322,8 @@ function swStopLbl(d) {
   return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) : st.kind === "swing" ? "last swing low" : "time " + st.bars + "b");
 }
 function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
-function swSpecName(d) { return d.key + (d.side || "") + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") : "") + (d.room ? "room" : ""); }
-function swRoomLbl(d) { return d.room ? " \u00b7 room " + d.room : ""; }
+function swSpecName(d) { return d.key + (d.side || "") + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") : "") + (d.room ? (d.roomBrk ? "roombrk" : "room") : ""); }
+function swRoomLbl(d) { return d.room ? " \u00b7 room " + d.room + (d.roomBrk ? " \u2192 break" : "") : ""; }
 function swThrLbl(d) { return d.period + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" : "%"); }   // the swing family's threshold in its unit
 function indLabel(d) {                            // chip + pane label
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
@@ -3064,7 +3066,7 @@ $("indAdd").addEventListener("click", () => {
   if (key === "swbreak" || key === "swturn") {
     const st = $("indStop").value, sd = $("indSide").value, rm = +$("indRoom").value;
     if (sd) { d.side = sd; }
-    if (key === "swturn" && rm > 0) { d.room = Math.round(rm * 100) / 100; }   // room: the turn reader gated by the room to the prior extreme, in units
+    if (key === "swturn" && rm > 0) { d.room = Math.round(rm * 100) / 100; if ($("indRoomBrk").checked) { d.roomBrk = true; } }   // room: the turn reader gated by the room to the prior extreme, in units; else break = a resting entry at the prior extreme when refused
     if (st === "trail" || st === "fixed") { const kv = +$("indStopK").value, su = $("indStopUnit").value; d.stop = { kind: st, unit: su, k: kv > 0 ? Math.round(kv * 100) / 100 : (su === "pct" ? 5 : 2) }; }
     else if (st === "swing") { d.stop = { kind: "swing" }; }
     else if (st === "time") { d.stop = { kind: "time", bars: Math.max(1, Math.round(+$("indStopBars").value || 10)) }; }
@@ -3078,12 +3080,13 @@ function swingStopCtl() {
   $("indStopLbl").style.display = $("indStop").style.display = reader ? "" : "none";
   $("indSideLbl").style.display = $("indSide").style.display = reader ? "" : "none";
   $("indRoomLbl").style.display = $("indRoom").style.display = v === "swturn" ? "" : "none";   // room exists only for the turn reader (the break enters AT the prior extreme by construction)
+  $("indRoomBrkLbl").style.display = (v === "swturn" && +$("indRoom").value > 0) ? "flex" : "none";   // else break exists only with a room number
   const dist = st === "trail" || st === "fixed";
   $("indStopUnit").style.display = $("indStopK").style.display = $("indStopKLbl").style.display = dist ? "" : "none";
   $("indStopBarsLbl").style.display = $("indStopBars").style.display = st === "time" ? "" : "none";
   $("indStopKLbl").textContent = dist ? ($("indStopUnit").value === "pct" ? "dist %" : "k") : "";
 }
-$("indStop").addEventListener("change", swingStopCtl); $("indStopUnit").addEventListener("change", swingStopCtl);
+$("indStop").addEventListener("change", swingStopCtl); $("indStopUnit").addEventListener("change", swingStopCtl); $("indRoom").addEventListener("input", swingStopCtl);
 function swingParamLbl() { const u = $("indUnit").value; $("indPeriodLbl").textContent = u === "atr" ? "k \u00d7ATR" : u === "wig" ? "k \u00d7wiggle" : "thr %"; }   // the box names what the number IS under the chosen unit: a multiple of the trailing ATR, or a percent
 $("indUnit").addEventListener("change", () => { const v = $("indType").value; if (v === "swings" || v === "swbreak" || v === "swturn") { swingParamLbl(); } });
 const IND_PARAM = { ema: "period", spectrum: "max period", align: "max period", sma: "period", vwema: "period", kama: "period", rsi: "period", atr: "period", cmf: "period", cmffine: "period", streak: "candles", swings: "thr %", swbreak: "thr %", swturn: "thr %", rspy: "roll bars", rbeta: "roll bars", rsec: "roll bars", rsub: "roll bars" };   // which types have a free parameter, and what it MEANS for each (bar VWAP is per-candle — no knob)
