@@ -779,13 +779,17 @@ def _position(raw, rfills, side, gated=None):
     return pos, fl
 
 
-def _room_gate(raw, rfills, sw, unit, k, need, sides):
+def _room_gate(raw, rfills, sw, unit, k, need, sides, brk=False, opens=None, highs=None, lows=None, closes=None):
     """ROOM: the entry bars the gate refuses. At an up-turn's bar i the room is the prior confirmed swing
     high (sw["ph"][i-1], known before the bar) above the fill, in units of the swing's own threshold known before the bar; at
     a down-turn's bar the prior swing low below the fill. No prior extreme, or a level already past it, is open room. A turn is
-    refused when its room is under `need` units, only for the sides that would enter on it. Returns ({bar}, {bar: (room, the
-    prior extreme)}) - the second for the chart's hollow marks."""
-    gated = set(); info = {}
+    refused when its room is under `need` units, only for the sides that would enter on it. ELSE BREAK (brk): a refused turn
+    leaves a resting entry at the prior extreme, in force from the next bar until the rule's next fill cancels it; it fills at
+    the level when the bar reaches it (the high for a long, the low for a short), at the open when the bar opens through it -
+    a closes-only series at its close. Returns (the refused bars, {bar: (room, the prior extreme)} for the hollow marks, the
+    break fills {bar: price} to join the rule's, the resting level per bar while one waits)."""
+    gated = set(); info = {}; extra = {}; N = len(raw); wait = [None] * N
+    bars = sorted(rfills)
     for i, px in rfills.items():
         if i < 1:
             continue
@@ -803,7 +807,18 @@ def _room_gate(raw, rfills, sw, unit, k, need, sides):
             continue                                               # the level is already past the prior extreme: open room
         if room < need:
             gated.add(i); info[i] = (room, obst)
-    return gated, info
+            if brk:                                                # the resting entry at the prior extreme, until the rule's next fill
+                nxt = next((b for b in bars if b > i), N)
+                for j in range(i + 1, nxt):
+                    if closes is None or closes[j] is None:
+                        continue
+                    wait[j] = obst
+                    o = opens[j] if (opens is not None and opens[j] is not None) else closes[j]
+                    x = ((highs[j] if (highs is not None and highs[j] is not None) else closes[j]) if d > 0 else (lows[j] if (lows is not None and lows[j] is not None) else closes[j]))
+                    if (x >= obst) if d > 0 else (x <= obst):
+                        extra[j] = _fill_up(o, obst) if d > 0 else _fill_down(o, obst)
+                        break
+    return gated, info, extra, wait
 
 
 def _merge_fills(lists):
@@ -856,7 +871,7 @@ def _swing_names():
             for su in SWING_UNITS:
                 b = e + sd + su
                 base = [b, b + "swing", b + "time"] + [b + st + u for st in ("trail", "fixed") for u in STOP_UNITS]
-                names += base + ([n + "room" for n in base] if e == "swturn" else [])   # ROOM (2026-09-15): the turn reader gated by the room to the prior extreme
+                names += base + ([n + "room" for n in base] + [n + "roombrk" for n in base] if e == "swturn" else [])   # ROOM (2026-09-15): the turn reader gated by the room to the prior extreme; roombrk = no room -> a resting entry at the prior extreme (else break)
     return names
 
 
@@ -889,8 +904,8 @@ def _swing_parse(name):
                 stunit, rest = u, rest[len(u):]
                 break
     room = False
-    if e == "swturn" and rest == "room":
-        room, rest = True, ""
+    if e == "swturn" and rest in ("room", "roombrk"):
+        room, rest = rest, ""
     if rest or (stop in ("trail", "fixed") and not stunit):
         raise ValueError(f"bad swing spec name {name!r}")
     return {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "room": room}
@@ -930,11 +945,15 @@ def _swing_family(name, ps, cands):
     meta["side"] = side
     pos = [0] * len(cl); stopA = None; lists = []; sideOf = {}
     nstop = 1 if q["stop"] in ("trail", "fixed", "time") else 0                 # the params: k, then the stop's number when the stop takes one, then the room
-    gated, ginfo = set(), {}
+    gated, ginfo, wait = set(), {}, None
     if q["room"]:
         need = float(ps[1 + nstop]) if len(ps) > 1 + nstop else 2.0           # ROOM in units; the default is the toll: at least break even at the prior extreme
-        gated, ginfo = _room_gate(raw, rfills, sw, unit if unit is not None else (k / 100.0), 1.0 if unit is None else k, need, sides)
-        meta["room"] = need; meta["skipped"] = len(gated)
+        brk = q["room"] == "roombrk"
+        gated, ginfo, extra, wait = _room_gate(raw, rfills, sw, unit if unit is not None else (k / 100.0), 1.0 if unit is None else k, need, sides, brk=brk, opens=opens, highs=H if hasHL else None, lows=L if hasHL else None, closes=cl)
+        rfills = {**rfills, **extra}                                          # ELSE BREAK: the resting entry's fill joins the rule's fills; the refused bar stays refused
+        meta["room"] = need; meta["skipped"] = len(gated); meta["brk"] = brk; meta["broke"] = len(extra)
+        if not brk:
+            wait = None
     if q["stop"]:
         st = q["stop"]
         k2 = float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)
@@ -1011,6 +1030,8 @@ def _swing_family(name, ps, cands):
     cols = {"sig": sig}
     if stopA is not None:
         cols["stop"] = stopA
+    if wait is not None:
+        cols["wait"] = wait                                        # ELSE BREAK: the resting entry's level while it waits (a dotted stair on the chart)
     return {"cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
 
 
@@ -1875,7 +1896,7 @@ def _selftest():
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["why"] == "open")
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
         _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "room": False} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "room": False}
-        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "room": False} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "room": False} and len(SERIES_FN) == 246 and _swing_parse("swturnwigtrailatrroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "room": True} and "swbreakroom" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
+        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "room": False} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "room": False} and len(SERIES_FN) == 327 and _swing_parse("swturnwigtrailatrroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "room": "room"} and _swing_parse("swturnroombrk")["room"] == "roombrk" and "swbreakroom" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
     rt = _swing_family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     R = lambda x: round(x, 4)
     chk("swing turn as resting orders: in at bar 1 at the low's level 108.9 (99 x 1.1), out at bar 3 at the high's level 108.9 (121 x 0.9), in again at bar 5 at 117.7 (107 x 1.1); marks at the fills",
@@ -1952,6 +1973,16 @@ def _selftest():
         [(x["a"], x["b"], x["side"], x["why"]) for x in r_rb["rects"]] == [(1, 3, "long", "signal"), (5, 5, "short", "open")] and r_rb["cols"]["sig"] == [0, 1, 1, 0, 0, -1], str(r_rb["rects"]) + str(r_rb["cols"]["sig"]))
     r_rs = _swing_family("swturntrailpctroom", [10, 5, 2], bx)
     chk("room rides after the stop's number in the params: trail 5 % and room 2 parse as (10, 5, 2)", r_rs["meta"]["room"] == 2.0 and r_rs["meta"]["stopK"] == 5.0 and r_rs["meta"]["skipped"] == 1, str(r_rs["meta"]))
+    bk = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 119.5, "h": 123, "l": 119, "c": 122}, {"o": 124, "h": 127, "l": 123, "c": 126}]
+    r_bk = _swing_family("swturnroombrk", [10, 2], bk)
+    chk("else break: the refused turn rests a buy at the prior high 121, in force from the next bar (the wait line), filled at 121 when bar 5 reaches it; the rect runs from there",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_bk["rects"]] == [(1, 3, 110, 108.9, "signal"), (5, 6, 121, 126, "open")] and r_bk["cols"]["wait"][5] == 121 and r_bk["cols"]["wait"][4] is None and r_bk["cols"]["wait"][6] is None
+        and r_bk["meta"]["broke"] == 1 and any(m.get("hollow") and m["t"] == 4 for m in r_bk["marks"]) and any((not m.get("hollow")) and m["t"] == 5 and m["dir"] == "up" and abs(m["v"] - 121) < 1e-9 for m in r_bk["marks"]), str(r_bk["rects"]) + str(r_bk["cols"]["wait"]) + str(r_bk["marks"]))
+    bc = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 118]]   # the refused bar-4 turn rests a buy at 121; bar 5's down-turn (106 <= 107.1) cancels it before any bar reaches 121
+    r_bc = _swing_family("swturnroombrk", [10, 2], bc)
+    chk("else break cancelled: the rule's next fill (the bar-5 down-turn) cancels the resting buy before it fills - no entry, the wait line ends", [(x["a"], x["b"]) for x in r_bc["rects"]] == [(1, 3)] and r_bc["meta"]["broke"] == 0 and all(v is None for v in r_bc["cols"]["wait"]), str(r_bc["rects"]) + str(r_bc["cols"]["wait"]))
+    r_bo = _swing_family("swturnroombrk", [10, 2], [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 124, "h": 126, "l": 123, "c": 125}])
+    chk("else break through a gap: bar 5 opens at 124, above the resting 121 - filled at the open", [(x["a"], R(x["p0"])) for x in r_bo["rects"]][-1] == (5, 124), str(r_bo["rects"]))
     r_nd = _swing_family("swturnwigtrailatr", [], dc)
     chk("a reader on a tape too short for the wiggle: no swings, no trades, the stop's defaults in the meta (k 2, stop k 2)", r_nd["rects"] == [] and r_nd["meta"]["k"] == 2.0 and r_nd["meta"]["stopK"] == 2.0 and r_nd["meta"]["stopUnit"] == "atr", str(r_nd["meta"]))
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted
