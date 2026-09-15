@@ -3662,7 +3662,8 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv"];
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSide", "indRoom", "indRoomBrk", "indTol", "indMode"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -3721,6 +3722,13 @@ function loadView() {
       seen.add(d.color);
     }
   }
+  $("indType").dispatchEvent(new Event("change"));   // THE ADD ROW REOPENS AS LEFT (2026-09-16): the indicator's own boxes and unit options re-conjure for the restored choice (after the chips, so a derivative's source list is whole) ...
+  for (const id of ["indUnit", "indPeriod"]) {          // ... then the values the conjuring overwrote: the unit options are per indicator, the k box is bounded per indicator - both saved with it, both put back
+    if (v[id] == null) { continue; }
+    const el = $(id);
+    if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } } else { el.value = v[id]; }
+  }
+  $("indUnit").dispatchEvent(new Event("change")); swingStopCtl();   // the k box named for the restored unit; the stop's and the room's boxes for the restored stop and room
   if ("selectedTicker" in v) { selectedTicker = v.selectedTicker; }
   if ("signalIndId" in v) { signalIndId = v.signalIndId; }
   if ("_sigStock" in v) { _sigStock = v._sigStock || null; }   // the test's own stock rides with the layout (the writer is bypassed here on purpose: a restore is not an event)
