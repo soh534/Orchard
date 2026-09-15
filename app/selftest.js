@@ -2315,15 +2315,17 @@
     // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
     // group through the real path must land server candles whose base bar is exactly 100 and whose header
     // says "group avg" — the browser holds only the group's identity, never a series.
-    const two = stocks.filter(s => s.first === 0 && s.last === dates.length - 1).slice(0, 2).map(s => s.t);   // two whole-calendar records (metadata): the server masks each by the universe and bases the average where both are members
+    const two = ["AAPL", "MSFT"];                   // two names in the S&P 500 through the whole calendar (a whole-calendar record can still have LEFT the index - the server masks each by the universe per day, and a group after the cut needs both priced there)
     const ivWas = $("stockInterval").value;         // THE RIG READS DAILY BARS (2026-09-04: a saved view in weekly candles made the first bar a week's close, 101.38, not the base day's 100 - the rig's assumption, not the app's defect): pin the candle size for the measurement, restore after
     $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("input")); paint();
+    const sliderWas = $("slider").value; $("slider").value = dates.length - 300;   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
     chartGroupAvg("rig grp", two, null); paint();
     const gk = Object.keys(_candleS.map).find(k => k.startsWith("⌀rig grp|"));
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
     const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
-    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries;   // base bar 100; closes only (o/v null = unknown, not zero); no client series
+    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries && gc[0].date === dates[dates.length - 300 + 1] && seriesQuery("⌀rig grp", "1D").includes("start=" + dates[dates.length - 300 + 1]);   // base bar 100 ON THE FIRST HONEST DAY (the day after the cursor); closes only (o/v null = unknown, not zero); no client series; the series is addressed from that day, so no earlier bar can be asked for
+    $("slider").value = sliderWas;
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none";
     // (b) the real header path on the TREE — BOTH depths (a root mass, then a sub-mass inside one), and through the browser's own

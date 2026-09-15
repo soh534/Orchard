@@ -1437,7 +1437,7 @@ function lazyStore(urlOf, land, onLand, opts) {
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
 function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the daily-family series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
-  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (b ? "&end=" + b : ""); }
+  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (s.from != null ? "&start=" + dates[s.from] : "") + (b ? "&end=" + b : ""); }
   return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "") + (own ? "&own=" + own : "");
 }
 // THE SERIES ADDRESS = six slots (tk, res, start, end, eth, own), always passed in their positions so a
@@ -6358,11 +6358,13 @@ function chartGroupAvg(name, mem, srcLbl, opts) {   // opts {set, atIdx}: the WO
   if (mem.length < 2) { $("status").textContent = "⌀ " + name + ": fewer than 2 members with data"; return; }
   const key = "⌀" + name;                     // membership is a SNAPSHOT at click time — re-clicking the header after a window change rebuilds it
   const set = (opts && opts.set) || $("mapUniverse").value;   // the universe whose per-day membership masks the members' series on the server
+  const at = (opts && opts.atIdx != null) ? opts.atIdx : +$("slider").value, from = at + 1;
+  if (from > dates.length - 1) { $("status").textContent = "⌀ " + name + ": the cluster is known as of " + dates[at] + " - no session after it yet, nothing honest to chart"; return; }
   for (const k of Object.keys(_candleS.map)) { if (k.startsWith(key + "|")) { delete _candleS.map[k]; } }   // a re-click may carry a different member set: refetch, never serve the previous snapshot's candles under the same key
-  INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · members-only series",
-                 sector: srcLbl ? "clusters" : name, earn: [], extra: true, synth: true, members: mem.slice(), set };
+  INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · from " + dates[from] + " (the day after the clustering window; 100 that day)",
+                 sector: srcLbl ? "clusters" : name, earn: [], extra: true, synth: true, members: mem.slice(), set, from };
   _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
-  chartAtCursor(key, undefined, undefined, opts && opts.atIdx);
+  chartAtCursor(key, undefined, undefined, Math.min(dates.length - 1, from + (typeof view.span === "number" ? view.span : DEFAULT_SPAN) - 1));   // the chart opens with its window STARTING on the first honest day
   $("status").textContent = "⌀ " + name + " — equal-weight avg of " + mem.length + ": " + mem.join(" ");
 }
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
