@@ -1996,6 +1996,33 @@
     log(ok, "swing turn: else break conjures with a room number; room 2 -> break composes into the spec and the label; the server takes more turns than room alone and fewer than no room, and serves the resting level while it waits", note);
   });
 
+  // restored on load, the indicator's boxes re-conjured for the restored choice.
+  await step("the add row reopens as left: indicator, unit, k, stop, side, room and else break ride with the saved layout and re-conjure on load", async () => {
+    const ids = ["indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indSide", "indRoom", "indRoomBrk"], was = {};
+    for (const id of ids) { was[id] = $(id).type === "checkbox" ? $(id).checked : $(id).value; }
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1.5";
+      $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "pct"; $("indStopK").value = "4";
+      $("indSide").value = "both"; $("indRoom").value = "1"; $("indRoom").dispatchEvent(new Event("input")); $("indRoomBrk").checked = true;
+      saveView();
+      $("indType").value = "atr"; $("indType").dispatchEvent(new Event("change"));   // what a fresh page shows before the layout lands: the first option, its boxes
+      $("indPeriod").value = "20"; $("indStop").value = ""; $("indSide").value = ""; $("indRoom").value = ""; $("indRoomBrk").checked = false;
+      const blank = $("indType").value === "atr" && $("indStop").style.display === "none";
+      loadView();
+      const got = { type: $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value, stop: $("indStop").value, su: $("indStopUnit").value, sk: $("indStopK").value, side: $("indSide").value, room: $("indRoom").value, brk: $("indRoomBrk").checked };
+      const conjured = $("indStop").style.display !== "none" && $("indStopK").style.display !== "none" && $("indRoom").style.display !== "none" && $("indRoomBrk").checked && $("indRoomBrkLbl").style.display !== "none" && /wiggle/.test($("indPeriodLbl").textContent);
+      ok = blank && got.type === "swturn" && got.unit === "wig" && got.k === "1.5" && got.stop === "trail" && got.su === "pct" && got.sk === "4" && got.side === "both" && got.room === "1" && got.brk === true && conjured;
+      note = "reset to atr first=" + blank + " · after load: " + JSON.stringify(got) + " · boxes conjured for it=" + conjured;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      for (const id of ids) { if ($(id).type === "checkbox") { $(id).checked = was[id]; } else { $(id).value = was[id]; } }
+      $("indType").dispatchEvent(new Event("change")); $("indUnit").value = was.indUnit; $("indPeriod").value = was.indPeriod; swingStopCtl(); saveView();
+    }
+    log(ok, "the add row reopens as left: indicator, unit, k, stop, side, room and else break ride with the saved layout and re-conjure on load", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
