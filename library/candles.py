@@ -226,8 +226,16 @@ def closes_candles(dates, levels, res, start=None, end=None, vols=None):
 
 
 def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
-    """Candles for a group index at a daily-family res: closes only (closes_candles)."""
-    return closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor), res, start, end)
+    """Candles for a group index at a daily-family res: closes only (closes_candles). With a `start` the series is RE-BASED at
+    100 on its first served bar (a cluster chart begins the day after its clustering window, the first
+    day the membership was knowable - 100 marks that day)."""
+    out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor), res, start, end)
+    if start and out and out[0].get("c"):
+        base = out[0]["c"] / 100.0
+        for c in out:
+            if c.get("c") is not None:
+                c["c"] = c["c"] / base
+    return out
 
 
 def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):
