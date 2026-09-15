@@ -2069,6 +2069,30 @@
     log(ok, "swing turn: re-enter conjures with a stop that can stop out; fixed 0.5 % -> re-enter composes into the spec and the label; the server re-enters after stop-outs and serves the resting level while it waits", note);
   });
 
+  // carries "leg"; the params run k, the stop's number, leg, room.
+  await step("swing turn: the leg gate conjures for the turn; leg 3 composes into the spec, the params (after the stop's number, before room) and the label; the server refuses the turns off short legs and marks them hollow", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, legWas = $("indLeg").value, roomWas = $("indRoom").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForBreak = $("indLeg").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indLeg").style.display !== "none";
+      $("indStop").value = "fixed"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "pct"; $("indStopK").value = "5"; $("indReenter").checked = false;
+      $("indLeg").value = "3"; $("indRoom").value = "2"; $("indRoom").dispatchEvent(new Event("input")); $("indRoomBrk").checked = false; $("indSide").value = "";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "swturnwigfixedpct:1,5b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwigfixedpct:1,5b"] || []).length, m = r.meta && r.meta[spec];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /leg/.test(x.note || ""));
+      ok = hiddenForBreak && shownForTurn && !!d && d.leg === 3 && spec === "swturnwigfixedpctlegroom:1,5,3,2b" && /leg \u2265 3 \u00b7 room 2/.test(indLabel(d)) && !!m && m.leg === 3 && m.room === 2 && m.stopK === 5 && m.legSkipped > 0 && hollow.length === m.legSkipped && n < nPlain;
+      note = "leg box: hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 server: leg " + (m && m.leg) + ", room " + (m && m.room) + ", stop " + (m && m.stopK) + " \u00b7 " + (m && m.legSkipped) + " turns refused off short legs (" + hollow.length + " hollow) \u00b7 rects " + n + " vs " + nPlain + " ungated";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indLeg").value = legWas; $("indRoom").value = roomWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing turn: the leg gate conjures for the turn; leg 3 composes into the spec, the params (after the stop's number, before room) and the label; the server refuses the turns off short legs and marks them hollow", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
@@ -2246,8 +2270,10 @@
       const ysSorted = [...ys].sort((p2, q2) => q2 - p2), pitchOk = ysSorted.every((v, i) => i === 0 || Math.abs(ysSorted[i - 1] - v - 14) < 1e-6);
       const tots = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), y: +el.getAttribute("y"), txt: el.textContent, anchor: el.getAttribute("text-anchor") }));
       const totOk = tots.length === srcs.size && [...srcs].every(src => { const want = (strips.filter(st => st.src === src).reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100; const t = tots.find(t2 => t2.src === src); const rowY = Math.min(...strips.filter(st => st.src === src).map(st => st.y)); return !!t && Math.abs(t.pct - want) < 1e-9 && t.txt === "\u03a3 " + fmt(want) && Math.abs(t.x - ($("priceChart").clientWidth - 3)) < 1e-6 && t.anchor === "end" && Math.abs(t.y - (rowY - 2)) < 1e-6 && lbls.filter(lb => lb.src === src).every(lb => lb.x + fmt(lb.pct).length * 5.4 / 2 <= t.x - t.txt.length * 6.2 - 4 + 1e-6); });   // END-anchored at the pane's edge, every band number of the row ends left of it
-      ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0 && totOk;
-      note = "totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " \u00b7 " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows \u00b7 colour follows the sign=" + colourOk + " \u00b7 floor 0.5=" + floorOk + " \u00b7 each source's largest at full=" + fullOk + " \u00b7 numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + ")=" + numOk + " \u00b7 rows 14 px apart=" + pitchOk;
+      const noRedRun = [...srcs].every(src => { const g = strips.filter(st => st.src === src).sort((p2, q2) => p2.x - q2.x); return g.every((st, i) => i === 0 || !(g[i - 1].pct < 0 && st.pct < 0)); });
+      const merged = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => +el.getAttribute("data-n")), mergedOk = merged.every(n2 => n2 >= 1) && merged.some(n2 => n2 > 1);
+      ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0 && totOk && noRedRun && mergedOk;
+      note = "red runs collapsed (no red neighbours)=" + noRedRun + ", " + merged.filter(n2 => n2 > 1).length + " streak bands \u00b7 totals " + tots.map(t => t.src + " " + t.txt).join(", ") + " = each row's bands multiplied through: " + totOk + " \u00b7 " + strips.length + " bands, sources " + [...srcs].join(",") + " on " + ys.size + " rows \u00b7 colour follows the sign=" + colourOk + " \u00b7 floor 0.5=" + floorOk + " \u00b7 each source's largest at full=" + fullOk + " \u00b7 numbers above the bands, room permitting (" + lbls.length + " of " + strips.length + ")=" + numOk + " \u00b7 rows 14 px apart=" + pitchOk;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
     log(ok, "trade strip: every trade rectangle lays a green or red band along the bottom, one row per source - each reader chip and the Signal test's trades - the intensity relative to the source's largest trade, its percentage above it where it fits", note);
