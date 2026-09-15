@@ -889,7 +889,7 @@ def _swing_family(name, ps, cands):
     if q["entry"] == "swings":
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
-    opens = [c.get("o") for c in cands] if hasHL else None
+    opens = [c.get("o") for c in cands] if hasHL else list(cl)
     raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
     side = q["side"]; sides = (1, -1) if side == "both" else (-1,) if side == "short" else (1,)
     meta["side"] = side
@@ -1578,6 +1578,67 @@ def _day_based(spec, cands, res, sessions, intra_bench=None):
     return out
 
 
+def _member_closes(ds, tickers, set_kind, floor):
+    """{ticker: the close per calendar day (NaN where unpriced or out of the universe)} for a group's members - the same read
+    group_index makes (the universe mask per day, point in time)."""
+    D = len(ds["dates"]); NULL, sc = ds["null"], ds["scales"]["px"]
+    want = {t.upper().replace(".", "-") for t in tickers}
+    out = {}
+    for m in ds["recs"]:
+        if m["t"] not in want:
+            continue
+        mask = dq.umask(ds, m, set_kind, floor)
+        raw = dq._ints(ds, m, "px")
+        px = np.full(D, np.nan)
+        px[m["first"]:m["last"] + 1] = np.where((raw != NULL) & mask, raw / sc, np.nan)
+        out[m["t"]] = px
+    return out
+
+
+def basket_rects(rects, cands, members):
+    """THE BASKET'S NUMBERS on a group average's trade rectangles: each rect's pct / dd / cl re-priced from
+    the members - every member bought at its close on the entry bar's day, equal money, sold at its close on the exit bar's day
+    (an open rect marks at the last day), the percentage the members' average move (a short mirrored), the drawdown and the
+    cost read off the basket's own daily path; `members` = {ticker: close per calendar day (NaN = unpriced)}; the rect gains
+    "members" = how many were priced on both days. A rect whose days no member covers is left as the line priced it."""
+    out = []
+    for x in rects:
+        da, db = cands[x["a"]].get("di"), cands[x["b"]].get("di")
+        if da is None or db is None:
+            out.append(dict(x)); continue
+        short = x.get("side") == "short"; sgn = -1.0 if short else 1.0
+        paths = []
+        for t, px in members.items():
+            pa, pb = px[da], px[db]
+            if not (pa == pa and pb == pb and pa > 0):            # NaN-safe: priced on both days
+                continue
+            seg = px[da:db + 1] / pa
+            paths.append(seg)
+        if len(paths) < 2:
+            out.append(dict(x)); continue
+        n = min(len(p_) for p_ in paths)
+        basket = [float(np.nanmean([p_[j] for p_ in paths])) for j in range(n)]   # the basket's value per day, 1.0 at the entry close
+        best = None; dd = 0.0; cl_ = 0.0
+        for v in basket:
+            if v != v:
+                continue
+            if not short:
+                if best is None or v > best:
+                    best = v
+                elif best > 0:
+                    dd = max(dd, 1 - v / best)
+                cl_ = max(cl_, 1 - v)
+            else:
+                if best is None or v < best:
+                    best = v
+                elif best > 0:
+                    dd = max(dd, v / best - 1)
+                cl_ = max(cl_, v - 1)
+        pct = (basket[-1] - 1) * 100 * sgn
+        out.append(dict(x, pct=pct, dd=dd * 100, cl=cl_ * 100, members=len(paths)))
+    return out
+
+
 # ---------------------------------------------------------------- the service ---------------------
 NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sums (mfv, lit): intraday candles carry them; daily-family candles get them from session_flow for the requested day range only (a cold multi-month fetch) — so these are WINDOWED with a warm-up: computed over cands[i0-N .. i1] and delivered for that span
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
@@ -1610,7 +1671,10 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
-            marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], r["rects"], r["meta"]
+            rr = r["rects"]
+            if group is not None and rr:
+                rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
+            marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
@@ -1824,6 +1888,16 @@ def _selftest():
     chk("time stop 2 bars: in at bar 1, out at bar 3, why time", r_tm["cols"]["sig"] == [0, 1, 1, 0, 0, 0] and [(x["a"], x["b"], x["why"]) for x in r_tm["rects"]] == [(1, 3, "time")], str(r_tm["cols"]["sig"]) + str(r_tm["rects"]))
     r_bt = _swing_family("swbreaktrailpct", [10, 5], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     chk("swing break with a trailing stop: the touch of 121 enters at bar 5 at 121, the stop is placed from the fill at 114.95 = 121 x 0.95", r_bt["cols"]["sig"][5] == 1 and abs(r_bt["cols"]["stop"][5] - 114.95) < 1e-9 and R(r_bt["rects"][0]["p0"]) == 121 and r_bt["meta"]["stopUnit"] == "pct", str(r_bt["cols"]["stop"]) + str(r_bt["rects"]))
+    co = [{"c": v} for v in [100, 111, 121, 113, 125, 112]]   # a CLOSES-ONLY series (a group average): no o/h/l at all
+    r_co = _swing_family("swturn", [10], co)
+    chk("a closes-only series fills at the close, not at the level: in at 111 (the bar that crossed 110), out at 112 (the bar that crossed 112.5)",
+        [(x["a"], x["b"], x["p0"], x["p1"], x["why"]) for x in r_co["rects"]] == [(1, 5, 111, 112, "signal")], str(r_co["rects"]))
+    gm = {"A": np.array([10, 11, 12, 11.5, 13, 12.0]), "B": np.array([20, 20, 22, 21, 26, 24.0]), "C": np.array([np.nan, 5, 5, 5, 5, 5.0])}
+    gc = [{"c": 1, "di": 0}, {"c": 1, "di": 1}, {"c": 1, "di": 2}, {"c": 1, "di": 3}, {"c": 1, "di": 4}, {"c": 1, "di": 5}]
+    br = basket_rects([{"a": 1, "b": 4, "p0": 1, "p1": 1, "side": "long", "why": "signal", "pct": 0, "dd": 0, "cl": 0}, {"a": 0, "b": 5, "p0": 1, "p1": 1, "side": "short", "why": "open", "pct": 0, "dd": 0, "cl": 0}], gc, gm)
+    chk("the basket's numbers: bought at day 1's closes (11, 20, 5), sold at day 4's (13, 26, 5): the average move +16.06 %, no cost (the basket never dipped below its purchase), three members; a short from day 0 (A and B only, C unpriced) mirrored: -20 %, its cost the whole rise",
+        br[0]["members"] == 3 and abs(br[0]["pct"] - ((13 / 11 + 26 / 20 + 1) / 3 - 1) * 100) < 1e-9 and br[0]["cl"] == 0.0
+        and br[1]["members"] == 2 and abs(br[1]["pct"] - (-((12 / 10 + 24 / 20) / 2 - 1) * 100)) < 1e-9 and abs(br[1]["cl"] - 30.0) < 1e-9, str(br))
     r_nd = _swing_family("swturnwigtrailatr", [], dc)
     chk("a reader on a tape too short for the wiggle: no swings, no trades, the stop's defaults in the meta (k 2, stop k 2)", r_nd["rects"] == [] and r_nd["meta"]["k"] == 2.0 and r_nd["meta"]["stopK"] == 2.0 and r_nd["meta"]["stopUnit"] == "atr", str(r_nd["meta"]))
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted

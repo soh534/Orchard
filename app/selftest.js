@@ -1930,6 +1930,25 @@
     log(ok, "swing readers: the side select conjures with a reader; bidirectional composes into the spec and the label; the server answers a position of both sides with long and short rects, a short's gain the fall; the short boxes are hatched on the chart", note);
   });
 
+  // basket's numbers - every member at its close on the entry bar, every member at its close on the exit bar, averaged - and the
+  // box says how many names; checked against the members' own candles.
+  await step("group average: a reader's boxes carry the members' own numbers, bought and sold at the close - the percentage equals the members' average close-to-close move", async () => {
+    let ok = false, note = "";
+    try {
+      const mem = ["AAPL", "MSFT", "GOOGL"], spec = "swturnwig:2b";
+      const r = await fetch("/indicators?group=" + encodeURIComponent("rig3") + "&tickers=" + mem.join(",") + "&set=sp500&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const rects = ((r.rects || {})[spec] || []).filter(x => x.why !== "open" && x.members === 3);
+      const gc = await fetch("/candles?group=" + encodeURIComponent("rig3") + "&tickers=" + mem.join(",") + "&set=sp500&res=1D").then(x => x.json());
+      const px = {};
+      for (const t of mem) { const c = await fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()); px[t] = new Map(c.candles.map(k => [k.date, k.c])); }
+      const last = rects.slice(-5);
+      const checks = last.map(x => { const da = gc.candles[x.a].date, db = gc.candles[x.b].date; const mv = mem.map(t => px[t].get(db) / px[t].get(da) - 1); const want = (mv.reduce((s2, v) => s2 + v, 0) / mv.length) * 100 * (x.side === "short" ? -1 : 1); return Math.abs(x.pct - want) < 1e-6; });
+      ok = rects.length > 10 && last.length === 5 && checks.every(Boolean) && /names/.test(String(last[0].members) + " names");
+      note = rects.length + " rects with 3 members \u00b7 the last five percentages equal the members' average close-to-close move: " + checks.join(",");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "group average: a reader's boxes carry the members' own numbers, bought and sold at the close - the percentage equals the members' average close-to-close move", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
