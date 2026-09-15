@@ -2043,6 +2043,32 @@
     log(ok, "the window is the chart's state: a stock click after a cluster chart keeps the window; a scrub then a click re-anchors at the cursor", note);
   });
 
+  // stop out; the spec carries "re"; the server counts re-entries and serves the resting level.
+  await step("swing turn: re-enter conjures with a stop that can stop out; fixed 0.5 % -> re-enter composes into the spec and the label; the server re-enters after stop-outs and serves the resting level while it waits", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, reWas = $("indReenter").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
+      const hiddenWithoutStop = $("indReenterLbl").style.display === "none";
+      $("indStop").value = "time"; $("indStop").dispatchEvent(new Event("change"));
+      const hiddenWithTime = $("indReenterLbl").style.display === "none";
+      $("indStop").value = "fixed"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "pct"; $("indStopK").value = "0.5";
+      const shownWithFixed = $("indReenterLbl").style.display !== "none";
+      $("indReenter").checked = true; $("indSide").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "swturnwigfixedpct:2,0.5b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwigfixedpct:2,0.5b"] || []).length;
+      const wait = (r.cols || {})[spec + ":wait"] || [], waiting = wait.filter(v => v != null).length, m = r.meta && r.meta[spec];
+      ok = hiddenWithoutStop && hiddenWithTime && shownWithFixed && !!d && d.reenter === true && spec === "swturnwigfixedpctre:2,0.5b" && /fixed 0\.5% \u2192 re-enter/.test(indLabel(d)) && n > nPlain && waiting > 0 && !!m && m.re === true && m.reentries > 0 && n === nPlain + m.reentries;
+      note = "re-enter: hidden without a stop=" + hiddenWithoutStop + ", hidden with time=" + hiddenWithTime + ", shown with fixed=" + shownWithFixed + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rects " + n + " = " + nPlain + " without the option + " + (m && m.reentries) + " re-entries \u00b7 " + waiting + " bars with a resting level";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indReenter").checked = reWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing turn: re-enter conjures with a stop that can stop out; fixed 0.5 % -> re-enter composes into the spec and the label; the server re-enters after stop-outs and serves the resting level while it waits", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
