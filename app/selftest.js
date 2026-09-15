@@ -2023,6 +2023,26 @@
     log(ok, "the add row reopens as left: indicator, unit, k, stop, side, room and else break ride with the saved layout and re-conjure on load", note);
   });
 
+  // anchor - the window's own state - so the check holds in a hidden pane too.
+  await step("the window is the chart's state: a stock click after a cluster chart keeps the window; a scrub then a click re-anchors at the cursor", async () => {
+    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
+    let ok = false, note = "";
+    try {
+      $("slider").value = dates.length - 300;
+      chartGroupAvg("rig win", ["AAPL", "MSFT"], null); paint();
+      const a0 = view.anchor, want0 = dates.length - 300 + 1 + view.span - 1;   // the window STARTS on the first honest day (the day after the cursor)
+      chartAtCursor("AAPL"); paint(); const a1 = view.anchor, t1 = selectedTicker;
+      chartAtCursor("MSFT"); paint(); const a1b = view.anchor;
+      $("slider").value = dates.length - 200;
+      chartAtCursor("MSFT"); paint(); const a2 = view.anchor;
+      chartAtCursor("AAPL"); paint(); const a3 = view.anchor;
+      ok = a0 === want0 && a1 === a0 && t1 === "AAPL" && a1b === a0 && a2 === dates.length - 200 && a3 === a2 && selectedTicker === "AAPL";
+      note = "cluster chart anchored at " + dates[a0] + " (window from " + dates[dates.length - 300 + 1] + ") · AAPL then MSFT clicks at the same cursor: anchor " + dates[a1] + ", " + dates[a1b] + " · after a scrub to " + dates[dates.length - 200] + ": MSFT anchors " + dates[a2] + ", a further click " + dates[a3];
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("slider").value = sliderWas; selectedTicker = tkWas; delete INSTR["⌀rig win"]; setView(snap); _stockKey = ""; render(); }
+    log(ok, "the window is the chart's state: a stock click after a cluster chart keeps the window; a scrub then a click re-anchors at the cursor", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };

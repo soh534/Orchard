@@ -3895,14 +3895,17 @@ function renderRankPanel(i, W) {
   const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + dates[i] + ", not the latest session" : "";
   _rankShow(rows, metric, dir, dates[a] + " → " + dates[i] + " · " + W + "d" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
 }
+let _chartCursor = null;
 function chartAtCursor(tk, span, forceDaily, atIdx) {
   const i = Math.max(0, Math.min(dates.length - 1, atIdx != null ? atIdx : +$("slider").value));
   _syncView();                                     // fold gestures first, so the adapt test below reads the TRUE span/res
-  const jump = i < dates.length - 1 || !!span;
+  const cur = +$("slider").value;
+  const held = atIdx == null && !span && _dockOpen.chart && !!selectedTicker && _chartCursor === cur;
+  const jump = !held && (i < dates.length - 1 || !!span);
   const adapt = !span && !forceDaily && _resolveRes({ ...view, res: "auto" }) !== _resolveRes(view);   // would re-pairing change the bars?
   if (jump || adapt) { navPush(); }                // BEFORE the ticker mutation — the snapshot must carry the PREVIOUS stock, or ⟨ restores the old window onto the new name
   exitSectors();
-  selectedTicker = tk; _dockOpen.chart = true;
+  selectedTicker = tk; _dockOpen.chart = true; _chartCursor = cur;   // anchored at (or held under) this cursor: a later click at the same cursor keeps the window, a scrub then a click re-anchors
   if (!jump && !adapt) { render(); queueSave(); return; }
   setView({ ...(jump ? { anchor: i >= dates.length - 1 ? "live" : i } : {}), ...(span ? { span, res: "1D" } : forceDaily ? { res: "1D" } : { res: "auto" }) });
 }
