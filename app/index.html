@@ -1919,6 +1919,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx);
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
+      const tot = (list.reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100;   // THE ROW'S TOTAL: the visible bands' percentages multiplied through, as the bands show them
+      _stripLbls.push({ key, pct: tot, total: true, x: W0 - pr + 3, y: base - pitch * row - 2 });   // at the row's right end, in the price gutter: never over a band's number
       row += 1;
     }
   }
@@ -2058,7 +2060,12 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   } }
   {
     const lastRight = new Map();
-    for (const lb of [..._stripLbls].sort((p2, q2) => p2.key < q2.key ? -1 : p2.key > q2.key ? 1 : p2.cx - q2.cx)) {
+    for (const lb of _stripLbls.filter(l2 => l2.total)) {
+      svg.append("text").attr("class", "tstripTot").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", lb.x).attr("y", lb.y).attr("text-anchor", "start")
+        .attr("fill", lb.pct >= 0 ? "#13c08a" : "#f0455a").attr("font-size", 9).attr("font-weight", 700).attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 2.5)
+        .text("Σ " + (lb.pct >= 0 ? "+" : "") + lb.pct.toFixed(1) + "%");
+    }
+    for (const lb of _stripLbls.filter(l2 => !l2.total).sort((p2, q2) => p2.key < q2.key ? -1 : p2.key > q2.key ? 1 : p2.cx - q2.cx)) {
       const txt = (lb.pct >= 0 ? "+" : "") + lb.pct.toFixed(1) + "%", tw = txt.length * 5.4, cx = Math.min(Math.max(lb.cx, pl + tw / 2), W0 - pr - tw / 2);   // kept inside the pane at its edges
       if (cx - tw / 2 < (lastRight.has(lb.key) ? lastRight.get(lb.key) : -Infinity) + 2) { continue; }
       lastRight.set(lb.key, cx + tw / 2);
