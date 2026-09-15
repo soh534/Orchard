@@ -1918,7 +1918,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const list = [];
       for (const st of list0) {
         const L = list[list.length - 1];
-        if (L && L.pct < 0 && st.pct < 0) { L.b2 = Math.max(L.b2, st.b2); L.pct = ((1 + L.pct / 100) * (1 + st.pct / 100) - 1) * 100; L.n += 1; }
+        if (L && L.pct < 0 && st.pct < 0 && st.a2 <= L.b2 + 1) { L.b2 = Math.max(L.b2, st.b2); L.pct = ((1 + L.pct / 100) * (1 + st.pct / 100) - 1) * 100; L.n += 1; }
         else { list.push({ ...st, n: 1 }); }
       }
       const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
