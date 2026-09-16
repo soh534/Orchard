@@ -2927,7 +2927,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const va = volArr(inst.vol, inst.vw, px);
   const onExch = V.offexFrac ? va.map((v, i) => (v != null && V.offexFrac[i] != null) ? v * (1 - V.offexFrac[i]) : null) : null;   // on-exchange (lit) portion; the amber cap is the rest
   const offexNote = V.offexNote || null, offexProg = V.offexProg || null;
-  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro }) : null;
+  _svx = hasVol ? plotPane($("volChart"), a, b, { bars: { arr: va, onExch, effort: V.effort || null, effpct: V.effpct || null, offexHot: V.offexHot || null, name: volName(), color: "#3a4452", oc: (useCandle || useCurves) ? { o: inst.o, c: px, net: candleNet() } : null }, yfmt: volFmt(), xlabels: labelArr, yLock: volLock(), pinSpan, onBarClick: pinCb, offexNote, offexProg, earn: evEarn, macro: evMacro, rGutter: priceOpts.rGutter }) : null;
   if (!_svx) { d3.select($("volChart")).selectAll("*").remove(); }
   // INDEX COMPANION PANES (SPY / QQQ): the index's OWN candles at the same resolution and window (the same
   // series address with the ticker swapped), aligned bar-for-bar to the stock's bars by the server's bucket
@@ -2949,14 +2949,14 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     for (let k = 0; k < bv.n; k++) { const j = idx.get(keyOf(bv.candles[k])); if (j != null) { const c = st.candles[j]; O[k] = c.o; H[k] = c.h; L[k] = c.l; C[k] = c.c; } }
     const bopts = useCandle ? { lines: [{ name: p.tk + " (own scale)", arr: [], color: p.color, w: 1 }], candles: { o: O, h: H, l: L, c: C }, hollow: vm === "hollow", gapless: vm === "gapless" }
                           : { lines: [{ name: p.tk + " (own scale)", arr: C, color: p.color, w: 1.2 }] };
-    bopts.xlabels = labelArr; bopts.pinSpan = pinSpan; bopts.onBarClick = pinCb;
+    bopts.xlabels = labelArr; bopts.pinSpan = pinSpan; bopts.onBarClick = pinCb; bopts.rGutter = priceOpts.rGutter;   // the profile column is the frame's: the companion keeps it too
     _subxs.push({ svg: el, x: plotPane(el, a, b, bopts) });   // companions share the bar space: the crosshair rides through
   }
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove());
   for (const p of (ind ? ind.panes : [])) {         // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space -> the crosshair and pins ride through
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", p.d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + p.d.id; body.appendChild(svg);
-    const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb, earn: evEarn, macro: evMacro });
+    const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb, earn: evEarn, macro: evMacro, rGutter: priceOpts.rGutter });   // the profile column is the frame's: the subpane keeps it too
     _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
   }
   layoutChartPanes();
