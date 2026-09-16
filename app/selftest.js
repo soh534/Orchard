@@ -2093,6 +2093,23 @@
     log(ok, "swing turn: the leg gate conjures for the turn; leg 3 composes into the spec, the params (after the stop's number, before room) and the label; the server refuses the turns off short legs and marks them hollow", note);
   });
 
+  // column narrows the bar space of every pane under the price pane, not the price pane alone.
+  await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
+    const vpWas = $("showVP").checked, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
+      selectedTicker = "AAPL"; _dockOpen.chart = true; _dockKey = ""; paint();
+      await until(() => $("priceChart").dataset.vpdiv && _svx && _spx, 20000); paint();
+      const a = _lastStockArgs.a, b = _lastStockArgs.b;
+      const same = $("priceChart").dataset.vpdiv === $("volChart").dataset.vpdiv && Math.abs(_spx(a) - _svx(a)) < 1e-6 && Math.abs(_spx(b) - _svx(b)) < 1e-6;
+      ok = !!$("priceChart").dataset.vpdiv && same;
+      note = "profile column at " + $("priceChart").dataset.vpdiv + " px on the price pane, " + $("volChart").dataset.vpdiv + " on the volume pane · first bar x " + _spx(a).toFixed(1) + " / " + _svx(a).toFixed(1) + " · last bar x " + _spx(b).toFixed(1) + " / " + _svx(b).toFixed(1);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockKey = ""; paint(); }
+    log(ok, "the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
