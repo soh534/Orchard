@@ -2092,6 +2092,28 @@
     finally { activeInds.splice(n0); $("indLeg").value = legWas; $("indRoom").value = roomWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing turn: the leg gate conjures for the turn; leg 3 composes into the spec, the params (after the stop's number, before room) and the label; the server refuses the turns off short legs and marks them hollow", note);
   });
+  await step("swing turn: the max delay conjures for the turn with a bars/days unit; delay <= 2 bars composes into the spec (after the leg, before room), the params and the label; the server refuses the turns confirmed late and marks them hollow", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, lateWas = $("indLate").value, lateUWas = $("indLateUnit").value, legWas = $("indLeg").value, roomWas = $("indRoom").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForBreak = $("indLate").style.display === "none" && $("indLateUnit").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indLate").style.display !== "none" && $("indLateUnit").style.display !== "none";
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indReenter").checked = false;
+      $("indLeg").value = ""; $("indLate").value = "2"; $("indLateUnit").value = "b"; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indRoomBrk").checked = false; $("indSide").value = "";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "swturnwig:1b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwig:1b"] || []).length, m = r.meta && r.meta[spec];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /late/.test(x.note || ""));
+      ok = hiddenForBreak && shownForTurn && !!d && d.late === 2 && d.lateUnit === "b" && spec === "swturnwiglate:1,2b" && /delay \u2264 2 bars/.test(indLabel(d)) && !!m && m.late === 2 && m.lateUnit === "b" && m.lateSkipped > 0 && hollow.length === m.lateSkipped && n < nPlain;
+      note = "delay box: hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 server: late " + (m && m.late) + " " + (m && m.lateUnit) + " \u00b7 " + (m && m.lateSkipped) + " turns refused as late (" + hollow.length + " hollow) \u00b7 rects " + n + " vs " + nPlain + " ungated";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indLate").value = lateWas; $("indLateUnit").value = lateUWas; $("indLeg").value = legWas; $("indRoom").value = roomWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing turn: the max delay conjures for the turn with a bars/days unit; delay <= 2 bars composes into the spec (after the leg, before room), the params and the label; the server refuses the turns confirmed late and marks them hollow", note);
+  });
 
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
