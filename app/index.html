@@ -406,6 +406,8 @@
     <select id="rankDir" style="font-size:11px" title="highest or lowest first"><option value="top">highest</option><option value="bottom">lowest</option></select>
     <input id="rankFind" placeholder="find" style="width:52px;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 4px" title="filter the ranking by ticker — a match shows with its TRUE rank (e.g. type CRNX to see where it sits even outside the top 30)">
     <select id="rankUniv" style="font-size:11px" title="listing universe — S&P 500: point-in-time members, full history, any window · watchlist: your names · whole market + cap tiers: every US-listed name in the dataset over the chosen window (≥$2 price, ≥$2M/day on the cursor day). Cap tiers = shares × price on the cursor day, common stock / ADRs: nano < $50M · micro $50M–300M · small $300M–2B · large ≥ $2B"><option value="sp">S&P 500</option><option value="watch">watchlist</option><option value="market">whole market</option><option value="mkt-nano">nano cap (<$50M)</option><option value="mkt-micro">micro cap ($50–300M)</option><option value="mkt-small">small cap ($300M–2B)</option><option value="mkt-large">large cap (≥$2B)</option></select>
+    <input type="range" id="rankSlider" min="0" max="0" value="0" style="width:150px" title="THIS PANE'S OWN CURSOR (the List ranked as of the treemap's cursor and showed no date). The List ranks AS OF this date over its own window; a row click charts at this date. Tick 'sync cursor dates' to move it with the treemap's and the clustering pane's cursors.">
+    <span id="rankAt" class="muted" style="font-size:11px;min-width:74px;display:inline-block"></span>
     <span id="rankInfo" style="color:#6b7480;font-size:10px"></span>
   </div>
   <div id="rankBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
@@ -3688,7 +3690,7 @@ $("chartLog").addEventListener("change", render);
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSide", "indLeg", "indRoom", "indRoomBrk", "indReenter", "indTol", "indMode"];
+  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSide", "indLeg", "indRoom", "indRoomBrk", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -3706,6 +3708,7 @@ function saveView() {
   v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
+  v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
   v.sliderAtEnd = +$("slider").value >= cursorRange("map").hi;   // was the treemap cursor on its legal edge? -> follow new sessions on reload
   v.bktEndAtEnd = +$("bktEnd").value >= dates.length - 1;      // same for the backtest window END: a raw index is stranded one day short when a new session appends, so a strategy renders up to the stale last day (the "stuck at yesterday" bug)
   v.chartView = viewSnap();                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
@@ -3719,7 +3722,7 @@ function loadView() {
   if (!v) { return; }
   if (typeof v._at === "number") { _viewStamp = v._at; }   // this tab now KNOWS the state it booted from — it may overwrite it, never a newer one while hidden
 
-  for (const el2 of [$("slider"), $("cmSlider"), $("bktStart"), $("bktEnd")]) {   // RANGE BOUNDS FIRST: an <input type=range> CLAMPS an assigned value to its current max, so restoring a cursor before the calendar is on the control silently collapses it to 0 (the pane cursor came back as 2018-01-02 instead of the saved 2022-05-16)
+  for (const el2 of [$("slider"), $("cmSlider"), $("rankSlider"), $("bktStart"), $("bktEnd")]) {   // RANGE BOUNDS FIRST: an <input type=range> CLAMPS an assigned value to its current max, so restoring a cursor before the calendar is on the control silently collapses it to 0 (the pane cursor came back as 2018-01-02 instead of the saved 2022-05-16)
     if (el2 && el2.type === "range") { el2.min = 0; el2.max = dates.length - 1; }
   }
   if (v.cmFreeze && v.cmFreezeAt) { cmFreezeOption(true, v.cmFreezeAt); }
@@ -3731,7 +3734,8 @@ function loadView() {
     else if (el.tagName === "SELECT") { if ([...el.options].some(o => o.value === String(v[id]))) { el.value = v[id]; } }  // ignore stale options
     else { el.value = v[id]; }
   }
-  if (v.cmAtEnd === false && v.cmSlider != null) { _cmCurRestored = true; }   // a DELIBERATELY scrubbed-back pane cursor survives the refresh; parked-at-the-edge (or an older save with no such flag) follows the live edge instead
+  if (v.cmAtEnd === false && v.cmSlider != null) { _cmCurRestored = true; }
+  if (v.rankAtEnd === false && v.rankSlider != null) { _rankCurRestored = true; }   // a deliberately scrubbed-back List cursor survives the refresh; parked at the edge follows the live edge   // a DELIBERATELY scrubbed-back pane cursor survives the refresh; parked-at-the-edge (or an older save with no such flag) follows the live edge instead
   if (v.sliderAtEnd !== false) { $("slider").value = dates.length - 1; }   // cursor was on the live edge when saved (or a pre-flag save) -> follow the newest session instead of restoring the old last day's index; a deliberately scrubbed-back cursor (false) restores exactly
   if (v.bktEndAtEnd !== false) {                                           // backtest window END was on the live edge -> follow the newest session (else an appended day strands the strategy view at the old last day, the "stuck at yesterday" bug)
     const delta = (dates.length - 1) - (+$("bktEnd").value);
@@ -3830,9 +3834,18 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
   $("rankBody").setAttribute("data-asof", dates[_rankAsofI] || "");
   $("rankBody").setAttribute("data-rows", rows.length);
   window.__rankFrame = (window.__rankFrame || 0) + 1;
+  rankAtSync();                                    // the readout moves WITH the rows (the frame law)
 }
 let _rankKey = "";
 let _rankAsofI = 0;                                // the cursor date the current rank rows were computed for — stamped onto #rankBody in _rankShow so the selftest waits for THIS date, not a kept stale table
+let _rankCurInit = false, _rankCurRestored = false;
+function rankCursor() { return Math.max(0, Math.min(dates.length - 1, +$("rankSlider").value)); }
+function rankAtSync() {                            // the List cursor's date readout is a frame fact: the date the rows are FOR, with an arrow to the cursor while they are still on their way
+  const el2 = $("rankAt"); if (!el2) { return; }
+  const want = dates[rankCursor()] || "", shown = $("rankBody").getAttribute("data-asof") || "";
+  if (shown && shown !== want && $("rankBody").querySelector(".rrow")) { el2.textContent = shown + " \u2192 " + want; el2.style.color = "#e0a52e"; }
+  else { el2.textContent = want; el2.style.color = ""; }
+}
 function renderRankPanel(i, W) {
   const metric = $("rankMetric").value, dir = $("rankDir").value, univ = $("rankUniv").value;
   // memo: rank re-renders on EVERY app render — recompute only when an input actually changed (a served
@@ -3917,15 +3930,15 @@ function renderRankPanel(i, W) {
                 cmf: row.cmf, extra: !!(inst && inst.extra) });
   }
   const rows = (metric === "impact" || metric === "depth") ? cand.filter(r => r.dvol >= MINDV) : cand;
-  const warn = hist ? " · ⚠ HISTORICAL — the date slider is at " + dates[i] + ", not the latest session" : "";
+  const warn = hist ? " · ⚠ HISTORICAL — the List's cursor is at " + dates[i] + ", not the latest session" : "";
   _rankShow(rows, metric, dir, dates[a] + " → " + dates[i] + " · " + W + "d" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
 }
 let _chartCursor = null;
-function chartAtCursor(tk, span, forceDaily, atIdx) {
+function chartAtCursor(tk, span, forceDaily, atIdx, own) {
   const i = Math.max(0, Math.min(dates.length - 1, atIdx != null ? atIdx : +$("slider").value));
   _syncView();                                     // fold gestures first, so the adapt test below reads the TRUE span/res
-  const cur = +$("slider").value;
-  const held = atIdx == null && !span && _dockOpen.chart && !!selectedTicker && _chartCursor === cur;
+  const cur = (own && atIdx != null) ? atIdx : +$("slider").value;
+  const held = (atIdx == null || own) && !span && _dockOpen.chart && !!selectedTicker && _chartCursor === cur;
   const jump = !held && (i < dates.length - 1 || !!span);
   const adapt = !span && !forceDaily && _resolveRes({ ...view, res: "auto" }) !== _resolveRes(view);   // would re-pairing change the bars?
   if (jump || adapt) { navPush(); }                // BEFORE the ticker mutation — the snapshot must carry the PREVIOUS stock, or ⟨ restores the old window onto the new name
@@ -3939,12 +3952,12 @@ $("rankBody").addEventListener("click", e => {
   const tk = r.dataset.tk, span = +r.dataset.span || 0;
   if (INSTR[tk]) {
     if (span) { $("showSetup").checked = true; }   // a setup row: open at THE SETUP'S OWN SCALE with the setup lens on, so the shading shows WHY it qualified
-    chartAtCursor(tk, span, !!span);
+    chartAtCursor(tk, span, !!span, rankCursor(), true);
   }
   else { exitSectors(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
 for (const id of ["rankMetric", "rankWindow", "rankDir", "rankUniv"]) { $(id).addEventListener("change", () => { render(); queueSave(); }); }
-$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(Math.max(0, Math.min(dates.length - 1, +$("slider").value)), rankWinDays()); } });   // find filters the table live without a full app re-render
+$("rankFind").addEventListener("input", () => { if (_dockOpen.rank) { renderRankPanel(rankCursor(), rankWinDays()); } });   // find filters the table live without a full app re-render
 
 // ===== Events panel: upcoming schedule — macro (server, viz/events.py) + CONFIRMED earnings (Nasdaq calendar — real announced dates, NO estimates) + IPOs & dividends (Polygon, day-cached server-side) =====
 let _evData = null, _evBusy = false;
@@ -4389,7 +4402,7 @@ function drawComoveView() {
         if (k >= 0) {
           const ci = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
           const q2 = (_cmw.hit || [])[k];
-          if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t, 0, false, ci); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
+          if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t, 0, false, ci, true); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
           else if (q2 && q2.nd) { chartGroupAvg(q2.nm + " \u00b7 " + q2.cnt, _cmwMembers(q2.nd), cmUniverseLabel() + " " + (_cmw.wlbl || ""), { set: _cmw.uni || cmUniverse(), atIdx: ci }); }   // a MASS charts its equal-weight composite, masked by the pane's universe
         }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
       }
@@ -4610,19 +4623,19 @@ $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but
 let _curTouch = "slider";
 function tlMark() {
   const mk2 = document.getElementById("tlmarker");
-  if (mk2 && dates && dates.length > 1) { mk2.style.left = (+$(_curTouch === "cmSlider" ? "cmSlider" : "slider").value / (dates.length - 1) * 100) + "%"; }
+  if (mk2 && dates && dates.length > 1) { mk2.style.left = (+$(_curTouch === "cmSlider" ? "cmSlider" : _curTouch === "rankSlider" ? "rankSlider" : "slider").value / (dates.length - 1) * 100) + "%"; }
 }
 let _cmvScrub = false;                             // the paint being flushed came from a CONTINUOUS drag: skip the 380ms frame tween (the hand provides the motion; steps and play keep the glide - a semantic distinction, not a clock)
-let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, save: false, scrub: false };
+let _cursorRaf = 0, _cursorTmo = 0, _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
 function _cursorFlush() {
   if (_cursorRaf) { cancelAnimationFrame(_cursorRaf); _cursorRaf = 0; }
   if (_cursorTmo) { clearTimeout(_cursorTmo); _cursorTmo = 0; }
-  const p2 = _cursorPend; _cursorPend = { pane: false, map: false, save: false, scrub: false };
-  if (!p2.pane && !p2.map && !p2.save) { return; } // the twin trigger already flushed
+  const p2 = _cursorPend; _cursorPend = { pane: false, map: false, rank: false, save: false, scrub: false };
+  if (!p2.pane && !p2.map && !p2.rank && !p2.save) { return; } // the twin trigger already flushed
   _cmvScrub = p2.scrub;
   try {
-    if (p2.map) { render(); }                      // render() repaints the pane too when its dock is open
-    else if (p2.pane) { drawComoveView(); }
+    if (p2.map) { render(); }                      // render() repaints the pane and the List too when their docks are open
+    else { if (p2.pane) { drawComoveView(); } if (p2.rank && _dockOpen.rank) { renderRankPanel(rankCursor(), rankWinDays()); } }
   } finally { _cmvScrub = false; }
   if (p2.save) { queueSave(); }
 }
@@ -4636,9 +4649,12 @@ function syncCursor(srcId, opts) {                 // ONE transcription of the c
   const scrub = !!(opts && opts.scrub);
   const v = Math.max(0, Math.min(dates.length - 1, +$(srcId).value));
   if ($("syncWin").checked) {
-    if (srcId === "slider") { if (+$("cmSlider").value !== v) { $("cmSlider").value = v; cmAtSync(); } _cursorQueue({ pane: true, save: true, scrub }); }
+    if (+$("cmSlider").value !== v) { $("cmSlider").value = v; cmAtSync(); }
+    if (+$("rankSlider").value !== v) { $("rankSlider").value = v; rankAtSync(); }
+    if (srcId === "slider") { _cursorQueue({ pane: true, rank: true, save: true, scrub }); }
     else { if (+$("slider").value !== v) { $("slider").value = v; } _cursorQueue({ map: true, save: true, scrub }); }
   } else if (srcId === "cmSlider") { _cursorQueue({ pane: true, save: true, scrub }); }
+  else if (srcId === "rankSlider") { _cursorQueue({ rank: true, save: true, scrub }); }
 }
 function cursorRange(kind) {
   const last = dates.length - 1, back = [], fwd = [];
@@ -4652,7 +4668,8 @@ function cursorRange(kind) {
     if (g === "ego") { back.push([+$("egoWin").value || 126, "the ego crowd window"]); }
     if ($("sizeMetric").value === "rscrowd") { back.push([+$("tileCrowdWin").value || 126, "the tiling crowd window"]); }
     if ($("colorMetric").value === "rscrowd") { back.push([+$("colCrowdWin").value || 126, "the colour crowd window"]); }
-    if (_dockOpen.rank) { back.push([rankWinDays(), "the List window"]); }
+  } else if (kind === "rank") {
+    back.push([rankWinDays(), "the List window"]);
   } else {
     const fz = cmFrozen(), cw = $("cmColorWin").value;
     if (!fz) { back.push([+$("cmPeriod").value || 126, "the clustering window"]); }
@@ -4667,7 +4684,7 @@ function cursorRange(kind) {
   return { lo, hi, text };
 }
 function applyCursorRange(kind) {                  // the range input CARRIES its legal range: min/max are the bound, so every mover - the thumb, a step, play, the sync hand-off, a restore, a timeline click - is clamped by the control itself; the tooltip states the bound and its reason. -> the range, plus whether the value had to move
-  const el = $(kind === "map" ? "slider" : "cmSlider"), r = cursorRange(kind);
+  const el = $(kind === "map" ? "slider" : kind === "rank" ? "rankSlider" : "cmSlider"), r = cursorRange(kind);
   if (el.dataset.doc == null) { el.dataset.doc = el.title; }
   const v0 = +el.value;
   el.min = r.lo; el.max = r.hi;
@@ -5356,7 +5373,12 @@ function render() {
   $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
     ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
 
-  if (dockPresent.rank) { renderRankPanel(i, rankWinDays()); }       // the List ranks over ITS OWN window select
+  if (dockPresent.rank) {
+    const rs = $("rankSlider");
+    if (!_rankCurInit) { _rankCurInit = true; rs.min = 0; rs.max = dates.length - 1; if (!_rankCurRestored) { rs.value = dates.length - 1; } }
+    if (applyCursorRange("rank").moved) { rankAtSync(); }
+    renderRankPanel(rankCursor(), rankWinDays());
+  }
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
   if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
   if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
@@ -6169,6 +6191,7 @@ $("mapFreeze").addEventListener("input", () => {   // FREEZE: pin the map's stru
   _stockKey = ""; render(); queueSave();
 });
 $("cmSlider").addEventListener("input", () => { cmAtSync(); syncCursor("cmSlider", { scrub: true }); });   // the readout answers the hand INSTANTLY; the paint coalesces
+$("rankSlider").addEventListener("input", () => { rankAtSync(); syncCursor("rankSlider", { scrub: true }); });
 $("slider").addEventListener("input", () => syncCursor("slider", { scrub: true }));
 $("syncWin").addEventListener("change", () => { if ($("syncWin").checked) { syncCursor(_curTouch); } });
 $("slider").addEventListener("pointerdown", () => { _scrubLive = true; });   // a drag IN PROGRESS previews latest-wins; everything else is a settled cursor

@@ -360,7 +360,7 @@
   // stomps are still the crime: a chosen Max/monthly view keeps span AND, via the ladder, its bars.)
   await step("scrubbed List click lands at the cursor date", async () => {
     const iPast = dates.length - 200;
-    $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR (2026-09-16): the List is scrubbed by its own slider, the map's stays where it is
     await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // wait for rows STAMPED for the scrubbed date — the kept previous-date .rrow satisfied a bare querySelector INSTANTLY (never waited for the real fetch), so a stale-date click could pass
     const row = $("rankBody").querySelector(".rrow");
     if (!row) { log(false, "scrubbed List click lands at the cursor date", "no List rows at the scrubbed date (server rankrows never landed)"); return; }
@@ -373,7 +373,7 @@
                 && (intraLand ? _intraEnd === iPast : await until(() => range().includes("→ " + dates[iPast]), 12000));
     $("slider").value = iPast - 21; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     const followed = intraLand ? (_intraEnd === iPast) : (range().includes("→ " + dates[iPast]) && !range().includes("→ " + dates[iPast - 21]));
-    $("slider").value = iPast; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+    $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();   // click the 1D PERIOD (5m bars), then click a row: the 1-day span the user JUST CHOSE must survive — only the anchor moves (the LUNR report)
     await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // back at iPast: wait for rows STAMPED for iPast (the slider round-trip to iPast-21 and back refetched), not a kept frame
     const row2 = $("rankBody").querySelector(".rrow");
@@ -2108,6 +2108,30 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("showVP").checked = vpWas; $("showVP").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockKey = ""; paint(); }
     log(ok, "the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", note);
+  });
+
+  // ranks as of its own cursor, shows the date, joins the sync, and the layout carries it.
+  await step("the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync cursor dates joins all three; the layout keeps a scrubbed-back List cursor", async () => {
+    const dockWas = { ..._dockOpen }, sWas = $("slider").value, cWas = $("cmSlider").value, rWas = $("rankSlider").value, syncWas = $("syncWin").checked, curWas = _curTouch;
+    let ok = false, note = "";
+    try {
+      _dockOpen.rank = true; _dockKey = ""; $("syncWin").checked = false; paint();
+      const iL = dates.length - 150;
+      $("rankSlider").value = iL; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      await awaitFrame(() => rankStamp("asof") === dates[iL] && $("rankBody").querySelector(".rrow"), 15000);
+      const ranked = rankStamp("asof") === dates[iL], readout = $("rankAt").textContent === dates[iL], mapStayed = $("slider").value === sWas;
+      $("syncWin").checked = true; $("syncWin").dispatchEvent(new Event("change", { bubbles: true })); paint();   // checking adopts the LAST-SET cursor - the List's
+      const adopted = +$("slider").value === iL && +$("cmSlider").value === iL;
+      $("slider").value = iL - 30; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      const mirrored = +$("rankSlider").value === iL - 30 && $("rankAt").textContent.endsWith(dates[iL - 30]);
+      $("syncWin").checked = false;
+      saveView(); const saved = JSON.parse(localStorage.getItem(VIEWKEY));
+      const carried = saved.rankAtEnd === false && +saved.rankSlider === iL - 30;
+      ok = ranked && readout && mapStayed && adopted && mirrored && carried;
+      note = "ranked as of " + rankStamp("asof") + " (readout " + $("rankAt").textContent + ") with the map at " + dates[+sWas] + "=" + mapStayed + " \u00b7 sync adopts the List's date=" + adopted + " \u00b7 a map scrub mirrors into the List=" + mirrored + " \u00b7 layout carries the scrubbed cursor=" + carried;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("syncWin").checked = syncWas; $("slider").value = sWas; $("cmSlider").value = cWas; cmAtSync(); $("rankSlider").value = rWas; rankAtSync(); _curTouch = curWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; paint(); saveView(); }
+    log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync cursor dates joins all three; the layout keeps a scrubbed-back List cursor", note);
   });
 
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
