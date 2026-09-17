@@ -1596,7 +1596,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, lvl: m.lvl, color: d.color, hollow: true, r: 3.5, ind: d.id }); }   // hollow = the bar on which the turn became known; lvl = the confirmation level, drawn as a dotted stem from the triangle
         lines.push({ name: "prior high", arr: C[r.spec + ":ph"] || [], color: "#13c08a", w: 1, dash: "5,4" });
         lines.push({ name: "prior low", arr: C[r.spec + ":pl"] || [], color: "#f0455a", w: 1, dash: "5,4" });
-        panes.push({ d, opts: { lines: [{ name: "leg length", arr: C[r.spec + ":leglen"] || [], color: d.color, w: 1.2 }, { name: "running leg", arr: C[r.spec + ":legtail"] || [], color: d.color, w: 1.2, dash: "6,4" }] } });
+        panes.push({ d, opts: { lines: [{ name: "leg length", arr: C[r.spec + ":leglen"] || [], color: d.color, w: 1.2, step: true }] } });
         continue;
       }
       const cUp = "#22d3ee", cDn = "#ff4dd2";
