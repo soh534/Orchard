@@ -709,15 +709,23 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     rule's own exit) | "stop" | "time"; the resting RE-ENTRY level per bar while one waits). RE-ENTRY (
     `reenter`): a stop-out leaves a resting entry at the stop-out price, in force from the next bar - the price coming back
     through it fills it (at the level, at the open through it), the stop restarts from that fill; the rule's next fill cancels
-    it and the reader waits for a turn entry again."""
+    it and the reader waits for a turn entry again. THE LEG RULE: the re-entry lives only while the swing's leg, as known at the previous close (the last
+    pivot confirmed before the bar: a low = up, a high = down), runs with the side - against it the resting entry is cancelled
+    and none is placed."""
     N = len(closes); pos = [0] * N; stopA = [None] * N; fl = []; restA = [None] * N; rest = None
     rule_fills = rule_fills or {}; gated = gated or set()
     sgn = 1 if side > 0 else -1
     beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
     dist_at = (lambda i: dist[i]) if isinstance(dist, list) else (lambda i: dist)
+    leg = [0] * N                                                  # THE LEG as known at the previous close: +1 from the bar after a low was confirmed, -1 after a high, 0 before the first pivot
+    for v in (sw["piv"] if sw else []):
+        for j in range(v["conf"] + 1, N):
+            leg[j] = -1 if v["hi"] else 1
     for i in range(N):
         p = closes[i]; r = raw[i]
+        if rest is not None and leg[i] != sgn:
+            rest = None                                            # THE LEG RULE: the swing runs against the side - the resting re-entry is cancelled
         if p is None:
             pos[i] = side if inpos else 0
             continue
@@ -2137,6 +2145,10 @@ def _selftest():
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
     chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
         [(x["a"], x["b"], R(x["p0"]), x["why"]) for x in r_rc["rects"]] == [(1, 3, 110, "stop"), (5, 5, 115.5, "open")] and "wait" not in r_rc["cols"] and r_rc["meta"]["reentries"] == 0, str(r_rc["rects"]) + str(r_rc["cols"].get("wait")))
+    rl_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 120, "c": 121}, {"o": 119, "h": 119.5, "l": 112, "c": 112.5}, {"o": 118, "h": 123, "l": 117, "c": 122}]
+    r_rl = _swing_family("swbreakfixedpctre", [10, 0.5], rl_)
+    chk("the leg rule on the re-entry: stopped on bar 6, the high confirmed on bar 7 - the resting entry lives through bar 7 and is cancelled from bar 8; bar 8 comes back through the stop-out price and does not re-enter",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rl["rects"]] == [(5, 6, 121, 120.395, "stop")] and abs(r_rl["cols"]["wait"][7] - 120.395) < 1e-9 and r_rl["cols"]["wait"][8] is None and r_rl["meta"]["reentries"] == 0 and r_rl["cols"]["sig"][8] == 0, str(r_rl["rects"]) + str(r_rl["cols"].get("wait")))
     lt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 125]]
     r_l1 = _swing_family("swturnleg", [10, 1], lt); r_l2 = _swing_family("swturnleg", [10, 2], lt)
     chk("leg gate 1 unit: the first turn (no leg yet) is refused, the bar-4 and bar-6 turns (1.07 / 1.09 units) are taken; at 2 units all three are refused, drawn hollow with the leg's size",

@@ -2069,6 +2069,26 @@
     log(ok, "swing turn: re-enter conjures with a stop that can stop out; fixed 0.5 % -> re-enter composes into the spec and the label; the server re-enters after stop-outs and serves the resting level while it waits", note);
   });
 
+  await step("re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up", async () => {
+    let ok = false, note = "";
+    try {
+      const sp = "swbreakwigtrailwigrelate:2,1,2b", sw = "swingswig:2b";
+      const [r, e] = await Promise.all([sp, sw].map(x => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(x)).then(x => x.json())));
+      const wait = (r.cols || {})[sp + ":wait"] || [], marks = ((e.marks || {})[sw] || []).slice().sort((a, b) => a.t - b.t), m = r.meta && r.meta[sp];
+      let waiting = 0, against = 0;
+      wait.forEach((v, i) => {
+        if (v == null) { return; }
+        waiting++;
+        let last = null;
+        for (const mk of marks) { if (mk.t <= i - 1) { last = mk; } else { break; } }   // the swing as known at the previous close
+        if (!last || last.dir !== "up") { against++; }
+      });
+      ok = waiting > 0 && against === 0 && !!m && m.reentries > 0;
+      note = waiting + " bars with a resting level, " + against + " against the leg \u00b7 " + (m && m.reentries) + " re-entries";
+    } catch (e) { note = "error: " + e; }
+    log(ok, "re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up", note);
+  });
+
   // carries "leg"; the params run k, the stop's number, leg, room.
   await step("swing turn: the leg gate conjures for the turn; leg 3 composes into the spec, the params (after the stop's number, before room) and the label; the server refuses the turns off short legs and marks them hollow", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, legWas = $("indLeg").value, roomWas = $("indRoom").value;
