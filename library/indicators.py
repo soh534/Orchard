@@ -715,8 +715,8 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     both would fill on one bar the one reached FIRST fills - the higher for a long (the way down), the lower for a short (the
     way up); at one price the rule's own exit is the one named. The time stop leaves at the close of its bar. Having left early,
     the position stays flat until the rule's next fill on this side. Returns (the POSITION per bar: side while in at the close,
-    0 otherwise; the level per bar; the FILLS in time order: [(bar, "in" | "out", price, why)], why = "entry" | "signal" (the
-    rule's own exit) | "stop" | "time"; the resting RE-ENTRY level per bar while one waits). RE-ENTRY (
+    0 otherwise; the level per bar; the FILLS in time order: [(bar, "in" | "out", price, why)], why = "entry" | "re-entry" (an
+    "in": what opened it) | "signal" (the rule's own exit) | "stop" | "time" | "turn"; the resting RE-ENTRY level per bar while one waits). RE-ENTRY (
     `reenter`): a stop-out leaves a resting entry at the stop-out price, in force from the next bar - the price coming back
     through it fills it (at the level, at the open through it), the stop restarts from that fill; the rule's next fill cancels
     it and the reader waits for a turn entry again. THE LEG RULE: the re-entry lives only while the swing's leg, as known at the previous close (the last
@@ -806,7 +806,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 rest = None; re_pos = True
         if pe is not None:
             inpos, entry_i, best = True, i, pe
-            fl.append((i, "in", pe, "entry"))
+            fl.append((i, "in", pe, "re-entry" if re_pos else "entry"))   # the fill says what opened it: the rule, or the resting re-entry
             d0 = dist_at(i) if kind in ("trail", "fixed") else None
             lvl = (pe * (1 - sgn * d0) if d0 is not None else None) if kind in ("trail", "fixed") else (sw["pl"][i] if sgn > 0 else sw["ph"][i]) if kind == "swing" else None
             fixed_lvl = lvl if kind == "fixed" else None
@@ -978,20 +978,26 @@ def _merge_fills(lists):
 def _swing_rects(closes, fills, sides=None):
     """Trade rectangles from the reader's FILLS in time order ([(bar, "in" | "out", price, why)], the side of each "in" given in
     `sides` as {index in fills: +1 | -1}, else long): an "in" opens a rect at its fill, the next "out" closes it at its fill on
-    its own bar - the same bar for a same-day stop-out. Each rect says its SIDE and WHY it ended ("signal", "stop", "time", or
-    "open" - still held at the tape's end, marked at its last real close)."""
+    its own bar - the same bar for a same-day stop-out. Each rect says its SIDE and WHY it ended ("signal", "stop", "time", "turn",
+    or "open" - still held at the tape's end, marked at its last real close), and re: True when a re-entry opened it (the
+    2026-09-17 ask: the box itself says it is a re-entry)."""
     out = []; cur = None
+    def rect(t, px, why):
+        r = {"a": cur["t"], "b": t, "p0": cur["p"], "p1": px, "side": "long" if cur["s"] > 0 else "short", "why": why}
+        if cur["re"]:
+            r["re"] = True
+        return r
     for k, (t, act, px, why) in enumerate(fills):
         if act == "out":
             if cur is not None:
-                out.append({"a": cur["t"], "b": t, "p0": cur["p"], "p1": px, "side": "long" if cur["s"] > 0 else "short", "why": why}); cur = None
+                out.append(rect(t, px, why)); cur = None
         else:
-            cur = {"t": t, "p": px, "s": (sides or {}).get(k, 1)}
+            cur = {"t": t, "p": px, "s": (sides or {}).get(k, 1), "re": why == "re-entry"}
     if cur is not None:
         e = len(closes) - 1
         while e > cur["t"] and closes[e] is None:
             e -= 1
-        out.append({"a": cur["t"], "b": e, "p0": cur["p"], "p1": closes[e], "side": "long" if cur["s"] > 0 else "short", "why": "open"})
+        out.append(rect(e, closes[e], "open"))
     return out
 
 
@@ -1136,7 +1142,7 @@ def _swing_family(name, ps, cands):
                     if wait is None:
                         wait = [None] * len(cl)
                     wait[i] = ra[i]
-            reN += sum(1 for f in fl if f[1] == "in" and ra[f[0]] is not None)
+            reN += sum(1 for f in fl if f[1] == "in" and f[3] == "re-entry")
             lists.append([(f, sd) for f in fl])
         meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _last(dist) if isinstance(dist, list) else dist})
         if q["re"]:
@@ -2181,7 +2187,7 @@ def _selftest():
     r_re = _swing_family("swturnfixedpctre", [10, 0.5], rt_); r_no = _swing_family("swturnfixedpct", [10, 0.5], rt_)
     chk("re-entry: stopped at 109.45 on bar 3, the resting entry fills at 109.45 on bar 4 (opened below it, reached it), the stop restarts from the fill (108.90); without the option the reader stays flat until the next turn",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_re["rects"]] == [(1, 3, 110, 109.45, "stop"), (4, 5, 109.45, 114, "open")] and abs(r_re["cols"]["wait"][4] - 109.45) < 1e-9 and r_re["cols"]["wait"][3] is None and r_re["cols"]["wait"][5] is None
-        and abs(r_re["cols"]["stop"][4] - 109.45 * 0.995) < 1e-9 and r_re["meta"]["reentries"] == 1 and [(x["a"], x["b"]) for x in r_no["rects"]] == [(1, 3)] and r_no["cols"]["sig"] == [0, 1, 1, 0, 0, 0], str(r_re["rects"]) + str(r_re["cols"]["wait"]) + str(r_no["rects"]))
+        and abs(r_re["cols"]["stop"][4] - 109.45 * 0.995) < 1e-9 and r_re["meta"]["reentries"] == 1 and [x.get("re") for x in r_re["rects"]] == [None, True] and [(x["a"], x["b"]) for x in r_no["rects"]] == [(1, 3)] and r_no["cols"]["sig"] == [0, 1, 1, 0, 0, 0], str(r_re["rects"]) + str(r_re["cols"]["wait"]) + str(r_no["rects"]))
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
     chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
@@ -2193,7 +2199,7 @@ def _selftest():
     rx_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 115.5, "h": 118, "l": 114, "c": 117}, {"o": 116, "h": 116.5, "l": 111, "c": 112}]
     r_rx = _swing_family("swbreakfixedpctre", [10, 5], rx_); r_rx0 = _swing_family("swbreakfixedpct", [10, 5], rx_)
     chk("the re-entered position leaves with its swing: re-entered at the open 115.5 on bar 7, out at the high's confirmation level 112.5 on bar 8 (why turn), the stop 109.725 unreached; the plain reader has only the first trade",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop"), (7, 8, 115.5, 112.5, "turn")] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 115.5 * 0.95) < 1e-9
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop", None), (7, 8, 115.5, 112.5, "turn", True)] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 115.5 * 0.95) < 1e-9
         and [(x["a"], x["b"], x["why"]) for x in r_rx0["rects"]] == [(5, 6, "stop")], str(r_rx["rects"]) + str(r_rx0["rects"]))
     ev_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 115, "h": 116, "l": 112, "c": 113}, {"o": 114, "h": 118, "l": 113, "c": 117}, {"o": 120, "h": 127, "l": 119, "c": 126}]
     r_ev = _swing_family("swbreakfixedpct", [10, 5], ev_); r_ev0 = _swing_family("swbreak", [10], ev_)
