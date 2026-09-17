@@ -658,15 +658,23 @@ def _swing_turn(sw, closes, opens=None):
 
 
 def _swing_break_touch(sw, closes, opens, highs, lows):
-    """SWING BREAK as RESTING ORDERS: +1 on the first bar whose high touches the
-    last confirmed swing high (the level known at the previous close), filled there or at the open through it; -1 on the first bar
-    whose low touches the last confirmed swing low; never both on one bar (the entry wins). Returns (sig, {bar: fill}). The
-    close-based _swing_break stays for the engine's ported strategies. The state is 0 until the first break and flips on EITHER
-    level from either state (2026-09-15: the reader could not open with a short - a down-break counted only while the state was
-    +1, so a tape that fell first was sat out until its first up-break); on a flat book that touches both levels on one bar the
-    level nearer the open is the one reached first."""
+    """SWING BREAK as EVENTS, as RESTING ORDERS (a break
+    is an event, not a state). A BREAK is the first touch of a confirmed swing high not yet broken - the level known at the
+    previous close - filled there or at the open through it; a DOWN-BREAK the first touch of a confirmed swing low not yet
+    broken. Each confirmed level breaks once; the opposite event re-arms the levels (a long's own exit is the touch of the last
+    confirmed low, broken before or not). There is no state between events: a stop-out leaves the reader flat and the next
+    break of a new confirmed high enters again (CVNA 2023-02-01: the old +1/-1 machine ignored that break because its state was
+    still +1 from the break before the stop-out, and sat out the move). Returns (dir, {bar: fill}): dir = the last event's
+    direction per bar, 0 before the first; on a flat book that touches both levels on one bar the level nearer the open is the
+    one reached first. The close-based _swing_break stays for the engine's ported strategies."""
     N = len(closes); out = [None] * N; s = 0; fills = {}
-    ph, pl = sw["ph"], sw["pl"]
+    piv = sw["piv"]
+    hiAt, loAt = [None] * N, [None] * N                  # the last confirmed high / low as of the previous close, by pivot index
+    for k, v in enumerate(piv):
+        arr = hiAt if v["hi"] else loAt
+        for i in range(v["conf"] + 1, N):
+            arr[i] = k
+    brokenU = brokenD = None                             # the level already broken in each direction; re-armed by the opposite event
     for i in range(N):
         if closes[i] is None or i == 0:
             out[i] = s
@@ -674,19 +682,21 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
         o = opens[i] if opens is not None else None
         h = highs[i] if highs is not None and highs[i] is not None else closes[i]
         l = lows[i] if lows is not None and lows[i] is not None else closes[i]
-        up, dn = ph[i - 1], pl[i - 1]                        # the levels in force during this bar: known at the previous close
-        hitU = s != 1 and up is not None and h >= up
-        hitD = s != -1 and dn is not None and l <= dn
-        if hitU and hitD:                                    # flat, both levels reached on one bar: the bar left its open toward the nearer one first
+        ku, kd = hiAt[i], loAt[i]
+        up = piv[ku]["px"] if ku is not None else None
+        dn = piv[kd]["px"] if kd is not None else None
+        hitU = ku is not None and ku != brokenU and h >= up
+        hitD = kd is not None and kd != brokenD and l <= dn
+        if hitU and hitD:                                # both levels reached on one bar: the bar left its open toward the nearer one first
             o_ = o if o is not None else closes[i]
             if o_ - dn <= up - o_:
                 hitU = False
             else:
                 hitD = False
         if hitU:
-            s = 1; fills[i] = _fill_up(o, up)
+            s = 1; brokenU, brokenD = ku, None; fills[i] = _fill_up(o, up)
         elif hitD:
-            s = -1; fills[i] = _fill_down(o, dn)
+            s = -1; brokenD, brokenU = kd, None; fills[i] = _fill_down(o, dn)
         out[i] = s
     return out, fills
 
@@ -1163,6 +1173,14 @@ def _swing_family(name, ps, cands):
             prev_in = max((j for j in range(k) if fills[j][1] == "in"), default=None)
             marks.append({"t": t, "v": px, "dir": "down" if (prev_in is None or sideOf.get(prev_in, 1) > 0) else "up"})   # the leaving order: a long sells, a short buys
         k += 1
+    held = lambda i: i > 0 and pos[i - 1] == (1 if raw[i] > 0 else -1)   # an event on a side already held: no entry was possible, so no refusal to show (the break reader emits events while holding)
+    ginfo = {i: v for i, v in ginfo.items() if not held(i)}; linfo = {i: v for i, v in linfo.items() if not held(i)}; tinfo = {i: v for i, v in tinfo.items() if not held(i)}
+    if "skipped" in meta:
+        meta["skipped"] = len(ginfo)
+    if "legSkipped" in meta:
+        meta["legSkipped"] = len(linfo)
+    if "lateSkipped" in meta:
+        meta["lateSkipped"] = len(tinfo)
     for i in sorted(ginfo):                                      # a turn the room gate refused: a hollow mark at its level with a stem to the prior extreme it lacked room to reach
         room, obst = ginfo[i]
         marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": obst, "hollow": True, "note": "skipped: room %.1f units" % room})
@@ -2177,6 +2195,11 @@ def _selftest():
     chk("the re-entered position leaves with its swing: re-entered at the open 115.5 on bar 7, out at the high's confirmation level 112.5 on bar 8 (why turn), the stop 109.725 unreached; the plain reader has only the first trade",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop"), (7, 8, 115.5, 112.5, "turn")] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 115.5 * 0.95) < 1e-9
         and [(x["a"], x["b"], x["why"]) for x in r_rx0["rects"]] == [(5, 6, "stop")], str(r_rx["rects"]) + str(r_rx0["rects"]))
+    ev_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 115, "h": 116, "l": 112, "c": 113}, {"o": 114, "h": 118, "l": 113, "c": 117}, {"o": 120, "h": 127, "l": 119, "c": 126}]
+    r_ev = _swing_family("swbreakfixedpct", [10, 5], ev_); r_ev0 = _swing_family("swbreak", [10], ev_)
+    chk("the break is an event: stopped out on bar 6, the reader enters again on bar 9 at the break of the newly confirmed high 125 (the old state machine sat it out); without a stop one position from bar 5, one mark",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ev["rects"]] == [(5, 6, 121, 114.95, "stop"), (9, 9, 125, 126, "open")] and abs(r_ev["cols"]["stop"][9] - 125 * 0.95) < 1e-9
+        and [(x["a"], x["b"], x["why"]) for x in r_ev0["rects"]] == [(5, 9, "open")] and [(m["t"], m["dir"]) for m in r_ev0["marks"]] == [(5, "up")], str(r_ev["rects"]) + str(r_ev0["rects"]) + str(r_ev0["marks"]))
     lt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 125]]
     r_l1 = _swing_family("swturnleg", [10, 1], lt); r_l2 = _swing_family("swturnleg", [10, 2], lt)
     chk("leg gate 1 unit: the first turn (no leg yet) is refused, the bar-4 and bar-6 turns (1.07 / 1.09 units) are taken; at 2 units all three are refused, drawn hollow with the leg's size",
