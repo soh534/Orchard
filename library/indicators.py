@@ -841,10 +841,11 @@ def _leg_gate(raw, rfills, sw, unit, k, need, sides):
 
 def _late_gate(raw, rfills, sw, cands, maxn, days, sides, brk=False):
     """THE MAX DELAY: the entry bars
-    refused for lateness. THE TURN: more than `maxn` bars from the pivot's bar to the bar that confirmed it. THE BREAK (the
-    ruling: "the confirmation of turn and the breaking of previous high must happen within the time parameter"): more than
-    `maxn` bars from the bar the turn was confirmed on - the pivot confirmed after the broken level's own pivot - to the bar that
-    breaks the level; a break with no confirmed turn since the level's pivot is refused ("no turn"). With `days` the bars are
+    refused for lateness. ONE CLOCK, FROM THE TURN ITSELF: THE TURN is refused
+    when more than `maxn` bars ran from the pivot's bar to the bar that confirmed it; THE BREAK when more than `maxn` bars ran
+    from the pivot's bar of the turn before it - the pivot confirmed after the broken level's own pivot - to the bar that breaks
+    the level (so the confirmation and the break must both fall within N of the low); a break with no confirmed turn since the
+    level's pivot is refused ("no turn"). With `days` the bars are
     sessions by the candles' session index (a weekly bucket counts as its last session, an intraday bar as its session). Only
     for the sides that would enter on it. Returns ({bar}, {bar: (delay or None, the pivot's price)})."""
     gated = set(); info = {}
@@ -870,7 +871,7 @@ def _late_gate(raw, rfills, sw, cands, maxn, days, sides, brk=False):
         turn = piv[k_ + 1] if (k_ is not None and k_ + 1 < len(piv) and piv[k_ + 1]["conf"] <= i) else None
         if turn is None:
             gated.add(i); info[i] = (None, piv[k_]["px"] if k_ is not None else rfills[i]); continue
-        delay = span(turn["conf"], i)
+        delay = span(turn["i"], i)                                          # from the turn itself (its pivot bar), not its confirmation
         if delay > maxn:
             gated.add(i); info[i] = (delay, turn["px"])
     return gated, info
@@ -2154,9 +2155,9 @@ def _selftest():
         and [(x["a"], x["b"]) for x in r_t4["rects"]] == [(1, 3), (4, 5), (9, 9)] and r_t4["meta"]["lateSkipped"] == 0
         and [(x["a"], x["b"]) for x in r_td["rects"]] == [(1, 3), (4, 5), (9, 9)] and r_td["meta"]["lateUnit"] == "d" and r_td["meta"]["lateSkipped"] == 0, str(r_t2["rects"]) + str(r_t2["marks"]) + str(r_t4["rects"]) + str(r_td["rects"]))
     lb = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 117, 115, 116, 125]]
-    r_b2 = _swing_family("swbreaklate", [10, 2], lb); r_b3 = _swing_family("swbreaklate", [10, 3], lb); r_b0 = _swing_family("swbreak", [10], lb)
-    chk("the break's max delay: the bar-9 up-break came three bars after the turn (confirmed on bar 6) - refused at 2 (hollow, stem to the turn's low), taken at 3, taken with no gate",
-        r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 3 bars" for m in r_b2["marks"])
+    r_b2 = _swing_family("swbreaklate", [10, 3], lb); r_b3 = _swing_family("swbreaklate", [10, 4], lb); r_b0 = _swing_family("swbreak", [10], lb)
+    chk("the break's max delay: the bar-9 up-break came four bars after the turn itself (the low on bar 5) - refused at 3 (hollow, stem to the low), taken at 4, taken with no gate",
+        r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_b2["marks"])
         and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and _swing_parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "room": False, "re": False, "leg": False, "late": "lateday"} and "swbreaklegroom" not in SERIES_FN,
         str(r_b2["rects"]) + str(r_b2["marks"]) + str(r_b3["rects"]) + str(r_b0["rects"]))
     r_tl = _swing_family("swturnfixedpctleglateroombrk", [10, 5, 1, 2, 2], lt)
