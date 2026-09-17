@@ -567,11 +567,13 @@ def _swing_lines(highs, los, thr):
             arr[i] = v["px"]
     tail = [None] * N
     leglen = [None] * N
-    for k in range(1, len(piv)):
-        A, B = piv[k - 1], piv[k]
-        end = piv[k + 1]["conf"] if k + 1 < len(piv) else N
-        for i in range(B["conf"], end):
-            leglen[i] = abs(B["px"] - A["px"])
+    for i in range(N):
+        if ph[i] is None or pl[i] is None:
+            continue
+        h = highs[i] if highs[i] is not None else los[i]; l = los[i] if los[i] is not None else highs[i]
+        if h is None or l is None:
+            continue
+        leglen[i] = max(ph[i], h) - min(pl[i], l)
     if piv and st.get("d"):
         last = piv[-1]
         ci, cp = (st["hiI"], st["hiP"]) if st["d"] > 0 else (st["loI"], st["loP"])
@@ -2252,8 +2254,8 @@ def _selftest():
         and [(x["a"], x["b"], x["why"]) for x in r_ev0["rects"]] == [(5, 9, "open")] and [(m["t"], m["dir"]) for m in r_ev0["marks"]] == [(5, "up")], str(r_ev["rects"]) + str(r_ev0["rects"]) + str(r_ev0["marks"]))
     tl_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
     r_ll = _swing_family("swings", [10], tl_); LL = r_ll["cols"]["leglen"]
-    chk("the leg length as a step: nothing before the first leg is confirmed (bar 3), then 21, 13, 11, 15, 11 stepping on each confirmation, 12 from bar 8 held to the end",
-        [R(v) if v is not None else None for v in LL] == [None, None, None, 21, 13, 11, 15, 11, 12, 12, 12] and "legtail" not in r_ll["cols"], str(LL))
+    chk("the band's height stretched by the price: nothing before both lines exist (bar 3), the band's height while the price sits inside, the price's reach beyond the band when it runs outside (bar 5: 15, bar 7: 12, bar 10: 14)",
+        [R(v) if v is not None else None for v in LL] == [None, None, None, 21, 13, 15, 15, 12, 12, 12, 14] and "legtail" not in r_ll["cols"], str(LL))
     tt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
     r_tt = _swing_family("swturntrend", [10], tt); r_tt0 = _swing_family("swturn", [10], tt); r_ts = _swing_family("swturnshorttrend", [10], tt)
     chk("the higher-turn gate: the first low (no last low) and the lower lows 104 and 103 are refused, hollow with a stem to the last low; only the higher low 108 enters (bar 4); the plain reader enters on all four; the short mirror refuses the first high and takes the lower highs 119 and 115",
