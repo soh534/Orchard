@@ -1108,6 +1108,37 @@ def _last(vals):
     return None
 
 
+def _swing_structure(sw, thr, turns):
+    """THE SWING STRUCTURE: at bar i, the last `turns`
+    pivots confirmed at or before the previous close; the highs among them compared each against the one before, the lows
+    likewise: all up = +1, all down = -1, else 0. STATE: both up = 1 (uptrend), both down = -1 (downtrend), highs down and lows
+    up = 0 (a range closing in), highs up and lows down = 2 (a range widening), any mixed run = None (no read). BOX: the highest
+    of those highs minus the lowest of those lows, over the lowest low, in units of the swing's threshold in force at the previous
+    close. Fewer than `turns` pivots = None. Returns (state per bar, box per bar, the ribbon [{t, state, box, n}])."""
+    N = len(sw["ph"]); piv = sw["piv"]; turns = max(4, int(turns))
+    state, box, rib = [None] * N, [None] * N, []
+    th = (lambda i: thr[i - 1] if i >= 1 else None) if isinstance(thr, list) else (lambda i: thr)
+    k = 0                                              # pivots confirmed at or before i - 1, in confirmation order
+    for i in range(1, N):
+        while k < len(piv) and piv[k]["conf"] <= i - 1:
+            k += 1
+        if k < turns:
+            continue
+        last = piv[k - turns:k]
+        highs = [v["px"] for v in last if v["hi"]]; lows = [v["px"] for v in last if not v["hi"]]
+        def run(xs):
+            ups = all(b > a for a, b in zip(xs, xs[1:])); dns = all(b < a for a, b in zip(xs, xs[1:]))
+            return 1 if ups else -1 if dns else 0
+        hh, hl = run(highs), run(lows)
+        st = 1 if (hh == 1 and hl == 1) else -1 if (hh == -1 and hl == -1) else 0 if (hh == -1 and hl == 1) else 2 if (hh == 1 and hl == -1) else None
+        t = th(i)
+        bx = ((max(highs) - min(lows)) / min(lows) / t) if (t and min(lows)) else None
+        state[i] = st; box[i] = bx
+        if st is not None:
+            rib.append({"t": i, "state": st, "box": bx, "n": turns})
+    return state, box, rib
+
+
 def _swing_family(name, ps, cands):
     """The swings at a unit and k (swings | swingsatr | swingswig -> the structure: zig, tail, known-from, prior high/low, the
     triangles with their confirmation levels), or a READER of them (swbreak | swturn, + the swing unit, + a stop and its unit:
@@ -1123,7 +1154,10 @@ def _swing_family(name, ps, cands):
     sw = _swing_lines(H, L, thr)
     if q["entry"] == "swings":
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
-        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
+        turns = int(ps[1]) if len(ps) > 1 else 6
+        st_, bx_, rib = _swing_structure(sw, thr, turns)
+        meta["turns"] = max(4, turns)
+        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"], "struct": st_, "box": bx_}, "marks": marks, "vlines": [], "rects": [], "meta": meta, "ribbon": rib}
     opens = [c.get("o") for c in cands] if hasHL else list(cl)
     raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
     side = q["side"]; sides = (1, -1) if side == "both" else (-1,) if side == "short" else (1,)
@@ -1970,6 +2004,8 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             if group is not None and rr:
                 rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
+            if r.get("ribbon"):
+                ribbon[spec] = r["ribbon"]
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
@@ -2244,6 +2280,12 @@ def _selftest():
     chk("the break is an event: stopped out on bar 6, the reader enters again on bar 9 at the break of the newly confirmed high 125 (the old state machine sat it out); without a stop one position from bar 5, one mark",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ev["rects"]] == [(5, 6, 121, 114.95, "stop"), (9, 9, 125, 126, "open")] and abs(r_ev["cols"]["stop"][9] - 125 * 0.95) < 1e-9
         and [(x["a"], x["b"], x["why"]) for x in r_ev0["rects"]] == [(5, 9, "open")] and [(m["t"], m["dir"]) for m in r_ev0["marks"]] == [(5, "up")], str(r_ev["rects"]) + str(r_ev0["rects"]) + str(r_ev0["marks"]))
+    tt_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
+    r_s4 = _swing_family("swings", [10, 4], tt_); r_s6 = _swing_family("swings", [10], tt_)
+    chk("the swing structure: at 4 turns bar 5 has no read (three pivots), bar 6 a range closing in with a 2.1-unit box, bars 7-9 a downtrend; at 6 turns (the default) bar 8 no read (mixed lows), bar 9 a downtrend; the ribbon carries the read bars",
+        r_s4["cols"]["struct"][:10] == [None, None, None, None, None, None, 0, -1, -1, -1] and abs(r_s4["cols"]["box"][6] - 2.1) < 1e-9 and r_s4["meta"]["turns"] == 4
+        and r_s6["cols"]["struct"][:10] == [None] * 9 + [-1] and r_s6["meta"]["turns"] == 6 and [(x["t"], x["state"]) for x in r_s4["ribbon"]][:2] == [(6, 0), (7, -1)] and r_s6["ribbon"][0]["n"] == 6,
+        str(r_s4["cols"]["struct"]) + str(r_s6["cols"]["struct"]) + str(r_s4["cols"]["box"][6]))
     tt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
     r_tt = _swing_family("swturntrend", [10], tt); r_tt0 = _swing_family("swturn", [10], tt); r_ts = _swing_family("swturnshorttrend", [10], tt)
     chk("the higher-turn gate: the first low (no last low) and the lower lows 104 and 103 are refused, hollow with a stem to the last low; only the higher low 108 enters (bar 4); the plain reader enters on all four; the short mirror refuses the first high and takes the lower highs 119 and 115",
