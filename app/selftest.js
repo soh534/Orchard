@@ -2144,6 +2144,30 @@
     log(ok, "swing turn and break: the max delay conjures for both readers with a bars/days unit; delay <= 2 bars composes into the spec (after the leg, before room), the params and the label; the server refuses the turns confirmed late and the breaks that came late after their turn, marks them hollow", note);
   });
 
+  await step("swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, trendWas = $("indTrend").checked, legWas = $("indLeg").value, lateWas = $("indLate").value, roomWas = $("indRoom").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForBreak = $("indTrendLbl").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indTrendLbl").style.display !== "none";
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indReenter").checked = false;
+      $("indLeg").value = ""; $("indLate").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indRoomBrk").checked = false; $("indSide").value = ""; $("indTrend").checked = true;
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "swturnwig:2b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swturnwig:2b"] || [], m = r.meta && r.meta[spec];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /last low/.test(x.note || ""));
+      const plainAt = new Set(plain.map(x => x.a)), subset = rects.every(x => plainAt.has(x.a));
+      ok = hiddenForBreak && shownForTurn && !!d && d.trend === true && spec === "swturnwigtrend:2b" && /higher low/.test(indLabel(d)) && !!m && m.trend === true && m.trendSkipped > 0 && hollow.length === m.trendSkipped && hollow.every(x => x.lvl != null) && rects.length > 0 && rects.length < plain.length && subset;
+      note = "box: hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.trendSkipped) + " refused (" + hollow.length + " hollow), rects " + rects.length + " of the plain " + plain.length + ", every taken turn a plain one=" + subset;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indTrend").checked = trendWas; $("indLeg").value = legWas; $("indLate").value = lateWas; $("indRoom").value = roomWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", note);
+  });
+
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;
