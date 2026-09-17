@@ -711,7 +711,10 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     through it fills it (at the level, at the open through it), the stop restarts from that fill; the rule's next fill cancels
     it and the reader waits for a turn entry again. THE LEG RULE: the re-entry lives only while the swing's leg, as known at the previous close (the last
     pivot confirmed before the bar: a low = up, a high = down), runs with the side - against it the resting entry is cancelled
-    and none is placed."""
+    and none is placed. THE RE-ENTERED POSITION LEAVES WITH ITS SWING: a position a
+    re-entry opened rests a sell at the confirmation level of the running high (a buy at the running low's, for a short) beside
+    its stop; the bar that confirms the swing's end fills it there (at the open through it), the one reached first of the two
+    fills; a position still held after the leg turned leaves at the next open. Its fill is why = "turn"."""
     N = len(closes); pos = [0] * N; stopA = [None] * N; fl = []; restA = [None] * N; rest = None
     rule_fills = rule_fills or {}; gated = gated or set()
     sgn = 1 if side > 0 else -1
@@ -719,9 +722,21 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
     dist_at = (lambda i: dist[i]) if isinstance(dist, list) else (lambda i: dist)
     leg = [0] * N                                                  # THE LEG as known at the previous close: +1 from the bar after a low was confirmed, -1 after a high, 0 before the first pivot
+    endl = [None] * N                                              # THE SWING'S END: the confirmation level of the pivot against the side, on the bar that confirmed it
     for v in (sw["piv"] if sw else []):
         for j in range(v["conf"] + 1, N):
             leg[j] = -1 if v["hi"] else 1
+        if (v["hi"] and sgn > 0) or (not v["hi"] and sgn < 0):
+            endl[v["conf"]] = v["lvl"]
+    re_pos = False                                                 # the open position was opened by a re-entry
+    def turn_exit(i, o):                                           # the re-entered position's exit on bar i: (price, "turn") or None
+        if not re_pos:
+            return None
+        if leg[i] != sgn:
+            return (o, "turn")                                     # the swing ended before this bar - out at the open
+        if endl[i] is not None:
+            return ((o if beyond(o, endl[i]) else endl[i]), "turn")   # the confirming bar: at the level, at the open through it
+        return None
     for i in range(N):
         p = closes[i]; r = raw[i]
         if rest is not None and leg[i] != sgn:
@@ -747,6 +762,9 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     cands.append((lvl, "stop"))                    # traded at the stop: filled at the level
             if r != side:
                 cands.append((rule_fills.get(i, p), "signal"))     # the rule's own exit, at its resting level (or the close for a rule without one)
+            te = turn_exit(i, o)
+            if te is not None:
+                cands.append(te)                                   # THE SWING'S END: the re-entered position leaves with its swing
             if cands:
                 px = max(cd[0] for cd in cands) if sgn > 0 else min(cd[0] for cd in cands)   # the level reached first: the higher on the way down, the lower on the way up
                 why = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px)
@@ -765,7 +783,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 lvl = sw["pl"][i] if sgn > 0 else sw["ph"][i]
             pos[i] = side
             continue
-        pe = None
+        pe = None; re_pos = False
         if i in rule_fills and r == side and i not in gated:       # the rule's fill on this side: a fresh entry at it (unless the room gate refused it); the stop is placed from it and is LIVE FROM THE FILL
             pe = rule_fills[i]
         elif rest is not None and r == side:                       # RE-ENTRY: the resting entry at the stop-out price, filled when the bar comes back through it
@@ -775,7 +793,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             elif (fav >= rest) if sgn > 0 else (fav <= rest):
                 pe = rest                                          # reached inside the bar: filled at the level
             if pe is not None:
-                rest = None
+                rest = None; re_pos = True
         if pe is not None:
             inpos, entry_i, best = True, i, pe
             fl.append((i, "in", pe, "entry"))
@@ -783,12 +801,17 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             lvl = (pe * (1 - sgn * d0) if d0 is not None else None) if kind in ("trail", "fixed") else (sw["pl"][i] if sgn > 0 else sw["ph"][i]) if kind == "swing" else None
             fixed_lvl = lvl if kind == "fixed" else None
             stopA[i] = lvl
-            if lvl is not None:                                    # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
-                at_open = abs(pe - o) < 1e-12
-                if beyond(x, lvl) if at_open else beyond(p, lvl):
-                    inpos = False; fl.append((i, "out", lvl, "stop"))
-                    if reenter:
-                        rest = lvl                                 # a same-day stop-out rests its re-entry too
+            at_open = abs(pe - o) < 1e-12
+            ec = []                                                # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
+            if lvl is not None and (beyond(x, lvl) if at_open else beyond(p, lvl)):
+                ec.append((lvl, "stop"))
+            if re_pos and endl[i] is not None and (beyond(x, endl[i]) if at_open else beyond(p, endl[i])):
+                ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
+            if ec:
+                px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
+                inpos = False; fl.append((i, "out", px, why))
+                if reenter and why == "stop":
+                    rest = lvl                                     # a same-day stop-out rests its re-entry too
             if inpos and kind == "trail":                          # the trail after the entry bar: from the bar's extreme when the fill was the open (the whole bar after it), else from the close (the one print surely after the fill)
                 fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
                 ext = (fav if at_open else p) if lvl is not None else p
@@ -2149,6 +2172,11 @@ def _selftest():
     r_rl = _swing_family("swbreakfixedpctre", [10, 0.5], rl_)
     chk("the leg rule on the re-entry: stopped on bar 6, the high confirmed on bar 7 - the resting entry lives through bar 7 and is cancelled from bar 8; bar 8 comes back through the stop-out price and does not re-enter",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rl["rects"]] == [(5, 6, 121, 120.395, "stop")] and abs(r_rl["cols"]["wait"][7] - 120.395) < 1e-9 and r_rl["cols"]["wait"][8] is None and r_rl["meta"]["reentries"] == 0 and r_rl["cols"]["sig"][8] == 0, str(r_rl["rects"]) + str(r_rl["cols"].get("wait")))
+    rx_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 115.5, "h": 118, "l": 114, "c": 117}, {"o": 116, "h": 116.5, "l": 111, "c": 112}]
+    r_rx = _swing_family("swbreakfixedpctre", [10, 5], rx_); r_rx0 = _swing_family("swbreakfixedpct", [10, 5], rx_)
+    chk("the re-entered position leaves with its swing: re-entered at the open 115.5 on bar 7, out at the high's confirmation level 112.5 on bar 8 (why turn), the stop 109.725 unreached; the plain reader has only the first trade",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop"), (7, 8, 115.5, 112.5, "turn")] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 115.5 * 0.95) < 1e-9
+        and [(x["a"], x["b"], x["why"]) for x in r_rx0["rects"]] == [(5, 6, "stop")], str(r_rx["rects"]) + str(r_rx0["rects"]))
     lt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 125]]
     r_l1 = _swing_family("swturnleg", [10, 1], lt); r_l2 = _swing_family("swturnleg", [10, 2], lt)
     chk("leg gate 1 unit: the first turn (no leg yet) is refused, the bar-4 and bar-6 turns (1.07 / 1.09 units) are taken; at 2 units all three are refused, drawn hollow with the leg's size",

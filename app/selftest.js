@@ -2069,7 +2069,7 @@
     log(ok, "swing turn: re-enter conjures with a stop that can stop out; fixed 0.5 % -> re-enter composes into the spec and the label; the server re-enters after stop-outs and serves the resting level while it waits", note);
   });
 
-  await step("re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up", async () => {
+  await step("re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up; a re-entered position leaves with its swing", async () => {
     let ok = false, note = "";
     try {
       const sp = "swbreakwigtrailwigrelate:2,1,2b", sw = "swingswig:2b";
@@ -2083,10 +2083,14 @@
         for (const mk of marks) { if (mk.t <= i - 1) { last = mk; } else { break; } }   // the swing as known at the previous close
         if (!last || last.dir !== "up") { against++; }
       });
-      ok = waiting > 0 && against === 0 && !!m && m.reentries > 0;
-      note = waiting + " bars with a resting level, " + against + " against the leg \u00b7 " + (m && m.reentries) + " re-entries";
+      const down = {}; marks.forEach(mk => { if (mk.dir === "down") { down[mk.t] = mk; } });
+      const rects = (r.rects || {})[sp] || [], turns = rects.filter(x => x.why === "turn");
+      let atLevel = 0, atOpen = 0, stray = 0;
+      turns.forEach(x => { if (down[x.b] && Math.abs(x.p1 - down[x.b].lvl) < 1e-6) { atLevel++; } else if (down[x.b - 1]) { atOpen++; } else { stray++; } });
+      ok = waiting > 0 && against === 0 && !!m && m.reentries > 0 && turns.length > 0 && stray === 0;
+      note = waiting + " bars with a resting level, " + against + " against the leg \u00b7 " + (m && m.reentries) + " re-entries \u00b7 " + turns.length + " swing-end exits: " + atLevel + " at the confirmation level, " + atOpen + " at the next open, " + stray + " stray";
     } catch (e) { note = "error: " + e; }
-    log(ok, "re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up", note);
+    log(ok, "re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up; a re-entered position leaves with its swing", note);
   });
 
   // carries "leg"; the params run k, the stop's number, leg, room.
