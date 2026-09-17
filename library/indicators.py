@@ -839,24 +839,40 @@ def _leg_gate(raw, rfills, sw, unit, k, need, sides):
     return gated, info
 
 
-def _late_gate(raw, rfills, sw, cands, maxn, days, sides):
+def _late_gate(raw, rfills, sw, cands, maxn, days, sides, brk=False):
     """THE MAX DELAY: the entry bars
-    refused because the turn was confirmed too long after its pivot - more than `maxn` bars after the pivot's bar, or, with
-    `days`, more than `maxn` sessions by the candles' session index (a weekly bucket counts as its last session, an intraday
-    bar as its session); only for the sides that would enter on it. Returns ({bar}, {bar: (delay, the pivot's price)})."""
+    refused for lateness. THE TURN: more than `maxn` bars from the pivot's bar to the bar that confirmed it. THE BREAK (the
+    ruling: "the confirmation of turn and the breaking of previous high must happen within the time parameter"): more than
+    `maxn` bars from the bar the turn was confirmed on - the pivot confirmed after the broken level's own pivot - to the bar that
+    breaks the level; a break with no confirmed turn since the level's pivot is refused ("no turn"). With `days` the bars are
+    sessions by the candles' session index (a weekly bucket counts as its last session, an intraday bar as its session). Only
+    for the sides that would enter on it. Returns ({bar}, {bar: (delay or None, the pivot's price)})."""
     gated = set(); info = {}
-    byconf = {v["conf"]: k_ for k_, v in enumerate(sw["piv"])}
+    piv = sw["piv"]
+    byconf = {v["conf"]: k_ for k_, v in enumerate(piv)}
+    def span(j, i):
+        a, b = cands[j].get("di"), cands[i].get("di")
+        return (b - a) if (days and a is not None and b is not None) else (i - j)
     for i in rfills:
-        if i not in byconf:
-            continue
         d = raw[i]
         if (d > 0 and 1 not in sides) or (d < 0 and -1 not in sides):
             continue
-        pv = sw["piv"][byconf[i]]
-        a, b = cands[pv["i"]].get("di"), cands[i].get("di")
-        delay = (b - a) if (days and a is not None and b is not None) else (i - pv["i"])
+        if not brk:
+            if i not in byconf:
+                continue
+            pv = piv[byconf[i]]
+            delay = span(pv["i"], i)
+            if delay > maxn:
+                gated.add(i); info[i] = (delay, pv["px"])
+            continue
+        want_hi = d > 0                                                     # an up-break breaks the last confirmed HIGH; the turn before it is the low confirmed after that high
+        k_ = max((k for k, v in enumerate(piv) if v["hi"] == want_hi and v["conf"] <= i - 1), default=None)
+        turn = piv[k_ + 1] if (k_ is not None and k_ + 1 < len(piv) and piv[k_ + 1]["conf"] <= i) else None
+        if turn is None:
+            gated.add(i); info[i] = (None, piv[k_]["px"] if k_ is not None else rfills[i]); continue
+        delay = span(turn["conf"], i)
         if delay > maxn:
-            gated.add(i); info[i] = (delay, pv["px"])
+            gated.add(i); info[i] = (delay, turn["px"])
     return gated, info
 
 
@@ -953,7 +969,7 @@ def _swing_names():
                 b = e + sd + su
                 stops = [b + "swing"] + [b + st + u for st in ("trail", "fixed") for u in STOP_UNITS]
                 base = [b] + stops + [n + "re" for n in stops] + [b + "time"]   # RE-ENTRY (2026-09-16): a stop (not the time exit) may re-enter at the stop-out price
-                names += base + ([n + lg + lt + rm for n in base for lg in ("", "leg") for lt in ("", "late", "lateday") for rm in ("", "room", "roombrk") if lg or lt or rm] if e == "swturn" else [])   # LATE (2026-09-17): the turn refused when its confirmation came more than N bars (late) / sessions (lateday) after its pivot   # LEG (2026-09-16): the turn gated by the leg it reverses; then room / else break   # ROOM (2026-09-15): the turn reader gated by the room to the prior extreme; roombrk = no room -> a resting entry at the prior extreme (else break)
+                names += base + ([n + lg + lt + rm for n in base for lg in ("", "leg") for lt in ("", "late", "lateday") for rm in ("", "room", "roombrk") if lg or lt or rm] if e == "swturn" else [n + lt for n in base for lt in ("late", "lateday")])   # the break: the max delay alone (turn-to-break)   # LATE (2026-09-17): the turn refused when its confirmation came more than N bars (late) / sessions (lateday) after its pivot   # LEG (2026-09-16): the turn gated by the leg it reverses; then room / else break   # ROOM (2026-09-15): the turn reader gated by the room to the prior extreme; roombrk = no room -> a resting entry at the prior extreme (else break)
     return names
 
 
@@ -992,7 +1008,7 @@ def _swing_parse(name):
     if e == "swturn" and rest.startswith("leg"):
         leg, rest = True, rest[3:]
     late = ""
-    if e == "swturn":
+    if e in ("swturn", "swbreak"):
         for tk in ("lateday", "late"):
             if rest.startswith(tk):
                 late, rest = tk, rest[len(tk):]
@@ -1049,7 +1065,7 @@ def _swing_family(name, ps, cands):
         meta["leg"] = lneed; meta["legSkipped"] = len(lg)
     if q["late"]:
         maxn = int(ps[1 + nstop + nleg]) if len(ps) > 1 + nstop + nleg else 5
-        tg, tinfo = _late_gate(raw, rfills, sw, cands, maxn, q["late"] == "lateday", sides)
+        tg, tinfo = _late_gate(raw, rfills, sw, cands, maxn, q["late"] == "lateday", sides, brk=q["entry"] == "swbreak")
         gated |= tg
         meta["late"] = maxn; meta["lateUnit"] = "d" if q["late"] == "lateday" else "b"; meta["lateSkipped"] = len(tg)
     if q["room"]:
@@ -1123,7 +1139,7 @@ def _swing_family(name, ps, cands):
         marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": A, "hollow": True, "note": ("skipped: leg %.1f units" % amp) if amp is not None else "skipped: no leg yet"})
     for i in sorted(tinfo):                                      # a turn the max delay refused: a hollow mark at its level with a stem to the pivot it confirmed too late
         delay, pxv = tinfo[i]
-        marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": pxv, "hollow": True, "note": "skipped: late %d %s" % (delay, "days" if meta.get("lateUnit") == "d" else "bars")})
+        marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": pxv, "hollow": True, "note": ("skipped: late %d %s" % (delay, "days" if meta.get("lateUnit") == "d" else "bars")) if delay is not None else "skipped: no turn before the break"})
     rects = []
     for tr in _swing_rects(cl, fills, sideOf):                   # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill); each rect says its side and why it ended
         short = tr["side"] == "short"; best = None; dd = 0.0; cl_ = 0.0; ep = tr["p0"]   # the cost measure runs from the ENTRY FILL; a short's adverse move is UP
@@ -2016,7 +2032,7 @@ def _selftest():
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["why"] == "open")
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
         _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "room": False, "re": False, "leg": False, "late": ""} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "room": False, "re": False, "leg": False, "late": ""}
-        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "room": False, "re": False, "leg": False, "late": ""} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "room": False, "re": False, "leg": False, "late": ""} and len(SERIES_FN) == 2739 and _swing_parse("swturnwiglegroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "room": "room", "re": False, "leg": True, "late": ""} and "swbreakleg" not in SERIES_FN and "swturnroomleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and _swing_parse("swturnwigfixedpctreroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "fixed", "stunit": "pct", "room": "room", "re": True, "leg": False, "late": ""} and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and _swing_parse("swturnwigtrailatrroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "room": "room", "re": False, "leg": False, "late": ""} and _swing_parse("swturnroombrk")["room"] == "roombrk" and "swbreakroom" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
+        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "room": False, "re": False, "leg": False, "late": ""} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "room": False, "re": False, "leg": False, "late": ""} and len(SERIES_FN) == 3027 and _swing_parse("swturnwiglegroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "room": "room", "re": False, "leg": True, "late": ""} and "swbreakleg" not in SERIES_FN and "swturnroomleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and _swing_parse("swturnwigfixedpctreroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "fixed", "stunit": "pct", "room": "room", "re": True, "leg": False, "late": ""} and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and _swing_parse("swturnwigtrailatrroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "room": "room", "re": False, "leg": False, "late": ""} and _swing_parse("swturnroombrk")["room"] == "roombrk" and "swbreakroom" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
     rt = _swing_family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     R = lambda x: round(x, 4)
     chk("swing turn as resting orders: in at bar 1 at the low's level 108.9 (99 x 1.1), out at bar 3 at the high's level 108.9 (121 x 0.9), in again at bar 5 at 117.7 (107 x 1.1); marks at the fills",
@@ -2137,6 +2153,12 @@ def _selftest():
         and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_t2["marks"])
         and [(x["a"], x["b"]) for x in r_t4["rects"]] == [(1, 3), (4, 5), (9, 9)] and r_t4["meta"]["lateSkipped"] == 0
         and [(x["a"], x["b"]) for x in r_td["rects"]] == [(1, 3), (4, 5), (9, 9)] and r_td["meta"]["lateUnit"] == "d" and r_td["meta"]["lateSkipped"] == 0, str(r_t2["rects"]) + str(r_t2["marks"]) + str(r_t4["rects"]) + str(r_td["rects"]))
+    lb = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 117, 115, 116, 125]]
+    r_b2 = _swing_family("swbreaklate", [10, 2], lb); r_b3 = _swing_family("swbreaklate", [10, 3], lb); r_b0 = _swing_family("swbreak", [10], lb)
+    chk("the break's max delay: the bar-9 up-break came three bars after the turn (confirmed on bar 6) - refused at 2 (hollow, stem to the turn's low), taken at 3, taken with no gate",
+        r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 3 bars" for m in r_b2["marks"])
+        and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and _swing_parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "room": False, "re": False, "leg": False, "late": "lateday"} and "swbreaklegroom" not in SERIES_FN,
+        str(r_b2["rects"]) + str(r_b2["marks"]) + str(r_b3["rects"]) + str(r_b0["rects"]))
     r_tl = _swing_family("swturnfixedpctleglateroombrk", [10, 5, 1, 2, 2], lt)
     chk("params order with a stop, the leg, the max delay and room: fixed 5 %, leg 1, late 2, room 2 parse as (10, 5, 1, 2, 2)",
         r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["leg"] == 1.0 and r_tl["meta"]["late"] == 2 and r_tl["meta"]["room"] == 2.0 and _swing_parse("swturnwigleglatedayroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "room": "room", "re": False, "leg": True, "late": "lateday"}, str(r_tl["meta"]))
