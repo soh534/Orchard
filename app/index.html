@@ -147,7 +147,7 @@
   .secvol { width: 100%; height: 38px; display: block; }
   .secgrip { height: 5px; cursor: ns-resize; }
   .secgrip:hover { background: #2a3140; }
-  #spyChart, #qqqChart { flex: 1.5 1 0; min-height: 0; width: 100%; display: none; }   /* index companion panes above the price chart (SPY / QQQ checkboxes) */
+  #qqqChart { flex: 1.5 1 0; min-height: 0; width: 100%; display: none; }   /* the index companion pane above the price chart (the QQQ checkbox) */
   #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
@@ -450,8 +450,7 @@
     <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); line (closes only); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">line</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="overlay the open-to-open price line — the prices the strategy actually trades on"><input type="checkbox" id="showOpen"> open</label>
-    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the SPY chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from SPY's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showSpy"> SPY</label>
-    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the NASDAQ-100 (QQQ) chart in its own pane above the stock — same mechanics as the SPY pane, at every bar size"><input type="checkbox" id="showNdq"> QQQ</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the NASDAQ-100 (QQQ) chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from QQQ's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showNdq"> QQQ</label>
     <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <label style="display:none"><input type="checkbox" id="volOffex"> off-exchange</label>   <!-- the off-exchange split: OFF by default, toggled from the volume pane's legend; input kept here for state + persistence -->
@@ -498,7 +497,6 @@
    </div>
   </div>
   <div id="stockBody">
-    <svg id="spyChart"></svg>
     <svg id="qqqChart"></svg>
     <svg id="priceChart"></svg>
     <svg id="volChart"></svg>
@@ -2455,10 +2453,9 @@ $("ddSplit").addEventListener("mousedown", e => {            // strategy panel: 
   const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 });
-function _paneDef(key) { return key === "price" ? 4 : key === "vol" ? 1 : (key === "spy" || key === "qqq") ? 1.5 : 2; }
+function _paneDef(key) { return key === "price" ? 4 : key === "vol" ? 1 : key === "qqq" ? 1.5 : 2; }
 function _paneList() {                            // chart panes top-to-bottom with their weight keys
   const list = [];
-  if ($("spyChart").style.display !== "none") { list.push({ el: $("spyChart"), key: "spy" }); }   // index companions (when on) sit above the price pane, height-draggable like any pane
   if ($("qqqChart").style.display !== "none") { list.push({ el: $("qqqChart"), key: "qqq" }); }
   list.push({ el: $("priceChart"), key: "price" }, { el: $("volChart"), key: "vol" });
   $("stockBody").querySelectorAll(".subpane").forEach(el => list.push({ el, key: el.dataset.wkey }));
@@ -2741,7 +2738,7 @@ function drawSectorPanes(a, b) {
   $("stockTk").innerHTML = `SECTOR ROTATION <span style="color:#6b7480">· 11 SPDR ETFs vs SPY · best → worst</span>`;
   $("stockTk").title = "";
   $("watchAdd").style.display = "none"; $("stockFollow").innerHTML = "";
-  $("spyChart").style.display = "none"; $("qqqChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
+  $("qqqChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
   $("stockBody").querySelectorAll(".subpane").forEach(el => el.remove());
   let stack = $("secStack");
   if (!stack) {
@@ -2881,8 +2878,7 @@ $("sectorsBtn").addEventListener("click", () => {
   if (sectorsMode) { _dockOpen.chart = true; }     // the view lives in the chart area — opening it must SHOW it
   _stockKey = ""; render(); queueSave();
 });
-const BENCH_PANES = [                              // index companion panes: SPY + QQQ, each behind its own checkbox
-  { box: "showSpy", el: "spyChart", tk: "SPY", color: "#7ad1ff" },
+const BENCH_PANES = [
   { box: "showNdq", el: "qqqChart", tk: "QQQ", color: "#c9a1ff" },
 ];
 // THE ONE render path (this pass: candles + volume only). Draw a barsView (bv, from /candles at ANY
@@ -3026,7 +3022,7 @@ function drawStock(t, i, a, b, legs, adds) {
   const vm = $("viewMode").value;                // interval: "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday (read above, with the lens)
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showSpy").checked, $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showOpen").checked, $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     // THE one render path: every resolution (1m..4h intraday, 1D/1W/1M daily-family) fetches /candles
     // and draws whatever comes back. Resolution differences live in the fetch bookkeeping, never in rendering.
@@ -3256,7 +3252,6 @@ $("barLockBtn").addEventListener("click", () => { // freeze / release the bar si
   $("barLockBtn").classList.toggle("on", barLock);
   queueSave();
 });
-$("showSpy").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide the index companion panes
 $("showNdq").addEventListener("change", () => { _stockKey = ""; render(); });
 $("showEarn").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide earnings-announcement lines
 $("showMacro").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide market-wide event lines (FOMC/OpEx/CPI/jobs)
@@ -3732,7 +3727,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
