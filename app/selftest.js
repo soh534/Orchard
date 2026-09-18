@@ -2209,6 +2209,31 @@
     log(ok, "swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills at or above the band known at the previous close, a refused break stays armed at the band's edge, refusals are hollow", note);
   });
 
+  // in force is chosen from the past; checked on the real tape by serving it as of two different ends.
+  await step("auto k: the box exists for the swing family on a unit; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, autoWas = $("indAutoK").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      $("indUnit").value = "pct"; $("indUnit").dispatchEvent(new Event("change"));
+      const hiddenForPct = $("indAutoKLbl").style.display === "none";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change"));
+      const shownForUnit = $("indAutoKLbl").style.display !== "none";
+      $("indAutoK").checked = true; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLate").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings"), spec = d ? indSpec(d, 0, 10) : "", sspec = sw ? indSpec(sw, 0, 10) : "";
+      const N = dates.length, i1 = N - 1, i0 = N - 301;
+      const [rA, rB, rT] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sspec) + "&i1=" + i1).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sspec) + "&i1=" + i0).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "&i1=" + i1).then(x => x.json())]);
+      const kA = rA.cols[sspec + ":autok"] || [], kB = rB.cols[sspec + ":autok"] || [], ladder = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6];
+      let same = kB.length > 100; for (let t = 0; t < kB.length; t++) { if (kB[t] != null && kA[t] !== kB[t]) { same = false; break; } }
+      const inLadder = kA.every(v => v == null || ladder.includes(v)), rungs = [...new Set(kA.filter(v => v != null))], m = rT.meta && rT.meta[spec];
+      ok = hiddenForPct && shownForUnit && !!d && d.autoK === true && !!sw && sw.autoK === true && spec === "swturnwig:0b" && sspec === "swingswig:0b" && /auto\u00d7wiggle/.test(indLabel(d)) && inLadder && rungs.length >= 1 && same && !!m && m.auto === true;
+      note = "auto box hidden for %=" + hiddenForPct + ", shown on a unit=" + shownForUnit + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rungs used " + rungs.join(", ") + " \u00b7 the stair served as of 300 bars ago equals the same bars served today=" + same + " \u00b7 rung now " + (m && m.k) + ", " + ((rT.rects || {})[spec] || []).length + " trades";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indAutoK").checked = autoWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "auto k: the box exists for the swing family on a unit; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
