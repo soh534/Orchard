@@ -1,4 +1,4 @@
-"""PROVISION (2026-09-09): the venv follows requirements.txt, and a machine with an NVIDIA card gets the CUDA build of torch.
+"""PROVISION (2026-09-09): the venv follows requirements.txt (pip itself kept current first), and a machine with an NVIDIA card gets the CUDA build of torch.
 Called by launch.bat before the server starts - the same first-launch path that provisions the store, so whoever has the
 repo can build the film and train the net with no machine-specific setup. Idempotent: a no-op once satisfied."""
 import shutil
@@ -11,6 +11,7 @@ CUDA_INDEX = "https://download.pytorch.org/whl/cu126"
 
 
 def main():
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "pip"], check=False)
     req = ROOT / "requirements.txt"
     if req.exists():
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(req)], check=False)
