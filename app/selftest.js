@@ -2182,6 +2182,32 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  // close; checked against the candles' own closes, the entry bar's close never read.
+  await step("swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills above the band known at the previous close, refusals are hollow", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, bbWas = $("indBB").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
+      const hiddenUnchecked = $("indBBN").style.display === "none" && $("indBBLbl").style.display !== "none";
+      $("indBB").checked = true; $("indBB").dispatchEvent(new Event("change"));
+      const shownChecked = $("indBBN").style.display !== "none" && $("indBBK").style.display !== "none";
+      $("indBBN").value = "20"; $("indBBK").value = "2"; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLate").value = "";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swbreak"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent("swbreakwig:1b")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const cl = c.candles.map(k => k.c), rects = (r.rects || {})[spec] || [], nPlain = ((r0.rects || {})["swbreakwig:1b"] || []).length, m = r.meta && r.meta[spec];
+      const upAt = i => { const w = cl.slice(i - 20, i), mu = w.reduce((s2, v) => s2 + v, 0) / 20, sd = Math.sqrt(w.reduce((s2, v) => s2 + (v - mu) * (v - mu), 0) / 20); return mu + 2 * sd; };
+      const fresh = rects.filter(x => !x.re && x.a >= 20), outside = fresh.every(x => x.p0 > upAt(x.a));
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /band/.test(x.note || ""));
+      ok = hiddenUnchecked && shownChecked && !!d && !!d.bb && d.bb.n === 20 && d.bb.k === 2 && spec === "swbreakwigbb:1,20,2b" && /outside Bollinger 20\u00b72\u03c3/.test(indLabel(d)) && !!m && m.bb[0] === 20 && m.bb[1] === 2 && m.bbSkipped > 0 && hollow.length === m.bbSkipped && fresh.length > 0 && rects.length < nPlain && outside;
+      note = "boxes hidden unchecked=" + hiddenUnchecked + ", shown checked=" + shownChecked + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + rects.length + " trades vs " + nPlain + " ungated, " + (m && m.bbSkipped) + " refused (" + hollow.length + " hollow) \u00b7 every one of " + fresh.length + " fresh long fills above the band of the previous close=" + outside;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indBB").checked = bbWas; $("indBB").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills above the band known at the previous close, refusals are hollow", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
