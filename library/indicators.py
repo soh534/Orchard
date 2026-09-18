@@ -1154,6 +1154,73 @@ def _last(vals):
     return None
 
 
+AUTO_LADDER = (0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)   # the rungs auto k chooses among, in multiples of the unit
+AUTO_NS = (10, 20, 40)                               # the score blends the means over the last 10, 20 and 40 completed swings: no single lookback is picked
+AUTO_MIN = 8                                         # a rung needs this many completed swings before it may be chosen
+
+
+def _auto_scale(entry, H, L, cl, opens, unit):
+    """AUTO K: the rung of AUTO_LADDER in force per bar, and the reader's events under it. Each rung runs
+    its own causal zigzag; its SCORE at bar t is what the turn reader actually kept per swing there - (exit fill - entry fill) /
+    entry fill, signed by the swing, in units of the rung's threshold known before the entry bar - averaged over its last 10, 20
+    and 40 swings COMPLETED THROUGH BAR t-1, the three means blended. The rung in force = the best score; none above zero = no
+    scale pays = None (stand aside). Returns (kA per bar, the rung listened to per bar - the last one in force, the merged raw
+    state and fills, the exit-only bars {bar: why}, the composite structure {piv, ph, pl}, the threshold in force per bar, the
+    per-rung views). NO LOOK-AHEAD by construction: every input of bar t is a fact of bars < t; a rig holds a prefix fixed
+    while the tape grows."""
+    N = len(cl); views = {}
+    for k in AUTO_LADDER:
+        thr = [(v * k if v is not None else None) for v in unit]
+        sw = _swing_lines(H, L, thr)
+        traw, tfills = _swing_turn(sw, cl, opens)
+        ev = sorted(tfills); done, kept = [], []
+        for a_, b_ in zip(ev, ev[1:]):
+            u = thr[a_ - 1] if a_ >= 1 else None
+            fa, fb = tfills[a_], tfills[b_]
+            if not u or not fa or fb is None:
+                continue
+            kept.append((1 if traw[a_] > 0 else -1) * (fb - fa) / fa / u); done.append(b_)
+        raw, fills = _swing_break_touch(sw, cl, opens, H, L) if entry == "swbreak" else (traw, tfills)
+        views[k] = {"sw": sw, "thr": thr, "raw": raw, "fills": fills, "done": done, "kept": kept}
+    kA = [None] * N; ptr = {k: 0 for k in AUTO_LADDER}
+    for t in range(N):
+        best, bk = None, None
+        for k in AUTO_LADDER:
+            v = views[k]
+            while ptr[k] < len(v["done"]) and v["done"][ptr[k]] <= t - 1:
+                ptr[k] += 1
+            n = ptr[k]
+            if n < AUTO_MIN:
+                continue
+            ks = v["kept"][:n]
+            sc = sum(sum(ks[-m:]) / len(ks[-m:]) for m in AUTO_NS) / len(AUTO_NS)
+            if best is None or sc > best:
+                best, bk = sc, k
+        kA[t] = bk if (best is not None and best > 0) else None
+    raw = [0] * N; rfills = {}; exit_only = {}; lisA = [None] * N; ph = [None] * N; pl = [None] * N; thrA = [None] * N
+    state = 0; lis = None; prev = None
+    for t in range(N):
+        if kA[t] is not None:
+            lis = kA[t]
+        lisA[t] = lis
+        if lis is not None:
+            v = views[lis]
+            ph[t], pl[t], thrA[t] = v["sw"]["ph"][t], v["sw"]["pl"][t], v["thr"][t]
+            if t in v["fills"]:
+                state = v["raw"][t]; rfills[t] = v["fills"][t]
+                if kA[t] is None:
+                    exit_only[t] = "no scale"                       # no rung pays: the event may close a position, it opens none
+            elif prev is not None and lis != prev and t >= 1:
+                st2 = v["raw"][t - 1]
+                o = opens[t] if (opens is not None and opens[t] is not None) else cl[t]
+                if st2 and st2 != state and o is not None:          # THE RUNG CHANGED and the new zigzag's swing runs against the state: out at the open; a change of rung opens nothing
+                    state = st2; rfills[t] = o; exit_only[t] = "rung"
+            prev = lis
+        raw[t] = state
+    piv = sorted((pv for k in AUTO_LADDER for pv in views[k]["sw"]["piv"] if lisA[pv["conf"]] == k), key=lambda pv: pv["conf"])
+    return kA, lisA, raw, rfills, exit_only, {"piv": piv, "ph": ph, "pl": pl}, thrA, views
+
+
 def _swing_family(name, ps, cands):
     """The swings at a unit and k (swings | swingsatr | swingswig -> the structure: zig, tail, known-from, prior high/low, the
     triangles with their confirmation levels), or a READER of them (swbreak | swturn, + the swing unit, + a stop and its unit:
@@ -1164,28 +1231,53 @@ def _swing_family(name, ps, cands):
     q = _swing_parse(name)
     k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
     unit = _swing_unit(q["sunit"], H, L, cl)
-    thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
-    meta = {"thrLast": _last(thr) if unit is not None else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k}
-    sw = _swing_lines(H, L, thr)
-    if q["entry"] == "swings":
-        marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
-        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
     opens = [c.get("o") for c in cands] if hasHL else list(cl)
-    raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
+    auto = (k == 0 and unit is not None)
+    if k == 0 and unit is None:
+        raise ValueError("auto k needs a unit (xATR or xwiggle): a percent threshold has no ladder to stand on")
+    views = None; exit_only = {}; lisA = None
+    if auto:
+        kA, lisA, raw, rfills, exit_only, sw, thr, views = _auto_scale(q["entry"], H, L, cl, opens, unit)
+        k = _last(lisA) or 0.0
+        meta = {"thrLast": _last(thr), "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k, "auto": True, "autoNone": sum(1 for t, v in enumerate(kA) if v is None and lisA[t] is not None), "autoSteps": sum(1 for t in range(1, len(kA)) if lisA[t] != lisA[t - 1])}
+    else:
+        thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
+        meta = {"thrLast": _last(thr) if unit is not None else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "k": k}
+        sw = _swing_lines(H, L, thr)
+    if q["entry"] == "swings":
+        if auto:                                                 # the chip draws the zigzag of the rung in force NOW (what a reader listens to today) and the stair of the rungs that were in force
+            sw = views[k]["sw"] if k else {"piv": [], "zig": [None] * len(cl), "ph": [None] * len(cl), "pl": [None] * len(cl), "tail": [None] * len(cl), "knownh": [None] * len(cl), "knownl": [None] * len(cl)}
+        marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
+        cols = {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}
+        if auto:
+            cols["autok"] = kA                                   # the rung in force per bar; None = no scale pays (stand aside)
+        return {"cols": cols, "marks": marks, "vlines": [], "rects": [], "meta": meta}
+    if not auto:
+        raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
     side = q["side"]; sides = (1, -1) if side == "both" else (-1,) if side == "short" else (1,)
     meta["side"] = side
     pos = [0] * len(cl); stopA = None; lists = []; sideOf = {}
     nstop = 1 if q["stop"] in ("trail", "fixed", "time") else 0                 # the params: k, then the stop's number when the stop takes one, then the room
     gated, ginfo, wait, reN, tinfo = set(), {}, None, 0, {}
+    gated |= set(exit_only)                                                  # AUTO K: a bar where no rung pays, or where the rung changed against the state, closes and opens nothing
+    real = lambda t: t in rfills and t not in exit_only                      # a real event of the rung listened to (the per-rung gates judge it in that rung's own structure)
+    def per_rung(fn):                                                        # AUTO K: a gate that reads a structure runs in each rung's own and answers for the events that rung gave
+        g, inf = set(), {}
+        for kk, v in views.items():
+            gk, ik = fn(v["raw"], v["fills"], v["sw"])
+            for t in gk:
+                if lisA[t] == kk and real(t):
+                    g.add(t); inf[t] = ik[t]
+        return g, inf
     nlate = 1 if q["late"] else 0                                            # the params: k, the stop's number, then the max delay, then the room
     rinfo = {}
     if q["trend"]:
-        rg2, rinfo = _trend_gate(raw, rfills, sw, sides)
+        rg2, rinfo = per_rung(lambda r_, f_, s_: _trend_gate(r_, f_, s_, sides)) if auto else _trend_gate(raw, rfills, sw, sides)
         gated |= rg2
         meta["trend"] = True; meta["trendSkipped"] = len(rg2)
     if q["late"]:
         maxn = int(ps[1 + nstop]) if len(ps) > 1 + nstop else 5
-        tg, tinfo = _late_gate(raw, rfills, sw, cands, maxn, q["late"] == "lateday", sides, brk=q["entry"] == "swbreak")
+        tg, tinfo = per_rung(lambda r_, f_, s_: _late_gate(r_, f_, s_, cands, maxn, q["late"] == "lateday", sides, brk=q["entry"] == "swbreak")) if auto else _late_gate(raw, rfills, sw, cands, maxn, q["late"] == "lateday", sides, brk=q["entry"] == "swbreak")
         gated |= tg
         meta["late"] = maxn; meta["lateUnit"] = "d" if q["late"] == "lateday" else "b"; meta["lateSkipped"] = len(tg)
     binfo = {}; bextra = {}; bwait = None; nbb = 2 if q["bb"] else 0                                     # the params: k, the stop's number, the max delay, then the band's window and sigmas, then the room
@@ -1198,7 +1290,7 @@ def _swing_family(name, ps, cands):
     if q["room"]:
         need = float(ps[1 + nstop + nlate + nbb]) if len(ps) > 1 + nstop + nlate + nbb else 2.0   # ROOM in units; the default is the toll: at least break even at the prior extreme
         brk = q["room"] == "roombrk"
-        rg, ginfo, extra, wait = _room_gate(raw, rfills, sw, unit if unit is not None else (k / 100.0), 1.0 if unit is None else k, need, sides, brk=brk, opens=opens, highs=H if hasHL else None, lows=L if hasHL else None, closes=cl, skip=gated)
+        rg, ginfo, extra, wait = _room_gate(raw, rfills, sw, thr if auto else (unit if unit is not None else (k / 100.0)), 1.0 if (auto or unit is None) else k, need, sides, brk=brk, opens=opens, highs=H if hasHL else None, lows=L if hasHL else None, closes=cl, skip=gated)
         gated |= rg
         rfills = {**rfills, **extra}                                          # ELSE BREAK: the resting entry's fill joins the rule's fills; the refused bar stays refused
         meta["room"] = need; meta["skipped"] = len(rg); meta["brk"] = brk; meta["broke"] = len(extra)
@@ -1282,6 +1374,8 @@ def _swing_family(name, ps, cands):
         pxv, prev = rinfo[i]
         up = raw[i] > 0
         marks.append({"t": i, "v": rfills[i], "dir": "up" if up else "down", "lvl": prev if prev is not None else pxv, "hollow": True, "note": (("skipped: low not above the last low" if up else "skipped: high not below the last high") if prev is not None else ("skipped: no last low" if up else "skipped: no last high"))})
+    for i in sorted(t for t, why in exit_only.items() if why == "no scale" and not held(t) and ((raw[t] > 0 and 1 in sides) or (raw[t] < 0 and -1 in sides))):   # AUTO K: an entry refused because no rung pays
+        marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": rfills[i], "hollow": True, "note": "skipped: no scale pays"})
     for i in sorted(binfo):                                      # an entry the outside-band gate refused: a hollow mark at its level with a stem to the band edge it failed to clear
         lvl, which = binfo[i]
         marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": lvl if lvl is not None else rfills[i], "hollow": True, "note": ("skipped: inside the band (%s %.2f)" % (which, lvl)) if lvl is not None else "skipped: no band yet"})
@@ -2099,6 +2193,14 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
 
 
+def _raises(fn):
+    try:
+        fn()
+    except Exception:
+        return True
+    return False
+
+
 def _selftest():
     """Rigged cases with answers known by construction (no dataset): the machines' hand values,
     warm-ups and null-gaps; the day-unit LANDING on 1W (value as of the candle's last session) and on
@@ -2349,6 +2451,33 @@ def _selftest():
     r_bq = _swing_family("swbreakfixedpctlatebb", [10, 5, 2, 3, 1.5], lt); r_tq = _swing_family("swturnbbroom", [10, 3, 1, 2], lt)
     chk("params order with the band: fixed 5 %, late 2, band 3 / 1.5 sigma parse as (10, 5, 2, 3, 1.5); on the turn band 3 / 1 sigma then room 2 as (10, 3, 1, 2)",
         r_bq["meta"]["stopK"] == 5.0 and r_bq["meta"]["late"] == 2 and r_bq["meta"]["bb"] == [3, 1.5] and r_tq["meta"]["bb"] == [3, 1.0] and r_tq["meta"]["room"] == 2.0 and _swing_parse("swbreakbb")["bb"] is True and "swingsbb" not in SERIES_FN, str(r_bq["meta"]) + str(r_tq["meta"]))
+    def _tape(n):
+        out = []; x = 100.0; sd = 12345
+        for t in range(n):
+            sd = (sd * 1103515245 + 12345) % 2147483648; nz = (sd / 2147483648.0 - 0.5) * 0.012
+            drift = 0.0 if (t < 150 or t >= 450) else (0.006 if ((t - 150) // 50) % 2 == 0 else -0.006)
+            c = x * (1 + drift + nz); h = max(x, c) * 1.003; l = min(x, c) * 0.997
+            out.append({"o": x, "h": h, "l": l, "c": c}); x = c
+        return out
+    tp = _tape(600)
+    a_full = _swing_family("swingswig", [0], tp); a_pre = _swing_family("swingswig", [0], tp[:400])
+    t_full = _swing_family("swturnbothwig", [0], tp); t_pre = _swing_family("swturnbothwig", [0], tp[:400])
+    done = lambda R, n: [(x["a"], x["b"], x["side"], round(x["p0"], 9), round(x["p1"], 9)) for x in R["rects"] if x["b"] < n - 1]
+    chk("auto k never looks ahead: the rung stair and every closed trade over the first 400 bars are identical whether the tape ends there or 200 bars later",
+        a_full["cols"]["autok"][:400] == a_pre["cols"]["autok"] and done(t_full, 400) == done(t_pre, 400) and len(done(t_pre, 400)) > 3, str(a_pre["cols"]["autok"][-5:]) + str(len(done(t_pre, 400))))
+    ak = a_full["cols"]["autok"]; rungs = sorted({v for v in ak if v is not None})
+    chk("auto k chooses from the ladder, only after a rung has 8 completed swings, and the chip says what it did",
+        all(v in AUTO_LADDER for v in rungs) and len(rungs) >= 1 and ak[0] is None and a_full["meta"]["auto"] is True and a_full["meta"]["k"] in AUTO_LADDER and t_full["meta"]["autoSteps"] >= 1, str(rungs) + str(a_full["meta"]))
+    # A GAPPING CHOP where every rung loses by construction: closes alternate 100 / 102, each bar gapping half-way toward its close (up bar o 101.5 h 102.5 l 101, down bar o 100.5 h 101 l 99.5), true range 2.5.
+    # At 0.5x and 0.75x both turn levels sit inside the gap, so the reader buys the open 101.5 and sells the open 100.5; at 1x it buys 101.96 and sells 99.96; from 1.5x the up level (103.2) is never reached - no swings.
+    # (The first attempt used a two-price tape with no gaps: there the 0.5x rung is EXACTLY break-even - a swing of 2 units - and earns a hair, so auto rightly traded it: my expectation was wrong, the code stood.)
+    ch = [({"o": 100.5, "h": 101.0, "l": 99.5, "c": 100.0} if t % 2 == 0 else {"o": 101.5, "h": 102.5, "l": 101.0, "c": 102.0}) for t in range(300)]
+    r_ch = _swing_family("swturnbothwig", [0], ch); a_ch = _swing_family("swingswig", [0], ch)
+    chk("auto k stands aside when no scale pays: on a gapping chop every rung that turns loses on every swing - no rung is ever in force, no trades",
+        r_ch["rects"] == [] and r_ch["meta"]["k"] == 0.0 and all(v is None for v in a_ch["cols"]["autok"]), str(r_ch["rects"][:3]) + str(r_ch["meta"]))
+    r_as = _swing_family("swturnwigtrailwigre", [0, 1], tp)
+    chk("auto k carries a stop and re-entry: k 0 then the stop's number parse as (0, 1); a percent threshold refuses auto",
+        r_as["meta"]["auto"] is True and r_as["meta"]["stopK"] == 1.0 and r_as["meta"]["re"] is True and _raises(lambda: _swing_family("swturn", [0], tp)), str(r_as["meta"]))
     r_nd = _swing_family("swturnwigtrailatr", [], dc)
     chk("a reader on a tape too short for the wiggle: no swings, no trades, the stop's defaults in the meta (k 2, stop k 2)", r_nd["rects"] == [] and r_nd["meta"]["k"] == 2.0 and r_nd["meta"]["stopK"] == 2.0 and r_nd["meta"]["stopUnit"] == "atr", str(r_nd["meta"]))
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted
