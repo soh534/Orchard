@@ -588,14 +588,6 @@ def _swing_lines(highs, los, thr):
         for i in range(v["conf"], N):
             arr[i] = v["px"]
     tail = [None] * N
-    leglen = [None] * N
-    for i in range(N):
-        if ph[i] is None or pl[i] is None:
-            continue
-        h = highs[i] if highs[i] is not None else los[i]; l = los[i] if los[i] is not None else highs[i]
-        if h is None or l is None:
-            continue
-        leglen[i] = max(ph[i], h) - min(pl[i], l)
     if piv and st.get("d"):
         last = piv[-1]
         ci, cp = (st["hiI"], st["hiP"]) if st["d"] > 0 else (st["loI"], st["loP"])
@@ -608,7 +600,7 @@ def _swing_lines(highs, los, thr):
         arr = knownh if v["hi"] else knownl
         for i in range(v["i"], v["conf"] + 1):
             arr[i] = v["px"]
-    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl, "tail": tail, "knownh": knownh, "knownl": knownl, "leglen": leglen}
+    return {"piv": piv, "zig": zig, "ph": ph, "pl": pl, "tail": tail, "knownh": knownh, "knownl": knownl}
 
 
 def _swing_break(highs, los, closes, thr):
@@ -1121,7 +1113,7 @@ def _swing_family(name, ps, cands):
     sw = _swing_lines(H, L, thr)
     if q["entry"] == "swings":
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
-        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"], "leglen": sw["leglen"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
+        return {"cols": {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}, "marks": marks, "vlines": [], "rects": [], "meta": meta}
     opens = [c.get("o") for c in cands] if hasHL else list(cl)
     raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
     side = q["side"]; sides = (1, -1) if side == "both" else (-1,) if side == "short" else (1,)
@@ -2236,10 +2228,6 @@ def _selftest():
     chk("the break is an event: stopped out on bar 6, the reader enters again on bar 9 at the break of the newly confirmed high 125 (the old state machine sat it out); without a stop one position from bar 5, one mark",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ev["rects"]] == [(5, 6, 121, 114.95, "stop"), (9, 9, 125, 126, "open")] and abs(r_ev["cols"]["stop"][9] - 125 * 0.95) < 1e-9
         and [(x["a"], x["b"], x["why"]) for x in r_ev0["rects"]] == [(5, 9, "open")] and [(m["t"], m["dir"]) for m in r_ev0["marks"]] == [(5, "up")], str(r_ev["rects"]) + str(r_ev0["rects"]) + str(r_ev0["marks"]))
-    tl_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
-    r_ll = _swing_family("swings", [10], tl_); LL = r_ll["cols"]["leglen"]
-    chk("the band's height stretched by the price: nothing before both lines exist (bar 3), the band's height while the price sits inside, the price's reach beyond the band when it runs outside (bar 5: 15, bar 7: 12, bar 10: 14)",
-        [R(v) if v is not None else None for v in LL] == [None, None, None, 21, 13, 15, 15, 12, 12, 12, 14] and "legtail" not in r_ll["cols"], str(LL))
     tt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
     r_tt = _swing_family("swturntrend", [10], tt); r_tt0 = _swing_family("swturn", [10], tt); r_ts = _swing_family("swturnshorttrend", [10], tt)
     chk("the higher-turn gate: the first low (no last low) and the lower lows 104 and 103 are refused, hollow with a stem to the last low; only the higher low 108 enters (bar 4); the plain reader enters on all four; the short mirror refuses the first high and takes the lower highs 119 and 115",
