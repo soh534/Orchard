@@ -2101,8 +2101,8 @@
     log(ok, "swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", note);
   });
 
-  await step("skip ranges: the checkbox conjures for both readers with no number; checked, it composes into the spec after the band token and the chip says so; the server refuses entries while a side sleeps, hollow with the pair and the typical, every taken entry is one of the plain reader's, and the shaded bars hold no entry", async () => {
-    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, rngWas = $("indRng").checked, bbWas = $("indBB").checked, lateWas = $("indLateOn").checked, trendWas = $("indTrend").checked;
+  await step("skip ranges: the checkbox conjures for both readers and brings up its margin and legs; checked, the two numbers compose into the spec after the band's and the chip says them; the server refuses the entries whose leg has not outgrown the waves, hollow with the leg and the waves, arms them, and every armed fill sits at or beyond its resting level", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, rngWas = $("indRng").checked, bbWas = $("indBB").checked, lateWas = $("indLateOn").checked;
     let ok = false, note = "";
     try {
       $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change"));
@@ -2111,20 +2111,25 @@
       const shownForTurn = $("indRngLbl").style.display !== "none";
       $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
       const shownForBreak = $("indRngLbl").style.display !== "none";
+      $("indRng").checked = false; $("indRng").dispatchEvent(new Event("change"));
+      const numbersHidden = $("indRngM").style.display === "none" && $("indRngN").style.display === "none";
       $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indReenter").checked = false;
-      $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indRng").checked = true;
+      $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change")); $("indSide").value = "";
+      $("indRng").checked = true; $("indRng").dispatchEvent(new Event("change"));
+      const numbersShown = $("indRngM").style.display !== "none" && $("indRngN").style.display !== "none";
+      $("indRngM").value = "1.5"; $("indRngN").value = "4";
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swbreak"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0] = await Promise.all([spec, "swbreakwig:2b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
-      const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swbreakwig:2b"] || [], m = r.meta && r.meta[spec];
-      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /typical|the side sleeps/.test(x.note || ""));
-      const quiet = (r.cols || {})[spec + ":quiet"] || [], shaded = quiet.filter(v => v != null).length, inShade = rects.filter(x => quiet[x.a] != null).length;
-      ok = hiddenForEma && shownForTurn && shownForBreak && !!d && d.rng === true && spec === "swbreakwigrng:2b" && /skip ranges/.test(indLabel(d)) && !!m && m.rng === true && m.rngSkipped > 0 && hollow.length === m.rngSkipped && shaded > 0 && inShade === 0 && m.rngTypical && m.rngTypical.long > 0;
-      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the turn=" + shownForTurn + ", for the break=" + shownForBreak + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.rngSkipped) + " refused (" + hollow.length + " hollow), " + shaded + " shaded bars, entries inside the shade " + inShade + ", typical pullback " + (m && m.rngTypical && m.rngTypical.long != null ? (m.rngTypical.long * 100).toFixed(1) + "%" : "?") + " \u00b7 rects " + rects.length + " vs the plain " + plain.length;
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const rects = (r.rects || {})[spec] || [], m = r.meta && r.meta[spec], wait = (r.cols || {})[spec + ":wait"] || [];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /^skipped: leg /.test(x.note || ""));
+      const armedOk = rects.every(x => wait[x.a] == null || (x.side === "long" ? x.p0 >= wait[x.a] - 1e-9 : x.p0 <= wait[x.a] + 1e-9));
+      ok = hiddenForEma && shownForTurn && shownForBreak && numbersHidden && numbersShown && !!d && !!d.rng && d.rng.m === 1.5 && d.rng.n === 4 && spec === "swbreakwigrng:2,1.5,4b" && /skip ranges 1\.5\u00d7 the last 4 legs/.test(indLabel(d)) && !!m && Array.isArray(m.rng) && m.rng[0] === 1.5 && m.rng[1] === 4 && m.rngSkipped > 0 && hollow.length === m.rngSkipped && m.rngArmed > 0 && armedOk;
+      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the turn=" + shownForTurn + ", for the break=" + shownForBreak + ", numbers only while checked=" + (numbersHidden && numbersShown) + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.rngSkipped) + " refused (" + hollow.length + " hollow), " + (m && m.rngArmed) + " armed fills, each at or beyond its resting level=" + armedOk + " \u00b7 rects " + rects.length;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); $("indRng").checked = rngWas; $("indBB").checked = bbWas; $("indLateOn").checked = lateWas; $("indTrend").checked = trendWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "skip ranges: the checkbox conjures for both readers with no number; checked, it composes into the spec after the band token and the chip says so; the server refuses entries while a side sleeps, hollow with the pair and the typical, every taken entry is one of the plain reader's, and the shaded bars hold no entry", note);
+    finally { activeInds.splice(n0); $("indRng").checked = rngWas; $("indRng").dispatchEvent(new Event("change")); $("indBB").checked = bbWas; $("indLateOn").checked = lateWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "skip ranges: the checkbox conjures for both readers and brings up its margin and legs; checked, the two numbers compose into the spec after the band's and the chip says them; the server refuses the entries whose leg has not outgrown the waves, hollow with the leg and the waves, arms them, and every armed fill sits at or beyond its resting level", note);
   });
 
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
