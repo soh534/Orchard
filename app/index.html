@@ -1596,7 +1596,15 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, lvl: m.lvl, color: d.color, hollow: true, r: 3.5, ind: d.id }); }   // hollow = the bar on which the turn became known; lvl = the confirmation level, drawn as a dotted stem from the triangle
         lines.push({ name: "prior high", arr: C[r.spec + ":ph"] || [], color: "#13c08a", w: 1, dash: "5,4" });
         lines.push({ name: "prior low", arr: C[r.spec + ":pl"] || [], color: "#f0455a", w: 1, dash: "5,4" });
-        if (C[r.spec + ":autok"]) { panes.push({ d, opts: { lines: [{ name: "auto k \u2192 " + (meta.k ? meta.k + (d.unit === "atr" ? "\u00d7ATR" : "\u00d7wiggle") : "no scale pays"), arr: C[r.spec + ":autok"], color: d.color, w: 1.3, step: true }] } }); }
+        if (C[r.spec + ":autok"]) {
+          const ak = C[r.spec + ":autok"]; let run = null, any = false;
+          for (let t = 0; t <= ak.length; t++) {
+            const off = t < ak.length && ak[t] == null && (C[r.spec + ":zig"] || [])[t] !== undefined;
+            if (off && run == null) { run = t; }
+            if (!off && run != null) { shades.push({ a: run, b: t - 1, color: d.color, op: 0.10 }); if (t - 1 >= a && run <= b) { any = true; } run = null; }
+          }
+          if (any) { lines.push({ name: "shaded: no turn size paying, auto stood aside", arr: [], color: d.color, quiet: false }); }
+        }
         continue;
       }
       const cUp = "#22d3ee", cDn = "#ff4dd2";
