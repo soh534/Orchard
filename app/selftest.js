@@ -2183,7 +2183,7 @@
   });
 
   // close; checked against the candles' own closes, the entry bar's close never read.
-  await step("swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills above the band known at the previous close, refusals are hollow", async () => {
+  await step("swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills at or above the band known at the previous close, a refused break stays armed at the band's edge, refusals are hollow", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, bbWas = $("indBB").checked;
     let ok = false, note = "";
     try {
@@ -2199,13 +2199,14 @@
       const [r, r0, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent("swbreakwig:1b")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
       const cl = c.candles.map(k => k.c), rects = (r.rects || {})[spec] || [], nPlain = ((r0.rects || {})["swbreakwig:1b"] || []).length, m = r.meta && r.meta[spec];
       const upAt = i => { const w = cl.slice(i - 20, i), mu = w.reduce((s2, v) => s2 + v, 0) / 20, sd = Math.sqrt(w.reduce((s2, v) => s2 + (v - mu) * (v - mu), 0) / 20); return mu + 2 * sd; };
-      const fresh = rects.filter(x => !x.re && x.a >= 20), outside = fresh.every(x => x.p0 > upAt(x.a));
+      const fresh = rects.filter(x => !x.re && x.a >= 20), outside = fresh.every(x => x.p0 >= upAt(x.a) - 1e-6);   // at once above the band, or AT the band's edge when the armed order filled (2026-09-18: the band arms, the price triggers)
+      const waitCol = (r.cols || {})[spec + ":wait"] || [], armedBars = waitCol.filter(v => v != null).length, atEdge = fresh.filter(x => Math.abs(x.p0 - upAt(x.a)) < 1e-6).length;
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /band/.test(x.note || ""));
-      ok = hiddenUnchecked && shownChecked && !!d && !!d.bb && d.bb.n === 20 && d.bb.k === 2 && spec === "swbreakwigbb:1,20,2b" && /outside Bollinger 20\u00b72\u03c3/.test(indLabel(d)) && !!m && m.bb[0] === 20 && m.bb[1] === 2 && m.bbSkipped > 0 && hollow.length === m.bbSkipped && fresh.length > 0 && rects.length < nPlain && outside;
-      note = "boxes hidden unchecked=" + hiddenUnchecked + ", shown checked=" + shownChecked + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + rects.length + " trades vs " + nPlain + " ungated, " + (m && m.bbSkipped) + " refused (" + hollow.length + " hollow) \u00b7 every one of " + fresh.length + " fresh long fills above the band of the previous close=" + outside;
+      ok = hiddenUnchecked && shownChecked && !!d && !!d.bb && d.bb.n === 20 && d.bb.k === 2 && spec === "swbreakwigbb:1,20,2b" && /outside Bollinger 20\u00b72\u03c3/.test(indLabel(d)) && !!m && m.bb[0] === 20 && m.bb[1] === 2 && m.bbSkipped > 0 && hollow.length === m.bbSkipped && fresh.length > 0 && outside && m.bbArmed > 0 && armedBars > 0 && atEdge > 0;
+      note = "boxes hidden unchecked=" + hiddenUnchecked + ", shown checked=" + shownChecked + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + rects.length + " trades vs " + nPlain + " ungated, " + (m && m.bbSkipped) + " refused (" + hollow.length + " hollow) \u00b7 every one of " + fresh.length + " fresh long fills at or above the band of the previous close=" + outside + " \u00b7 " + (m && m.bbArmed) + " armed orders filled (" + atEdge + " at the band's edge), " + armedBars + " bars with a resting level";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indBB").checked = bbWas; $("indBB").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills above the band known at the previous close, refusals are hollow", note);
+    log(ok, "swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills at or above the band known at the previous close, a refused break stays armed at the band's edge, refusals are hollow", note);
   });
 
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
