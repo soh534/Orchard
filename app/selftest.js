@@ -1949,78 +1949,31 @@
     log(ok, "group average: a reader's boxes carry the members' own numbers, bought and sold at the close - the percentage equals the members' average close-to-close move", note);
   });
 
-  // turns are drawn hollow with a stem to the extreme they lacked room to reach.
-  await step("swing turn: the room box conjures for the turn reader only; room 2 composes into the spec and the label; the server takes fewer turns and marks the refused ones hollow with a stem to the prior extreme", async () => {
-    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, roomWas = $("indRoom").value;
-    let ok = false, note = "";
-    try {
-      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
-      const hiddenForBreak = $("indRoom").style.display === "none";
-      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
-      const shownForTurn = $("indRoom").style.display !== "none";
-      $("indRoom").value = "2"; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = "";
-      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
-      $("indAdd").click();
-      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const plain = "swturnwig:1b";
-      const [r, r0] = await Promise.all([spec, plain].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
-      const rects = (r.rects || {})[spec] || [], rects0 = (r0.rects || {})[plain] || [], hollow = ((r.marks || {})[spec] || []).filter(m => m.hollow && m.lvl != null);
-      ok = hiddenForBreak && shownForTurn && !!d && d.room === 2 && spec === "swturnwigroom:1,2b" && /swing turn 1\u00d7wiggle \u00b7 room 2/.test(indLabel(d)) && rects.length > 0 && rects.length < rects0.length && hollow.length > 0 && r.meta && r.meta[spec] && r.meta[spec].room === 2 && r.meta[spec].skipped === hollow.length;
-      note = "room box: hidden for break=" + hiddenForBreak + ", shown for turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rects " + rects.length + " with room vs " + rects0.length + " without \u00b7 " + hollow.length + " turns refused, drawn hollow with a stem";
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); $("indRoom").value = roomWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "swing turn: the room box conjures for the turn reader only; room 2 composes into the spec and the label; the server takes fewer turns and marks the refused ones hollow with a stem to the prior extreme", note);
-  });
-
-  // next turn cancels it.
-  await step("swing turn: else break conjures with a room number; room 2 -> break composes into the spec and the label; the server takes more turns than room alone and fewer than no room, and serves the resting level while it waits", async () => {
-    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, roomWas = $("indRoom").value, brkWas = $("indRoomBrk").checked;
-    let ok = false, note = "";
-    try {
-      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
-      $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input"));
-      const hiddenWithoutRoom = $("indRoomBrkLbl").style.display === "none";
-      $("indRoom").value = "2"; $("indRoom").dispatchEvent(new Event("input"));
-      const shownWithRoom = $("indRoomBrkLbl").style.display !== "none";
-      $("indRoomBrk").checked = true; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = "";
-      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
-      $("indAdd").click();
-      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r1, r0] = await Promise.all([spec, "swturnwigroom:1,2b", "swturnwig:1b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
-      const n = ((r.rects || {})[spec] || []).length, nRoom = ((r1.rects || {})["swturnwigroom:1,2b"] || []).length, nPlain = ((r0.rects || {})["swturnwig:1b"] || []).length;
-      const wait = (r.cols || {})[spec + ":wait"] || [], waiting = wait.filter(v => v != null).length, m = r.meta && r.meta[spec];
-      ok = hiddenWithoutRoom && shownWithRoom && !!d && d.roomBrk === true && spec === "swturnwigroombrk:1,2b" && /room 2 \u2192 break/.test(indLabel(d)) && n > nRoom && n <= nPlain && waiting > 0 && !!m && m.brk === true && m.broke > 0;
-      note = "else break: hidden without room=" + hiddenWithoutRoom + ", shown with room=" + shownWithRoom + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rects " + n + " (room alone " + nRoom + ", no room " + nPlain + ") \u00b7 " + (m && m.broke) + " breaks filled, " + waiting + " bars with a resting level";
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); $("indRoom").value = roomWas; $("indRoomBrk").checked = brkWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "swing turn: else break conjures with a room number; room 2 -> break composes into the spec and the label; the server takes more turns than room alone and fewer than no room, and serves the resting level while it waits", note);
-  });
-
   // restored on load, the indicator's boxes re-conjured for the restored choice.
-  await step("the add row reopens as left: indicator, unit, k, stop, side, room and else break ride with the saved layout and re-conjure on load", async () => {
-    const ids = ["indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indSide", "indRoom", "indRoomBrk"], was = {};
+  await step("the add row reopens as left: indicator, unit, k, stop, side and the max delay ride with the saved layout and re-conjure on load; the unit comes before the number", async () => {
+    const ids = ["indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indSide", "indLateOn", "indLate"], was = {};
     for (const id of ids) { was[id] = $(id).type === "checkbox" ? $(id).checked : $(id).value; }
     let ok = false, note = "";
     try {
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1.5";
       $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "pct"; $("indStopK").value = "4";
-      $("indSide").value = "both"; $("indRoom").value = "1"; $("indRoom").dispatchEvent(new Event("input")); $("indRoomBrk").checked = true;
+      $("indSide").value = "both"; $("indLateOn").checked = true; $("indLateOn").dispatchEvent(new Event("change")); $("indLate").value = "3";
       saveView();
       $("indType").value = "atr"; $("indType").dispatchEvent(new Event("change"));   // what a fresh page shows before the layout lands: the first option, its boxes
-      $("indPeriod").value = "20"; $("indStop").value = ""; $("indSide").value = ""; $("indRoom").value = ""; $("indRoomBrk").checked = false;
+      $("indPeriod").value = "20"; $("indStop").value = ""; $("indSide").value = ""; $("indLateOn").checked = false; $("indLate").value = "2";
       const blank = $("indType").value === "atr" && $("indStop").style.display === "none";
       loadView();
-      const got = { type: $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value, stop: $("indStop").value, su: $("indStopUnit").value, sk: $("indStopK").value, side: $("indSide").value, room: $("indRoom").value, brk: $("indRoomBrk").checked };
-      const conjured = $("indStop").style.display !== "none" && $("indStopK").style.display !== "none" && $("indRoom").style.display !== "none" && $("indRoomBrk").checked && $("indRoomBrkLbl").style.display !== "none" && /wiggle/.test($("indPeriodLbl").textContent);
-      ok = blank && got.type === "swturn" && got.unit === "wig" && got.k === "1.5" && got.stop === "trail" && got.su === "pct" && got.sk === "4" && got.side === "both" && got.room === "1" && got.brk === true && conjured;
+      const got = { type: $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value, stop: $("indStop").value, su: $("indStopUnit").value, sk: $("indStopK").value, side: $("indSide").value, late: $("indLate").value, lateOn: $("indLateOn").checked };
+      const conjured = $("indStop").style.display !== "none" && $("indStopK").style.display !== "none" && $("indLate").style.display !== "none" && $("indLateOn").checked && $("indPeriodLbl").textContent === "k" && $("indUnit").compareDocumentPosition($("indPeriod")) === Node.DOCUMENT_POSITION_FOLLOWING;
+      ok = blank && got.type === "swturn" && got.unit === "wig" && got.k === "1.5" && got.stop === "trail" && got.su === "pct" && got.sk === "4" && got.side === "both" && got.late === "3" && got.lateOn === true && conjured;
       note = "reset to atr first=" + blank + " · after load: " + JSON.stringify(got) + " · boxes conjured for it=" + conjured;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       for (const id of ids) { if ($(id).type === "checkbox") { $(id).checked = was[id]; } else { $(id).value = was[id]; } }
       $("indType").dispatchEvent(new Event("change")); $("indUnit").value = was.indUnit; $("indPeriod").value = was.indPeriod; swingStopCtl(); saveView();
     }
-    log(ok, "the add row reopens as left: indicator, unit, k, stop, side, room and else break ride with the saved layout and re-conjure on load", note);
+    log(ok, "the add row reopens as left: indicator, unit, k, stop, side and the max delay ride with the saved layout and re-conjure on load; the unit comes before the number", note);
   });
 
   // anchor - the window's own state - so the check holds in a hidden pane too.
@@ -2055,7 +2008,7 @@
       const hiddenWithTime = $("indReenterLbl").style.display === "none";
       $("indStop").value = "fixed"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "pct"; $("indStopK").value = "0.5";
       const shownWithFixed = $("indReenterLbl").style.display !== "none";
-      $("indReenter").checked = true; $("indSide").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input"));
+      $("indReenter").checked = true; $("indSide").value = "";
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
@@ -2094,8 +2047,38 @@
     log(ok, "re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up; a re-entered position leaves with its swing; the box says it is a re-entry", note);
   });
 
+  // was deleted by accident with the leg gate's (866c0aa: no blank line stood between the two) and is restored here.
+  await step("swing turn and break: the max delay is a checkbox on both readers that conjures its number and bars/days unit; delay <= 2 bars composes into the spec, the params and the label; the server refuses the turns confirmed late and the breaks that came late after their turn, marks them hollow", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, onWas = $("indLateOn").checked, lateWas = $("indLate").value, lateUWas = $("indLateUnit").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change"));
+      const boxForBreak = $("indLateOnLbl").style.display !== "none" && $("indLate").style.display === "none" && $("indLateUnit").style.display === "none";
+      $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForEma = $("indLateOnLbl").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      $("indLateOn").checked = true; $("indLateOn").dispatchEvent(new Event("change"));
+      const conjuredChecked = $("indLate").style.display !== "none" && $("indLateUnit").style.display !== "none";
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indReenter").checked = false;
+      $("indLate").value = "2"; $("indLateUnit").value = "b"; $("indSide").value = ""; $("indTrend").checked = false; $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0, rb, rb0] = await Promise.all([spec, "swturnwig:1b", "swbreakwiglate:1,2b", "swbreakwig:1b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwig:1b"] || []).length, m = r.meta && r.meta[spec];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /late/.test(x.note || ""));
+      const mb = rb.meta && rb.meta["swbreakwiglate:1,2b"], nb = ((rb.rects || {})["swbreakwiglate:1,2b"] || []).length, nb0 = ((rb0.rects || {})["swbreakwig:1b"] || []).length, hollowB = ((rb.marks || {})["swbreakwiglate:1,2b"] || []).filter(x => x.hollow && /late|no turn/.test(x.note || ""));
+      ok = boxForBreak && hiddenForEma && conjuredChecked && !!d && d.late === 2 && d.lateUnit === "b" && spec === "swturnwiglate:1,2b" && /delay \u2264 2 bars/.test(indLabel(d)) && !!m && m.late === 2 && m.lateUnit === "b" && m.lateSkipped > 0 && hollow.length === m.lateSkipped && n < nPlain
+        && !!mb && mb.late === 2 && mb.lateSkipped > 0 && hollowB.length === mb.lateSkipped && nb < nb0;
+      note = "the checkbox alone for the break=" + boxForBreak + ", nothing for an EMA=" + hiddenForEma + ", checked conjures the number and unit=" + conjuredChecked + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 turn: " + (m && m.lateSkipped) + " refused (" + hollow.length + " hollow), rects " + n + " vs " + nPlain + " \u00b7 break: " + (mb && mb.lateSkipped) + " refused (" + hollowB.length + " hollow), rects " + nb + " vs " + nb0;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indLate").value = lateWas; $("indLateUnit").value = lateUWas; $("indLateOn").checked = onWas; $("indLateOn").dispatchEvent(new Event("change")); $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing turn and break: the max delay is a checkbox on both readers that conjures its number and bars/days unit; delay <= 2 bars composes into the spec, the params and the label; the server refuses the turns confirmed late and the breaks that came late after their turn, marks them hollow", note);
+  });
+
   await step("swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", async () => {
-    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, trendWas = $("indTrend").checked, lateWas = $("indLate").value, roomWas = $("indRoom").value;
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, trendWas = $("indTrend").checked, lateWas = $("indLate").value;
     let ok = false, note = "";
     try {
       $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
@@ -2103,7 +2086,7 @@
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
       const shownForTurn = $("indTrendLbl").style.display !== "none";
       $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indReenter").checked = false;
-      $("indLate").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indRoomBrk").checked = false; $("indSide").value = ""; $("indTrend").checked = true;
+      $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indTrend").checked = true;
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
@@ -2114,7 +2097,7 @@
       ok = hiddenForBreak && shownForTurn && !!d && d.trend === true && spec === "swturnwigtrend:2b" && /higher low/.test(indLabel(d)) && !!m && m.trend === true && m.trendSkipped > 0 && hollow.length === m.trendSkipped && hollow.every(x => x.lvl != null) && rects.length > 0 && rects.length < plain.length && subset;
       note = "box: hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.trendSkipped) + " refused (" + hollow.length + " hollow), rects " + rects.length + " of the plain " + plain.length + ", every taken turn a plain one=" + subset;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); $("indTrend").checked = trendWas; $("indLate").value = lateWas; $("indRoom").value = roomWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    finally { activeInds.splice(n0); $("indTrend").checked = trendWas; $("indLate").value = lateWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", note);
   });
 
@@ -2192,7 +2175,7 @@
       const hiddenUnchecked = $("indBBN").style.display === "none" && $("indBBLbl").style.display !== "none";
       $("indBB").checked = true; $("indBB").dispatchEvent(new Event("change"));
       const shownChecked = $("indBBN").style.display !== "none" && $("indBBK").style.display !== "none";
-      $("indBBN").value = "20"; $("indBBK").value = "2"; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLate").value = "";
+      $("indBBN").value = "20"; $("indBBK").value = "2"; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change"));
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swbreak"), spec = d ? indSpec(d, 0, 10) : "";
@@ -2210,19 +2193,19 @@
   });
 
   // in force is chosen from the past; checked on the real tape by serving it as of two different ends.
-  await step("auto k: the box exists for the swing family on a unit; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", async () => {
-    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, autoWas = $("indAutoK").checked;
+  await step("auto k: auto is a choice of the unit dropdown and removes the number box; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
     try {
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
       $("indUnit").value = "pct"; $("indUnit").dispatchEvent(new Event("change"));
-      const hiddenForPct = $("indAutoKLbl").style.display === "none";
+      const hiddenForPct = $("indPeriod").style.display !== "none";   // a percent threshold: the number is a person's
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change"));
-      const shownForUnit = $("indAutoKLbl").style.display !== "none";
+      const shownForUnit = [...$("indUnit").options].map(o => o.value).join() === "atr,wig,pct,autoatr,autowig";
       const kShownByHand = $("indPeriod").style.display !== "none";
-      $("indAutoK").checked = true; $("indAutoK").dispatchEvent(new Event("change"));
+      $("indUnit").value = "autowig"; $("indUnit").dispatchEvent(new Event("change"));
       const kHiddenUnderAuto = $("indPeriod").style.display === "none" && $("indPeriodLbl").style.display === "none" && $("indUnit").style.display !== "none";   // auto owns the number; the unit stays (the ladder is in multiples of it)
-      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLate").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings"), spec = d ? indSpec(d, 0, 10) : "", sspec = sw ? indSpec(sw, 0, 10) : "";
       const N = dates.length, i1 = N - 1, i0 = N - 301;
@@ -2231,10 +2214,10 @@
       let same = kB.length > 100; for (let t = 0; t < kB.length; t++) { if (kB[t] != null && kA[t] !== kB[t]) { same = false; break; } }
       const inLadder = kA.every(v => v == null || ladder.includes(v)), rungs = [...new Set(kA.filter(v => v != null))], m = rT.meta && rT.meta[spec];
       ok = hiddenForPct && shownForUnit && kShownByHand && kHiddenUnderAuto && !!d && d.autoK === true && !!sw && sw.autoK === true && spec === "swturnwig:0b" && sspec === "swingswig:0b" && /auto\u00d7wiggle/.test(indLabel(d)) && inLadder && rungs.length >= 1 && same && !!m && m.auto === true;
-      note = "auto box hidden for %=" + hiddenForPct + ", shown on a unit=" + shownForUnit + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rungs used " + rungs.join(", ") + " \u00b7 the stair served as of 300 bars ago equals the same bars served today=" + same + " \u00b7 rung now " + (m && m.k) + ", " + ((rT.rects || {})[spec] || []).length + " trades";
+      note = "the number shows for %=" + hiddenForPct + ", auto sits in the unit dropdown=" + shownForUnit + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rungs used " + rungs.join(", ") + " \u00b7 the stair served as of 300 bars ago equals the same bars served today=" + same + " \u00b7 rung now " + (m && m.k) + ", " + ((rT.rects || {})[spec] || []).length + " trades";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); $("indAutoK").checked = autoWas; $("indAutoK").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "auto k: the box exists for the swing family on a unit; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", note);
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "auto k: auto is a choice of the unit dropdown and removes the number box; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", note);
   });
 
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
