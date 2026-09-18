@@ -2219,7 +2219,10 @@
       const hiddenForPct = $("indAutoKLbl").style.display === "none";
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change"));
       const shownForUnit = $("indAutoKLbl").style.display !== "none";
-      $("indAutoK").checked = true; $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLate").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
+      const kShownByHand = $("indPeriod").style.display !== "none";
+      $("indAutoK").checked = true; $("indAutoK").dispatchEvent(new Event("change"));
+      const kHiddenUnderAuto = $("indPeriod").style.display === "none" && $("indPeriodLbl").style.display === "none" && $("indUnit").style.display !== "none";   // auto owns the number; the unit stays (the ladder is in multiples of it)
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indLate").value = ""; $("indRoom").value = ""; $("indRoom").dispatchEvent(new Event("input")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change"));
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings"), spec = d ? indSpec(d, 0, 10) : "", sspec = sw ? indSpec(sw, 0, 10) : "";
       const N = dates.length, i1 = N - 1, i0 = N - 301;
@@ -2227,10 +2230,10 @@
       const kA = rA.cols[sspec + ":autok"] || [], kB = rB.cols[sspec + ":autok"] || [], ladder = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6];
       let same = kB.length > 100; for (let t = 0; t < kB.length; t++) { if (kB[t] != null && kA[t] !== kB[t]) { same = false; break; } }
       const inLadder = kA.every(v => v == null || ladder.includes(v)), rungs = [...new Set(kA.filter(v => v != null))], m = rT.meta && rT.meta[spec];
-      ok = hiddenForPct && shownForUnit && !!d && d.autoK === true && !!sw && sw.autoK === true && spec === "swturnwig:0b" && sspec === "swingswig:0b" && /auto\u00d7wiggle/.test(indLabel(d)) && inLadder && rungs.length >= 1 && same && !!m && m.auto === true;
+      ok = hiddenForPct && shownForUnit && kShownByHand && kHiddenUnderAuto && !!d && d.autoK === true && !!sw && sw.autoK === true && spec === "swturnwig:0b" && sspec === "swingswig:0b" && /auto\u00d7wiggle/.test(indLabel(d)) && inLadder && rungs.length >= 1 && same && !!m && m.auto === true;
       note = "auto box hidden for %=" + hiddenForPct + ", shown on a unit=" + shownForUnit + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 rungs used " + rungs.join(", ") + " \u00b7 the stair served as of 300 bars ago equals the same bars served today=" + same + " \u00b7 rung now " + (m && m.k) + ", " + ((rT.rects || {})[spec] || []).length + " trades";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); $("indAutoK").checked = autoWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    finally { activeInds.splice(n0); $("indAutoK").checked = autoWas; $("indAutoK").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "auto k: the box exists for the swing family on a unit; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", note);
   });
 
