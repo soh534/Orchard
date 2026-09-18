@@ -863,7 +863,8 @@ def _position(raw, rfills, side, gated=None):
     N = len(raw); pos = [0] * N; fl = []; cur = 0; gated = gated or set()
     for i in range(N):
         if i in rfills:
-            new = 0 if i in gated else (raw[i] if (side == 0 or raw[i] == side) else 0)
+            want = raw[i] if (side == 0 or raw[i] == side) else 0
+            new = (cur if want == cur else 0) if i in gated else want   # a refused event in the direction ALREADY HELD changes nothing (the break reader emits successive same-direction events); a refused event the other way still closes the position, it only opens none
             if cur != 0 and new != cur:
                 fl.append((i, "out", rfills[i], "signal"))
             if new != 0 and new != cur:
@@ -897,28 +898,56 @@ def _trend_gate(raw, rfills, sw, sides):
     return gated, info
 
 
-def _boll_gate(raw, rfills, closes, n, kk, sides):
+def _boll_gate(raw, rfills, closes, n, kk, sides, opens=None, highs=None, lows=None, skip=None):
     """THE OUTSIDE-BAND GATE: the
     entry bars refused because the fill sits inside the Bollinger band AS KNOWN AT THE PREVIOUS CLOSE. The band of bar i-1 =
     the mean +- kk population sd of the n closes ending at bar i-1 (BOLL's own definition) - both levels are known before bar i
     opens, so a resting order can be checked against them. A long is taken only with its fill above the upper band, a short
     only with its fill below the lower; with no band yet (fewer than n bars before the entry) the entry is refused. Only for
-    the sides that would enter. Returns ({bar}, {bar: (the band level it failed to clear or None, "upper" | "lower" | None)})."""
-    gated = set(); info = {}
-    for i, px in rfills.items():
-        d = raw[i]
-        if (d > 0 and 1 not in sides) or (d < 0 and -1 not in sides) or not d:
-            continue
+    the sides that would enter. THE BAND ARMS, THE PRICE TRIGGERS (after LYB's October slide): a refused
+    entry stays ARMED until the reader's next event; while armed an order rests at the band's edge as known at the previous
+    close - the lower band for a short, the upper for a long - re-placed each bar as the band moves; it fills at the level when
+    the bar reaches it, at the open when the bar opens through it (a closes-only series at its close). An event in `skip`
+    (another gate already refused it) is neither judged nor armed. Returns ({bar}, {bar: (the band level it failed to clear or
+    None, "upper" | "lower" | None)}, the armed fills {bar: price}, the resting level per bar while armed)."""
+    gated = set(); info = {}; extra = {}; N = len(raw); wait = [None] * N
+    bars = sorted(rfills)
+
+    def band(i):
         w = [c for c in closes[max(0, i - n):i] if c is not None] if i >= n else []
         if len(w) < 2:
-            gated.add(i); info[i] = (None, None); continue         # no band known yet: refused
+            return None
         m = sum(w) / len(w); sd = (sum((x - m) ** 2 for x in w) / len(w)) ** 0.5
-        up, lo = m + kk * sd, m - kk * sd
-        if d > 0 and not (px > up):
-            gated.add(i); info[i] = (up, "upper")
-        elif d < 0 and not (px < lo):
-            gated.add(i); info[i] = (lo, "lower")
-    return gated, info
+        return m + kk * sd, m - kk * sd
+
+    for i in bars:
+        px = rfills[i]; d = raw[i]
+        if (d > 0 and 1 not in sides) or (d < 0 and -1 not in sides) or not d or (skip and i in skip):
+            continue
+        bd = band(i)
+        if bd is None:
+            gated.add(i); info[i] = (None, None)                   # no band known yet: refused (and armed: the band may come)
+        elif d > 0 and not (px > bd[0]):
+            gated.add(i); info[i] = (bd[0], "upper")
+        elif d < 0 and not (px < bd[1]):
+            gated.add(i); info[i] = (bd[1], "lower")
+        else:
+            continue
+        nxt = next((b for b in bars if b > i), N)                 # ARMED until the reader's next event
+        for j in range(i + 1, nxt):
+            if closes[j] is None:
+                continue
+            bj = band(j)
+            if bj is None:
+                continue
+            lvl = bj[0] if d > 0 else bj[1]
+            wait[j] = lvl
+            o = opens[j] if (opens is not None and opens[j] is not None) else closes[j]
+            x = ((highs[j] if (highs is not None and highs[j] is not None) else closes[j]) if d > 0 else (lows[j] if (lows is not None and lows[j] is not None) else closes[j]))
+            if (x >= lvl) if d > 0 else (x <= lvl):
+                extra[j] = _fill_up(o, lvl) if d > 0 else _fill_down(o, lvl)
+                break
+    return gated, info, extra, wait
 
 
 def _late_gate(raw, rfills, sw, cands, maxn, days, sides, brk=False):
@@ -1159,13 +1188,13 @@ def _swing_family(name, ps, cands):
         tg, tinfo = _late_gate(raw, rfills, sw, cands, maxn, q["late"] == "lateday", sides, brk=q["entry"] == "swbreak")
         gated |= tg
         meta["late"] = maxn; meta["lateUnit"] = "d" if q["late"] == "lateday" else "b"; meta["lateSkipped"] = len(tg)
-    binfo = {}; nbb = 2 if q["bb"] else 0                                     # the params: k, the stop's number, the max delay, then the band's window and sigmas, then the room
+    binfo = {}; bextra = {}; bwait = None; nbb = 2 if q["bb"] else 0                                     # the params: k, the stop's number, the max delay, then the band's window and sigmas, then the room
     if q["bb"]:
         bn = int(ps[1 + nstop + nlate]) if len(ps) > 1 + nstop + nlate else 20
         bk = float(ps[2 + nstop + nlate]) if len(ps) > 2 + nstop + nlate else 2.0
-        bg, binfo = _boll_gate(raw, rfills, cl, bn, bk, sides)
+        bg, binfo, bextra, bwait = _boll_gate(raw, rfills, cl, bn, bk, sides, opens=opens, highs=H if hasHL else None, lows=L if hasHL else None, skip=gated)
         gated |= bg
-        meta["bb"] = [bn, bk]; meta["bbSkipped"] = len(bg)
+        meta["bb"] = [bn, bk]; meta["bbSkipped"] = len(bg); meta["bbArmed"] = len(bextra)
     if q["room"]:
         need = float(ps[1 + nstop + nlate + nbb]) if len(ps) > 1 + nstop + nlate + nbb else 2.0   # ROOM in units; the default is the toll: at least break even at the prior extreme
         brk = q["room"] == "roombrk"
@@ -1175,6 +1204,13 @@ def _swing_family(name, ps, cands):
         meta["room"] = need; meta["skipped"] = len(rg); meta["brk"] = brk; meta["broke"] = len(extra)
         if not brk:
             wait = None
+    if bextra or (bwait and any(v is not None for v in bwait)):   # THE BAND'S ARMED ORDERS join the rule's fills after the room gate has judged the rule's own (a band entry is not a turn); the resting level joins the wait column
+        rfills = {**rfills, **bextra}
+        if wait is None:
+            wait = [None] * len(cl)
+        for j, v in enumerate(bwait):
+            if v is not None:
+                wait[j] = v
     if q["stop"]:
         st = q["stop"]
         k2 = float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)
@@ -2295,11 +2331,21 @@ def _selftest():
     chk("params order with a stop, the max delay and room: fixed 5 %, late 2, room 2 parse as (10, 5, 2, 2); the leg gate is gone from the grammar",
         r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and r_tl["meta"]["room"] == 2.0 and "leg" not in r_tl["meta"] and _swing_parse("swturnwiglatedayroom") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "room": "room", "re": False, "bb": False, "late": "lateday", "trend": False} and "swturnleg" not in SERIES_FN and "swturnwiglegroom" not in SERIES_FN, str(r_tl["meta"]))
     # lower band is 10.667 - 2 x 0.9428 = 8.781: a short filled at 9.5 is inside it; an entry on bar 1 has no band yet
-    bg_, bi_ = _boll_gate([0, 1, 0, 0, 1, -1], {1: 10.5, 4: 11.0, 5: 9.5}, [10, 10, 10, 10, 12, 9], 3, 2.0, (1, -1))
+    bg_, bi_, _bx, _bw = _boll_gate([0, 1, 0, 0, 1, -1], {1: 10.5, 4: 11.0, 5: 9.5}, [10, 10, 10, 10, 12, 9], 3, 2.0, (1, -1))
     chk("outside-band gate: a fill above the band known at the previous close is taken, a short fill inside it refused with the lower edge it failed to clear, no band yet refused; long-only ignores the short",
         bg_ == {1, 5} and bi_[1] == (None, None) and bi_[5][1] == "lower" and abs(bi_[5][0] - (32 / 3 - 2 * (8 / 9) ** 0.5)) < 1e-9 and _boll_gate([0, 1, 0, 0, 1, -1], {4: 11.0, 5: 9.5}, [10, 10, 10, 10, 12, 9], 3, 2.0, (1,))[0] == set(), str(bg_) + str(bi_))
     chk("the gate never reads the entry bar's own close: moving it leaves the verdict unchanged",
         _boll_gate([0, 0, 0, 0, 1], {4: 11.0}, [10, 10, 10, 10, 50], 3, 2.0, (1,)) == _boll_gate([0, 0, 0, 0, 1], {4: 11.0}, [10, 10, 10, 10, 1], 3, 2.0, (1,)), "")
+    # has its lower edge at 9.6835 and the bar trades down to 8.9 having opened at 10.3 - the resting sell fills AT 9.6835; an event the other way on bar 5 would have cancelled it
+    ac = [10, 11, 10, 11, 10.5, 9.0, 8.5]; ao = [10, 11, 10, 11, 10.6, 10.3, 8.9]; al = [10, 11, 10, 11, 10.1, 8.9, 8.4]
+    ag, ai, ax, aw = _boll_gate([0, 0, 0, 0, -1, -1, -1], {4: 10.2}, ac, 3, 2.0, (1, -1), opens=ao, highs=ac, lows=al)
+    lo5 = 10.5 - 2 * ((0.25 + 0.25 + 0) / 3) ** 0.5
+    ag2, _, ax2, aw2 = _boll_gate([0, 0, 0, 0, -1, 1, 1], {4: 10.2, 5: 10.6}, ac, 3, 2.0, (-1,), opens=ao, highs=ac, lows=al)
+    chk("the band arms, the price triggers: the refused short rests a sell at the band's lower edge as known at the previous close and fills there on the bar that reaches it; the reader's next event cancels it; an event another gate refused is not armed",
+        ag == {4} and ai[4][1] == "lower" and list(ax) == [5] and abs(ax[5] - lo5) < 1e-9 and aw[4] is None and abs(aw[5] - lo5) < 1e-9 and aw[6] is None
+        and ag2 == {4} and ax2 == {} and all(v is None for v in aw2) and _boll_gate([0, 0, 0, 0, -1, -1, -1], {4: 10.2}, ac, 3, 2.0, (1, -1), opens=ao, highs=ac, lows=al, skip={4})[0] == set(), str(ax) + str(aw) + str(ax2))
+    chk("a refused event in the direction already held leaves the position alone; one the other way closes it and opens none",
+        _position([0, 1, 1, 1], {1: 10, 3: 12}, 1, {3}) == ([0, 1, 1, 1], [(1, "in", 10, "entry")]) and _position([0, 1, 1, -1], {1: 10, 3: 9}, 0, {3}) == ([0, 1, 1, 0], [(1, "in", 10, "entry"), (3, "out", 9, "signal")]), str(_position([0, 1, 1, 1], {1: 10, 3: 12}, 1, {3})))
     r_bq = _swing_family("swbreakfixedpctlatebb", [10, 5, 2, 3, 1.5], lt); r_tq = _swing_family("swturnbbroom", [10, 3, 1, 2], lt)
     chk("params order with the band: fixed 5 %, late 2, band 3 / 1.5 sigma parse as (10, 5, 2, 3, 1.5); on the turn band 3 / 1 sigma then room 2 as (10, 3, 1, 2)",
         r_bq["meta"]["stopK"] == 5.0 and r_bq["meta"]["late"] == 2 and r_bq["meta"]["bb"] == [3, 1.5] and r_tq["meta"]["bb"] == [3, 1.0] and r_tq["meta"]["room"] == 2.0 and _swing_parse("swbreakbb")["bb"] is True and "swingsbb" not in SERIES_FN, str(r_bq["meta"]) + str(r_tq["meta"]))
