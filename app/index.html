@@ -484,7 +484,6 @@
       <span id="indStopKLbl" style="font-size:11px;color:#6b7480;display:none">k</span><input id="indStopK" type="number" min="0.1" step="0.1" value="2" style="width:44px;display:none" title="the stop's distance: k in the chosen unit (an empty box takes the default: 2 units, or 5 %)">
       <span id="indStopBarsLbl" style="font-size:11px;color:#6b7480;display:none">bars</span><input id="indStopBars" type="number" min="1" step="1" value="10" style="width:44px;display:none" title="the time stop: leave after this many bars in the trade">
       <label id="indReenterLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="RE-ENTRY: after a stop-out a resting entry sits at the stop-out price - a buy-stop for a long, a sell-stop for a short - in force from the next bar; the price coming back through it re-enters (at the level, at the open through it); the stop restarts from that fill; the rule's next turn cancels it, and so does the swing turning against the side (re-enter only while the swing's leg is still going up); a position the re-entry opened leaves when its swing is confirmed ended - at the confirmation level, beside its stop (its label says turn). The resting level draws as a dotted stair while it waits."><input type="checkbox" id="indReenter"> re-enter</label>
-      <span id="indLegLbl" style="font-size:11px;color:#6b7480;display:none">leg</span><input id="indLeg" type="number" min="0" step="0.5" value="" placeholder="off" style="width:44px;display:none" title="THE LEG GATE: a turn is taken only when the leg it reverses - from the prior pivot to the pivot the turn just confirmed - measured at least this many units of the swing's own threshold; the series' first turn has no leg and is refused. A refused turn is drawn hollow with a stem to the leg's start. Empty = off.">
       <label id="indTrendLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE HIGHER-TURN GATE: an up-turn is taken only when its low sits above the previous swing low; a down-turn (the short side) only when its high sits below the previous swing high - the turn must extend the trend in the swing's own structure. The series' first turn of a kind has no reference and is refused. A refused turn is drawn hollow with a stem to the previous low (or high) it failed to clear."><input type="checkbox" id="indTrend"> higher turn</label>
       <span id="indLateLbl" style="font-size:11px;color:#6b7480;display:none">delay &le;</span><input id="indLate" type="number" min="1" step="1" value="" placeholder="off" style="width:44px;display:none" title="THE MAX DELAY: a turn is taken only when its confirmation came no more than this many bars (or sessions) after the pivot it confirms; a break only when it came no more than this many after the low of the turn that preceded it (delay from the turn itself) - a late confirmation is likely too late to react on. A refused entry is drawn hollow with a stem to its pivot. Empty = off."><select id="indLateUnit" style="font-size:11px;display:none" title="what the delay counts: BARS = candles of the current chart; DAYS = trading sessions whatever the bar size (a weekly bucket counts as its last session)"><option value="b">bars</option><option value="d">days</option></select>
       <span id="indRoomLbl" style="font-size:11px;color:#6b7480;display:none">room</span><input id="indRoom" type="number" min="0" step="0.5" value="" placeholder="off" style="width:44px;display:none" title="ROOM: take a turn only when the prior extreme sits at least this many units beyond its level - the prior swing high above a long entry, the prior swing low below a short entry; a level already past the prior extreme has open room. Empty = off. The toll is two units for a turn: room 2 means the trade can at least break even at the old top. A refused turn is drawn hollow with a stem to the extreme it lacked room to reach.">
@@ -1500,7 +1499,7 @@ function indSpec(d, a, b) {
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "vwap" || d.key === "rvwap" || d.key === "nvwap") { return d.key + ":b"; }
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
-  if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.leg ? "," + d.leg : "") + (d.late ? "," + d.late : "") + (d.room ? "," + d.room : "") + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
+  if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.room ? "," + d.room : "") + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
   if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0) + "b"; }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
   if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0) + "b"; }   // return from the previous close in gapless painting, else from the open
   if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0) + (d.unit === "d" ? "d" : "b"); }   // ratio (0) or rolling n-BAR %: bars of this view by default (the labels say bars; the ratio's level is the same either way — it telescopes); DAYS as the option = the daily relationship landed on the candles
@@ -2348,8 +2347,7 @@ function swStopLbl(d) {
   return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) : st.kind === "swing" ? "last swing low" : "time " + st.bars + "b") + (d.reenter ? " \u2192 re-enter" : "");
 }
 function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
-function swSpecName(d) { return d.key + (d.side || "") + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.leg ? "leg" : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.room ? (d.roomBrk ? "roombrk" : "room") : ""); }
-function swLegLbl(d) { return d.leg ? " \u00b7 leg \u2265 " + d.leg : ""; }
+function swSpecName(d) { return d.key + (d.side || "") + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.room ? (d.roomBrk ? "roombrk" : "room") : ""); }
 function swTrendLbl(d) { return d.trend ? (d.side === "short" ? " \u00b7 lower high" : d.side === "both" ? " \u00b7 higher low, lower high" : " \u00b7 higher low") : ""; }
 function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + (d.lateUnit === "d" ? " days" : " bars") : ""; }
 function swRoomLbl(d) { return d.room ? " \u00b7 room " + d.room + (d.roomBrk ? " \u2192 break" : "") : ""; }
@@ -2378,7 +2376,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
   if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLateLbl(d); }
-  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLegLbl(d) + swTrendLbl(d) + swLateLbl(d) + swRoomLbl(d); }
+  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swTrendLbl(d) + swLateLbl(d) + swRoomLbl(d); }
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
   if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
   return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
@@ -3095,8 +3093,6 @@ $("indAdd").addEventListener("click", () => {
   if (key === "swbreak" || key === "swturn") {
     const st = $("indStop").value, sd = $("indSide").value, rm = +$("indRoom").value;
     if (sd) { d.side = sd; }
-    const lg = +$("indLeg").value;
-    if (key === "swturn" && lg > 0) { d.leg = Math.round(lg * 100) / 100; }   // THE LEG GATE: the leg the turn reverses must be at least this many units
     if (key === "swturn" && $("indTrend").checked) { d.trend = true; }
     const lt = Math.round(+$("indLate").value);
     if (lt > 0) { d.late = lt; d.lateUnit = $("indLateUnit").value === "d" ? "d" : "b"; }
@@ -3115,7 +3111,6 @@ function swingStopCtl() {
   $("indStopLbl").style.display = $("indStop").style.display = reader ? "" : "none";
   $("indSideLbl").style.display = $("indSide").style.display = reader ? "" : "none";
   $("indRoomLbl").style.display = $("indRoom").style.display = v === "swturn" ? "" : "none";   // room exists only for the turn reader (the break enters AT the prior extreme by construction)
-  $("indLegLbl").style.display = $("indLeg").style.display = v === "swturn" ? "" : "none";     // the leg gate likewise: the break's leg is the break itself
   $("indTrendLbl").style.display = v === "swturn" ? "flex" : "none";                               // the higher-turn gate: a turn reader's structure test
   $("indLateLbl").style.display = $("indLate").style.display = $("indLateUnit").style.display = reader ? "" : "none";
   $("indRoomBrkLbl").style.display = (v === "swturn" && +$("indRoom").value > 0) ? "flex" : "none";   // else break exists only with a room number
@@ -3709,7 +3704,7 @@ $("chartLog").addEventListener("change", render);
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showOpen", "showSpy", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSide", "indLeg", "indTrend", "indLate", "indLateUnit", "indRoom", "indRoomBrk", "indReenter", "indTol", "indMode", "rankSlider"];
+  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSide", "indTrend", "indLate", "indLateUnit", "indRoom", "indRoomBrk", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -3763,6 +3758,7 @@ function loadView() {
   }
   if (Array.isArray(v.activeInds)) {
     activeInds = (v.activeInds || []).map(d => d.key === "swtrail" ? { ...d, key: "swbreak", stop: { kind: "trail", unit: d.unit || "pct", k: d.period } } : d);   // the break+trail chip became swing break with a trailing stop at the swing's own distance (2026-09-13): rewritten on load, nothing else kept
+    for (const d of activeInds) { delete d.leg; }
     _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq);   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
     const seen = new Set();                        // HEAL restored collisions: saved layouts carry colors assigned by the old blind cycle, so pickIndColor
     for (const d of activeInds) {                  // alone couldn't fix a refresh ("i just did a browser refresh and i still have two indicators of same
