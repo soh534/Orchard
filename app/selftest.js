@@ -2101,6 +2101,32 @@
     log(ok, "swing turn: the higher-turn gate conjures for the turn only; checked, it composes into the spec (after the leg, before the delay) and the label says higher low; the server refuses the lows not above the last low, hollow with a stem, and every taken turn is one of the plain reader's", note);
   });
 
+  await step("skip ranges: the checkbox conjures for both readers with no number; checked, it composes into the spec after the band token and the chip says so; the server refuses entries while a side sleeps, hollow with the pair and the typical, every taken entry is one of the plain reader's, and the shaded bars hold no entry", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, rngWas = $("indRng").checked, bbWas = $("indBB").checked, lateWas = $("indLateOn").checked, trendWas = $("indTrend").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForEma = $("indRngLbl").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indRngLbl").style.display !== "none";
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      const shownForBreak = $("indRngLbl").style.display !== "none";
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change")); $("indReenter").checked = false;
+      $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change")); $("indSide").value = ""; $("indRng").checked = true;
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swbreak"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "swbreakwig:2b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swbreakwig:2b"] || [], m = r.meta && r.meta[spec];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /typical|the side sleeps/.test(x.note || ""));
+      const quiet = (r.cols || {})[spec + ":quiet"] || [], shaded = quiet.filter(v => v != null).length, inShade = rects.filter(x => quiet[x.a] != null).length;
+      ok = hiddenForEma && shownForTurn && shownForBreak && !!d && d.rng === true && spec === "swbreakwigrng:2b" && /skip ranges/.test(indLabel(d)) && !!m && m.rng === true && m.rngSkipped > 0 && hollow.length === m.rngSkipped && shaded > 0 && inShade === 0 && m.rngTypical && m.rngTypical.long > 0;
+      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the turn=" + shownForTurn + ", for the break=" + shownForBreak + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.rngSkipped) + " refused (" + hollow.length + " hollow), " + shaded + " shaded bars, entries inside the shade " + inShade + ", typical pullback " + (m && m.rngTypical && m.rngTypical.long != null ? (m.rngTypical.long * 100).toFixed(1) + "%" : "?") + " \u00b7 rects " + rects.length + " vs the plain " + plain.length;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indRng").checked = rngWas; $("indBB").checked = bbWas; $("indLateOn").checked = lateWas; $("indTrend").checked = trendWas; $("indStop").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "skip ranges: the checkbox conjures for both readers with no number; checked, it composes into the spec after the band token and the chip says so; the server refuses entries while a side sleeps, hollow with the pair and the typical, every taken entry is one of the plain reader's, and the shaded bars hold no entry", note);
+  });
+
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;
