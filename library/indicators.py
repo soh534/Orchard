@@ -136,6 +136,28 @@ class SMA:
         return sum(vals) / len(vals) if vals else None
 
 
+class BOLL:
+    """BOLLINGER BANDS: mid = the mean of the non-null closes among the last `p` bars, up / lo = mid +- k
+    POPULATION standard deviations of those same closes (Bollinger's own definition: divisor N); defined once `p` bars have
+    passed and at least two closes are in the window. Fan {mid, up, lo}."""
+    def __init__(self, p, k):
+        self.p, self.k, self.buf, self.seen = p, k, [], 0
+
+    def copy(self):
+        o = BOLL(self.p, self.k); o.buf, o.seen = list(self.buf), self.seen; return o
+
+    def step(self, v):
+        self.buf.append(v); self.seen += 1
+        if len(self.buf) > self.p:
+            self.buf.pop(0)
+        vals = [x for x in self.buf if x is not None]
+        if self.seen < self.p or len(vals) < 2:
+            return {"mid": None, "up": None, "lo": None}
+        m = sum(vals) / len(vals)
+        sd = (sum((x - m) ** 2 for x in vals) / len(vals)) ** 0.5
+        return {"mid": m, "up": m + self.k * sd, "lo": m - self.k * sd}
+
+
 class RSI:
     """Wilder RSI: average gain/loss seeded on the first change, then (avg*(p-1)+x)/p."""
     def __init__(self, p):
@@ -1569,6 +1591,7 @@ REGISTRY = {
                  lambda ps: tuple(str(p) for p in spectrum_periods(int(ps[0])))),   # the EMA spectrum: param = MAX period; fan keys follow the params (a callable fan, resolved at emission)
     "align": (lambda ps: ALIGN(spectrum_periods(int(ps[0]))), "c", ("v", "hi", "lo")),   # spectrum ALIGNMENT: the same ladder collapsed to one number per candle (aligned-pair fraction)
     "sma":   (lambda ps: SMA(int(ps[0])), "c", None),
+    "boll":  (lambda ps: BOLL(int(ps[0]), float(ps[1]) if len(ps) > 1 else 2.0), "c", ("mid", "up", "lo")),   # Bollinger bands: the window, then the width in sigmas (20, 2 by convention)
     "wma":   (lambda ps: WMA(int(ps[0])), "c", None),
     "hull":  (lambda ps: HULL(int(ps[0])), "c", None),
     "kama":  (lambda ps: KAMA(int(ps[0])), "c", None),
@@ -2024,6 +2047,10 @@ def _selftest():
     v = _run("ema:2b", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("ema:2b", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
     v = _run("sma:3b", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
+    v = _run("boll:3,2b", bars([1, 2, 3, 4])); sd3 = (2.0 / 3.0) ** 0.5   # the closes 1,2,3: mean 2, population variance 2/3
+    chk("Bollinger(3, 2 sigma): no band until the window is full, then the mean +- 2 population sd (2 +- 1.633, 3 +- 1.633); 2.5 sigma and the default width parse",
+        v[0] == {"mid": None, "up": None, "lo": None} and v[1]["mid"] is None and abs(v[2]["mid"] - 2) < 1e-12 and abs(v[2]["up"] - (2 + 2 * sd3)) < 1e-12 and abs(v[2]["lo"] - (2 - 2 * sd3)) < 1e-12
+        and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_run("boll:3,2.5b", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_run("boll:3b", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
     v = _run("rsi:14b", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
     v = _run("rsi:2b", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
     v = _run("atr:14b", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)

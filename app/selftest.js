@@ -2159,6 +2159,29 @@
     log(ok, "the List's own cursor: its slider and date readout rank the rows as of its date while the treemap's cursor stays; sync cursor dates joins all three; the layout keeps a scrubbed-back List cursor", note);
   });
 
+  // server's columns are checked against the candles' own closes.
+  await step("Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForSma = $("indSigma").style.display === "none";
+      $("indPeriod").value = "7";
+      $("indType").value = "boll"; $("indType").dispatchEvent(new Event("change"));
+      const opened = $("indPeriod").value === "20" && $("indSigma").style.display !== "none" && $("indSigma").value === "2" && $("indPeriodLbl").textContent === "window";
+      $("indUnit").value = "b"; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "boll"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const cl = c.candles.map(k => k.c), t = cl.length - 1, w = cl.slice(t - 19, t + 1), m = w.reduce((s2, v) => s2 + v, 0) / 20, sd = Math.sqrt(w.reduce((s2, v) => s2 + (v - m) * (v - m), 0) / 20);
+      const mid = r.cols[spec + ":mid"], up = r.cols[spec + ":up"], lo = r.cols[spec + ":lo"];
+      const math = Math.abs(mid[t] - m) < 1e-6 && Math.abs(up[t] - (m + 2 * sd)) < 1e-6 && Math.abs(lo[t] - (m - 2 * sd)) < 1e-6 && mid[18] == null && mid[19] != null;
+      ok = hiddenForSma && opened && !!d && d.sigma === 2 && spec === "boll:20,2b" && indLabel(d) === "Bollinger 20 \u00b7 2\u03c3" && math;
+      note = "sigma box hidden for SMA=" + hiddenForSma + ", Bollinger opens at window 20 / sigma 2=" + opened + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 last bar mid " + mid[t].toFixed(2) + " up " + up[t].toFixed(2) + " lo " + lo[t].toFixed(2) + " = the closes' own mean +- 2 sd: " + math;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
