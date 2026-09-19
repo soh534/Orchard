@@ -180,12 +180,19 @@ def carries_cap(m, primary_px_at_i):
     return primary_px_at_i is None
 
 
-def display_sector(gics, sic, kind="stock"):
-    """THE display-sector derivation (sector, src): the ONE place two classification FACTS become one label.
+def display_sector(gics, sic, kind, family):
+    """THE display-sector derivation (sector, src): the ONE place the classification FACTS become one label.
+    A MACRO instrument (family = its dataset_query.MACRO_FAMILY entry, None for every other name) is its FAMILY
+    (a fund has no industry, so under the sectors grouping it sits with its family - rates,
+    credit, fx, crypto, metals, energy, agri), labelled 'macro · <family>' so it never merges with a GICS sector
+    of the same word (macro energy funds are not oil companies) — src "macro"; else
     gics (S&P's own, from the CSV) where we have it — src "gics"; else our SIC-range mapping (_sic_sector) —
     src "sic" (a heuristic wearing the same 11 names, so the label is honest only WITH its src); a commodity
     ETF is its own kind — src "kind"; nothing known -> "Other" — src "none". Computed when the dataset loads
-    (dataset_query._load) so the manifest stores the two facts, never the label."""
+    (dataset_query._load) so the manifest stores the facts, never the label, and every reader - the slice,
+    /members, the server's own derivations - holds the same one."""
+    if family:
+        return "macro · " + family, "macro"
     if kind == "commodity":
         return "Commodities", "kind"
     if gics:
