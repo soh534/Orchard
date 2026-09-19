@@ -66,7 +66,7 @@ def _load():
     else:
         raise RuntimeError(f"dataset.bin ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
     for m in man["members"]:                                     # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
-        m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"))
+        m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), MACRO_FAMILY.get(m["t"]))
     fresh = dict(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"], by_t={m["t"]: m for m in man["members"]},
                  scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
     liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per dataset); total, not mean: a when-issued stub that traded heavily for a week (KVUEw) must not outrank the enduring listing
@@ -227,16 +227,10 @@ def slice_names(tickers):
 
 
 def _meta(m):
-    """One record's metadata (identity facts only — never a price array): the browser's INSTR shape. A MACRO ATOM's
-    sector is its FAMILY (for the world universe on the treemap: a fund has no industry, so
-    under the sectors grouping it sits with its family - rates, credit, fx, crypto, metals, energy, agri), labelled
-    'macro · <family>' so it never merges with a GICS sector of the same word (macro energy funds are not oil
-    companies)."""
+    """One record's metadata (identity facts only — never a price array): the browser's INSTR shape. The sector is
+    the one derived at load (dataset_meta.display_sector), the same label the slice and the server's derivations hold."""
     d = {k: m.get(k) for k in META_KEYS}
     d["earn"] = m.get("earn") or []
-    fam = MACRO_FAMILY.get(m.get("t"))
-    if fam:
-        d["sector"] = "macro · " + fam
     return d
 
 
@@ -304,6 +298,10 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
         for k in [k for k in META_KEYS if k != "earn"]:
             if any(a.get(k) != b_.get(k) for a, b_ in zip(mem["members"], n["members"])):
                 fails.append(f"{kind}: metadata field {k} differs from the slice")
+        for a in n["members"]:                                       # two producers reading one field agree by construction, so the label itself is checked
+            fam = MACRO_FAMILY.get(a["t"])
+            if fam and (a["sector"], a["sector_src"]) != ("macro · " + fam, "macro"):
+                fails.append(f"{kind}: {a['t']} serves sector {a['sector']!r} / {a['sector_src']!r}, not its macro family")
     ds = _load()
     N = len(ds["dates"])
     sp_ = set(json.loads(members("sp500", i=N - 1))["names"]); wm_ = set(json.loads(members("world", i=N - 1))["names"]); got_ = set(json.loads(members("sp500macro", i=N - 1))["names"])
