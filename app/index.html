@@ -235,7 +235,7 @@
   </div>
   <div class="grp">
     <label>universe</label>
-    <select id="mapUniverse" title="which set of names the treemap draws. S&P 500 = the index members. World = every US common stock / ADR whose trailing-63-day median dollar volume clears $50M (point-in-time), the curated commodity funds, and the macro atoms (rates, credit, currencies, spot bitcoin) — the same world the clustering pane measures, per day. One company is a single entry either way — the set is a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="world">World (liquid names + macro atoms)</option></select>
+    <select id="mapUniverse" title="which set of names the treemap draws. S&P 500 = the index members. S&P 500 + macro = the index members plus the 24 macro instruments (rates, credit, currencies, bitcoin, metals, energy, agriculture), each in its own macro block. World = every US common stock / ADR whose trailing-63-day median dollar volume clears $50M (point-in-time), the curated commodity funds, and the macro atoms (rates, credit, currencies, spot bitcoin) — the same world the clustering pane measures, per day. One company is a single entry either way — the set is a per-day membership filter."><option value="sp500">S&amp;P 500</option><option value="sp500macro">S&amp;P 500 + macro</option><option value="world">World (liquid names + macro atoms)</option></select>
   </div>
   <div class="grp sep">
     <label>measure</label>
@@ -360,6 +360,7 @@
     <label>universe</label>
     <select id="cmUniverse" title="WHICH UNIVERSE THIS PANE CLUSTERS (one method, one dropdown). The method never changes: raw correlations at the root - nothing above the universe - and every node re-clustered on residuals vs its own composite; the camera is the level of detail. S&amp;P 500 = the index's members at the cursor, survivorship-masked (measured 2026-09-03: in one-mass regimes this reproduces the old S&amp;P residual clusters at 95% overlap; in low-correlation regimes the root splits the index first - twelve masses today - which the old mode erased by subtracting the index mean). World = every liquid US name + ADRs + the single-asset commodity/currency wrappers + the rates ladder.">
       <option value="sp500" selected>S&amp;P 500</option>
+      <option value="sp500macro">S&amp;P 500 + macro (the index members + the 24 macro instruments)</option>
       <option value="world">world (all liquid names + macro atoms)</option>
     </select>
     <label id="cmNodeLbl">cluster node</label>
@@ -695,7 +696,7 @@ function setMembers(set, i) {                      // -> the metadata records of
 }
 const FUND_METRICS = new Set(["marketcap", "pe", "composite", "leadage"]);
 function applyUniverseMetricOptions() {          // the conjuring law on the metric selects: under the world universe the fundamentals are absent, and a select left on one moves to the measure every atom has
-  const world = $("mapUniverse").value === "world";
+  const world = $("mapUniverse").value !== "sp500";   // any universe that holds FUNDS (world, S&P 500 + macro): a fund has no market cap and no earnings
   for (const [sel, fallback] of [["sizeMetric", "dollarvol"], ["colorMetric", "return"]]) {
     const el = $(sel); if (!el) { continue; }
     for (const o of el.options) { if (FUND_METRICS.has(o.value)) { o.hidden = world; o.disabled = world; } }
@@ -771,7 +772,7 @@ const _pageId = Math.random().toString(36).slice(2, 8);      // this page life's
 const _deriveCache = {}, _deriveBusy = {}, _deriveSpy = {};   // _deriveSpy: the served benchmark anchor that rides beside a values map (return -> SPY over the same window)
 const _deriveErr = {};
 const _deriveFlight = {}, _deriveSettle = {}, _deriveDefer = {};
-function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S&P 500" : String(set || "?"); }   // the universe's short name for every wait label
+function uniLabel(set) { return set === "world" ? "world" : set === "sp500" ? "S&P 500" : set === "sp500macro" ? "S&P 500 + macro" : String(set || "?"); }   // the universe's short name for every wait label
 function deriveGet(name, set, i, w, chan, cw) {    // -> {ticker: value|{v,c}} once loaded, else null (fetch in flight; caller keeps the last frame). cw = the conjured crowd window (rscrowd only) — part of the key and the request
   const k = name + "|" + set + "|" + i + "|" + w + (cw ? "|cw" + cw : "");
   if (k in _deriveCache) { return _deriveCache[k]; }
@@ -4750,7 +4751,7 @@ function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // t
 // return over the pane's signed window (/wderive), the app's one return encoding.
 let _cmw = { key: null, tree: null, lay: null, err: null, inflight: null, base: null, vis: null };
 function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
-function cmUniverseLabel() { return cmUniverse() === "world" ? "world" : "S&P 500"; }
+function cmUniverseLabel() { return uniLabel(cmUniverse()); }   // one naming of the universes (S&P 500 | S&P 500 + macro | world)
 const _cmwS = lazyStore((wa, wb, prev, set) => "/world?wa=" + wa + "&wb=" + wb + (prev != null ? "&prev=" + prev : "") + "&set=" + (set || "sp500"), d => d, () => { _cmvRepaint(); });
 let _cmwPrevLay = null;                            // the last PAINTED world frame's layout {wb, items}: what an inherited position is inherited FROM. Presentation memory only - the matching itself is the server's
 let _predMeta = null;                              // the ledgers on this machine (/predict?meta=1 at boot): none -> the prediction controls are not conjured

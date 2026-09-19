@@ -2154,6 +2154,19 @@
     log(ok, "the swings follow the view: the option reads closes; in it a swings chip's spec carries the closes token and the legend says on closes, every pivot sits on a closing price, and the turn size is the same as on the wicks; back in candles the spec is the wick one again", note);
   });
 
+  await step("S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", async () => {
+    let ok = false, note = "";
+    try {
+      const optsOf = id => [...$(id).options].map(o => o.value).join(",");
+      const last = dates.length - 1;
+      const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&i=" + last).then(x => x.json())));
+      const S = new Set(sp.names), M = new Set(mx.names), W = new Set(wd.names), extra = [...M].filter(t => !S.has(t));
+      ok = optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(t) && !S.has(t)) && uniLabel("sp500macro") === "S&P 500 + macro";
+      note = "map options " + optsOf("mapUniverse") + " \u00b7 pane options " + optsOf("cmUniverse") + " \u00b7 last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) \u00b7 label '" + uniLabel("sp500macro") + "'";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, "S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", note);
+  });
+
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;

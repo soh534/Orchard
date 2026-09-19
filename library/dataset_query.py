@@ -115,6 +115,8 @@ def umask(ds, m, kind, floor):
         return np.ones(w, dtype=bool)
     if kind == "sp500":
         return _bytes(ds, m, "in_sp").astype(bool)
+    if kind == "sp500macro":
+        return np.ones(w, dtype=bool) if m.get("t") in MACRO_FAMILY else _bytes(ds, m, "in_sp").astype(bool)
     # expanded = the "what's growing" cross-asset detector universe:
     #   - STOCKS (common stock, ADR): liquid — trailing-63d median $-vol >= floor. The floor is how
     #     ~24k listings sift down to the ones that matter; it is a STOCK rule.
@@ -304,6 +306,11 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
                 fails.append(f"{kind}: metadata field {k} differs from the slice")
     ds = _load()
     N = len(ds["dates"])
+    sp_ = set(json.loads(members("sp500", i=N - 1))["names"]); wm_ = set(json.loads(members("world", i=N - 1))["names"]); got_ = set(json.loads(members("sp500macro", i=N - 1))["names"])
+    macro_ = {t for t in MACRO_FAMILY if t in wm_}                   # the macro instruments alive on the last day (the world holds all of them by construction)
+    print(f"sp500macro {len(got_)} names on the last day = {len(sp_)} index members + {len(macro_)} macro instruments")
+    if got_ != sp_ | macro_ or len(macro_) < 20 or (sp_ & macro_):
+        fails.append(f"sp500macro: the last day's members are not the index's plus the macro instruments ({len(got_)} vs {len(sp_ | macro_)})")
     for kind, i in (("sp500", N - 1), ("sp500", 0), ("expanded", N - 1), ("expanded", 1000)):   # per-day membership == the names whose masked px at i is present (the slice's own rule)
         got = set(json.loads(members(kind, i=i))["names"])
         want = set()
