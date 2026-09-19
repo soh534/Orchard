@@ -1082,19 +1082,6 @@ STOP_KINDS = ("trail", "fixed", "swing", "time")
 STOP_UNITS = ("atr", "wig", "pct")
 
 
-def _swing_names():
-    """Every swing spec name: swings + unit; entry [+ side] + unit [+ stop [+ stop unit]]."""
-    names = ["swings" + bs + u for bs in SWING_BASES for u in SWING_UNITS]
-    for e in SWING_ENTRIES:
-        for sd in SWING_SIDES:
-            for bs, su in ((bs_, su_) for bs_ in SWING_BASES for su_ in SWING_UNITS):
-                b = e + sd + bs + su
-                stops = [b + "swing"] + [b + st + u for st in ("trail", "fixed") for u in STOP_UNITS]
-                base = [b] + stops + [n + "re" for n in stops] + [b + "time"]   # RE-ENTRY (2026-09-16): a stop (not the time exit) may re-enter at the stop-out price
-                names += base + ([n + tr + lt + bb + rg for n in base for tr in ("", "trend") for lt in ("", "late", "lateday") for bb in ("", "bb") for rg in ("", "rng") if tr or lt or bb or rg] if e == "swturn" else [n + lt + bb + rg for n in base for lt in ("", "late", "lateday") for bb in ("", "bb") for rg in ("", "rng") if lt or bb or rg])   # TREND (2026-09-17): the higher-turn gate - an up-turn above the last low, a down-turn below the last high   # the break: the max delay alone (turn-to-break)   # LATE (2026-09-17): the turn refused when its confirmation came more than N bars (late) / sessions (lateday) after its pivot   # LEG (2026-09-16): the turn gated by the leg it reverses; then room / else break   # ROOM (2026-09-15): the turn reader gated by the room to the prior extreme; roombrk = no room -> a resting entry at the prior extreme (else break)
-    return names
-
-
 def _swing_parse(name):
     """'swturnwigtrailatr' -> entry swturn, sunit wig, stop trail, stunit atr; 'swingsatr' -> entry swings, sunit atr."""
     for e in ("swings",) + SWING_ENTRIES:
@@ -1117,7 +1104,7 @@ def _swing_parse(name):
             sunit, rest = u, rest[len(u):]
             break
     stop = stunit = ""
-    for st in STOP_KINDS:
+    for st in (STOP_KINDS if e != "swings" else ()):              # the bare swings are a structure, not a reader: no stop, no gate
         if rest.startswith(st):
             stop, rest = st, rest[len(st):]
             break
@@ -1440,7 +1427,25 @@ def _series_asof(fn, name, ps, cands, i1):
     return r
 
 
-SERIES_FN = {n: _swing_family for n in _swing_names()}   # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
+class _SwingNames:
+    """The swing family's names, decided by READING them: _swing_parse is the ONE grammar (side, basis, unit, stop, re-entry,
+    gates, in that order), and a name belongs when it parses. The names were once also written out as a list - 10,374 of them,
+    doubling with every option - a second statement of the same fact; proven equal to the grammar and removed 2026-09-20."""
+    def __contains__(self, name):
+        try:
+            _swing_parse(name)
+            return True
+        except (ValueError, TypeError, AttributeError):
+            return False
+
+    def __getitem__(self, name):
+        if name in self:
+            return _swing_family
+        raise KeyError(name)
+
+
+SERIES_FN = _SwingNames()                            # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
+SERIES_GRAMMAR = "swings[cl][atr|wig] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng]"
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -1822,7 +1827,7 @@ def parse_spec(spec):
     spec, _k = split_deriv(spec)
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN):
-        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + sorted(SERIES_FN) + sorted(WINDOW_FN) + sorted(EVENT_FN)})")
+        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN)})")
     return m.group(1), [(float(x) if "." in x else int(x)) for x in m.group(2).split(",") if x], m.group(3)
 
 
@@ -2300,7 +2305,7 @@ def _selftest():
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["why"] == "open")
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
         _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": ""} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": ""}
-        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": ""} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": ""} and len(SERIES_FN) == 10374 and "swturnwiglegroom" not in SERIES_FN and "swturnleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and "swturnroom" not in SERIES_FN and "swturnwigroombrk" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
+        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": ""} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": ""} and "swturnbothclwigtrailwigretrendlatedaybbrng" in SERIES_FN and "swingsclwig" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swturnwigtrail" not in SERIES_FN and "swbreakwigrngbb" not in SERIES_FN and "swturntimere" not in SERIES_FN and "swturnwiglegroom" not in SERIES_FN and "swturnleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and "swturnroom" not in SERIES_FN and "swturnwigroombrk" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
     rt = _swing_family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     R = lambda x: round(x, 4)
     chk("swing turn as resting orders: in at bar 1 at the low's level 108.9 (99 x 1.1), out at bar 3 at the high's level 108.9 (121 x 0.9), in again at bar 5 at 117.7 (107 x 1.1); marks at the fills",
