@@ -2167,6 +2167,35 @@
     log(ok, "S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", note);
   });
 
+  await step("the small swing: its checkbox conjures the size (the reader's own unit echoed as text) and the two rules, the re-entry's guard only while re-enter is on, none of it under an auto unit; both rules compose into the spec after skip ranges with one number; the reader brings the small swings chip; the server arms every event and fills at a small turn", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, was = ["indSm", "indSmE", "indSmR", "indReenter", "indRng", "indBB", "indLateOn"].map(id => [id, $(id).checked]), stopWas = $("indStop").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      $("indUnit").value = "autowig"; $("indUnit").dispatchEvent(new Event("change"));
+      const hiddenUnderAuto = $("indSmLbl").style.display === "none";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "3";
+      $("indSm").checked = false; $("indSm").dispatchEvent(new Event("change"));
+      const closedHidden = $("indSmK").style.display === "none" && $("indSmELbl").style.display === "none" && $("indSmRLbl").style.display === "none";
+      $("indRng").checked = false; $("indRng").dispatchEvent(new Event("change")); $("indBB").checked = false; $("indBB").dispatchEvent(new Event("change")); $("indLateOn").checked = false; $("indLateOn").dispatchEvent(new Event("change")); $("indSide").value = "";
+      $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "wig"; $("indStopK").value = "1";
+      $("indReenter").checked = false; $("indReenter").dispatchEvent(new Event("change"));
+      $("indSm").checked = true; $("indSm").dispatchEvent(new Event("change"));
+      const guardHiddenWithoutRe = $("indSmELbl").style.display !== "none" && $("indSmRLbl").style.display === "none", unitEcho = $("indSmULbl").textContent;
+      $("indReenter").checked = true; $("indReenter").dispatchEvent(new Event("change"));
+      const guardShownWithRe = $("indSmRLbl").style.display !== "none";
+      $("indSmK").value = "1"; $("indSmE").checked = true; $("indSmR").checked = true;
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", brought = activeInds.slice(n0).filter(x => x.key === "swings").map(x => x.period).sort().join(",");
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const m = r.meta && r.meta[spec], hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && x.note === "waiting for the small turn");
+      ok = hiddenUnderAuto && closedHidden && guardHiddenWithoutRe && guardShownWithRe && /wiggle/.test(unitEcho) && !!d && !!d.small && d.small.k === 1 && d.small.e === true && d.small.r === true && spec === "swturnwigtrailwigresmesmr:3,1,1b" && /small swing 1\u00d7wiggle times the entry, guards the re-entry/.test(indLabel(d)) && brought === "1,3" && !!m && m.small === 1 && m.smallWaited > 0 && hollow.length === m.smallWaited && m.smallArmed > 0 && m.smallArmed <= m.smallWaited;
+      note = "hidden under auto=" + hiddenUnderAuto + ", number and rules only while checked=" + closedHidden + ", the guard only with re-enter=" + (guardHiddenWithoutRe && guardShownWithRe) + " \u00b7 unit echo '" + unitEcho + "' \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 swings chips brought " + brought + " \u00b7 " + (m && m.smallWaited) + " events waited (" + hollow.length + " hollow), " + (m && m.smallArmed) + " filled at a small turn";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).checked = v; }); $("indStop").value = stopWas; $("indStop").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "the small swing: its checkbox conjures the size (the reader's own unit echoed as text) and the two rules, the re-entry's guard only while re-enter is on, none of it under an auto unit; both rules compose into the spec after skip ranges with one number; the reader brings the small swings chip; the server arms every event and fills at a small turn", note);
+  });
+
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;
