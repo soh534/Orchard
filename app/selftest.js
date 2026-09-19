@@ -2132,6 +2132,28 @@
     log(ok, "skip ranges: the checkbox conjures for both readers and brings up its margin and legs; checked, the two numbers compose into the spec after the band's and the chip says them; the server refuses the entries whose leg has not outgrown the waves, hollow with the leg and the waves, arms them, and every armed fill sits at or beyond its resting level", note);
   });
 
+  await step("the swings follow the view: the option reads closes; in it a swings chip's spec carries the closes token and the legend says on closes, every pivot sits on a closing price, and the turn size is the same as on the wicks; back in candles the spec is the wick one again", async () => {
+    const n0 = activeInds.length, viewWas = $("viewMode").value;
+    let ok = false, note = "";
+    try {
+      const label = [...$("viewMode").options].find(o => o.value === "line").textContent;
+      const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      activeInds.push(sd);
+      $("viewMode").value = "candles"; const specW = indSpec(sd, 0, 10);
+      $("viewMode").value = "line"; const specC = indSpec(sd, 0, 10);
+      const [rc, rw, cd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(specC)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(specW)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const bars = cd.candles || cd, mc = rc.meta && rc.meta[specC], mw = rw.meta && rw.meta[specW];
+      const pc = (rc.marks || {})[specC] || [], pw = (rw.marks || {})[specW] || [];
+      const zc = (rc.cols || {})[specC + ":zig"] || [];
+      let onClose = 0, spikes = 0;                   // a pivot's price: the zigzag's value on a bar where it turns = that bar's close, in the closes basis
+      for (let t = 1; t + 1 < zc.length; t++) { if (zc[t] != null && zc[t - 1] != null && zc[t + 1] != null && (zc[t] - zc[t - 1]) * (zc[t + 1] - zc[t]) < 0) { spikes++; if (Math.abs(zc[t] - bars[t].c) < 1e-6) { onClose++; } } }
+      ok = label === "closes" && specW === "swingswig:2b" && specC === "swingsclwig:2b" && !!mc && mc.closes === true && !!mw && mw.closes !== true && mc.thrLast === mw.thrLast && spikes > 20 && onClose === spikes && pc.length > 0 && JSON.stringify(pc.map(x => x.t)) !== JSON.stringify(pw.map(x => x.t));
+      note = "option '" + label + "' \u00b7 specs " + specW + " / " + specC + " \u00b7 turn size " + (mw && mw.thrLast) + " = " + (mc && mc.thrLast) + " \u00b7 " + spikes + " pivots on closes, " + onClose + " of them at the bar's close \u00b7 turns " + pw.length + " on the wicks, " + pc.length + " on closes";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("viewMode").value = viewWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "the swings follow the view: the option reads closes; in it a swings chip's spec carries the closes token and the legend says on closes, every pivot sits on a closing price, and the turn size is the same as on the wicks; back in candles the spec is the wick one again", note);
+  });
+
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;
