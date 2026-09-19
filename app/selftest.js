@@ -2196,6 +2196,33 @@
     log(ok, "the small swing: its checkbox conjures the size (the reader's own unit echoed as text) and the two rules, the re-entry's guard only while re-enter is on, none of it under an auto unit; both rules compose into the spec after skip ranges with one number; the reader brings the small swings chip; the server arms every event and fills at a small turn", note);
   });
 
+  await step("after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at or beyond that level", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, was = ["indAlb", "indSm", "indRng", "indBB", "indLateOn", "indReenter", "indTrend"].map(id => [id, $(id).checked]), stopWas = $("indStop").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForEma = $("indAlbLbl").style.display === "none";
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      const shownForBreak = $("indAlbLbl").style.display !== "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indAlbLbl").style.display !== "none";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      ["indSm", "indRng", "indBB", "indLateOn", "indTrend"].forEach(id => { $(id).checked = false; $(id).dispatchEvent(new Event("change")); }); $("indSide").value = "";
+      $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change")); $("indStopUnit").value = "wig"; $("indStopK").value = "1"; $("indReenter").checked = true; $("indReenter").dispatchEvent(new Event("change"));
+      $("indAlb").checked = true;
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "swturnwigtrailwigre:2,1b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swturnwigtrailwigre:2,1b"] || [], m = r.meta && r.meta[spec], wait = (r.cols || {})[spec + ":wait"] || [];
+      const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && x.note === "skipped: after a loss, waiting for a break"), brk = rects.filter(x => x.brk === true);
+      const brkOk = brk.every(x => wait[x.a] != null && x.p0 >= wait[x.a] - 1e-9);
+      ok = hiddenForEma && shownForBreak && shownForTurn && !!d && d.alb === true && spec === "swturnwigtrailwigrealb:2,1b" && /after a loss, only a break/.test(indLabel(d)) && !!m && m.alb === true && m.albSkipped > 0 && hollow.length === m.albSkipped && hollow.every(x => x.lvl != null) && m.albBreaks > 0 && brk.length === m.albBreaks && brkOk && rects.length < plain.length;
+      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the break=" + shownForBreak + ", for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.albSkipped) + " turns refused (" + hollow.length + " hollow), " + (m && m.albBreaks) + " break entries (" + brk.length + " flagged boxes, each at or beyond its level=" + brkOk + ") \u00b7 rects " + rects.length + " vs the plain " + plain.length;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).checked = v; }); $("indStop").value = stopWas; $("indStop").dispatchEvent(new Event("change")); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at or beyond that level", note);
+  });
+
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
   await step("the profile column is the frame's: with the volume profile on, the volume pane's bars sit on the candles - same divider, same first and last bar x as the price pane", async () => {
     const vpWas = $("showVP").checked, tkWas = selectedTicker;
