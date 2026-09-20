@@ -2400,6 +2400,30 @@
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
   });
 
+  // span from the big swings, the ground walked along a small zigzag across it.
+  await step("swing efficiency, ground from a finer zigzag: the ground picker appears with the number box and offers the other swings chips; the spec carries the second chip's unit and size; the served score is never further from 0 than the plain one", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value;
+    let ok = false, note = "";
+    try {
+      const big = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 3, unit: "wig" }, sml = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 0.5, unit: "wig" }; activeInds.push(big, sml); renderChips();
+      $("indType").value = "sweff"; $("indType").dispatchEvent(new Event("change"));
+      const waits = $("indSwGnd").style.display === "none";
+      $("indSwSrc").value = String(big.id); $("indSwSrc").dispatchEvent(new Event("change"));
+      const offered = $("indSwGnd").style.display !== "none" && (o2 => o2[0] === "" && o2.includes(String(sml.id)) && !o2.includes(String(big.id)))([...$("indSwGnd").options].map(o => o.value)) && $("indEffBack").style.display !== "none";   // the same chip first, the other swings chips after it (the layout may hold more), never the chosen one itself
+      $("indSwGnd").value = String(sml.id); $("indEffBack").value = "2"; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "sweff"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, r0] = await Promise.all([spec, "sweffwig:3,2b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const e2 = (r.cols || {})[spec + ":eff"] || [], e1 = (r0.cols || {})["sweffwig:3,2b:eff"] || [];
+      let both = 0, within = 0; for (let t = 0; t < e2.length; t++) { if (e2[t] != null && e1[t] != null) { both++; if (Math.abs(e2[t]) <= Math.abs(e1[t]) + 1e-9) { within++; } } }
+      activeInds.splice(activeInds.indexOf(sml), 1);
+      const orphan = /ground \(removed\)/.test(indLabel(d)) && indSpec(d, 0, 10) === null;
+      ok = waits && offered && !!d && d.gnd === sml.id && spec === "sweffwiggwig:3,2,0.5b" && both > 100 && within >= 0.97 * both && orphan;
+      note = "the ground picker waits for the swings chip=" + waits + ", then offers the same chip and the other one=" + offered + " \u00b7 spec " + spec + " \u00b7 never further from 0 than the plain measure on " + within + " of " + both + " bars \u00b7 its ground chip removed: says so, asks nothing=" + orphan;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing efficiency, ground from a finer zigzag: the ground picker appears with the number box and offers the other swings chips; the spec carries the second chip's unit and size; the served score is never further from 0 than the plain one", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };

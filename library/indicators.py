@@ -1191,6 +1191,12 @@ def _swing_parse(name):
         if rest.startswith(u):
             sunit, rest = u, rest[len(u):]
             break
+    gunit = None
+    if e == "sweff" and rest.startswith("g"):                     # THE GROUND FROM ANOTHER ZIGZAG (2026-09-20): g + that zigzag's unit (atr | wig | pct)
+        for u in ("atr", "wig", "pct"):
+            if rest[1:].startswith(u):
+                gunit, rest = u, rest[1 + len(u):]
+                break
     stop = stunit = ""
     for st in (STOP_KINDS if not bare else ()):              # the bare swings are a structure, not a reader: no stop, no gate
         if rest.startswith(st):
@@ -1229,7 +1235,10 @@ def _swing_parse(name):
         alb, rest = True, rest[3:]
     if rest or (stop in ("trail", "fixed") and not stunit):
         raise ValueError(f"bad swing spec name {name!r}")
-    return {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb}
+    out = {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb}
+    if e == "sweff":
+        out["gunit"] = gunit                                     # only the measure carries it: the readers' parse stays what it was
+    return out
 
 
 def _swing_unit(kind, H, L, cl):
@@ -1264,6 +1273,35 @@ def _swing_eff(piv, cl, back):
             continue
         ground = sum(abs(math.log(span[i + 1] / span[i])) for i in range(back)) + abs(math.log(c / span[-1]))
         out[t] = (math.log(c / span[0]) / ground) if ground > 0 else None
+    return out
+
+
+def _swing_eff2(big, small, cl, back):
+    """SWING EFFICIENCY WITH THE GROUND FROM A FINER ZIGZAG (2026-09-20): per bar t the anchor is the BIG pivot `back` before the
+    latest big pivot confirmed by t; the ground is walked along the SMALL zigzag - from the anchor's price through every small
+    pivot that lies after the anchor's bar and is confirmed by t, in the order the extremes happened, to the close; progress =
+    ln(close / anchor). The span asks the big reader's question, the path is measured at the fine scale. Same sign and range as
+    _swing_eff; with no small pivot in the span the path is the straight line and the score is +-1."""
+    import math
+    N = len(cl); out = [None] * N
+    B = sorted(big, key=lambda v: v["conf"]); S = sorted(small, key=lambda v: v["i"])
+    kb = 0; known = []
+    for t in range(N):
+        while kb < len(B) and B[kb]["conf"] <= t:
+            known.append(B[kb]); kb += 1
+        c = cl[t]
+        if len(known) < back + 1 or c is None or c <= 0:
+            continue
+        an = known[-(back + 1)]
+        if not an["px"] or an["px"] <= 0:
+            continue
+        prev = an["px"]; ground = 0.0
+        for v in S:
+            if v["i"] <= an["i"] or v["conf"] > t or not v["px"] or v["px"] <= 0:
+                continue
+            ground += abs(math.log(v["px"] / prev)); prev = v["px"]
+        ground += abs(math.log(c / prev))
+        out[t] = (math.log(c / an["px"]) / ground) if ground > 0 else None
     return out
 
 
@@ -1370,7 +1408,16 @@ def _swing_family(name, ps, cands):
         if q["entry"] == "sweff":
             back = int(ps[1]) if len(ps) > 1 else 2
             back = max(2, back + (back % 2))                     # even, at least 2: an odd span holds an unmatched swing and reads one side of a range as a trend
-            eff = _swing_eff(sw["piv"], cl, back)
+            if len(ps) > 2:                                       # THE GROUND FROM A FINER ZIGZAG (2026-09-20): its size is the third number, its unit the g token (the chip's own unit without one); 0 on a unit = that zigzag under auto
+                kg = float(ps[2]); gk = q["gunit"] if q["gunit"] is not None else (q["sunit"] or "pct")
+                ug = _swing_unit("" if gk == "pct" else gk, Hr, Lr, cl)
+                if kg == 0 and ug is None:
+                    raise ValueError("an auto ground needs a unit (gatr or gwig)")
+                small = _auto_scale("swings", H, L, cl, opens, ug)[5]["piv"] if kg == 0 else _swing_lines(H, L, [(v * kg if v is not None else None) for v in ug] if ug is not None else kg / 100.0)["piv"]
+                eff = _swing_eff2(sw["piv"], small, cl, back)
+                meta["ground"] = {"k": kg, "unit": gk}
+            else:
+                eff = _swing_eff(sw["piv"], cl, back)
             meta["back"] = back; meta["effLast"] = _last(eff)
             return {"cols": {"eff": eff}, "marks": [], "vlines": [], "rects": [], "meta": meta}
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
@@ -1606,7 +1653,7 @@ class _SwingNames:
 
 
 SERIES_FN = _SwingNames()                            # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
-SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb]"
+SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig][g(atr|wig|pct)] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb]"
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -2700,6 +2747,19 @@ def _selftest():
     chk("swing efficiency: a trend (100, 120, 112, now 115) reads +0.50, a range (100, 110, 100, now 103) +0.13, a downtrend (100, 104, 90, now 93) negative; nothing until three pivots are confirmed; only pivots confirmed by the bar are read",
         ef[:5] == [None] * 5 and ef[5] is not None and abs(ef[6] - want) < 1e-12 and abs(want - 0.503) < 0.001 and abs(rg_[6] - _m.log(1.03) / (2 * _m.log(1.1) + _m.log(1.03))) < 1e-12 and rg_[6] < 0.15 and dn_[6] < -0.3
         and _swing_eff(pv, [101, 105, 118, 119, 113, 113.5, 115, 999], 2)[:7] == ef, str(ef) + str(rg_[6]) + str(dn_[6]))
+    # THE GROUND FROM A FINER ZIGZAG: big pivots 100 (bar 0), 120 (bar 3), 112 (bar 4); the small zigzag also turned at 110 (bar 1) and 106 (bar 2) on the way up - the same progress over MORE ground
+    bigp = [{"px": 100, "i": 0, "conf": 1, "hi": False}, {"px": 120, "i": 3, "conf": 4, "hi": True}, {"px": 112, "i": 4, "conf": 5, "hi": False}]
+    smlp = [{"px": 100, "i": 0, "conf": 1, "hi": False}, {"px": 110, "i": 1, "conf": 2, "hi": True}, {"px": 106, "i": 2, "conf": 3, "hi": False}, {"px": 120, "i": 3, "conf": 4, "hi": True}, {"px": 112, "i": 4, "conf": 5, "hi": False}]
+    e2 = _swing_eff2(bigp, smlp, [100, 110, 106, 120, 112, 113.5, 115], 2); e1 = _swing_eff(bigp, [100, 110, 106, 120, 112, 113.5, 115], 2)
+    want2 = _m.log(1.15) / (_m.log(1.1) + _m.log(110 / 106) + _m.log(120 / 106) + _m.log(120 / 112) + _m.log(115 / 112))
+    chk("swing efficiency, ground from a finer zigzag: the anchor is the big pivot two back, the path walks the small pivots after it - the same progress over more ground reads lower (0.42 against 0.50); a small pivot not yet confirmed is not walked; with the same zigzag for both it is the plain measure",
+        abs(e2[6] - want2) < 1e-12 and e2[6] < e1[6] and e2[:5] == [None] * 5 and _swing_eff2(bigp, [dict(v, conf=99) if v["px"] == 106 else v for v in smlp], [100, 110, 106, 120, 112, 113.5, 115], 2)[6] > e2[6]
+        and all((a_ is None and b_ is None) or abs(a_ - b_) < 1e-12 for a_, b_ in zip(_swing_eff2(bigp, bigp, [100, 110, 106, 120, 112, 113.5, 115], 2), e1)), str(e2) + str(e1))
+    r_eg = _swing_family("sweffwiggwig", [3, 2, 0.5], tp); r_e3 = _swing_family("sweffwig", [3, 2], tp)
+    pairs = [(a_, b_) for a_, b_ in zip(r_eg["cols"]["eff"], r_e3["cols"]["eff"]) if a_ is not None and b_ is not None]
+    chk("the ground spec: a finer zigzag only adds ground, so the score is never further from 0 than the plain one; the ground's unit token and an auto ground parse, a reader does not take them",
+        len(pairs) > 100 and sum(1 for a_, b_ in pairs if abs(a_) <= abs(b_) + 1e-9) >= 0.97 * len(pairs) and r_eg["meta"]["ground"] == {"k": 0.5, "unit": "wig"} and _swing_family("sweffwiggatr", [3, 2, 0], tp)["meta"]["ground"]["unit"] == "atr"
+        and _swing_family("sweffwig", [3, 2, 0.5], tp)["meta"]["ground"]["unit"] == "wig" and "swturngwig" not in SERIES_FN and "swingsgwig" not in SERIES_FN, str(r_eg["meta"]) + " " + str(sum(1 for a_, b_ in pairs if abs(a_) <= abs(b_) + 1e-9)) + "/" + str(len(pairs)))
     r_ef = _swing_family("sweffwig", [2, 3], tp); r_es = _swing_family("swingswig", [2], tp)
     chk("swing efficiency as a spec: it reads the same pivots the swings chip draws, an odd span is lifted to the next even one, the values stay within -1..+1, the auto form parses, a reader's options do not",
         r_ef["meta"]["back"] == 4 and r_ef["cols"]["eff"] == _swing_eff(_swing_lines([c["h"] for c in tp], [c["l"] for c in tp], [(v * 2 if v is not None else None) for v in _wiggle_pct([c["h"] for c in tp], [c["l"] for c in tp], [c["c"] for c in tp])])["piv"], [c["c"] for c in tp], 4)

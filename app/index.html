@@ -496,7 +496,7 @@
       <span id="indSideLbl" style="font-size:11px;color:#6b7480;display:none">side</span><select id="indSide" style="display:none" title="THE SIDE of a swing reader: long = in after an up-turn, flat after a down-turn; bidirectional = long after an up-turn, short after a down-turn, one stop-and-reverse order at each turn; short = the mirror of long. A stop on a short sits above and trails the trough close."><option value="">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
-      <span id="indSwSrcLbl" style="font-size:11px;color:#6b7480;display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings chip it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indEffBackLbl" style="font-size:11px;color:#6b7480;display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
+      <span id="indSwSrcLbl" style="font-size:11px;color:#6b7480;display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings chip it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indSwGndLbl" style="font-size:11px;color:#6b7480;display:none">ground from</span><select id="indSwGnd" style="font-size:11px;display:none" title="THE GROUND FROM A FINER ZIGZAG (2026-09-20): the span still starts at the chosen chip's pivot N back, but the ground covered is walked along THIS swings chip's zigzag across that span. A range at the big scale reads near 0 and stays there, because the small swings cover ground while the price goes nowhere. 'the same chip' = the plain measure."></select><span id="indEffBackLbl" style="font-size:11px;color:#6b7480;display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <button id="indAdd">+ add</button>
     </span>
     <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: go long while the chosen indicator is > 0, flat when ≤ 0 — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
@@ -1503,7 +1503,12 @@ function indSpec(d, a, b) {
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "vwap" || d.key === "rvwap" || d.key === "nvwap") { return d.key + ":b"; }
-  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"); return src ? "sweff" + swBasis() + (src.unit === "atr" ? "atr" : src.unit === "wig" ? "wig" : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + "b" : null; }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
+  if (d.key === "sweff") {                        // SWING EFFICIENCY reads the swings chip it points at (and, when chosen, a second one for the ground): the same units, turn sizes and view; a missing chip = no request
+    const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null;
+    if (!src || (d.gnd != null && !gnd)) { return null; }
+    const un = c2 => c2.unit === "atr" ? "atr" : c2.unit === "wig" ? "wig" : "";
+    return "sweff" + swBasis() + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "") + "b";
+  }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
   if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2) + u; }   // Bollinger bands: the window, then the width in sigmas
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
   if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.bb ? "," + d.bb.n + "," + d.bb.k : "") + (d.rng ? "," + d.rng.m + "," + d.rng.n : "") + (d.small ? "," + d.small.k : "") + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
@@ -2434,7 +2439,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
-  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"); return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
+  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
   if (d.key === "boll") { return "Bollinger " + d.period + (d.unit === "d" ? "d" : "") + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
   if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
@@ -3141,14 +3146,20 @@ function swSrcCtl() {
     $("indSwSrc").innerHTML = chips.length ? '<option value="">(choose a swings chip)</option>' + chips.map(x => `<option value="${x.id}">${indLabel(x)}</option>`).join("") : '<option value="">add a swings chip first</option>';
     if (chips.some(x => String(x.id) === was)) { $("indSwSrc").value = was; }
   }
+  const chosen = on && $("indSwSrc").value, gwas = $("indSwGnd").value;
+  if (chosen) {                                    // the ground picker appears with the number box, once the swings chip is chosen: the same chip, or a finer one
+    $("indSwGnd").innerHTML = '<option value="">the same chip</option>' + chips.filter(x => String(x.id) !== $("indSwSrc").value).map(x => `<option value="${x.id}">${indLabel(x)}</option>`).join("");
+    if ([...$("indSwGnd").options].some(o => o.value === gwas)) { $("indSwGnd").value = gwas; }
+  }
   $("indSwSrcLbl").style.display = $("indSwSrc").style.display = on ? "" : "none";
-  $("indEffBackLbl").style.display = $("indEffBack").style.display = (on && $("indSwSrc").value) ? "" : "none";
+  $("indSwGndLbl").style.display = $("indSwGnd").style.display = chosen ? "" : "none";
+  $("indEffBackLbl").style.display = $("indEffBack").style.display = chosen ? "" : "none";
 }
 $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indAdd").addEventListener("click", () => {
   if ($("indType").value === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   const key = $("indType").value, d = { key, id: _indSeq++, color: pickIndColor() };
-  if (key === "sweff") { const n = Math.round(+$("indEffBack").value) || 2; d.src = +$("indSwSrc").value; d.back = Math.max(2, n + (n % 2)); }
+  if (key === "sweff") { const n = Math.round(+$("indEffBack").value) || 2; d.src = +$("indSwSrc").value; d.back = Math.max(2, n + (n % 2)); if ($("indSwGnd").value) { d.gnd = +$("indSwGnd").value; } }
   if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
