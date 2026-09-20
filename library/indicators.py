@@ -732,7 +732,7 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
     return out, fills
 
 
-def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None):
+def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None, real=None):
     """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (side +1 = the long
     taken while the state is +1, side -1 = the short while it is -1; the bidirectional reader). The stop is LIVE FROM
     THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the running HIGH
@@ -801,6 +801,12 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
         o = opens[i] if opens is not None and opens[i] is not None else p
         x = (lows[i] if lows is not None and lows[i] is not None else p) if sgn > 0 else (highs[i] if highs is not None and highs[i] is not None else p)   # the adverse extreme of the bar
         fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)   # the favourable extreme of the bar
+        so, sx, sfav = o, x, fav
+        if real is not None:
+            ro, rh, rl = real[0][i], real[1][i], real[2][i]
+            so = ro if ro is not None else o
+            sx = ((rl if rl is not None else x) if sgn > 0 else (rh if rh is not None else x))
+            sfav = ((rh if rh is not None else fav) if sgn > 0 else (rl if rl is not None else fav))
         if i in rule_fills:
             rest = None; armed = False                             # a turn: the resting re-entry (and a pending break order) is cancelled - the reader waits for a turn entry again
         if inpos:
@@ -810,9 +816,9 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     cands.append((p, "time"))                      # time: leaves at the close
             elif lvl is not None:
                 stopA[i] = lvl                                     # the level in force during this bar
-                if beyond(o, lvl):
-                    cands.append((o, "stop"))                      # opened through the stop: filled at the open
-                elif beyond(x, lvl):
+                if beyond(so, lvl):
+                    cands.append((so, "stop"))                     # opened through the stop: filled at the open
+                elif beyond(sx, lvl):
                     cands.append((lvl, "stop"))                    # traded at the stop: filled at the level
             if r != side:
                 cands.append((rule_fills.get(i, p), "signal"))     # the rule's own exit, at its resting level (or the close for a rule without one)
@@ -822,6 +828,8 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             if cands:
                 px = max(cd[0] for cd in cands) if sgn > 0 else min(cd[0] for cd in cands)   # the level reached first: the higher on the way down, the lower on the way up
                 why = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px)
+                if real is not None and any(cd[1] == "stop" for cd in cands):   # in the closes view every other exit is decided AT THE CLOSE; a stop that triggers during the day came first
+                    px, why = next(cd for cd in cands if cd[1] == "stop")
                 inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
                 lost = (px - entry_px) * sgn <= 0                  # the trade's result: a trade that did not pay counts as a loss
                 if reenter and why == "stop":
@@ -831,7 +839,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                         prev_buy = entry_px if lost else None
                         rest = (max(px, entry_px) if sgn > 0 else min(px, entry_px))
                 continue
-            ext = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
+            ext = sfav if real is not None else ((highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p))
             if (ext > best) if sgn > 0 else (ext < best):
                 best = ext
             if kind == "trail":
@@ -1389,6 +1397,7 @@ def _swing_family(name, ps, cands):
     q = _swing_parse(name)
     k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
     unit = _swing_unit(q["sunit"], H, L, cl)
+    real_hl = hasHL; ropens = [c.get("o") for c in cands]
     Hr, Lr = H, L
     if q["basis"] == "cl":                                       # THE SWINGS FOLLOW THE VIEW: closes only - pivots from closes, events judged on the close, fills at the close (the closes-only path a group average already takes)
         hasHL = False; H = cl; L = cl
@@ -1514,7 +1523,7 @@ def _swing_family(name, ps, cands):
         dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
         stopA = [None] * len(cl)
         for sd in sides:                                          # the stop applies per side; the sides never hold at once
-            p_, sa, fl, ra = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref)
+            p_, sa, fl, ra = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref)
             for i in range(len(cl)):
                 if p_[i]:
                     pos[i] = p_[i]
@@ -2612,6 +2621,23 @@ def _selftest():
     chk("the floor: a re-entry after a loss never risks more than back down to the losing buy price - its stop sits at that price when the ordinary stop would be lower; a re-entry after a win has no floor (the case above)",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_fq["rects"]] == [(1, 3, 110, 109.45, "stop", None), (4, 5, 110.4, 110, "stop", True)] and abs(r_fq["cols"]["stop"][4] - 110) < 1e-9 and abs(r_fq["cols"]["stop"][5] - 110) < 1e-9,
         str(r_fq["rects"]) + str(r_fq["cols"]["stop"]))
+    # during the day (the closes-only stop had held); a bar that OPENS at 103 fills at the open; a wicks reader on the same tape is the twin that always did this
+    ib = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 105, "h": 111.5, "l": 104.9, "c": 111}, {"o": 112, "h": 122, "l": 104, "c": 121}, {"o": 121, "h": 122, "l": 119, "c": 120}]
+    ig = ib[:2] + [{"o": 103, "h": 122, "l": 102, "c": 121}, ib[3]]
+    r_ib = _swing_family("swturnclfixedpct", [10, 5], ib); r_ig = _swing_family("swturnclfixedpct", [10, 5], ig)
+    chk("stops the IBKR way in the closes view: the turn is read on closes and filled at the close (111), the stop is a resting order on the real bar - filled at 105.45 when the low reaches it though the close is 121, at the open 103 when the bar opens through it",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ib["rects"]] == [(1, 2, 111, 105.45, "stop")] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ig["rects"]] == [(1, 2, 111, 103, "stop")], str(r_ib["rects"]) + str(r_ig["rects"]))
+    it = ib[:2] + [{"o": 112, "h": 130, "l": 111, "c": 112}, {"o": 113, "h": 114, "l": 112.5, "c": 113}]
+    r_it = _swing_family("swturncltrailpct", [10, 5], it)
+    chk("the trail follows the REAL high in the closes view, as IBKR's does: bar 2 runs to 130 and closes 112 - the trail stands at 123.5, and bar 3, opening at 113, is filled at its open",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_it["rects"]] == [(1, 3, 111, 113, "stop")] and abs(r_it["cols"]["stop"][3] - 123.5) < 1e-9, str(r_it["rects"]) + str(r_it["cols"]["stop"]))
+    iy = ib[:2] + [{"o": 120, "h": 121, "l": 119, "c": 121}, {"o": 120, "h": 120.5, "l": 104, "c": 108}]
+    r_iy = _swing_family("swturnclfixedpct", [10, 5], iy)
+    chk("a stop that triggers during the day comes before anything decided at that day's close: bar 3 dips to 104 (the stop 105.45) and its close 108 confirms the down-turn - out at the stop, not at the close",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_iy["rects"]] == [(1, 3, 111, 105.45, "stop")], str(r_iy["rects"]))
+    co2 = [{"c": v} for v in [100, 111, 112, 104.5, 105]]   # the high 112 needs 100.8 to confirm, so the 104.5 close breaks only the stop (105.45). (My first tape fell to 104 from 121: that close also confirmed the down-turn, and at one price the rule's own exit is the one named - the expectation was wrong, the code stood)
+    chk("a series with no real bars (a group average) keeps its closes-only stop: nothing to rest an order on - out at the close that broke it",
+        [(x["a"], x["b"], x["p1"], x["why"]) for x in _swing_family("swturnfixedpct", [10, 5], co2)["rects"]][:1] == [(1, 3, 104.5, "stop")], str(_swing_family("swturnfixedpct", [10, 5], co2)["rects"]))
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
     chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
