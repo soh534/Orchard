@@ -359,6 +359,41 @@ class RVWAP:
         return self.sd / self.sw
 
 
+class CHOP:
+    """THE CHOPPINESS INDEX (E. W. Dreiss; TradingView's built-in CHOP): over the last n bars,
+    100 * log10(sum of the true ranges / (highest high - lowest low)) / log10(n). The ground covered bar by bar against the box
+    the bars ended up in: 100 = all movement, no progress (a range); toward 0 = a straight line. TR = max(h-l, |h-pc|, |pc-l|),
+    the first bar's TR = h-l; a closes-only bar uses its close as its range. None until n bars are in, and while the box is flat."""
+    def __init__(self, n):
+        self.n, self.pc, self.q = max(2, n), None, []
+
+    def copy(self):
+        o = CHOP(self.n); o.pc, o.q = self.pc, list(self.q); return o
+
+    def step(self, bar):
+        import math
+        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
+        if h is None:
+            h = c
+        if l is None:
+            l = c
+        if h is None or l is None:
+            return None
+        pc = self.pc
+        tr = (h - l) if pc is None else max(h - l, abs(h - pc), abs(pc - l))
+        if c is not None:
+            self.pc = c
+        self.q.append((tr, h, l))
+        if len(self.q) > self.n:
+            self.q.pop(0)
+        if len(self.q) < self.n:
+            return None
+        box = max(v[1] for v in self.q) - min(v[2] for v in self.q); ground = sum(v[0] for v in self.q)
+        if box <= 0 or ground <= 0:
+            return None
+        return 100.0 * math.log10(ground / box) / math.log10(self.n)
+
+
 class CMF:
     """Chaikin Money Flow over N candles: Σ(mfm·v)/Σv, mfm = ((c−l)−(h−c))/(h−l) from the candle's own
     h/l/c/v (the browser's cmfSeries): only VALID bars (h>l, v>0) enter the window; the window drops
@@ -2003,6 +2038,7 @@ REGISTRY = {
     "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
     "vwap":  (lambda ps: VWAP(), "bar", None),
     "rvwap": (lambda ps: RVWAP(), "bar", None),
+    "chop":  (lambda ps: CHOP(int(ps[0])), "bar", None),
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
     "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist")),
@@ -2474,6 +2510,13 @@ def _selftest():
     v = _run("rvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
     chk("range VWAP: running Σ(vw·v)/Σv; a zero-volume bar keeps the running value", v == [10.0, 17.5, 17.5], str(v))
     b1 = {"h": 12, "l": 8, "c": 11, "v": 2}; b2 = {"h": 12, "l": 8, "c": 9, "v": 2}; bad = {"h": 10, "l": 10, "c": 10, "v": 5}   # mfm ±0.5, v 2 -> m ±1; `bad` (h==l) never enters
+    cb = lambda x: {"h": x, "l": x, "c": x}
+    v = _run("chop:4b", [cb(x) for x in (10, 11, 10, 11, 10, 11, 12, 13, 14)])
+    chk("choppiness: a pure back-and-forth reads 100 (four bars of ground 1 each inside a box of 1), half way out of it reads 50, a straight run reads 100*log10(4/3)/log10(4) = 20.8 (four steps of ground inside a box of three), None until the window is full",
+        v[:3] == [None, None, None] and abs(v[4] - 100.0) < 1e-9 and abs(v[5] - 100.0) < 1e-9 and abs(v[8] - 100.0 * math.log10(4 / 3) / math.log10(4)) < 1e-9 and abs(v[6] - 50.0) < 1e-9 and v[8] == v[7] < v[6] < v[5], str(v))
+    v = _run("chop:3b", [{"h": 12, "l": 8, "c": 10}, {"h": 13, "l": 9, "c": 12}, {"h": 15, "l": 11, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}])
+    chk("choppiness on real ranges: three bars of true range 4 in a box 15-8 = 100*log10(12/7)/log10(3); a flat box (nothing moved for the whole window) is None, not a division by zero",
+        abs(v[2] - 100.0 * math.log10(12 / 7) / math.log10(3)) < 1e-9 and v[5] is None, str(v))
     v = _run("cmf:2b", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
     chk("CMF: valid bars only, index-aged window, min(N,5) valid needed", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] is None, str(v))
     v = _run("cmffine:2b", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])

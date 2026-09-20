@@ -2287,6 +2287,27 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("choppiness index: choosing it sets the window to 14; the chip reads choppiness 14; the server's value equals 100 x log10(sum of true ranges / (highest high - lowest low)) / log10(14) from the candles; the pane carries the 38.2 and 61.8 lines", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indPeriod").value = "7";
+      $("indType").value = "chop"; $("indType").dispatchEvent(new Event("change"));
+      const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "window" && $("indPeriod").style.display !== "none";
+      $("indUnit").value = "b"; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "chop"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const k = c.candles, t = k.length - 1; let ground = 0, hi = -Infinity, lo = Infinity;
+      for (let i = t - 13; i <= t; i++) { const pc = k[i - 1].c; ground += Math.max(k[i].h - k[i].l, Math.abs(k[i].h - pc), Math.abs(pc - k[i].l)); hi = Math.max(hi, k[i].h); lo = Math.min(lo, k[i].l); }
+      const want = 100 * Math.log10(ground / (hi - lo)) / Math.log10(14), got = r.cols[spec], vals = got.filter(v => v != null);
+      const math = Math.abs(got[t] - want) < 1e-6 && got[12] == null && got[13] != null && vals.every(v => v > 0 && v <= 100 + 1e-9);
+      ok = opened && !!d && spec === "chop:14b" && indLabel(d) === "choppiness 14" && IND_SERVER.chop === "pane" && math;
+      note = "opens at window 14=" + opened + ", chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + ", last bar " + got[t].toFixed(2) + " vs the candles' own " + want.toFixed(2) + ", every value in (0, 100]: " + math;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "choppiness index: choosing it sets the window to 14; the chip reads choppiness 14; the server's value equals 100 x log10(sum of true ranges / (highest high - lowest low)) / log10(14) from the candles; the pane carries the 38.2 and 61.8 lines", note);
+  });
+
   // close; checked against the candles' own closes, the entry bar's close never read.
   await step("swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills at or above the band known at the previous close, a refused break stays armed at the band's edge, refusals are hollow", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, bbWas = $("indBB").checked;
