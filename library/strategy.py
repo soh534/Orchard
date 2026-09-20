@@ -924,8 +924,22 @@ def _reader_spec(spec):
         return False
 
 
+SIGNAL_SIDES = ("long", "both", "short")
+
+
+def _signal_side(v, side):
+    """THE SIGNAL TEST'S SIDE: the position a zero-centred value asks for - +1 long, -1 short, 0 flat.
+    long = long above zero, flat at or below; short = short below zero, flat at or above; both = long above, short below."""
+    if v is None or v == 0:
+        return 0
+    if v > 0:
+        return 1 if side in ("long", "both") else 0
+    return -1 if side in ("short", "both") else 0
+
+
 def prep_signal(cfg, U):
-    """The Signal test: long the ticker while the chip's series is > 0. The series is the SERVER's own
+    """The Signal test: the ticker long while the chip's series is > 0 and / or short while it is < 0, as cfg.side says (long | both |
+    short - _signal_side; a swing reader carries its own side and cfg.side is not read for it). The series is the SERVER's own
     indicator (viz/indicators.py, the same spec the chart draws) over the ticker's daily candles — the
     chart's series (what the user sees): raw, or under the chart's own-moves lens when cfg.own names one
     (candles.candles(own=) — "the signal reads what the chart shows"; the P&L still prices the REAL stock).
@@ -940,6 +954,9 @@ def prep_signal(cfg, U):
     vals = r["cols"].get(col)
     if vals is None:
         raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")
+    side = "both" if _reader_spec(spec) else cfg.get("side")     # a reader's series already IS its position, its side chosen on the chip
+    if side not in SIGNAL_SIDES:
+        raise ValueError(f"signal side {side!r} not in {SIGNAL_SIDES}")
     dayfills = None
     if _reader_spec(spec):
         dayfills = {}                                 # THE DAY'S FILLS of the reader, from its rects in time order: an "in" at each rect's start, an "out" at its end (the same day for a one-bar trade), with the side
@@ -957,8 +974,8 @@ def prep_signal(cfg, U):
             continue
         sig[c["di"]] = v
     def decide(i):                                    # the reader's POSITION (2026-09-14): +1 = the name long, -1 = the name short (a one-name book with weight -1), 0 = cash
-        v = sig[i] if 0 <= i < N else None
-        return CASH if (v is None or v == 0) else (tk if v > 0 else {tk: -1.0})
+        p = _signal_side(sig[i] if 0 <= i < N else None, side)
+        return CASH if p == 0 else (tk if p > 0 else {tk: -1.0})
     return Decide(decide, dayfills=dayfills)
 
 
@@ -1284,6 +1301,8 @@ def _selftest():
     near = lambda a2, b2: abs(a2 - b2) < 1e-9
     # A: a fixed 7 % stop from the entry fill (100 -> 93); the entry is at the close (fill_close) so nothing follows it that day; day 4 lows to 90 with the open above the stop: filled AT 93 ON day 4 - the book is flat at day 4's close, the equity steps 110 -> 93 (no phantom 120), the leg says stop; the strategy still wants the name, so it re-enters the next day (cool 0) and leaves by its own rule at day 7's close
     btA = run_(strat(days({2, 3, 4, 5, 6})), s="f7")
+    chk("the signal test's side: long = long above zero and flat below, short = short below zero and flat above, both = long above and short below; zero and a missing value are flat on every side",
+        [[_signal_side(v, sd) for v in (2.5, -0.1, 0, None)] for sd in SIGNAL_SIDES] == [[1, 0, 0, 0], [1, -1, 0, 0], [0, -1, 0, 0]], str([[_signal_side(v, sd) for v in (2.5, -0.1, 0, None)] for sd in SIGNAL_SIDES]))
     chk("stop: fills on its own day at the level, the leg says stop, the book is flat that day", L(btA) == [(2, 4, 100, 93, "stop"), (5, 7, 100, 108, "signal")] and btA["held"][4] == CASH and btA["exit"]["stops"] == 1, L(btA))
     chk("stop: the equity steps to the fill, never through the close the position did not see", near(btA["eq"][3], 1.1) and near(btA["eq"][4], 1.1 * 93 / 110) and near(btA["eq"][5], 1.1 * 93 / 110) and near(btA["eq"][7], 1.1 * 93 / 110 * 1.08), btA["eq"][:8])
     ledA = ledger(U, btA)
@@ -1369,7 +1388,7 @@ def _selftest():
         STRATEGIES.pop(k, None)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the trade layer's one record, the stop live from the fill - %d checks" % 28)
+    print("strategy selftest OK: the trade layer's one record, the stop live from the fill - %d checks" % 29)
 
 
 if __name__ == "__main__":

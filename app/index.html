@@ -499,7 +499,8 @@
       <span id="indSwSrcLbl" style="font-size:11px;color:#6b7480;display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings chip it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indSwGndLbl" style="font-size:11px;color:#6b7480;display:none">ground from</span><select id="indSwGnd" style="font-size:11px;display:none" title="THE GROUND FROM A FINER ZIGZAG (2026-09-20): the span still starts at the chosen chip's pivot N back, but the ground covered is walked along THIS swings chip's zigzag across that span. A range at the big scale reads near 0 and stays there, because the small swings cover ground while the price goes nowhere. 'the same chip' = the plain measure."></select><span id="indEffBackLbl" style="font-size:11px;color:#6b7480;display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <button id="indAdd">+ add</button>
     </span>
-    <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: go long while the chosen indicator is > 0, flat when ≤ 0 — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
+    <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: the chosen indicator against zero - which way it trades is the side box beside it (a swing reader brings its own side) — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
+    <select id="sigSide" style="display:none;font-size:11px" title="THE SIDE of the Signal test (the same three as a swing reader's): long = long while the signal is above zero, flat below; bidirectional = long above zero, short below; short = short while it is below zero, flat above. Not shown for a swing reader: its side is chosen on its own chip."><option value="long">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
     <select id="sigExec" style="display:none;font-size:11px" title="When the Signal test fills. 'next open' = decide on today's close, fill at tomorrow's open (no lookahead, t+1). 'this close' = act the moment the signal fires, fill at today's close (assumes a market-on-close order; mild same-bar lookahead)."><option value="open">@ next open</option><option value="close">@ this close</option></select>
    </div>
   </div>
@@ -1027,8 +1028,8 @@ const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252]
 function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N (a knob the server reads from the request)
 let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
-  (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1, own) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
-    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
+  (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
+    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); });
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
@@ -1041,18 +1042,18 @@ function signalCol(d, spec) {                       // the served column the Sig
   return base + "~d".repeat(nd) + suf;
 }
 function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn"); }   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
-function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; }
+function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; $("sigSide").style.display = $("sigExec").style.display; $("sigSide").value = signalSide; }   // the side and the fill are the TEST's choices: conjured only for a chip that brings neither (a swing reader brings both)
 function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the visible bar range for window-relative chips
   const d = activeInds.find(x => x.id === signalIndId), tk = _sigStock;   // the test's own stock (setSigStock), never the chart's pin
   if (!tk || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
   const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b);
-  return { tk, spec, col: signalCol(d, spec), ex: sigIsReader(d) ? "close" : signalExec,   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
+  return { tk, spec, col: signalCol(d, spec), side: sigIsReader(d) ? "" : signalSide, ex: sigIsReader(d) ? "close" : signalExec,   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
            own: chartOwn(tk) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
 }
 function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
   const sc = sk === "signal" ? signalCfg() : null;
   return [sk, W, a, b, MOM_N(), $("momVol").checked ? 1 : 0, $("exitStop").value, +$("exitTime").value || 0, +$("exitCool").value || 0,
-          sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null, sc ? sc.own : null];
+          sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null, sc ? sc.own : null, sc ? sc.side : ""];
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
   const st = STRATEGIES[sk]; if (!st || !st.warmup) { return 0; }
@@ -1093,7 +1094,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     _line1 = `<div><span class="muted">Signal test</span> &middot; <b>${_sigStock || "(click a stock)"}</b> &middot; ` +   // the test's own stock (setSigStock); without one the line says what to do
       `<span class="muted">${sd ? indLabel(sd) : "(pick a signal)"}</span> &middot; ` +
       (h === CASH ? '<span class="muted">flat</span>' : (h && typeof h === "object" && Object.values(h).some(w => w < 0)) ? '<span style="color:#f0455a">short</span>' : '<span style="color:#13c08a">long</span>') +   // the book at the window's end: a reader may be short (2026-09-14)
-      ` <span class="muted">${sigIsReader(sd) ? "@ its own fills" : "@" + (signalExec === "close" ? "close" : "open")}</span></div>`;
+      ` <span class="muted">${sigIsReader(sd) ? "@ its own fills" : "@" + (signalExec === "close" ? "close" : "open") + " &middot; " + (signalSide === "both" ? "bidirectional" : signalSide + " only")}</span></div>`;
   } else if (_basket) {                        // self-label: "12-1 momentum basket · N names · M% invested" (or CASH before the first rebalance)
     const inv = (typeof h === "object" && h) ? Object.values(h).reduce((s, w) => s + w, 0) : 0;
     _line1 = `<div><span class="muted">${STRATEGIES[_sk].label}</span> &middot; ` +
@@ -1363,6 +1364,7 @@ let SUBSECTORS = {}, SUBSEC_OF = {};              // curated subsector peer grou
 let activeInds = [], _indColorI = 0, _indSeq = 0;   // user-added indicators (nothing by default); _indSeq = stable ids so derivatives can reference a source
 let signalIndId = null, _sigStock = null, _shownStock = null, _benchLabel = "SPY";   // "Signal test": which indicator drives buy/sell, THE TEST'S OWN STOCK (set by setSigStock alone: from the chart when the test starts, moved by a pin while it runs, cleared when it ends), the stock the chart shows, chart benchmark label
 function setSigStock(tk) { if (tk !== _sigStock) { _sigStock = tk || null; _stockKey = ""; } }   // THE ONE WRITER of the Signal test's stock (2026-09-14): the test is "this rule on this stock" and the stock is the test's own state, never read off the chart's pin at request time
+let signalSide = "long";
 let signalExec = "open";   // when the Signal test fills: "open" = next-day open (lookahead-free, t+1); "close" = same-day close (acts the moment the signal fires; assumes a market-on-close order)
 const IND_COLORS = ["#ffb454", "#7ad1ff", "#c08cff", "#5dd56f", "#ff7ac8", "#ffd24a", "#2dd4bf", "#ff6b6b", "#a3e635", "#93a7ff"];   // 10 hues, spaced for a dark background
 function pickIndColor() {                          // first color NOT worn by an active chip — the old blind ++ cycle handed the 7th chip the 1st chip's color, and removals never freed one
@@ -1385,7 +1387,7 @@ function pickIndColor() {                          // first color NOT worn by an
 // either. Consumers keep reading the map synchronously; ensure() is idempotent per key.
 function lazyStore(urlOf, land, onLand, opts) {
   const useProg = !!(opts && opts.progress);   // opt-in: send a job id, poll /progress while in flight, fill the entry's .prog so a slow fetch shows a REAL bar (not a fake sweep) — the candle / indicator / profile stores' cold minute-month fetches
-  const st = { map: {}, seq: 0 };
+  const st = { map: {}, seq: 0, url: urlOf };   // url: the request an argument list makes, for the suite and the console
   st.key = (...args) => args.map(x => x == null ? "" : x).join("|").replace(/\|+$/, "");   // the entry's address: absent TRAILING slots do not change it (ensure(tk, res) and ensure(tk, res, undefined, undefined, undefined, undefined) name the same series — a slot only counts once something rides in it)
   const settle = (key, val, args) => {
     const old = st.map[key];
@@ -3297,6 +3299,10 @@ $("sigPick").addEventListener("change", () => {                               //
     sigExecShow(); _stockKey = ""; render();
   }
 });
+$("sigSide").addEventListener("change", () => {                              // the Signal test's side: long / bidirectional / short
+  signalSide = $("sigSide").value;
+  _stockKey = ""; render(); queueSave();
+});
 $("sigExec").addEventListener("change", () => {                              // switch the Signal test between next-open and this-close fills
   signalExec = $("sigExec").value;
   _stockKey = ""; render();
@@ -3826,7 +3832,7 @@ function saveView() {
   const v = { _at: Date.now() };
   _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
   v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
@@ -3885,6 +3891,7 @@ function loadView() {
   if ("_sigStock" in v) { _sigStock = v._sigStock || null; }   // the test's own stock rides with the layout (the writer is bypassed here on purpose: a restore is not an event)
   else if (v.strategy === "signal" && v.selectedTicker) { _sigStock = v.selectedTicker; }   // a layout saved before the test had a stock of its own (2026-09-14): its stock was the pin then - the one-time reading of the old format
   if ("signalExec" in v) { signalExec = v.signalExec; }
+  if ("signalSide" in v) { signalSide = v.signalSide; }
   if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
   if (v._dockSizes && typeof v._dockSizes === "object") {
     if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }

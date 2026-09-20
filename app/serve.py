@@ -764,7 +764,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ds = dataset_query._load()
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
                        "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1", "exitStop": g1("exitStop", ""), "exitTime": int(g1("exitTime", "0") or 0), "exitCool": int(g1("exitCool", "0") or 0),
-                       "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"),
+                       "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None,
                        "own": g1("own") or None}                                                        # the Signal test's chip is computed over the chart's series: raw, or its own-moves lens
                 _eng.ensure_registry()

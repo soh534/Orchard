@@ -2452,9 +2452,15 @@
       const md = { key: "macd", id: _indSeq++, color: pickIndColor(), mode: "classic" };
       activeInds.push(rd, md); renderChips();
       signalIndId = rd.id; sigExecShow(); const cfgR = signalCfg(); const hiddenR = $("sigExec").style.display === "none";
+      const sideHidR = $("sigSide").style.display === "none" && cfgR && cfgR.side === "";
       signalIndId = md.id; sigExecShow(); const cfgM = signalCfg(); const shownM = $("sigExec").style.display !== "none";
-      ok = hiddenR && cfgR && cfgR.ex === "close" && /^swturnwigtrailwig:2,2b/.test(cfgR.spec) && shownM && cfgM && cfgM.ex === signalExec;
-      note = "reader: box hidden=" + hiddenR + ", ex=" + (cfgR && cfgR.ex) + ", spec " + (cfgR && cfgR.spec) + " \u00b7 MACD: box shown=" + shownM + ", ex=" + (cfgM && cfgM.ex);
+      const sideWas = signalSide, sideShown = $("sigSide").style.display !== "none" && $("sigSide").value === signalSide && cfgM && cfgM.side === signalSide;
+      const sides = ["short", "both", "long"].map(v => { signalSide = v; const c = signalCfg(); return c && c.side === v && _btS.url(...btArgs("signal", 21, 0, 10)).includes("&side=" + v); });
+      signalSide = sideWas;
+      ok = hiddenR && cfgR && cfgR.ex === "close" && /^swturnwigtrailwig:2,2b/.test(cfgR.spec) && shownM && cfgM && cfgM.ex === signalExec && sideHidR && sideShown && sides.every(Boolean);
+      note = "side: hidden for the reader=" + sideHidR + ", shown for MACD=" + sideShown + ", each side reaches the request=" + sides.join("/") + " | ";
+      const note0 = note;
+      note = note0 + "reader: box hidden=" + hiddenR + ", ex=" + (cfgR && cfgR.ex) + ", spec " + (cfgR && cfgR.spec) + " \u00b7 MACD: box shown=" + shownM + ", ex=" + (cfgM && cfgM.ex);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas; sigExecShow(); renderChips(); _stockKey = ""; paint(); }
     log(ok, "signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", note);
