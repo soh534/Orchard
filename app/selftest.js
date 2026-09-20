@@ -2287,6 +2287,30 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("sit out after a loss: a checkbox for both readers, not for an EMA; the spec ends in sit and the chip says so; the served real and watched trades together are the plain reader's own, the split follows the rule (after a real loss watch; a watched winner puts the next one back); watched trades draw as dashed boxes outside the strip", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, sitWas = $("indSit").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForEma = $("indSitLbl").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indSitLbl").style.display !== "none";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indSit").checked = true; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", plain = spec.replace("sit:", ":");
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain)).then(x => x.json());
+      const real = r.rects[spec] || [], ghosts = (r.ghosts || {})[spec] || [], all = (r.rects[plain] || []), k = x => x.a + "|" + x.b + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6);
+      const same = [...real, ...ghosts].sort((x, y) => x.a - y.a || x.b - y.b).map(k).join(",") === all.map(k).join(",");
+      const gset = new Set(ghosts.map(k)); let watching = false, rule = true;
+      for (const x of all) { if (gset.has(k(x)) !== watching) { rule = false; } watching = !(x.pct > 0); }
+      const noPlainGhosts = !((r.ghosts || {})[plain] || []).length;
+      ok = hiddenForEma && shownForTurn && !!d && d.sit === true && /sit:2b$/.test(spec) && indLabel(d).endsWith("sits out after a loss") && same && rule && ghosts.length > 0 && real.length > 0 && noPlainGhosts && ghosts.every(x => x.watched === true);
+      note = "checkbox hidden for EMA=" + hiddenForEma + ", shown for the turn=" + shownForTurn + ", spec " + spec + ", chip '" + (d ? indLabel(d) : "?") + "' | AAPL: " + real.length + " real + " + ghosts.length + " watched = the plain reader's " + all.length + ": " + same + ", the split follows the rule: " + rule;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indSit").checked = sitWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "sit out after a loss: a checkbox for both readers, not for an EMA; the spec ends in sit and the chip says so; the served real and watched trades together are the plain reader's own, the split follows the rule; watched trades draw as dashed boxes outside the strip", note);
+  });
+
   await step("choppiness index: choosing it sets the window to 14; the chip reads choppiness 14; the server's value equals 100 x log10(sum of true ranges / (highest high - lowest low)) / log10(14) from the candles; the pane carries the 38.2 and 61.8 lines", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";

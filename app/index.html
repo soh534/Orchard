@@ -493,6 +493,7 @@
       <label id="indSmELbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE SMALL SWING TIMES THE ENTRY: the big turn (or break) gives the direction, the small turn gives the entry. The reader's event does not buy at once: the entry stays armed until the reader's next event and fills at the next small turn its way - a resting order at the small swing's confirmation level (the dotted resting-entry line), there only while the small swing is running the other way. The waiting event draws hollow."><input type="checkbox" id="indSmE"> times the entry</label>
       <label id="indSmRLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE SMALL SWING GUARDS THE RE-ENTRY: a resting re-entry lives only while the small swing's leg, as known at the previous close, runs with your side. The big swing's own rule stays in force beside it - this one simply hears the turn weeks earlier."><input type="checkbox" id="indSmR"> guards the re-entry</label>
       <label id="indAlbLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="AFTER A LOSS, ENTER ONLY ON A BREAK: while things go well the reader enters as usual. After a trade on a side that did not pay (break-even counts), that side's next entry must be an actual break - a long through the last confirmed swing high, a short through the last confirmed low, as known at the previous close. A turn is then not enough: it draws hollow and an order rests at that level (the dotted resting-entry line) until the reader's next event. A losing stop-out places no re-entry at the stop-out price - the same break order rests instead. The first winning trade returns the side to normal. For the swing break, whose entries are breaks already, only the re-entry changes."><input type="checkbox" id="indAlb"> after a loss, enter only on a break</label>
+      <label id="indSitLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="SIT OUT AFTER A LOSS: after a real trade that did not pay (break-even counts) the reader only WATCHES - its next trades are followed exactly as they would have run, but not taken. The first watched trade that would have paid puts it back: the trade after that one is real again. Watched trades draw as dashed empty boxes labelled 'watched', their marks hollow; the strip, its total and the Signal test count only the real trades."><input type="checkbox" id="indSit"> sit out after a loss</label>
       <span id="indSideLbl" style="font-size:11px;color:#6b7480;display:none">side</span><select id="indSide" style="display:none" title="THE SIDE of a swing reader: long = in after an up-turn, flat after a down-turn; bidirectional = long after an up-turn, short after a down-turn, one stop-and-reverse order at each turn; short = the mirror of long. A stop on a short sits above and trails the trough close."><option value="">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
@@ -1467,7 +1468,7 @@ const _candleS = lazyStore(                           // THE candle source: dail
   { progress: true });
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, own, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
-  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
+  d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
 const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b"], ["showSetup", () => "setup:b"], ["showAbsorb", () => "absorb:b"], ["showWallSig", () => "wallsig:b"], ["showWallSig2", () => "wallrev:b"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon:b"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
@@ -1638,6 +1639,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id, hollow: !!m.hollow, lvl: m.lvl, note: m.note }); }
       for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
+      for (const tr of (S.ghosts || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, watched: true }); }
+      if (meta.sit) { lines.push({ name: "dashed boxes: watched after a loss, not taken (" + (meta.sitWatched || 0) + ")", arr: [], color: d.color, quiet: false }); }
       continue;
     }
     if (d.key === "nvwap") {                         // net $VWAP anchored at birth: the SERVER's running value AT the window's right edge, drawn as one horizontal line over the window (its meaning: the average cost of everything ever traded, as of the viewing edge)
@@ -1954,8 +1957,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
-      .attr("fill", isShort ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", 0.52)
-      .attr("stroke", tc).attr("stroke-width", 1).attr("stroke-opacity", 0.4).attr("stroke-dasharray", tr.why === "open" ? "4,3" : null);
+      .attr("class", tr.watched ? "twatched" : null).attr("fill", tr.watched ? "none" : isShort ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", tr.watched ? 0.9 : 0.52)
+      .attr("stroke", tc).attr("stroke-width", tr.watched ? 1.2 : 1).attr("stroke-opacity", tr.watched ? 0.85 : 0.4).attr("stroke-dasharray", tr.watched ? "2,3" : tr.why === "open" ? "4,3" : null);   // a WATCHED trade (sit out after a loss): an empty dotted box in its would-be colour
   } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
     const [p0, p1] = opts.pinSpan, a2 = Math.max(a, p0), b2 = Math.min(b, p1);
@@ -1971,7 +1974,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const groups = new Map();
     for (const tr of opts.trades) {
       const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
-      if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
+      if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched) { continue; }   // a watched trade was not taken: no band, no part in the total
       const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, key = tr.ind != null ? "chip" + tr.ind : "strategy";
       if (!groups.has(key)) { groups.set(key, []); }
       groups.get(key).push({ a2, b2, pct });
@@ -2118,7 +2121,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
     const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, gain = pct >= 0;   // real-price % when the path supplied it (own-moves charts)
-    const parts = [(tr.re ? "re-entry · " : tr.brk ? "break · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
+    const parts = [(tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
     if (tr.cl != null && tr.cl >= 0.05) { parts.push("cost −" + tr.cl.toFixed(1) + "%"); }
     const rw = x(b2) - x(a2), est = s2 => s2.length * 5.8 + 8, one = parts.join(" · ");
@@ -2385,7 +2388,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
         if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null) { continue; }
         const tp = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100;
-        html += `<br><span style="color:${tp >= 0 ? "#13c08a" : "#f0455a"}">${tr.re ? "re-entry " : tr.brk ? "break after a loss " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
+        html += `<br><span style="color:${tp >= 0 ? "#13c08a" : "#f0455a"}">${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
           + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
           + (tr.cl != null && tr.cl >= 0.05 ? ` · cost −${tr.cl.toFixed(1)}%` : "")
           + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? ` · ${tr.members} names at the close` : "") + `</span>`;
@@ -2418,8 +2421,9 @@ function swStopLbl(d) {
 }
 function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
 function swBasis() { return $("viewMode").value === "line" ? "cl" : ""; }
-function swSpecName(d) { return d.key + (d.side || "") + swBasis() + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : ""); }
+function swSpecName(d) { return d.key + (d.side || "") + swBasis() + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : "") + (d.sit ? "sit" : ""); }
 function swTrendLbl(d) { return d.trend ? (d.side === "short" ? " \u00b7 lower high" : d.side === "both" ? " \u00b7 higher low, lower high" : " \u00b7 higher low") : ""; }
+function swSitLbl(d) { return d.sit ? " \u00b7 sits out after a loss" : ""; }
 function swAlbLbl(d) { return d.alb ? " \u00b7 after a loss, only a break" : ""; }
 function swSmallLbl(d) { return d.small ? " \u00b7 small swing " + d.small.k + swUnitTxt(d.unit) + " " + [d.small.e ? "times the entry" : "", d.small.r ? "guards the re-entry" : ""].filter(Boolean).join(", ") : ""; }
 function swRngLbl(d) { return d.rng ? " \u00b7 skip ranges " + d.rng.m + "\u00d7 the last " + d.rng.n + " legs" : ""; }
@@ -2449,8 +2453,8 @@ function indLabel(d) {                            // chip + pane label
   }
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
   if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
-  if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
-  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
+  if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
+  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
   if (d.key === "chop") { return "choppiness " + d.period + (d.unit === "d" ? "d" : ""); }
   if (d.key === "boll") { return "Bollinger " + d.period + (d.unit === "d" ? "d" : "") + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
@@ -3200,6 +3204,7 @@ $("indAdd").addEventListener("click", () => {
     else if (st === "swing") { d.stop = { kind: "swing" }; }
     else if (st === "time") { d.stop = { kind: "time", bars: Math.max(1, Math.round(+$("indStopBars").value || 10)) }; }
     if (d.stop && d.stop.kind !== "time" && $("indReenter").checked) { d.reenter = true; }
+    if ($("indSit").checked) { d.sit = true; }
     if ($("indAlb").checked) { d.alb = true; }
     if ($("indSm").checked && !d.autoK) { const sk = +$("indSmK").value, se = $("indSmE").checked, sr = $("indSmR").checked && !!d.reenter; if (se || sr) { d.small = { k: sk > 0 ? Math.round(sk * 100) / 100 : 1, e: se, r: sr }; } }   // THE SMALL SWING: its size and which of its two rules are on; a small swing with no rule changes no trade and is not recorded   // RE-ENTRY: after a stop-out, a resting entry at the stop-out price until the next turn
     if (!activeInds.some(x => x.key === "swings" && (x.unit || "pct") === (d.unit || "pct") && x.period === d.period)) { const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period }; if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } activeInds.push(sd); }
@@ -3218,6 +3223,7 @@ function swingStopCtl() {
   $("indSmK").style.display = $("indSmULbl").style.display = smOn ? "" : "none"; $("indSmULbl").textContent = uTxt + " :";
   $("indSmELbl").style.display = smOn ? "flex" : "none";
   $("indSmRLbl").style.display = (smOn && $("indReenter").checked && $("indReenterLbl").style.display !== "none") ? "flex" : "none";
+  $("indSitLbl").style.display = reader ? "flex" : "none";
   $("indAlbLbl").style.display = reader ? "flex" : "none";
   $("indRngLbl").style.display = reader ? "flex" : "none";
   $("indRngM").style.display = $("indRngMLbl").style.display = $("indRngN").style.display = $("indRngNLbl").style.display = (reader && $("indRng").checked) ? "" : "none";
@@ -3820,7 +3826,7 @@ $("chartLog").addEventListener("change", render);
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indReenter", "indTol", "indMode", "rankSlider"];
+  "indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
