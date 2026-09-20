@@ -1033,6 +1033,7 @@ const _btS = lazyStore(                             // THE backtest source: one 
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); });
+let _btHeldLegs = null;                             // the strategy's trades as last landed for the chart: {sk, tk, sig, legs, adds} - held while the next window's run is on its way (2026-09-21)
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
 function signalCol(d, spec) {                       // the served column the Signal test reads for a chip: the base chip's output (swings: zig, swbreak/swtrail: sig, macd family: hist, impact: impact, else the spec itself) with the derivative suffixes carried
@@ -1562,6 +1563,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
   const flow = reqs.filter(r => r.kind === "flow");   // the off-exchange split: its own request (a cold multi-month minute fetch reports progress); the layer draws without it and the amber cap lands when it does
   reqs = reqs.filter(r => r.kind !== "flow");
+  const holdReqs = reqs;                          // THE CHIPS AS ASKED (2026-09-21): the one list the hold compares and the landed layer records - the list below is narrowed on the way (the volume requests leave it), and recording the narrowed one meant the hold never matched
   const stat = reqs.filter(r => !r.windowed), win = reqs.filter(r => r.windowed);
   const st1 = stat.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], stat.map(r => r.spec).join(",")) : { cols: {} };
   const st2 = win.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], win.map(r => r.spec).join(","), Math.max(0, a), b) : { cols: {} };
@@ -1572,7 +1574,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
   }
   const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
-  if ((st1.loading || st2.loading) && !st1.err && !st2.err) { return _indHold(A, reqs); }   // on its way: hold, never blank (the panes stay, the layout stays)
+  if ((st1.loading || st2.loading) && !st1.err && !st2.err) { return _indHold(A, holdReqs); }   // on its way: hold, never blank (the panes stay, the layout stays)
   if (st1.err || !st1.cols || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
   const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
@@ -1716,7 +1718,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
   const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands };
-  _indHeld = { skey: JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]), specs: reqs.map(r => r.spec).join(","), layer };   // landed: this is what holds while the next window loads
+  _indHeld = { skey: JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]), specs: holdReqs.map(r => r.spec).join(","), layer };   // landed: this is what holds while the next window loads
   return layer;
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
@@ -1971,12 +1973,13 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.ribbon) { for (const rb of opts.ribbon) { if (rb.t < a || rb.t > b) { continue; } svg.append("rect").attr("x", x(rb.t) - _slot / 2).attr("width", Math.max(1, _slot)).attr("y", H0 - pb - 4).attr("height", 3).attr("fill", rb.up ? "#13c08a" : "#f0455a").attr("opacity", 0.75); } }   // trend-state ribbon along the bottom of the pane
   const _stripLbls = [];                           // the strip's numbers: laid with the bands, drawn on the top layer
   if (opts.trades) {
-    const groups = new Map();
+    const groups = new Map(), rowsIn = opts.tradeRows || [];
+    for (let k = rowsIn.length - 1; k >= 0; k--) { const g0 = []; g0.src = rowsIn[k].src; g0.col = rowsIn[k].col; groups.set(rowsIn[k].key, g0); }
     for (const tr of opts.trades) {
       const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
       if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched) { continue; }   // a watched trade was not taken: no band, no part in the total
       const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, key = tr.ind != null ? "chip" + tr.ind : "strategy";
-      if (!groups.has(key)) { groups.set(key, []); groups.get(key).src = tr.src || "trades \u00b7 the strategy's own"; groups.get(key).col = tr.col || "#22d3ee"; }
+      if (!groups.has(key)) { continue; }          // a source with no row (its chip is hidden) lays no band
       groups.get(key).push({ a2, b2, pct });
     }
     const base = H0 - pb - 5 - (opts.ribbon ? 4 : 0), pitch = 14;
@@ -1996,9 +1999,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).append("title").text(list0.src);
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
+      const none = list.length === 0;              // nothing taken in this window: the row keeps its place and says so
       const tot = (list.reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100;   // THE ROW'S TOTAL: the visible bands' percentages multiplied through, as the bands show them
-      const totTxt = "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
-      _stripLbls.push({ key, pct: tot, total: true, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
+      const totTxt = none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
+      _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
       row += 1;
     }
   }
@@ -2152,7 +2156,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const tg = svg.append("g"); tg.append("title").text(lb.src);   // the row's source on hover - on the group, so the sum's own text stays the sum
       tg.append("rect").attr("class", "tstripSrc").attr("data-src", lb.key).attr("x", lb.left + 1).attr("y", lb.y - 8).attr("width", 8).attr("height", 8).attr("rx", 1.5).attr("fill", lb.col).attr("stroke", "#0b0d10").attr("stroke-width", 1);   // the source chip's own colour, before its sum
       tg.append("text").attr("class", "tstripTot").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", lb.x).attr("y", lb.y).attr("text-anchor", "end")
-        .attr("fill", lb.pct >= 0 ? "#13c08a" : "#f0455a").attr("font-size", 10.5).attr("font-weight", 700).attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
+        .attr("fill", lb.none ? "#6b7480" : lb.pct >= 0 ? "#13c08a" : "#f0455a").attr("font-size", 10.5).attr("font-weight", lb.none ? 400 : 700).attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
         .text(lb.txt);
     }
     for (const lb of _stripLbls.filter(l2 => !l2.total).sort((p2, q2) => p2.key < q2.key ? -1 : p2.key > q2.key ? 1 : p2.cx - q2.cx)) {
@@ -2979,8 +2983,14 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const mk = ((ind && ind.markers) || []).concat((tr && tr.markers) || []), vl = ((ind && ind.vlines) || []).concat((tr && tr.vlines) || []), trs = ((ind && ind.trades) || []).concat((tr && tr.trades) || []);
   if (mk.length) { priceOpts.markers = mk; }      // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles + the strategy's trades — server-computed, bar space
   if (vl.length) { priceOpts.vlines = vl; }
-  if (trs.length) {
-    priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge;
+  const rowsOf = [];
+  for (const d of activeInds) {
+    if (d.hide) { continue; }
+    if (d.key === "trades" && d.auto) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (STRATEGIES[$("strategy").value] || {}).label || $("strategy").value), col: d.color }); }
+    else if (d.key === "swbreak" || d.key === "swturn") { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color }); }
+  }
+  if (trs.length || rowsOf.length) {
+    priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge; priceOpts.tradeRows = rowsOf;
   }
   if (ind && ind.bands && ind.bands.length) { priceOpts.bands = ind.bands; }   // a filled band between two served lines (Bollinger)
   if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
@@ -6306,6 +6316,9 @@ function render() {
     }
     if (stockT) { stockLegs = bt.legs.filter(L => L.ticker === stockT); }
     if (stockT && bt.adds) { for (const di in bt.adds) { for (const a2 of bt.adds[di]) { if (a2.tk === stockT && a2.price != null) { stockAdds.push({ t: +di, v: a2.price, stage: a2.stage }); } } } }
+    _btHeldLegs = { sk, tk: stockT, sig: sk === "signal" ? signalIndId : null, legs: stockLegs, adds: stockAdds };   // landed: this is what the chart holds while the next window's run is on its way
+  } else if (stratActive && !bt && !(E && (E.err || E.empty)) && _btHeldLegs && _btHeldLegs.sk === sk && _btHeldLegs.tk === stockT && _btHeldLegs.sig === (sk === "signal" ? signalIndId : null)) {
+    stockLegs = _btHeldLegs.legs; stockAdds = _btHeldLegs.adds;
   }
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
   if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)

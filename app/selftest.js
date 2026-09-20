@@ -2429,17 +2429,26 @@
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, snap = viewSnap();
     let ok = false, note = "";
     try {
-      const rs = { key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }; activeInds.push(rs); renderChips();
+      const rs = { key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }; activeInds.push(rs);
+      const rdA = { key: "swturn", id: _indSeq++, color: "#b07cff", period: 2, unit: "wig", sit: true }, rdB = { key: "swturn", id: _indSeq++, color: "#13c08a", period: 2, unit: "wig" }; activeInds.push(rdA, rdB); renderChips();   // TWO WINDOW-DEPENDENT READERS (2026-09-21): every window move puts their request in flight - the RSI alone never did, so this step never saw the hold it names
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; paint();
       const pane = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + rs.id);
       await until(() => pane() && pane().querySelector("path"), 20000);
+      await until(() => document.querySelectorAll("#priceChart rect.tstrip").length > 0, 20000);
       const landed = !!(pane() && pane().querySelector("path"));
-      const held = [];
-      for (const k of [1, 2, 3]) { setView({ anchor: dates.length - 1 - 40 * k }); paint(); held.push(!!(pane() && pane().querySelector("path"))); }   // read IMMEDIATELY after each move: the new window's request cannot have landed yet
+      const rowsNow = () => [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + "@" + el.getAttribute("y")).join(","), rows0 = rowsNow();
+      const held = [], heldOver = [], rowsSame = [], inFlight = [];
+      for (const k of [1, 2, 3]) {
+        setView({ anchor: dates.length - 1 - 40 * k }); paint(); held.push(!!(pane() && pane().querySelector("path")));
+        inFlight.push(Object.values(_indS.map).some(e => e && e.loading));   // the harness must really have something on its way, or it proves nothing
+        heldOver.push(document.querySelectorAll("#priceChart rect.tstrip").length > 0);
+        rowsSame.push(rowsNow() === rows0);           // THE ROWS STAY PUT: the same sources in the same slots, whatever the window holds
+      }
+      const rowOrder = (() => { const ys = [rdA, rdB].map(d2 => { const el = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d2.id + '"]'); return el ? +el.getAttribute("y") : null; }); return ys[0] != null && ys[1] != null && ys[0] < ys[1]; })();   // top to bottom = the chip bar left to right   // read IMMEDIATELY after each move: the new window's request cannot have landed yet
       selectedTicker = "MSFT"; paint();
       const frameOnAnotherStock = !!pane();
-      ok = landed && held.every(Boolean) && frameOnAnotherStock;
-      note = "landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock;
+      ok = landed && held.every(Boolean) && frameOnAnotherStock && inFlight.every(Boolean) && heldOver.every(Boolean) && rowsSame.every(Boolean) && rowOrder;
+      note = "a request really in flight after each move=" + inFlight.join(",") + " \u00b7 the readers' bands still drawn=" + heldOver.join(",") + " \u00b7 the strip's rows in the same slots=" + rowsSame.join(",") + " \u00b7 rows read top to bottom as the chips left to right=" + rowOrder + " \u00b7 landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; setView(snap); renderChips(); _stockKey = ""; render(); }
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
@@ -2671,7 +2680,7 @@
       const numOk = strips.every(st => lblOf(st).length === (want.has(st) ? 1 : 0)) && lbls.every(lb => lb.txt === fmt(lb.pct) && lb.fill === (lb.pct >= 0 ? "#13c08a" : "#f0455a")) && lbls.length === want.size && want.size >= strips.filter(st => st.w >= tw(st) + 4).length;   // at least every band that holds its own number
       const ysSorted = [...ys].sort((p2, q2) => q2 - p2), pitchOk = ysSorted.every((v, i) => i === 0 || Math.abs(ysSorted[i - 1] - v - 14) < 1e-6);
       const tots = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => ({ src: el.getAttribute("data-src"), pct: +el.getAttribute("data-pct"), x: +el.getAttribute("x"), y: +el.getAttribute("y"), txt: el.textContent, anchor: el.getAttribute("text-anchor") }));
-      const totOk = tots.length === srcs.size && [...srcs].every(src => { const want = (strips.filter(st => st.src === src).reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100; const t = tots.find(t2 => t2.src === src); const rowY = Math.min(...strips.filter(st => st.src === src).map(st => st.y)); return !!t && Math.abs(t.pct - want) < 1e-9 && t.txt === "\u03a3 " + fmt(want) && Math.abs(t.x - ($("priceChart").clientWidth - 3)) < 1e-6 && t.anchor === "end" && Math.abs(t.y - (rowY - 2)) < 1e-6 && lbls.filter(lb => lb.src === src).every(lb => lb.x + fmt(lb.pct).length * 5.4 / 2 <= t.x - t.txt.length * 6.2 - 4 + 1e-6); });   // END-anchored at the pane's edge, every band number of the row ends left of it
+      const totOk = tots.filter(t2 => t2.txt !== "no trades here").length === srcs.size && [...srcs].every(src => { const want = (strips.filter(st => st.src === src).reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100; const t = tots.find(t2 => t2.src === src); const rowY = Math.min(...strips.filter(st => st.src === src).map(st => st.y)); return !!t && Math.abs(t.pct - want) < 1e-9 && t.txt === "\u03a3 " + fmt(want) && Math.abs(t.x - ($("priceChart").clientWidth - 3)) < 1e-6 && t.anchor === "end" && Math.abs(t.y - (rowY - 2)) < 1e-6 && lbls.filter(lb => lb.src === src).every(lb => lb.x + fmt(lb.pct).length * 5.4 / 2 <= t.x - t.txt.length * 6.2 - 4 + 1e-6); });   // END-anchored at the pane's edge, every band number of the row ends left of it
       const noRedRun = [...srcs].every(src => { const g = strips.filter(st => st.src === src).sort((p2, q2) => p2.x - q2.x); return g.every((st, i) => i === 0 || (g[i - 1].pct < 0) !== (st.pct < 0)); });   // 2026-09-21: gains merge like losses - with the switch on, neighbours in a row always differ in colour
       const tots_ = [...document.querySelectorAll("#priceChart text.tstripTot")], sq_ = [...document.querySelectorAll("#priceChart rect.tstripSrc")];
       const srcOk = tots_.length > 0 && sq_.length === tots_.length && tots_.every(el => { const q2 = sq_.find(r2 => r2.getAttribute("data-src") === el.getAttribute("data-src")), key2 = el.getAttribute("data-src"), chip = activeInds.find(d2 => "chip" + d2.id === key2), ttl = el.parentNode.querySelector("title");
