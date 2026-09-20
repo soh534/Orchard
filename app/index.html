@@ -2132,6 +2132,14 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   } }
   {
     const lastRight = new Map();
+    const totRows = _stripLbls.filter(l2 => l2.total);
+    if (totRows.length) {
+      const on = opts.stripMerge !== false, sy = Math.min(...totRows.map(l2 => l2.y)) - 13;
+      const st = svg.append("text").attr("class", "tstripSw").attr("x", W0 - 3).attr("y", sy).attr("text-anchor", "end").attr("fill", on ? "#22d3ee" : "#9aa3ad").attr("font-size", 10.5).attr("font-weight", 600)
+        .attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3).style("cursor", "pointer").text((on ? "☑" : "☐") + " merge streaks");
+      st.append("title").text("ON = consecutive gains become one band and consecutive losses one band, each showing the run's compounded result. OFF = every trade its own band. The total is the same either way.");
+      st.on("click", () => { _stripMerge = !_stripMerge; _stockKey = ""; render(); queueSave(); });
+    }
     const totLeft = new Map();                     // per row: where the total begins - the band numbers keep to its left
     for (const lb of _stripLbls.filter(l2 => l2.total)) {
       totLeft.set(lb.key, lb.left);
@@ -2963,7 +2971,6 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   if (vl.length) { priceOpts.vlines = vl; }
   if (trs.length) {
     priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge;
-    lines.unshift({ name: "merge streaks", arr: [], color: "#9aa3ad", toggle: { on: _stripMerge, tip: "the strip at the bottom: ON = consecutive gains become one band and consecutive losses one band, each showing the run's compounded result; OFF = every trade its own band. The total at the right is the same either way.", click: () => { _stripMerge = !_stripMerge; _stockKey = ""; render(); queueSave(); } } });
   }
   if (ind && ind.bands && ind.bands.length) { priceOpts.bands = ind.bands; }   // a filled band between two served lines (Bollinger)
   if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
