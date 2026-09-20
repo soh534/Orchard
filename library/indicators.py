@@ -1339,8 +1339,10 @@ def _swing_family(name, ps, cands):
     if q["basis"] == "cl":
         meta["closes"] = True
     if q["entry"] == "swings":
-        if auto:                                                 # the chip draws the zigzag of the rung in force NOW (what a reader listens to today) and the stair of the rungs that were in force
-            sw = views[k]["sw"] if k else {"piv": [], "zig": [None] * len(cl), "ph": [None] * len(cl), "pl": [None] * len(cl), "tail": [None] * len(cl), "knownh": [None] * len(cl), "knownl": [None] * len(cl)}
+        if auto:
+            nb = len(cl); at = lambda nm: [(views[lisA[t]]["sw"][nm][t] if lisA[t] in views else None) for t in range(nb)]
+            sw = {"piv": sorted((pv for kk, v in views.items() for pv in v["sw"]["piv"] if lisA[pv["conf"]] == kk), key=lambda pv: pv["conf"]),
+                  "zig": at("zig"), "ph": at("ph"), "pl": at("pl"), "knownh": at("knownh"), "knownl": at("knownl"), "tail": (views[k]["sw"]["tail"] if k in views else [None] * nb)}
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         cols = {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}
         if auto:
@@ -2630,6 +2632,15 @@ def _selftest():
     chk("auto k never looks ahead: the rung stair and every closed trade over the first 400 bars are identical whether the tape ends there or 200 bars later",
         a_full["cols"]["autok"][:400] == a_pre["cols"]["autok"] and done(t_full, 400) == done(t_pre, 400) and len(done(t_pre, 400)) > 3, str(a_pre["cols"]["autok"][-5:]) + str(len(done(t_pre, 400))))
     ak = a_full["cols"]["autok"]; rungs = sorted({v for v in ak if v is not None})
+    lis_ = []; cur_ = None                                       # the size the reader listened to per bar = the last one in force
+    for v in ak:
+        cur_ = v if v is not None else cur_
+        lis_.append(cur_)
+    own_ = {kk: _swing_family("swingswig", [kk], tp)["cols"]["zig"] for kk in {v for v in lis_ if v is not None}}
+    chk("the swings chip under auto shows the swings the reader uses: on every bar the drawn zigzag is the zigzag of the size listened to on that bar (more than one size over the tape), and every turn mark belongs to the size listened to on its confirming bar",
+        len(own_) >= 2 and all((a_full["cols"]["zig"][t] is None and lis_[t] is None) or (lis_[t] is not None and a_full["cols"]["zig"][t] == own_[lis_[t]][t]) for t in range(len(ak)))
+        and all(any(m["t"] == m2["t"] and m["v"] == m2["v"] for m2 in _swing_family("swingswig", [lis_[m["t"]]], tp)["marks"]) for m in a_full["marks"]) and len(a_full["marks"]) > 5,
+        str(sorted(own_)) + " marks " + str(len(a_full["marks"])))
     chk("auto k chooses from the ladder, only after a rung has 8 completed swings, and the chip says what it did",
         all(v in AUTO_LADDER for v in rungs) and len(rungs) >= 1 and ak[0] is None and a_full["meta"]["auto"] is True and a_full["meta"]["k"] in AUTO_LADDER and t_full["meta"]["autoSteps"] >= 1, str(rungs) + str(a_full["meta"]))
     # A GAPPING CHOP where every rung loses by construction: closes alternate 100 / 102, each bar gapping half-way toward its close (up bar o 101.5 h 102.5 l 101, down bar o 100.5 h 101 l 99.5), true range 2.5.
