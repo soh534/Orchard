@@ -1638,8 +1638,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       if (C[r.spec + ":wait"]) { lines.push({ name: "resting entry", arr: C[r.spec + ":wait"] || [], color: d.color, w: 1.2, dash: "2,3", step: true }); }
       if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id, hollow: !!m.hollow, lvl: m.lvl, note: m.note }); }
-      for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id }); }
-      for (const tr of (S.ghosts || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, watched: true }); }
+      for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, src: name, col: d.color }); }
+      for (const tr of (S.ghosts || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, src: name, col: d.color, watched: true }); }
       if (meta.sit) { lines.push({ name: "dashed boxes: watched after a loss, not taken (" + (meta.sitWatched || 0) + ")", arr: [], color: d.color, quiet: false }); }
       continue;
     }
@@ -1976,7 +1976,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
       if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched) { continue; }   // a watched trade was not taken: no band, no part in the total
       const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, key = tr.ind != null ? "chip" + tr.ind : "strategy";
-      if (!groups.has(key)) { groups.set(key, []); }
+      if (!groups.has(key)) { groups.set(key, []); groups.get(key).src = tr.src || "trades \u00b7 the strategy's own"; groups.get(key).col = tr.col || "#22d3ee"; }
       groups.get(key).push({ a2, b2, pct });
     }
     const base = H0 - pb - 5 - (opts.ribbon ? 4 : 0), pitch = 14;
@@ -1993,12 +1993,12 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       for (const st of list) {
         const bx = x(st.a2) - _slot / 2, bw = Math.max(1, x(st.b2) - x(st.a2) + _slot), by = base - pitch * row;
         svg.append("rect").attr("class", "tstrip").attr("data-src", key).attr("data-pct", st.pct).attr("data-n", st.n).attr("x", bx).attr("width", bw).attr("y", by).attr("height", 4)
-          .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx);
+          .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).append("title").text(list0.src);
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
       const tot = (list.reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100;   // THE ROW'S TOTAL: the visible bands' percentages multiplied through, as the bands show them
       const totTxt = "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
-      _stripLbls.push({ key, pct: tot, total: true, txt: totTxt, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2, y: base - pitch * row - 2 });
+      _stripLbls.push({ key, pct: tot, total: true, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
       row += 1;
     }
   }
@@ -2149,7 +2149,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     const totLeft = new Map();                     // per row: where the total begins - the band numbers keep to its left
     for (const lb of _stripLbls.filter(l2 => l2.total)) {
       totLeft.set(lb.key, lb.left);
-      svg.append("text").attr("class", "tstripTot").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", lb.x).attr("y", lb.y).attr("text-anchor", "end")
+      const tg = svg.append("g"); tg.append("title").text(lb.src);   // the row's source on hover - on the group, so the sum's own text stays the sum
+      tg.append("rect").attr("class", "tstripSrc").attr("data-src", lb.key).attr("x", lb.left + 1).attr("y", lb.y - 8).attr("width", 8).attr("height", 8).attr("rx", 1.5).attr("fill", lb.col).attr("stroke", "#0b0d10").attr("stroke-width", 1);   // the source chip's own colour, before its sum
+      tg.append("text").attr("class", "tstripTot").attr("data-src", lb.key).attr("data-pct", lb.pct).attr("x", lb.x).attr("y", lb.y).attr("text-anchor", "end")
         .attr("fill", lb.pct >= 0 ? "#13c08a" : "#f0455a").attr("font-size", 10.5).attr("font-weight", 700).attr("paint-order", "stroke").attr("stroke", "#0b0d10").attr("stroke-width", 3)
         .text(lb.txt);
     }
