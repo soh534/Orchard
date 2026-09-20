@@ -949,6 +949,18 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     return pos, stopA, fl, restA
 
 
+def _sit_out(results):
+    """SIT OUT AFTER A LOSS: over a reader's trades in time order (each one's result, > 0 = it paid),
+    which are TAKEN. After a taken trade that did not pay the reader watches; a watched trade is not taken; the first watched
+    trade that would have paid puts it back - the trade after that one is taken again. Causal: a trade's flag reads only the
+    trades closed before it opened. Said in one line: a trade is taken when the trade before it - taken or watched - paid."""
+    out = []; watching = False
+    for r in results:
+        out.append(not watching)
+        watching = not (r is not None and r > 0)                 # after a taken loss: watch; after a watched loss: keep watching; after any winner: back in
+    return out
+
+
 def _position(raw, rfills, side, gated=None):
     """The POSITION a reader holds from its state and its fills, with no stop: side +1 = long while the state is +1, -1 = short
     while it is -1, 0 = both (the state itself, a stop-and-reverse at every fill). Flat until the first fill. A bar in `gated`
@@ -1283,9 +1295,12 @@ def _swing_parse(name):
     alb = False
     if e in ("swturn", "swbreak") and rest.startswith("alb"):
         alb, rest = True, rest[3:]
+    sit = False
+    if e in ("swturn", "swbreak") and rest.startswith("sit"):
+        sit, rest = True, rest[3:]
     if rest or (stop in ("trail", "fixed") and not stunit):
         raise ValueError(f"bad swing spec name {name!r}")
-    out = {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb}
+    out = {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb, "sit": sit}
     if e == "sweff":
         out["gunit"] = gunit                                     # only the measure carries it: the readers' parse stays what it was
     return out
@@ -1597,18 +1612,51 @@ def _swing_family(name, ps, cands):
     for k, f in enumerate(fills):
         if f[1] == "in":
             sideOf[k] = sideAt.get((f[0], f[2]), 1)
+    ghost_k = set(); taken = None
+    if q["sit"]:
+        pairs = []; curk = None                                  # each trade's fills, by index: the same walk _swing_rects makes
+        for k_, f_ in enumerate(fills):
+            if f_[1] == "in":
+                curk = k_
+            elif curk is not None:
+                pairs.append((curk, k_)); curk = None
+        if curk is not None:
+            pairs.append((curk, None))
+        pre = _swing_rects(cl, fills, sideOf)
+        taken = _sit_out([((r_["p1"] / r_["p0"] - 1) * (-1 if r_["side"] == "short" else 1)) if (r_["p0"] and r_["p1"] and r_["p0"] > 0) else None for r_ in pre])
+        for j, (r_, tk_) in enumerate(zip(pre, taken)):
+            if tk_:
+                continue
+            ghost_k.add(pairs[j][0])
+            if pairs[j][1] is not None:
+                ghost_k.add(pairs[j][1])
+            nxt_real_here = j + 1 < len(pre) and pre[j + 1]["a"] == r_["b"] and taken[j + 1]   # the next trade opens on this one's last bar and is real: that bar's position and stop are ITS
+            for t2 in range(r_["a"], r_["b"] + 1):
+                if t2 < r_["b"] or r_["why"] == "open" or not nxt_real_here:
+                    if t2 < r_["b"] or r_["why"] == "open":
+                        pos[t2] = 0                              # no position was held
+                    if stopA is not None:
+                        stopA[t2] = None
+            if wait is not None:                                 # the resting entry that opened a watched trade was never placed
+                for t2 in range((pre[j - 1]["b"] + 1) if j > 0 else 0, r_["a"] + 1):
+                    wait[t2] = None
+    def _mk(t_, px_, dir_, k_):                                  # a watched trade's fills draw hollow: it was followed, not taken
+        m_ = {"t": t_, "v": px_, "dir": dir_}
+        if k_ in ghost_k:
+            m_.update({"hollow": True, "lvl": px_, "note": "watched, not taken: sitting out after a loss"})
+        return m_
     sig = pos                                                    # the served series IS the position at the close: +1 long, 0 flat, -1 short
     marks, vlines = [], []
     k = 0
     while k < len(fills):                                        # every mark sits at its FILL; a flip at one price is ONE order (stop and reverse), one mark
         t, act, px, why = fills[k]
-        if act == "out" and k + 1 < len(fills) and fills[k + 1][1] == "in" and fills[k + 1][0] == t and abs(fills[k + 1][2] - px) < 1e-12:
-            marks.append({"t": t, "v": px, "dir": "up" if sideOf.get(k + 1, 1) > 0 else "down"}); k += 2; continue
+        if act == "out" and k + 1 < len(fills) and fills[k + 1][1] == "in" and fills[k + 1][0] == t and abs(fills[k + 1][2] - px) < 1e-12 and ((k in ghost_k) == ((k + 1) in ghost_k)):   # one mark only when both halves are real, or both watched
+            marks.append(_mk(t, px, "up" if sideOf.get(k + 1, 1) > 0 else "down", k + 1)); k += 2; continue
         if act == "in":
-            marks.append({"t": t, "v": px, "dir": "up" if sideOf.get(k, 1) > 0 else "down"})
+            marks.append(_mk(t, px, "up" if sideOf.get(k, 1) > 0 else "down", k))
         else:
             prev_in = max((j for j in range(k) if fills[j][1] == "in"), default=None)
-            marks.append({"t": t, "v": px, "dir": "down" if (prev_in is None or sideOf.get(prev_in, 1) > 0) else "up"})   # the leaving order: a long sells, a short buys
+            marks.append(_mk(t, px, "down" if (prev_in is None or sideOf.get(prev_in, 1) > 0) else "up", k))   # the leaving order: a long sells, a short buys
         k += 1
     held = lambda i: i > 0 and pos[i - 1] == (1 if raw[i] > 0 else -1)   # an event on a side already held: no entry was possible, so no refusal to show (the break reader emits events while holding)
     tinfo = {i: v for i, v in tinfo.items() if not held(i)}; rinfo = {i: v for i, v in rinfo.items() if not held(i)}; binfo = {i: v for i, v in binfo.items() if not held(i)}; qinfo = {i: v for i, v in qinfo.items() if not held(i)}; sinfo = {i: v for i, v in sinfo.items() if not held(i)}
@@ -1664,12 +1712,17 @@ def _swing_family(name, ps, cands):
                     cl_ = max(cl_, v / ep - 1)
         pct = ((tr["p1"] / tr["p0"] - 1) * (-100 if short else 100)) if (tr["p0"] and tr["p1"] and tr["p0"] > 0) else None   # the trade's gain: a short gains when the price falls
         rects.append(dict(tr, pct=pct, dd=dd * 100, cl=cl_ * 100))
+    ghosts = []
+    if taken is not None:                                        # the watched trades leave the trades and travel in their own channel: whoever reads `rects` sees only what was really traded
+        ghosts = [dict(r_, watched=True) for r_, tk_ in zip(rects, taken) if not tk_]
+        rects = [r_ for r_, tk_ in zip(rects, taken) if tk_]
+        meta["sit"] = True; meta["sitWatched"] = len(ghosts)
     cols = {"sig": sig}
     if stopA is not None:
         cols["stop"] = stopA
     if wait is not None:
         cols["wait"] = wait                                        # ELSE BREAK: the resting entry's level while it waits (a dotted stair on the chart)
-    return {"cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta}
+    return {"cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta}
 
 
 def _series_asof(fn, name, ps, cands, i1):
@@ -1704,7 +1757,7 @@ class _SwingNames:
 
 
 SERIES_FN = _SwingNames()                            # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
-SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig][g(atr|wig|pct)] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb]"
+SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig][g(atr|wig|pct)] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb][sit]"
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -2377,6 +2430,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     else:
         cands = _c.candles(ticker, res, start, end, eth, own=own)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
+    ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
     shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
     for spec_in in specs:
@@ -2397,6 +2451,9 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             if group is not None and rr:
                 rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
+            gg = r.get("ghosts") or []
+            if gg:
+                ghosts[spec] = basket_rects(gg, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"])) if group is not None else gg
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
@@ -2468,7 +2525,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
         else:
             cols[spec] = vals
-    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
+    return {"n": len(cands), "cols": cols, "marks": marks, "vlines": vlines, "rects": rects, "ghosts": ghosts, "meta": meta, "shades": shades, "rays": rays, "ribbon": ribbon, "events": events}
 
 
 def _raises(fn):
@@ -2571,8 +2628,8 @@ def _selftest():
     r = _swing_family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["why"] == "open")
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
-        _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False}
-        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False} and "swturnbothclwigtrailwigretrendlatedaybbrng" in SERIES_FN and "swingsclwig" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swturnwigtrail" not in SERIES_FN and "swbreakwigrngbb" not in SERIES_FN and "swturntimere" not in SERIES_FN and "swturnwiglegroom" not in SERIES_FN and "swturnleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and "swturnroom" not in SERIES_FN and "swturnwigroombrk" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
+        _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False}
+        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swturnbothclwigtrailwigretrendlatedaybbrng" in SERIES_FN and "swingsclwig" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swturnwigtrail" not in SERIES_FN and "swbreakwigrngbb" not in SERIES_FN and "swturntimere" not in SERIES_FN and "swturnwiglegroom" not in SERIES_FN and "swturnleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and "swturnroom" not in SERIES_FN and "swturnwigroombrk" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
     rt = _swing_family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     R = lambda x: round(x, 4)
     chk("swing turn as resting orders: in at bar 1 at the low's level 108.9 (99 x 1.1), out at bar 3 at the high's level 108.9 (121 x 0.9), in again at bar 5 at 117.7 (107 x 1.1); marks at the fills",
@@ -2681,6 +2738,38 @@ def _selftest():
     co2 = [{"c": v} for v in [100, 111, 112, 104.5, 105]]   # the high 112 needs 100.8 to confirm, so the 104.5 close breaks only the stop (105.45). (My first tape fell to 104 from 121: that close also confirmed the down-turn, and at one price the rule's own exit is the one named - the expectation was wrong, the code stood)
     chk("a series with no real bars (a group average) keeps its closes-only stop: nothing to rest an order on - out at the close that broke it",
         [(x["a"], x["b"], x["p1"], x["why"]) for x in _swing_family("swturnfixedpct", [10, 5], co2)["rects"]][:1] == [(1, 3, 104.5, "stop")], str(_swing_family("swturnfixedpct", [10, 5], co2)["rects"]))
+    # loss, loss, win, win, loss, win. With sit: the first loss is real; the second trade is WATCHED (a loss - still watching); the third is watched and would have paid - back in; the fourth is real
+    # (a win); the fifth real (a loss); the sixth watched. Real = 1st, 4th, 5th; watched = 2nd, 3rd, 6th; nothing about the trades themselves changes
+    def zz_(lengths, down=1.5, thr=0.10, step=0.01):
+        px = [100.0]
+        for u_ in lengths:
+            for tgt in (px[-1] * (1 + u_ * thr), None):
+                tgt = px[-1] * (1 - down * thr) if tgt is None else tgt
+                while abs(px[-1] / tgt - 1) > step:
+                    px.append(px[-1] * (1 + step if tgt > px[-1] else 1 - step))
+                px.append(tgt)
+        return [{"c": v} for v in px]
+    st_ = zz_([1.5, 1.5, 4, 4, 1.5, 4])
+    r_s0 = _swing_family("swturn", [10], st_); r_s1 = _swing_family("swturnsit", [10], st_)
+    key_ = lambda x: (x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"])
+    chk("sit out after a loss: of the plain reader's six trades (loss, loss, win, win, loss, win) the 1st, 4th and 5th are real and the 2nd, 3rd and 6th only watched - the same trades, split; the watched ones are flagged and leave the rects",
+        [x["pct"] > 0 for x in r_s0["rects"]] == [False, False, True, True, False, True] and [key_(x) for x in r_s1["rects"]] == [key_(r_s0["rects"][j]) for j in (0, 3, 4)]
+        and [key_(x) for x in r_s1["ghosts"]] == [key_(r_s0["rects"][j]) for j in (1, 2, 5)] and all(x.get("watched") for x in r_s1["ghosts"]) and r_s1["meta"]["sitWatched"] == 3 and r_s0["ghosts"] == [] and "sit" not in r_s0["meta"],
+        str([key_(x) for x in r_s1["rects"]]) + str([key_(x) for x in r_s1["ghosts"]]))
+    chk("sit out after a loss: no position is held across a watched trade and the real ones keep theirs; a watched trade's two marks are hollow and say so, the real ones' are solid",
+        all(r_s1["cols"]["sig"][t2] == 0 for g_ in r_s1["ghosts"] for t2 in range(g_["a"], g_["b"])) and all(r_s1["cols"]["sig"][t2] == 1 for x in r_s1["rects"] for t2 in range(x["a"], x["b"]))
+        and sum(1 for m_ in r_s1["marks"] if m_.get("hollow")) == 6 and sum(1 for m_ in r_s1["marks"] if not m_.get("hollow")) == 6 and all("watched" in m_["note"] for m_ in r_s1["marks"] if m_.get("hollow")),
+        str(r_s1["marks"]))
+    chk("sit out: the rule itself - a break-even counts as a loss, a watched winner puts the NEXT trade back, an unknown result keeps it watching",
+        _sit_out([-1, -2, 3, 4, -1, 2, -1, -1, 5, 1]) == [True, False, False, True, True, False, True, False, False, True] and _sit_out([0, 5, 5]) == [True, False, True] and _sit_out([-1, None, 2, 2]) == [True, False, False, True]
+        and _swing_parse("swturnwigtrailwigrealbsit")["sit"] is True and "swingssit" not in SERIES_FN, str(_sit_out([-1, -2, 3, 4, -1, 2, -1, -1, 5, 1])))
+    sj_ = [{"c": x["c"] * (1.015 if i % 5 == 0 else 0.985 if i % 5 == 2 else 1.0)} for i, x in enumerate(st_)]   # the same zigzag made jagged: stops get hit, re-entries happen, both sides lose sometimes
+    sb_ = _swing_family("swturnbothtrailpctresit", [10, 4], sj_); sb0 = _swing_family("swturnbothtrailpctre", [10, 4], sj_)
+    chk("sit out over a stop, re-entries and both sides: real + watched together are exactly the plain reader's trades, in order; the flags follow the rule from the results",
+        len(sb_["ghosts"]) >= 3 and len(sb_["rects"]) >= 3 and any(x.get("re") for x in sb_["ghosts"] + sb_["rects"]) and any(x["side"] == "short" for x in sb_["ghosts"] + sb_["rects"])
+        and sorted([key_(x) for x in sb_["rects"]] + [key_(x) for x in sb_["ghosts"]]) == sorted(key_(x) for x in sb0["rects"])
+        and [not x.get("watched") for x in sorted(sb_["rects"] + sb_["ghosts"], key=lambda x: (x["a"], x["b"]))][:len(sb0["rects"]) - 1] == _sit_out([x["pct"] for x in sb0["rects"]])[:len(sb0["rects"]) - 1],
+        str(len(sb_["rects"])) + "+" + str(len(sb_["ghosts"])) + " vs " + str(len(sb0["rects"])))
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
     chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
@@ -2748,7 +2837,7 @@ def _selftest():
         [x["a"] for x in r_tt["rects"]] == [4] and [x["a"] for x in r_tt0["rects"]] == [1, 4, 6, 8] and r_tt["meta"]["trendSkipped"] == 3
         and [(m["t"], m["note"], m.get("lvl")) for m in r_tt["marks"] if m.get("hollow")] == [(1, "skipped: no last low", 100), (6, "skipped: low not above the last low", 108), (8, "skipped: low not above the last low", 104)]
         and [x["a"] for x in r_ts["rects"]] == [5, 7] and r_ts["meta"]["trendSkipped"] == 1 and [(m["t"], m["note"]) for m in r_ts["marks"] if m.get("hollow")] == [(3, "skipped: no last high")]
-        and _swing_parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False} and "swbreaktrend" not in SERIES_FN and "swturntrendleg" not in SERIES_FN,
+        and _swing_parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swbreaktrend" not in SERIES_FN and "swturntrendleg" not in SERIES_FN,
         str(r_tt["rects"]) + str(r_tt0["rects"]) + str([m for m in r_tt["marks"] if m.get("hollow")]) + str(r_ts["rects"]) + str([m for m in r_ts["marks"] if m.get("hollow")]))
     # the 10 % tape of the gates' rigs: turns at bars 1 (up), 3 (down), 4 (up), 5 (down), 6 (up)
     lt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 125]]
@@ -2764,11 +2853,11 @@ def _selftest():
     r_b2 = _swing_family("swbreaklate", [10, 3], lb); r_b3 = _swing_family("swbreaklate", [10, 4], lb); r_b0 = _swing_family("swbreak", [10], lb)
     chk("the break's max delay: the bar-9 up-break came four bars after the turn itself (the low on bar 5) - refused at 3 (hollow, stem to the low), taken at 4, taken with no gate",
         r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_b2["marks"])
-        and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and _swing_parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False} and "swbreaklateroom" not in SERIES_FN,
+        and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and _swing_parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swbreaklateroom" not in SERIES_FN,
         str(r_b2["rects"]) + str(r_b2["marks"]) + str(r_b3["rects"]) + str(r_b0["rects"]))
     r_tl = _swing_family("swturnfixedpctlate", [10, 5, 2], lt)
     chk("params order with a stop and the max delay: fixed 5 %, late 2 parse as (10, 5, 2); the leg gate and room are gone from the grammar",
-        r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and "leg" not in r_tl["meta"] and "room" not in r_tl["meta"] and _swing_parse("swturnwiglateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False} and "swturnleg" not in SERIES_FN and "swturnlateroom" not in SERIES_FN, str(r_tl["meta"]))
+        r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and "leg" not in r_tl["meta"] and "room" not in r_tl["meta"] and _swing_parse("swturnwiglateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swturnleg" not in SERIES_FN and "swturnlateroom" not in SERIES_FN, str(r_tl["meta"]))
     # lower band is 10.667 - 2 x 0.9428 = 8.781: a short filled at 9.5 is inside it; an entry on bar 1 has no band yet
     bg_, bi_, _bx, _bw = _boll_gate([0, 1, 0, 0, 1, -1], {1: 10.5, 4: 11.0, 5: 9.5}, [10, 10, 10, 10, 12, 9], 3, 2.0, (1, -1))
     chk("outside-band gate: a fill above the band known at the previous close is taken, a short fill inside it refused with the lower edge it failed to clear, no band yet refused; long-only ignores the short",
