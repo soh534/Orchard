@@ -2963,7 +2963,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   if (vl.length) { priceOpts.vlines = vl; }
   if (trs.length) {
     priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge;
-    lines.unshift({ name: "merge streaks", arr: [], color: "#9aa3ad", toggle: {
+    lines.unshift({ name: "merge streaks", arr: [], color: "#9aa3ad", toggle: { on: _stripMerge, tip: "the strip at the bottom: ON = consecutive gains become one band and consecutive losses one band, each showing the run's compounded result; OFF = every trade its own band. The total at the right is the same either way.", click: () => { _stripMerge = !_stripMerge; _stockKey = ""; render(); queueSave(); } } });
   }
   if (ind && ind.bands && ind.bands.length) { priceOpts.bands = ind.bands; }   // a filled band between two served lines (Bollinger)
   if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
