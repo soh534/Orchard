@@ -1654,8 +1654,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
     else if (d.key === "sweff") {
-      const arr = C[r.spec + ":eff"] || [], last = ((src(r).meta || {})[r.spec] || {}).effLast;
-      panes.push({ d, opts: { lines: [{ name: name + (last != null ? " \u2192 " + (last >= 0 ? "+" : "") + last.toFixed(2) : ""), arr, color: d.color, w: 1.3 }], refs: [0, 0.3, -0.3] } });
+      const raw = C[r.spec + ":eff"] || [], last0 = ((src(r).meta || {})[r.spec] || {}).effLast, abs = !!d.abs;
+      const arr = abs ? raw.map(v => v == null ? null : Math.abs(v)) : raw, last = (abs && last0 != null) ? Math.abs(last0) : last0;
+      const tog = { name: "absolute", arr: [], color: d.color, toggle: { on: abs, tip: "absolute value: how clean the move is whichever way it runs (0 = a range, 1 = a straight line). Off: signed, up positive and down negative.", click: () => { d.abs = !d.abs; renderChips(); _stockKey = ""; render(); queueSave(); } } };
+      panes.push({ d, opts: { lines: [tog, { name: name + (last != null ? " \u2192 " + ((!abs && last >= 0) ? "+" : "") + last.toFixed(2) : ""), arr, color: d.color, w: 1.3 }], refs: abs ? [0, 0.3] : [0, 0.3, -0.3] } });
     }
     else if (d.key === "align") {                     // 0..1 pane: green while the MAJORITY of the ladder's pairs say up, red otherwise; dashed 0.5 = the majority line
       panes.push({ d, opts: { lines: [
@@ -2285,12 +2287,14 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     let nm = L.name, col = L.color;
     if (L.volToggle) { const on = $("volDollar").checked; nm = (on ? "☑ " : "☐ ") + nm; col = on ? "#22d3ee" : "#9aa3ad"; }   // the $vol toggle lives ON the volume pane: click the legend to switch share <-> dollar volume (turnover)
     if (L.offexToggle) { const on = $("volOffex").checked; nm = (on ? "☑ " : "☐ ") + nm; col = on ? "#e0a52e" : "#9aa3ad"; }
+    if (L.toggle) { nm = (L.toggle.on ? "☑ " : "☐ ") + nm; col = L.toggle.on ? "#22d3ee" : "#9aa3ad"; }
     if (L.impactToggle) { nm = "⇄ " + nm; col = _impactInv ? "#22d3ee" : "#8fae9d"; }   // click the impact legend to invert: illiquidity (impact) <-> depth (1/impact)
     const tx = svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", col).attr("font-size", 10).text(nm);
     if (L.volToggle) { tx.style("cursor", "pointer"); tx.append("title").text("click to toggle share ↔ dollar volume (turnover, 売買代金)"); tx.on("click", () => { const cb = $("volDollar"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }); }
     if (L.impactToggle) { tx.style("cursor", "pointer"); tx.append("title").text(_impactInv ? "depth = $-volume / |return|: tall = absorption (a wall), short = vacuum. Click for impact (illiquidity)." : "impact = |return| / $-volume (Amihud illiquidity): tall = vacuum, short = absorption. Click to invert → depth."); tx.on("click", () => { _impactInv = !_impactInv; _stockKey = ""; render(); }); }
     if (L.offexToggle) { tx.style("cursor", "pointer"); tx.append("title").text("click to fetch and draw the off-exchange share of each day's volume as an amber cap (a cold fetch reads months of minute bars)"); tx.on("click", () => { const cb = $("volOffex"); cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); }); }
-    if (L.tip && !L.volToggle && !L.offexToggle && !L.impactToggle) { tx.style("cursor", "help"); tx.append("title").text(L.tip); }   // hoverable construction/membership notes ("what's inside the subsector?")
+    if (L.toggle) { tx.style("cursor", "pointer"); tx.append("title").text(L.toggle.tip || ""); tx.on("click", L.toggle.click); }
+    if (L.tip && !L.volToggle && !L.offexToggle && !L.impactToggle && !L.toggle) { tx.style("cursor", "help"); tx.append("title").text(L.tip); }   // hoverable construction/membership notes ("what's inside the subsector?")
     lx += nm.length * 6.2 + 10;
     if (L.impactToggle && _impactInv) {             // second toggle, only in depth mode: log <-> linear bar heights
       const lg = svg.append("text").attr("x", lx).attr("y", pt - 3).attr("fill", "#e0a52e").attr("font-size", 10).style("cursor", "pointer").text(_impactLog ? "⇄ linear" : "⇄ log");
@@ -2430,7 +2434,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
-  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"); return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + " \u00b7 " + (d.back || 2) + " back"; }
+  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"); return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
   if (d.key === "boll") { return "Bollinger " + d.period + (d.unit === "d" ? "d" : "") + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
   if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }

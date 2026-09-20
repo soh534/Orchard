@@ -2361,10 +2361,19 @@
       const known = piv.filter(m => m.t <= t).map(m => m.v).slice(-5);   // the latest pivot and the four before it (an odd 3 was lifted to 4)
       let ground = Math.abs(Math.log(cl[t] / known[4])); for (let i = 0; i < 4; i++) { ground += Math.abs(Math.log(known[i + 1] / known[i])); }
       const want = Math.log(cl[t] / known[0]) / ground, matches = Math.abs(eff[t] - want) < 1e-9;
+      const dockWas = { ..._dockOpen }, tkWas = selectedTicker; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; paint();
+      const paneOf = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + d.id), box = () => paneOf() && [...paneOf().querySelectorAll("text")].find(t2 => t2.textContent.slice(2, 10) === "absolute");   // the legend text also holds its hover title, so match the start: the box glyph, a space, the word
+      await until(() => box() && paneOf().querySelector("path"), 20000);
+      const offFirst = !!box() && box().textContent.startsWith("\u2610") && !d.abs;
+      box().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+      const onNow = d.abs === true && !!box() && box().textContent.startsWith("\u2611") && /absolute/.test(indLabel(d)) && paneOf().querySelectorAll("line[stroke-dasharray]").length < 3;
+      box().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+      const offAgain = d.abs === false;
+      Object.assign(_dockOpen, dockWas); selectedTicker = tkWas; _dockKey = "";
       activeInds.splice(activeInds.indexOf(sw), 1);
       const orphan = indLabel(d).includes("(removed)") && indSpec(d, 0, 10) === null;
-      ok = asks && boxHidden && refusedUnchosen && boxShown && !!d && d.back === 4 && d.src === sw.id && spec === "sweffwig:2,4b" && inRange && matches && orphan;
-      note = "asks for a swings chip=" + asks + ", the number box waits=" + boxHidden + ", add refused with none chosen=" + refusedUnchosen + ", the box appears at 2 once chosen=" + boxShown + " \u00b7 spec " + spec + " (3 lifted to 4) \u00b7 " + vals.length + " values within -1..+1=" + inRange + " \u00b7 last " + (eff[t] != null ? eff[t].toFixed(3) : "?") + " = the chip's own pivots' progress over ground=" + matches + " \u00b7 its swings chip removed: says so, asks nothing=" + orphan;
+      ok = asks && boxHidden && refusedUnchosen && boxShown && !!d && d.back === 4 && d.src === sw.id && spec === "sweffwig:2,4b" && inRange && matches && orphan && offFirst && onNow && offAgain;
+      note = "asks for a swings chip=" + asks + ", the number box waits=" + boxHidden + ", add refused with none chosen=" + refusedUnchosen + ", the box appears at 2 once chosen=" + boxShown + " \u00b7 spec " + spec + " (3 lifted to 4) \u00b7 " + vals.length + " values within -1..+1=" + inRange + " \u00b7 last " + (eff[t] != null ? eff[t].toFixed(3) : "?") + " = the chip's own pivots' progress over ground=" + matches + " \u00b7 its swings chip removed: says so, asks nothing=" + orphan + " \u00b7 the pane's absolute checkbox: off first=" + offFirst + ", a click turns it on and the chip says so=" + onNow + ", a click turns it off=" + offAgain;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
     log(ok, "swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", note);
