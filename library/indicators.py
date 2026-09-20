@@ -1171,15 +1171,16 @@ STOP_UNITS = ("atr", "wig", "pct")
 
 def _swing_parse(name):
     """'swturnwigtrailatr' -> entry swturn, sunit wig, stop trail, stunit atr; 'swingsatr' -> entry swings, sunit atr."""
-    for e in ("swings",) + SWING_ENTRIES:
+    for e in ("sweff", "swings") + SWING_ENTRIES:
         if name.startswith(e):
             rest = name[len(e):]
             break
     else:
         raise ValueError(f"not a swing spec: {name!r}")
+    bare = e in ("swings", "sweff")                               # a structure or a measure of it, not a reader: no side, no stop, no gate
     side = ""
     for sd in ("both", "short"):
-        if e != "swings" and rest.startswith(sd):
+        if not bare and rest.startswith(sd):
             side, rest = sd, rest[len(sd):]
             break
     basis = ""
@@ -1191,7 +1192,7 @@ def _swing_parse(name):
             sunit, rest = u, rest[len(u):]
             break
     stop = stunit = ""
-    for st in (STOP_KINDS if e != "swings" else ()):              # the bare swings are a structure, not a reader: no stop, no gate
+    for st in (STOP_KINDS if not bare else ()):              # the bare swings are a structure, not a reader: no stop, no gate
         if rest.startswith(st):
             stop, rest = st, rest[len(st):]
             break
@@ -1241,6 +1242,29 @@ def _last(vals):
         if v is not None:
             return v
     return None
+
+
+def _swing_eff(piv, cl, back):
+    """SWING EFFICIENCY (the chart's own clock): per bar t, from the pivot `back` pivots before the latest
+    one CONFIRMED BY BAR t to the close of t - progress / ground covered along the zigzag, in log terms: progress = ln(close /
+    the anchor pivot), signed; ground = the sum of |ln| steps between the confirmed pivots from the anchor to the latest, plus
+    |ln(close / the latest pivot)|. `back` even = as many swings up as down in the span, so a range cancels toward 0; +1 =
+    straight up, -1 = straight down. None until back + 1 pivots are confirmed. `piv` in confirmation order."""
+    import math
+    N = len(cl); out = [None] * N; known = []; j = 0
+    P = sorted(piv, key=lambda v: v["conf"])
+    for t in range(N):
+        while j < len(P) and P[j]["conf"] <= t:
+            known.append(P[j]["px"]); j += 1
+        c = cl[t]
+        if len(known) < back + 1 or c is None or c <= 0:
+            continue
+        span = known[-(back + 1):]
+        if any(v is None or v <= 0 for v in span):
+            continue
+        ground = sum(abs(math.log(span[i + 1] / span[i])) for i in range(back)) + abs(math.log(c / span[-1]))
+        out[t] = (math.log(c / span[0]) / ground) if ground > 0 else None
+    return out
 
 
 AUTO_LADDER = (0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)   # the rungs auto k chooses among, in multiples of the unit
@@ -1338,11 +1362,17 @@ def _swing_family(name, ps, cands):
         sw = _swing_lines(H, L, thr)
     if q["basis"] == "cl":
         meta["closes"] = True
-    if q["entry"] == "swings":
+    if q["entry"] in ("swings", "sweff"):
         if auto:
             nb = len(cl); at = lambda nm: [(views[lisA[t]]["sw"][nm][t] if lisA[t] in views else None) for t in range(nb)]
             sw = {"piv": sorted((pv for kk, v in views.items() for pv in v["sw"]["piv"] if lisA[pv["conf"]] == kk), key=lambda pv: pv["conf"]),
                   "zig": at("zig"), "ph": at("ph"), "pl": at("pl"), "knownh": at("knownh"), "knownl": at("knownl"), "tail": (views[k]["sw"]["tail"] if k in views else [None] * nb)}
+        if q["entry"] == "sweff":
+            back = int(ps[1]) if len(ps) > 1 else 2
+            back = max(2, back + (back % 2))                     # even, at least 2: an odd span holds an unmatched swing and reads one side of a range as a trend
+            eff = _swing_eff(sw["piv"], cl, back)
+            meta["back"] = back; meta["effLast"] = _last(eff)
+            return {"cols": {"eff": eff}, "marks": [], "vlines": [], "rects": [], "meta": meta}
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         cols = {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}
         changes = []
@@ -1576,7 +1606,7 @@ class _SwingNames:
 
 
 SERIES_FN = _SwingNames()                            # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
-SERIES_GRAMMAR = "swings[cl][atr|wig] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb]"
+SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb]"
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -2661,6 +2691,19 @@ def _selftest():
     r_as = _swing_family("swturnwigtrailwigre", [0, 1], tp)
     chk("auto k carries a stop and re-entry: k 0 then the stop's number parse as (0, 1); a percent threshold refuses auto",
         r_as["meta"]["auto"] is True and r_as["meta"]["stopK"] == 1.0 and r_as["meta"]["re"] is True and _raises(lambda: _swing_family("swturn", [0], tp)), str(r_as["meta"]))
+    import math as _m
+    pv = [{"px": 100, "conf": 1, "hi": False}, {"px": 120, "conf": 3, "hi": True}, {"px": 112, "conf": 5, "hi": False}]
+    ef = _swing_eff(pv, [101, 105, 118, 119, 113, 113.5, 115], 2)
+    want = _m.log(1.15) / (_m.log(1.2) + _m.log(120 / 112) + _m.log(115 / 112))
+    rg_ = _swing_eff([{"px": 100, "conf": 1, "hi": False}, {"px": 110, "conf": 3, "hi": True}, {"px": 100, "conf": 5, "hi": False}], [100, 104, 109, 108, 101, 102, 103], 2)
+    dn_ = _swing_eff([{"px": 100, "conf": 1, "hi": False}, {"px": 104, "conf": 3, "hi": True}, {"px": 90, "conf": 5, "hi": False}], [100, 101, 103, 102, 92, 92, 93], 2)
+    chk("swing efficiency: a trend (100, 120, 112, now 115) reads +0.50, a range (100, 110, 100, now 103) +0.13, a downtrend (100, 104, 90, now 93) negative; nothing until three pivots are confirmed; only pivots confirmed by the bar are read",
+        ef[:5] == [None] * 5 and ef[5] is not None and abs(ef[6] - want) < 1e-12 and abs(want - 0.503) < 0.001 and abs(rg_[6] - _m.log(1.03) / (2 * _m.log(1.1) + _m.log(1.03))) < 1e-12 and rg_[6] < 0.15 and dn_[6] < -0.3
+        and _swing_eff(pv, [101, 105, 118, 119, 113, 113.5, 115, 999], 2)[:7] == ef, str(ef) + str(rg_[6]) + str(dn_[6]))
+    r_ef = _swing_family("sweffwig", [2, 3], tp); r_es = _swing_family("swingswig", [2], tp)
+    chk("swing efficiency as a spec: it reads the same pivots the swings chip draws, an odd span is lifted to the next even one, the values stay within -1..+1, the auto form parses, a reader's options do not",
+        r_ef["meta"]["back"] == 4 and r_ef["cols"]["eff"] == _swing_eff(_swing_lines([c["h"] for c in tp], [c["l"] for c in tp], [(v * 2 if v is not None else None) for v in _wiggle_pct([c["h"] for c in tp], [c["l"] for c in tp], [c["c"] for c in tp])])["piv"], [c["c"] for c in tp], 4)
+        and all(v is None or -1.0000001 <= v <= 1.0000001 for v in r_ef["cols"]["eff"]) and len(r_es["marks"]) > 4 and _swing_family("sweffwig", [0, 2], tp)["meta"]["auto"] is True and "sweffcl" in SERIES_FN and "sweffbothwig" not in SERIES_FN and "swefftrailpct" not in SERIES_FN, str(r_ef["meta"]))
     r_nd = _swing_family("swturnwigtrailatr", [], dc)
     chk("a reader on a tape too short for the wiggle: no swings, no trades, the stop's defaults in the meta (k 2, stop k 2)", r_nd["rects"] == [] and r_nd["meta"]["k"] == 2.0 and r_nd["meta"]["stopK"] == 2.0 and r_nd["meta"]["stopUnit"] == "atr", str(r_nd["meta"]))
     # the browser selftest's swing-rect rigs (15c + the pct/dd/cl rig), moved here when the client builder was deleted

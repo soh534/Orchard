@@ -159,6 +159,7 @@
   #priceChart { cursor: grab; }
   #stockBody svg { user-select: none; -webkit-user-select: none; }   /* dragging to pan must not select the chart's text/elements */
   .hsplit:hover { background: #3a4452; }
+  .subpane.thin { flex: 1 1 0; }                 /* a one-line measure (swing efficiency): half a pane's share - a pane must earn its height */
   .subpane.sig { background: #171b21; }          /* the strategy's OWN decision-signal pane */
   #splitter { flex: 0 0 6px; cursor: col-resize; background: #1b1f25; display: none; }
   #splitter:hover { background: #3a4452; }
@@ -476,7 +477,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <select id="indType"><option value="atr">ATR</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="swbreak">swing break</option><option value="swturn">swing turn</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
+      <select id="indType"><option value="atr">ATR</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="swbreak">swing break</option><option value="sweff">swing efficiency</option><option value="swturn">swing turn</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option></select>
       <select id="indUnit" style="font-size:11px;display:none" title="what the period counts. BARS = candles of the current chart (an EMA 500 on weekly candles = 500 WEEKS — the DUK lesson). DAYS = trading sessions, converted to the chart's bar size at draw time (500 days on weekly = 100 bars; the line label shows the conversion) — the same line whatever bar size you view"><option value="b">bars</option><option value="d">days</option></select><span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · spectrum EMA: the MAX period — the server draws every EMA of its ladder up to it (red = fastest, violet = slowest) · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indMode" style="font-size:11px;display:none" title="RATIO = the relationship itself (stock ÷ benchmark), parameter-free — its level is arbitrary, its shape and trailing percentile are the content (the gold/silver reading). ROLL % = its N-bar rate of change (the 'roll bars' box), zero = keeping pace."><option value="ratio">ratio</option><option value="roll">roll %</option></select>
       <span id="indSigmaLbl" style="font-size:11px;color:#6b7480;display:none">σ</span><input id="indSigma" type="number" min="0.1" step="0.1" value="2" style="width:40px;display:none" title="BOLLINGER'S WIDTH: the bands sit this many standard deviations of the window's closes above and below their mean; 2 by convention.">
       <span id="indStopLbl" style="font-size:11px;color:#6b7480;display:none">stop</span><select id="indStop" style="display:none" title="THE STOP on a swing reader: none = the rule's own flip exits; trailing = the peak close less a distance; fixed = the entry close less a distance; last swing low = the structure's last confirmed low; time = after N bars. Exit on the close, whichever comes first; having left early, the position waits for the rule's next fresh entry. THE STOP IS LIVE FROM THE FILL: placed from the entry fill and judged on the entry day as far as a daily bar can order it - an entry at the open leaves the whole day after it (the low decides), an entry at a level inside the day is judged by the close (the last print; a low beyond the stop with the close back above it waits for the next day). A same-day stop-out is a one-day trade."><option value="">none</option><option value="trail">trailing</option><option value="fixed">fixed</option><option value="swing">last swing low</option><option value="time">time</option></select>
@@ -495,6 +496,7 @@
       <span id="indSideLbl" style="font-size:11px;color:#6b7480;display:none">side</span><select id="indSide" style="display:none" title="THE SIDE of a swing reader: long = in after an up-turn, flat after a down-turn; bidirectional = long after an up-turn, short after a down-turn, one stop-and-reverse order at each turn; short = the mirror of long. A stop on a short sits above and trails the trough close."><option value="">long</option><option value="both">bidirectional</option><option value="short">short</option></select>
       <select id="indPreset" style="display:none" title="MACD lengths"><option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option></select>
       <select id="indSource" style="display:none" title="derivative of"></select>
+      <span id="indSwSrcLbl" style="font-size:11px;color:#6b7480;display:none">of</span><select id="indSwSrc" style="font-size:11px;display:none" title="SWING EFFICIENCY: which swings chip it reads - the same unit, turn size and view, and under auto the size auto listened to on each bar"></select><span id="indEffBackLbl" style="font-size:11px;color:#6b7480;display:none">pivots back</span><input id="indEffBack" type="number" min="2" step="2" value="2" style="width:40px;display:none" title="how many pivots back the span starts - EVEN, so it holds as many swings up as down and a range cancels toward 0 (an odd number is lifted to the next even one); 2 is the quickest, 4 smoother and slower">
       <button id="indAdd">+ add</button>
     </span>
     <label class="sigsel" style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="Signal test on THIS stock: go long while the chosen indicator is > 0, flat when ≤ 0 — equity vs buy &amp; hold, drawdowns &amp; trades fill the side panel">signal <select id="sigPick"><option value="">off</option></select></label>
@@ -1493,14 +1495,15 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
   if (gran === "minute" && !subDaily && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
 }
-const IND_SERVER = { ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
+const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", vwap: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
-const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn"]);
+const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff"]);
 function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
   if (d.key === "vwap" || d.key === "rvwap" || d.key === "nvwap") { return d.key + ":b"; }
+  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"); return src ? "sweff" + swBasis() + (src.unit === "atr" ? "atr" : src.unit === "wig" ? "wig" : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + "b" : null; }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
   if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2) + u; }   // Bollinger bands: the window, then the width in sigmas
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
   if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.bb ? "," + d.bb.n + "," + d.bb.k : "") + (d.rng ? "," + d.rng.m + "," + d.rng.n : "") + (d.small ? "," + d.small.k : "") + "b"; }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
@@ -1524,6 +1527,7 @@ function indRequests(a, b) {                          // the visible chips the s
       for (const h of RSPEC_HS) { out.push({ d, spec: bench + ":" + h + u, kind: "heat", windowed: false, h, u }); }
       continue;
     }
+    if (d.key === "sweff" && !indSpec(d, a, b)) { continue; }   // its swings chip was removed: nothing to ask for (the chip's label says so)
     out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
   }
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
@@ -1639,6 +1643,10 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (r.kind === "overlay") { lines.push({ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }); continue; }
     if (d.key === "macd") { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec + ":line"] || [], color: d.color, w: 1.2 }, { name: "signal", arr: C[r.spec + ":sig"] || [], color: "#8a93a0", w: 1 }], hist: C[r.spec + ":hist"] || [] } }); }
+    else if (d.key === "sweff") {
+      const arr = C[r.spec + ":eff"] || [], last = ((src(r).meta || {})[r.spec] || {}).effLast;
+      panes.push({ d, opts: { lines: [{ name: name + (last != null ? " \u2192 " + (last >= 0 ? "+" : "") + last.toFixed(2) : ""), arr, color: d.color, w: 1.3 }], refs: [0, 0.3, -0.3] } });
+    }
     else if (d.key === "align") {                     // 0..1 pane: green while the MAJORITY of the ladder's pairs say up, red otherwise; dashed 0.5 = the majority line
       panes.push({ d, opts: { lines: [
         { name: name + " \u00b7 >0.5 = stacked majority", arr: C[r.spec + ":hi"] || [], color: "#13c08a", w: 1.4 },
@@ -2410,6 +2418,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d); }
+  if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"); return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + " \u00b7 " + (d.back || 2) + " back"; }
   if (d.key === "boll") { return "Bollinger " + d.period + (d.unit === "d" ? "d" : "") + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
   if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
   if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
@@ -2995,7 +3004,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const body = $("stockBody"); body.querySelectorAll(".subpane").forEach(el => el.remove());
   for (const p of (ind ? ind.panes : [])) {         // subpanes (RSI / ATR / MACD…): one svg per chip, the server's arrays, the same bar space -> the crosshair and pins ride through
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", p.d.auto ? "subpane sig" : "subpane"); svg.dataset.wkey = "ind" + p.d.id; body.appendChild(svg);
+    svg.setAttribute("class", (p.d.auto ? "subpane sig" : "subpane") + (p.d.key === "sweff" ? " thin" : "")); svg.dataset.wkey = "ind" + p.d.id; body.appendChild(svg);
     const opts = Object.assign({}, p.opts, { xlabels: labelArr, pinSpan, onBarClick: pinCb, earn: evEarn, macro: evMacro, rGutter: priceOpts.rGutter });   // the profile column is the frame's: the subpane keeps it too
     _subxs.push({ svg, x: plotPane(svg, a, b, opts) });
   }
@@ -3110,11 +3119,24 @@ function renderChips() {
     `<span class="chip${d.hide ? " off" : ""}" data-idx="${idx}" title="${d.hide ? "hidden — click to show" : "click to hide (keeps the chip; ✕ removes)"}" style="border-color:${d.color};color:${d.color}">${indLabel(d)}<span class="cx" data-idx="${idx}"> ✕</span></span>`).join("");
   populateSigPick();                             // keep the signal picker's options + selection current
 }
+function swSrcCtl() {
+  const on = $("indType").value === "sweff", chips = activeInds.filter(x => x.key === "swings"), was = $("indSwSrc").value;
+  if (on) {
+    $("indSwSrc").innerHTML = chips.length ? '<option value="">(choose a swings chip)</option>' + chips.map(x => `<option value="${x.id}">${indLabel(x)}</option>`).join("") : '<option value="">add a swings chip first</option>';
+    if (chips.some(x => String(x.id) === was)) { $("indSwSrc").value = was; }
+  }
+  $("indSwSrcLbl").style.display = $("indSwSrc").style.display = on ? "" : "none";
+  $("indEffBackLbl").style.display = $("indEffBack").style.display = (on && $("indSwSrc").value) ? "" : "none";
+}
+$("indSwSrc").addEventListener("change", swSrcCtl);
 $("indAdd").addEventListener("click", () => {
+  if ($("indType").value === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   const key = $("indType").value, d = { key, id: _indSeq++, color: pickIndColor() };
+  if (key === "sweff") { const n = Math.round(+$("indEffBack").value) || 2; d.src = +$("indSwSrc").value; d.back = Math.max(2, n + (n % 2)); }
   if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
+  else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else if (key === "swings" || key === "swbreak" || key === "swturn") { const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
@@ -3198,6 +3220,7 @@ $("indType").addEventListener("change", () => {
   else if (macd) { $("indPreset").innerHTML = '<option value="classic">12/26/9 · classic</option><option value="strat">match strategy</option>'; }
   $("indPreset").style.display = (macd || spec) ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
+  swSrcCtl();                                      // swing efficiency: its swings picker, and the number box once one is chosen
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
 });
 $("indMode").addEventListener("change", () => { $("indType").dispatchEvent(new Event("change")); });   // ratio hides the roll-bars box, roll shows it — one source of truth for that logic
