@@ -1544,6 +1544,7 @@ function indRequests(a, b) {                          // the visible chips the s
   if ($("showMacro").checked) { out.push({ d: null, spec: "macro:b", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
   return out;
 }
+let _stripMerge = true;
 let _indHeld = null;
 function _indHold(A, reqs) {                       // what to draw while the next window's layer is on its way: never nothing. The same series and the same chips -> the last landed layer (its arrays are bar-indexed over the whole series, so they sit right under the new window); the same series, other chips -> the panes of the chips still on the chart; another series -> the panes as empty frames with their labels, so the layout never jumps
   const skey = JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]), specs = reqs.map(r => r.spec).join(",");
@@ -1979,7 +1980,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       const list = [];
       for (const st of list0) {
         const L = list[list.length - 1];
-        if (L && L.pct < 0 && st.pct < 0) { L.b2 = Math.max(L.b2, st.b2); L.pct = ((1 + L.pct / 100) * (1 + st.pct / 100) - 1) * 100; L.n += 1; }
+        if (opts.stripMerge !== false && L && (L.pct < 0) === (st.pct < 0)) { L.b2 = Math.max(L.b2, st.b2); L.pct = ((1 + L.pct / 100) * (1 + st.pct / 100) - 1) * 100; L.n += 1; }
         else { list.push({ ...st, n: 1 }); }
       }
       const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
@@ -2960,7 +2961,10 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const mk = ((ind && ind.markers) || []).concat((tr && tr.markers) || []), vl = ((ind && ind.vlines) || []).concat((tr && tr.vlines) || []), trs = ((ind && ind.trades) || []).concat((tr && tr.trades) || []);
   if (mk.length) { priceOpts.markers = mk; }      // the swing family's ▲/▼ chip marks, day-lines and buy->sell outcome rectangles + the strategy's trades — server-computed, bar space
   if (vl.length) { priceOpts.vlines = vl; }
-  if (trs.length) { priceOpts.trades = trs; }
+  if (trs.length) {
+    priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge;
+    lines.push({ name: "merge streaks", arr: [], color: "#9aa3ad", toggle: { on: _stripMerge, tip: "the strip at the bottom: ON = consecutive gains become one band and consecutive losses one band, each showing the run's compounded result; OFF = every trade its own band. The total at the right is the same either way.", click: () => { _stripMerge = !_stripMerge; _stockKey = ""; render(); queueSave(); } } });
+  }
   if (ind && ind.bands && ind.bands.length) { priceOpts.bands = ind.bands; }   // a filled band between two served lines (Bollinger)
   if (ind && ind.shades && ind.shades.length) { priceOpts.shades = ind.shades; }   // the tape row: consol / coil / setup / absorb shades, wall rays, the Hull ribbon — server shapes in bar space
   if (ind && ind.rays && ind.rays.length) { priceOpts.rays = ind.rays; }
@@ -3815,7 +3819,7 @@ function saveView() {
   const v = { _at: Date.now() };
   _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
   v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
@@ -3885,6 +3889,7 @@ function loadView() {
   if (v.yLock && typeof v.yLock.lo === "number" && v.yLock.tk) { yLock = v.yLock; $("yLockBtn").classList.add("on"); }
   if (v.barLock === true) { barLock = true; $("barLockBtn").classList.add("on"); }
   if (typeof v._impactInv === "boolean") { _impactInv = v._impactInv; }
+  if (typeof v._stripMerge === "boolean") { _stripMerge = v._stripMerge; }
   if (typeof v._impactLog === "boolean") { _impactLog = v._impactLog; }
   if (v.hdrCompact === true) { document.body.classList.add("hdrc"); $("hdrClps").textContent = "⌄"; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
   if (typeof v.sectorsMode === "boolean") { sectorsMode = v.sectorsMode; $("sectorsBtn").classList.toggle("on", sectorsMode); }
