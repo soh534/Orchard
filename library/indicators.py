@@ -776,6 +776,8 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
         if (v["hi"] and sgn > 0) or (not v["hi"] and sgn < 0):
             endl[v["conf"]] = v["lvl"]
     re_pos = False                                                 # the open position was opened by a re-entry
+    floor = None; prev_buy = None
+    fl_ = lambda v: v if (floor is None or v is None) else (max(v, floor) if sgn > 0 else min(v, floor))
     entry_px = None; lost = False; armed = False                   # AFTER A LOSS: the last trade's result on this side; a break order pending
     def blevel(i):                                                 # the break level in force on bar i: the last confirmed swing high (low) as known at the previous close
         return ((sw["ph"][i - 1] if sgn > 0 else sw["pl"][i - 1]) if (sw and i >= 1) else None)
@@ -826,6 +828,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     if after_loss and lost:
                         armed = True                               # AFTER A LOSS: no re-entry at the stop-out price - only a break gets back in
                     else:
+                        prev_buy = entry_px if lost else None
                         rest = (max(px, entry_px) if sgn > 0 else min(px, entry_px))
                 continue
             ext = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
@@ -837,6 +840,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 lvl = fixed_lvl
             elif kind == "swing":
                 lvl = sw["pl"][i] if sgn > 0 else sw["ph"][i]
+            lvl = fl_(lvl)
             pos[i] = side
             continue
         pe = None; re_pos = False; brk_in = False
@@ -867,10 +871,12 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             if pe is not None:
                 rest = None; re_pos = True
         if pe is not None:
+            floor = prev_buy if re_pos else None                   # only a re-entry after a LOSS carries the floor; a fresh entry has none
             inpos, entry_i, best, entry_px = True, i, pe, pe
             fl.append((i, "in", pe, "re-entry" if re_pos else "break" if brk_in else "entry"))   # the fill says what opened it: the rule, the resting re-entry, or the break after a loss
             d0 = dist_at(i) if kind in ("trail", "fixed") else None
             lvl = (pe * (1 - sgn * d0) if d0 is not None else None) if kind in ("trail", "fixed") else (sw["pl"][i] if sgn > 0 else sw["ph"][i]) if kind == "swing" else None
+            lvl = fl_(lvl)
             fixed_lvl = lvl if kind == "fixed" else None
             stopA[i] = lvl
             at_open = abs(pe - o) < 1e-12
@@ -887,6 +893,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     if after_loss and lost:
                         armed = True
                     else:
+                        prev_buy = pe if lost else None
                         rest = (max(lvl, pe) if sgn > 0 else min(lvl, pe))   # a same-day stop-out rests its re-entry too, at the stricter of the fill and the stop
             if inpos and kind == "trail":                          # the trail after the entry bar: from the bar's extreme when the fill was the open (the whole bar after it), else from the close (the one print surely after the fill)
                 fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
@@ -894,7 +901,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 if (ext > best) if sgn > 0 else (ext < best):
                     best = ext
                 d0 = dist_at(i)
-                lvl = best * (1 - sgn * d0) if d0 is not None else lvl
+                lvl = fl_(best * (1 - sgn * d0) if d0 is not None else lvl)
         pos[i] = side if inpos else 0
     return pos, stopA, fl, restA
 
@@ -2590,15 +2597,21 @@ def _selftest():
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"]) for x in r_bb["rects"]] == [(5, 5, 121, 110, "long")] and r_bb["cols"]["sig"][5] == 1, str(r_bb["rects"]) + str(r_bb["cols"]["sig"]))
     rt_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121]] + [{"o": 112, "h": 113, "l": 109.2, "c": 110.5}, {"o": 109, "h": 112, "l": 108.95, "c": 111}, {"o": 111, "h": 115, "l": 110, "c": 114}]
     r_re = _swing_family("swturnfixedpctre", [10, 0.5], rt_); r_no = _swing_family("swturnfixedpct", [10, 0.5], rt_)
-    chk("re-entry at the stricter price: bought 110, stopped 109.45 on bar 3 - a loss, so the buy rests at the BUY price 110, not the cheaper stop-out; bar 4 (opened 109, reached 112) fills it at 110, the stop restarts from that fill (109.45); without the option the reader stays flat until the next turn",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_re["rects"]] == [(1, 3, 110, 109.45, "stop"), (4, 5, 110, 114, "open")] and abs(r_re["cols"]["wait"][4] - 110) < 1e-9 and r_re["cols"]["wait"][3] is None and r_re["cols"]["wait"][5] is None
-        and abs(r_re["cols"]["stop"][4] - 110 * 0.995) < 1e-9 and r_re["meta"]["reentries"] == 1 and [x.get("re") for x in r_re["rects"]] == [None, True] and [(x["a"], x["b"]) for x in r_no["rects"]] == [(1, 3)] and r_no["cols"]["sig"] == [0, 1, 1, 0, 0, 0], str(r_re["rects"]) + str(r_re["cols"]["wait"]) + str(r_no["rects"]))
+    chk("re-entry at the stricter price: bought 110, stopped 109.45 on bar 3 - a loss, so the buy rests at the BUY price 110, not the cheaper stop-out; bar 4 (opened 109, reached 112) fills it at 110; its stop may not sit below the losing buy price, so it sits AT 110 (not 109.45) and bar 5's low of 110 takes it out there - a scratch; without the option the reader stays flat until the next turn",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_re["rects"]] == [(1, 3, 110, 109.45, "stop"), (4, 5, 110, 110, "stop")] and abs(r_re["cols"]["wait"][4] - 110) < 1e-9 and r_re["cols"]["wait"][3] is None and r_re["cols"]["wait"][5] is None
+        and abs(r_re["cols"]["stop"][4] - 110) < 1e-9 and r_re["meta"]["reentries"] == 1 and [x.get("re") for x in r_re["rects"]] == [None, True] and [(x["a"], x["b"]) for x in r_no["rects"]] == [(1, 3)] and r_no["cols"]["sig"] == [0, 1, 1, 0, 0, 0], str(r_re["rects"]) + str(r_re["cols"]["wait"]) + str(r_no["rects"]))
     # the buy rests at the stop-out 118.58 (the higher); bar 4 reaches 120 - in at 118.58, its trail 117.6 from the bar's close 120; bar 5 (low 116) stops it at 117.6, a LOSS: the buy rests at 118.58, the BUY price, not the cheaper 117.6; bar 6 tops at 118 - NO second attempt
     sq_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121]] + [{"o": 120, "h": 120.5, "l": 117, "c": 119}, {"o": 118, "h": 120, "l": 117.8, "c": 120}, {"o": 119, "h": 119.5, "l": 116, "c": 117}, {"o": 117, "h": 118, "l": 116.5, "c": 117.5}]
     r_sq = _swing_family("swturntrailpctre", [10, 2], sq_)
     chk("the stricter of the buy price and the stop-out price: a winner stopped above its entry rests its buy at the stop-out; the re-entry stopped at a loss rests its next buy at its own buy price - the price must reclaim it, a lower bounce does not get in",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_sq["rects"]] == [(1, 3, 110, 118.58, "stop", None), (4, 5, 118.58, 117.6, "stop", True)] and abs(r_sq["cols"]["wait"][4] - 118.58) < 1e-9 and abs(r_sq["cols"]["wait"][6] - 118.58) < 1e-9 and r_sq["meta"]["reentries"] == 1,
         str(r_sq["rects"]) + str(r_sq["cols"].get("wait")))
+    # through the resting 110 - re-entered at 110.4; its ordinary 0.5 % stop would be 109.848, BELOW the 110 it was bought at before: the stop is 110. Bar 5's low 109.9 takes it out AT 110 (-0.36 %, not -0.50 %)
+    fq_ = rt_[:4] + [{"o": 110.4, "h": 113, "l": 110.1, "c": 112}, {"o": 111, "h": 111.5, "l": 109.9, "c": 110.5}]
+    r_fq = _swing_family("swturnfixedpctre", [10, 0.5], fq_)
+    chk("the floor: a re-entry after a loss never risks more than back down to the losing buy price - its stop sits at that price when the ordinary stop would be lower; a re-entry after a win has no floor (the case above)",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_fq["rects"]] == [(1, 3, 110, 109.45, "stop", None), (4, 5, 110.4, 110, "stop", True)] and abs(r_fq["cols"]["stop"][4] - 110) < 1e-9 and abs(r_fq["cols"]["stop"][5] - 110) < 1e-9,
+        str(r_fq["rects"]) + str(r_fq["cols"]["stop"]))
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
     chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
@@ -2607,11 +2620,12 @@ def _selftest():
     r_rl = _swing_family("swbreakfixedpctre", [10, 0.5], rl_)
     chk("the leg rule on the re-entry: stopped on bar 6, the high confirmed on bar 7 - the resting entry lives through bar 7 and is cancelled from bar 8; bar 8 comes back through the resting buy (121, the buy price - the stricter of the two) and does not re-enter",
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rl["rects"]] == [(5, 6, 121, 120.395, "stop")] and abs(r_rl["cols"]["wait"][7] - 121) < 1e-9 and r_rl["cols"]["wait"][8] is None and r_rl["meta"]["reentries"] == 0 and r_rl["cols"]["sig"][8] == 0, str(r_rl["rects"]) + str(r_rl["cols"].get("wait")))
-    # rests at the BUY price 121 (2026-09-21: the stricter of the two); bar 7 opens 116 and runs to 130 - re-entered AT 121, stop 114.95, the running high now 130 (its confirmation level 117); bar 8 (low 116) confirms the high at 117 - the position leaves THERE (the stop 114.95 is below it), why "turn"
-    rx_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 116, "h": 130, "l": 115.5, "c": 128}, {"o": 127, "h": 127.5, "l": 116, "c": 116.5}]
+    # rests at the BUY price 121 and the re-entry's stop may not sit below it (2026-09-21); bar 7 opens 116 and runs to 140 - re-entered AT 121, stop 121 (floored from 114.95), the running high now 140 (its confirmation level 126);
+    # bar 8 (low 125) confirms the high at 126 - the position leaves THERE (the stop 121 is below it), why "turn"
+    rx_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 116, "h": 140, "l": 115.5, "c": 138}, {"o": 137, "h": 137.5, "l": 125, "c": 125.5}]
     r_rx = _swing_family("swbreakfixedpctre", [10, 5], rx_); r_rx0 = _swing_family("swbreakfixedpct", [10, 5], rx_)
-    chk("the re-entered position leaves with its swing: re-entered at the buy price 121 on bar 7, out at the high's confirmation level 117 on bar 8 (why turn), the stop 114.95 unreached; the plain reader has only the first trade",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop", None), (7, 8, 121, 117, "turn", True)] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 121 * 0.95) < 1e-9
+    chk("the re-entered position leaves with its swing: re-entered at the buy price 121 on bar 7, out at the high's confirmation level 126 on bar 8 (why turn), the stop - floored at 121 - unreached; the plain reader has only the first trade",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop", None), (7, 8, 121, 126, "turn", True)] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 121) < 1e-9
         and [(x["a"], x["b"], x["why"]) for x in r_rx0["rects"]] == [(5, 6, "stop")], str(r_rx["rects"]) + str(r_rx0["rects"]))
     ev_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 115, "h": 116, "l": 112, "c": 113}, {"o": 114, "h": 118, "l": 113, "c": 117}, {"o": 120, "h": 127, "l": 119, "c": 126}]
     r_ev = _swing_family("swbreakfixedpct", [10, 5], ev_); r_ev0 = _swing_family("swbreak", [10], ev_)
