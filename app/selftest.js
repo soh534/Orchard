@@ -2342,6 +2342,34 @@
     log(ok, "auto k: auto is a choice of the unit dropdown and removes the number box; the spec carries k 0 and the chip says auto; the server's rung stair is from the ladder and identical on a shorter tape - nothing later moves an earlier step", note);
   });
 
+  await step("swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value;
+    let ok = false, note = "";
+    try {
+      const sw = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }; activeInds.push(sw); renderChips();
+      $("indType").value = "sweff"; $("indType").dispatchEvent(new Event("change"));
+      const asks = $("indSwSrc").style.display !== "none" && $("indPeriod").style.display === "none" && $("indUnit").style.display === "none" && [...$("indSwSrc").options].some(o => o.value === String(sw.id));
+      const boxHidden = $("indEffBack").style.display === "none";
+      const nBefore = activeInds.length; $("indAdd").click(); const refusedUnchosen = activeInds.length === nBefore;
+      $("indSwSrc").value = String(sw.id); $("indSwSrc").dispatchEvent(new Event("change"));
+      const boxShown = $("indEffBack").style.display !== "none" && $("indEffBack").value === "2";
+      $("indEffBack").value = "3"; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "sweff"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, rs, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent("swingswig:2b")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const eff = (r.cols || {})[spec + ":eff"] || [], vals = eff.filter(v => v != null), inRange = vals.length > 100 && vals.every(v => v >= -1.0000001 && v <= 1.0000001);
+      const piv = (((rs.marks || {})["swingswig:2b"]) || []).slice().sort((p2, q2) => p2.t - q2.t), cl = c.candles.map(k => k.c), t = cl.length - 1;
+      const known = piv.filter(m => m.t <= t).map(m => m.v).slice(-5);   // the latest pivot and the four before it (an odd 3 was lifted to 4)
+      let ground = Math.abs(Math.log(cl[t] / known[4])); for (let i = 0; i < 4; i++) { ground += Math.abs(Math.log(known[i + 1] / known[i])); }
+      const want = Math.log(cl[t] / known[0]) / ground, matches = Math.abs(eff[t] - want) < 1e-9;
+      activeInds.splice(activeInds.indexOf(sw), 1);
+      const orphan = indLabel(d).includes("(removed)") && indSpec(d, 0, 10) === null;
+      ok = asks && boxHidden && refusedUnchosen && boxShown && !!d && d.back === 4 && d.src === sw.id && spec === "sweffwig:2,4b" && inRange && matches && orphan;
+      note = "asks for a swings chip=" + asks + ", the number box waits=" + boxHidden + ", add refused with none chosen=" + refusedUnchosen + ", the box appears at 2 once chosen=" + boxShown + " \u00b7 spec " + spec + " (3 lifted to 4) \u00b7 " + vals.length + " values within -1..+1=" + inRange + " \u00b7 last " + (eff[t] != null ? eff[t].toFixed(3) : "?") + " = the chip's own pivots' progress over ground=" + matches + " \u00b7 its swings chip removed: says so, asks nothing=" + orphan;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
+    log(ok, "swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
