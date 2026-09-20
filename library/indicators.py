@@ -1345,9 +1345,13 @@ def _swing_family(name, ps, cands):
                   "zig": at("zig"), "ph": at("ph"), "pl": at("pl"), "knownh": at("knownh"), "knownl": at("knownl"), "tail": (views[k]["sw"]["tail"] if k in views else [None] * nb)}
         marks = [{"t": v["conf"], "v": v["px"], "dir": "down" if v["hi"] else "up", "lvl": v["lvl"]} for v in sw["piv"]]   # the hollow mark: the bar on which the turn became known; lvl = the price it had to reach
         cols = {"zig": sw["zig"], "ph": sw["ph"], "pl": sw["pl"], "tail": sw["tail"], "knownh": sw["knownh"], "knownl": sw["knownl"]}
+        changes = []
         if auto:
             cols["autok"] = kA                                   # the rung in force per bar; None = no scale pays (stand aside)
-        return {"cols": cols, "marks": marks, "vlines": [], "rects": [], "meta": meta}
+            for t in range(1, len(cl)):
+                if lisA[t] is not None and lisA[t - 1] is not None and lisA[t] != lisA[t - 1]:
+                    changes.append({"t": t, "from": lisA[t - 1], "to": lisA[t], "label": "%g\u00d7 \u2192 %g\u00d7" % (lisA[t - 1], lisA[t])})
+        return {"cols": cols, "marks": marks, "vlines": changes, "rects": [], "meta": meta}
     if not auto:
         raw, rfills = _swing_break_touch(sw, cl, opens, H, L) if q["entry"] == "swbreak" else _swing_turn(sw, cl, opens)
     side = q["side"]; sides = (1, -1) if side == "both" else (-1,) if side == "short" else (1,)
@@ -2637,6 +2641,10 @@ def _selftest():
         cur_ = v if v is not None else cur_
         lis_.append(cur_)
     own_ = {kk: _swing_family("swingswig", [kk], tp)["cols"]["zig"] for kk in {v for v in lis_ if v is not None}}
+    want_ = [(t, lis_[t - 1], lis_[t]) for t in range(1, len(lis_)) if lis_[t] is not None and lis_[t - 1] is not None and lis_[t] != lis_[t - 1]]
+    chk("the swings chip marks where auto changed size and to what: one marker per change of the size listened to, on its bar, labelled from -> to; none on a plain chip",
+        [(v["t"], v["from"], v["to"]) for v in a_full["vlines"]] == want_ and len(want_) >= 1 and a_full["vlines"][0]["label"] == "%g\u00d7 \u2192 %g\u00d7" % (want_[0][1], want_[0][2]) and _swing_family("swingswig", [2], tp)["vlines"] == [],
+        str(a_full["vlines"][:3]) + str(want_[:3]))
     chk("the swings chip under auto shows the swings the reader uses: on every bar the drawn zigzag is the zigzag of the size listened to on that bar (more than one size over the tape), and every turn mark belongs to the size listened to on its confirming bar",
         len(own_) >= 2 and all((a_full["cols"]["zig"][t] is None and lis_[t] is None) or (lis_[t] is not None and a_full["cols"]["zig"][t] == own_[lis_[t]][t]) for t in range(len(ak)))
         and all(any(m["t"] == m2["t"] and m["v"] == m2["v"] for m2 in _swing_family("swingswig", [lis_[m["t"]]], tp)["marks"]) for m in a_full["marks"]) and len(a_full["marks"]) > 5,
