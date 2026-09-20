@@ -1539,6 +1539,15 @@ function indRequests(a, b) {                          // the visible chips the s
   if ($("showMacro").checked) { out.push({ d: null, spec: "macro:b", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
   return out;
 }
+let _indHeld = null;
+function _indHold(A, reqs) {                       // what to draw while the next window's layer is on its way: never nothing. The same series and the same chips -> the last landed layer (its arrays are bar-indexed over the whole series, so they sit right under the new window); the same series, other chips -> the panes of the chips still on the chart; another series -> the panes as empty frames with their labels, so the layout never jumps
+  const skey = JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]), specs = reqs.map(r => r.spec).join(",");
+  const blank = { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {}, bands: [], pending: true };
+  if (_indHeld && _indHeld.skey === skey && _indHeld.specs === specs) { return Object.assign({}, _indHeld.layer, { pending: true }); }
+  const live = new Set(), frames = [];
+  for (const r of reqs) { if (r.kind === "pane" && r.d && !live.has(r.d.id)) { live.add(r.d.id); const held = (_indHeld && _indHeld.skey === skey) ? _indHeld.layer.panes.find(p2 => p2.d && p2.d.id === r.d.id) : null; frames.push(held || { d: r.d, opts: { lines: [{ name: indLabel(r.d) + " …", arr: [], color: r.d.color, w: 1 }] } }); } }
+  return Object.assign(blank, { panes: frames });
+}
 function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its _args = the series it holds) + chip requests -> {lines (price-pane overlays), panes} from the server's aligned arrays; null while loading. Static specs = one request per series; windowed specs = one request per visible range
   if (!reqs.length) { return { lines: [], panes: [], markers: [], vlines: [], trades: [], shades: [], rays: [], shelves: [], ribbon: [], earn: [], earnBars: [], macro: [], vol: {} }; }
   const A = entry._args || [];                        // the candle entry's series args: (tk, res[, start, end, eth, own]) — always passed in their six slots so the spec lands in its own
@@ -1554,7 +1563,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
   }
   const st3 = flow.length ? _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], flow.map(r => r.spec).join(","), Math.max(0, a), b) : null;
-  if (st1.loading || st1.err || !st1.cols || st2.loading || st2.err || !st2.cols) { return null; }
+  if ((st1.loading || st2.loading) && !st1.err && !st2.err) { return _indHold(A, reqs); }   // on its way: hold, never blank (the panes stay, the layout stays)
+  if (st1.err || !st1.cols || st2.err || !st2.cols) { return null; }
   const col = r => (r.windowed ? st2 : st1).cols, src = r => (r.windowed ? st2 : st1);
   const vol = { effort: null, effpct: null, offexFrac: null, offexHot: null, offexNote: null, offexProg: null };
   for (const r of reqs) { if (r.kind === "vol") { if (r.spec.startsWith("effort:")) { vol.effort = col(r)[r.spec] || null; } else if (r.spec.startsWith("effpct:")) { vol.effpct = col(r)[r.spec] || null; } } }
@@ -1691,7 +1701,9 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  return { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands };
+  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands };
+  _indHeld = { skey: JSON.stringify([A[0], A[1], A[2], A[3], A[4], A[5]]), specs: reqs.map(r => r.spec).join(","), layer };   // landed: this is what holds while the next window loads
+  return layer;
 }
 const ensureCandles = (...args) => _candleS.ensure(...args);
 const ethSrv = () => { const m = $("ethMode").value; return m === "off" ? "0" : m === "collapse" ? "collapse" : "1"; };   // ethMode -> the /candles eth parameter

@@ -2370,6 +2370,27 @@
     log(ok, "swing efficiency: selecting it asks for a swings chip on the chart; the pivots-back box appears once one is chosen; the spec reads that chip's unit and size; the served series stays within -1..+1 and matches the chip's own pivots", note);
   });
 
+  // the ui flickers"): while the next window's layer loads the last landed one is drawn; nothing is ever removed for a load.
+  await step("the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", async () => {
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, snap = viewSnap();
+    let ok = false, note = "";
+    try {
+      const rs = { key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }; activeInds.push(rs); renderChips();
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; paint();
+      const pane = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + rs.id);
+      await until(() => pane() && pane().querySelector("path"), 20000);
+      const landed = !!(pane() && pane().querySelector("path"));
+      const held = [];
+      for (const k of [1, 2, 3]) { setView({ anchor: dates.length - 1 - 40 * k }); paint(); held.push(!!(pane() && pane().querySelector("path"))); }   // read IMMEDIATELY after each move: the new window's request cannot have landed yet
+      selectedTicker = "MSFT"; paint();
+      const frameOnAnotherStock = !!pane();
+      ok = landed && held.every(Boolean) && frameOnAnotherStock;
+      note = "landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; setView(snap); renderChips(); _stockKey = ""; render(); }
+    log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
+  });
+
   // off-exchange split at all; the volume pane's legend carries the toggle; on, the request is made and the legend says so.
   await step("volume pane: the off-exchange split is off by default - no request, no cap; its legend toggle turns it on and the request appears", async () => {
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
