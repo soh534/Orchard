@@ -226,6 +226,35 @@ def run(rule, cands):
     return {"fills": fills, "pos": pos, "rects": I._swing_rects(cl, fills)}
 
 
+# ---------------------------------------------------------------- serving a rule to the chart ---
+def decode(spec):
+    """'rule:<base64url JSON>b' -> the rule (checked). The page builds it from the strategy chip's editor."""
+    import base64, json
+    if not (spec.startswith("rule:") and spec.endswith("b")):
+        raise ValueError(f"not a rule spec: {spec[:40]!r}")
+    raw = spec[5:-1]
+    try:
+        rule = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    except Exception as e:
+        raise ValueError(f"unreadable rule spec ({type(e).__name__})")
+    return check(rule)
+
+
+def encode(rule):
+    import base64, json
+    return "rule:" + base64.urlsafe_b64encode(json.dumps(rule, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=") + "b"
+
+
+def serve(rule, cands):
+    """A rule over the candles, in a swing chip's shape: pos (the position at each close), marks (one per fill: a buy points
+    up, a sell down), rects (the trades with pct / dd / cl - the swing chips' own metric function), meta."""
+    r = run(rule, cands)
+    cl = [c.get("c") for c in cands]
+    marks = [{"t": f[0], "v": f[2], "dir": "up" if f[1] == "in" else "down"} for f in r["fills"]]
+    rects = I._rects_metrics(cl, r["fills"])
+    return {"pos": r["pos"], "marks": marks, "rects": rects, "meta": {"rule": True, "trades": sum(1 for x in rects if x["why"] != "open")}}
+
+
 # ---------------------------------------------------------------- the rigs ---
 def _selftest():
     fails = []
@@ -341,6 +370,20 @@ def _selftest():
     chk("a ratio chip is a value like any other: rangepct 21 / wiggle equals the two chips divided bar by bar, and 'on up-turn if the ratio >= 1' enters only where the ratio AT THE PREVIOUS CLOSE was >= 1",
         all((r is None) == (a is None or w is None) and (r is None or abs(r - a / w) < 1e-12) for r, a, w in zip(rr_, a_, w_)) and len(rq["fills"]) >= 2 and all(rr_[f[0] - 1] is not None and rr_[f[0] - 1] >= 1.0 for f in rq["fills"] if f[1] == "in"),
         [(f[0], rr_[f[0] - 1]) for f in rq["fills"] if f[1] == "in"][:4])
+
+    # SERVED TO THE CHART: the spec round-trips, and the served trades carry the swing chips' own numbers
+    sp_ = encode(turn)
+    sv = serve(decode(sp_), tape); fam = I._swing_family("swturn", [10], tape)
+    chk("a rule served to the chart: the spec round-trips through base64url, the served trades equal the swing turn chip's WITH their result / drawdown / worst cost, one mark per fill, the position column is the chip's",
+        decode(sp_) == turn and [(x["a"], x["b"], R(x["pct"]), R(x["dd"]), R(x["cl"])) for x in sv["rects"]] == [(x["a"], x["b"], R(x["pct"]), R(x["dd"]), R(x["cl"])) for x in fam["rects"]]
+        and len(sv["marks"]) == len(run(turn, tape)["fills"]) and sv["pos"] == fam["cols"]["sig"], (len(sv["rects"]), len(fam["rects"])))
+    bad_spec = 0
+    for sp2 in ("rule:!!!b", "rule:" + sp_[5:-1] + "d", encode({"buy": [up]})[:-1] + "b"):
+        try:
+            decode(sp2)
+        except ValueError:
+            bad_spec += 1
+    chk("an unreadable spec, one without its unit letter, and a rule with no sell side are each refused", bad_spec == 3, bad_spec)
 
     # the language is loud
     bad = 0

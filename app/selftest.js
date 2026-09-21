@@ -2287,6 +2287,41 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("strategy chip: it opens as the plain swing turn of the swings chip on the chart and its trades ARE the swing turn chip's (result, drawdown, worst cost); a condition added in the editor (ratio at or above 1.6) keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed chip ends the request", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    let ok = false, note = "";
+    try {
+      const sw = { key: "swings", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig" }, r21 = { key: "rangepct", id: _indSeq++, color: "#4cc9f0", period: 21 }, wg = { key: "wiggle", id: _indSeq++, color: "#b07cff" };
+      activeInds.push(sw, r21, wg); const q = { key: "ratio", id: _indSeq++, color: "#ff8fab", a: r21.id, b: wg.id }; activeInds.push(q); renderChips();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+      const opened = d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: on up-turn of " + indLabel(sw) + "   \u00b7   sell: on down-turn of " + indLabel(sw);
+      const plainSpec = indSpec(d, 0, 10);
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, v) => { const el = ed.querySelector('[data-p="' + p2 + '"]'); if (el.type === "checkbox") { el.checked = v; } else { el.value = v; } el.dispatchEvent(new Event("change", { bubbles: true })); };
+      click("addc", "buy.0"); set("buy.0.if.0.l", "c" + q.id); set("buy.0.if.0.op", ">="); set("buy.0.if.0.r", "num"); set("buy.0.if.0.r.num", "1.6");
+      const hotSpec = indSpec(d, 0, 10), hotText = ruleText(d);
+      set("buy.0.if.0.not", true); const notSpec = indSpec(d, 0, 10); set("buy.0.if.0.not", false);
+      click("addl", "buy"); set("buy.1.ev", "breakup"); click("addc", "buy.1"); set("buy.1.if.0.k", "fact");
+      const orText = ruleText(d), orSpec = indSpec(d, 0, 10);
+      const sq = indSpec(q, 0, 10);
+      const r = await fetch("/indicators?ticker=VOO&res=1D&ind=" + [plainSpec, hotSpec, notSpec, orSpec, "swturnwig:2b", sq].map(encodeURIComponent).join(",")).then(x => x.json());
+      if (r.error) { throw new Error(r.error); }
+      const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6), ratio = r.cols[sq];
+      const A = r.rects[plainSpec], B = r.rects["swturnwig:2b"], H = r.rects[hotSpec], Nn = r.rects[notSpec], O = r.rects[orSpec];
+      const equal = A.length > 50 && A.map(k).join() === B.map(k).join();
+      const hotOk = H.length > 0 && H.length < A.length && H.every(x => ratio[x.a - 1] >= 1.6) && A.filter(y => !H.some(x => x.a === y.a)).every(y => !(ratio[y.a - 1] >= 1.6));
+      const notOk = Nn.length > 0 && Nn.every(x => ratio[x.a - 1] != null && !(ratio[x.a - 1] >= 1.6));
+      const orOk = O.length >= H.length && orText.includes("  |  on break-up of ") && orText.includes("last trade lost");
+      activeInds.splice(activeInds.indexOf(q), 1); renderChips();
+      const gone = indSpec(d, 0, 10) === null && ruleText(d).includes("(removed)") && !indRequests(0, 10).some(x => x.d === d) && ed.querySelector(".rtext").classList.contains("rbad");
+      ok = opened && equal && hotOk && notOk && orOk && gone && hotText.includes("\u2265 1.6");
+      note = "opens as the plain turn with its editor=" + opened + " | VOO: " + A.length + " trades = the swing turn chip's " + B.length + " with their numbers: " + equal + " | ratio >= 1.6: " + H.length + " trades, every one entered after a close with the ratio that high and every refused one not: " + hotOk + " | NOT: " + Nn.length + " trades, none of them after such a close: " + notOk + " | an OR line: " + O.length + " trades, the text says it: " + orOk + " | a removed chip ends the request and the editor says unfinished: " + gone;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
+    log(ok, "strategy chip: it opens as the plain swing turn of the swings chip on the chart and its trades ARE the swing turn chip's; a condition added in the editor keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed chip ends the request", note);
+  });
+
   await step("ratio of two chips: range % opens at 21, wiggle takes no number, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";

@@ -1484,6 +1484,36 @@ def _auto_scale(entry, H, L, cl, opens, unit):
     return kA, lisA, raw, rfills, exit_only, {"piv": piv, "ph": ph, "pl": pl}, thrA, views
 
 
+def _rects_metrics(cl, fills, sideOf=None):
+    """The trades of a list of fills WITH THEIR NUMBERS: pct (the gain; a short gains when the price falls), dd (the deepest
+    give-back from the trade's best close, %), cl (the worst cost against the entry fill, %). The entry and exit bars count at
+    their fills. ONE function for every caller - the swing chips and the rule layer (library/rules.py)."""
+    rects = []
+    for tr in _swing_rects(cl, fills, sideOf):                   # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill); each rect says its side and why it ended
+        short = tr["side"] == "short"; best = None; dd = 0.0; cl_ = 0.0; ep = tr["p0"]   # the cost measure runs from the ENTRY FILL; a short's adverse move is UP
+        path = [tr["p0"]] + [cl[t2] for t2 in range(tr["a"] + 1, tr["b"])] + [tr["p1"]]   # the entry and exit bars count at their fills (a one-bar trade: the entry, then the exit)
+        for v in path:
+            if v is None:
+                continue
+            if not short:
+                if best is None or v > best:
+                    best = v
+                elif best > 0:
+                    dd = max(dd, 1 - v / best)
+                if ep and ep > 0:
+                    cl_ = max(cl_, 1 - v / ep)
+            else:
+                if best is None or v < best:
+                    best = v
+                elif best > 0:
+                    dd = max(dd, v / best - 1)
+                if ep and ep > 0:
+                    cl_ = max(cl_, v / ep - 1)
+        pct = ((tr["p1"] / tr["p0"] - 1) * (-100 if short else 100)) if (tr["p0"] and tr["p1"] and tr["p0"] > 0) else None   # the trade's gain: a short gains when the price falls
+        rects.append(dict(tr, pct=pct, dd=dd * 100, cl=cl_ * 100))
+    return rects
+
+
 def _swing_inputs(q, ps, cands):
     """What every swing computation reads, from a parsed swing name, its params and the candles - ONE place, so the chips and the
     rule layer (library/rules.py, 2026-09-21) stand on the same numbers: k, the unit's yardstick per bar, the highs / lows / closes /
@@ -1744,29 +1774,7 @@ def _swing_family(name, ps, cands):
     for i in sorted(tinfo):                                      # a turn the max delay refused: a hollow mark at its level with a stem to the pivot it confirmed too late
         delay, pxv = tinfo[i]
         marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": pxv, "hollow": True, "note": ("skipped: late %d %s" % (delay, "days" if meta.get("lateUnit") == "d" else "bars")) if delay is not None else "skipped: no turn before the break"})
-    rects = []
-    for tr in _swing_rects(cl, fills, sideOf):                   # the DENOISED series decides WHEN; here the candles ARE the real prices, so pct/dd/cl come from them (and the stop's fill); each rect says its side and why it ended
-        short = tr["side"] == "short"; best = None; dd = 0.0; cl_ = 0.0; ep = tr["p0"]   # the cost measure runs from the ENTRY FILL; a short's adverse move is UP
-        path = [tr["p0"]] + [cl[t2] for t2 in range(tr["a"] + 1, tr["b"])] + [tr["p1"]]   # the entry and exit bars count at their fills (a one-bar trade: the entry, then the exit)
-        for v in path:
-            if v is None:
-                continue
-            if not short:
-                if best is None or v > best:
-                    best = v
-                elif best > 0:
-                    dd = max(dd, 1 - v / best)
-                if ep and ep > 0:
-                    cl_ = max(cl_, 1 - v / ep)
-            else:
-                if best is None or v < best:
-                    best = v
-                elif best > 0:
-                    dd = max(dd, v / best - 1)
-                if ep and ep > 0:
-                    cl_ = max(cl_, v / ep - 1)
-        pct = ((tr["p1"] / tr["p0"] - 1) * (-100 if short else 100)) if (tr["p0"] and tr["p1"] and tr["p0"] > 0) else None   # the trade's gain: a short gains when the price falls
-        rects.append(dict(tr, pct=pct, dd=dd * 100, cl=cl_ * 100))
+    rects = _rects_metrics(cl, fills, sideOf)
     ghosts = []
     if taken is not None:                                        # the watched trades leave the trades and travel in their own channel: whoever reads `rects` sees only what was really traded
         ghosts = [dict(r_, watched=True) for r_, tk_ in zip(rects, taken) if not tk_]
@@ -2500,6 +2508,16 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
     for spec_in in specs:
+        if spec_in.startswith("rule:"):
+            import rules as _rules
+            N_ = len(cands); hi_ = N_ - 1 if i1 is None else max(0, min(N_ - 1, int(i1)))
+            r = _rules.serve(_rules.decode(spec_in), cands[:hi_ + 1])
+            cols[spec_in + ":sig"] = list(r["pos"]) + [None] * (N_ - 1 - hi_)
+            rr = r["rects"]
+            if group is not None and rr:
+                rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
+            marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], [], rr, r["meta"]
+            continue
         if RATIO_SEP in spec_in:
             sides = []
             for part in spec_in.split(RATIO_SEP):
