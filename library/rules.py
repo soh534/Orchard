@@ -71,6 +71,17 @@ def _swing_words(spec, cands):
 def _value_words(spec, cands, col=None):
     """Any line-like chip's word: its VALUE per bar, from the registry's own machine - the numbers the chart draws. A chip with
     several columns (Bollinger: mid / up / lo) names the one it means."""
+    if I.RATIO_SEP in spec:                                       # a ratio chip (2026-09-22): each side read as the chip itself is, then divided - the chart's own rule
+        parts = spec.split(I.RATIO_SEP)
+        if len(parts) != 2 or col is not None:
+            raise ValueError(f"bad ratio {spec!r}")
+        sides = []
+        for part in parts:
+            m_ = I._OPERAND.match(part.strip())
+            if not m_:
+                raise ValueError(f"bad ratio operand {part!r}")
+            sides.append(_value_words(m_.group(1), cands, m_.group(2)))
+        return I._ratio_cols(sides[0], sides[1])
     name, ps, unit = I.parse_spec(spec)
     if unit != "b":
         raise ValueError(f"the rule layer reads bar-unit chips for now, not {spec!r}")
@@ -322,6 +333,14 @@ def _selftest():
     full = run({"buy": [dict(up, **{"if": [below]}), bu], "sell": [dn, {"if": [dict(above, op="<")]}]}, tape); T = len(tape) * 2 // 3
     part = run({"buy": [dict(up, **{"if": [below]}), bu], "sell": [dn, {"if": [dict(above, op="<")]}]}, tape[:T + 1])
     chk("causal: the fills up to bar t are the same whether the tape ends at t or runs on", [f for f in full["fills"] if f[0] <= T] == part["fills"] and len(part["fills"]) >= 4, (len(full["fills"]), len(part["fills"])))
+
+    # A RATIO AS A VALUE (2026-09-22): the measured condition itself - the 21-bar range over the lifetime wiggle, read at the previous close
+    rr_ = _value_words("rangepct:21b~/~wiggle:b", tape); a_ = _value_words("rangepct:21b", tape); w_ = _value_words("wiggle:b", tape)
+    hot = {"l": {"src": "rangepct:21b~/~wiggle:b"}, "op": ">=", "r": {"num": 1.0}}
+    rq = run({"buy": [dict(up, **{"if": [hot]})], "sell": [dn]}, tape)
+    chk("a ratio chip is a value like any other: rangepct 21 / wiggle equals the two chips divided bar by bar, and 'on up-turn if the ratio >= 1' enters only where the ratio AT THE PREVIOUS CLOSE was >= 1",
+        all((r is None) == (a is None or w is None) and (r is None or abs(r - a / w) < 1e-12) for r, a, w in zip(rr_, a_, w_)) and len(rq["fills"]) >= 2 and all(rr_[f[0] - 1] is not None and rr_[f[0] - 1] >= 1.0 for f in rq["fills"] if f[1] == "in"),
+        [(f[0], rr_[f[0] - 1]) for f in rq["fills"] if f[1] == "in"][:4])
 
     # the language is loud
     bad = 0

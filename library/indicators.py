@@ -359,6 +359,53 @@ class RVWAP:
         return self.sd / self.sw
 
 
+class RANGEPCT:
+    """THE TYPICAL DAY'S RANGE over the last n bars, in percent of the price: the mean of true range / close - the x ATR swing
+    unit's own arithmetic (_trail_atr_pct, the same numbers bar for bar - a rig holds them equal) with the window a parameter
+    (the unit itself is 63). The building block of the ratio that separated the swing turn's trades."""
+    def __init__(self, n):
+        self.n, self.prev, self.q, self.sm = max(1, n), None, [], 0.0
+
+    def copy(self):
+        o = RANGEPCT(self.n); o.prev, o.q, o.sm = self.prev, list(self.q), self.sm; return o
+
+    def step(self, bar):
+        c = bar.get("c"); h = bar.get("h"); l = bar.get("l")
+        h = c if h is None else h; l = c if l is None else l
+        if c is not None and h is not None and l is not None:
+            tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
+            self.prev = c
+            if c > 0:
+                r = tr / c; self.q.append(r); self.sm += r
+        while len(self.q) > self.n:
+            self.sm -= self.q.pop(0)
+        return (100.0 * self.sm / len(self.q)) if len(self.q) >= 5 else None
+
+
+class WIGGLE:
+    """THE STOCK'S OWN WIGGLE as a chip, in percent of the price: the running median of true range / close over the whole history
+    so far - the x wiggle swing unit (_wiggle_pct, the same numbers bar for bar - a rig holds them equal). No parameter."""
+    def __init__(self):
+        self.prev, self.trs, self.out = None, [], None
+
+    def copy(self):
+        o = WIGGLE(); o.prev, o.trs, o.out = self.prev, list(self.trs), self.out; return o
+
+    def step(self, bar):
+        import bisect
+        c = bar.get("c"); h = bar.get("h"); l = bar.get("l")
+        h = c if h is None else h; l = c if l is None else l
+        if c is None or h is None or l is None or c <= 0:
+            return self.out                                        # a missing bar carries the unit forward
+        tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
+        self.prev = c
+        bisect.insort(self.trs, tr / c)
+        if len(self.trs) >= WIG_MIN:
+            m = len(self.trs) // 2
+            self.out = 100.0 * (self.trs[m] if len(self.trs) % 2 else (self.trs[m - 1] + self.trs[m]) / 2)
+        return self.out
+
+
 class CHOP:
     """THE CHOPPINESS INDEX (E. W. Dreiss; TradingView's built-in CHOP): over the last n bars,
     100 * log10(sum of the true ranges / (highest high - lowest low)) / log10(n). The ground covered bar by bar against the box
@@ -2100,6 +2147,8 @@ REGISTRY = {
     "vwap":  (lambda ps: VWAP(), "bar", None),
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "chop":  (lambda ps: CHOP(int(ps[0])), "bar", None),
+    "rangepct": (lambda ps: RANGEPCT(int(ps[0])), "bar", None),
+    "wiggle": (lambda ps: WIGGLE(), "bar", None),
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
     "fmacd": (lambda ps: FMACD(int(ps[0]), int(ps[1]), int(ps[2]), True), "bar", ("line", "sig", "hist")),
@@ -2124,6 +2173,15 @@ REGISTRY = {
     "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
 }
 _SPEC = re.compile(r"^([a-z]+):([0-9.,]*)([bd])$")   # params may be empty (vwap:b) or decimal (swingsatr:2.5b)
+
+
+RATIO_SEP = "~/~"
+_OPERAND = re.compile(r"^(.+?[bd](?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9b:hist)
+
+
+def _ratio_cols(a, b):
+    """A / B per bar: None where either side is unknown or B is 0 - never a guess."""
+    return [((x / y) if (x is not None and y is not None and y != 0) else None) for x, y in zip(a, b)]
 
 
 def split_deriv(spec):
@@ -2442,6 +2500,19 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
     for spec_in in specs:
+        if RATIO_SEP in spec_in:
+            sides = []
+            for part in spec_in.split(RATIO_SEP):
+                m_ = _OPERAND.match(part.strip())
+                if not m_ or len(spec_in.split(RATIO_SEP)) != 2:
+                    raise ValueError(f"bad ratio spec {spec_in!r} (A{RATIO_SEP}B, each a chip's spec[:column])")
+                key_ = m_.group(1) + ((":" + m_.group(2)) if m_.group(2) else "")
+                got = indicators([m_.group(1)], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1, own=own)["cols"]
+                if key_ not in got:
+                    raise ValueError(f"a ratio reads one column: {part!r} gives {sorted(got)}")
+                sides.append(got[key_])
+            cols[spec_in] = _ratio_cols(sides[0], sides[1])
+            continue
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
         if nd:
             base = indicators([spec], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1, own=own)
@@ -2575,6 +2646,20 @@ def _selftest():
     v = _run("rvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
     chk("range VWAP: running Σ(vw·v)/Σv; a zero-volume bar keeps the running value", v == [10.0, 17.5, 17.5], str(v))
     b1 = {"h": 12, "l": 8, "c": 11, "v": 2}; b2 = {"h": 12, "l": 8, "c": 9, "v": 2}; bad = {"h": 10, "l": 10, "c": 10, "v": 5}   # mfm ±0.5, v 2 -> m ±1; `bad` (h==l) never enters
+    import random as _rnd
+    _rnd.seed(5); rt_px = [100.0]
+    for _ in range(140):
+        rt_px.append(rt_px[-1] * (1 + _rnd.uniform(-0.03, 0.03)))
+    rtape = [{"h": x * 1.012, "l": x * 0.99, "c": x} for x in rt_px]
+    rtape[30] = {"h": None, "l": None, "c": None}; rtape[31] = {"h": None, "l": None, "c": rt_px[31]}; rtape[77] = {"c": None}
+    rH = [b.get("h") for b in rtape]; rL = [b.get("l") for b in rtape]; rC = [b.get("c") for b in rtape]
+    same_ = lambda got, want: all((g is None and w is None) or (g is not None and w is not None and abs(g - 100.0 * w) < 1e-9) for g, w in zip(got, want))
+    chk("range %: the chip is the x ATR unit's own arithmetic with the window a parameter - equal to _trail_atr_pct bar for bar at 21 and at 63, on a tape with a missing bar and a closes-only bar; in percent",
+        same_(_run("rangepct:21b", rtape), _trail_atr_pct(rH, rL, rC, win=21)) and same_(_run("rangepct:63b", rtape), _trail_atr_pct(rH, rL, rC, win=63)) and _run("rangepct:21b", rtape)[3] is None and _run("rangepct:21b", rtape)[4] is not None)
+    chk("wiggle: the chip is the x wiggle unit - equal to _wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
+        same_(_run("wiggle:b", rtape), _wiggle_pct(rH, rL, rC)) and _run("wiggle:b", rtape)[18] is None and _run("wiggle:b", rtape)[20] is not None and _run("wiggle:b", rtape)[77] == _run("wiggle:b", rtape)[76])
+    chk("the ratio of two chips: A / B bar by bar, None where either side is unknown or B is 0; an operand may name a column",
+        _ratio_cols([2.0, None, 3.0, 1.0], [4.0, 1.0, None, 0]) == [0.5, None, None, None] and _OPERAND.match("macd:12,26,9b:hist").groups() == ("macd:12,26,9b", "hist") and _OPERAND.match("ema:20b~d").groups() == ("ema:20b~d", None) and _OPERAND.match("wiggle:b").groups() == ("wiggle:b", None))
     cb = lambda x: {"h": x, "l": x, "c": x}
     v = _run("chop:4b", [cb(x) for x in (10, 11, 10, 11, 10, 11, 12, 13, 14)])
     chk("choppiness: a pure back-and-forth reads 100 (four bars of ground 1 each inside a box of 1), half way out of it reads 50, a straight run reads 100*log10(4/3)/log10(4) = 20.8 (four steps of ground inside a box of three), None until the window is full",
