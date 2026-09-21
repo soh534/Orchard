@@ -117,6 +117,17 @@ class Polygon:
             rs = []
         return (rs[0] if rs else {}), False            # {} = Polygon knows nothing about this symbol: an honest all-null record, written once (never re-asked)
 
+    def identity(self, ticker, date):
+        """WHO THIS TICKER WAS ON A DATE (identity.py, 2026-09-22): Polygon's detail record as of that day - the security's id
+        (composite_figi), the company number (cik), the name. {} = the source does not know the ticker on that date."""
+        import urllib.error
+        try:
+            return pf._get(f"https://api.polygon.io/v3/reference/tickers/{ticker.replace('-', '.')}?date={date}", self.key).get("results") or {}
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            return {}
+
     def series(self, ticker):
         """One name's full adjusted daily history START..today -> {date: bar} (the authoritative post-split values)."""
         rows = self._pages(f"https://api.polygon.io/v2/aggs/ticker/{ticker}/range/1/day/{START}/{dt.date.today().isoformat()}?adjusted=true&limit=50000")
