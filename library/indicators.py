@@ -1437,14 +1437,13 @@ def _auto_scale(entry, H, L, cl, opens, unit):
     return kA, lisA, raw, rfills, exit_only, {"piv": piv, "ph": ph, "pl": pl}, thrA, views
 
 
-def _swing_family(name, ps, cands):
-    """The swings at a unit and k (swings | swingsatr | swingswig -> the structure: zig, tail, known-from, prior high/low, the
-    triangles with their confirmation levels), or a READER of them (swbreak | swturn, + the swing unit, + a stop and its unit:
-    the state, the flips, the trade rectangles, the stop's level). Params: k[, the stop's k or bars]. Bar-space indices."""
+def _swing_inputs(q, ps, cands):
+    """What every swing computation reads, from a parsed swing name, its params and the candles - ONE place, so the chips and the
+    rule layer (library/rules.py, 2026-09-21) stand on the same numbers: k, the unit's yardstick per bar, the highs / lows / closes /
+    opens the zigzag reads in this view, whether it reads real ranges, and the real bars kept for the yardstick and the stop."""
     highs = [c.get("h") for c in cands]; los = [c.get("l") for c in cands]; cl = [c.get("c") for c in cands]
     hasHL = any(h is not None for h in highs) and any(l is not None for l in los)
     H = highs if hasHL else cl; L = los if hasHL else cl
-    q = _swing_parse(name)
     k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
     unit = _swing_unit(q["sunit"], H, L, cl)
     real_hl = hasHL; ropens = [c.get("o") for c in cands]
@@ -1452,6 +1451,15 @@ def _swing_family(name, ps, cands):
     if q["basis"] == "cl":                                       # THE SWINGS FOLLOW THE VIEW: closes only - pivots from closes, events judged on the close, fills at the close (the closes-only path a group average already takes)
         hasHL = False; H = cl; L = cl
     opens = [c.get("o") for c in cands] if hasHL else list(cl)
+    return k, unit, H, L, cl, opens, hasHL, real_hl, ropens, Hr, Lr
+
+
+def _swing_family(name, ps, cands):
+    """The swings at a unit and k (swings | swingsatr | swingswig -> the structure: zig, tail, known-from, prior high/low, the
+    triangles with their confirmation levels), or a READER of them (swbreak | swturn, + the swing unit, + a stop and its unit:
+    the state, the flips, the trade rectangles, the stop's level). Params: k[, the stop's k or bars]. Bar-space indices."""
+    q = _swing_parse(name)
+    k, unit, H, L, cl, opens, hasHL, real_hl, ropens, Hr, Lr = _swing_inputs(q, ps, cands)
     auto = (k == 0 and unit is not None)
     if k == 0 and unit is None:
         raise ValueError("auto k needs a unit (xATR or xwiggle): a percent threshold has no ladder to stand on")
