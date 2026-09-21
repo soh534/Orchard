@@ -1,0 +1,8 @@
+[
+  {"ticker": "TRXC", "first": "2019-12-12", "action": "join", "factor": 13,
+   "what": "1-for-13 reverse split, effective 2019-12-11 17:00 ET; split-adjusted trading from the open of 2019-12-12; a new CUSIP was assigned (hence the new security id). Not in Polygon's split feed.",
+   "source": "https://www.businesswire.com/news/home/20191211005655/en/TransEnterix-Announces-One-for-Thirteen-Reverse-Stock-Split-Common"},
+  {"ticker": "ALTM", "first": "2020-07-01", "action": "join", "factor": 20,
+   "what": "1-for-20 reverse split, effective 2020-06-30 17:30 ET; split-adjusted trading from the open of 2020-07-01; CUSIP change (Nasdaq ECA2020-119). Not in Polygon's split feed; Polygon's as-of record before it carries another company number.",
+   "source": "https://www.nasdaq.com/press-release/altus-midstream-announces-one-for-twenty-reverse-stock-split-2020-06-29"}
+]
