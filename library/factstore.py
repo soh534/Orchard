@@ -117,6 +117,23 @@ def _ck(folder):
     return ent
 
 
+def _replace(tmp, dest):
+    """THE ATOMIC COMMIT, AS THIS CONTRACT PROMISES IT ON WINDOWS TOO: "the server and a script may refresh the same name at the
+    same moment" - but Windows refuses os.replace while another process holds the destination open (a reader mid-read, the other
+    writer mid-replace), with PermissionError. Found 2026-09-22: two server processes filled the identity ledger over the same
+    tickers in the same order, and 11 of 24,384 replaces met each other; the build then (rightly) refused. The refusal lasts
+    milliseconds, so the replace is tried again for up to two seconds; after that it is a real failure and raises as before."""
+    import time
+    for attempt in range(20):
+        try:
+            os.replace(tmp, dest)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
+
+
 def _ck_flush(folder):
     ent = _CK.get(str(folder))
     if ent is None or not ent["dirty"]:
@@ -125,7 +142,7 @@ def _ck_flush(folder):
     p = _ck_path(folder)
     tmp = p.with_name(f"{p.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(ent["map"]), encoding="utf-8")
-    os.replace(tmp, p)
+    _replace(tmp, p)
     ent["dirty"] = set()
     try:
         ent["mtime"] = p.stat().st_mtime
@@ -183,7 +200,7 @@ def write(folder, ticker, payload, now=None):
     f = fact_file(folder, ticker)
     tmp = f.with_name(f"{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(rec))
-    os.replace(tmp, f)
+    _replace(tmp, f)
     note_checked(folder, ticker, now)
     return rec
 
