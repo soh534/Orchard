@@ -2287,6 +2287,41 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("ratio of two chips: range % opens at 21, wiggle takes no number, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      const add = (type, per) => { $("indType").value = type; $("indType").dispatchEvent(new Event("change")); if (per != null) { $("indPeriod").value = String(per); } $("indUnit").value = "b"; $("indAdd").click(); return activeInds[activeInds.length - 1]; };
+      $("indType").value = "ema"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForEma = $("indRatA").style.display === "none" && $("indRatB").style.display === "none";
+      $("indType").value = "rangepct"; $("indType").dispatchEvent(new Event("change"));
+      const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "window";
+      const r21 = add("rangepct", 21), r63 = add("rangepct", 63);
+      $("indType").value = "wiggle"; $("indType").dispatchEvent(new Event("change"));
+      const noBox = $("indPeriod").style.display === "none";
+      const wg = add("wiggle", null);
+      $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change"));
+      const shown = $("indRatA").style.display !== "none" && [...$("indRatA").options].some(o => o.value === String(r21.id)) && [...$("indRatB").options].some(o => o.value === String(wg.id)) && [...$("indRatA").options].some(o => o.value === "price");
+      const nBefore = activeInds.length; $("indRatA").value = ""; $("indAdd").click(); const refusedEmpty = activeInds.length === nBefore;
+      $("indRatA").value = String(r21.id); $("indRatB").value = String(wg.id); $("indAdd").click(); const q1 = activeInds[activeInds.length - 1];
+      $("indRatA").value = String(r21.id); $("indRatB").value = String(r63.id); $("indAdd").click(); const q2 = activeInds[activeInds.length - 1];
+      const s21 = indSpec(r21, 0, 10), sw = indSpec(wg, 0, 10), s1 = indSpec(q1, 0, 10), s2 = indSpec(q2, 0, 10);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + [s21, sw, s1, s2].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const k = c.candles, t = k.length - 1; let sum = 0;
+      for (let i = t - 20; i <= t; i++) { const pc = k[i - 1].c; sum += (Math.max(k[i].h, pc) - Math.min(k[i].l, pc)) / k[i].c; }
+      const want = 100 * sum / 21, a21 = r.cols[s21], aw = r.cols[sw], q = r.cols[s1];
+      const math = Math.abs(a21[t] - want) < 1e-9 && Math.abs(q[t] - a21[t] / aw[t]) < 1e-12 && aw[18] == null && aw[19] != null && q[18] == null;
+      const labels = indLabel(q1) === "range % 21 \u00f7 wiggle (lifetime)" && indLabel(q2) === "range % 21 \u00f7 range % 63" && s1 === "rangepct:21b~/~wiggle:b" && s2 === "rangepct:21b~/~rangepct:63b";
+      const hidKeeps = (() => { r21.hide = true; const v = indSpec(q1, 0, 10) === s1 && indRequests(0, 10).some(x => x.spec === s1); r21.hide = false; return v; })();   // hiding a chip the ratio reads does not hide the ratio
+      activeInds.splice(activeInds.indexOf(wg), 1);
+      const removed = indSpec(q1, 0, 10) === null && indLabel(q1).endsWith("(removed)") && !indRequests(0, 10).some(x => x.d === q1) && indSpec(q2, 0, 10) === s2;
+      ok = hiddenForEma && opens21 && noBox && shown && refusedEmpty && math && labels && hidKeeps && removed;
+      note = "pickers hidden for EMA=" + hiddenForEma + ", range % opens at 21=" + opens21 + ", wiggle has no number box=" + noBox + ", the pickers list the chips and the price=" + shown + ", an empty side adds nothing=" + refusedEmpty + " | AAPL last bar: range % 21 = " + a21[t].toFixed(4) + " vs the candles' own " + want.toFixed(4) + ", ratio " + q[t].toFixed(4) + " = the two chips divided: " + math + " | labels and specs=" + labels + ", a hidden operand keeps the ratio=" + hidKeeps + ", a removed one ends it=" + removed;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "ratio of two chips: range % opens at 21, wiggle takes no number, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", note);
+  });
+
   await step("sit out after a loss: a checkbox for both readers, not for an EMA; the spec ends in sit and the chip says so; the served real and watched trades together are the plain reader's own, the split follows the rule (after a real loss watch; a watched winner puts the next one back); watched trades draw as dashed boxes outside the strip", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, sitWas = $("indSit").checked;
     let ok = false, note = "";
