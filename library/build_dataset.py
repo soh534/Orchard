@@ -107,26 +107,29 @@ class IdentityIncomplete(Exception):
 PRICE_FIELDS = ("px", "o", "h", "l", "vw")
 
 
-def record_rows(rec, cube, have, di, D):
+def record_rows(rec, cube, have, di, D, dates_of=None):
     """One record's [D, F] int32 rows from the store's cube: each piece copied from the ticker that carried the security then;
     a confirmed correction re-bases every price before it (x factor) and every volume (/ factor) - a note on
     splits: the price changes, the holder's wealth does not."""
     rows = np.full((D, len(FIELDS)), NULL, dtype=np.int32)
+    dates_of = dates_of if dates_of is not None else np.array(sorted(di, key=di.get))
     for pc in rec["pieces"]:
         a, b = di[pc["from"]], di[pc["to"]]
         seg = cube[have[pc["ticker"]], a:b + 1, :].copy()
-        for first, factor in pc["factors"]:
-            k = di[first] - a                                                  # rows [0, k) lie before the corrected boundary
-            if k > 0:
+        days_ = dates_of[a:b + 1]
+        for first, factor in list(pc.get("rebase") or []) + list(pc["factors"]):   # THE LATEST SCALE OF THIS SECURITY (identity.scale_pieces) and the confirmed corrections: every bar dated before `first`, prices x factor, volume / factor
+            k = int(np.searchsorted(days_, first))
+            if k > 0 and factor != 1.0:
                 for f_i, fld in enumerate(FIELDS):
                     col = seg[:k, f_i]; ok = col != NULL
                     scaled = col[ok].astype(np.float64) * (factor if fld in PRICE_FIELDS else 1.0 / factor)
-                    col[ok] = np.rint(scaled).astype(np.int32); seg[:k, f_i] = col
+                    over = np.abs(scaled) > 2147483000                        # beyond what the store's int32 cell can hold (a serial reverse-splitter's early years at millions of dollars a share): unknown, never a wrapped number
+                    col[ok] = np.where(over, NULL, np.rint(np.where(over, 0, scaled))).astype(np.int32); seg[:k, f_i] = col
         rows[a:b + 1, :] = seg
     return rows
 
 
-def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None):
+def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_root=None):
     """Build the dataset from the day store at `root` (default paths.DAYS) into out_bin/out_manifest (atomic).
     Raises ingest.StoreIncomplete when the store lacks sessions its calendar names, IdentityIncomplete when the ledger could
     not be completed (a source failure: the next pass asks again). `fetch` / `ident_root` / `fixes` inject the rigs' fakes."""
@@ -161,16 +164,21 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
         raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
     px_at = lambda t, d: float(cube[have[t]][di[d], PX]) / SCALES["px"]
     records = idn.records(ledger, ratio_of=lambda t, a, b: px_at(t, b) / px_at(t, a), fixes=idn.corrections() if fixes is None else fixes)
+    facts, sp_errors = idn.split_facts(idn.scale_tickers(records, dates[-1]), fetch or ingest.Polygon(), root=split_root)
+    if sp_errors:
+        raise IdentityIncomplete(f"{len(sp_errors)} renamed ticker(s) whose splits could not be read (first: {sp_errors[:3]})", [t for t, _e in sp_errors])
+    idn.scale_pieces(records, facts)
     log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if '~' in r['t'])} ended under a label that lives on, "
         f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records for pc in r['pieces'] if pc['factors'])} re-based by a confirmed correction) in {time.time() - t0:.0f}s")
 
+    dates_arr = np.array(dates)
     blob = bytearray()
     out = []
     missing_ref = 0                                                            # names without a Polygon reference record (their name/type/shares/sic are null)
     t0 = time.time()
     for n, R in enumerate(sorted(records, key=lambda r: r["t"])):
         t = R["t"]; label = R["pieces"][-1]["ticker"]; living = t == label     # the record that carries its label LAST keeps the plain ticker; an ended security is T~YEAR
-        rows = record_rows(R, cube, have, di, D)
+        rows = record_rows(R, cube, have, di, D, dates_arr)
         px = rows[:, PX]
         nz = np.flatnonzero(px != NULL)
         if len(nz) == 0:
@@ -312,6 +320,14 @@ def _rows_selftest():
     joined = {"pieces": [{"ticker": "OLD", "from": "d0", "to": "d2", "factors": []}, {"ticker": "NEW", "from": "d3", "to": "d5", "factors": []}]}
     r = record_rows(joined, cube, have, di, D)
     ok1 = [int(v) for v in r[:, 0]] == [1000, 1001, 1002, 2003, 2004, 2005]
+    scaled = {"pieces": [{"ticker": "OLD", "from": "d0", "to": "d2", "factors": [], "rebase": [("d9", 500.0)]}, {"ticker": "NEW", "from": "d3", "to": "d5", "factors": []}]}
+    z = record_rows(scaled, cube, have, di, D)
+    ok0 = [int(v) for v in z[:3, 0]] == [500000, 500500, 501000] and int(z[0, FIELDS.index("vol")]) == 0 and [int(v) for v in z[3:, 0]] == [2003, 2004, 2005]
+    huge = {"pieces": [{"ticker": "OLD", "from": "d0", "to": "d2", "factors": [], "rebase": [("d9", 1e7)]}]}
+    ok0 = ok0 and int(record_rows(huge, cube, have, di, D)[0, 0]) == NULL
+    print(("PASS  " if ok0 else "FAIL  ") + "the latest scale across a rename: the earlier label's prices x 500 and its volume / 500, the later label untouched; a price the store's cell cannot hold is unknown, never a wrapped number")
+    if not ok0:
+        raise SystemExit("rows selftest FAILED")
     split = {"pieces": [{"ticker": "TR", "from": "d0", "to": "d5", "factors": [("d4", 13.0)]}]}
     q = record_rows(split, cube, have, di, D)
     ok2 = [int(v) for v in q[:, 0]] == [1300, NULL, 1300, 1300, 1300, 1300] and [int(v) for v in q[:, FIELDS.index("vol")]] == [100, NULL, 100, 100, 100, 100] and int(q[0, FIELDS.index("h")]) == 1430

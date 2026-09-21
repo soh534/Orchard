@@ -117,6 +117,11 @@ class Polygon:
             rs = []
         return (rs[0] if rs else {}), False            # {} = Polygon knows nothing about this symbol: an honest all-null record, written once (never re-asked)
 
+    def splits_of(self, ticker):
+        """Every split filed under one ticker, oldest first: [{execution_date, split_from, split_to}] (identity.py re-bases the
+        earlier labels of a renamed security by the ones filed under its later label)."""
+        return self._pages(f"https://api.polygon.io/v3/reference/splits?ticker={ticker.replace('-', '.')}&limit=1000&order=asc&sort=execution_date")
+
     def identity(self, ticker, date):
         """WHO THIS TICKER WAS ON A DATE (identity.py, 2026-09-22): Polygon's detail record as of that day - the security's id
         (composite_figi), the company number (cik), the name. {} = the source does not know the ticker on that date."""
