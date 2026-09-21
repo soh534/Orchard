@@ -629,7 +629,7 @@ function renderDataStatus() {
     const bar = pr && pr.total ? ' <span style="display:inline-block;width:60px;height:6px;background:#2a3140;border-radius:3px;vertical-align:middle"><span style="display:block;width:' + Math.round(100 * pr.done / pr.total) + '%;height:6px;background:#ffb454;border-radius:3px"></span></span>' : "";
     msg = ((!d.through || d.through === "None" || (pr && pr.phase === "facts" && !fx.present)) ? "first-time setup — " : "data → " + d.through + " · syncing ") + kn + bar;
   } else if (d.state === "building") {
-    msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
+    msg = "building the dataset (through " + (st.through || d.target || "?") + ")" + ((d.through && d.through !== "None") ? " · data → " + d.through : "") + ((pr && pr.total) ? " · " + pr.done + " of " + pr.total + " " + pr.phase : "");   // the identity ledger's count while it is brought current (2026-09-22)
   } else if (d.state === "failed") {
     msg = "FAILED: " + ((d.error && d.error.msg) ? d.error.msg.slice(0, 90) : "unknown") + " · retries every " + Math.round((d.retry_s || 300) / 60) + " min" + ((d.through && d.through !== "None") ? " · data → " + d.through : "");
   } else if (d.through && d.through !== "None") {

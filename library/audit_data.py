@@ -33,13 +33,13 @@ OUT = ROOT / "app" / ".data_audit.json"
 
 
 # Adjudicated continuity events: every splice-signature jump the audit flags must be judged ONCE —
-# either it is bad data (goes to SPLICE_REPAIRS in dataset_meta) or a REAL market event recorded
+# either it is a split / exchange the source lacks (a CONFIRMED fact goes to library/data/corrections.json) or a REAL market event recorded
 # here with its reason. A jump in neither registry FAILS the audit until a human adjudicates it.
 CONTINUITY_KNOWN = {
     ("FRC", "2023-03-13"): "First Republic collapse -62% (real crash, SVB contagion)",
     # RVI's two entries were RE-ADJUDICATED 2026-08-05: the "2026-03-06 post-liquidation shell
     # repricing" judgment was WRONG — that jump was Robinhood Ventures Fund I's IPO on the reused
-    # ticker (SPLICE_REPAIRS "last-block" now nulls the shell era, so neither jump can occur).
+    # ticker (since 2026-09-22 the identity ledger keeps the two securities as two records, so neither jump can occur).
     # A misjudgment stays visible here rather than vanishing: the registry is the record of
     # judgments, including the corrected ones.
     ("LUNR", "2023-02-16"): "de-SPAC low-float squeeze +251% (real)",
@@ -108,7 +108,7 @@ def run():
 
     # -- continuity: overnight jumps that mean two ENTITIES under one symbol (the BNY class).
     #    Adjudicated real events (crashes, squeezes, liquidation payouts) pass via CONTINUITY_KNOWN;
-    #    anything NEW fails until judged (bad data -> SPLICE_REPAIRS; real -> the registry).
+    #    anything NEW fails until judged (a confirmed split / exchange -> corrections.json; real -> the registry); a reused ticker cannot reach here: one record is one security (identity.py).
     splices, known = [], 0
     for s in stocks + extras:
         px, prev = s["px"], None

@@ -55,6 +55,7 @@ import pandas as pd
 
 import daystore as ds
 import dataset_meta as dm
+import identity as idn
 import ingest
 import sp500_universe as spu
 from paths import REF, fact_file
@@ -96,9 +97,39 @@ def load_store(dates, root=None, log=print):
     return names, cube
 
 
-def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
+class IdentityIncomplete(Exception):
+    """The ledger does not yet say who some tickers were: the build refuses rather than key a record by a label."""
+    def __init__(self, msg, missing):
+        super().__init__(msg)
+        self.missing = missing
+
+
+PRICE_FIELDS = ("px", "o", "h", "l", "vw")
+
+
+def record_rows(rec, cube, have, di, D):
+    """One record's [D, F] int32 rows from the store's cube: each piece copied from the ticker that carried the security then;
+    a confirmed correction re-bases every price before it (x factor) and every volume (/ factor) - a note on
+    splits: the price changes, the holder's wealth does not."""
+    rows = np.full((D, len(FIELDS)), NULL, dtype=np.int32)
+    for pc in rec["pieces"]:
+        a, b = di[pc["from"]], di[pc["to"]]
+        seg = cube[have[pc["ticker"]], a:b + 1, :].copy()
+        for first, factor in pc["factors"]:
+            k = di[first] - a                                                  # rows [0, k) lie before the corrected boundary
+            if k > 0:
+                for f_i, fld in enumerate(FIELDS):
+                    col = seg[:k, f_i]; ok = col != NULL
+                    scaled = col[ok].astype(np.float64) * (factor if fld in PRICE_FIELDS else 1.0 / factor)
+                    col[ok] = np.rint(scaled).astype(np.int32); seg[:k, f_i] = col
+        rows[a:b + 1, :] = seg
+    return rows
+
+
+def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None):
     """Build the dataset from the day store at `root` (default paths.DAYS) into out_bin/out_manifest (atomic).
-    Raises ingest.StoreIncomplete when the store lacks sessions its calendar names."""
+    Raises ingest.StoreIncomplete when the store lacks sessions its calendar names, IdentityIncomplete when the ledger could
+    not be completed (a source failure: the next pass asks again). `fetch` / `ident_root` / `fixes` inject the rigs' fakes."""
     dates = ingest.sessions(root)                                              # complete by construction, or StoreIncomplete
     D = len(dates)
     cal = pd.to_datetime(dates)
@@ -116,31 +147,41 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
     log(f"{len(names)} names (complete market: {len(store_names)} in the store ∪ {len(sp)} S&P ∪ {len(comm)} commodity) x {D} sessions")
 
     PX = FIELDS.index("px")
+    # into records; a ticker the source could not be asked about stops the build - a record keyed by a label is the bug itself.
+    di = {d: j for j, d in enumerate(dates)}
+    priced = {}
+    for t, i in have.items():
+        nz = np.flatnonzero(cube[i][:, PX] != NULL)
+        if len(nz):
+            priced[t] = ([dates[j] for j in nz], [float(cube[i][j, PX]) / SCALES["px"] for j in nz])
+    t0 = time.time()
+    ledger, id_errors = idn.sync(priced, fetch or ingest.Polygon(), dates, root=ident_root, progress=progress)
+    missing_id = sorted(set(priced) - set(ledger))
+    if missing_id:
+        raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
+    px_at = lambda t, d: float(cube[have[t]][di[d], PX]) / SCALES["px"]
+    records = idn.records(ledger, ratio_of=lambda t, a, b: px_at(t, b) / px_at(t, a), fixes=idn.corrections() if fixes is None else fixes)
+    log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if '~' in r['t'])} ended under a label that lives on, "
+        f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records for pc in r['pieces'] if pc['factors'])} re-based by a confirmed correction) in {time.time() - t0:.0f}s")
+
     blob = bytearray()
     out = []
     missing_ref = 0                                                            # names without a Polygon reference record (their name/type/shares/sic are null)
     t0 = time.time()
-    for n, t in enumerate(names):
-        i = have.get(t)
-        if i is None:
-            continue                                                           # an S&P/commodity name the store never saw in-window (delisted before START): no data to store
-        rows = cube[i]                                                         # [D, F] int32
+    for n, R in enumerate(sorted(records, key=lambda r: r["t"])):
+        t = R["t"]; label = R["pieces"][-1]["ticker"]; living = t == label     # the record that carries its label LAST keeps the plain ticker; an ended security is T~YEAR
+        rows = record_rows(R, cube, have, di, D)
         px = rows[:, PX]
-        if t in dm.SPLICE_REPAIRS:                                             # splice repair: null the impostor leg of a reused ticker (data correctness, not a filter)
-            close = pd.Series(np.where(px == NULL, np.nan, px / SCALES["px"]), index=cal)
-            keep = dm._splice_keep(t, close)
-            if keep is not None:
-                rows = np.where(np.asarray(keep, dtype=bool)[:, None], rows, NULL).astype(np.int32)
-                px = rows[:, PX]
         nz = np.flatnonzero(px != NULL)
         if len(nz) == 0:
             continue
         first, last = int(nz[0]), int(nz[-1])
         insp = np.zeros(last - first + 1, dtype=np.uint8)
-        if t in sp:
-            for j in range(first, last + 1):
-                if t in member_by_day[j]:
-                    insp[j - first] = 1
+        for pc in R["pieces"]:                                                 # membership is a fact about the LABEL on the day: L3 was in the index as LLL, whoever carries LLL now
+            if pc["ticker"] in sp:
+                for j in range(di[pc["from"]], di[pc["to"]] + 1):
+                    if pc["ticker"] in member_by_day[j]:
+                        insp[j - first] = 1
         # ONE SOURCE PER FIELD (the provenance table in the module docstring; the rig asserts it):
         #   name / type / shares / sic  <- Polygon reference (ref/), for EVERY name, S&P included — never the CSV's
         #                                  Security column, never an asserted type
@@ -150,18 +191,26 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
         #                                  are their own kind, not a sector
         #   market cap                  <- NOT stored: shares × close is computed per day, everywhere
         # A missing ref record is a real unknown: every field null, and it is COUNTED (missing_ref), never defaulted.
-        rf = fact_file(REF, t)
-        ref = json.loads(rf.read_text()) if rf.exists() else None
-        if ref is None:
-            missing_ref += 1
-            ref = {}
+        #   AN ENDED SECURITY (T~YEAR)  <- the identity ledger's own as-of answer: the reference store knows only who carries the
+        #                                  label TODAY (L3 Technologies must not wear JX Luxventure's name, sector and share
+        #                                  count); its eps / earnings are keyed by the label and are the living company's: null
+        if living:
+            rf = fact_file(REF, t)
+            ref = json.loads(rf.read_text()) if rf.exists() else None
+            if ref is None:
+                missing_ref += 1
+                ref = {}
+        else:
+            idf = R.get("id") or {}
+            ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
         shares = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
         rec = {"t": t, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
-               "gics": str(meta.at[t, "GICS Sector"]) if t in sp_now else None,
-               "kind": "commodity" if t in comm else "stock",
+               "gics": str(meta.at[t, "GICS Sector"]) if (living and t in sp_now) else None,
+               "kind": "commodity" if (living and t in comm) else "stock",
                "shares": float(shares) if shares else None,                  # COMPANY-LEVEL, derived by dataset_meta.company_shares from the two stored counts
                "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None,
-               "eps": dm._eps_ttm(t), "earn": dm._earn_pos(t, dates), "first": first, "last": last, "off": {}}
+               "label": label, "labels": [[pc["ticker"], pc["from"], pc["to"]] for pc in R["pieces"]], "sec": (R.get("id") or {}).get("figi"),   # the label it carries last, the labels it carried and when, the security's id
+               "eps": dm._eps_ttm(t) if living else None, "earn": dm._earn_pos(t, dates) if living else [], "first": first, "last": last, "off": {}}
         win = np.ascontiguousarray(rows[first:last + 1])
         for k, fld in enumerate(FIELDS):
             rec["off"][fld] = [len(blob), last - first + 1]
@@ -173,7 +222,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print):
             blob += b"\x00" * pad
         out.append(rec)
         if n % 2000 == 0:
-            log(f"  {n}/{len(names)} ({time.time() - t0:.0f}s)")
+            log(f"  {n}/{len(records)} ({time.time() - t0:.0f}s)")
 
     # ATOMIC COMMIT (see docstring): temp files, then manifest, then blob. The blob's mtime is the
     # server's reload trigger; blob_len lets its loader prove the pair it read belongs together.
@@ -219,6 +268,10 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
         t = r["t"]
         if "mcap" in r or "sector" in r:
             fails.append(f"{t}: manifest carries a derived field ({'mcap' if 'mcap' in r else 'sector'})")
+        if r["t"] != r["label"]:                                               # an ended security: its facts are the ledger's, and nothing keyed by the label may have leaked in
+            if r.get("eps") is not None or r.get("earn") or r.get("gics") is not None:
+                fails.append(f"{t}: an ended security carries the living label's eps / earnings / gics")
+            continue
         rf = fact_file(REF, t)
         ref = json.loads(rf.read_text()) if rf.exists() else {}
         cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
@@ -242,7 +295,39 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
     print(f"provenance selftest: PASS ({len(picks)} names checked; coverage {cov})")
 
 
+def _rows_selftest():
+    """record_rows by hand: a record joined across two labels takes each stretch from the ticker that carried it; a confirmed
+    1-for-13 reverse split re-bases every price before it (x13) and every volume (/13); a session with no bar stays NULL."""
+    D = 6; dts = ["d%d" % j for j in range(D)]; di = {d: j for j, d in enumerate(dts)}
+    have = {"OLD": 0, "NEW": 1, "TR": 2}
+    cube = np.full((3, D, len(FIELDS)), NULL, dtype=np.int32)
+    for j in range(3):
+        cube[0, j, :] = [1000 + j, 1001, 1002, 999, 50, 1000]      # OLD carried the security on d0..d2
+    for j in range(3, 6):
+        cube[1, j, :] = [2000 + j, 2001, 2002, 1999, 70, 2000]     # NEW carries it from d3
+    cube[1, 0, :] = [7, 7, 7, 7, 7, 7]                             # ... and NEW on d0 was ANOTHER security: it must not leak into the record
+    for j in range(6):
+        cube[2, j, :] = ([100, 100, 110, 90, 1300, 100] if j < 4 else [1300, 1300, 1310, 1290, 100, 1300])
+    cube[2, 1, :] = NULL
+    joined = {"pieces": [{"ticker": "OLD", "from": "d0", "to": "d2", "factors": []}, {"ticker": "NEW", "from": "d3", "to": "d5", "factors": []}]}
+    r = record_rows(joined, cube, have, di, D)
+    ok1 = [int(v) for v in r[:, 0]] == [1000, 1001, 1002, 2003, 2004, 2005]
+    split = {"pieces": [{"ticker": "TR", "from": "d0", "to": "d5", "factors": [("d4", 13.0)]}]}
+    q = record_rows(split, cube, have, di, D)
+    ok2 = [int(v) for v in q[:, 0]] == [1300, NULL, 1300, 1300, 1300, 1300] and [int(v) for v in q[:, FIELDS.index("vol")]] == [100, NULL, 100, 100, 100, 100] and int(q[0, FIELDS.index("h")]) == 1430
+    ok3 = int(cube[2, 0, 0]) == 100                                 # the store's cube is not written to
+    for name, ok in (("a joined record takes each stretch from the label that carried it, and nothing from that label's other security", ok1),
+                     ("a confirmed 1-for-13 re-bases prices x13 and volume /13 before the boundary; after it nothing moves; a missing bar stays missing - the series is continuous", ok2),
+                     ("the store's cube is left untouched", ok3)):
+        print(("PASS  " if ok else "FAIL  ") + name)
+    if not (ok1 and ok2 and ok3):
+        raise SystemExit("rows selftest FAILED")
+
+
 if __name__ == "__main__":
+    if "--selftest-rows" in sys.argv:
+        _rows_selftest()
+        sys.exit(0)
     if "--selftest" in sys.argv:
         _provenance_selftest()
         sys.exit(0)

@@ -22,26 +22,8 @@ HERE = Path(__file__).resolve().parent
 START = "2018-01-01"
 WATCHLIST = HERE / "data" / "watchlist.txt"              # tracked in git (syncs across machines), unlike the local data
 
-# --- Reused-ticker / entity-splice repairs (from the 2026-07 reality-twist audit) ---
-# Some S&P symbols were REUSED across a rename or reverse-merger, so Polygon's
-# aggregates for the CURRENT symbol also carry a PREDECESSOR (or unrelated) entity's
-# bars. sp500_changes.csv records index adds/removes but NO renames, so PIT masking
-# (keyed on the current symbol) admits the impostor leg -> a foreign company's prices
-# splice onto the head of the series, fabricating multi-hundred-percent "returns" in
-# the treemap / momentum score / profile. Keep ONLY the current identity's leg.
-#   "last-block" : drop everything before the most-recent contiguous non-null run
-#                  (the impostor leg sits before a null delisting gap)
-#   "YYYY-MM-DD" : hard cutoff for a GAPLESS reverse-merger (no null gap to split on)
-SPLICE_REPAIRS = {
-    "META": "last-block",   # Meta Materials MMAT (~$12-17, 2021-22) vs Meta Platforms (FB->META, Jun 2022)
-    "GEN":  "last-block",   # sub-$3 penny stock vs Gen Digital (NLOK->GEN, Nov 2022)
-    "BNY":  "last-block",   # ~$10 small-cap vs BNY Mellon (BK->BNY, 2026)
-    "WTW":  "last-block",   # Weight Watchers ~$19-103 vs Willis Towers Watson (WLTW->WTW, Jan 2022)
-    "CTRA": "last-block",   # micro-cap vs Coterra (COG->CTRA, Oct 2021)
-    "IR":   "2020-03-02",   # old Ingersoll-Rand plc ~$130, before the Gardner-Denver reverse-merger
-    "SPCX": "last-block",   # "SPAC and New Issue ETF" ~$22 (2020-26, wound down Apr 2026) vs SpaceX (IPO Jun 12, 2026) — caught by the audit's continuity check the day the name joined the watchlist
-    "RVI": "last-block",    # Retail Value Inc ~$3 (SITE Centers liquidating spin-off; to OTC as RVIC Apr 2022, dissolved Jun 2022) vs Robinhood Ventures Fund I (closed-end private-company fund, IPO $25 on NYSE Mar 6, 2026) — the extras safety net's first catch, one rebuild after it shipped
-}
+# Reused tickers are no longer repaired here by hand (eight symbols, each by deleting the earlier company): library/identity.py
+# asks the source who every ticker was on each day, and build_dataset keeps one record per SECURITY - the ended one included (2026-09-22).
 
 
 def _eps_ttm(t):
@@ -71,56 +53,6 @@ def _eps_ttm(t):
         print(f"  !! {t}: implied share count jumps x{max(imp) / min(imp):.0f} inside the ttm (split?) -- ttm suppressed until share-normalized EPS is built")
         return None                                # pre- and post-split quarters fabricates the ttm (the BKNG case)
     return round(sum(q), 4)
-
-
-def _last_block_start(close):
-    """Index of the first day of the most-recent contiguous non-null run in `close`."""
-    nn = close.notna().values
-    end = len(nn) - 1
-    while end >= 0 and not nn[end]:
-        end -= 1
-    if end < 0:
-        return None
-    start = end
-    while start - 1 >= 0 and nn[start - 1]:
-        start -= 1
-    return start
-
-
-def _splice_keep(ticker, close):
-    """Boolean keep-mask (aligned to close.index) that nulls the impostor leg of a
-    reused ticker, or None when the ticker needs no repair."""
-    rule = SPLICE_REPAIRS.get(ticker)
-    if rule is None:
-        return None
-    if rule == "last-block":
-        s = _last_block_start(close)
-        return None if s is None else (close.index >= close.index[s])
-    return close.index >= pd.Timestamp(rule)
-
-
-def _splice_warn(ticker, close):
-    """Safety net for FUTURE reuses: warn if `close` shows an un-repaired entity-splice
-    signature — a null gap >=6 trading days across which the price LEVEL jumps >2.5x or
-    <0.4x (a continuous re-admission of the SAME company sits near ratio 1 and is left alone)."""
-    if ticker in SPLICE_REPAIRS:
-        return None
-    vals = close.values
-    idx = close.index
-    last_v = None
-    last_i = None
-    for k in range(len(vals)):
-        v = vals[k]
-        if pd.isna(v):
-            continue
-        if last_i is not None and (k - last_i) >= 6 and last_v and v > 0 and last_v > 0:
-            ratio = v / last_v
-            if ratio > 2.5 or ratio < 0.4:
-                return (f"{ticker}: {idx[last_i].date()} {last_v:.2f} -> {idx[k].date()} {v:.2f} "
-                        f"across a {k - last_i}-day gap (x{ratio:.1f}) — possible reused ticker / entity splice")
-        last_v = v
-        last_i = k
-    return None
 
 
 def _watchlist():

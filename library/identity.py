@@ -42,15 +42,22 @@ from paths import CACHE_ROOT
 
 IDENT = CACHE_ROOT / "ident"                       # who each ticker was, per asked date, and the segments that follow - one fact file per ticker
 FIELDS = ("figi", "cik", "name", "type")
-PARALLEL = 8
+PARALLEL = 24                                      # identity calls in flight (small detail records; the paid plan has no cap)
 _BOILER = re.compile(r"\b(common stock|common shares|ordinary shares|class [a-z]|american depositary shares?|inc|corp|corporation|company|co|ltd|limited|plc|holdings?|the)\b")
 
 
 def answer(raw):
-    """Polygon's detail record -> the identity facts we keep ({} = the source does not know this ticker on that date)."""
+    """Polygon's detail record -> the identity facts we keep ({} = the source does not know this ticker on that date). Beside the
+    three that decide identity, what the ENDED security's record will need and the current holder's reference facts cannot give
+    (L3 Technologies must not wear JX Luxventure's name, sector and share count): the type, the industry code, the listing."""
     if not raw:
         return {}
-    return {"figi": raw.get("composite_figi") or None, "cik": raw.get("cik") or None, "name": raw.get("name") or None, "type": raw.get("type") or None}
+    out = {"figi": raw.get("composite_figi") or None, "cik": raw.get("cik") or None, "name": raw.get("name") or None, "type": raw.get("type") or None}
+    for k_src, k in (("sic_code", "sic"), ("sic_description", "sic_name"), ("primary_exchange", "exch"), ("list_date", "listed"), ("share_class_figi", "class_figi"),
+                     ("share_class_shares_outstanding", "shares"), ("weighted_shares_outstanding", "wshares")):
+        if raw.get(k_src) is not None:
+            out[k] = raw[k_src]
+    return out
 
 
 def _norm(name):
@@ -128,24 +135,50 @@ def resolve(ticker, days, fetch, root=None, now=None):
     return segs, bounds
 
 
-def sync(tickers_days, fetch, root=None, progress=None, now=None):
-    """{ticker: [priced dates]} -> {ticker: (segments, boundaries)}; a ticker whose ledger already covers these first and last
-    days is read, not asked. A transient failure leaves that ticker for the next pass (the fact-store contract)."""
+SWEEP_DAYS = 30                                    # a ticker whose newest sessions were taken on trust is asked again at least this often
+
+
+def _quiet(days, closes, k, ci):
+    """The sessions after days[k] continue it with nothing that could hide a change of security: no session missed, no close
+    beyond x CONTINUOUS of the one before. (A label cannot pass to another security while it trades every day at a continuous
+    price - the old one must stop first; and one company's new id at a continuous price is not a cut anyway.)"""
+    for j in range(k + 1, len(days)):
+        if ci.get(days[j], -9) - ci.get(days[j - 1], -99) != 1:
+            return False
+        a, b = closes[j - 1], closes[j]
+        if not a or not b or not (1 / CONTINUOUS <= b / a <= CONTINUOUS):
+            return False
+    return True
+
+
+def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
+    """{ticker: (priced dates, their closes)} -> ({ticker: (days, segments, boundaries)}, errors). THE UPKEEP RULE: a ticker
+    whose ledger reaches its newest session is read; one whose new sessions continue QUIETLY from the ledger's last is extended
+    without a question (12,000 living tickers are not asked every day); an absence, a jump, a first sight, or SWEEP_DAYS since
+    it was last looked at - asked. A transient failure leaves that ticker for the next pass (the fact-store contract)."""
     folder = root or IDENT
+    ci = {d: i for i, d in enumerate(calendar)}
     out = {}; todo = []
-    for t, days in tickers_days.items():
+    for t, (days, closes) in tickers.items():
+        if not days:
+            continue
         rec = fs.read(folder, t)
-        if rec and days and rec.get("first") == days[0] and rec.get("last") == days[-1]:
-            out[t] = (rec["segments"], rec["boundaries"])
-        elif days:
-            todo.append(t)
+        if rec and rec.get("first") == days[0] and rec.get("segments"):
+            stale = fs.checked_older_than(folder, t, SWEEP_DAYS * 86400, now)
+            if rec.get("last") == days[-1] and (not stale or days[-1] in (rec.get("asked") or {})):
+                out[t] = (days, rec["segments"], rec["boundaries"]); continue
+            if not stale and rec.get("last") in days and rec["last"] < days[-1] and _quiet(days, closes, days.index(rec["last"]), ci):
+                segs = [dict(x) for x in rec["segments"]]; segs[-1]["to"] = days[-1]
+                fs.write(folder, t, dict({k: v for k, v in rec.items() if k != "fetched"}, segments=segs, last=days[-1]), now)
+                out[t] = (days, segs, rec["boundaries"]); continue
+        todo.append(t)
     done = 0; errors = []; lock = threading.Lock()
     with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-        futs = {ex.submit(resolve, t, tickers_days[t], fetch, folder, now): t for t in todo}
+        futs = {ex.submit(resolve, t, tickers[t][0], fetch, folder, now): t for t in todo}
         for f in as_completed(futs):
             t = futs[f]
             try:
-                out[t] = f.result()
+                sg, bd = f.result(); out[t] = (tickers[t][0], sg, bd)
             except Exception as e:                                # transient or not, nothing was written: the next pass asks again
                 errors.append((t, repr(e)[:120]))
             with lock:
@@ -154,6 +187,103 @@ def sync(tickers_days, fetch, root=None, progress=None, now=None):
                     progress(done, len(todo))
     fs.flush_checked(folder)
     return out, errors
+
+
+# ---------------------------------------------------------------- from the ledger to RECORDS ---
+CONTINUOUS = 1.5
+
+
+def corrections(path=None):
+    """THE CONFIRMED FACTS that override what the source says or lacks (library/data/corrections.json, in git): per boundary
+    {"ticker", "first": the first session AFTER it, "action": "join" | "cut", "factor": the number every price BEFORE the boundary
+    is multiplied by (a 1-for-13 reverse split = 13; volumes are divided by it), "source": where the fact was confirmed}.
+    Nothing is ever inferred into this file (never apply a guessed split)."""
+    from pathlib import Path
+    f = Path(path) if path else Path(__file__).resolve().parent / "data" / "corrections.json"
+    rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    out = {}
+    for r in rows:
+        if r.get("action") not in ("join", "cut") or not r.get("ticker") or not r.get("first") or not r.get("source") or (r["action"] == "join" and not (r.get("factor") and r["factor"] > 0)):
+            raise ValueError(f"bad correction {r!r}")
+        out[(r["ticker"], r["first"])] = r
+    return out
+
+
+def pieces(ticker, days, bounds, ratio_of, fixes):
+    """One ticker's priced sessions -> its PIECES [{"ticker", "from", "to", "factors": [(the first session after a confirmed
+    join, its factor)]}]: cut where another company took the label, or where one company's new security does not continue the
+    price; whole across an undecided boundary, a reorganisation, and a confirmed join (its factor re-bases everything before it)."""
+    out = []; start = days[0]; factors = []
+    byfirst = {b["first"]: b for b in bounds}
+    for i, d in enumerate(days):
+        b = byfirst.get(d)
+        if b is None:
+            continue
+        fx = fixes.get((ticker, d))
+        if fx is not None:                                        # a confirmed fact outranks the source
+            cut = fx["action"] == "cut"
+            if not cut and float(fx["factor"]) != 1.0:
+                factors.append((d, float(fx["factor"])))
+        elif b["kind"] == "different":
+            cut = True
+        elif b["kind"] == "same_company":
+            x = ratio_of(ticker, b["last"], d)
+            cut = x is None or not (1 / CONTINUOUS <= x <= CONTINUOUS)
+        else:
+            cut = False                                           # undecided: never a cut
+        if cut:
+            out.append({"ticker": ticker, "from": start, "to": days[i - 1], "factors": factors}); start = d; factors = []
+    out.append({"ticker": ticker, "from": start, "to": days[-1], "factors": factors})
+    return out
+
+
+def records(tickers, ratio_of=None, fixes=None):
+    """{ticker: (days, segments, boundaries)} -> the RECORDS [{"t": the record's name, "pieces": [...], "id"}], one per security:
+    pieces cut by `pieces`, then JOINED ACROSS TICKERS where they are the same security id and do not overlap in time (AAXN's
+    history is Axon's; FB's is Meta's). THE NAME: the record that carries a ticker last keeps the plain ticker (what you type
+    finds the living company); an earlier security that ended under the same letters is `T~YEAR` of its last session."""
+    fixes = fixes if fixes is not None else {}
+    ratio_of = ratio_of or (lambda t, a, b: None)
+    allp = []
+    for t, (days, segs, bounds) in tickers.items():
+        if not days:
+            continue
+        ps = pieces(t, days, bounds, ratio_of, fixes)
+        for pc in ps:                                             # a piece's ids: every segment id the ledger saw inside its span
+            ids = [sg["id"] for sg in segs if sg["from"] <= pc["to"] and sg["to"] >= pc["from"] and sg.get("id")]
+            pc["figis"] = [x["figi"] for x in ids if x.get("figi")]
+            pc["id"] = ids[-1] if ids else {}
+        allp += ps
+    allp.sort(key=lambda pc: (pc["from"], pc["ticker"]))
+    recs = []; open_by_figi = {}
+    for pc in allp:
+        host = None
+        for f in pc["figis"]:
+            r = open_by_figi.get(f)
+            if r is not None and r["pieces"][-1]["to"] < pc["from"] and r["pieces"][-1]["ticker"] != pc["ticker"]:
+                host = r; break
+        if host is None:
+            host = {"pieces": []}; recs.append(host)
+        host["pieces"].append(pc); host["id"] = pc["id"]
+        for f in pc["figis"]:
+            open_by_figi[f] = host
+    last_of = {}
+    for r in recs:                                                # the latest-ending record under each final ticker keeps the plain name
+        t = r["pieces"][-1]["ticker"]
+        if t not in last_of or r["pieces"][-1]["to"] > last_of[t]["pieces"][-1]["to"]:
+            last_of[t] = r
+    used = set()
+    for r in sorted(recs, key=lambda r: r["pieces"][-1]["to"]):
+        t = r["pieces"][-1]["ticker"]
+        if last_of[t] is r:
+            r["t"] = t
+        else:
+            base = "%s~%s" % (t, r["pieces"][-1]["to"][:4]); name = base; k = 0
+            while name in used:
+                k += 1; name = base + "abcdefghijklmnopqrstuvwxyz"[k - 1]
+            r["t"] = name
+        used.add(r["t"])
+    return recs
 
 
 # ---------------------------------------------------------------- the report ---
@@ -169,8 +299,8 @@ def _priced_days(kind):
         ints = dq._ints(ds, m, "px")
         idx = np.nonzero(ints != ds["null"])[0]
         if len(idx) >= 2:
-            out[m["t"]] = [dates[m["first"] + int(i)] for i in idx]
-            px_of[m["t"]] = {dates[m["first"] + int(i)]: float(ints[int(i)]) / ds["scales"]["px"] for i in idx}
+            dd = [dates[m["first"] + int(i)] for i in idx]; cc = [float(ints[int(i)]) / ds["scales"]["px"] for i in idx]
+            out[m["t"]] = (dd, cc); px_of[m["t"]] = dict(zip(dd, cc))
     return out, px_of, dates
 
 
@@ -179,14 +309,14 @@ def report(kind="world"):
     td, px, dates = _priced_days(kind)
     di = {d: i for i, d in enumerate(dates)}
     print("tickers: %d" % len(td), flush=True)
-    res, errors = sync(td, ingest.Polygon(), progress=lambda d, n: print("  asked %d of %d tickers" % (d, n), flush=True))
+    res, errors = sync(td, ingest.Polygon(), dates, progress=lambda d, n: print("  asked %d of %d tickers" % (d, n), flush=True))
     rows = []
-    for t, (segs, bounds) in res.items():
+    for t, (_days, segs, bounds) in res.items():
         for b in bounds:
             rows.append((t, b, px[t][b["first"]] / px[t][b["last"]], di[b["first"]] - di[b["last"]]))
     n_cut = sum(1 for r in rows if r[1]["kind"] != "undecided")
     print("\ntickers asked %d, errors %d | tickers holding more than one security: %d | boundaries: %d different company, %d same company new id, %d undecided" % (
-        len(res), len(errors), sum(1 for t, (s, _b) in res.items() if len(s) > 1), sum(1 for r in rows if r[1]["kind"] == "different"),
+        len(res), len(errors), sum(1 for t, (_d, s, _b) in res.items() if len(s) > 1), sum(1 for r in rows if r[1]["kind"] == "different"),
         sum(1 for r in rows if r[1]["kind"] == "same_company"), sum(1 for r in rows if r[1]["kind"] == "undecided")))
     for kind_, title in (("different", "ANOTHER COMPANY TOOK THE TICKER - cut"), ("same_company", "ONE COMPANY, A NEW SECURITY ID - a reverse split or an exchange: cut by default, joined once its ratio is confirmed"), ("undecided", "UNDECIDED - never cut")):
         g = sorted([r for r in rows if r[1]["kind"] == kind_], key=lambda r: -abs(math.log(r[2])))
@@ -259,11 +389,65 @@ def _selftest():
         and same({"name": "Alpha"}, {"name": "Beta"}) is False and same({}, A) is None and same({"type": "CS"}, {}) is True)
     with tempfile.TemporaryDirectory() as td:
         root = Path(td); f = _FakeIdentity({"T": [(days[0], A), (days[613], B)], "U": [(days[0], C)]})
-        r1, e1 = sync({"T": days, "U": days[:300]}, f, root=root); c1 = f.calls
-        r2, e2 = sync({"T": days, "U": days[:300]}, f, root=root); c2 = f.calls
-        r3, e3 = sync({"T": days + ["2030-01-01"], "U": days[:300]}, f, root=root); c3 = f.calls
-        chk("the ledger: a second pass over the same sessions asks nothing; a new last session asks only about it (every earlier answer is kept)",
-            not e1 and c2 == c1 and r2["T"][0] == r1["T"][0] and c3 == c1 + 1 and len(r3["T"][0]) == 2 and r3["T"][0][1]["to"] == "2030-01-01", (c1, c2, c3))
+        flat = lambda dd: [10.0] * len(dd)
+        r1, e1 = sync({"T": (days, flat(days)), "U": (days[:300], flat(days[:300]))}, f, days, root=root); c1 = f.calls
+        r2, e2 = sync({"T": (days, flat(days)), "U": (days[:300], flat(days[:300]))}, f, days, root=root); c2 = f.calls
+        chk("the ledger: a second pass over the same sessions asks nothing", not e1 and c2 == c1 and r2["T"][1] == r1["T"][1], (c1, c2))
+        r3, e3 = sync({"T": (days, flat(days)), "U": (days[:400], flat(days[:400]))}, f, days, root=root); c3 = f.calls
+        chk("THE UPKEEP RULE: a hundred new sessions that continue quietly (no session missed, no jump) extend the last segment WITHOUT a question",
+            c3 == c2 and r3["U"][1][-1]["to"] == days[399] and fs.read(root, "U")["last"] == days[399], (c2, c3))
+        jump = flat(days[:500]); jump[450] = 40.0
+        r4, e4 = sync({"U": (days[:500], jump)}, f, days, root=root); c4 = f.calls
+        gapd = days[:500] + days[560:600]
+        r5, e5 = sync({"U": (gapd, flat(gapd))}, f, days, root=root); c5 = f.calls
+        chk("a jump among the new sessions is asked about; so is a reappearance after an absence - and each costs only the new stretch (the settled past is not searched again)",
+            0 < c4 - c3 <= 2 and 0 < c5 - c4 <= 2 and len(r5["U"][1]) == 1, (c3, c4, c5))
+        later = dt.datetime(2030, 1, 1)
+        r6, e6 = sync({"U": (gapd + days[600:650], flat(gapd + days[600:650]))}, f, days, root=root, now=later); c6 = f.calls
+        chk("a ticker not looked at for longer than the sweep is asked about its newest session even when everything was quiet", c6 > c5, (c5, c6))
+    # FROM THE LEDGER TO RECORDS: a market of five labels, by construction.
+    #   GP: old Gulf (F-G1) until day 99, nothing for 100 sessions, new Gulf (F-G2) from day 200        -> GP~ + GP
+    #   AA: Axo (F-X) until day 149; then from day 300 the security F-AX, which was label AX0 until day 299 -> AA~, and ONE record AX0+AA named AA
+    #   BK: one company, its id changes on day 500 with the price continuous (x1.02)                     -> one record
+    #   WL: one company, its id changes on day 500 with the price x34                                     -> WL~ + WL
+    #   TR: one company, its id changes on day 500, price x13 - and a CONFIRMED 1-for-13 reverse split   -> one record, factor 13 before day 500
+    G1 = {"figi": "F-G1", "cik": "10", "name": "Gulf Old"}; G2 = {"figi": "F-G2", "cik": "11", "name": "Gulf New"}
+    X = {"figi": "F-X", "cik": "20", "name": "Axo"}; AX = {"figi": "F-AX", "cik": "21", "name": "Axon"}
+    K1 = {"figi": "F-K1", "cik": "30", "name": "Black"}; K2 = dict(K1, figi="F-K2")
+    W1 = {"figi": "F-W1", "cik": "40", "name": "Whit"}; W2 = dict(W1, figi="F-W2")
+    T1 = {"figi": "F-T1", "cik": "50", "name": "Trans"}; T2 = dict(T1, figi="F-T2")
+    hist = {"GP": [(days[0], G1), (days[150], G2)], "AA": [(days[0], X), (days[200], AX)], "AX0": [(days[0], AX)],
+            "BK": [(days[0], K1), (days[500], K2)], "WL": [(days[0], W1), (days[500], W2)], "TR": [(days[0], T1), (days[500], T2)]}
+    td = {"GP": days[:100] + days[200:], "AA": days[:150] + days[300:], "AX0": days[:300], "BK": days, "WL": days, "TR": days}
+    f = _FakeIdentity(hist); led = {}
+    for t_, dd in td.items():
+        memo = {}
+        sg, bd = segments(dd, lambda d, t_=t_, memo=memo: memo.setdefault(d, answer(f.identity(t_, d))))
+        led[t_] = (dd, sg, bd)
+    ratio = {"BK": 1.02, "WL": 34.0, "TR": 13.0}
+    fixes = {("TR", days[500]): {"ticker": "TR", "first": days[500], "action": "join", "factor": 13, "source": "rig"}}
+    rs = records(led, ratio_of=lambda t, a, b: ratio.get(t), fixes=fixes)
+    shape = {r["t"]: [(pc["ticker"], pc["from"], pc["to"]) for pc in r["pieces"]] for r in rs}
+    chk("ledger -> records: a reused label is two records, the living one keeps the plain ticker and the ended one is T~YEAR",
+        shape.get("GP") == [("GP", days[200], days[-1])] and shape.get("GP~2020") == [("GP", days[0], days[99])], {k: v for k, v in shape.items() if k.startswith("GP")})
+    chk("a rename is JOINED by the security id: AX0's history and AA's later history are one record named AA; the company that carried AA before is AA~YEAR",
+        shape.get("AA") == [("AX0", days[0], days[299]), ("AA", days[300], days[-1])] and shape.get("AA~2020") == [("AA", days[0], days[149])] and "AX0" not in shape, {k: v for k, v in shape.items() if k.startswith("A")})
+    chk("one company, a new id, the price continuous: a reorganisation - ONE record; the same with the price x34: two records; the same with a CONFIRMED 1-for-13 reverse split: one record carrying the factor 13 for everything before it",
+        shape.get("BK") == [("BK", days[0], days[-1])] and shape.get("WL") == [("WL", days[500], days[-1])] and "WL~2021" in shape
+        and shape.get("TR") == [("TR", days[0], days[-1])] and next(r for r in rs if r["t"] == "TR")["pieces"][0]["factors"] == [(days[500], 13.0)], shape)
+    chk("every priced session of every label lands in exactly one record, and the names are unique",
+        sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], lambda t, a, b: ratio.get(t), fixes)])
+        and len({r["t"] for r in rs}) == len(rs), [r["t"] for r in rs])
+    bad = 0
+    import json as _j
+    with tempfile.TemporaryDirectory() as td2:
+        for row in ({"ticker": "X", "first": "2020-01-01", "action": "join", "source": "s"}, {"ticker": "X", "first": "2020-01-01", "action": "guess", "factor": 2, "source": "s"}, {"ticker": "X", "first": "2020-01-01", "action": "join", "factor": 2}):
+            pth = Path(td2) / "c.json"; pth.write_text(_j.dumps([row]))
+            try:
+                corrections(pth)
+            except ValueError:
+                bad += 1
+    chk("the corrections file is loud: a join without a factor, an unknown action, a fact without its source - each refused", bad == 3, bad)
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

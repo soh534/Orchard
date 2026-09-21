@@ -135,7 +135,7 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     im = INTRA_IM[res]
     rth = (eth == "0")
     collapse = (eth == "collapse")
-    rows = pm.bars_range(ticker, start, end, rth=rth, progress=progress)
+    rows = _bars_range(ticker, start, end, rth=rth, progress=progress)   # by the label the security carried on each day (label_stretches)
     keyf = lambda b: _intra_key(b["t"], im, collapse)
     first, flow = {}, {}
     for b in rows:
@@ -247,7 +247,7 @@ def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progre
       offExchFrac 1 − min(1, lit / consolidated): the off-exchange share of the candle's consolidated
                   volume (dark pools, block crosses, internalized) — the old client's _onExch math
     All None when the candle's days have no minute data (Polygon has none pre-2018): unknown, never zero."""
-    flow = pm.session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}]
+    flow = _session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}], by the label carried on each day
     by_date = {r["d"]: r for r in flow}
     grp = {}                                                    # bucket key -> [litShares, mfvShares, consolidatedV(millions), any]
     for b in daily_bars_list:
@@ -283,7 +283,7 @@ def _forming_day(ticker, bars, end):
     if bars and bars[-1]["date"] >= today:
         return None
     rows = []
-    for r in pm.today_rows(ticker):
+    for r in _today_rows(ticker):
         et = pm._et(r.get("t", 0))
         mins = et.hour * 60 + et.minute
         if 570 <= mins < 960 and r.get("c") is not None:      # RTH only: the settled daily bar's own basis
@@ -354,6 +354,50 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
     raise ValueError(f"candles(): unknown res {res!r}")
 
 
+def label_stretches(ticker, start, end, ds=None):
+    """A dataset record + a date range -> [(the label Polygon knows it by, from, to)], in time order: the record's `labels`
+    (build_dataset: the ticker the security carried, and when) clipped to the range. A LIVING record's last label runs on past
+    the dataset's last session (today's forming bars are its own); an ENDED record's does not. A name with no record is its own
+    label over the whole range (nothing says otherwise)."""
+    ds = ds or dq._load()
+    m = ds["by_t"].get(ticker)
+    if m is None or "labels" not in m:                           # no record, or a dataset built before the ledger was complete (a machine that has pulled this code serves its old dataset for the hour or two the first identity build takes): the name is its own label
+        return [(ticker, start, end)]
+    out = []
+    labels = m["labels"]; living = m["t"] == m["label"]
+    for k, (lab, a, b) in enumerate(labels):
+        lo = a if k > 0 else None                                # the first label is open to the left
+        hi = None if (living and k == len(labels) - 1) else b    # a living record's last label is open to the right
+        s_ = start if (lo is None or (start is not None and start > lo)) else lo
+        e_ = end if (hi is None or (end is not None and end < hi)) else hi
+        if s_ is not None and e_ is not None and s_ > e_:
+            continue
+        out.append((lab, s_, e_))
+    return out
+
+
+def _bars_range(ticker, start, end, rth=True, progress=None):
+    rows = []
+    for lab, a, b in label_stretches(ticker, start, end):
+        rows += pm.bars_range(lab, a, b, rth=rth, progress=progress)
+    return rows
+
+
+def _session_flow(ticker, start, end, rth=True, progress=None):
+    rows = []
+    for lab, a, b in label_stretches(ticker, start, end):
+        rows += pm.session_flow(lab, a, b, rth=rth, progress=progress)
+    return rows
+
+
+def _today_rows(ticker):
+    """Today's forming minutes exist only for a LIVING record, under the label it carries now."""
+    m = dq._load()["by_t"].get(ticker)
+    if m is None or "label" not in m:
+        return pm.today_rows(ticker)
+    return [] if m["t"] != m["label"] else pm.today_rows(m["label"])
+
+
 def _selftest():
     """Rigged group-index construction (answers known by construction; no dataset needed): two
     members with returns mean(+10%,+30%)=+20% then mean(+20%,-20%)=0 -> the index reads 100->120->120
@@ -364,6 +408,13 @@ def _selftest():
     def chk(name, cond):
         fails.append(name) if not cond else None
         print(("PASS " if cond else "FAIL "), name)
+    # LABEL STRETCHES (2026-09-22): a joined record asks each stretch under the label it carried; an ended one stops at its end
+    fake = {"by_t": {"AA": {"t": "AA", "label": "AA", "labels": [["AX0", "2019-01-02", "2021-01-25"], ["AA", "2021-01-26", "2026-09-18"]]},
+                     "GP~2020": {"t": "GP~2020", "label": "GP", "labels": [["GP", "2018-01-02", "2020-11-25"]]}}}
+    chk("label stretches: a range across a rename is asked in two parts, each under its own label", label_stretches("AA", "2021-01-20", "2021-02-01", fake) == [("AX0", "2021-01-20", "2021-01-25"), ("AA", "2021-01-26", "2021-02-01")])
+    chk("label stretches: a living record's last label runs past the dataset's last session (today's bars are its own)", label_stretches("AA", "2026-09-01", "2026-12-31", fake) == [("AA", "2026-09-01", "2026-12-31")])
+    chk("label stretches: an ended record is asked under its old label and never past its end; a range after its end asks nothing", label_stretches("GP~2020", "2020-11-01", "2021-06-01", fake) == [("GP", "2020-11-01", "2020-11-25")] and label_stretches("GP~2020", "2021-01-01", "2021-06-01", fake) == [])
+    chk("label stretches: a name with no record is its own label", label_stretches("ZZZ", "2020-01-01", "2020-02-01", fake) == [("ZZZ", "2020-01-01", "2020-02-01")])
     orig_ints, orig_umask = dq._ints, dq.umask
     try:
         def rec(t, first, vals):

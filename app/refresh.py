@@ -99,6 +99,9 @@ def dataset_stale():
     if DS_BUILDER.stat().st_mtime > bm:
         return True
     from paths import DAYS, EARN, QUARTERS, REF
+    fixes = ROOT / "library" / "data" / "corrections.json"            # a confirmed split / exchange ratio re-bases a record: the dataset follows the file (identity.py)
+    if fixes.exists() and fixes.stat().st_mtime > bm:
+        return True
     return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
 
 
@@ -134,7 +137,7 @@ def _worker():
         write_status()
         t0 = _time.time()
         import build_dataset
-        r = build_dataset.build()
+        r = build_dataset.build(progress=lambda done, total: prog(done, total, "securities identified"))   # the identity ledger is brought current inside the build (identity.py, 2026-09-22): on a cold machine that is the long part, and the chip counts it
         _w["build"] = dict(r, when=_dt.datetime.now().isoformat(timespec="seconds"), secs=round(_time.time() - t0))
         print(f"dataset rebuilt in {_time.time() - t0:.0f}s (through {r['through']}, {r['names']} names)", flush=True)
         _w["error"] = None if not rep.get("errors") else _w["error"]
@@ -221,7 +224,7 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
         d["note"] = ((f"{k} of {n} {label}" if n else "checking the calendar") + setup)
     elif phase in ("build", "audit"):
         d["state"] = "building"
-        d["note"] = f"building the dataset through {st['through']}" + (f" (dataset now through {through})" if through else " (first build)")
+        d["note"] = f"building the dataset through {st['through']}" + (f" (dataset now through {through})" if through else " (first build)") + (f" - {prog[0]} of {prog[1]} {prog[2]}" if (prog and prog[1]) else "")
     elif err:
         d["state"] = "failed"
         d["note"] = f"{err['where']} failed: {err['msg']} — retries every {RETRY_S // 60} min"
