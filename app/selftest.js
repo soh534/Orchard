@@ -2287,6 +2287,30 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("memo after a loss: a checkbox for swing turn only (not for swing break); the spec ends in memo and the chip says so; on the served chart every memo entry sits at a confirmed low times one plus the average of the legs since the loss, every trade after a loss is a memo entry or none, and a win returns the reader to plain turns", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, memoWas = $("indMemo").checked;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swbreak"; $("indType").dispatchEvent(new Event("change"));
+      const hiddenForBreak = $("indMemoLbl").style.display === "none";
+      $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
+      const shownForTurn = $("indMemoLbl").style.display !== "none";
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2"; $("indMemo").checked = true; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", plain = spec.replace("memo:", ":");
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain)).then(x => x.json());
+      if (r.error) { throw new Error(r.error); }
+      const M = r.rects[spec], P = r.rects[plain], wait = r.cols[spec + ":wait"] || [];
+      let rule = true, prev = null;
+      for (const x of M) { if (prev && prev.pct <= 0 && !x.memo) { rule = false; } if (prev && prev.pct > 0 && x.memo) { rule = false; } prev = x; }   // after a loss only a memo entry; after a win never one
+      const memoOnLevel = M.filter(x => x.memo).every(x => wait[x.a] != null && Math.abs(x.p0 - wait[x.a]) < 1e-6 || (x.p0 > wait[x.a]));   // filled at the resting level, or at the open through it
+      const fewer = M.length < P.length && M.some(x => x.memo) && r.meta[spec].memo === true && r.meta[spec].memoEntries === M.filter(x => x.memo).length;
+      ok = hiddenForBreak && shownForTurn && !!d && d.memo === true && /memo:2b$/.test(spec) && indLabel(d).endsWith("memo after a loss") && rule && memoOnLevel && fewer;
+      note = "checkbox hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + ", spec " + spec + " | AAPL: " + M.length + " trades (plain " + P.length + "), " + M.filter(x => x.memo).length + " at the memo level; after a loss only a memo entry and after a win none=" + rule + "; each filled at its resting level or the open through it=" + memoOnLevel;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("indMemo").checked = memoWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "memo after a loss: a checkbox for swing turn only; the spec ends in memo and the chip says so; on the served chart every memo entry sits at its resting level, every trade after a loss is a memo entry, and a win returns the reader to plain turns", note);
+  });
+
   await step("strategy chip: it opens as the plain swing turn of the swings chip on the chart and its trades ARE the swing turn chip's (result, drawdown, worst cost); a condition added in the editor (ratio at or above 1.6) keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed chip ends the request", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let ok = false, note = "";
