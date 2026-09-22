@@ -2301,11 +2301,12 @@
       if (r.error) { throw new Error(r.error); }
       const M = r.rects[spec], P = r.rects[plain], wait = r.cols[spec + ":wait"] || [];
       let rule = true, prev = null;
-      for (const x of M) { if (prev && prev.pct <= 0 && !x.memo) { rule = false; } if (prev && prev.pct > 0 && x.memo) { rule = false; } prev = x; }   // after a loss only a memo entry; after a win never one
+      const watchedPaid = (a, b) => P.some(y => y.a > a && y.b <= b && y.pct > 0);   // the plain reader paid on a leg between the two: the memo watched it and closed
+      for (const x of M) { if (prev && prev.pct <= 0 && !prev.memo && !x.memo && !watchedPaid(prev.b, x.a)) { rule = false; } if (prev && prev.pct > 0 && !prev.memo && x.memo) { rule = false; } prev = x; }   // after a PLAIN loss a memo entry, or a plain one only once a WATCHED leg paid (AAPL 2020-03-03); after a PLAIN win never a memo entry. A memo entry's own result does not decide: its LEG does (a memo loss on a paying leg closes the memo; a memo win on a losing leg - a gap fill below the level - keeps it)
       const memoOnLevel = M.filter(x => x.memo).every(x => wait[x.a] != null && Math.abs(x.p0 - wait[x.a]) < 1e-6 || (x.p0 > wait[x.a]));   // filled at the resting level, or at the open through it
       const fewer = M.length < P.length && M.some(x => x.memo) && r.meta[spec].memo === true && r.meta[spec].memoEntries === M.filter(x => x.memo).length;
       ok = hiddenForBreak && shownForTurn && !!d && d.memo === true && /memo:2b$/.test(spec) && indLabel(d).endsWith("memo after a loss") && rule && memoOnLevel && fewer;
-      note = "checkbox hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + ", spec " + spec + " | AAPL: " + M.length + " trades (plain " + P.length + "), " + M.filter(x => x.memo).length + " at the memo level; after a loss only a memo entry and after a win none=" + rule + "; each filled at its resting level or the open through it=" + memoOnLevel;
+      note = "checkbox hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + ", spec " + spec + " | AAPL: " + M.length + " trades (plain " + P.length + "), " + M.filter(x => x.memo).length + " at the memo level; after a plain loss only a memo entry and after a plain win none=" + rule + "; each filled at its resting level or the open through it=" + memoOnLevel;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indMemo").checked = memoWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "memo after a loss: a checkbox for swing turn only; the spec ends in memo and the chip says so; on the served chart every memo entry sits at its resting level, every trade after a loss is a memo entry, and a win returns the reader to plain turns", note);

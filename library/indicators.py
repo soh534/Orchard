@@ -862,7 +862,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     fl_ = lambda v: v if (floor is None or v is None) else (max(v, floor) if sgn > 0 else min(v, floor))
     entry_px = None; lost = False; armed = False                   # AFTER A LOSS: the last trade's result on this side; a break order pending
     memo_on = False; memo_legs = []; memo_lvl = None
-    leg_end = {}                                                   # bar -> the length of the leg WITH the side that a pivot confirmed on that bar (a high's up-leg for a long: from the low pivot before it), as a fraction of the leg's start
+    leg_end = {}                                                   # bar -> (the length of the leg WITH the side that a pivot confirmed on that bar - a high's up-leg for a long, from the low pivot before it - as a fraction of its start; whether a PLAIN TURN would have paid on it: in at the low's confirmation fill, out at the high's)
     turn_at = {}                                                   # bar -> the price of the pivot with the side's start confirmed on that bar (a low for a long): where the memo level is measured from
     if sw and memo:
         pv = sorted(sw["piv"], key=lambda v: v["conf"])
@@ -870,7 +870,9 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             if (v["hi"] and sgn > 0) or (not v["hi"] and sgn < 0):
                 prev_ = next((u for u in reversed(pv[:k_]) if u["hi"] != v["hi"]), None)
                 if prev_ is not None and prev_["px"]:
-                    leg_end[v["conf"]] = abs(v["px"] / prev_["px"] - 1)
+                    fin, fout = rule_fills.get(prev_["conf"]), rule_fills.get(v["conf"])
+                    paid = (fin is not None and fout is not None and (fout - fin) * sgn > 0)
+                    leg_end[v["conf"]] = (abs(v["px"] / prev_["px"] - 1), paid)
             else:
                 turn_at[v["conf"]] = v["px"]
     def blevel(i):                                                 # the break level in force on bar i: the last confirmed swing high (low) as known at the previous close
@@ -903,8 +905,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             sfav = ((rh if rh is not None else fav) if sgn > 0 else (rl if rl is not None else fav))
         if i in rule_fills:
             rest = None; armed = False                             # a turn: the resting re-entry (and a pending break order) is cancelled - the reader waits for a turn entry again
-        if memo_on and i in leg_end:
-            memo_legs.append(leg_end[i])                           # THE MEMO GROWS: a leg with the side just completed (its end confirmed on this bar), traded or not - the lost leg first, then every leg watched
+        memo_judged = False                                        # the leg's verdict is given once per bar, after the bar's fills (a resting order fills at the open before anything the close reveals)
         if memo_on and i in turn_at and memo_legs:                 # a new start of a leg with the side confirmed on this bar: from the next bar the buy rests at it + the memo's average (nothing of this bar reaches it)
             memo_lvl = turn_at[i] * (1 + sgn * sum(memo_legs) / len(memo_legs))
         if inpos:
@@ -931,9 +932,16 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
                 lost = (px - entry_px) * sgn <= 0                  # the trade's result: a trade that did not pay counts as a loss
                 if memo:
-                    memo_on, memo_legs, memo_lvl = lost, [], None  # THE MEMO: a loss opens it (the lost leg joins when its end confirms - this bar, for a turn exit), a win closes it
-                    if lost and i in leg_end:
-                        memo_legs.append(leg_end[i])
+                    memo_judged = True
+                    if i in leg_end:                               # the trade's leg completed with its exit (a turn exit): a losing LEG joins the memo and keeps it on, a paying leg closes it - whatever this trade's own result (a memo entry can lose on a paying leg by entering late: not evidence)
+                        if leg_end[i][1]:
+                            memo_on, memo_legs, memo_lvl = False, [], None
+                        else:
+                            memo_on, memo_lvl = True, None; memo_legs.append(leg_end[i][0])
+                    elif lost:                                     # a stop-out before the leg ended: the memo opens (or stays), and the leg is judged when its end confirms
+                        memo_on, memo_lvl = True, None
+                    else:
+                        memo_on, memo_legs, memo_lvl = False, [], None
                 if reenter and why == "stop" and not (memo and lost):   # under the memo a losing stop-out rests nothing: the memo level is the only way back in
                     if after_loss and lost:
                         armed = True                               # AFTER A LOSS: no re-entry at the stop-out price - only a break gets back in
@@ -1008,14 +1016,23 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 ec.append((lvl, "stop"))
             if re_pos and endl[i] is not None and (beyond(x, endl[i]) if at_open else beyond(p, endl[i])):
                 ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
+            if memo_in and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if at_open else beyond(p, rule_fills[i])):
+                ec.append((rule_fills[i], "signal"))               # the memo level filled at the open of the very bar that confirmed the leg's high (AAPL 2020-03-03): the down-turn's resting sell takes it out the same day
             if ec:
                 px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
                 inpos = False; fl.append((i, "out", px, why))
                 lost = (px - entry_px) * sgn <= 0
                 if memo:
-                    memo_on, memo_legs, memo_lvl = lost, [], None
-                    if lost and i in leg_end:
-                        memo_legs.append(leg_end[i])
+                    memo_judged = True
+                    if i in leg_end:
+                        if leg_end[i][1]:
+                            memo_on, memo_legs, memo_lvl = False, [], None
+                        else:
+                            memo_on, memo_lvl = True, None; memo_legs.append(leg_end[i][0])
+                    elif lost:
+                        memo_on, memo_lvl = True, None
+                    else:
+                        memo_on, memo_legs, memo_lvl = False, [], None
                 if reenter and why == "stop" and not (memo and lost):
                     if after_loss and lost:
                         armed = True
@@ -1029,6 +1046,11 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     best = ext
                 d0 = dist_at(i)
                 lvl = fl_(best * (1 - sgn * d0) if d0 is not None else lvl)
+        if memo and memo_on and not inpos and i in leg_end and not memo_judged:
+            if leg_end[i][1]:
+                memo_on, memo_legs, memo_lvl = False, [], None
+            else:
+                memo_legs.append(leg_end[i][0])
         pos[i] = side if inpos else 0
     return pos, stopA, fl, restA
 
@@ -2950,6 +2972,24 @@ def _selftest():
         and len(hol_) == 2 and abs(hol_[0][1] - mz_([1.5])[-1]["c"] * 1.15) < 1e-6 and abs(hol_[1][1] - lo3 * 1.135) < 1e-6 and hol_[1][0] == lows_[2]["t"]
         and cl_m[a3] >= lo3 * 1.135 > cl_m[a3 - 1] and abs(r_m["rects"][1]["p0"] - cl_m[a3]) < 1e-9 and r_m["meta"]["memoWaited"] == 2 and r_m["meta"]["memoEntries"] == 1,
         str(mk_) + " " + str([(t_, R(l_)) for t_, l_ in hol_]) + " p0=%.4f level %.4f" % (r_m["rects"][1]["p0"], lo3 * 1.135))
+    # close comes through a memo ENTRY on that leg - won or lost. Legs 1.9 (plain, lost -> memo), 1.7 (watched, lost -> joins: level low x 1.18), 2.6 (the level is reached, the entry LOSES
+    # late, but a plain turn would have paid -> the memo CLOSES), 1.5 (a plain turn again, lost -> memo), 4 (a memo entry, wins)
+    mt2 = mz_([1.9, 1.7, 2.6, 1.5, 4]); r_m2 = _swing_family("swturnmemo", [10], mt2); r_m20 = _swing_family("swturn", [10], mt2)
+    hol2 = [(m["t"], m["lvl"]) for m in sorted(r_m2["marks"], key=lambda m: m["t"]) if m.get("hollow")]
+    chk("the memo holds losing legs only, and a late-entry loss is not evidence: the memo entry on the 2.6 leg loses, but that leg would have paid a plain turn, so the memo closes and the next turn is bought plain (and loses, and the memo reopens); the level after two losing legs of 19 % and 17 % is low x 1.18",
+        [(x.get("memo"), x["pct"] > 0) for x in r_m2["rects"]] == [(None, False), (True, False), (None, False), (True, True)] and len(r_m20["rects"]) == 5
+        and abs(hol2[1][1] - mz_([1.9, 1.7])[-1]["c"] * 1.18) < 1e-6 and r_m2["meta"]["memoEntries"] == 2,
+        str([(x["a"], x["why"], x.get("memo"), round(x["pct"], 2)) for x in r_m2["rects"]]) + " " + str([(t_, R(l_)) for t_, l_ in hol2]))
+    # THE MEMO LEVEL IS A RESTING ORDER (AAPL 2020-03-03): real bars, a 10 % turn. Bar 3 confirms the low 85 (a plain entry at 94); bar 5 confirms the high 96 (out at 86: a loss; the leg 85 -> 96 is a
+    # losing one -> memo [12.9 %]); bar 8 confirms the low 78 (plain fill 86; the memo level 78 x 1.129 = 88.09 rests from bar 9) and its high of 99 is the leg's top; bar 9 OPENS at 90 through the level -
+    # filled at the open - and closes 85, confirming the high (level 89.1): the down-turn's resting sell takes the memo entry out AT 89.1 the same day (a loss). That leg (78 -> 99) would have paid a plain
+    # turn (in 86, out 89.1): the memo CLOSES, and bar 12's up-turn is bought plain at 77.5
+    fb_ = lambda v: {"o": v, "h": v, "l": v, "c": v}
+    ms_ = [fb_(100), fb_(90), fb_(85), fb_(94), fb_(96), fb_(86), fb_(80), fb_(78), {"o": 86, "h": 99, "l": 84, "c": 86}, {"o": 90, "h": 91, "l": 84, "c": 85}, fb_(75), fb_(70), fb_(77.5), fb_(80)]
+    r_ms = _swing_family("swturnmemo", [10], ms_)
+    got_ms = [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("memo")) for x in r_ms["rects"]]
+    chk("the memo level is a resting order: a bar that opens through it fills the buy at the open even though its close confirms the leg's high - the down-turn's resting sell takes it out the same day at 89.1; that leg paid a plain turn, so the memo closes and the next turn is bought plain",
+        got_ms == [(3, 5, 94, 86, "signal", None), (9, 9, 90, 89.1, "signal", True), (12, 13, 77.5, 80, "open", None)] and abs(r_ms["cols"]["wait"][9] - 78 * 96 / 85) < 1e-6, str(got_ms) + " wait9=" + str(r_ms["cols"]["wait"][9]))
     wcol = r_m["cols"].get("wait") or []
     chk("the memo level is served as the resting-entry column, live from the bar after the low's confirmation, and gone once it is filled", any(v is not None for v in wcol) and all(v is None for v in wcol[r_m["rects"][1]["a"] + 1:r_m["rects"][1]["b"]]) and wcol[r_m["rects"][0]["b"]] is None, str([R(v) if v is not None else None for v in wcol]))
     chk("the memo parses on the turn reader only; the plain reader's trades are untouched by the option's existence", _swing_parse("swturnwigtrailwigrememo")["memo"] is True and "swbreakmemo" not in SERIES_FN and "swingsmemo" not in SERIES_FN
