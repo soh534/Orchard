@@ -2665,24 +2665,28 @@
     log(ok, "signal test: removing its chip, or picking no signal, ends the test and keeps the chart and its stock", note);
   });
 
-  await step("signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again", async () => {
-    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
+  await step("signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again; closing the strategy pane brings the chip back and its trades row, reopening takes it again", async () => {
+    const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, panelWas = panelOpen;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; panelOpen = true;
       const r1 = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(r1, r2); renderChips(); populateSigPick();
       $("sigPick").value = String(r1.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));
       const a1 = r1.hide === true && r2.hide !== true && $("strategy").value === "signal" && signalIndId === r1.id && activeInds.some(x => x.key === "trades" && x.auto && !x.hide);
+      panelOpen = false; sigHideApply();
+      const closed = r1.hide !== true && r1.sigHid == null && signalIndId === r1.id && tradesLayer({ n: 5, c: [1, 2, 3, 4, 5] }, [{ inIdx: 0, outIdx: 1 }], []) === null;
+      panelOpen = true; sigHideApply();                               // reopened: taken again
+      const reopened = r1.hide === true && r1.sigHid === true;
       $("sigPick").value = String(r2.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));
       const a2 = r1.hide !== true && r2.hide === true && signalIndId === r2.id && activeInds.some(x => x.key === "trades" && x.auto);
       $("sigPick").value = ""; $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));
       const a3 = r1.hide !== true && r2.hide !== true && signalIndId === null && $("strategy").value === "none";
-      ok = a1 && a2 && a3;
-      note = "pick the turn: hidden=" + (r1.hide === true) + ", trades on=" + activeInds.some(x => x.key === "trades" && x.auto && !x.hide) + " \u00b7 pick the break: turn back=" + (r1.hide !== true) + ", break hidden=" + (r2.hide === true) + " \u00b7 none: both shown=" + a3;
+      ok = a1 && closed && reopened && a2 && a3;
+      note = "pick the turn: hidden=" + (r1.hide === true) + ", trades on=" + activeInds.some(x => x.key === "trades" && x.auto && !x.hide) + " \u00b7 pane closed: chip back and no trades layer=" + closed + ", reopened: taken again=" + reopened + " \u00b7 pick the break: turn back=" + (r1.hide !== true) + ", break hidden=" + (r2.hide === true) + " \u00b7 none: both shown=" + a3;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
-    log(ok, "signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again", note);
+    finally { activeInds.splice(n0); signalIndId = sigWas; panelOpen = panelWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "signal test takes its chip: picking a shown reader chip hides it (kept, faded) and the trades chip is on; picking another chip shows the first again and hides the second; picking none shows it again; closing the strategy pane brings the chip back and its trades row, reopening takes it again", note);
   });
 
   // trades chip was made by the select alone; now the select, the picker and the tested chip x all sync the strategy auto chips.
