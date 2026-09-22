@@ -3082,7 +3082,7 @@ const BENCH_PANES = [
 // derivations move server-side — and is CLEARED here so nothing stale shows.
 function tradesLayer(bv, legs, adds) {                // the strategy's trades on THIS chart (the "trades" chip): the served legs/adds are in DAY space; each lands on the bar whose day-span holds it (the same day<->bar translation the pins and the crosshair use) -> ▲/▼ marks, dashed day-lines, outcome rects
   const tc = activeInds.find(d => d.key === "trades" && d.auto);
-  if (!tc || tc.hide || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
+  if (!tc || tc.hide || !panelOpen || !bv || !bv.n || (!(legs && legs.length) && !(adds && adds.length))) { return null; }
   const at = g => barContaining(bv, g), markers = [], vlines = [], trades = [];
   const ownS = !!(bv.src && bv.src.own);             // an OWN-MOVES chart: the fills are REAL dollars but the axis is the residual path — a mark sits ON the drawn series at its bar (WHEN the trade happened); the outcome % stays the real one (L.ret), never re-read from the synthetic levels
   const lv = (bar, real) => (ownS ? bv.c[bar] : real);
@@ -3116,7 +3116,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const rowsOf = [];
   for (const d of activeInds) {
     if (d.hide) { continue; }
-    if (d.key === "trades" && d.auto) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (STRATEGIES[$("strategy").value] || {}).label || $("strategy").value), col: d.color }); }
+    if (d.key === "trades" && d.auto && panelOpen) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (STRATEGIES[$("strategy").value] || {}).label || $("strategy").value), col: d.color }); }
     else if (d.key === "swbreak" || d.key === "swturn" || d.key === "rule") { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color }); }
   }
   if (trs.length || rowsOf.length) {
@@ -3224,7 +3224,7 @@ function drawStock(t, i, a, b, legs, adds) {
   const vm = $("viewMode").value;                // interval: "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday (read above, with the lens)
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, panelOpen, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     // THE one render path: every resolution (1m..4h intraday, 1D/1W/1M daily-family) fetches /candles
     // and draws whatever comes back. Resolution differences live in the fetch bookkeeping, never in rendering.
@@ -3473,8 +3473,13 @@ function setSignalInd(id) {
   const prev = activeInds.find(x => x.id === signalIndId);
   if (prev && prev.sigHid) { prev.hide = false; delete prev.sigHid; }
   signalIndId = id;
-  const next = activeInds.find(x => x.id === signalIndId);
-  if (next && !next.hide) { next.hide = true; next.sigHid = true; }
+  sigHideApply();
+}
+function sigHideApply() {
+  const d = activeInds.find(x => x.id === signalIndId);
+  if (!d) { return; }
+  if (panelOpen) { if (!d.hide) { d.hide = true; d.sigHid = true; renderChips(); } }
+  else if (d.sigHid) { d.hide = false; delete d.sigHid; renderChips(); }
 }
 function setStrategy(v) {
   $("strategy").value = v;
@@ -4122,7 +4127,7 @@ function loadView() {
   }
   if (typeof v.panelOpen === "boolean") { panelOpen = v.panelOpen; }
   if (typeof v._ledCap === "number" && v._ledCap >= 1) { _ledCap = v._ledCap; }
-  syncStrategyInd();                                          // make sure the strategy's own MACD is on the chart after a restore too
+  syncStrategyInd(); sigHideApply();                                          // make sure the strategy's own MACD is on the chart after a restore too
   lastA = +$("bktStart").value; lastB = +$("bktEnd").value;   // keep fix-period baseline consistent with the restored window
 }
 window.addEventListener("beforeunload", saveView);
@@ -4910,7 +4915,7 @@ function closePanel(id) {
   if (id === "map") { _dockOpen.map = false; }
   else if (id === "comove") { _dockOpen.comove = false; }
   else if (id === "chart") { _dockOpen.chart = false; selectedTicker = null; if (_quiz) { _quiz = null; quizBar(); } }
-  else if (id === "strategy") { panelOpen = false; }
+  else if (id === "strategy") { panelOpen = false; sigHideApply(); }
   else if (id === "rank") { _dockOpen.rank = false; }
   else if (id === "events") { _dockOpen.events = false; }
   else if (id === "portfolio") { _dockOpen.portfolio = false; }
@@ -4946,7 +4951,7 @@ $("dockStrat").addEventListener("click", () => {   // open -> front it; open-but
   if (!panelOpen) { panelOpen = true; _dockFocusPanel = "strategy"; }
   else if ($("side").offsetParent == null) { _dockFocusPanel = "strategy"; _dockKey = ""; }   // buried behind another tab: rebuild with strategy fronted
   else { panelOpen = false; }
-  render(); queueSave();
+  sigHideApply(); render(); queueSave();
 });
 
 let _curTouch = "slider";
