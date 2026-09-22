@@ -220,10 +220,8 @@ def pieces(ticker, days, bounds, ratio_of, fixes):
         if b is None:
             continue
         fx = fixes.get((ticker, d))
-        if fx is not None:                                        # a confirmed fact outranks the source
+        if fx is not None:                                        # a confirmed fact outranks the source; a join's factor is applied by assign_splits with the feed's
             cut = fx["action"] == "cut"
-            if not cut and float(fx["factor"]) != 1.0:
-                factors.append((d, float(fx["factor"])))
         elif b["kind"] == "different":
             cut = True
         elif b["kind"] == "same_company":
@@ -286,93 +284,62 @@ def records(tickers, ratio_of=None, fixes=None):
     return recs
 
 
-# ---------------------------------------------------------------- the latest scale across a rename ---
-SPLITS = CACHE_ROOT / "splits"                     # the splits filed under a ticker (Polygon's feed), one fact file per ticker; asked only for the LATER labels of joined records
-SPLITS_FRESH = 86400                               # s: a living label's split list is asked again after a day (a new reverse split must re-base the earlier labels too)
-
-
-def split_facts(tickers, fetch, root=None, now=None):
-    """{ticker: [(execution date, price factor)]} for the given tickers - price factor = split_from / split_to (a 1-for-20
-    reverse split = 20: the old prices are multiplied by it). Kept under the fact-store contract; re-asked when a day old."""
-    folder = root or SPLITS
-    out = {}; todo = []
-    for t in tickers:
-        rec = fs.read(folder, t)
-        if rec is not None and not fs.checked_older_than(folder, t, SPLITS_FRESH, now):
-            out[t] = [tuple(x) for x in rec["splits"]]
-        else:
-            todo.append(t)
-    errors = []
-    def one(t):
-        rows = fetch.splits_of(t)
-        return [(r["execution_date"], float(r["split_from"]) / float(r["split_to"])) for r in rows if r.get("split_from") and r.get("split_to")]
-    with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-        futs = {ex.submit(one, t): t for t in todo}
-        for f in as_completed(futs):
-            t = futs[f]
-            try:
-                sp = f.result()
-                fs.write(folder, t, {"splits": [list(x) for x in sp]}, now); out[t] = sp
-            except Exception as e:
-                errors.append((t, repr(e)[:120]))
-    fs.flush_checked(folder)
-    return out, errors
-
-
-def scale_pieces(recs, facts):
-    """THE LATEST SCALE OF THIS SECURITY, for every piece of every record: piece["rebase"] = [(day, factor)] - every bar dated
-    BEFORE `day` is multiplied by `factor` (prices; volumes divided). The source delivers a ticker's bars re-based by EVERY split
-    filed under that ticker and dated after the bar - and a ticker is not a security, three times over:
-      * after a RENAME the later splits are filed under the new label and never reach the earlier label's bars (NXTD -> LGMK:
-        1-for-20, 1-for-25, 1-for-750)                                                     -> multiplied in;
-      * under a REUSED label the later security's splits MAY reach the earlier security's bars (Ethan Allen as ETH until 2021:
-        26.30 served as 263 since the Ethereum fund's 1-for-10 of 2024) - depending on the day the bar was fetched: NOT undone
-        here (see the note where the piece's rebase is set);
-      * a renamed company's OLD splits are copied onto its new label's list: they are never counted as the splits of whoever
-        carried that label on their dates (Banzai, BNZI until 2026, took PARA).
-    WHOSE SPLIT IS IT: a split filed under label L and dated d is a record's OWN when that record carried L on d - unless another
-    record carries L later and, on d, carried a different label under which the same split is also filed (then it is THAT
-    record's, merely copied forward onto L)."""
-    label_from = {}                                               # label -> the first session of every piece that carried it (to see whether a label was taken again after a record ended)
-    for r in recs:
+# ---------------------------------------------------------------- splits, by identity (the store is RAW) ---
+def assign_splits(recs, feed, fixes=None):
+    """EVERY SPLIT, TO THE SECURITY IT BELONGS TO (2026-09-22, the raw store): the feed is keyed by ticker, and a ticker is not a
+    security, so each split record (label L, day d, factor f) is assigned: to the record that carried L on d; if none carried it
+    that day, to the NEXT carrier of L after d (a renamed company's later splits are filed under its new label; Banzai's split
+    of 2026-05 is filed under PARA, the label it took that August); if none comes after, to the LAST carrier before d (LGMK's
+    1-for-750 after it left the exchange). Polygon lists a renamed company's old splits under both its labels: both copies
+    resolve to one record and are deduped by (day, factor). A confirmed correction (library/data/corrections.json, action join)
+    is one more such fact. Sets piece["rebase"] = [(day, f)]: every bar dated before `day` is multiplied by f (volume divided) -
+    a 1-for-20 reverse split = 20, a 4-for-1 = 0.25."""
+    fixes = fixes or {}
+    carriers = {}                                                 # label -> [(from, to, record index)]
+    for ri, r in enumerate(recs):
         for pc in r["pieces"]:
-            label_from.setdefault(pc["ticker"], []).append(pc["from"])
-    inherited = {}                                                # (label, day, factor) -> the record that owns a split copied forward onto that label
+            carriers.setdefault(pc["ticker"], []).append((pc["from"], pc["to"], ri))
+    for lst in carriers.values():
+        lst.sort()
+    facts = []
+    for lab, lst in feed.items():
+        for day, f in lst:
+            facts.append((lab, day, float(f)))
+    for (lab, first), fx in fixes.items():
+        if fx["action"] == "join" and fx.get("factor"):
+            facts.append((lab, first, float(fx["factor"])))
+    owned = {}                                                    # record index -> {(day, factor)}
+    for lab, day, f in facts:
+        spans = carriers.get(lab)
+        if not spans:
+            continue                                              # a label the dataset never saw: nobody's
+        on = [ri for a_, b_, ri in spans if a_ <= day <= b_]
+        if on:
+            ri = on[0]
+        else:
+            after = [(a_, ri) for a_, b_, ri in spans if a_ > day]
+            ri = min(after)[1] if after else max((b_, ri) for a_, b_, ri in spans)[1]
+        owned.setdefault(ri, set()).add((day, f))
     for ri, r in enumerate(recs):
-        ps = r["pieces"]
-        for j in range(1, len(ps)):
-            for day, factor in facts.get(ps[j]["ticker"], ()):
-                if day <= ps[j - 1]["to"] and any(pi["from"] <= day <= pi["to"] and (day, factor) in facts.get(pi["ticker"], ()) for pi in ps[:j]):
-                    inherited[(ps[j]["ticker"], day, factor)] = ri
-    for ri, r in enumerate(recs):
-        ps = r["pieces"]
-        def own(j, day, factor):
-            lo = ps[j - 1]["to"] if j else ""
-            if j < len(ps) - 1:
-                inside = lo < day <= ps[j]["to"]
-            else:                                                 # the record's LAST label. A split filed under it AFTER the record's last bar belongs to whoever the source ties the label to now: nobody took the label again -> still this security (LGMK's 1-for-750 came after it left the exchange, and the source applied it to LGMK's bars); another record took it later -> that company's (Banzai's 1-for-20 of 2026-05 is filed under PARA, the label it took in August - not Paramount's, whose bars never saw it)
-                taken = any(f > ps[j]["to"] for f in label_from.get(ps[j]["ticker"], ()))
-                inside = lo < day and (not taken or day <= ps[j]["to"])
-            return inside and inherited.get((ps[j]["ticker"], day, factor), ri) == ri
-        for k, pc in enumerate(ps):
-            rb = []
-            for j in range(k + 1, len(ps)):                       # ours, filed under a later label: the source never applied them to this piece
-                for day, factor in facts.get(ps[j]["ticker"], ()):
-                    if own(j, day, factor):
-                        rb.append((day, factor))
-            pc["rebase"] = sorted(rb)                             # NOT undone here: another security's splits that the source may have applied to THIS piece's bars under a reused label (Ethan Allen as ETH, served x10 since the Ethereum fund's 1-for-10). Whether a stored bar carries such a split depends on the day it was fetched - Paramount's bars as PARA were fetched before Banzai's 1-for-20 was filed there and are right - so no rule over an adjusted store can undo it without breaking the other case (tried 2026-09-22, withdrawn the same day). The fix belongs below the build: a RAW store, every adjustment derived by identity
+        mine = sorted(owned.get(ri, ()))
+        for pc in r["pieces"]:
+            pc["rebase"] = [(day, f) for day, f in mine if day > pc["from"]]
+            pc["factors"] = []
     return recs
 
 
-def scale_tickers(recs, last_date):
-    """The tickers whose split lists scale_pieces needs: every label of a joined record, and the label of any piece that ended
-    before the data does (only such a label can carry another security's later splits)."""
-    out = set()
-    for r in recs:
-        if len(r["pieces"]) > 1:
-            out.update(pc["ticker"] for pc in r["pieces"])
-        out.update(pc["ticker"] for pc in r["pieces"] if pc["to"] < last_date)
-    return sorted(out)
+def label_ratio(feed, fixes, label, a, b, px_a, px_b):
+    """The price across a boundary INSIDE one label, split-adjusted: px_b over px_a re-based by every split filed under the
+    label with a < day <= b (from the feed, or a confirmed correction). The continuity test for a same-company cut reads this -
+    on a raw store a reverse split looks like a x13 jump until its factor is applied."""
+    f = 1.0
+    for day, fac in feed.get(label, ()):
+        if a < day <= b:
+            f *= fac
+    fx = (fixes or {}).get((label, b))
+    if fx is not None and fx["action"] == "join" and fx.get("factor"):
+        f *= float(fx["factor"])
+    return px_b / (px_a * f) if px_a else None
 
 
 # ---------------------------------------------------------------- the report ---
@@ -521,34 +488,35 @@ def _selftest():
         shape.get("GP") == [("GP", days[200], days[-1])] and shape.get("GP~2020") == [("GP", days[0], days[99])], {k: v for k, v in shape.items() if k.startswith("GP")})
     chk("a rename is JOINED by the security id: AX0's history and AA's later history are one record named AA; the company that carried AA before is AA~YEAR",
         shape.get("AA") == [("AX0", days[0], days[299]), ("AA", days[300], days[-1])] and shape.get("AA~2020") == [("AA", days[0], days[149])] and "AX0" not in shape, {k: v for k, v in shape.items() if k.startswith("A")})
-    chk("one company, a new id, the price continuous: a reorganisation - ONE record; the same with the price x34: two records; the same with a CONFIRMED 1-for-13 reverse split: one record carrying the factor 13 for everything before it",
+    chk("one company, a new id, the price continuous: a reorganisation - ONE record; the same with the price x34: two records; the same with a CONFIRMED 1-for-13 reverse split: one record (its factor is applied with the feed's, by assign_splits)",
         shape.get("BK") == [("BK", days[0], days[-1])] and shape.get("WL") == [("WL", days[500], days[-1])] and "WL~2021" in shape
-        and shape.get("TR") == [("TR", days[0], days[-1])] and next(r for r in rs if r["t"] == "TR")["pieces"][0]["factors"] == [(days[500], 13.0)], shape)
+        and shape.get("TR") == [("TR", days[0], days[-1])] and next(r for r in rs if r["t"] == "TR")["pieces"][0]["factors"] == [], shape)   # the factor itself is applied with the feed's facts (assign_splits); here the correction only says "not a cut"
     chk("every priced session of every label lands in exactly one record, and the names are unique",
         sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], lambda t, a, b: ratio.get(t), fixes)])
         and len({r["t"] for r in rs}) == len(rs), [r["t"] for r in rs])
-    jr = [{"pieces": [{"ticker": "NX", "from": "2021-01-04", "to": "2022-03-01"}, {"ticker": "LG", "from": "2022-03-02", "to": "2024-01-02"}, {"ticker": "LG2", "from": "2024-01-03", "to": "2026-01-02"}]},
-          {"pieces": [{"ticker": "ETH", "from": "2018-01-02", "to": "2021-08-13"}, {"ticker": "ETD", "from": "2021-08-16", "to": "2026-01-02"}]},
-          {"pieces": [{"ticker": "ETH", "from": "2024-07-23", "to": "2026-01-02"}]}]
-    facts = {"NX": [("2021-10-18", 10.0)], "LG": [("2016-09-12", 10.0), ("2021-10-18", 10.0), ("2023-04-24", 20.0)], "LG2": [("2023-04-24", 20.0), ("2024-11-19", 25.0)], "ETH": [("2024-11-20", 10.0)], "ETD": []}
-    jr.append({"pieces": [{"ticker": "VII", "from": "2021-01-04", "to": "2023-12-14"}, {"ticker": "BNZ", "from": "2023-12-15", "to": "2025-12-31"}, {"ticker": "PAR", "from": "2026-01-02", "to": "2026-01-02"}]})
-    jr.append({"pieces": [{"ticker": "VIA", "from": "2019-12-05", "to": "2022-02-16"}, {"ticker": "PAR", "from": "2022-02-17", "to": "2025-08-06"}]})
-    facts.update({"VII": [], "BNZ": [("2024-09-19", 50.0)], "PAR": [("2024-09-19", 50.0)], "VIA": []})
-    scale_pieces(jr, facts)
+    # SPLITS BY IDENTITY on a RAW store, by construction: five records, the feed keyed by label
+    jr = [{"pieces": [{"ticker": "NX", "from": "2021-01-04", "to": "2022-03-01"}, {"ticker": "LG", "from": "2022-03-02", "to": "2025-05-30"}]},        # 0: renamed NX -> LG, delisted 2025-05, a 1-for-750 after it left
+          {"pieces": [{"ticker": "ETH", "from": "2018-01-02", "to": "2021-08-13"}, {"ticker": "ETD", "from": "2021-08-16", "to": "2026-01-02"}]},      # 1: Ethan Allen, ETH then ETD
+          {"pieces": [{"ticker": "ETH", "from": "2024-07-23", "to": "2026-01-02"}]},                                                                       # 2: the Ethereum fund took ETH
+          {"pieces": [{"ticker": "VII", "from": "2021-01-04", "to": "2023-12-14"}, {"ticker": "BNZ", "from": "2023-12-15", "to": "2026-08-06"}, {"ticker": "PAR", "from": "2026-08-07", "to": "2026-09-18"}]},   # 3: Banzai, took PAR in Aug 2026
+          {"pieces": [{"ticker": "VIA", "from": "2019-12-05", "to": "2022-02-16"}, {"ticker": "PAR", "from": "2022-02-17", "to": "2025-08-06"}]}]      # 4: Paramount, ended 2025-08
+    feed = {"NX": [("2021-10-18", 10.0)], "LG": [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)],   # LG lists NX's old split too (the source copies forward)
+            "ETH": [("2024-11-20", 10.0)], "BNZ": [("2024-09-19", 50.0), ("2025-07-08", 10.0)], "PAR": [("2026-05-08", 20.0)], "AAPL": [("2020-08-31", 0.25)]}
+    assign_splits(jr, feed)
     rb = lambda i, k: jr[i]["pieces"][k]["rebase"]
-    chk("the latest scale of THIS security: a renamed record's first label is re-based by the splits executed while the record carried its LATER labels (x20 and x25; a split the newer label merely inherited counts nowhere), the middle label by x25, the last by nothing",
-        rb(0, 0) == [("2023-04-24", 20.0), ("2024-11-19", 25.0)] and rb(0, 1) == [("2024-11-19", 25.0)] and rb(0, 2) == [], (rb(0, 0), rb(0, 1), rb(0, 2)))
-    chk("a REUSED label: another security's later split is NOT undone from the earlier security's bars (whether the stored bar carries it depends on its fetch day: the raw-store fix, not this rule); the security it belongs to and the renamed continuation are untouched",
-        rb(1, 0) == [] and rb(1, 1) == [] and rb(2, 0) == [], (rb(1, 0), rb(1, 1), rb(2, 0)))
-    chk("A SPLIT COPIED FORWARD onto a reused label: the 1-for-50 is dated inside the years the OTHER company carried PAR, but it is also filed under BNZ, which its true owner carried that day - so it is never the other company's, and its owner's first label gets it multiplied in",
-        rb(4, 1) == [] and rb(4, 0) == [] and rb(3, 0) == [("2024-09-19", 50.0)] and rb(3, 1) == [] and rb(3, 2) == [], (rb(4, 1), rb(4, 0), rb(3, 0), rb(3, 1)))
-    je = [{"pieces": [{"ticker": "NXE", "from": "2021-01-04", "to": "2022-03-01"}, {"ticker": "LGE", "from": "2022-03-02", "to": "2025-05-30"}]}]
-    scale_pieces(je, {"NXE": [], "LGE": [("2023-04-24", 20.0), ("2025-10-28", 750.0)]})
-    chk("a split filed under a record's LAST label after its last bar is still its own while nobody else has taken the label: the earlier label gets x20 and x750", je[0]["pieces"][0]["rebase"] == [("2023-04-24", 20.0), ("2025-10-28", 750.0)], je[0]["pieces"][0]["rebase"])
-    jg = [{"pieces": [{"ticker": "VIG", "from": "2019-12-05", "to": "2022-02-16"}, {"ticker": "PAG", "from": "2022-02-17", "to": "2025-08-06"}]}, {"pieces": [{"ticker": "BNG", "from": "2023-12-15", "to": "2026-08-06"}, {"ticker": "PAG", "from": "2026-08-07", "to": "2026-09-18"}]}]
-    scale_pieces(jg, {"VIG": [], "BNG": [], "PAG": [("2026-05-08", 20.0)]})
-    chk("a split filed under a label in the GAP between two carriers is the NEXT carrier's, never the ended record's: the ended record's earlier label is not re-based by it", jg[0]["pieces"][0]["rebase"] == [] and jg[1]["pieces"][0]["rebase"] == [], (jg[0]["pieces"][0]["rebase"], jg[1]["pieces"][0]["rebase"]))
-    chk("the split lists asked for: every label of a joined record and every piece that ended before the data does", scale_tickers(jr[:3], "2026-01-02") == ["ETD", "ETH", "LG", "LG2", "NX"], scale_tickers(jr[:3], "2026-01-02"))
+    chk("a renamed record owns the splits of both its labels, deduped: its first label is re-based by the 1-for-10 (dated inside it), the 1-for-20 and the 1-for-750 (filed under the later label - the last one after the record ended, nobody having taken the label); the second label by the two after its start",
+        rb(0, 0) == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)] and rb(0, 1) == [("2023-04-24", 20.0), ("2025-10-28", 750.0)], (rb(0, 0), rb(0, 1)))
+    chk("a REUSED label: the Ethereum fund's 1-for-10 belongs to the record that carried ETH on its day - Ethan Allen's bars are not touched by it",
+        rb(1, 0) == [] and rb(1, 1) == [] and rb(2, 0) == [("2024-11-20", 10.0)], (rb(1, 0), rb(2, 0)))
+    chk("a split filed under a label in the GAP between two carriers is the NEXT carrier's: Banzai's 1-for-20 of 2026-05, filed under PAR, re-bases Banzai's earlier bars, never Paramount's",
+        rb(3, 0) == [("2024-09-19", 50.0), ("2025-07-08", 10.0), ("2026-05-08", 20.0)] and rb(3, 2) == [] and rb(4, 0) == [] and rb(4, 1) == [], (rb(3, 0), rb(4, 1)))
+    chk("a label the dataset never saw is nobody's; a piece's own factors list is empty (the corrections' factors travel with the feed's)", all(pc["factors"] == [] for r in jr for pc in r["pieces"]))
+    fixes = {("TR", "2019-12-12"): {"ticker": "TR", "first": "2019-12-12", "action": "join", "factor": 13, "source": "rig"}}
+    tr = [{"pieces": [{"ticker": "TR", "from": "2018-01-02", "to": "2021-03-04"}]}]
+    assign_splits(tr, {"TR": [("2019-12-12", 13.0)]}, fixes)
+    chk("a confirmed correction is one more fact, deduped against the feed's copy of the same split", tr[0]["pieces"][0]["rebase"] == [("2019-12-12", 13.0)], tr[0]["pieces"][0]["rebase"])
+    chk("the continuity test reads split-adjusted prices: TR's raw close 0.165 before its 1-for-13 and 2.25 after read as x1.05, not x13.6",
+        abs(label_ratio({"TR": [("2019-12-12", 13.0)]}, {}, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12 and abs(label_ratio({}, fixes, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12)
     bad = 0
     import json as _j
     with tempfile.TemporaryDirectory() as td2:
