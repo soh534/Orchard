@@ -300,6 +300,11 @@ def split_plausible(factor, ratio):
     return (got * want > 0) and abs(got) >= abs(want) / 2
 
 
+def _days_between(a, b):
+    import datetime as _dt
+    return (_dt.date.fromisoformat(b) - _dt.date.fromisoformat(a)).days
+
+
 def assign_splits(recs, feed, fixes=None, px_ratio=None):
     """EVERY SPLIT, TO THE SECURITY IT BELONGS TO (2026-09-22, the raw store): the feed is keyed by ticker, and a ticker is not a
     security, so each split record (label L, day d, factor f) is assigned: to the record that carried L on d; if none carried it
@@ -333,9 +338,15 @@ def assign_splits(recs, feed, fixes=None, px_ratio=None):
         on = [ri for a_, b_, ri in spans if a_ <= day <= b_]
         if on:
             ri = on[0]
-        else:
+        else:                                                     # nobody carried the label that day: the carrier CLOSEST IN TIME - the one that had just given it up (a reverse split on the day of a rename is filed under the old label: BTX's 1-for-20 on the day it became ERNA) or the one about to take it (Banzai's split filed under PARA three months before it took the label, nine after Paramount left it)
             after = [(a_, ri) for a_, b_, ri in spans if a_ > day]
-            ri = min(after)[1] if after else max((b_, ri) for a_, b_, ri in spans)[1]
+            before = [(b_, ri) for a_, b_, ri in spans if b_ < day]
+            cand = []
+            if after:
+                cand.append((_days_between(day, min(after)[0]), min(after)[1]))
+            if before:
+                cand.append((_days_between(max(before)[0], day), max(before)[1]))
+            ri = min(cand)[1]
         if px_ratio is not None and (lab, day, f) not in confirmed:
             r_ = px_ratio(ri, day)
             if not split_plausible(f, r_):
@@ -530,7 +541,13 @@ def _selftest():
         rb(0, 0) == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)] and rb(0, 1) == [("2023-04-24", 20.0), ("2025-10-28", 750.0)], (rb(0, 0), rb(0, 1)))
     chk("a REUSED label: the Ethereum fund's 1-for-10 belongs to the record that carried ETH on its day - Ethan Allen's bars are not touched by it",
         rb(1, 0) == [] and rb(1, 1) == [] and rb(2, 0) == [("2024-11-20", 10.0)], (rb(1, 0), rb(2, 0)))
-    chk("a split filed under a label in the GAP between two carriers is the NEXT carrier's: Banzai's 1-for-20 of 2026-05, filed under PAR, re-bases Banzai's earlier bars, never Paramount's",
+    jr.append({"pieces": [{"ticker": "BT", "from": "2021-03-26", "to": "2022-10-14"}, {"ticker": "ER", "from": "2022-10-17", "to": "2026-09-21"}]})   # 5: BTX -> ERNA, a 1-for-20 on the rename day filed under the OLD label
+    jr.append({"pieces": [{"ticker": "BZ", "from": "2021-03-26", "to": "2025-02-19"}, {"ticker": "BT", "from": "2025-02-20", "to": "2026-09-21"}]})   # 6: another fund took BT two years later
+    feed["BT"] = [("2022-10-17", 20.0)]
+    assign_splits(jr, feed)
+    chk("a split on the day of a rename, filed under the label just given up, belongs to the company that gave it up (the carrier closest in time), not to whoever took the label two years later",
+        rb(5, 0) == [("2022-10-17", 20.0)] and rb(5, 1) == [] and rb(6, 0) == [] and rb(6, 1) == [], (rb(5, 0), rb(6, 0)))
+    chk("a split filed under a label in the GAP between two carriers goes to the carrier closest in time: Banzai's 1-for-20 of 2026-05, filed under PAR three months before Banzai took it and nine after Paramount left it, re-bases Banzai's earlier bars, never Paramount's",
         rb(3, 0) == [("2024-09-19", 50.0), ("2025-07-08", 10.0), ("2026-05-08", 20.0)] and rb(3, 2) == [] and rb(4, 0) == [] and rb(4, 1) == [], (rb(3, 0), rb(4, 1)))
     chk("a label the dataset never saw is nobody's; a piece's own factors list is empty (the corrections' factors travel with the feed's)", all(pc["factors"] == [] for r in jr for pc in r["pieces"]))
     fixes = {("TR", "2019-12-12"): {"ticker": "TR", "first": "2019-12-12", "action": "join", "factor": 13, "source": "rig"}}

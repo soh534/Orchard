@@ -166,14 +166,19 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
     fixes = idn.corrections() if fixes is None else fixes
     feed = ingest.split_feed(root) if split_feed is None else split_feed     # THE STORE IS RAW: every split is applied here, from the feed the ingest keeps, by identity
     records = idn.records(ledger, ratio_of=lambda t, a, b: idn.label_ratio(feed, fixes, t, a, b, px_at(t, a), px_at(t, b)), fixes=fixes)
-    def px_ratio(ri, day):                                                # the raw close on the split day (or the first priced session within five after it) over the one before: the guard's evidence
+    def px_ratio(ri, day):                                                # the guard's evidence: the RECORD's raw close on the split day (or the first priced session within five after it) over its last one before - across its labels (a rename on the split day: BTX's last bar, ERNA's first)
+        if day not in di:
+            return None
+        j = di[day]; before = after = None
         for pc in records[ri]["pieces"]:
-            if pc["from"] <= day <= pc["to"]:
-                row = cube[have[pc["ticker"]]][:, PX]; j = di[day]
-                after = next((k for k in range(j, min(j + 5, D)) if row[k] != NULL), None)
-                before = next((k for k in range(j - 1, max(j - 6, -1), -1) if row[k] != NULL), None)
-                return (float(row[after]) / float(row[before])) if (after is not None and before is not None and row[before] > 0) else None
-        return None
+            row = cube[have[pc["ticker"]]][:, PX]; lo, hi = di[pc["from"]], di[pc["to"]]
+            for k in range(max(lo, j - 5), min(hi, j - 1) + 1):
+                if row[k] != NULL and row[k] > 0 and (before is None or k > before[0]):
+                    before = (k, float(row[k]))
+            for k in range(max(lo, j), min(hi, j + 4) + 1):
+                if row[k] != NULL and row[k] > 0 and (after is None or k < after[0]):
+                    after = (k, float(row[k]))
+        return (after[1] / before[1]) if (before and after) else None
     idn.assign_splits(records, feed, fixes, px_ratio=px_ratio)
     rej = idn.assign_splits.rejected
     if rej:
