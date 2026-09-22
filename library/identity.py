@@ -285,7 +285,22 @@ def records(tickers, ratio_of=None, fixes=None):
 
 
 # ---------------------------------------------------------------- splits, by identity (the store is RAW) ---
-def assign_splits(recs, feed, fixes=None):
+import math
+GUARD_MIN = math.log(1.5)                          # a split smaller than x1.5 either way is applied unchecked (a scrip dividend of 1 % is not visible in a day's move)
+
+
+def split_plausible(factor, ratio):
+    """Do the raw closes across a split's date agree with it? `ratio` = close on the split day / close the day before, as traded.
+    A 4-for-1 (factor 0.25) should show a ratio near 0.25; a 1-for-13 (factor 13) a ratio near 13. Half-way in log terms is
+    enough (the stock may also have moved that day). None (no bars to check) = not contradicted."""
+    want = math.log(factor)                                       # the same way as the factor: a 4-for-1 (0.25) quarters the price, a 1-for-13 (13) multiplies it
+    if abs(want) < GUARD_MIN or ratio is None or ratio <= 0:
+        return True
+    got = math.log(ratio)
+    return (got * want > 0) and abs(got) >= abs(want) / 2
+
+
+def assign_splits(recs, feed, fixes=None, px_ratio=None):
     """EVERY SPLIT, TO THE SECURITY IT BELONGS TO (2026-09-22, the raw store): the feed is keyed by ticker, and a ticker is not a
     security, so each split record (label L, day d, factor f) is assigned: to the record that carried L on d; if none carried it
     that day, to the NEXT carrier of L after d (a renamed company's later splits are filed under its new label; Banzai's split
@@ -308,7 +323,9 @@ def assign_splits(recs, feed, fixes=None):
     for (lab, first), fx in fixes.items():
         if fx["action"] == "join" and fx.get("factor"):
             facts.append((lab, first, float(fx["factor"])))
+    confirmed = {(lab, first, float(fx["factor"])) for (lab, first), fx in fixes.items() if fx["action"] == "join" and fx.get("factor")}
     owned = {}                                                    # record index -> {(day, factor)}
+    rejected = []                                                 # (label, day, factor, the ratio the prices showed): the feed's records the prices contradict
     for lab, day, f in facts:
         spans = carriers.get(lab)
         if not spans:
@@ -319,7 +336,12 @@ def assign_splits(recs, feed, fixes=None):
         else:
             after = [(a_, ri) for a_, b_, ri in spans if a_ > day]
             ri = min(after)[1] if after else max((b_, ri) for a_, b_, ri in spans)[1]
+        if px_ratio is not None and (lab, day, f) not in confirmed:
+            r_ = px_ratio(ri, day)
+            if not split_plausible(f, r_):
+                rejected.append((lab, day, f, r_)); continue
         owned.setdefault(ri, set()).add((day, f))
+    assign_splits.rejected = rejected
     for ri, r in enumerate(recs):
         mine = sorted(owned.get(ri, ()))
         for pc in r["pieces"]:
@@ -515,6 +537,17 @@ def _selftest():
     tr = [{"pieces": [{"ticker": "TR", "from": "2018-01-02", "to": "2021-03-04"}]}]
     assign_splits(tr, {"TR": [("2019-12-12", 13.0)]}, fixes)
     chk("a confirmed correction is one more fact, deduped against the feed's copy of the same split", tr[0]["pieces"][0]["rebase"] == [("2019-12-12", 13.0)], tr[0]["pieces"][0]["rebase"])
+    # THE GUARD: the feed's record the prices contradict is rejected; the ones the prices agree with, the small ones, the unverifiable ones and the confirmed ones are kept
+    g = [{"pieces": [{"ticker": "TOT", "from": "2018-01-02", "to": "2021-06-10"}, {"ticker": "TTE", "from": "2021-06-11", "to": "2026-09-21"}]}, {"pieces": [{"ticker": "AAPL", "from": "2018-01-02", "to": "2026-09-21"}]}]
+    gfeed = {"TTE": [("2019-03-15", 1 / 91.625), ("2017-12-15", 88.33 / 89.33), ("2023-01-05", 0.2)], "AAPL": [("2020-08-31", 0.25)]}
+    ratios = {(0, "2019-03-15"): 57.82 / 58.37, (0, "2017-12-15"): 0.99, (0, "2023-01-05"): None, (1, "2020-08-31"): 129.04 / 499.23}
+    assign_splits(g, gfeed, {}, px_ratio=lambda ri, day: ratios.get((ri, day)))
+    chk("the guard: TotalEnergies' '1-for-91.6' with the price unmoved is REJECTED and reported; its 1 % scrip record (too small to see) and a split in a gap (no bars) are kept; AAPL's 4-for-1 with the price quartered is kept",
+        g[0]["pieces"][0]["rebase"] == [("2023-01-05", 0.2)] and g[1]["pieces"][0]["rebase"] == [("2020-08-31", 0.25)] and assign_splits.rejected == [("TTE", "2019-03-15", 1 / 91.625, 57.82 / 58.37)], (g[0]["pieces"][0]["rebase"], assign_splits.rejected))
+    assign_splits(tr, {"TR": [("2019-12-12", 13.0)]}, fixes, px_ratio=lambda ri, day: 1.0)
+    chk("a confirmed correction is never rejected, even when the prices given would contradict it", tr[0]["pieces"][0]["rebase"] == [("2019-12-12", 13.0)] and assign_splits.rejected == [])
+    chk("split_plausible by hand: a 1-for-13 shown as x13.6 yes, as x1.01 no; a 4-for-1 shown as /3.9 yes, as x4 (the wrong way) no; a 1 % scrip is not judged",
+        split_plausible(13.0, 13.6) and not split_plausible(13.0, 1.01) and split_plausible(0.25, 1 / 3.9) and not split_plausible(0.25, 4.0) and split_plausible(0.99, 5.0))
     chk("the continuity test reads split-adjusted prices: TR's raw close 0.165 before its 1-for-13 and 2.25 after read as x1.05, not x13.6",
         abs(label_ratio({"TR": [("2019-12-12", 13.0)]}, {}, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12 and abs(label_ratio({}, fixes, "TR", "2019-12-11", "2019-12-12", 0.165, 2.25) - 2.25 / (0.165 * 13)) < 1e-12)
     bad = 0

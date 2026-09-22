@@ -166,7 +166,18 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
     fixes = idn.corrections() if fixes is None else fixes
     feed = ingest.split_feed(root) if split_feed is None else split_feed     # THE STORE IS RAW: every split is applied here, from the feed the ingest keeps, by identity
     records = idn.records(ledger, ratio_of=lambda t, a, b: idn.label_ratio(feed, fixes, t, a, b, px_at(t, a), px_at(t, b)), fixes=fixes)
-    idn.assign_splits(records, feed, fixes)
+    def px_ratio(ri, day):                                                # the raw close on the split day (or the first priced session within five after it) over the one before: the guard's evidence
+        for pc in records[ri]["pieces"]:
+            if pc["from"] <= day <= pc["to"]:
+                row = cube[have[pc["ticker"]]][:, PX]; j = di[day]
+                after = next((k for k in range(j, min(j + 5, D)) if row[k] != NULL), None)
+                before = next((k for k in range(j - 1, max(j - 6, -1), -1) if row[k] != NULL), None)
+                return (float(row[after]) / float(row[before])) if (after is not None and before is not None and row[before] > 0) else None
+        return None
+    idn.assign_splits(records, feed, fixes, px_ratio=px_ratio)
+    rej = idn.assign_splits.rejected
+    if rej:
+        log(f"  {len(rej)} split record(s) the raw prices contradict, NOT applied (first: " + ", ".join(f"{t} {d} x{1 / f:.3g} vs a move of x{r:.3g}" for t, d, f, r in rej[:5]) + ")")
     log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if '~' in r['t'])} ended under a label that lives on, "
         f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records if any(pc.get('rebase') for pc in r['pieces']))} re-based by a split) in {time.time() - t0:.0f}s")
 
@@ -236,7 +247,8 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
     out_bin, out_manifest = Path(out_bin), Path(out_manifest)
     btmp, mtmp = out_bin.with_suffix(".bin.tmp"), out_manifest.with_suffix(".json.tmp")
     btmp.write_bytes(blob)
-    coverage = {"missing_ref": missing_ref,                                     # honest coverage counts: the status/chip read these, nothing defaults
+    coverage = {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej],   # the feed's records the prices contradict: a visible fact, never silently dropped
+                                                    # honest coverage counts: the status/chip read these, nothing defaults
                 "shares": sum(1 for r in out if r["shares"] is not None), "type": sum(1 for r in out if r["type"] is not None),
                 "gics": sum(1 for r in out if r["gics"] is not None), "sic": sum(1 for r in out if r["sic"] is not None),
                 "eps": sum(1 for r in out if r["eps"] is not None)}
