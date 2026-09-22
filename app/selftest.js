@@ -2287,6 +2287,30 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("$ volume: the mean day's dollar volume over a window, in $M; opens at 21 with a window box; served equal to the candles' own v x vwap; a ratio can read it", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "dvol"; $("indType").dispatchEvent(new Event("change"));
+      const opens21 = $("indPeriod").value === "21" && $("indPeriodLbl").textContent === "window" && $("indUnit").style.display !== "none";
+      $("indUnit").value = "b"; $("indAdd").click(); const d21 = activeInds[activeInds.length - 1];
+      $("indType").value = "dvol"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "63"; $("indUnit").value = "b"; $("indAdd").click(); const d63 = activeInds[activeInds.length - 1];
+      $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change"));
+      const listed = [...$("indRatA").options].some(o => o.value === String(d21.id));
+      $("indRatA").value = String(d21.id); $("indRatB").value = String(d63.id); $("indAdd").click(); const q = activeInds[activeInds.length - 1];
+      const s21 = indSpec(d21, 0, 10), s63 = indSpec(d63, 0, 10), sq = indSpec(q, 0, 10);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + [s21, s63, sq].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const k = c.candles, t = k.length - 1; let sum = 0, n = 0;
+      for (let i = t; i >= 0 && n < 21; i--) { if (k[i].v != null) { sum += k[i].v * (k[i].vw != null ? k[i].vw : k[i].c); n++; } }   // the candles' own: the last 21 bars with volume
+      const want = sum / n, a = r.cols[s21], b = r.cols[s63], qq = r.cols[sq];   // v is served in millions of shares, so v x vwap is $M already
+      const math = a[t] != null && a[t] > 100 && Math.abs(a[t] - want) < 1e-6 * want && Math.abs(qq[t] - a[t] / b[t]) < 1e-12 && a[3] == null && a[4] != null;   // AAPL trades billions a day: the unit is $M, not a scale slip
+      const labels = indLabel(d21) === "$ volume 21" && indLabel(q) === "$ volume 21 \u00f7 $ volume 63" && s21 === "dvol:21b" && sq === "dvol:21b~/~dvol:63b";
+      ok = opens21 && listed && math && labels;
+      note = "opens at 21 with a window box=" + opens21 + ", the ratio pickers list it=" + listed + " | AAPL last bar: $ volume 21 = " + (a[t] == null ? "null" : a[t].toFixed(1)) + " $M vs the candles' own " + want.toFixed(1) + ", 21/63 = " + (qq[t] == null ? "null" : qq[t].toFixed(3)) + "; math=" + math + " labels=" + labels;
+    } catch (e) { note = "ERR " + e.message; }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "$ volume: the mean day's dollar volume over a window, in $M, served equal to the candles' own; a ratio can read it", note);
+  });
   await step("memo after a loss: a checkbox for swing turn only (not for swing break); the spec ends in memo and the chip says so; on the served chart every memo entry sits at a confirmed low times one plus the average of the legs since the loss, every trade after a loss is a memo entry or none, and a win returns the reader to plain turns", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, memoWas = $("indMemo").checked;
     let ok = false, note = "";
