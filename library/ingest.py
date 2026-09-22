@@ -5,9 +5,8 @@ expected session".
 it computes the sessions that must exist (the trading calendar), diffs them against the store, fetches
 ONLY the missing ones (whole-market grouped daily from Polygon, a few in parallel, one atomic file per
 session), re-settles the recent tail (late off-exchange volume lands after the close, so a session's
-first capture is a preliminary undercount), and keeps the whole market's history split-adjusted (a
-split after a session was fetched leaves that session's stored bars pre-split; Polygon's splits feed
-says which names moved, the name's adjusted series is re-pulled and its rows patched). A cold machine is
+first capture is a preliminary undercount), and keeps the split FEED current (the store is RAW - bars as
+traded, never patched; the build applies every split by security identity, library/identity.py). A cold machine is
 ~2,160 missing sessions, a hole in the middle is the hole, one session behind is 1, current is 0 — the
 SAME code path, no cold-start branch; progress is real counts, and the report says what happened.
 
@@ -56,8 +55,6 @@ RESETTLE_WINDOW = 7                             # sessions of tail to re-pull & 
 RESETTLE_COOLDOWN = 3600                        # s: hourly re-check catches the settle without re-hitting Polygon every page load
 SPLITS_COOLDOWN = 3600                          # s: the splits feed is asked hourly
 SPLITS_MARGIN_DAYS = 3                          # re-ask a little behind the cursor: Polygon can post a split record late
-SPLITS_GIVEUP = 48                              # hourly attempts (~2 trading days) before a split whose adjustment never shows in Polygon's series is abandoned (in the ledger AND the status)
-SPLIT_SETTLE_DAYS = 3                           # a session file fetched this many days after a split's execution date is trusted to be re-based (Polygon can lag by a day)
 ABORT_AFTER = 5                                 # consecutive fetch failures that end this pass (network down: don't hammer 2,000 calls)
 FACTS_REFRESH_DAYS = 30                         # an ACTIVE name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
 
@@ -86,8 +83,8 @@ class Polygon:
         return sorted({_ms_day(r["t"]) for r in rows})
 
     def grouped(self, date):
-        """The whole US market for one session (grouped daily, split-adjusted as of now); [] if not posted."""
-        d = pf._get(f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=true", self.key)
+        """The whole US market for one session (grouped daily, RAW - as traded); [] if not posted."""
+        d = pf._get(f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=false", self.key)   # RAW, as traded (2026-09-22): the build adjusts, by identity
         return d.get("results", []) or []
 
     def splits(self, since):
@@ -117,11 +114,6 @@ class Polygon:
             rs = []
         return (rs[0] if rs else {}), False            # {} = Polygon knows nothing about this symbol: an honest all-null record, written once (never re-asked)
 
-    def splits_of(self, ticker):
-        """Every split filed under one ticker, oldest first: [{execution_date, split_from, split_to}] (identity.py re-bases the
-        earlier labels of a renamed security by the ones filed under its later label)."""
-        return self._pages(f"https://api.polygon.io/v3/reference/splits?ticker={ticker.replace('-', '.')}&limit=1000&order=asc&sort=execution_date")
-
     def identity(self, ticker, date):
         """WHO THIS TICKER WAS ON A DATE (identity.py, 2026-09-22): Polygon's detail record as of that day - the security's id
         (composite_figi), the company number (cik), the name. {} = the source does not know the ticker on that date."""
@@ -132,11 +124,6 @@ class Polygon:
             if e.code != 404:
                 raise
             return {}
-
-    def series(self, ticker):
-        """One name's full adjusted daily history START..today -> {date: bar} (the authoritative post-split values)."""
-        rows = self._pages(f"https://api.polygon.io/v2/aggs/ticker/{ticker}/range/1/day/{START}/{dt.date.today().isoformat()}?adjusted=true&limit=50000")
-        return {_ms_day(r["t"]): r for r in rows}
 
 
 def _ms_day(ms):
@@ -193,10 +180,9 @@ def store_status(root=None, target=None):
     pset = set(present)
     missing = [d for d in cal["sessions"] if d not in pset]
     stray = sorted(pset - set(cal["sessions"]))         # day files the calendar does not name (a converted store before its first calendar fetch): still real sessions
-    led = _read_json(root / "splits.json", {})
-    abandoned = sorted(s["ticker"] for s in led.get("abandoned", {}).values())   # a split whose adjustment never showed: that name's history may be un-adjusted — a visible data fact
     return {"expected": len(cal["sessions"]), "present": len(present), "missing": missing, "stray": len(stray),
-            "splits_abandoned": abandoned, "splits_pending": len(led.get("pending", {})),
+            "adjusted_era": ds.adjusted_era_files(root),          # ORCHDAY1 files still to be re-fetched raw (the one-time conversion, visible while it runs)
+            "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
             "through": present[-1] if present else None,
             "calendar_through": cal["sessions"][-1] if cal["sessions"] else None,
             "calendar_checked": cal["checked"],
@@ -502,12 +488,12 @@ def _sync(progress, root, fetch, now, target, ref_root):
         if not errs:
             _write_json(root / "settle.json", {"last": now.isoformat(timespec="seconds"), "window": RESETTLE_WINDOW})
 
-    # 4. SPLITS: keep the whole market's history adjusted as of now.
-    if present and not rep["aborted"]:
+    # 4. THE SPLIT FEED: every split the market executed since START, a plain fact the build applies by identity (the store is raw).
+    if not rep["aborted"]:
         try:
-            rep["splits"] = _sync_splits(fetch, root, now, sorted(present))
+            rep["splits"] = _sync_split_feed(fetch, root, now)
             if rep["splits"]:
-                rep["changed"] = True
+                rep["changed"] = True                                 # a new split re-bases a record: the dataset rebuilds
         except Exception as e:
             rep["errors"].append(f"splits: {str(e)[:160]}")
 
@@ -576,168 +562,42 @@ def _resettle_day(fetch, date, root, now):
     return True
 
 
-# ---------------------------------------------------------------- splits ----------------------------------------
-def _sync_splits(fetch, root, now, present):
-    """Polygon's splits feed names the tickers whose past bars must be re-based; for each due split the
-    name's adjusted series is re-pulled and, once the adjustment is visibly IN that series (a ratio check
-    against the stored pre-split bar — Polygon can lag the execution date), the name's row is patched in
-    EVERY session file from the authoritative series (idempotent; the day of the split is irrelevant to
-    the patch, only to the trigger). Ledger (splits.json): cursor (how far the feed was read), applied /
-    pending / abandoned by split id. Returns the ids applied this pass."""
-    led = _read_json(root / "splits.json", {})
-    applied = led.setdefault("applied", {})
-    pending = led.setdefault("pending", {})
-    abandoned = led.setdefault("abandoned", {})
-    newest = present[-1]
-    if _due(led.get("checked"), now, SPLITS_COOLDOWN):
-        cursor = led.get("cursor")
-        if cursor is None:
-            cursor = now.date().isoformat()                       # a store whose every file was fetched now is adjusted as of now (the converter sets an earlier cursor for converted history)
-        since = (dt.date.fromisoformat(cursor) - dt.timedelta(days=SPLITS_MARGIN_DAYS)).isoformat()
-        for s in fetch.splits(since):
-            sid = s.get("id") or f"{s['ticker']}@{s['execution_date']}"
-            if sid in applied or sid in abandoned or sid in pending:
-                continue
-            if s["execution_date"] > newest:
-                continue                                          # not due yet: the store has no session on/after it; the feed will name it again
-            pending[sid] = {"ticker": s["ticker"], "execution_date": s["execution_date"], "split_from": s["split_from"],
-                            "split_to": s["split_to"], "seen": now.isoformat(timespec="seconds"), "tries": 0}
-        led["cursor"] = now.date().isoformat()
-        led["checked"] = now.isoformat(timespec="seconds")
-        _write_json(root / "splits.json", led)
-    if not pending:
+# ---------------------------------------------------------------- the split feed ---------------------------------
+def _sync_split_feed(fetch, root, now):
+    """THE SPLIT FEED as a fact (2026-09-22): every split the market executed since START, from Polygon's bulk feed - read whole
+    the first time (~11,000 records, seconds), then extended from a cursor a little behind the last read (a record can be posted
+    late) once an hour. splits_feed.json: {"cursor", "checked", "rows": {ticker: [[execution_date, from, to], ...]}}, deduped
+    by the record's id. Returns the ids new to this pass. The store is RAW; the build applies these, by security identity."""
+    f = root / "splits_feed.json"
+    led = _read_json(f, {}); ck = _read_json(root / "splits_checked.json", {})
+    checked = max(led.get("checked") or "", ck.get("checked") or "") or None
+    cursor = max(led.get("cursor") or "", ck.get("cursor") or "") or None
+    if not _due(checked, now, SPLITS_COOLDOWN):
         return []
-    patches = {}                                                  # ticker -> {date: int32 row}
-    done_ids = []
-    for sid, s in list(pending.items()):
-        if not _due(s.get("last_try"), now, SPLITS_COOLDOWN):
-            continue                                              # a 'not-yet' is re-judged hourly (a page load calls sync too): each try is a full series pull, and Polygon lags by hours, not minutes
-        t = s["ticker"]
-        ser = fetch.series(t)
-        verdict = _adjustment_visible(s, ser, root, present)
-        s["tries"] += 1
-        s["last_try"] = now.isoformat(timespec="seconds")
-        if verdict == "not-yet":
-            if s["tries"] >= SPLITS_GIVEUP:
-                s["note"] = "adjustment never appeared in Polygon's series"
-                abandoned[sid] = pending.pop(sid)
+    since = (dt.date.fromisoformat(cursor) - dt.timedelta(days=SPLITS_MARGIN_DAYS)).isoformat() if cursor else START
+    rows = led.get("rows") or {}
+    have = {sid for lst in rows.values() for x in lst for sid in [x[3]] if len(x) > 3}
+    new = []
+    for r in fetch.splits(since):
+        sid = str(r.get("id") or f"{r['ticker']}|{r['execution_date']}|{r['split_from']}|{r['split_to']}")
+        if sid in have or not (r.get("ticker") and r.get("execution_date") and r.get("split_from") and r.get("split_to")):
             continue
-        s["verdict"] = verdict
-        if verdict == "applied":                                    # 'already' / 'nothing': recorded as done, no rows to touch
-            rows = {}
-            for d, b in ser.items():
-                if d in present:
-                    tk_, m_ = ds.encode_bars([dict(b, T=t)])
-                    rows[d] = m_[0]
-            if rows:
-                patches.setdefault(t, {}).update(rows)
-        done_ids.append(sid)
-    if patches:
-        _patch_rows(root, present, patches, now)
-    for sid in done_ids:
-        applied[sid] = pending.pop(sid)
-        applied[sid]["applied"] = now.isoformat(timespec="seconds")
-    _write_json(root / "splits.json", led)
-    return done_ids
+        rows.setdefault(r["ticker"].replace(".", "-"), []).append([r["execution_date"], float(r["split_from"]), float(r["split_to"]), sid])
+        have.add(sid); new.append(sid)
+    for lst in rows.values():
+        lst.sort()
+    if new or not led.get("rows"):                                # THE FACT FILE MOVES ONLY WHEN THE FACT CHANGES: its mtime rebuilds the dataset (refresh.dataset_stale); the hourly check is bookkeeping beside it
+        _write_json(f, {"cursor": now.date().isoformat(), "checked": now.isoformat(timespec="seconds"), "rows": rows})
+    else:
+        _write_json(root / "splits_checked.json", {"checked": now.isoformat(timespec="seconds"), "cursor": now.date().isoformat()})
+    return new
 
 
-def _adjustment_visible(s, ser, root, present):
-    """Judge one pending split against the store. A session file fetched well after the execution date
-    (SPLIT_SETTLE_DAYS) is re-based by construction and is not a witness; among the rest the witness is the
-    name's stored bar in the EARLIEST-fetched file (a store holds generations — a cold build at E+1, the
-    hourly re-settled tail — and a re-based tail must not vouch for an un-based history). 'applied' when the
-    re-pulled series shows the split's price factor against that bar (patch everything); 'not-yet' when the
-    series still equals it AND the store is provably pre-split — a fetch before the execution date, or (a
-    fetch on/just after it, when Polygon may not have re-based either source yet) the split day's own stored
-    bar shows the raw ~1/r jump against the last bar before it; 'already' when it shows no jump, or when
-    every stored bar before the split sits in a settled file; 'nothing' when the name has no stored bar in
-    the 60 sessions before the split (a new listing / an OTC name outside the grouped set) or the series
-    lacks the witness day."""
-    t = s["ticker"]
-    E = s["execution_date"]
-    settled = (dt.date.fromisoformat(E) + dt.timedelta(days=SPLIT_SETTLE_DAYS)).isoformat()
-    r = float(s["split_from"]) / float(s["split_to"])              # historical price factor (2-for-1: from=1,to=2 -> 0.5)
-    before = [d for d in present if d < E]
-    seen_any = False
-    witness = None                                                  # (fetched, d, px): the name's stored bar in the EARLIEST-fetched candidate file — the one most likely still pre-split
-    latest = None                                                   # (d, px): its last stored bar before E — the split day's neighbour, for the jump check
-    for d in reversed(before[-60:]):
-        try:
-            hdr, tk, mat = ds.read_day(d, root)
-        except (OSError, ValueError):
-            continue
-        i = _index(tk, t)
-        if i is None:
-            continue
-        seen_any = True
-        fetched = str(hdr.get("fetched") or "")[:10]
-        px = int(mat[i, ds.FIELDS.index("px")])
-        if fetched > settled or px == ds.NULL or px == 0:
-            continue                                                # fetched well after the split: re-based by construction, not a witness
-        if latest is None:
-            latest = (d, px)
-        if witness is None or fetched < witness[0]:                 # a store holds generations (a cold build, an hourly re-settled tail): judge the OLDEST fetch,
-            witness = (fetched, d, px)                              # or a re-based tail would vouch for an un-based history
-    if witness is None:
-        return "already" if seen_any else "nothing"
-    fetched, d, px = witness
-    b = ser.get(d)
-    if b is None or b.get("c") is None:
-        return "nothing"
-    q = round(b["c"] * ds.SCALES["px"]) / px
-    if abs(q - r) <= 0.02 * max(r, 1e-9):
-        return "applied"                                            # the series moved by the split's factor against the store: patch
-    if abs(q - 1.0) > 0.02:
-        return "applied"                                            # a further split in between: the series is Polygon's current truth either way
-    if fetched < E:
-        return "not-yet"                                            # a pre-split fetch the series still equals: Polygon has not re-based yet
-    # fetched ON or just after the split day (a cold store built at E+1, or the re-pulled tail): pre- or post-application
-    # is unknowable from the date alone — the split day's own bar decides: a raw jump of ~r against the last bar before it
-    # (post/pre = the same factor a re-base would apply to history) means the store is NOT re-based (retry later); no jump means it already is
-    e_px = None
-    if E in present:
-        try:
-            _, tk2, mat2 = ds.read_day(E, root)
-            j = _index(tk2, t)
-            if j is not None and mat2[j, ds.FIELDS.index("px")] not in (ds.NULL, 0):
-                e_px = int(mat2[j, ds.FIELDS.index("px")])
-        except (OSError, ValueError):
-            pass
-    if e_px is None:
-        return "not-yet"                                            # the split day has not landed: decide when it has
-    jump = e_px / latest[1]
-    return "not-yet" if abs(jump / r - 1.0) <= 0.25 else "already"
-
-
-def _index(tickers, t):
-    """Position of t in a sorted ticker index, or None."""
-    import bisect
-    i = bisect.bisect_left(tickers, t)
-    return i if i < len(tickers) and tickers[i] == t else None
-
-
-def _patch_rows(root, present, patches, now):
-    """One pass over the store: replace the patched tickers' rows in every session that has them; a file is
-    rewritten (atomically) only when a row actually changed. Returns the number of files rewritten."""
-    n = 0
-    for d in present:
-        hdr, tk, mat = ds.read_day(d, root)
-        new = None
-        for t, rows in patches.items():
-            row = rows.get(d)
-            if row is None:
-                continue
-            i = _index(tk, t)
-            if i is None:
-                continue
-            if not np.array_equal(mat[i], row):
-                if new is None:
-                    new = mat.copy()
-                new[i] = row
-        if new is not None:
-            ds.write_day(d, tk, new, fetched=hdr.get("fetched"), source=hdr.get("source", "grouped") + "+split", root=root)
-            n += 1
-    return n
+def split_feed(root=None):
+    """{ticker (dash form): [(execution_date, price factor)]} from the store's feed - factor = from / to (a 1-for-20 reverse
+    split = 20: the prices before it are multiplied by 20; a 4-for-1 = 0.25). Empty until the feed was read."""
+    led = _read_json(Path(root or DAYS) / "splits_feed.json", {})
+    return {t: [(x[0], float(x[1]) / float(x[2])) for x in lst if float(x[2])] for t, lst in (led.get("rows") or {}).items()}
 
 
 # ---------------------------------------------------------------- selftest ---------------------------------------
@@ -754,8 +614,7 @@ class _Fake:
         self.unposted = set()
         self.bump = {}                                                # date -> volume delta on AAA
         self.split_list = []                                          # split records
-        self.series_adjust = {}                                       # ticker -> factor applied to the series history before a date
-        self.post_split = {}                                          # ticker -> {"from", "factor"}: raw post-split bars, history NOT re-based (Polygon lagging)
+        self.post_split = {}                                          # ticker -> {"from", "factor"}: the bars from the split day on trade at the new scale (RAW, as a real split looks in the store)
         self.n_grouped = 0
 
     def anchor_sessions(self, fr, to):
@@ -763,19 +622,13 @@ class _Fake:
         return [d for d in self.sessions if fr <= d <= to]
 
     def bar(self, t, d, raw=False):
-        """The world's bar for (t, d) — split-adjusted like Polygon's (grouped AND per-ticker series agree) unless raw."""
+        """The world's bar for (t, d), AS TRADED (the store is raw); `raw` = before any rigged split."""
         i = self.sessions.index(d) + 1
         j = self.tickers.index(t) + 1
         base = float(j * 10 + i)                                      # e.g. AAA d1 = 11.0
         b = {"T": t, "o": base, "h": base + 0.5, "l": base - 0.5, "c": base + 0.25, "v": float(1000 * j * i + self.bump.get(d, 0) * (t == "AAA")),
              "vw": None if t == "CCC" else base + 0.1, "n": j * i}
-        adj = self.series_adjust.get(t)
-        if adj and not raw and d < adj["before"]:
-            for k in ("o", "h", "l", "c", "vw"):
-                if b[k] is not None:
-                    b[k] = round(b[k] * adj["factor"], 3)
-            b["v"] = b["v"] / adj["factor"]
-        ps = self.post_split.get(t)                                   # a split Polygon has NOT re-based yet: raw post-split bars from the split day on, history untouched
+        ps = self.post_split.get(t)                                   # a split: the bars from its day on are at the new scale, the history stays as it traded
         if ps and not raw and d >= ps["from"]:
             for k in ("o", "h", "l", "c", "vw"):
                 if b[k] is not None:
@@ -795,10 +648,6 @@ class _Fake:
     def splits(self, since):
         self.calls.append(("splits", since))
         return [s for s in self.split_list if s["execution_date"] >= since]
-
-    def series(self, ticker):
-        self.calls.append(("series", ticker))
-        return {d: self.bar(ticker, d) for d in self.sessions}
 
     def reference(self, ticker):
         self.calls.append(("ref", ticker))
@@ -900,106 +749,35 @@ def _selftest():
         tk2, mat2 = ds.encode_bars([fk.bar(t, S[0]) for t in fk.tickers])
         if tk != tk2 or not np.array_equal(mat, mat2) or mat[tk.index("CCC"), ds.FIELDS.index("vw")] != ds.NULL:
             fails.append("stored day != direct encode of the same bars")
-        # (g) splits: a 2-for-1 on BBB executed on S[10]; the series shows halved history -> every BBB row before is patched; ledger applied; second pass does not refetch
-        for d in S[:10]:                                              # the history was fetched BEFORE the split (the real shape: a converted / older store)
-            hdr, tk, mat = ds.read_day(d, root)
-            ds.write_day(d, tk, mat, fetched="2020-01-10T20:00:00", root=root)
+        # (g) THE SPLIT FEED IS A FACT, THE STORE STAYS RAW (2026-09-22): a 2-for-1 on BBB executed on S[10] - the feed records it, no stored
+        #     bar is touched, a second pass inside the cooldown does not re-read the feed, one after it reads only from the cursor
         fk.split_list = [{"id": "SPLIT1", "ticker": "BBB", "execution_date": S[10], "split_from": 1, "split_to": 2}]
-        fk.series_adjust = {"BBB": {"before": S[10], "factor": 0.5}}
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN), target=tgt)
-        if rep["splits"] != ["SPLIT1"]:
-            fails.append(f"split not applied: {rep['splits']} errors={rep['errors']}")
+        if rep["splits"] != ["SPLIT1"] or split_feed(root) != {"BBB": [(S[10], 0.5)]}:
+            fails.append(f"the split feed was not recorded: {rep['splits']} {split_feed(root)}")
         _, tk, mat = ds.read_day(S[0], root)
-        want = round(fk.bar("BBB", S[0], raw=True)["c"] * 0.5 * 1000)
-        if mat[tk.index("BBB"), ds.FIELDS.index("px")] != want:
-            fails.append(f"BBB pre-split px not patched: {mat[tk.index('BBB')]} want px {want}")
-        _, tk, mat = ds.read_day(S[10], root)
-        if mat[tk.index("BBB"), ds.FIELDS.index("px")] != round(fk.bar("BBB", S[10])["c"] * 1000):
-            fails.append("BBB post-split px was altered")
-        _, tk, mat = ds.read_day(S[0], root)
-        if mat[tk.index("AAA"), ds.FIELDS.index("px")] != round(fk.bar("AAA", S[0])["c"] * 1000):
-            fails.append("a non-split name was altered by the patch")
-        led = _read_json(root / "splits.json", {})
-        if "SPLIT1" not in led.get("applied", {}):
-            fails.append("ledger did not record the applied split")
+        if mat[tk.index("BBB"), ds.FIELDS.index("px")] != round(fk.bar("BBB", S[0])["c"] * 1000):
+            fails.append("a raw stored bar was altered by a split")
         fk.calls.clear()
-        sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN + 1), target=tgt)
-        if any(c[0] == "series" for c in fk.calls):
-            fails.append("an applied split was re-fetched")
-        # (h) a split Polygon has not yet applied in its series stays pending (not-yet), is retried, never patched:
-        #     the stored bars were fetched BEFORE the execution date and the series still equals them
-        for d in S[:8]:
-            hdr, tk, mat = ds.read_day(d, root)
-            ds.write_day(d, tk, mat, fetched="2020-01-10T20:00:00", root=root)
-        fk.split_list.append({"id": "SPLIT2", "ticker": "AAA", "execution_date": S[8], "split_from": 1, "split_to": 4})
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN + 60), target=tgt)
+        if any(c[0] == "splits" for c in fk.calls) or rep["splits"]:
+            fails.append("the split feed was re-read inside its cooldown")
+        fk.split_list.append({"id": "SPLIT2", "ticker": "AAA", "execution_date": S[11], "split_from": 3, "split_to": 1})
         fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=6 * RESETTLE_COOLDOWN), target=tgt)
-        led = _read_json(root / "splits.json", {})
-        _, tk, mat = ds.read_day(S[0], root)
-        if rep["splits"] or "SPLIT2" not in led.get("pending", {}) or mat[tk.index("AAA"), ds.FIELDS.index("px")] != round(fk.bar("AAA", S[0])["c"] * 1000):
-            fails.append(f"a not-yet-adjusted split was applied or lost: {rep['splits']} pending={list(led.get('pending', {}))}")
-        # (h2) the same split when the stored bars were fetched AFTER the execution date: the store already carries it -> done, nothing patched
-        for d in S[:8]:
-            hdr, tk, mat = ds.read_day(d, root)
-            ds.write_day(d, tk, mat, fetched="2020-01-15T20:00:00", root=root)
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN + 2 * SPLITS_COOLDOWN), target=tgt)
+        asked = [c for c in fk.calls if c[0] == "splits"]
+        if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)] or not rep["changed"]:
+            fails.append(f"the feed's second read: {rep['splits']} asked={asked} feed={split_feed(root)}")
+        # (h) THE CONVERSION: an adjusted-era file (ORCHDAY1) is not present - the sync re-fetches that session raw and overwrites it
+        pth = root / f"{S[3]}.bin"; buf = bytearray(pth.read_bytes()); buf[:8] = ds.OLD_MAGIC; pth.write_bytes(bytes(buf))
+        st = store_status(root, tgt)
+        if S[3] not in st["missing"] or st["adjusted_era"] != 1:
+            fails.append(f"an adjusted-era file counted as present: missing={st['missing']} adjusted_era={st['adjusted_era']}")
         fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=7 * RESETTLE_COOLDOWN), target=tgt)
-        led = _read_json(root / "splits.json", {})
-        _, tk, mat = ds.read_day(S[0], root)
-        if rep["splits"] != ["SPLIT2"] or led["applied"].get("SPLIT2", {}).get("verdict") != "already" or mat[tk.index("AAA"), ds.FIELDS.index("px")] != round(fk.bar("AAA", S[0])["c"] * 1000):
-            fails.append(f"an already-reflected split was not closed as 'already': {rep['splits']} {led['applied'].get('SPLIT2', {}).get('verdict')}")
-        # (h3) fetched ON the split day: the split day's own bar decides — a ~1/r raw jump against the witness = not re-based (not-yet); none = already
-        fk.split_list.append({"id": "SPLIT3", "ticker": "DDD.E", "execution_date": S[9], "split_from": 1, "split_to": 5})
-        for d in S[:9]:
-            hdr, tk, mat = ds.read_day(d, root)
-            ds.write_day(d, tk, mat, fetched=S[9] + "T09:00:00", root=root)
-        fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=8 * RESETTLE_COOLDOWN), target=tgt)
-        led = _read_json(root / "splits.json", {})
-        if rep["splits"] != ["SPLIT3"] or led["applied"].get("SPLIT3", {}).get("verdict") != "already":
-            fails.append(f"on-day fetch without a jump should be 'already': {rep['splits']} {led['applied'].get('SPLIT3', {}).get('verdict')}")
-        # now a world where Polygon has NOT re-based: DDD.E trades at 1/5 from S[9] on (raw), history untouched -> the store shows the jump -> not-yet
-        fk.post_split = {"DDD.E": {"from": S[9], "factor": 0.2}}
-        for d in S[:9]:
-            hdr, tk, mat = ds.read_day(d, root)
-            ds.write_day(d, tk, mat, fetched=S[9] + "T09:00:00", root=root)
-        fk.split_list.append({"id": "SPLIT4", "ticker": "DDD.E", "execution_date": S[9], "split_from": 1, "split_to": 5})
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=9 * RESETTLE_COOLDOWN), target=tgt)
-        led = _read_json(root / "splits.json", {})
-        if rep["splits"] or "SPLIT4" not in led.get("pending", {}):
-            fails.append(f"on-day fetch WITH a jump should stay pending (not-yet): {rep['splits']} pending={list(led.get('pending', {}))}")
-        fk.post_split = {}
-        # (h4) a store fetched the day AFTER the split (E+1 <= SPLIT_SETTLE_DAYS) while Polygon had not re-based either source:
-        #      the split-day jump says not-yet — the split stays pending; once Polygon re-bases, the next HOURLY try (not the
-        #      next page load: a re-judge inside the cooldown must not pull the series) sees the factor and patches the history
-        fk.post_split = {"CCC": {"from": S[9], "factor": 0.2}}
-        for d in S:                                                   # the whole store as a cold E+1 fetch would have it: raw post-split tail, un-based history
-            tk, mat = ds.encode_bars([fk.bar(t, d) for t in fk.tickers])
-            ds.write_day(d, tk, mat, fetched=S[10] + "T09:00:00", root=root)
-        fk.split_list.append({"id": "SPLIT5", "ticker": "CCC", "execution_date": S[9], "split_from": 1, "split_to": 5})
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10 * RESETTLE_COOLDOWN), target=tgt)
-        led = _read_json(root / "splits.json", {})
-        if "SPLIT5" in rep["splits"] or "SPLIT5" not in led.get("pending", {}):
-            fails.append(f"E+1 fetch WITH a jump should stay pending: {rep['splits']} pending={list(led.get('pending', {}))}")
-        fk.series_adjust["CCC"] = {"before": S[9], "factor": 0.2}     # Polygon re-bases: the series is now uniformly post-split
-        fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10 * RESETTLE_COOLDOWN + 60), target=tgt)
-        if any(c == ("series", "CCC") for c in fk.calls) or "SPLIT5" in rep["splits"]:
-            fails.append("a pending split was re-judged inside the splits cooldown")
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=11 * RESETTLE_COOLDOWN), target=tgt)
-        led = _read_json(root / "splits.json", {})
-        _, tk, mat = ds.read_day(S[0], root)
-        want = round(fk.bar("CCC", S[0], raw=True)["c"] * 0.2 * 1000)
-        if rep["splits"] != ["SPLIT5"] or led["applied"].get("SPLIT5", {}).get("verdict") != "applied" or mat[tk.index("CCC"), ds.FIELDS.index("px")] != want:
-            fails.append(f"E+1 fetch, Polygon re-based an hour later: {rep['splits']} {led['applied'].get('SPLIT5', {}).get('verdict')} px={mat[tk.index('CCC'), ds.FIELDS.index('px')]} want {want}")
-        fk.post_split = {}; fk.series_adjust.pop("CCC")
-        # (h5) an abandoned split is a visible store fact
-        led = _read_json(root / "splits.json", {})
-        led["abandoned"]["SPLITX"] = {"ticker": "ZZZ", "execution_date": S[3], "note": "rigged"}
-        _write_json(root / "splits.json", led)
-        if store_status(root, tgt)["splits_abandoned"] != ["ZZZ"]:
-            fails.append("store_status does not surface an abandoned split")
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN), target=tgt)
+        if rep["fetched"] != 1 or ("grouped", S[3]) not in fk.calls or ds.adjusted_era_files(root) != 0 or S[3] not in ds.sessions_present(root):
+            fails.append(f"the adjusted-era session was not re-fetched raw: fetched={rep['fetched']} era={ds.adjusted_era_files(root)}")
         # (t) the target flips to 'today' at 16:00 EASTERN in both DST and standard time
         if latest_expected_session(dt.datetime(2026, 1, 14, 20, 30, tzinfo=dt.timezone.utc)) != dt.date(2026, 1, 13):     # 15:30 EST: still yesterday
             fails.append("target flipped before the close in EST")

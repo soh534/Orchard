@@ -7,7 +7,12 @@ scales, same NULL, encoded once, here), so the builder copies rows into the data
 re-rounding — the two files are one format, and a cell can be traced from Polygon's JSON to the
 browser without a second encoder in between.
 
-Layout:  b"ORCHDAY1" | uint32 header_len | header JSON (space-padded to 4 bytes) | int32[n_tickers, n_fields]
+RAW (2026-09-22): the bars are AS TRADED - Polygon's grouped daily with adjusted=false. Every split adjustment is derived at
+build time from the split feed, by security identity (library/identity.py), so a stored cell never depends on the day it was
+fetched and never changes once written. ORCHDAY1 files (adjusted bars) are not store files any more: sessions_present ignores
+them and the ingest re-fetches those sessions raw.
+
+Layout:  b"ORCHDAY2" | uint32 header_len | header JSON (space-padded to 4 bytes) | int32[n_tickers, n_fields]
 Header:  {"date", "fields", "scales", "null", "tickers", "fetched", "source"}
 
 Every write is ATOMIC (temp + os.replace): a reader never sees a torn session file, and an
@@ -25,7 +30,8 @@ import numpy as np
 
 from paths import DAYS
 
-MAGIC = b"ORCHDAY1"
+MAGIC = b"ORCHDAY2"                                # 2 = RAW bars, as traded (2026-09-22); an ORCHDAY1 file holds split-ADJUSTED bars in the scale of its fetch day and is not a store file any more
+OLD_MAGIC = b"ORCHDAY1"
 FIELDS = ["px", "o", "h", "l", "vol", "vw", "n"]                     # dataset.bin's six + the trade count (a fact Polygon serves; the dataset ignores it)
 SCALES = {"px": 1000, "o": 1000, "h": 1000, "l": 1000, "vol": 100, "vw": 1000, "n": 1}   # int = value x scale; vol int = MILLIONS of shares x 100 (i.e. shares / 1e4)
 NULL = -2147483648
@@ -88,6 +94,8 @@ def read_day(date, root=None):
 
 
 def _decode(buf, p="<bytes>"):
+    if buf[:8] == OLD_MAGIC:
+        raise ValueError(f"{p}: an adjusted-era day file (ORCHDAY1) - the store is raw since 2026-09-22; this session is re-fetched")
     if buf[:8] != MAGIC:
         raise ValueError(f"{p}: not a day-store file (bad magic)")
     hl = struct.unpack("<I", buf[8:12])[0]
@@ -101,9 +109,26 @@ def _decode(buf, p="<bytes>"):
 
 
 def sessions_present(root=None):
-    """Sorted session dates that have a (complete, non-temp) day file."""
+    """Sorted session dates that have a (complete, non-temp) RAW day file. An adjusted-era file (ORCHDAY1) is not present: the
+    ingest re-fetches that session raw and overwrites it - a machine converts itself on its first sync after the change."""
     root = Path(root or DAYS)
-    return sorted(p.stem for p in root.glob("????-??-??.bin"))
+    out = []
+    for p in root.glob("????-??-??.bin"):
+        with open(p, "rb") as f:
+            if f.read(8) == MAGIC:
+                out.append(p.stem)
+    return sorted(out)
+
+
+def adjusted_era_files(root=None):
+    """The ORCHDAY1 files still on disk (each replaced as its session is re-fetched raw) - a visible count for the status."""
+    root = Path(root or DAYS)
+    n = 0
+    for p in root.glob("????-??-??.bin"):
+        with open(p, "rb") as f:
+            if f.read(8) == OLD_MAGIC:
+                n += 1
+    return n
 
 
 def clean_temps(root=None):

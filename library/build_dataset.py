@@ -117,7 +117,7 @@ def record_rows(rec, cube, have, di, D, dates_of=None):
         a, b = di[pc["from"]], di[pc["to"]]
         seg = cube[have[pc["ticker"]], a:b + 1, :].copy()
         days_ = dates_of[a:b + 1]
-        for first, factor in list(pc.get("rebase") or []) + list(pc["factors"]):   # THE LATEST SCALE OF THIS SECURITY (identity.scale_pieces) and the confirmed corrections: every bar dated before `first`, prices x factor, volume / factor
+        for first, factor in list(pc.get("rebase") or []) + list(pc.get("factors") or []):   # EVERY SPLIT OF THIS SECURITY (identity.assign_splits, the store is raw): every bar dated before `first`, prices x factor, volume / factor
             k = int(np.searchsorted(days_, first))
             if k > 0 and factor != 1.0:
                 for f_i, fld in enumerate(FIELDS):
@@ -129,7 +129,7 @@ def record_rows(rec, cube, have, di, D, dates_of=None):
     return rows
 
 
-def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_root=None):
+def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None):
     """Build the dataset from the day store at `root` (default paths.DAYS) into out_bin/out_manifest (atomic).
     Raises ingest.StoreIncomplete when the store lacks sessions its calendar names, IdentityIncomplete when the ledger could
     not be completed (a source failure: the next pass asks again). `fetch` / `ident_root` / `fixes` inject the rigs' fakes."""
@@ -163,13 +163,12 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
     if missing_id:
         raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
     px_at = lambda t, d: float(cube[have[t]][di[d], PX]) / SCALES["px"]
-    records = idn.records(ledger, ratio_of=lambda t, a, b: px_at(t, b) / px_at(t, a), fixes=idn.corrections() if fixes is None else fixes)
-    facts, sp_errors = idn.split_facts(idn.scale_tickers(records, dates[-1]), fetch or ingest.Polygon(), root=split_root)
-    if sp_errors:
-        raise IdentityIncomplete(f"{len(sp_errors)} renamed ticker(s) whose splits could not be read (first: {sp_errors[:3]})", [t for t, _e in sp_errors])
-    idn.scale_pieces(records, facts)
+    fixes = idn.corrections() if fixes is None else fixes
+    feed = ingest.split_feed(root) if split_feed is None else split_feed     # THE STORE IS RAW: every split is applied here, from the feed the ingest keeps, by identity
+    records = idn.records(ledger, ratio_of=lambda t, a, b: idn.label_ratio(feed, fixes, t, a, b, px_at(t, a), px_at(t, b)), fixes=fixes)
+    idn.assign_splits(records, feed, fixes)
     log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if '~' in r['t'])} ended under a label that lives on, "
-        f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records for pc in r['pieces'] if pc['factors'])} re-based by a confirmed correction) in {time.time() - t0:.0f}s")
+        f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records if any(pc.get('rebase') for pc in r['pieces']))} re-based by a split) in {time.time() - t0:.0f}s")
 
     dates_arr = np.array(dates)
     blob = bytearray()
