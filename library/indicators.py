@@ -814,7 +814,7 @@ def _swing_break_touch(sw, closes, opens, highs, lows):
     return out, fills
 
 
-def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None, real=None):
+def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None, real=None, memo=False, memo_ref=None):
     """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (side +1 = the long
     taken while the state is +1, side -1 = the short while it is -1; the bidirectional reader). The stop is LIVE FROM
     THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the running HIGH
@@ -861,6 +861,18 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
     floor = None; prev_buy = None
     fl_ = lambda v: v if (floor is None or v is None) else (max(v, floor) if sgn > 0 else min(v, floor))
     entry_px = None; lost = False; armed = False                   # AFTER A LOSS: the last trade's result on this side; a break order pending
+    memo_on = False; memo_legs = []; memo_lvl = None
+    leg_end = {}                                                   # bar -> the length of the leg WITH the side that a pivot confirmed on that bar (a high's up-leg for a long: from the low pivot before it), as a fraction of the leg's start
+    turn_at = {}                                                   # bar -> the price of the pivot with the side's start confirmed on that bar (a low for a long): where the memo level is measured from
+    if sw and memo:
+        pv = sorted(sw["piv"], key=lambda v: v["conf"])
+        for k_, v in enumerate(pv):
+            if (v["hi"] and sgn > 0) or (not v["hi"] and sgn < 0):
+                prev_ = next((u for u in reversed(pv[:k_]) if u["hi"] != v["hi"]), None)
+                if prev_ is not None and prev_["px"]:
+                    leg_end[v["conf"]] = abs(v["px"] / prev_["px"] - 1)
+            else:
+                turn_at[v["conf"]] = v["px"]
     def blevel(i):                                                 # the break level in force on bar i: the last confirmed swing high (low) as known at the previous close
         return ((sw["ph"][i - 1] if sgn > 0 else sw["pl"][i - 1]) if (sw and i >= 1) else None)
     def turn_exit(i, o):                                           # the re-entered position's exit on bar i: (price, "turn") or None
@@ -891,6 +903,10 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             sfav = ((rh if rh is not None else fav) if sgn > 0 else (rl if rl is not None else fav))
         if i in rule_fills:
             rest = None; armed = False                             # a turn: the resting re-entry (and a pending break order) is cancelled - the reader waits for a turn entry again
+        if memo_on and i in leg_end:
+            memo_legs.append(leg_end[i])                           # THE MEMO GROWS: a leg with the side just completed (its end confirmed on this bar), traded or not - the lost leg first, then every leg watched
+        if memo_on and i in turn_at and memo_legs:                 # a new start of a leg with the side confirmed on this bar: from the next bar the buy rests at it + the memo's average (nothing of this bar reaches it)
+            memo_lvl = turn_at[i] * (1 + sgn * sum(memo_legs) / len(memo_legs))
         if inpos:
             cands = []
             if kind == "time":
@@ -914,7 +930,11 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     px, why = next(cd for cd in cands if cd[1] == "stop")
                 inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
                 lost = (px - entry_px) * sgn <= 0                  # the trade's result: a trade that did not pay counts as a loss
-                if reenter and why == "stop":
+                if memo:
+                    memo_on, memo_legs, memo_lvl = lost, [], None  # THE MEMO: a loss opens it (the lost leg joins when its end confirms - this bar, for a turn exit), a win closes it
+                    if lost and i in leg_end:
+                        memo_legs.append(leg_end[i])
+                if reenter and why == "stop" and not (memo and lost):   # under the memo a losing stop-out rests nothing: the memo level is the only way back in
                     if after_loss and lost:
                         armed = True                               # AFTER A LOSS: no re-entry at the stop-out price - only a break gets back in
                     else:
@@ -933,8 +953,19 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             lvl = fl_(lvl)
             pos[i] = side
             continue
-        pe = None; re_pos = False; brk_in = False
-        if i in rule_fills and r == side and i not in gated:       # the rule's fill on this side: a fresh entry at it (unless a gate refused it); the stop is placed from it and is LIVE FROM THE FILL
+        pe = None; re_pos = False; brk_in = False; memo_in = False
+        if memo_on and memo_lvl is not None and not (i in turn_at and memo_lvl == turn_at[i] * (1 + sgn * sum(memo_legs) / len(memo_legs)) and i in rule_fills):   # THE MEMO LEVEL rests (placed at a confirmed low, live from the NEXT bar): filled at it, or at the open through it
+            restA[i] = memo_lvl
+            if (o >= memo_lvl) if sgn > 0 else (o <= memo_lvl):
+                pe = o
+            elif (fav >= memo_lvl) if sgn > 0 else (fav <= memo_lvl):
+                pe = memo_lvl
+            if pe is not None:
+                memo_in = True
+        if memo_on and i in rule_fills and r == side and pe is None:   # under the memo a turn is not bought: the entry waits at the level (hollow mark, stem to it)
+            if memo_ref is not None:
+                memo_ref.append((i, memo_lvl, side))
+        elif pe is None and i in rule_fills and r == side and i not in gated:       # the rule's fill on this side: a fresh entry at it (unless a gate refused it); the stop is placed from it and is LIVE FROM THE FILL
             bl = blevel(i)
             if after_loss and lost and not events_break and not (bl is not None and ((rule_fills[i] >= bl) if sgn > 0 else (rule_fills[i] <= bl))):
                 armed = True                                       # AFTER A LOSS: a turn is not enough - the entry waits for the break
@@ -942,7 +973,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     refused.append((i, bl, side))
             else:
                 pe = rule_fills[i]
-        elif armed and r == side:                                  # THE BREAK ORDER: at the last confirmed high (low) known at the previous close, filled when the bar goes through it
+        elif pe is None and armed and r == side:                   # THE BREAK ORDER: at the last confirmed high (low) known at the previous close, filled when the bar goes through it
             bl = blevel(i)
             if bl is not None:
                 restA[i] = bl
@@ -952,7 +983,7 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     pe = bl
                 if pe is not None:
                     armed = False; brk_in = True
-        elif rest is not None and r == side:                       # RE-ENTRY: the resting entry at the stop-out price, filled when the bar comes back through it
+        elif pe is None and rest is not None and r == side:        # RE-ENTRY: the resting entry at the stop-out price, filled when the bar comes back through it
             restA[i] = rest
             if (o >= rest) if sgn > 0 else (o <= rest):
                 pe = o                                             # opened through it: filled at the open
@@ -963,7 +994,9 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
         if pe is not None:
             floor = prev_buy if re_pos else None                   # only a re-entry after a LOSS carries the floor; a fresh entry has none
             inpos, entry_i, best, entry_px = True, i, pe, pe
-            fl.append((i, "in", pe, "re-entry" if re_pos else "break" if brk_in else "entry"))   # the fill says what opened it: the rule, the resting re-entry, or the break after a loss
+            if memo_in:
+                memo_lvl = None                                    # the level is used up; the memo itself stays until this trade's result is known
+            fl.append((i, "in", pe, "re-entry" if re_pos else "break" if brk_in else "memo" if memo_in else "entry"))   # the fill says what opened it: the rule, the resting re-entry, the break after a loss, or the memo level
             d0 = dist_at(i) if kind in ("trail", "fixed") else None
             lvl = (pe * (1 - sgn * d0) if d0 is not None else None) if kind in ("trail", "fixed") else (sw["pl"][i] if sgn > 0 else sw["ph"][i]) if kind == "swing" else None
             lvl = fl_(lvl)
@@ -979,7 +1012,11 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
                 inpos = False; fl.append((i, "out", px, why))
                 lost = (px - entry_px) * sgn <= 0
-                if reenter and why == "stop":
+                if memo:
+                    memo_on, memo_legs, memo_lvl = lost, [], None
+                    if lost and i in leg_end:
+                        memo_legs.append(leg_end[i])
+                if reenter and why == "stop" and not (memo and lost):
                     if after_loss and lost:
                         armed = True
                     else:
@@ -1255,13 +1292,15 @@ def _swing_rects(closes, fills, sides=None):
             r["re"] = True
         if cur["brk"]:
             r["brk"] = True
+        if cur["memo"]:
+            r["memo"] = True
         return r
     for k, (t, act, px, why) in enumerate(fills):
         if act == "out":
             if cur is not None:
                 out.append(rect(t, px, why)); cur = None
         else:
-            cur = {"t": t, "p": px, "s": (sides or {}).get(k, 1), "re": why == "re-entry", "brk": why == "break"}
+            cur = {"t": t, "p": px, "s": (sides or {}).get(k, 1), "re": why == "re-entry", "brk": why == "break", "memo": why == "memo"}
     if cur is not None:
         e = len(closes) - 1
         while e > cur["t"] and closes[e] is None:
@@ -1345,9 +1384,12 @@ def _swing_parse(name):
     sit = False
     if e in ("swturn", "swbreak") and rest.startswith("sit"):
         sit, rest = True, rest[3:]
+    memo = False
+    if e == "swturn" and rest.startswith("memo"):
+        memo, rest = True, rest[4:]
     if rest or (stop in ("trail", "fixed") and not stunit):
         raise ValueError(f"bad swing spec name {name!r}")
-    out = {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb, "sit": sit}
+    out = {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb, "sit": sit, "memo": memo}
     if e == "sweff":
         out["gunit"] = gunit                                     # only the measure carries it: the readers' parse stays what it was
     return out
@@ -1650,15 +1692,15 @@ def _swing_family(name, ps, cands):
             for j, v in enumerate(wt_):
                 if v is not None:
                     wait[j] = v
-    alb_ref = []
-    if q["stop"] or q["alb"]:                                    # AFTER A LOSS lives in the position layer (the one place that knows a trade's result): with no stop the positions go through it too, the rule's own exit the only one
+    alb_ref = []; memo_ref = []
+    if q["stop"] or q["alb"] or q["memo"]:                                    # AFTER A LOSS lives in the position layer (the one place that knows a trade's result): with no stop the positions go through it too, the rule's own exit the only one
         st = q["stop"] or None
         k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
         su = _swing_unit(q["stunit"], Hr, Lr, cl) if q["stunit"] in ("atr", "wig") else None
         dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
         stopA = [None] * len(cl)
         for sd in sides:                                          # the stop applies per side; the sides never hold at once
-            p_, sa, fl, ra = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref)
+            p_, sa, fl, ra = _apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref)
             for i in range(len(cl)):
                 if p_[i]:
                     pos[i] = p_[i]
@@ -1674,6 +1716,8 @@ def _swing_family(name, ps, cands):
             stopA = None
         if q["alb"]:
             meta["alb"] = True; meta["albSkipped"] = len(alb_ref); meta["albBreaks"] = sum(1 for L_ in lists for f, _ in L_ if f[1] == "in" and f[3] == "break")
+        if q["memo"]:
+            meta["memo"] = True; meta["memoWaited"] = len(memo_ref); meta["memoEntries"] = sum(1 for L_ in lists for f, _ in L_ if f[1] == "in" and f[3] == "memo")
         if st:
           meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _last(dist) if isinstance(dist, list) else dist})
         if q["re"]:
@@ -1761,6 +1805,8 @@ def _swing_family(name, ps, cands):
         marks.append({"t": i, "v": rfills[i], "dir": "up" if up else "down", "lvl": prev if prev is not None else pxv, "hollow": True, "note": (("skipped: low not above the last low" if up else "skipped: high not below the last high") if prev is not None else ("skipped: no last low" if up else "skipped: no last high"))})
     for i in sorted(t for t, why in exit_only.items() if why == "no scale" and not held(t) and ((raw[t] > 0 and 1 in sides) or (raw[t] < 0 and -1 in sides))):   # AUTO K: an entry refused because no rung pays
         marks.append({"t": i, "v": rfills[i], "dir": "up" if raw[i] > 0 else "down", "lvl": rfills[i], "hollow": True, "note": "skipped: no scale pays"})
+    for i, ml_, sd_ in sorted(memo_ref):                         # a turn not bought under the memo: a hollow mark at its level with a stem to the memo level it waits at
+        marks.append({"t": i, "v": rfills[i], "dir": "up" if sd_ > 0 else "down", "lvl": ml_ if ml_ is not None else rfills[i], "hollow": True, "note": ("waiting at the memo level %.2f" % ml_) if ml_ is not None else "waiting: the memo has no leg yet"})
     for i, bl_, sd_ in sorted(alb_ref):                          # a turn refused after a loss: a hollow mark at its level with a stem to the level it must break
         marks.append({"t": i, "v": rfills[i], "dir": "up" if sd_ > 0 else "down", "lvl": bl_ if bl_ is not None else rfills[i], "hollow": True, "note": "skipped: after a loss, waiting for a break"})
     for i in sorted(sinfo):                                      # an entry waiting for its small turn: a hollow mark at the event's own level
@@ -1820,7 +1866,7 @@ class _SwingNames:
 
 
 SERIES_FN = _SwingNames()                            # whole-series indicators: name -> fn(name, params, cands) -> {cols, marks, vlines, rects, meta}
-SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig][g(atr|wig|pct)] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb][sit]"
+SERIES_GRAMMAR = "swings[cl][atr|wig] | sweff[cl][atr|wig][g(atr|wig|pct)] | sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb][sit][memo]"
 
 
 # ---------------------------------------------------------------- the tape overlays (window-relative) ---
@@ -2739,8 +2785,8 @@ def _selftest():
     r = _swing_family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["why"] == "open")
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
-        _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False}
-        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swturnbothclwigtrailwigretrendlatedaybbrng" in SERIES_FN and "swingsclwig" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swturnwigtrail" not in SERIES_FN and "swbreakwigrngbb" not in SERIES_FN and "swturntimere" not in SERIES_FN and "swturnwiglegroom" not in SERIES_FN and "swturnleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and "swturnroom" not in SERIES_FN and "swturnwigroombrk" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
+        _swing_parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and _swing_parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False}
+        and _swing_parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and _swing_parse("swingswig")["entry"] == "swings" and _swing_parse("swturnbothwigtrailatr")["side"] == "both" and _swing_parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and "swturnbothclwigtrailwigretrendlatedaybbrng" in SERIES_FN and "swingsclwig" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swturnwigtrail" not in SERIES_FN and "swbreakwigrngbb" not in SERIES_FN and "swturntimere" not in SERIES_FN and "swturnwiglegroom" not in SERIES_FN and "swturnleg" not in SERIES_FN and _swing_parse("swturnwigfixedpctre")["re"] is True and "swturntimere" not in SERIES_FN and "swturnre" not in SERIES_FN and "swturnroom" not in SERIES_FN and "swturnwigroombrk" not in SERIES_FN and "swtrail" not in SERIES_FN and "swtrailatr" not in SERIES_FN)
     rt = _swing_family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
     R = lambda x: round(x, 4)
     chk("swing turn as resting orders: in at bar 1 at the low's level 108.9 (99 x 1.1), out at bar 3 at the high's level 108.9 (121 x 0.9), in again at bar 5 at 117.7 (107 x 1.1); marks at the fills",
@@ -2881,6 +2927,33 @@ def _selftest():
         and sorted([key_(x) for x in sb_["rects"]] + [key_(x) for x in sb_["ghosts"]]) == sorted(key_(x) for x in sb0["rects"])
         and [not x.get("watched") for x in sorted(sb_["rects"] + sb_["ghosts"], key=lambda x: (x["a"], x["b"]))][:len(sb0["rects"]) - 1] == _sit_out([x["pct"] for x in sb0["rects"]])[:len(sb0["rects"]) - 1],
         str(len(sb_["rects"])) + "+" + str(len(sb_["ghosts"])) + " vs " + str(len(sb0["rects"])))
+    # (the leg was 15 %). The memo = [0.15]; the next low is confirmed -> a buy rests at low x 1.15; leg 2 tops at +12 % - never reached, the turn is not bought (hollow), the leg joins the memo
+    # (average 13.5 %); the next low -> level low x 1.135; leg 3 runs 40 % - filled AT the level (why memo), the down-turn sells 10 % under the 40 % top: a WIN, the memo closes; leg 4 is
+    # bought as a plain turn again and loses, and a fresh memo opens
+    def mz_(lengths, down=1.5, thr=0.10, step=0.01):
+        px = [100.0]
+        for u_ in lengths:
+            for tgt in (px[-1] * (1 + u_ * thr), None):
+                tgt = px[-1] * (1 - down * thr) if tgt is None else tgt
+                while abs(px[-1] / tgt - 1) > step:
+                    px.append(px[-1] * (1 + step if tgt > px[-1] else 1 - step))
+                px.append(tgt)
+        return [{"c": v} for v in px]
+    mt_ = mz_([1.5, 1.2, 4, 1.5])
+    r_m = _swing_family("swturnmemo", [10], mt_); r_m0 = _swing_family("swturn", [10], mt_)
+    mk_ = [(x["a"], x["why"], x.get("memo")) for x in r_m["rects"]]; lows_ = [v for v in sorted(r_m0["marks"], key=lambda m: m["t"]) if v["dir"] == "up"]
+    lo3 = mz_([1.5, 1.2])[-1]["c"]                                 # the low that starts leg 3 (the tape's value after two full swings)
+    hol_ = [(m["t"], m["lvl"]) for m in sorted(r_m["marks"], key=lambda m: m["t"]) if m.get("hollow")]
+    cl_m = [b["c"] for b in mt_]; a3 = r_m["rects"][1]["a"]
+    chk("the memo after a loss: the plain reader takes all four turns; with the memo trade 1 loses; the turn of leg 2 is not bought (hollow, waiting at low x 1.15 - never reached, leg 2 tops at +12 %); the turn of leg 3 is not bought either (hollow, waiting at low x 1.135 - the average of the 15 % lost leg and the 12 % watched one) and leg 3 is entered when a close goes through that level (why memo; a closes-only series fills at the close); after that win leg 4 is a plain turn again",
+        len(r_m0["rects"]) == 4 and len(r_m["rects"]) == 3 and [x.get("memo") for x in r_m["rects"]] == [None, True, None] and [x["pct"] > 0 for x in r_m["rects"]] == [False, True, False]
+        and len(hol_) == 2 and abs(hol_[0][1] - mz_([1.5])[-1]["c"] * 1.15) < 1e-6 and abs(hol_[1][1] - lo3 * 1.135) < 1e-6 and hol_[1][0] == lows_[2]["t"]
+        and cl_m[a3] >= lo3 * 1.135 > cl_m[a3 - 1] and abs(r_m["rects"][1]["p0"] - cl_m[a3]) < 1e-9 and r_m["meta"]["memoWaited"] == 2 and r_m["meta"]["memoEntries"] == 1,
+        str(mk_) + " " + str([(t_, R(l_)) for t_, l_ in hol_]) + " p0=%.4f level %.4f" % (r_m["rects"][1]["p0"], lo3 * 1.135))
+    wcol = r_m["cols"].get("wait") or []
+    chk("the memo level is served as the resting-entry column, live from the bar after the low's confirmation, and gone once it is filled", any(v is not None for v in wcol) and all(v is None for v in wcol[r_m["rects"][1]["a"] + 1:r_m["rects"][1]["b"]]) and wcol[r_m["rects"][0]["b"]] is None, str([R(v) if v is not None else None for v in wcol]))
+    chk("the memo parses on the turn reader only; the plain reader's trades are untouched by the option's existence", _swing_parse("swturnwigtrailwigrememo")["memo"] is True and "swbreakmemo" not in SERIES_FN and "swingsmemo" not in SERIES_FN
+        and [(x["a"], x["b"]) for x in r_m0["rects"]] == [(x["a"], x["b"]) for x in _swing_family("swturn", [10], mt_)["rects"]])
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
     chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
@@ -2948,7 +3021,7 @@ def _selftest():
         [x["a"] for x in r_tt["rects"]] == [4] and [x["a"] for x in r_tt0["rects"]] == [1, 4, 6, 8] and r_tt["meta"]["trendSkipped"] == 3
         and [(m["t"], m["note"], m.get("lvl")) for m in r_tt["marks"] if m.get("hollow")] == [(1, "skipped: no last low", 100), (6, "skipped: low not above the last low", 108), (8, "skipped: low not above the last low", 104)]
         and [x["a"] for x in r_ts["rects"]] == [5, 7] and r_ts["meta"]["trendSkipped"] == 1 and [(m["t"], m["note"]) for m in r_ts["marks"] if m.get("hollow")] == [(3, "skipped: no last high")]
-        and _swing_parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swbreaktrend" not in SERIES_FN and "swturntrendleg" not in SERIES_FN,
+        and _swing_parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and "swbreaktrend" not in SERIES_FN and "swturntrendleg" not in SERIES_FN,
         str(r_tt["rects"]) + str(r_tt0["rects"]) + str([m for m in r_tt["marks"] if m.get("hollow")]) + str(r_ts["rects"]) + str([m for m in r_ts["marks"] if m.get("hollow")]))
     # the 10 % tape of the gates' rigs: turns at bars 1 (up), 3 (down), 4 (up), 5 (down), 6 (up)
     lt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 125]]
@@ -2964,11 +3037,11 @@ def _selftest():
     r_b2 = _swing_family("swbreaklate", [10, 3], lb); r_b3 = _swing_family("swbreaklate", [10, 4], lb); r_b0 = _swing_family("swbreak", [10], lb)
     chk("the break's max delay: the bar-9 up-break came four bars after the turn itself (the low on bar 5) - refused at 3 (hollow, stem to the low), taken at 4, taken with no gate",
         r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_b2["marks"])
-        and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and _swing_parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swbreaklateroom" not in SERIES_FN,
+        and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and _swing_parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and "swbreaklateroom" not in SERIES_FN,
         str(r_b2["rects"]) + str(r_b2["marks"]) + str(r_b3["rects"]) + str(r_b0["rects"]))
     r_tl = _swing_family("swturnfixedpctlate", [10, 5, 2], lt)
     chk("params order with a stop and the max delay: fixed 5 %, late 2 parse as (10, 5, 2); the leg gate and room are gone from the grammar",
-        r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and "leg" not in r_tl["meta"] and "room" not in r_tl["meta"] and _swing_parse("swturnwiglateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False} and "swturnleg" not in SERIES_FN and "swturnlateroom" not in SERIES_FN, str(r_tl["meta"]))
+        r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and "leg" not in r_tl["meta"] and "room" not in r_tl["meta"] and _swing_parse("swturnwiglateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and "swturnleg" not in SERIES_FN and "swturnlateroom" not in SERIES_FN, str(r_tl["meta"]))
     # lower band is 10.667 - 2 x 0.9428 = 8.781: a short filled at 9.5 is inside it; an entry on bar 1 has no band yet
     bg_, bi_, _bx, _bw = _boll_gate([0, 1, 0, 0, 1, -1], {1: 10.5, 4: 11.0, 5: 9.5}, [10, 10, 10, 10, 12, 9], 3, 2.0, (1, -1))
     chk("outside-band gate: a fill above the band known at the previous close is taken, a short fill inside it refused with the lower edge it failed to clear, no band yet refused; long-only ignores the short",
