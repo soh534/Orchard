@@ -923,8 +923,9 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             so = ro if ro is not None else o
             sx = ((rl if rl is not None else x) if sgn > 0 else (rh if rh is not None else x))
             sfav = ((rh if rh is not None else fav) if sgn > 0 else (rl if rl is not None else fav))
+        rest_live, armed_live = rest, armed                        # THE ORDERS ON THE BOOK DURING THIS BAR: placed by the previous close; a turn this bar's close confirms cancels them AFTER the bar (an order the bar reached has filled), and the reader waits for a turn entry again
         if i in rule_fills:
-            rest = None; armed = False                             # a turn: the resting re-entry (and a pending break order) is cancelled - the reader waits for a turn entry again
+            rest = None                                            # the re-entry: the rule's fill cancels it (the leg rule has, from the next bar, anyway); THE BREAK ORDER IS NOT CANCELLED BY A TURN - it rests from the loss until an entry
         memo_judged = False                                        # the leg's verdict is given once per bar, after the bar's fills (a resting order fills at the open before anything the close reveals)
         memo_lvl = None
         if memo_on and memo_legs and i >= 1 and i - 1 < len(run):  # the memo level on this bar: the running low (high, for a short) as of the previous close, plus the losing legs' average - it moves down with every lower low, and stays from a confirmed low until the leg turns
@@ -965,25 +966,27 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                         memo_on = True
                     else:
                         memo_on, memo_legs = False, []
-                if reenter and why == "stop" and not (memo and lost):   # under the memo a losing stop-out rests nothing: the memo level is the only way back in
-                    if after_loss and lost:
-                        armed = True                               # AFTER A LOSS: no re-entry at the stop-out price - only a break gets back in
-                    else:
-                        prev_buy = entry_px if lost else None
-                        rest = (max(px, entry_px) if sgn > 0 else min(px, entry_px))
+                if after_loss and lost:
+                    armed = True                                   # AFTER A LOSS (any exit): the break order rests at the last confirmed high from the next bar until an entry; no re-entry at the stop-out price - only a break gets back in
+                if reenter and why == "stop" and not (memo and lost) and not (after_loss and lost):   # under the memo a losing stop-out rests nothing: the memo level is the only way back in
+                    prev_buy = entry_px if lost else None
+                    rest = (max(px, entry_px) if sgn > 0 else min(px, entry_px))
+                if not (why != "time" and opens is not None and opens[i] is not None and abs(px - opens[i]) < 1e-12):
+                    continue                                       # an exit inside the bar or at its close: nothing else fills today
+                inpos = False                                      # AN EXIT AT THE OPEN LEAVES THE WHOLE BAR TO THE RESTING ORDERS (found on AAPL 2018-10-24 once re-entries could fill on a turn's bar: the re-entered position left at the open the up-turn's own buy filled at - the same price, the same moment - and the buy was skipped): fall through to the entry section, whose orders are the ones placed by the previous close
+            if inpos:                                           # the position held through the bar (an exit at the open fell through, and reaches the entry section below)
+                ext = sfav if real is not None else ((highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p))
+                if (ext > best) if sgn > 0 else (ext < best):
+                    best = ext
+                if kind == "trail":
+                    d = dist_at(i); lvl = best * (1 - sgn * d) if d is not None else lvl
+                elif kind == "fixed":
+                    lvl = fixed_lvl
+                elif kind == "swing":
+                    lvl = sw["pl"][i] if sgn > 0 else sw["ph"][i]
+                lvl = fl_(lvl)
+                pos[i] = side
                 continue
-            ext = sfav if real is not None else ((highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p))
-            if (ext > best) if sgn > 0 else (ext < best):
-                best = ext
-            if kind == "trail":
-                d = dist_at(i); lvl = best * (1 - sgn * d) if d is not None else lvl
-            elif kind == "fixed":
-                lvl = fixed_lvl
-            elif kind == "swing":
-                lvl = sw["pl"][i] if sgn > 0 else sw["ph"][i]
-            lvl = fl_(lvl)
-            pos[i] = side
-            continue
         pe = None; re_pos = False; brk_in = False; memo_in = False
         if memo_on and memo_lvl is not None:                       # THE MEMO LEVEL rests from the previous close: filled at it, or at the open through it
             restA[i] = memo_lvl
@@ -1002,9 +1005,15 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 armed = True                                       # AFTER A LOSS: a turn is not enough - the entry waits for the break
                 if refused is not None:
                     refused.append((i, bl, side))
+                if armed_live and bl is not None:
+                    restA[i] = bl                                  # the break order was on the book during this bar
+                    if (fav >= bl) if sgn > 0 else (fav <= bl):
+                        pe = bl; armed = False; brk_in = True      # the refused turn's own bar ran on to the break level: the order resting there filled, on this bar
+            elif armed_live and bl is not None:
+                restA[i] = bl; pe = o if ((o >= bl) if sgn > 0 else (o <= bl)) else bl; armed = False; brk_in = True   # the turn's fill passes the break level, so the break order - resting below it - was reached first (at the open when the open is through both)
             else:
                 pe = rule_fills[i]
-        elif pe is None and armed and r == side:                   # THE BREAK ORDER: at the last confirmed high (low) known at the previous close, filled when the bar goes through it
+        elif pe is None and armed_live:                            # THE BREAK ORDER: at the last confirmed high (low) known at the previous close, filled when the bar goes through it - whatever the close then confirms
             bl = blevel(i)
             if bl is not None:
                 restA[i] = bl
@@ -1014,16 +1023,17 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                     pe = bl
                 if pe is not None:
                     armed = False; brk_in = True
-        elif pe is None and rest is not None and r == side:        # RE-ENTRY: the resting entry at the stop-out price, filled when the bar comes back through it
-            restA[i] = rest
-            if (o >= rest) if sgn > 0 else (o <= rest):
+        elif pe is None and rest_live is not None:                 # RE-ENTRY: the resting entry at the stop-out price, filled when the bar comes back through it - whatever the close then confirms
+            restA[i] = rest_live
+            if (o >= rest_live) if sgn > 0 else (o <= rest_live):
                 pe = o                                             # opened through it: filled at the open
-            elif (fav >= rest) if sgn > 0 else (fav <= rest):
-                pe = rest                                          # reached inside the bar: filled at the level
+            elif (fav >= rest_live) if sgn > 0 else (fav <= rest_live):
+                pe = rest_live                                     # reached inside the bar: filled at the level
             if pe is not None:
                 rest = None; re_pos = True
         if pe is not None:
             floor = prev_buy if re_pos else None                   # only a re-entry after a LOSS carries the floor; a fresh entry has none
+            armed = False                                          # an entry of any kind consumes the pending break order
             inpos, entry_i, best, entry_px = True, i, pe, pe
             fl.append((i, "in", pe, "re-entry" if re_pos else "break" if brk_in else "memo" if memo_in else "entry"))   # the fill says what opened it: the rule, the resting re-entry, the break after a loss, or the memo level
             d0 = dist_at(i) if kind in ("trail", "fixed") else None
@@ -1037,8 +1047,8 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                 ec.append((lvl, "stop"))
             if re_pos and endl[i] is not None and (beyond(x, endl[i]) if at_open else beyond(p, endl[i])):
                 ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
-            if memo_in and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if at_open else beyond(p, rule_fills[i])):
-                ec.append((rule_fills[i], "signal"))               # the memo level filled at the open of the very bar that confirmed the leg's high (AAPL 2020-03-03): the down-turn's resting sell takes it out the same day
+            if (memo_in or brk_in) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if at_open else beyond(p, rule_fills[i])):
+                ec.append((rule_fills[i], "signal"))               # the memo level or the break order filled on the very bar that confirmed the turn against the side (AAPL 2020-03-03): the turn's resting sell takes it out the same day
             if ec:
                 px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
                 inpos = False; fl.append((i, "out", px, why))
@@ -1054,12 +1064,11 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
                         memo_on = True
                     else:
                         memo_on, memo_legs = False, []
-                if reenter and why == "stop" and not (memo and lost):
-                    if after_loss and lost:
-                        armed = True
-                    else:
-                        prev_buy = pe if lost else None
-                        rest = (max(lvl, pe) if sgn > 0 else min(lvl, pe))   # a same-day stop-out rests its re-entry too, at the stricter of the fill and the stop
+                if after_loss and lost:
+                    armed = True
+                if reenter and why == "stop" and not (memo and lost) and not (after_loss and lost):
+                    prev_buy = pe if lost else None
+                    rest = (max(lvl, pe) if sgn > 0 else min(lvl, pe))   # a same-day stop-out rests its re-entry too, at the stricter of the fill and the stop
             if inpos and kind == "trail":                          # the trail after the entry bar: from the bar's extreme when the fill was the open (the whole bar after it), else from the close (the one print surely after the fill)
                 fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
                 ext = (fav if at_open else p) if lvl is not None else p
@@ -3038,8 +3047,33 @@ def _selftest():
         and [(x["a"], x["b"]) for x in r_m0["rects"]] == [(x["a"], x["b"]) for x in _swing_family("swturn", [10], mt_)["rects"]])
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = _swing_family("swturnfixedpctre", [10, 0.5], rc_)
-    chk("re-entry cancelled by a turn: bar 4's down-turn (105 <= 108.9) cancels the resting entry - no wait level, no re-entry; bar 5's up-turn enters afresh at 115.5",
-        [(x["a"], x["b"], R(x["p0"]), x["why"]) for x in r_rc["rects"]] == [(1, 3, 110, "stop"), (5, 5, 115.5, "open")] and "wait" not in r_rc["cols"] and r_rc["meta"]["reentries"] == 0, str(r_rc["rects"]) + str(r_rc["cols"].get("wait")))
+    chk("re-entry cancelled by a turn: the resting entry at 110 is on the book through bar 4 (the wait level shows there; the bar's high 108.5 does not reach it) and bar 4's down-turn (105 <= 108.9) cancels it after the bar - no re-entry; bar 5's up-turn enters afresh at 115.5",
+        [(x["a"], x["b"], R(x["p0"]), x["why"]) for x in r_rc["rects"]] == [(1, 3, 110, "stop"), (5, 5, 115.5, "open")] and [R(v) if v is not None else None for v in r_rc["cols"]["wait"]] == [None, None, None, None, 110, None] and r_rc["meta"]["reentries"] == 0, str(r_rc["rects"]) + str(r_rc["cols"].get("wait")))
+    # at 99 (the stricter). Bar 4 OPENS at 100 through it - re-entered at 100, the stop 99.5 (floored at the losing buy 99) - and falls to 88: the stop at 99.5 is reached first on the way down (the bar-2 high 99.5 is confirmed at 89.55
+    # by the same close). One same-day trade, where the old reader cancelled the order at the start of the bar and had none
+    ro_ = [{"h": 100, "l": 100, "c": 100}, {"h": 90, "l": 90, "c": 90}, {"h": 99.5, "l": 99.5, "c": 99.5}, {"h": 98, "l": 98, "c": 98}, {"o": 100, "h": 101, "l": 88, "c": 89}, {"h": 85, "l": 85, "c": 85}]
+    r_ro = _swing_family("swturnfixedpctre", [10, 0.5], ro_)
+    chk("a resting re-entry the bar opens through fills at the open even though that bar's close confirms the down-turn: re-entered at 100 on bar 4, stopped at 99.5 the same day (reached before the turn's 89.55); one re-entry",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_ro["rects"]] == [(2, 3, 99, 98, "stop", None), (4, 4, 100, 99.5, "stop", True)] and r_ro["meta"]["reentries"] == 1 and abs(r_ro["cols"]["wait"][4] - 99) < 1e-9, str(r_ro["rects"]) + str(r_ro["cols"].get("wait")))
+    # AN EXIT AT THE OPEN LEAVES THE BAR TO THE RESTING ORDERS (AAPL 2018-10-24): the re-entry at 99 fills inside bar 4 (o 97, h 99.8) whose low 89 confirms the bar-2 high 99.5 with the close 99.7 back above the level -
+    # the position is held into bar 5 with the leg turned down; bar 5 opens at 98.5 through the low's confirmation level 97.9: the re-entered position leaves at that open (why turn) AND the up-turn's own buy fills at it - the
+    # same price, the same moment - so the reader is long from 98.5; a hold-path bug made the exit skip the bar's entries (three of AAPL's 164 turns were lost that way)
+    xo_ = [{"h": 100, "l": 100, "c": 100}, {"h": 90, "l": 90, "c": 90}, {"h": 99.5, "l": 99.5, "c": 99.5}, {"h": 98, "l": 98, "c": 98}, {"o": 97, "h": 99.8, "l": 89, "c": 99.7}, {"o": 98.5, "h": 101, "l": 98.2, "c": 100.5}, {"h": 105, "l": 105, "c": 105}]
+    r_xo = _swing_family("swturnfixedpctre", [10, 0.5], xo_); r_xo0 = _swing_family("swturnfixedpct", [10, 0.5], xo_)
+    chk("an exit at the open leaves the bar to the resting orders: the re-entered position leaves at bar 5's open 98.5 and the up-turn's own buy fills at that same open - the reader is long from 98.5 like the plain reader; the re-entry from bar 4 is the one trade between",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x.get("re")) for x in r_xo["rects"]] == [(2, 3, 99, 98, None), (4, 5, 99, 98.5, True), (5, 6, 98.5, 105, None)] and [(x["a"], x["b"], R(x["p0"])) for x in r_xo0["rects"]] == [(2, 3, 99), (5, 6, 98.5)],
+        str([(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_xo["rects"]]) + " | plain " + str([(x["a"], x["b"], R(x["p0"])) for x in r_xo0["rects"]]))
+    # THE BREAK ORDER TOO (after a loss, enter only on a break; 10 %, no stop): in at 99 on bar 2, out at 89.55 on bar 4 (the high 99.5 confirmed) - a loss: the break order rests at 99.5. Bar 6 confirms the low 89 at 97.9 - refused (under
+    # 99.5), its high 99 short of the level. Bar 7 OPENS at 101 through 99.5 - the break fills at 101 - and falls to 88.5, confirming the bar-6 high 99 (level 89.1): out at 89.1 the same day, why signal. Then, on a second tape, the
+    # refused turn's OWN bar runs on to the level: bar 6 (o 96, h 100.5, c 100) confirms the low at 97.9 - refused - and reaches 99.5: the break fills at 99.5 on that bar, not the next
+    bo_ = [{"h": v, "l": v, "c": v} for v in [100, 90, 99.5, 95, 89, 92, 99]] + [{"o": 101, "h": 102, "l": 88, "c": 88.5}, {"h": 86, "l": 86, "c": 86}]
+    r_bo = _swing_family("swturnalb", [10], bo_)
+    bo2 = [{"h": v, "l": v, "c": v} for v in [100, 90, 99.5, 95, 89, 92]] + [{"o": 96, "h": 100.5, "l": 95, "c": 100}, {"h": 104, "l": 104, "c": 104}]
+    r_bo2 = _swing_family("swturnalb", [10], bo2)
+    chk("a pending break order the bar opens through fills at the open even though that bar's close confirms the down-turn: the break at 101 on bar 7, out at the turn's 89.1 the same day; and a refused turn whose own bar runs on to the break level fills the break there, on that bar (99.5 on bar 6)",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_bo["rects"]] == [(2, 4, 99, 89.55, "signal", None), (7, 7, 101, 89.1, "signal", True)] and r_bo["meta"]["albBreaks"] == 1
+        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_bo2["rects"]] == [(2, 4, 99, 89.55, "signal", None), (6, 7, 99.5, 104, "open", True)] and r_bo2["meta"]["albSkipped"] == 1,
+        str(r_bo["rects"]) + " | " + str(r_bo2["rects"]))
     rl_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 120, "c": 121}, {"o": 119, "h": 119.5, "l": 112, "c": 112.5}, {"o": 118, "h": 123, "l": 117, "c": 122}]
     r_rl = _swing_family("swbreakfixedpctre", [10, 0.5], rl_)
     chk("the leg rule on the re-entry: stopped on bar 6, the high confirmed on bar 7 - the resting entry lives through bar 7 and is cancelled from bar 8; bar 8 comes back through the resting buy (121, the buy price - the stricter of the two) and does not re-enter",
@@ -3062,7 +3096,7 @@ def _selftest():
         [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_al0["rects"]] == [(3, 4, 99, 96, "stop"), (7, 10, 96.8, 106, "open")]
         and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_al["rects"]] == [(3, 4, 99, 96, "stop", None), (9, 10, 102, 106, "open", True)]
         and [(m["t"], m["note"], R(m["lvl"])) for m in r_al["marks"] if m.get("hollow")] == [(7, "skipped: after a loss, waiting for a break", 99.5)]
-        and [R(v) if v is not None else None for v in r_al["cols"]["wait"]] == [None, None, None, None, None, 100, None, None, 99.5, 99.5, None] and r_al["meta"]["albSkipped"] == 1 and r_al["meta"]["albBreaks"] == 1
+        and [R(v) if v is not None else None for v in r_al["cols"]["wait"]] == [None, None, None, None, None, 100, 100, 99.5, 99.5, 99.5, None] and r_al["meta"]["albSkipped"] == 1 and r_al["meta"]["albBreaks"] == 1
         and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_an0["rects"]] == [(3, 6, 99, 89.55, "signal"), (7, 10, 96.8, 106, "open")]
         and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_an["rects"]] == [(3, 6, 99, 89.55, "signal", None), (9, 10, 102, 106, "open", True)] and "stop" not in r_an["cols"]
         and _swing_parse("swbreakwigtrailwigresmesmralb")["alb"] is True and "swingsalb" not in SERIES_FN,
