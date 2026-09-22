@@ -382,6 +382,28 @@ class RANGEPCT:
         return (100.0 * self.sm / len(self.q)) if len(self.q) >= 5 else None
 
 
+class DVOL:
+    """THE MONEY TRADED PER DAY over the last n bars, in millions of dollars: the mean of volume (served in millions of shares,
+    the dataset's unit) x the bar's VWAP (the close when a bar has none); a bar with no volume is skipped, not counted as zero. (NBIS: the dollar volume steps
+    up and the turn's trades pay from there): the building block - "$ volume 21 / $ volume 63" and "/ lifetime" are ratio
+    indicators over it, the same shape as the range ratios."""
+    def __init__(self, n):
+        self.n, self.q, self.sm = max(1, n), [], 0.0
+
+    def copy(self):
+        o = DVOL(self.n); o.q, o.sm = list(self.q), self.sm; return o
+
+    def step(self, bar):
+        v = bar.get("v")
+        if v is not None:
+            px = bar.get("vw") if bar.get("vw") is not None else bar.get("c")
+            if px is not None:
+                d = v * px; self.q.append(d); self.sm += d
+        while len(self.q) > self.n:
+            self.sm -= self.q.pop(0)
+        return (self.sm / len(self.q)) if len(self.q) >= 5 else None
+
+
 class WIGGLE:
     """THE STOCK'S OWN WIGGLE as a chip, in percent of the price: the running median of true range / close over the whole history
     so far - the x wiggle swing unit (_wiggle_pct, the same numbers bar for bar - a rig holds them equal). No parameter."""
@@ -2223,6 +2245,7 @@ REGISTRY = {
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "chop":  (lambda ps: CHOP(int(ps[0])), "bar", None),
     "rangepct": (lambda ps: RANGEPCT(int(ps[0])), "bar", None),
+    "dvol":  (lambda ps: DVOL(int(ps[0])), "bar", None),
     "wiggle": (lambda ps: WIGGLE(), "bar", None),
     "cmf":   (lambda ps: CMF(int(ps[0])), "bar", None),
     "cmffine": (lambda ps: CMFFINE(int(ps[0])), "bar", None),
@@ -2741,6 +2764,17 @@ def _selftest():
     same_ = lambda got, want: all((g is None and w is None) or (g is not None and w is not None and abs(g - 100.0 * w) < 1e-9) for g, w in zip(got, want))
     chk("range %: the chip is the x ATR unit's own arithmetic with the window a parameter - equal to _trail_atr_pct bar for bar at 21 and at 63, on a tape with a missing bar and a closes-only bar; in percent",
         same_(_run("rangepct:21b", rtape), _trail_atr_pct(rH, rL, rC, win=21)) and same_(_run("rangepct:63b", rtape), _trail_atr_pct(rH, rL, rC, win=63)) and _run("rangepct:21b", rtape)[3] is None and _run("rangepct:21b", rtape)[4] is not None)
+    # $ VOLUME: the mean of v x vwap over the window in $M; a bar with no volume is skipped (the value carries), a bar without a vwap uses its close; None until five are in
+    dtape = [{"c": 10.0 + i, "v": 1000.0 * (i + 1), "vw": 10.0 + i + 0.5} for i in range(30)]
+    dtape[7] = {"c": 17.0, "v": None, "vw": 17.5}; dtape[12] = {"c": 22.0, "v": 13000.0}
+    dv_ = [((b["v"] * (b["vw"] if b.get("vw") is not None else b["c"])) if b.get("v") is not None else None) for b in dtape]
+    def dwant(i, n):
+        vals = [x for x in dv_[:i + 1] if x is not None][-n:]
+        return (sum(vals) / len(vals)) if len(vals) >= 5 else None
+    got_d = _run("dvol:5b", dtape); want_d = [dwant(i, 5) for i in range(30)]
+    chk("$ volume: the mean of the last n bars' volume (millions of shares) x vwap = $M - a bar with no volume is skipped (the value carries), a bar without a vwap uses its close (bar 12: 13,000 x 22), None until five are in",
+        all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w)))) for g, w in zip(got_d, want_d)) and got_d[3] is None and got_d[4] is not None and got_d[7] == got_d[6] and abs(got_d[12] * 5 - (9000 * 18.5 + 10000 * 19.5 + 11000 * 20.5 + 12000 * 21.5 + 13000 * 22.0)) < 1e-6,
+        str([None if g is None else round(g, 6) for g in got_d[:14]]))
     chk("wiggle: the chip is the x wiggle unit - equal to _wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
         same_(_run("wiggle:b", rtape), _wiggle_pct(rH, rL, rC)) and _run("wiggle:b", rtape)[18] is None and _run("wiggle:b", rtape)[20] is not None and _run("wiggle:b", rtape)[77] == _run("wiggle:b", rtape)[76])
     chk("the ratio of two chips: A / B bar by bar, None where either side is unknown or B is 0; an operand may name a column",
