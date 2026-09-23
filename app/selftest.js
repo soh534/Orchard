@@ -2311,6 +2311,31 @@
     finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "$ volume: the mean day's dollar volume over a window, in $M, served equal to the candles' own; a ratio can read it", note);
   });
+  await step("beta vs SPY: an indicator of cov / var over a window of daily returns; opens at 252 with a window box; served equal to a hand regression over the two candle series; a ratio can read it", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indType").value = "beta"; $("indType").dispatchEvent(new Event("change"));
+      const opens252 = $("indPeriod").value === "252" && $("indPeriodLbl").textContent === "window" && $("indUnit").style.display !== "none";
+      $("indUnit").value = "b"; $("indAdd").click(); const d = activeInds[activeInds.length - 1];
+      $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change"));
+      const listed = [...$("indRatA").options].some(o => o.value === String(d.id));
+      const spec = indSpec(d, 0, 10);
+      const [r, c, m] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), fetch("/candles?ticker=SPY&res=1D").then(x => x.json())]);
+      const k = c.candles, t = k.length - 1, spy = new Map(m.candles.map(x => [x.date, x.c]));
+      const pairs = [];                                          // the hand regression: the last 252 return pairs by date
+      for (let i = t; i >= 1 && pairs.length < 252; i--) { const a = spy.get(k[i].date), b = spy.get(k[i - 1].date); if (k[i].c != null && k[i - 1].c != null && a != null && b != null) { pairs.push([k[i].c / k[i - 1].c - 1, a / b - 1]); } }
+      const n = pairs.length, mi = pairs.reduce((s, p) => s + p[0], 0) / n, mm = pairs.reduce((s, p) => s + p[1], 0) / n;
+      const want = pairs.reduce((s, p) => s + (p[0] - mi) * (p[1] - mm), 0) / pairs.reduce((s, p) => s + (p[1] - mm) * (p[1] - mm), 0);
+      const a = r.cols[spec];
+      const math = a[t] != null && Math.abs(a[t] - want) < 1e-6 && a[10] == null && a[t] > 0.3 && a[t] < 3;   // AAPL's beta is a sane number, equal to the regression to 1e-6
+      const labels = indLabel(d) === "beta 252" && spec === "beta:252b";
+      ok = opens252 && listed && math && labels;
+      note = "opens at 252 with a window box=" + opens252 + ", the ratio pickers list it=" + listed + " | AAPL last bar: beta 252 = " + (a[t] == null ? "null" : a[t].toFixed(4)) + " vs the hand regression " + want.toFixed(4) + " over " + n + " pairs; math=" + math + " labels=" + labels;
+    } catch (e) { note = "ERR " + e.message; }
+    finally { activeInds.splice(n0); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "beta vs SPY: cov / var over a window of daily returns, served equal to a hand regression over the two candle series; a ratio can read it", note);
+  });
   await step("memo after a loss: a checkbox for swing turn only (not for swing break); the spec ends in memo and the chip says so; on the served chart every memo entry sits at a confirmed low times one plus the average of the legs since the loss, every trade after a loss is a memo entry or none, and a win returns the reader to plain turns", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, memoWas = $("indMemo").checked;
     let ok = false, note = "";

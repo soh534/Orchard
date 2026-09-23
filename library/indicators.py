@@ -2044,6 +2044,39 @@ class IMPACT:
         return {"impact": imp, "depth": (1.0 / abs(imp)) if imp else None}
 
 
+class BETA:
+    """BETA vs the benchmark over the last n returns: cov(r, m) / var(m) with r = c / prev c - 1 and m the
+    benchmark's same-bar return (bench_c, attached by _with_bench) - the slope of the least-squares line of r on m, the industry's
+    number (against the S&P 500; the window and bar are the spec's). Defined once 20 pairs are in, over the last n (partial
+    until full); a bar missing either side adds no pair and CARRIES the value - unknown is not zero."""
+    def __init__(self, n):
+        self.n = max(2, n); self.pc = self.pb = None
+        self.win, self.sI, self.sM, self.sIM, self.sMM, self.out = [], 0.0, 0.0, 0.0, 0.0, None
+
+    def copy(self):
+        o = BETA(self.n); o.pc, o.pb, o.out = self.pc, self.pb, self.out
+        o.win, o.sI, o.sM, o.sIM, o.sMM = list(self.win), self.sI, self.sM, self.sIM, self.sMM; return o
+
+    def step(self, bar):
+        c, bc = bar.get("c"), bar.get("bench_c")
+        ri = (c / self.pc - 1) if (c is not None and self.pc not in (None, 0)) else None
+        rm = (bc / self.pb - 1) if (bc is not None and self.pb not in (None, 0)) else None
+        if c is not None:
+            self.pc = c
+        if bc is not None:
+            self.pb = bc
+        if ri is None or rm is None:
+            return self.out
+        self.win.append((ri, rm)); self.sI += ri; self.sM += rm; self.sIM += ri * rm; self.sMM += rm * rm
+        while len(self.win) > self.n:
+            a, b = self.win.pop(0); self.sI -= a; self.sM -= b; self.sIM -= a * b; self.sMM -= b * b
+        k = len(self.win)
+        if k >= 20:
+            var = self.sMM - self.sM * self.sM / k
+            self.out = ((self.sIM - self.sI * self.sM / k) / var) if var > 0 else self.out
+        return self.out
+
+
 class RESID:
     """The residual index of the stock vs its benchmark (the browser's residBars): per bar ri = c/prev_c−1,
     rm = bench_c/prev_bench−1; ratio mode (n = 0, geo): idx *= (1+ri)/(1+rm)^β — telescopes to the true
@@ -2232,7 +2265,7 @@ class NVWAP:
 
 
 # residual-family spec -> (which benchmark closes to attach as bench_c / bench2_c)
-BENCH_NEEDS = {"rspy": ("spy", None), "rbeta": ("spy", None), "rsec": ("sec", None), "rsub": ("sub", None),
+BENCH_NEEDS = {"beta": ("spy", None), "rspy": ("spy", None), "rbeta": ("spy", None), "rsec": ("sec", None), "rsub": ("sub", None),
                "secavg": ("sec", None), "subavg": ("sub", None), "secspy": ("sec", "spy"), "subsec": ("sub", "sec")}
 
 
@@ -2268,6 +2301,7 @@ REGISTRY = {
     "poly":  (lambda ps: POLY(int(ps[0])), "c", None),
     "vwema": (lambda ps: VWEMA(int(ps[0])), "bar", None),
     "nvwap": (lambda ps: NVWAP(), "bar", None),
+    "beta":  (lambda ps: BETA(int(ps[0])), "bar", None),
     "rspy":  (lambda ps: RESID("rspy", int(ps[0]) if ps else 0), "bar", None),     # rspy:0b = ratio, rspy:21b = rolling 21-bar %
     "rbeta": (lambda ps: RESID("rbeta", int(ps[0]) if ps else 0), "bar", None),
     "rsec":  (lambda ps: RESID("rsec", int(ps[0]) if ps else 0), "bar", None),
@@ -3314,6 +3348,29 @@ def _selftest():
     chk("~d chain: first and second differences", d1 == [None, 3, 5] and d2 == [None, None, 2])
     # residual family: stock doubles while the bench halves over 2 bars -> geometric ratio 4.0 exactly (the arithmetic form would say 2.5)
     rb = [{"c": 100, "bench_c": 100}, {"c": 141.4213562373095, "bench_c": 70.71067811865476}, {"c": 200, "bench_c": 50}]
+    mk_ = [100.0]
+    for k_ in range(30):
+        mk_.append(mk_[-1] * (1 + (0.01 if k_ % 3 else -0.015) * (1 + 0.1 * (k_ % 4))))
+    bt2 = [{"c": 50.0 * (1 + 2 * (m_ / 100.0 - 1)), "bench_c": m_} for m_ in mk_]       # the stock's level = 50 x (1 + 2 x the market's cumulative move): its returns lean on the market's with a slope near 2 - the rig checks the machine against the hand regression, not against a round number
+    def hand_beta(bars, n):
+        pairs = []
+        for i in range(1, len(bars)):
+            pairs.append((bars[i]["c"] / bars[i - 1]["c"] - 1, bars[i]["bench_c"] / bars[i - 1]["bench_c"] - 1))
+        out = []
+        for i in range(len(bars)):
+            w = pairs[max(0, i - n):i]
+            if len(w) < 20:
+                out.append(None); continue
+            k = len(w); mi = sum(a for a, _ in w) / k; mm = sum(b for _, b in w) / k
+            cov = sum((a - mi) * (b - mm) for a, b in w) / k; var = sum((b - mm) ** 2 for _, b in w) / k
+            out.append(cov / var)
+        return out
+    got_b = _run("beta:25b", bt2); want_b = hand_beta(bt2, 25)
+    same_b = all((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9) for g, w in zip(got_b, want_b))
+    bt3 = [dict(b) for b in bt2]; bt3[24] = {"c": bt2[24]["c"]}                        # bar 24 has no benchmark: no pair; the value carries, and the next bar's pair spans the gap
+    got_b3 = _run("beta:25b", bt3)
+    chk("beta: cov / var over the last n return pairs equals the hand regression bar for bar (partial window from 20 pairs), None before 20 pairs; a bar without the benchmark carries the value",
+        same_b and got_b[19] is None and got_b[20] is not None and got_b3[24] == got_b3[23] and got_b3[25] is not None, str([None if g is None else round(g, 4) for g in got_b[18:26]]) + " vs " + str([None if w is None else round(w, 4) for w in want_b[18:26]]))
     v = _run("rspy:0b", rb);   chk("rspy ratio telescopes to (A_end/A_start)/(B_end/B_start) = 4.0", v[0] is None and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("rspy:1b", rb);   chk("rspy roll 1 = the 1-bar % change of the ARITHMETIC excess index (needs two index values: bar 2 = +70.71%)", v[1] is None and abs(v[2] - ((1 + (200/141.4213562373095 - 1) - (50/70.71067811865476 - 1)) - 1) * 100) < 1e-9, str(v))
     v = _run("rsec:0b", [{"c": 100, "bench_r": None}, {"c": 110, "bench_r": None}, {"c": 121, "bench_r": 0.10}])
