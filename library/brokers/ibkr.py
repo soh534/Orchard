@@ -1,8 +1,14 @@
 # -*- coding: utf-8 -*-
-"""THE IBKR BROKER (modes ibkr-paper and ibkr-live): the same orders the sim fills, placed for real through IBKR's Web API over
-Self-Service OAuth (ibind, headless - the path the Portfolio tab already uses), the fills read back from the account. The mode is
-the config: `.local/ibkr/paper.json` (a consumer registered under the paper login) or `.local/ibkr/config.json` (the live
-login with trading rights); the account is the one that consumer sees (a paper account's number starts with DU).
+"""THE IBKR BROKER (modes ibkr-paper and ibkr-live): the same orders the sim fills, placed for real through IBKR's Web API, the
+fills read back from the account. Two ways in, one code path (ibind either way):
+  - Self-Service OAuth (headless, the Portfolio tab's path): `.local/ibkr/config.json` with the consumer key and tokens - the LIVE
+    login (IBKR offers the self-service console to live logins only; the paper login is sent to an "institutional clients" page,
+    found 2026-09-25)
+  - the CLIENT PORTAL GATEWAY (IBKR's Java program on the trader's machine, logged into ONCE in a browser at https://localhost:5000
+    as the paper user): `.local/ibkr/paper.json` = {"gateway": true, "port": 5000}. The session lives up to 24 h (it resets at
+    midnight New York) and needs /tickle; a session that is connected but no longer authenticated is re-initialised here
+    (iserver/auth/ssodh/init); a gateway with nobody logged in is a loud error, never a guess.
+The account is the one the session sees (a paper account's number starts with DU).
 
 What goes to IBKR each evening, per name (books.Order -> ibind.OrderRequest):
   a BUY STP at the level, GTC, with its children attached by parentId: a TRAIL (trailingType "%", the wiggle distance), a STP
@@ -70,15 +76,26 @@ class Ibkr(Broker):
     def client(self):
         if self._client is None:
             from ibind import IbkrClient
-            from ibind.oauth.oauth1a import OAuth1aConfig
             cfg = json.loads(self.cfg_path.read_text(encoding="utf-8"))
-            if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
-                raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
-            oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
-                               dh_prime=(IBKR_DIR / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(IBKR_DIR / "private_encryption.pem"),
-                               signature_key_fp=str(IBKR_DIR / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
-            self._client = IbkrClient(use_oauth=True, oauth_config=oc)
-            self._client.start_tickler()
+            if cfg.get("gateway"):                               # the Client Portal Gateway on this machine, logged into in a browser as the paper user
+                self._client = IbkrClient(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
+                st = self._client.authentication_status().data or {}
+                if not st.get("authenticated"):
+                    if st.get("connected"):
+                        self._client.initialize_brokerage_session()   # connected but the brokerage session lapsed (IBKR's nightly reset): re-initialised, as the FAQ says
+                        st = self._client.authentication_status().data or {}
+                    if not st.get("authenticated"):
+                        raise RuntimeError("the Client Portal Gateway on port %s has nobody logged in: open https://localhost:%s in a browser and log in as the paper user" % (cfg.get("port", 5000), cfg.get("port", 5000)))
+                self._client.start_tickler()
+            else:
+                from ibind.oauth.oauth1a import OAuth1aConfig
+                if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
+                    raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
+                oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
+                                   dh_prime=(IBKR_DIR / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(IBKR_DIR / "private_encryption.pem"),
+                                   signature_key_fp=str(IBKR_DIR / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
+                self._client = IbkrClient(use_oauth=True, oauth_config=oc)
+                self._client.start_tickler()
         if self.account is None:
             accts = self._client.receive_brokerage_accounts().data       # /iserver needs this first in a session (the 2026-07-13 quirk)
             ids = accts.get("accounts") if isinstance(accts, dict) else accts
