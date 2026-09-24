@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""THE LEDGER (the Books foundation, 2026-09-24): one append-only JSON-lines file per book, the only thing that crosses a process
+line. Every record carries the exchange date it belongs to and a kind:
+
+  orders  {"t", "kind": "orders", "from": the close it was computed at, "orders": [...]}   written BEFORE the day exists
+  fill    {"t", "kind": "fill", "ticker", "side", "price", "qty", "why", "coid"}           what the broker reported
+  pick    {"t", "kind": "pick", "names": [...]}                                            the list in force from this close
+  cmd     {"t", "kind": "cmd", "cmd": pause | resume | remove}                              a command the trader acted on
+  halt    {"t", "kind": "halt", "reason"}                                                   the risk stage's refusal / the ladder's end
+  done    {"t", "kind": "done"}                                                             the book completed this exchange date
+
+replay(records) rebuilds the BookState from the lines alone; the snapshot is a convenience rebuilt from the ledger and CHECKED
+against it on every start - anything that cannot be rebuilt from the ledger does not exist. Appends are flushed and fsynced;
+the snapshot is written atomically (tmp + replace, the factstore's contract)."""
+import json
+import os
+from pathlib import Path
+
+from books import BookState, Position
+
+try:
+    from factstore import _replace
+except Exception:                                                # the rig runs without the store's module on the path
+    _replace = os.replace
+
+
+def state_dir(root, name):
+    d = Path(root) / name
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def append(root, name, rec):
+    """Append one record to the book's ledger, durably: the line is flushed and fsynced before this returns. A record needs a
+    date and a kind; the date must not go backwards."""
+    if "t" not in rec or "kind" not in rec:
+        raise ValueError("a ledger record carries t and kind: %r" % rec)
+    d = state_dir(root, name); p = d / "ledger.jsonl"
+    last = None
+    if p.exists():
+        for r in read(root, name):
+            last = r["t"]
+    if last is not None and rec["t"] < last:
+        raise ValueError("ledger %s: a record for %s after %s" % (name, rec["t"], last))
+    line = json.dumps(rec, separators=(",", ":"), sort_keys=True)
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(line + "\n"); f.flush(); os.fsync(f.fileno())
+
+
+def read(root, name):
+    p = Path(root) / name / "ledger.jsonl"
+    if not p.exists():
+        return []
+    out = []
+    with open(p, encoding="utf-8") as f:
+        for ln in f:
+            ln = ln.strip()
+            if ln:
+                out.append(json.loads(ln))
+    return out
+
+
+def replay(name, capital, records):
+    """The BookState from the ledger alone: fills move cash and positions, picks set the list, commands and halts set the status,
+    done marks the last completed date. A fill that contradicts the state (a sell of what is not held, a buy of what is) is a
+    corrupt ledger and raises - it is never smoothed over."""
+    st = BookState(name=name, cash=float(capital))
+    for r in records:
+        k = r["kind"]
+        if k == "fill":
+            tk, q, px = r["ticker"], int(r["qty"]), float(r["price"])
+            if r["side"] == "BUY":
+                if tk in st.positions:
+                    raise ValueError("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
+                st.positions[tk] = Position(tk, q, px, r["t"], r.get("why", "turn")); st.cash -= q * px
+            elif r["side"] == "SELL":
+                if tk not in st.positions or st.positions[tk].qty != q:
+                    raise ValueError("ledger %s: a sell of %d %s against %s (%s)" % (name, q, tk, st.positions.get(tk), r["t"]))
+                del st.positions[tk]; st.cash += q * px
+            else:
+                raise ValueError("ledger %s: a fill with side %r" % (name, r["side"]))
+        elif k == "pick":
+            st.names = list(r["names"]); st.picked_on = r["t"]
+        elif k == "cmd":
+            if r["cmd"] == "pause":
+                st.status = "paused"
+            elif r["cmd"] == "resume":
+                st.status = "running"; st.reason = ""
+            elif r["cmd"] == "remove":
+                st.status = "removed"
+            else:
+                raise ValueError("ledger %s: command %r" % (name, r["cmd"]))
+        elif k == "halt":
+            st.status = "halted"; st.reason = r.get("reason", "")
+        elif k == "done":
+            st.last_t = r["t"]
+        elif k == "orders":
+            pass
+        else:
+            raise ValueError("ledger %s: record kind %r" % (name, k))
+    return st
+
+
+def snapshot(root, name, st):
+    """Write the state atomically beside the ledger."""
+    d = state_dir(root, name); tmp = d / "state.json.tmp"; dest = d / "state.json"
+    from dataclasses import asdict
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(asdict(st), f, indent=1, sort_keys=True)
+    _replace(str(tmp), str(dest))
+
+
+def load_state(root, name, capital):
+    """The state on start: the ledger replayed, CHECKED against the snapshot if one exists (a disagreement is raised, never
+    resolved silently)."""
+    st = replay(name, capital, read(root, name))
+    p = Path(root) / name / "state.json"
+    if p.exists():
+        from dataclasses import asdict
+        with open(p, encoding="utf-8") as f:
+            snap = json.load(f)
+        if snap != asdict(st):
+            raise ValueError("book %s: the snapshot disagrees with the ledger's replay - stop and look" % name)
+    return st
+
+
+def _selftest():
+    import tempfile
+    ok = True
+    def chk(nm, cond, note=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(("PASS " if cond else "FAIL "), nm, note)
+    root = tempfile.mkdtemp(prefix="orchard-ledger-")
+    recs = [{"t": "2026-09-24", "kind": "pick", "names": ["SPHB"]},
+            {"t": "2026-09-24", "kind": "orders", "from": "2026-09-24", "orders": [{"ticker": "SPHB", "side": "BUY", "type": "STP", "level": 153.2, "qty": 650, "why": "turn"}]},
+            {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 153.2, "qty": 650, "why": "turn", "coid": "a"},
+            {"t": "2026-09-25", "kind": "done"},
+            {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 650, "why": "trail", "coid": "b"},
+            {"t": "2026-09-26", "kind": "cmd", "cmd": "pause"},
+            {"t": "2026-09-26", "kind": "done"}]
+    for r in recs:
+        append(root, "sphb", r)
+    st = replay("sphb", 100000, read(root, "sphb"))
+    chk("replay: the pick sets the list, the buy takes cash and opens the position, the sell returns it and closes, the command pauses, done marks the date",
+        st.names == ["SPHB"] and st.positions == {} and abs(st.cash - (100000 - 650 * 153.2 + 650 * 155.0)) < 1e-6 and st.status == "paused" and st.last_t == "2026-09-26" and st.picked_on == "2026-09-24", str(st))
+    st2 = replay("sphb", 100000, read(root, "sphb"))
+    chk("replay is deterministic", st == st2)
+    snapshot(root, "sphb", st)
+    chk("the snapshot equals its replay and load_state accepts it", load_state(root, "sphb", 100000) == st)
+    p = Path(root) / "sphb" / "state.json"
+    s_ = json.load(open(p, encoding="utf-8")); s_["cash"] += 1; json.dump(s_, open(p, "w", encoding="utf-8"))
+    try:
+        load_state(root, "sphb", 100000); chk("a snapshot that disagrees with the ledger is refused", False)
+    except ValueError:
+        chk("a snapshot that disagrees with the ledger is refused", True)
+    try:
+        append(root, "sphb", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
+    except ValueError:
+        chk("a record dated before the last is refused", True)
+    try:
+        replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 1, "qty": 1, "why": "trail"}]); chk("a sell of what is not held is a corrupt ledger", False)
+    except ValueError:
+        chk("a sell of what is not held is a corrupt ledger", True)
+    try:
+        append(root, "sphb", {"kind": "done"}); chk("a record without a date is refused", False)
+    except ValueError:
+        chk("a record without a date is refused", True)
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(0 if _selftest() else 1)
