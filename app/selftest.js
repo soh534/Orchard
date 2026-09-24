@@ -2287,6 +2287,23 @@
     log(ok, "Bollinger bands: choosing it sets the window to 20 and conjures the sigma box at 2; the chip reads Bollinger 20 · 2σ; the server's bands equal the mean of the last 20 closes +- 2 population sd", note);
   });
 
+  await step("bar-lock holds against the period buttons: locked on 15-minute bars, pressing 1M changes only the span; unlocked, the same press returns the bar size to auto", async () => {
+    const was = { ...view }, lockWas = barLock; let ok = false, note = "";
+    try {
+      const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "1M");
+      setView({ anchor: "live", span: 5, res: "15m" });
+      barLock = true; $("barLockBtn").classList.add("on");
+      btn.click();
+      const held = _resolveRes(view) === "15m" && view.span === +btn.dataset.d;
+      barLock = false; $("barLockBtn").classList.remove("on");
+      btn.click();
+      const freed = view.res === "auto";
+      ok = held && freed;
+      note = "locked: bar stays 15m=" + held + " (res " + _resolveRes(view) + ", span " + view.span + ") · unlocked: back to auto=" + freed;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); setView(was); }
+    log(ok, "bar-lock holds against the period buttons: locked, a period changes only the span; unlocked, the bar size returns to auto", note);
+  });
   await step("$ volume: the mean day's dollar volume over a window, in $M; opens at 21 with a window box; served equal to the candles' own v x vwap; a ratio can read it", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
