@@ -20,7 +20,8 @@ start are errors with the next step in them.
 
   python app/gateway.py --ensure      everything above, then the status
   python app/gateway.py --status
-  python app/gateway.py --set-login   type the paper username and password once (stored in .local/ibkr/paper_login.json)
+  python app/gateway.py --set-login   type the paper username and password once (stored in .local/ibkr/paper_login.json);
+                                      writes the adapter's paper config (.local/ibkr/paper.json: this gateway, port 5000) if absent
 """
 import glob
 import json
@@ -157,6 +158,10 @@ def set_login():
     u = input("paper username: ").strip(); p = getpass.getpass("paper password: ")
     LOGIN_FILE.write_text(json.dumps({"username": u, "password": p}), encoding="utf-8")
     print("stored in", LOGIN_FILE)
+    pj = IBKR / "paper.json"                                     # the adapter's per-machine config: this gateway, this port (a fresh machine had none - desktop 2026-09-25)
+    if not pj.exists():
+        pj.write_text(json.dumps({"gateway": True, "port": 5000}) + "\n", encoding="utf-8")
+        print("paper config written:", pj)
 
 
 def login(log=print):
