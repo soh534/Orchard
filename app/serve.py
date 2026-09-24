@@ -126,7 +126,14 @@ def _books_view():
                     "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
                     "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
-    return {"books": out, "root": str(_books_root())}
+    gw = None
+    if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out):   # the gateway's state beside the IBKR books: up, and logged in or not
+        try:
+            sys.path.insert(0, str(HERE)); import gateway as _gw
+            gw = {"up": _gw.is_up(), **_gw.status()}
+        except Exception as ex:
+            gw = {"up": False, "error": str(ex)[:120]}
+    return {"books": out, "root": str(_books_root()), "gateway": gw}
 
 
 def _books_cmd(name, cmd):

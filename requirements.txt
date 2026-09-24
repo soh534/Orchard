@@ -29,6 +29,7 @@ pandas==3.0.3
 peewee==4.0.7
 pillow==12.2.0
 platformdirs==4.10.0
+playwright==1.63.0
 protobuf==7.35.1
 pyarrow==24.0.0
 pycparser==3.0
@@ -44,10 +45,10 @@ setuptools==84.0.0
 six==1.17.0
 soupsieve==2.8.4
 sympy==1.14.0
+torch
 typing_extensions==4.15.0
 tzdata==2025.3
 urllib3==2.7.0
 websocket-client==1.9.0
 websockets==16.0
 yfinance==1.4.1
-torch

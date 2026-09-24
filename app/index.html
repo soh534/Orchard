@@ -4488,7 +4488,7 @@ function renderBooksPanel() {
   if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">reading the books…</div>`; return; }
   if (d.error) { el.innerHTML = `<div style="padding:10px;color:#f0455a">${d.error}</div>`; return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:#6b7480">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
-  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · state under " + d.root;
+  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · state under " + d.root + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "");
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: "#22d3ee", "ibkr-paper": "#e0a52e", "ibkr-live": "#f0455a" };
