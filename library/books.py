@@ -1,0 +1,271 @@
+# -*- coding: utf-8 -*-
+"""THE BOOKS FOUNDATION: a BOOK is a rule on a list with a capital and a mode - the field's five stages as five
+small functions, each pure, each rigged on its own:
+
+  universe   (the book, a date, a names-provider)     -> the names the rule runs on today (a constant list, or a rule as of the date)
+  alpha      (the rule, one name's bars)               -> its resting orders for the next bar   (indicators.orders_after - the flagship as itself)
+  allocation (the book, its state, a buy at a level)   -> whole shares for the slot
+  risk       (the book, its state, the orders)         -> the orders, or a halt
+  execution                                            -> library/brokers: sim | ibkr-paper | ibkr-live (the mode)
+
+The DEFINITIONS live in git (books/<name>.json, validated here, unknown keys refused); the mutable STATE lives under
+.local/state/books/<name>/ as an append-only ledger and its snapshot (library/ledger.py). Nothing here does I/O beyond reading a
+definition; the trader (app/trader.py) is the only caller with a clock and a broker. The records below are the vocabulary every
+layer speaks; they serialise as plain dicts (the ledger is JSON lines)."""
+import json
+import os
+from dataclasses import dataclass, field, asdict
+
+MODES = ("sim", "ibkr-paper", "ibkr-live")
+REPICK = ("never", "quarterly", "yearly")
+BOOK_KEYS = {"name", "rule", "list", "slots", "capital", "mode", "repick"}
+LIST_KEYS_NAMES = {"names"}
+LIST_KEYS_RULE = {"rule", "universe", "top", "window"}
+
+
+@dataclass
+class Book:
+    """A book's definition - the git side. `rule`: the reader's spec (swturnwigtrailwigre:2,0.5b); `list`: {"names": [...]} or
+    {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}; `slots`: the most positions held at once, each a slice;
+    `capital`: the paper (or live) capital the slices are cut from; `mode`: sim | ibkr-paper | ibkr-live; `repick`: when a rule
+    list is re-picked."""
+    name: str
+    rule: str
+    list: dict
+    slots: int
+    capital: float
+    mode: str = "sim"
+    repick: str = "never"
+
+
+@dataclass
+class Order:
+    """One resting order as the trader places it: the alpha's order (side / type / level / pct / floor / why / children) with the
+    book's ticker and quantity on it, and a client id the broker echoes back."""
+    ticker: str
+    side: str
+    type: str
+    level: float | None
+    qty: int
+    why: str
+    pct: float | None = None
+    floor: float | None = None
+    children: list = field(default_factory=list)
+    coid: str = ""
+
+
+@dataclass
+class Fill:
+    """What the broker reports happened: the exchange date, the name, the side, the price and quantity, the order's why."""
+    t: str
+    ticker: str
+    side: str
+    price: float
+    qty: int
+    why: str
+    coid: str = ""
+
+
+@dataclass
+class Position:
+    ticker: str
+    qty: int
+    entry: float
+    t: str                                                    # the exchange date of the fill that opened it
+    why: str = "turn"
+
+
+@dataclass
+class BookState:
+    """The mutable side, rebuilt from the ledger (ledger.replay) and checked against its snapshot on every start."""
+    name: str
+    cash: float
+    positions: dict = field(default_factory=dict)             # ticker -> Position
+    names: list = field(default_factory=list)                 # the list in force
+    picked_on: str | None = None
+    status: str = "running"                                   # running | paused | halted | removed
+    reason: str = ""
+    last_t: str | None = None                                 # the last exchange date the book completed
+
+
+def validate(d):
+    """A definition dict -> Book, loudly: unknown keys, a bad mode, a rule the alpha refuses, a list of neither shape."""
+    if not isinstance(d, dict):
+        raise ValueError("a book is an object")
+    extra = set(d) - BOOK_KEYS
+    if extra:
+        raise ValueError("book %r: unknown keys %s" % (d.get("name"), sorted(extra)))
+    missing = {"name", "rule", "list", "slots", "capital"} - set(d)
+    if missing:
+        raise ValueError("book %r: missing %s" % (d.get("name"), sorted(missing)))
+    b = Book(name=str(d["name"]), rule=str(d["rule"]), list=dict(d["list"]), slots=int(d["slots"]), capital=float(d["capital"]), mode=str(d.get("mode", "sim")), repick=str(d.get("repick", "never")))
+    if not b.name or "/" in b.name or "\\" in b.name or b.name.startswith("."):
+        raise ValueError("book name %r: a plain word (it names a folder)" % b.name)
+    if b.mode not in MODES:
+        raise ValueError("book %s: mode %r (one of %s)" % (b.name, b.mode, MODES))
+    if b.repick not in REPICK:
+        raise ValueError("book %s: repick %r (one of %s)" % (b.name, b.repick, REPICK))
+    if b.slots < 1 or b.capital <= 0:
+        raise ValueError("book %s: slots >= 1 and capital > 0" % b.name)
+    keys = set(b.list)
+    if keys == LIST_KEYS_NAMES:
+        if not b.list["names"] or not all(isinstance(x, str) and x for x in b.list["names"]):
+            raise ValueError("book %s: list.names is a non-empty list of tickers" % b.name)
+        if b.repick != "never":
+            raise ValueError("book %s: a constant list is never re-picked" % b.name)
+    elif keys == LIST_KEYS_RULE:
+        if b.list["rule"] != "beta":
+            raise ValueError("book %s: list rule %r (v1 knows: beta)" % (b.name, b.list["rule"]))
+        if int(b.list["top"]) < 1 or int(b.list["window"]) < 30:
+            raise ValueError("book %s: list.top >= 1, list.window >= 30" % b.name)
+        if b.repick == "never":
+            raise ValueError("book %s: a rule list needs a repick cadence" % b.name)
+    else:
+        raise ValueError("book %s: list is {names: [...]} or {rule, universe, top, window}, got %s" % (b.name, sorted(keys)))
+    import indicators as I
+    name, ps, unit = I.parse_spec(b.rule)                     # the alpha must speak it: parse, then orders_after's own refusal on a token v1 does not trade
+    I.orders_after(name, ps, [])
+    return b
+
+
+def load(path):
+    """Every books/*.json under `path` -> [Book], validated; a broken file is a loud error, never a skipped book."""
+    out = []
+    for fn in sorted(os.listdir(path)):
+        if fn.endswith(".json"):
+            with open(os.path.join(path, fn), encoding="utf-8") as f:
+                out.append(validate(json.load(f)))
+    names = [b.name for b in out]
+    if len(set(names)) != len(names):
+        raise ValueError("two books share a name: %s" % sorted(n for n in names if names.count(n) > 1))
+    return out
+
+
+def universe(book, t, names_of=None):
+    """The names the rule runs on as of exchange date `t`. A constant list is itself; a rule list asks `names_of(book.list, t)` -
+    the provider the trader injects (library-side: the beta ranking over the dataset as of that close), so this stays pure."""
+    if "names" in book.list:
+        return list(book.list["names"])
+    if names_of is None:
+        raise ValueError("book %s: a rule list needs a names provider" % book.name)
+    names = list(names_of(book.list, t))
+    if len(names) > int(book.list["top"]):
+        raise ValueError("book %s: the provider gave %d names for top %d" % (book.name, len(names), int(book.list["top"])))
+    return names
+
+
+def is_pick_date(book, t, picked_on):
+    """Does the list get re-picked at the close of `t`? never: only when nothing has been picked yet. quarterly: the first close of
+    a new calendar quarter after the last pick. yearly: the first close of a new year."""
+    if picked_on is None:
+        return True
+    if book.repick == "never":
+        return False
+    y0, m0 = int(picked_on[:4]), int(picked_on[5:7]); y1, m1 = int(t[:4]), int(t[5:7])
+    if book.repick == "yearly":
+        return y1 > y0
+    return (y1, (m1 - 1) // 3) > (y0, (m0 - 1) // 3)
+
+
+def equity(state, marks):
+    """Cash plus every position at its mark (`marks`: ticker -> last close); a position without a mark counts at its entry."""
+    return state.cash + sum(p.qty * marks.get(p.ticker, p.entry) for p in state.positions.values())
+
+
+def allocation(book, state, ticker, level, marks):
+    """Whole shares for a buy at `level`: the slice is the book's CURRENT equity over its slots (gains compound), capped by the cash
+    on hand; zero when every slot is held or the name is already held (no adding to a position)."""
+    if ticker in state.positions or len(state.positions) >= book.slots or level is None or level <= 0:
+        return 0
+    slice_ = equity(state, marks) / book.slots
+    qty = int(min(slice_, state.cash) // level)
+    return max(0, qty)
+
+
+class Halt(Exception):
+    """The risk stage's refusal: the book stops, with the reason; its resting orders at the broker stay, nothing new goes out."""
+
+
+def risk(book, state, orders, marks):
+    """The veto layer over the whole book's orders for the next bar: long only (a sell must have its position, a buy must not);
+    never more than `slots` positions; every buy paid from cash (no leverage); the quantities whole and positive. Returns the
+    orders it lets through; raises Halt on a contradiction that means the state and the orders disagree."""
+    out = []; cash = state.cash; held = set(state.positions); buys = 0
+    for od in orders:
+        if od.qty <= 0 and od.type != "MOO":
+            continue
+        if od.side == "SELL":
+            if od.ticker not in held:
+                raise Halt("a sell for %s with no position" % od.ticker)
+            if od.qty != state.positions[od.ticker].qty:
+                raise Halt("a sell for %s of %d shares against a position of %d" % (od.ticker, od.qty, state.positions[od.ticker].qty))
+        elif od.side == "BUY":
+            if od.ticker in held:
+                raise Halt("a buy for %s while it is held" % od.ticker)
+            if len(held) + buys >= book.slots:
+                continue                                          # no slot free: the buy waits (not a contradiction)
+            cost = od.qty * (od.level or 0)
+            if cost > cash + 1e-9:
+                raise Halt("a buy for %s of %.2f against cash %.2f" % (od.ticker, cost, cash))
+            cash -= cost; buys += 1
+        else:
+            raise Halt("an order that is neither a buy nor a sell: %r" % od.side)
+        out.append(od)
+    return out
+
+
+def to_dict(x):
+    return asdict(x)
+
+
+def _selftest():
+    ok = True
+    def chk(name, cond, note=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(("PASS " if cond else "FAIL "), name, note)
+    good = {"name": "sphb", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
+    b = validate(good)
+    chk("a valid book: the flagship on SPHB, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1)
+    bad = [dict(good, extra=1), dict(good, mode="live"), dict(good, rule="swbreakwig:2b"), dict(good, rule="swturnwigmemo:2b"), dict(good, list={"names": []}),
+           dict(good, list={"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}), dict(good, name="../x"), {k: v for k, v in good.items() if k != "capital"}]
+    refused = 0
+    for d in bad:
+        try:
+            validate(d); print("FAIL accepted", d)
+        except ValueError:
+            refused += 1
+    chk("refused loudly: an unknown key, a bad mode, a break reader, a memo token, an empty list, a rule list with no cadence, a path as a name, a missing capital", refused == len(bad), "%d of %d" % (refused, len(bad)))
+    beta = validate({"name": "beta20", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
+    chk("universe: a constant list is itself; a rule list asks the provider as of the date and refuses more names than top", universe(b, "2026-09-24") == ["SPHB"] and universe(beta, "2026-09-24", lambda L, t: ["A", "B"]) == ["A", "B"])
+    try:
+        universe(beta, "2026-09-24", lambda L, t: ["X"] * 21); chk("too many names refused", False)
+    except ValueError:
+        chk("too many names refused", True)
+    chk("pick dates: nothing picked -> pick; never -> not again; quarterly -> the first close of a new quarter; yearly -> of a new year",
+        is_pick_date(b, "2026-01-05", None) and not is_pick_date(b, "2027-01-05", "2026-01-05") and is_pick_date(beta, "2026-04-01", "2026-03-31") and not is_pick_date(beta, "2026-03-31", "2026-01-02")
+        and is_pick_date(validate(dict(asdict(beta), repick="yearly")), "2027-01-04", "2026-12-31") and not is_pick_date(validate(dict(asdict(beta), repick="yearly")), "2026-12-31", "2026-01-02"))
+    st = BookState(name="beta20", cash=50000.0, positions={"A": Position("A", 100, 200.0, "2026-09-01")})
+    marks = {"A": 250.0}
+    chk("equity = cash + positions at their marks: 50,000 + 100 x 250 = 75,000", abs(equity(st, marks) - 75000) < 1e-9)
+    chk("allocation: the slice is equity / slots (75,000 / 20 = 3,750) in whole shares at the level (3,750 / 40 = 93), capped by cash, zero for a held name or a full book",
+        allocation(beta, st, "B", 40.0, marks) == 93 and allocation(beta, st, "A", 40.0, marks) == 0 and allocation(validate(dict(asdict(beta), slots=1)), st, "B", 40.0, marks) == 0
+        and allocation(beta, BookState(name="x", cash=100.0, positions={"A": Position("A", 100, 200.0, "d")}), "B", 40.0, marks) == 2)
+    buy = Order("B", "BUY", "STP", 40.0, 93, "turn"); sell = Order("A", "SELL", "TRAIL", 240.0, 100, "trail")
+    chk("risk lets a buy paid from cash and a sell of the whole position through", risk(beta, st, [buy, sell], marks) == [buy, sell])
+    halts = 0
+    for bad_o in ([Order("Z", "SELL", "STP", 1.0, 5, "trail")], [Order("A", "BUY", "STP", 1.0, 5, "turn")], [Order("A", "SELL", "STP", 1.0, 50, "trail")], [Order("B", "BUY", "STP", 40.0, 5000, "turn")], [Order("B", "SHORT", "STP", 40.0, 5, "x")]):
+        try:
+            risk(beta, st, bad_o, marks); print("FAIL let through", bad_o)
+        except Halt:
+            halts += 1
+    chk("risk halts: a sell with no position, a buy while held, a partial sell, a buy beyond cash (leverage), a side that is neither", halts == 5)
+    full = BookState(name="one", cash=1000.0, positions={"A": Position("A", 1, 1.0, "d")})
+    chk("risk with every slot held: a buy simply waits (not a halt)", risk(validate(dict(asdict(beta), slots=1)), full, [Order("B", "BUY", "STP", 1.0, 1, "turn")], {}) == [])
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(0 if _selftest() else 1)
