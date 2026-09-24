@@ -1,0 +1,287 @@
+# -*- coding: utf-8 -*-
+"""THE IBKR BROKER (modes ibkr-paper and ibkr-live): the same orders the sim fills, placed for real through IBKR's Web API over
+Self-Service OAuth (ibind, headless - the path the Portfolio tab already uses), the fills read back from the account. The mode is
+the config: `.local/ibkr/paper.json` (a consumer registered under the paper login) or `.local/ibkr/config.json` (the live
+login with trading rights); the account is the one that consumer sees (a paper account's number starts with DU).
+
+What goes to IBKR each evening, per name (books.Order -> ibind.OrderRequest):
+  a BUY STP at the level, GTC, with its children attached by parentId: a TRAIL (trailingType "%", the wiggle distance), a STP
+  (the swing's own exit, or a floor), all SELL, all GTC - the children wake on the parent's fill and cancel each other
+  a held position's SELL TRAIL / STP, beside each other in one OCA group (isSingleGroup) - the first to fill cancels the other
+  a SELL MKT with tif OPG - the market-on-open exit
+Every order carries a client id (cOID) that names the book, the name, the date and the why (fields joined by "_", so a why with
+a hyphen survives: sphb_SPHB_20260923_reentry); the broker's own order ids are kept
+beside them so an order can be modified or cancelled by what IBKR calls it. Before a book's new set is placed, its old resting
+set for those names is cancelled: the trader re-derives every order every close, so the broker holds exactly the set placed last.
+
+IBKR asks questions before accepting an order ("stop orders may fill far from the trigger price ..."); the known ones are
+answered yes here, an unknown one raises - the trader halts the book rather than guess. Verify, don't assume: positions() and
+fills() are what the account REPORTS; the trader reconciles its ledger against them every cycle.
+
+Two gateway facts learned on the Portfolio tab (2026-07-13) are kept: /iserver needs receive_brokerage_accounts() first in a
+session, and a fresh session's first orders snapshot is often empty - polled up to three times before it is believed.
+
+One book per IBKR account: the account's positions are the book's; two books on one account cannot be reconciled apart."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from brokers.base import Broker
+from books import Fill, Order
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+IBKR_DIR = ROOT / ".local" / "ibkr"
+
+
+def _ticker(coid):
+    """Our client id's second field: book_TICKER_date_why[_cN_why]."""
+    f = coid.split("_")
+    return f[1] if len(f) >= 4 else ""
+
+
+def _why(coid):
+    f = coid.split("_")
+    return f[-1] if len(f) >= 4 else ""
+
+
+def _answers():
+    """The questions IBKR may ask that a resting stop book answers yes to; anything else is unknown and raises."""
+    from ibind.client.ibkr_utils import QuestionType
+    return {QuestionType.STOP_ORDER_RISKS: True, QuestionType.PRICE_PERCENTAGE_CONSTRAINT: True, QuestionType.MISSING_MARKET_DATA: True,
+            QuestionType.ORDER_VALUE_LIMIT: True, QuestionType.TRIGGER_AND_FILL: True, QuestionType.ORDER_SIZE_LIMIT: True}
+
+
+class Ibkr(Broker):
+    def __init__(self, config="paper.json", client=None, account=None, store=None):
+        self.cfg_path = IBKR_DIR / config
+        self.mode = "ibkr-paper" if config.startswith("paper") else "ibkr-live"
+        self._client = client                                    # injected for the rig; built lazily otherwise
+        self.account = account
+        self.store = Path(store) if store else (IBKR_DIR / ("book_" + config.replace(".json", "") + ".json"))   # the broker's own memory: conids, our order ids, the executions already reported
+        self.mem = {"conids": {}, "orders": {}, "seen": []}
+        if self.store.exists():
+            self.mem.update(json.loads(self.store.read_text(encoding="utf-8")))
+        self.by_t = {}
+
+    # ---- the session -------------------------------------------------------------------------------------------------------
+    def client(self):
+        if self._client is None:
+            from ibind import IbkrClient
+            from ibind.oauth.oauth1a import OAuth1aConfig
+            cfg = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+            if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
+                raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
+            oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
+                               dh_prime=(IBKR_DIR / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(IBKR_DIR / "private_encryption.pem"),
+                               signature_key_fp=str(IBKR_DIR / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
+            self._client = IbkrClient(use_oauth=True, oauth_config=oc)
+            self._client.start_tickler()
+        if self.account is None:
+            accts = self._client.receive_brokerage_accounts().data       # /iserver needs this first in a session (the 2026-07-13 quirk)
+            ids = accts.get("accounts") if isinstance(accts, dict) else accts
+            ids = [a if isinstance(a, str) else a.get("accountId") or a.get("id") for a in (ids or [])]
+            want = [a for a in ids if a and (a.startswith("DU") == (self.mode == "ibkr-paper"))]
+            if len(want) != 1:
+                raise RuntimeError("%s: expected one %s account, the consumer sees %s" % (self.cfg_path.name, "paper" if self.mode == "ibkr-paper" else "live", ids))
+            self.account = want[0]
+        return self._client
+
+    def _save(self):
+        self.store.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.store.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.mem, indent=1, sort_keys=True), encoding="utf-8"); os.replace(tmp, self.store)
+
+    def conid(self, ticker):
+        """IBKR's contract id for a US-listed stock or ETF, asked once and kept."""
+        if ticker in self.mem["conids"]:
+            return self.mem["conids"][ticker]
+        res = self.client().security_stocks_by_symbol(ticker).data
+        rows = res.get(ticker) or res.get(ticker.upper()) or []
+        pick = None
+        for r in rows:
+            for c in r.get("contracts", []):
+                if c.get("isUS", True) and (c.get("exchange") in ("NYSE", "NASDAQ", "ARCA", "AMEX", "BATS", "SMART", None)):
+                    pick = c.get("conid"); break
+            if pick:
+                break
+        if not pick:
+            raise RuntimeError("no US contract for %s: %s" % (ticker, rows[:2]))
+        self.mem["conids"][ticker] = int(pick); self._save()
+        return int(pick)
+
+    # ---- orders ------------------------------------------------------------------------------------------------------------
+    def _requests(self, od):
+        """One books.Order (with its children) -> [OrderRequest], the children after the parent with parentId = its cOID."""
+        from ibind import OrderRequest
+        cid = self.conid(od.ticker); acct = self.account
+        reqs = []
+        if od.type == "MOO":
+            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="MKT", acct_id=acct, tif="OPG", coid=od.coid))
+            return reqs
+        if od.type == "TRAIL":
+            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="TRAIL", acct_id=acct, price=od.level, trailing_amt=round(100 * od.pct, 4), trailing_type="%", tif="GTC", coid=od.coid))
+        else:
+            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="STP", acct_id=acct, price=round(od.level, 2), tif="GTC", coid=od.coid))
+        for k, ch in enumerate(od.children or []):
+            ccoid = "%s_c%d_%s" % (od.coid, k, ch["why"].replace("-", ""))
+            if ch["type"] == "TRAIL":
+                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="TRAIL", acct_id=acct, trailing_amt=round(100 * ch["pct"], 4), trailing_type="%", tif="GTC", coid=ccoid, parent_id=od.coid))
+            elif ch["type"] == "STP" and ch.get("level") is not None:
+                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["level"], 2), tif="GTC", coid=ccoid, parent_id=od.coid))
+            elif ch["type"] == "STP" and ch.get("pct") is not None:                     # a fixed stop from the fill: IBKR has no "percent below my fill" order - it is placed at the fill by the next cycle; the floor, when given, rests now
+                if ch.get("floor") is not None:
+                    reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["floor"], 2), tif="GTC", coid=ccoid, parent_id=od.coid))
+            if ch.get("floor") is not None and ch["type"] == "TRAIL":
+                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["floor"], 2), tif="GTC", coid=ccoid + "_floor", parent_id=od.coid))
+        return reqs
+
+    def place(self, t, orders):
+        c = self.client()
+        tickers = sorted({od.ticker for od in orders})
+        self.cancel(tickers)                                     # the set placed last is gone; the new set is the whole truth
+        for tk in tickers:
+            reqs = [r for od in orders if od.ticker == tk for r in self._requests(od)]
+            tops = [r for r in reqs if r.parent_id is None]
+            if len(tops) > 1:
+                for r in tops:
+                    r.is_single_group = True                     # a held position's two exits (two orders, one name): one cancels the other
+            res = c.place_order(reqs, _answers(), self.account)
+            for row in (res.data or []):
+                oid = row.get("order_id") or row.get("orderId"); lo = row.get("local_order_id") or row.get("localOrderId")
+                if oid:
+                    self.mem["orders"][str(lo or oid)] = {"id": str(oid), "ticker": tk, "t": t}
+        self._save()
+
+    def _live(self):
+        """The account's live orders, polled up to three times (a fresh session's first snapshot is often empty)."""
+        c = self.client()
+        for attempt in range(3):
+            res = c.live_orders(force=True, account_id=self.account).data
+            rows = (res or {}).get("orders") or []
+            if rows or attempt == 2:
+                return rows
+            time.sleep(1.0)
+        return []
+
+    def resting(self):
+        out = []
+        for r in self._live():
+            st = (r.get("status") or "").lower()
+            if st in ("filled", "cancelled", "inactive"):
+                continue
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            out.append(Order(ticker=str(r.get("ticker") or ""), side=str(r.get("side") or "").upper(), type=str(r.get("orderType") or r.get("origOrderType") or ""), level=float(r["price"]) if r.get("price") not in (None, "") else None,
+                             qty=int(float(r.get("remainingQuantity") or r.get("totalSize") or 0)), why=_why(coid), coid=coid))
+        return out
+
+    def cancel(self, tickers):
+        c = self.client(); want = set(tickers)
+        for r in self._live():
+            st = (r.get("status") or "").lower()
+            if st in ("filled", "cancelled", "inactive"):
+                continue
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            if _ticker(coid) in want and r.get("orderId") is not None:
+                c.cancel_order(str(r["orderId"]), self.account)
+
+    # ---- what happened -----------------------------------------------------------------------------------------------------
+    def settle(self, t, bar_of):
+        """The executions IBKR reports (the last few days), not yet seen, dated by their trade time -> Fill records for t
+        (an execution dated another day is reported under its own date; the trader records it when it asks for that date)."""
+        c = self.client()
+        rows = c.trades(days="3", account_id=self.account).data or []
+        new = []
+        for r in rows:
+            ex = str(r.get("execution_id") or r.get("executionId") or "")
+            if not ex or ex in self.mem["seen"]:
+                continue
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
+            day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else t
+            side = "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL"
+            new.append(Fill(t=day, ticker=str(r.get("symbol") or r.get("ticker") or ""), side=side, price=float(r.get("price") or 0), qty=int(float(r.get("size") or 0)), why=_why(coid), coid=coid))
+            self.mem["seen"].append(ex)
+        self.mem["seen"] = self.mem["seen"][-2000:]; self._save()
+        for f in new:
+            self.by_t.setdefault(f.t, []).append(f)
+        return list(self.by_t.get(t, []))
+
+    def fills(self, t):
+        return list(self.by_t.get(t, []))
+
+    def positions(self):
+        c = self.client()
+        out = {}
+        for r in c.positions(self.account).data or []:
+            q = int(float(r.get("position") or 0))
+            if q:
+                out[str(r.get("ticker") or r.get("contractDesc") or "")] = (q, float(r.get("avgCost") or r.get("avgPrice") or 0))
+        return out
+
+
+class _FakeClient:
+    """A recorded IBKR for the rig: answers with the shapes the Web API gives, remembers what was placed."""
+    def __init__(self):
+        self.placed = []; self.cancelled = []; self.orders_rows = []; self.trade_rows = []; self.pos_rows = []; self.n = 100
+    class _R:
+        def __init__(self, d): self.data = d
+    def receive_brokerage_accounts(self): return self._R({"accounts": ["ABC000000"]})
+    def security_stocks_by_symbol(self, q): return self._R({q: [{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}]})
+    def place_order(self, reqs, answers, account_id=None):
+        rows = []
+        for r in reqs:
+            self.n += 1; self.placed.append(r); rows.append({"order_id": str(self.n), "local_order_id": r.coid})
+            self.orders_rows.append({"orderId": self.n, "order_ref": r.coid, "ticker": "SPHB", "side": r.side, "orderType": r.order_type, "price": r.price, "remainingQuantity": r.quantity, "status": "Submitted"})
+        return self._R(rows)
+    def live_orders(self, filters=None, force=None, account_id=None): return self._R({"orders": list(self.orders_rows)})
+    def cancel_order(self, oid, account_id=None):
+        self.cancelled.append(oid); self.orders_rows = [r for r in self.orders_rows if str(r["orderId"]) != str(oid)]; return self._R({"msg": "ok"})
+    def trades(self, days=None, account_id=None): return self._R(list(self.trade_rows))
+    def positions(self, account_id=None, **k): return self._R(list(self.pos_rows))
+    def start_tickler(self): pass
+
+
+def _selftest():
+    import tempfile
+    ok = True
+    def chk(nm, cond, note=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(("PASS " if cond else "FAIL "), nm, note)
+    fake = _FakeClient(); store = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json"
+    b = Ibkr(config="paper.json", client=fake, store=store)
+    b.client()
+    chk("the paper consumer's one DU account is chosen", b.account == "ABC000000" and b.mode == "ibkr-paper")
+    buy = Order(ticker="SPHB", side="BUY", type="STP", level=152.1493, qty=657, why="re-entry", coid="sphb_SPHB_20260923_reentry",
+                children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0094, "floor": 150.0, "why": "trail", "qty": 657}, {"side": "SELL", "type": "STP", "level": 147.817, "pct": None, "floor": None, "why": "swing-end", "qty": 657}])
+    b.place("2026-09-23", [buy])
+    p = fake.placed
+    kinds = [(r.order_type, r.side, r.price, r.trailing_amt, r.trailing_type, r.parent_id, r.tif) for r in p]
+    chk("a bracketed buy goes to IBKR as a BUY STP at the level (2 dp), GTC, with three children by parentId: the TRAIL at 0.94 %, the swing-end STP at 147.82, the floor STP at 150.00",
+        kinds == [("STP", "BUY", 152.15, None, None, None, "GTC"), ("TRAIL", "SELL", None, 0.94, "%", buy.coid, "GTC"), ("STP", "SELL", 150.0, None, None, buy.coid, "GTC"), ("STP", "SELL", 147.82, None, None, buy.coid, "GTC")], str(kinds))
+    chk("the conid was asked once and kept; IBKR's order ids are kept by our client ids", b.mem["conids"] == {"SPHB": 273950} and set(b.mem["orders"]) >= {buy.coid} and store.exists())
+    held = [Order(ticker="SPHB", side="SELL", type="TRAIL", level=151.0, qty=657, why="trail", pct=0.0094, coid="sphb_SPHB_20260924_trail"), Order(ticker="SPHB", side="SELL", type="STP", level=149.5, qty=657, why="turn-exit", coid="sphb_SPHB_20260924_turnexit")]
+    n_before = len(fake.cancelled); fake.placed = []
+    b.place("2026-09-24", held)
+    chk("placing the next set first cancels the name's resting set (the four orders of the night before), then places the held position's two exits in one OCA group",
+        len(fake.cancelled) - n_before == 4 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "TRAIL" and fake.placed[0].price == 151.0 and fake.placed[1].price == 149.5,
+        "cancelled %d, placed %d, single group %s" % (len(fake.cancelled) - n_before, len(fake.placed), [r.is_single_group for r in fake.placed]))
+    moo = Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=657, why="swing-end", coid="sphb_SPHB_20260925_swingend")
+    fake.placed = []; b.place("2026-09-25", [moo])
+    chk("a market-on-open exit is a MKT with tif OPG", fake.placed[0].order_type == "MKT" and fake.placed[0].tif == "OPG")
+    fake.trade_rows = [{"execution_id": "e1", "order_ref": buy.coid, "trade_time": "20260924-14:31:02", "side": "B", "symbol": "SPHB", "price": "152.20", "size": "657"},
+                       {"execution_id": "e2", "order_ref": buy.coid + "_c0_trail", "trade_time": "20260924-19:02:11", "side": "S", "symbol": "SPHB", "price": "153.90", "size": "657"}]
+    f1 = b.settle("2026-09-24", None); f2 = b.settle("2026-09-24", None)
+    chk("executions become fills dated by their trade time, with the why from our client id; an execution already reported is not reported twice",
+        [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == f1 and b.mem["seen"] == ["e1", "e2"], str(f1))
+    fake.pos_rows = [{"ticker": "SPHB", "position": "657", "avgCost": "152.2"}]
+    chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)

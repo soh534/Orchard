@@ -55,7 +55,12 @@ def make_broker(book, brokers, root):
             last = next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), None)
             brokers[book.name] = Sim.from_ledger(L.replay(book.name, book.capital, recs), last)
         return brokers[book.name]
-    raise ValueError("book %s: mode %r has no adapter yet (v1: sim)" % (book.name, book.mode))
+    if book.mode in ("ibkr-paper", "ibkr-live"):
+        from brokers.ibkr import Ibkr
+        if book.name not in brokers:
+            brokers[book.name] = Ibkr(config="paper.json" if book.mode == "ibkr-paper" else "config.json")
+        return brokers[book.name]
+    raise ValueError("book %s: mode %r has no adapter" % (book.name, book.mode))
 
 
 def new_commands(root, name, ledger):
@@ -126,10 +131,10 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=print):
                 if qty <= 0:
                     continue
             ch = [dict(c, qty=qty) for c in (od.get("children") or [])]
-            orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s-%s-%s-%s" % (book.name, tk, t, od["why"])))
+            orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s_%s_%s_%s" % (book.name, tk, t.replace("-", ""), od["why"].replace("-", ""))))   # the client id IBKR echoes back: book_TICKER_date_why, "_"-joined so a hyphenated why survives
     if st.status == "removed":
         broker.cancel(list(st.positions))
-        orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s-%s-%s-removed" % (book.name, tk, t)) for tk, p in st.positions.items()]
+        orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, t.replace("-", ""))) for tk, p in st.positions.items()]
     # 5. risk
     try:
         orders = B.risk(book, st, orders, marks)
@@ -266,12 +271,25 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true"); ap.add_argument("--loop", action="store_true"); ap.add_argument("--replay", metavar="DATE"); ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--date", metavar="DATE", help="run --once for this exchange date")
+    ap.add_argument("--ibkr-check", metavar="paper|live", help="a READ of the IBKR account behind that config: the account, its positions, its live orders, SPHB's contract id - no order is placed")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if _selftest() else 1)
+    if a.ibkr_check:
+        from brokers.ibkr import Ibkr
+        b = Ibkr(config="paper.json" if a.ibkr_check == "paper" else "config.json")
+        c = b.client()
+        print("account", b.account, "(%s)" % b.mode)
+        print("positions", b.positions())
+        print("live orders", [(o.ticker, o.side, o.type, o.level, o.qty, o.coid) for o in b.resting()])
+        print("SPHB conid", b.conid("SPHB"))
+        sys.exit(0)
     books_ = B.load(str(BOOKS_DIR)) if BOOKS_DIR.exists() else []
     if not books_:
         print("no books under", BOOKS_DIR); sys.exit(0)
+    for mode in ("ibkr-paper", "ibkr-live"):
+        if sum(1 for b in books_ if b.mode == mode) > 1:
+            print("two books in mode %s: one book per IBKR account - the account's positions are the book's" % mode); sys.exit(2)
     root = str(state_root())
     if a.replay:
         replay_from(books_, root, a.replay); sys.exit(0)
