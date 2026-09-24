@@ -27,6 +27,7 @@ import sys
 import json
 import time
 import argparse
+import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -173,15 +174,40 @@ def latest_date(book):
     return last
 
 
+def gateway_ready(books_, log=print):
+    """For any IBKR book: the gateway up and its session authenticated (app/gateway.py's ladder). A failure is said, and the
+    IBKR books skip this cycle - their orders rest at IBKR untouched; the sim books run regardless."""
+    if not any(b.mode in ("ibkr-paper", "ibkr-live") for b in books_):
+        return True
+    try:
+        sys.path.insert(0, str(HERE)); import gateway
+        st = gateway.ensure_authenticated(log)
+        return bool(st.get("authenticated"))
+    except Exception as ex:
+        log("gateway: NOT READY - %s" % ex)
+        return False
+
+
 def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=print):
     out = {}
+    gw = gateway_ready(books_, log)
     for book in books_:
+        if book.mode in ("ibkr-paper", "ibkr-live") and not gw:
+            out[book.name] = "gateway not ready - skipped"; log("[%s] %s" % (book.name, out[book.name])); continue
         tt = t or latest_date(book)
         if tt is None:
             log("[%s] no bars at all" % book.name); continue
         out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, log=log)
         log("[%s %s] %s" % (book.name, tt, out[book.name]))
     return out
+
+
+def install_service():
+    """Register this launcher (the trader) and launch.bat (the app) as scheduled tasks at logon - a reboot brings both back."""
+    for name, bat in (("OrchardTrader", ROOT / "app" / "trader.bat"), ("OrchardServer", ROOT / "app" / "launch.bat")):
+        cmd = ["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/TN", name, "/TR", '"%s"' % bat, "/RL", "LIMITED"]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        print(name, "->", (r.stdout or r.stderr).strip()[:160])
 
 
 def replay_from(books_, root, start, log=print):
@@ -272,9 +298,12 @@ if __name__ == "__main__":
     ap.add_argument("--once", action="store_true"); ap.add_argument("--loop", action="store_true"); ap.add_argument("--replay", metavar="DATE"); ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--date", metavar="DATE", help="run --once for this exchange date")
     ap.add_argument("--ibkr-check", metavar="paper|live", help="a READ of the IBKR account behind that config: the account, its positions, its live orders, SPHB's contract id - no order is placed")
+    ap.add_argument("--install-service", action="store_true", help="register trader.bat and launch.bat as scheduled tasks at logon")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if _selftest() else 1)
+    if a.install_service:
+        install_service(); sys.exit(0)
     if a.ibkr_check:
         from brokers.ibkr import Ibkr
         b = Ibkr(config="paper.json" if a.ibkr_check == "paper" else "config.json")
@@ -297,10 +326,13 @@ if __name__ == "__main__":
     if a.once or a.date:
         run_once(books_, brokers, root, t=a.date); sys.exit(0)
     if a.loop:
-        seen = None
+        seen = None; last_gw = 0.0
         while True:
             t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
             if t and t != seen:
-                run_once(books_, brokers, root, t=t); seen = t
+                if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
+                    seen = t                                  # an IBKR book skipped for the gateway is tried again next round
+            elif time.time() - last_gw > 3600:                # once an hour between cycles: the gateway's session kept alive or logged in again (IBKR's midnight ends it)
+                gateway_ready(books_); last_gw = time.time()
             time.sleep(600)
     ap.print_help()

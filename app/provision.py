@@ -29,6 +29,11 @@ def main():
         print(f"provision: torch {torch.__version__} · device {'cuda' if torch.cuda.is_available() else 'cpu'}", flush=True)
     except Exception as e:
         print(f"provision: torch unavailable ({e})", flush=True)
+    try:                                                   # THE TRADER'S BROWSER (2026-09-25): Playwright's Chromium does the gateway's daily login headless (app/gateway.py); idempotent, ~150 MB once
+        subprocess.run([sys.executable, "-m", "playwright", "install", "chromium"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print("provision: playwright chromium ready", flush=True)
+    except Exception as e:
+        print(f"provision: playwright unavailable ({e})", flush=True)
 
 
 if __name__ == "__main__":
