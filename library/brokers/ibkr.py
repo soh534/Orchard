@@ -138,21 +138,23 @@ class Ibkr(Broker):
         if od.type == "MOO":
             reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="MKT", acct_id=acct, tif="OPG", coid=od.coid))
             return reqs
-        if od.type == "TRAIL":
-            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="TRAIL", acct_id=acct, price=od.level, trailing_amt=round(100 * od.pct, 4), trailing_type="%", tif="GTC", coid=od.coid))
+        if od.type == "TRAIL":                                   # a held position's trail: IBKR's own trailing stop, starting at our level (auxPrice) and trailing the high by the percent from there
+            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="TRAIL", acct_id=acct, aux_price=round(od.level, 2), trailing_amt=round(100 * od.pct, 4), trailing_type="%", tif="GTC", coid=od.coid))
         else:
             reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="STP", acct_id=acct, price=round(od.level, 2), tif="GTC", coid=od.coid))
         for k, ch in enumerate(od.children or []):
             ccoid = "%s_c%d_%s" % (od.coid, k, ch["why"].replace("-", ""))
-            if ch["type"] == "TRAIL":
-                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="TRAIL", acct_id=acct, trailing_amt=round(100 * ch["pct"], 4), trailing_type="%", tif="GTC", coid=ccoid, parent_id=od.coid))
+            if ch["type"] == "TRAIL":                            # IBKR: "Trailing stop orders can be attached to limit or stop-limit orders only" (paper account, 2026-09-25) - the entry day's protection is a STOP at the level less the trail distance (the model's fill x (1 - d) measured from the level: identical when the fill is the level, looser by the gap on a gap day); the next close replaces it with the native trail from the reader's level
+                lvl = od.level * (1 - ch["pct"])
+                if ch.get("floor") is not None:
+                    lvl = max(lvl, ch["floor"])
+                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(lvl, 2), tif="GTC", coid=ccoid, parent_id=od.coid))
+                continue
             elif ch["type"] == "STP" and ch.get("level") is not None:
                 reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["level"], 2), tif="GTC", coid=ccoid, parent_id=od.coid))
             elif ch["type"] == "STP" and ch.get("pct") is not None:                     # a fixed stop from the fill: IBKR has no "percent below my fill" order - it is placed at the fill by the next cycle; the floor, when given, rests now
                 if ch.get("floor") is not None:
                     reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["floor"], 2), tif="GTC", coid=ccoid, parent_id=od.coid))
-            if ch.get("floor") is not None and ch["type"] == "TRAIL":
-                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["floor"], 2), tif="GTC", coid=ccoid + "_floor", parent_id=od.coid))
         return reqs
 
     def place(self, t, orders):
@@ -165,22 +167,47 @@ class Ibkr(Broker):
             if len(tops) > 1:
                 for r in tops:
                     r.is_single_group = True                     # a held position's two exits (two orders, one name): one cancels the other
-            res = c.place_order(reqs, _answers(), self.account)
-            for row in (res.data or []):
+            for row in self._submit(c, reqs):
                 oid = row.get("order_id") or row.get("orderId"); lo = row.get("local_order_id") or row.get("localOrderId")
                 if oid:
                     self.mem["orders"][str(lo or oid)] = {"id": str(oid), "ticker": tk, "t": t}
         self._save()
 
+    def _submit(self, c, reqs):
+        """POST the orders, answer IBKR's questions one by one - a known question yes, an unknown one raises - and return the
+        acknowledgement rows. Done here rather than by ibind's place_order because the gateway rejects a reply that follows its
+        question instantly ("reply id not found", seen 2026-09-25 on the paper account); half a second between them and it takes it."""
+        from ibind.client.ibkr_utils import parse_order_request, find_answer
+        if hasattr(c, "place_order") and not hasattr(c, "post"):                  # the rig's fake client speaks place_order only
+            return c.place_order(reqs, _answers(), self.account).data or []
+        res = c.post("iserver/account/%s/orders" % self.account, params={"orders": [parse_order_request(r) for r in reqs]}).data
+        for _ in range(8):
+            if isinstance(res, dict) and "error" in res:
+                raise RuntimeError("IBKR refused the order: %s" % res["error"])
+            if not (isinstance(res, list) and res and "message" in res[0]):
+                return res if isinstance(res, list) else [res]
+            q = " ".join(res[0]["message"]).strip().replace(chr(10), " ")
+            if not find_answer(q, _answers()):
+                raise RuntimeError("IBKR asked a question this book does not answer: %r" % q)
+            time.sleep(0.6)
+            for attempt in range(3):
+                try:
+                    res = c.post("iserver/reply/%s" % res[0]["id"], params={"confirmed": True}).data; break
+                except Exception as ex:
+                    if attempt == 2 or "reply id not found" not in str(ex):
+                        raise
+                    time.sleep(1.0)
+        raise RuntimeError("IBKR kept asking: %r" % res)
+
     def _live(self):
         """The account's live orders, polled up to three times (a fresh session's first snapshot is often empty)."""
         c = self.client()
-        for attempt in range(3):
-            res = c.live_orders(force=True, account_id=self.account).data
+        for attempt in range(4):
+            res = c.live_orders(force=(attempt == 0), account_id=self.account).data   # force once (a fresh snapshot), then read the snapshot it builds - the first read of a session is often empty
             rows = (res or {}).get("orders") or []
-            if rows or attempt == 2:
+            if rows or attempt == 3:
                 return rows
-            time.sleep(1.0)
+            time.sleep(1.5)
         return []
 
     def resting(self):
@@ -195,14 +222,17 @@ class Ibkr(Broker):
         return out
 
     def cancel(self, tickers):
+        """Every resting order of ours for these names: the parents first (IBKR cancels their children with them), then any
+        orphan; an order IBKR reports already filled or cancelled by the time we ask is not an error."""
         c = self.client(); want = set(tickers)
-        for r in self._live():
-            st = (r.get("status") or "").lower()
-            if st in ("filled", "cancelled", "inactive"):
-                continue
-            coid = str(r.get("order_ref") or r.get("orderRef") or "")
-            if _ticker(coid) in want and r.get("orderId") is not None:
+        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled", "inactive") and _ticker(str(r.get("order_ref") or r.get("orderRef") or "")) in want and r.get("orderId") is not None]
+        for r in sorted(rows, key=lambda r: 1 if r.get("parentId") else 0):
+            try:
                 c.cancel_order(str(r["orderId"]), self.account)
+            except Exception as ex:
+                if "filled or canceled" in str(ex) or "is inactive" in str(ex):
+                    continue
+                raise
 
     # ---- what happened -----------------------------------------------------------------------------------------------------
     def settle(self, t, bar_of):
@@ -230,9 +260,19 @@ class Ibkr(Broker):
         return list(self.by_t.get(t, []))
 
     def positions(self):
+        """What the account holds - asked up to four times: the gateway's portfolio service answers 500 ("xcredserv comm failed")
+        now and then (paper account, 2026-09-25); a persistent failure raises, and the trader halts rather than guess."""
         c = self.client()
+        rows = None
+        for attempt in range(4):
+            try:
+                rows = c.positions(self.account).data or []; break
+            except Exception as ex:
+                if attempt == 3:
+                    raise
+                time.sleep(2.0 * (attempt + 1))
         out = {}
-        for r in c.positions(self.account).data or []:
+        for r in rows or []:
             q = int(float(r.get("position") or 0))
             if q:
                 out[str(r.get("ticker") or r.get("contractDesc") or "")] = (q, float(r.get("avgCost") or r.get("avgPrice") or 0))
@@ -277,14 +317,14 @@ def _selftest():
     b.place("2026-09-23", [buy])
     p = fake.placed
     kinds = [(r.order_type, r.side, r.price, r.trailing_amt, r.trailing_type, r.parent_id, r.tif) for r in p]
-    chk("a bracketed buy goes to IBKR as a BUY STP at the level (2 dp), GTC, with three children by parentId: the TRAIL at 0.94 %, the swing-end STP at 147.82, the floor STP at 150.00",
-        kinds == [("STP", "BUY", 152.15, None, None, None, "GTC"), ("TRAIL", "SELL", None, 0.94, "%", buy.coid, "GTC"), ("STP", "SELL", 150.0, None, None, buy.coid, "GTC"), ("STP", "SELL", 147.82, None, None, buy.coid, "GTC")], str(kinds))
+    chk("a bracketed buy goes to IBKR as a BUY STP at the level (2 dp), GTC, with two STP children by parentId: the entry day's protection at max(level x (1 - 0.94 %), the floor 150) = 150.72, and the swing-end at 147.82 (IBKR attaches no trail to a stop-market parent)",
+        kinds == [("STP", "BUY", 152.15, None, None, None, "GTC"), ("STP", "SELL", 150.72, None, None, buy.coid, "GTC"), ("STP", "SELL", 147.82, None, None, buy.coid, "GTC")], str(kinds))
     chk("the conid was asked once and kept; IBKR's order ids are kept by our client ids", b.mem["conids"] == {"SPHB": 273950} and set(b.mem["orders"]) >= {buy.coid} and store.exists())
     held = [Order(ticker="SPHB", side="SELL", type="TRAIL", level=151.0, qty=657, why="trail", pct=0.0094, coid="sphb_SPHB_20260924_trail"), Order(ticker="SPHB", side="SELL", type="STP", level=149.5, qty=657, why="turn-exit", coid="sphb_SPHB_20260924_turnexit")]
     n_before = len(fake.cancelled); fake.placed = []
     b.place("2026-09-24", held)
-    chk("placing the next set first cancels the name's resting set (the four orders of the night before), then places the held position's two exits in one OCA group",
-        len(fake.cancelled) - n_before == 4 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "TRAIL" and fake.placed[0].price == 151.0 and fake.placed[1].price == 149.5,
+    chk("placing the next set first cancels the name's resting set (the three orders of the night before), then places the held position's two exits in one OCA group - the trail starting at its level",
+        len(fake.cancelled) - n_before == 3 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "TRAIL" and fake.placed[0].aux_price == 151.0 and fake.placed[1].price == 149.5,
         "cancelled %d, placed %d, single group %s" % (len(fake.cancelled) - n_before, len(fake.placed), [r.is_single_group for r in fake.placed]))
     moo = Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=657, why="swing-end", coid="sphb_SPHB_20260925_swingend")
     fake.placed = []; b.place("2026-09-25", [moo])
