@@ -84,6 +84,64 @@ def _ensure_snapshot():
     return _snap_cache["data"]
 
 
+def _books_root():
+    import paths
+    return paths.LOCAL / "state" / "books"
+
+
+def _books_view():
+    """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
+    date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
+    import books as B, ledger as L, candles as _c
+    bdir = HERE.parent / "books"
+    if not bdir.exists():
+        return {"books": [], "root": str(_books_root())}
+    out = []
+    for bk in B.load(str(bdir)):
+        recs = L.read(str(_books_root()), bk.name)
+        st = L.replay(bk.name, bk.capital, recs)
+        closes = {}
+        def close_on(tk, t):                                  # the settled close of tk on t (None if the day has none)
+            if tk not in closes:
+                closes[tk] = {b["date"]: b["c"] for b in _c.candles(tk, "1D") if not b.get("forming") and b.get("c") is not None}
+            return closes[tk].get(t)
+        cash = float(bk.capital); pos = {}; curve = []
+        for r in recs:                                        # the equity by completed date: cash + every position at that day's close
+            if r["kind"] == "fill":
+                if r["side"] == "BUY":
+                    pos[r["ticker"]] = (int(r["qty"]), float(r["price"])); cash -= int(r["qty"]) * float(r["price"])
+                else:
+                    pos.pop(r["ticker"], None); cash += int(r["qty"]) * float(r["price"])
+            elif r["kind"] == "done":
+                eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
+                curve.append([r["t"], round(eq, 2)])
+        marks = {tk: (close_on(tk, st.last_t) if st.last_t else None) for tk in st.positions}
+        equity = st.cash + sum(p.qty * (marks.get(tk) or p.entry) for tk, p in st.positions.items())
+        last_orders = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
+        peak = 0.0; dd = 0.0
+        for _t, e in curve:
+            peak = max(peak, e); dd = max(dd, 1 - e / peak) if peak else dd
+        out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick,
+                    "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2),
+                    "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
+                    "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
+                    "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
+    return {"books": out, "root": str(_books_root())}
+
+
+def _books_cmd(name, cmd):
+    """Append a command line for the trader; the book must exist and the command be one of its three."""
+    import books as B, re as _re
+    if cmd not in ("pause", "resume", "remove"):
+        raise ValueError("command %r (pause | resume | remove)" % cmd)
+    if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or not any(b.name == name for b in B.load(str(HERE.parent / "books"))):
+        raise ValueError("no book named %r" % name)
+    d = _books_root() / name; d.mkdir(parents=True, exist_ok=True)
+    with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n"); f.flush()
+    return {"ok": True, "name": name, "cmd": cmd, "note": "the trader acts on it at its next cycle"}
+
+
 def _oauth_ready():
     """The Self-Service OAuth config is complete when the three portal values are filled
     (keys were generated locally into .local/ibkr/ — gitignored, never leave the machine)."""
@@ -389,6 +447,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
+        if self.path.startswith("/books/cmd"):             # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            name = (q.get("name") or [""])[0].strip(); cmd = (q.get("cmd") or [""])[0].strip()
+            try:
+                self._reply(json.dumps(_books_cmd(name, cmd)).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         # Persist a ticker to the watchlist: /watchlist -> library/data/watchlist.txt (every watched name;
         # the monitor list, a second one, was removed 2026-09-13 - it duplicated the watchlist).
         # Store rules: deduped, one per line, git-synced, server-authoritative; writes
@@ -1000,6 +1067,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # from Polygon; cached for the calendar day (the viz adds macro + earnings estimates).
         # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
+        if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
+            self._reply(json.dumps(_books_view()).encode(), code=200)
+            return
         if self.path.startswith("/portfolio"):
             if active_count() > 100:                 # leak tripwire, not a working limit (~12 threads healthy, ~30 under the suites): if the client lifecycle ever regresses, the dock says so within minutes instead of the machine silently saturating for hours (the 2026-08-24 incident ran invisible — no console, no log)
                 self._reply(json.dumps({"error": f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle"}).encode(), code=200)
