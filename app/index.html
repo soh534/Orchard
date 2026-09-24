@@ -210,7 +210,7 @@
   </div>
   <div class="grp sep">
     <label>view</label>
-    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockComove">Clustering</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockFund">Fundamentals</button><button id="dockStrat">Strategy</button></span>
+    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockComove">Clustering</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockBooks" title="THE BOOKS (2026-09-24): every book the trader runs - a rule on a list with a capital and a mode (sim / ibkr-paper / ibkr-live) - its state replayed from its own ledger; pause / resume / remove are commands the trader acts on at its next cycle. This pane computes nothing.">Books</button><button id="dockFund">Fundamentals</button><button id="dockStrat">Strategy</button></span>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -440,6 +440,13 @@
     <button id="portRefresh" style="margin-left:auto;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 6px;cursor:pointer">refresh</button>
   </div>
   <div id="portBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
+</div>
+<div id="bookspane" style="display:flex;flex-direction:column;height:100%;overflow:hidden;background:#0d0f12">
+  <div style="flex:0 0 auto;display:flex;gap:8px;align-items:center;padding:4px 8px;border-bottom:1px solid #20242b;font-size:11px;color:#9aa3ad">
+    <span id="booksInfo" style="color:#6b7480;font-size:10px" title="books/*.json define them (git); .local/state/books/<name>/ holds each one's ledger (orders written before the day exists, fills as the broker reported them), its snapshot and its commands; the trader (app/trader.py) is the only writer"></span>
+    <button id="booksRefresh" style="margin-left:auto;font-size:11px;background:#20242b;color:#e6e6e6;border:1px solid #313842;border-radius:3px;padding:1px 6px;cursor:pointer">refresh</button>
+  </div>
+  <div id="booksBody" style="flex:1 1 0;overflow-y:auto;font-size:11px"></div>
 </div>
 <div id="stockpane">
   <div id="stockHead">
@@ -4102,7 +4109,7 @@ function loadView() {
   else if (v.strategy === "signal" && v.selectedTicker) { _sigStock = v.selectedTicker; }   // a layout saved before the test had a stock of its own (2026-09-14): its stock was the pin then - the one-time reading of the old format
   if ("signalExec" in v) { signalExec = v.signalExec; }
   if ("signalSide" in v) { signalSide = v.signalSide; }
-  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
+  if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, books: !!v._dockOpen.books, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
   if (v._dockSizes && typeof v._dockSizes === "object") {
     if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }
     if (Array.isArray(v._dockSizes.main) && v._dockSizes.main.length === 2) { _dockSizes.main = v._dockSizes.main.map(Number); }
@@ -4463,6 +4470,51 @@ function fetchPortfolio(force) {
     .catch(() => { _portBusy = false; _portAt = Date.now(); _portData = { error: "portfolio feed unreachable (needs the server — open via launch.bat / serve.py)" }; renderPortfolioPanel(); _portFetchUi(false); });
 }
 const _usd = v => (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+// THE BOOKS PANE (2026-09-24): draws /books - a row per book with its state; commands go to /books/cmd and the trader acts on them at its next cycle. Nothing is computed here.
+let _booksData = null, _booksAt = 0, _booksBusy = false;
+function fetchBooks(force) {
+  if (_booksBusy || (!force && Date.now() - _booksAt < 30000)) { return; }
+  _booksBusy = true;
+  fetch("/books").then(r => r.json())
+    .then(d => { _booksBusy = false; _booksAt = Date.now(); _booksData = d; renderBooksPanel(); })
+    .catch(() => { _booksBusy = false; _booksAt = Date.now(); _booksData = { error: "the books feed is unreachable (needs the server)" }; renderBooksPanel(); });
+}
+function bookCmd(name, cmd) {
+  if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
+  fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { $("booksInfo").textContent = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); });
+}
+function renderBooksPanel() {
+  const el = $("booksBody"), d = _booksData;
+  if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">reading the books…</div>`; return; }
+  if (d.error) { el.innerHTML = `<div style="padding:10px;color:#f0455a">${d.error}</div>`; return; }
+  if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:#6b7480">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
+  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · state under " + d.root;
+  const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
+  const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
+  const modeCol = { sim: "#22d3ee", "ibkr-paper": "#e0a52e", "ibkr-live": "#f0455a" };
+  const stCol = { running: "#13c08a", paused: "#e0a52e", halted: "#f0455a", removed: "#6b7480" };
+  let html = "";
+  for (const b of d.books) {
+    const ret = b.curve.length ? (b.equity / b.capital - 1) * 100 : 0;
+    const lvl = o => o.level != null ? o.level.toFixed(2) : (o.type === "MOO" ? "the open" : "from the fill");
+    const rest = b.resting.map(o => `<div style="padding:1px 0">${o.side === "BUY" ? '<span style="color:#22d3ee">buy</span>' : '<span style="color:#ff4dd2">sell</span>'} ${o.qty} ${o.ticker} · ${o.type} @ ${lvl(o)} · ${o.why}` +
+      (o.children || []).map(c => ` <span style="color:#6b7480">+ ${c.type}${c.pct != null ? " " + (100 * c.pct).toFixed(2) + "%" : ""}${c.level != null ? " @ " + c.level.toFixed(2) : ""}${c.floor != null ? " floor " + c.floor.toFixed(2) : ""} (${c.why})</span>`).join("") + `</div>`).join("") || `<div style="color:#6b7480">nothing resting</div>`;
+    const pos = b.positions.map(p => `<div>${p.qty} ${p.ticker} @ ${p.entry.toFixed(2)} since ${p.t}${p.mark != null ? " · mark " + p.mark.toFixed(2) + " (" + ((p.mark / p.entry - 1) * 100).toFixed(2) + "%)" : ""} · ${p.why}</div>`).join("") || `<div style="color:#6b7480">flat</div>`;
+    const tail = b.tail.slice().reverse().map(r => `<div style="color:#6b7480">${r.t} · ${r.kind}${r.kind === "fill" ? " " + r.side + " " + r.qty + " " + r.ticker + " @ " + r.price.toFixed(4) + " (" + r.why + ")" : r.kind === "orders" ? " " + r.orders.length + " resting" : r.kind === "halt" ? " " + r.reason : r.kind === "cmd" ? " " + r.cmd : r.kind === "pick" ? " " + r.names.length + " names" : ""}</div>`).join("");
+    const btn = (label, cmd, on) => `<button ${on ? "" : "disabled"} style="font-size:10px;background:#20242b;color:${on ? "#e6e6e6" : "#566070"};border:1px solid #313842;border-radius:3px;padding:0 6px;cursor:${on ? "pointer" : "default"}" onclick="bookCmd('${b.name}','${cmd}')">${label}</button>`;
+    html += `<div class="bookrow" data-book="${b.name}" style="padding:6px 8px;border-bottom:1px solid #1a1e24">
+      <div style="display:flex;gap:8px;align-items:center"><b style="color:#e6e6e6">${b.name}</b> ${badge(b.mode, modeCol[b.mode] || "#9aa3ad")} ${badge(b.status, stCol[b.status] || "#9aa3ad")}
+        <span style="color:#9aa3ad">${b.rule}</span> <span style="color:#6b7480">on ${b.list.names ? b.list.names.join(", ") : b.list.rule + " top " + b.list.top + " of " + b.list.universe + ", " + b.repick}</span>
+        <span style="margin-left:auto">${btn("pause", "pause", b.status === "running")} ${btn("resume", "resume", b.status === "paused")} ${btn("remove", "remove", b.status !== "removed")}</span></div>
+      ${b.reason ? `<div style="color:#f0455a;padding:2px 0">${b.reason}</div>` : ""}
+      <div style="display:flex;gap:18px;padding:3px 0;color:#9aa3ad"><span>capital ${usd(b.capital)}</span><span>equity <b style="color:${ret >= 0 ? "#13c08a" : "#f0455a"}">${usd(b.equity)}</b> (${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%)</span><span>cash ${usd(b.cash)}</span><span>${b.slots} slot${b.slots === 1 ? "" : "s"}</span><span>${b.fills} fills</span><span>max drawdown ${b.maxdd.toFixed(2)}%</span><span>last close ${b.last_t || "—"}</span></div>
+      <div style="padding:2px 0"><span style="color:#566070">positions</span>${pos}</div>
+      <div style="padding:2px 0"><span style="color:#566070">resting for the next bar${b.resting_from ? " (placed at " + b.resting_from + "'s close)" : ""}</span>${rest}</div>
+      <details style="padding:2px 0"><summary style="color:#566070;cursor:pointer">ledger · last ${b.tail.length}</summary>${tail}</details>
+    </div>`;
+  }
+  el.innerHTML = html;
+}
 function renderPortfolioPanel() {
   const el = $("portBody"), d = _portData;
   if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">connecting to IBKR…</div>`; fetchPortfolio(true); return; }
@@ -4773,10 +4825,10 @@ function drawComoveView() {
   drawWorldView(el, W, H);
 }
 const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Clustering", empty: "" }, chart: { title: "Chart", empty: "click a stock to chart it" }, strategy: { title: "Strategy", empty: "" },
-                      rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" },
+                      rank: { title: "List", empty: "" }, events: { title: "Events", empty: "" }, portfolio: { title: "Portfolio", empty: "" }, books: { title: "Books", empty: "" },
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
-const DOCK_EL = { map: () => $("mappane"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
-let _dockOpen = { map: true, comove: false, chart: false, rank: false, events: false, portfolio: false, fund: false };     // presence of the dockable panels (strategy presence = showSide); persisted
+const DOCK_EL = { map: () => $("mappane"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), books: () => $("bookspane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
+let _dockOpen = { map: true, comove: false, chart: false, rank: false, events: false, portfolio: false, books: false, fund: false };     // presence of the dockable panels (strategy presence = showSide); persisted
 let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
 let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
 let _dockActiveLeft = null;                        // same memory for the LEFT stack (Treemap): a rebuild mid-scrub must not snap the stack back (Graph/chart -> rebuild — without this the stack snapped back to Treemap and the graph vanished mid-use
@@ -4811,7 +4863,7 @@ function dockBuild(open) {                         // canonical tree from which 
   const kids = [];
   if (open.comove) { kids.push({ t: "stack", active: 0, panels: ["comove"] }); }   // co-move = a full-height COLUMN at the far left — a vertical slice of the monitor, never cut short by the chart below
   if (leftNode) { kids.push(leftNode); }
-  const rightTabs = ["rank", "events", "portfolio", "strategy"].filter(k => open[k]);   // List / Events / Portfolio / Strategy share the RIGHT column as tabs — narrow list content, no wasted width (Fundamentals lives in the CHART stack, not here)
+  const rightTabs = ["rank", "events", "portfolio", "books", "strategy"].filter(k => open[k]);   // List / Events / Portfolio / Strategy share the RIGHT column as tabs — narrow list content, no wasted width (Fundamentals lives in the CHART stack, not here)
   if (rightTabs.length) {
     let ix = _dockFocusPanel ? rightTabs.indexOf(_dockFocusPanel) : -1;
     if (ix < 0 && _dockActiveRight) { ix = rightTabs.indexOf(_dockActiveRight); }   // rebuilds keep the tab you were on
@@ -4828,7 +4880,7 @@ function dockBuild(open) {                         // canonical tree from which 
   return { t: "row", slot, sizes, kids };
 }
 function dockSync(open) {                          // rebuild the DOM tree when the set of open panels changes OR the chart gains/loses content (placeholder <-> live)
-  const key = [open.map, open.comove, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.fund, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live. EVERY new panel joins this key — comove was invisible until keyed (the fund lesson, third occurrence)
+  const key = [open.map, open.comove, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.books, open.fund, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live. EVERY new panel joins this key — comove was invisible until keyed (the fund lesson, third occurrence)
   if (key === _dockKey && dockLayout) { return; }
   _dockKey = key; dockLayout = dockBuild(open); renderDock();
 }
@@ -4925,6 +4977,7 @@ function closePanel(id) {
   else if (id === "rank") { _dockOpen.rank = false; }
   else if (id === "events") { _dockOpen.events = false; }
   else if (id === "portfolio") { _dockOpen.portfolio = false; }
+  else if (id === "books") { _dockOpen.books = false; }
   else if (id === "fund") { _dockOpen.fund = false; }
   render(); queueSave();
 }
@@ -4934,6 +4987,8 @@ $("dockChart").addEventListener("click", () => { _dockOpen.chart = !_dockOpen.ch
 $("dockRank").addEventListener("click", () => { _dockOpen.rank = !_dockOpen.rank; if (_dockOpen.rank) { _dockFocusPanel = "rank"; } render(); queueSave(); });
 $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.events; if (_dockOpen.events) { _dockFocusPanel = "events"; } render(); queueSave(); });
 $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } render(); queueSave(); });
+$("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } render(); queueSave(); });
+$("booksRefresh").addEventListener("click", () => fetchBooks(true));
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } render(); queueSave(); });
 $("hdrClps").addEventListener("click", () => {     // compact header: charts get the height (see the CSS block for the why)
   const on = document.body.classList.toggle("hdrc");
@@ -5671,7 +5726,7 @@ function render() {
   const showSide = panelOpen;                    // the panel opens with NO strategy too — the selector lives inside it now, so "none" must be reachable
   if (chartable(selectedTicker)) { _fetchWant = null; _fetchErr = null; _dockOpen.chart = true; }   // an explicit pick opens the Chart panel (and a loaded selection clears any stale fetch state)
   else if (selectedTicker && _fetchWant === selectedTicker) { _dockOpen.chart = true; }                  // fetch in flight -> open the panel so the "fetching…" placeholder is VISIBLE
-  const dockPresent = { map: _dockOpen.map, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, fund: _dockOpen.fund };
+  const dockPresent = { map: _dockOpen.map, comove: _dockOpen.comove, chart: _dockOpen.chart, strategy: showSide, rank: _dockOpen.rank, events: _dockOpen.events, portfolio: _dockOpen.portfolio, books: _dockOpen.books, fund: _dockOpen.fund };
   $("dockMap").classList.toggle("on", dockPresent.map);
   $("dockComove").classList.toggle("on", dockPresent.comove);
   $("dockFund").classList.toggle("on", dockPresent.fund);
@@ -5679,6 +5734,7 @@ function render() {
   $("dockRank").classList.toggle("on", dockPresent.rank);
   $("dockEvents").classList.toggle("on", dockPresent.events);
   $("dockPort").classList.toggle("on", dockPresent.portfolio);
+  $("dockBooks").classList.toggle("on", dockPresent.books);
   $("dockStrat").classList.toggle("on", dockPresent.strategy);
   dockSync(dockPresent);                          // build / rehome panels before anything draws into them
   const isBasket = stratActive && STRATEGIES[sk].basket;
@@ -5720,7 +5776,8 @@ function render() {
     renderRankPanel(rankCursor(), rankWinDays());
   }
   if (dockPresent.events) { renderEventsPanel(); }            // upcoming schedule (macro + est. earnings + IPOs + dividends)
-  if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
+  if (dockPresent.portfolio) { renderPortfolioPanel(); fetchPortfolio(false); }
+  if (dockPresent.books) { renderBooksPanel(); fetchBooks(false); }   // the trader's books, replayed from their ledgers on the server   // live IBKR positions + stops (30s min between fetches; 45s auto-poll while open)
   if (dockPresent.fund) { renderFundPanel(); }                // the selected stock's net-income anatomy (XBRL)
   tlMark();                                        // the timeline marker prints the LAST-TOUCHED cursor (map or pane) - one rule, tlMark
 
