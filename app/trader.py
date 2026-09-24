@@ -203,11 +203,16 @@ def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=print):
 
 
 def install_service():
-    """Register this launcher (the trader) and launch.bat (the app) as scheduled tasks at logon - a reboot brings both back."""
-    for name, bat in (("OrchardTrader", ROOT / "app" / "trader.bat"), ("OrchardServer", ROOT / "app" / "launch.bat")):
-        cmd = ["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/TN", name, "/TR", '"%s"' % bat, "/RL", "LIMITED"]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        print(name, "->", (r.stdout or r.stderr).strip()[:160])
+    """This launcher (the trader) and launch.bat (the app) come back at every logon of this user: a shortcut each in the user's
+    Startup folder, minimised. (A logon-triggered scheduled task needs an elevated shell - schtasks /SC ONLOGON answered
+    "Access is denied" on the desktop 2026-09-25 - the Startup folder is the user-level equivalent and needs none.) Idempotent."""
+    startup = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    for name, bat in (("Orchard trader", ROOT / "app" / "trader.bat"), ("Orchard server", ROOT / "app" / "launch.bat")):
+        lnk = startup / (name + ".lnk")
+        ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
+              "$s.WindowStyle = 7; $s.Description = 'Orchard: %s at logon'; $s.Save()") % (lnk, bat, ROOT, name)
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
+        print(name, "->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
 
 
 def replay_from(books_, root, start, log=print):
