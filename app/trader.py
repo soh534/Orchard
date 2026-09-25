@@ -47,6 +47,31 @@ def state_root():
     return paths.LOCAL / "state" / "books"
 
 
+def say(msg):
+    """THE TRADER'S OWN LOG (the first night's lesson: launched detached, its output was lost and it died without a trace): every
+    line to .local/state/trader.log with a timestamp, rolled at 5 MB (one previous kept), and to stdout as before."""
+    import paths
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + str(msg)
+    print(line, flush=True)
+    try:
+        d = paths.LOCAL / "state"; d.mkdir(parents=True, exist_ok=True)
+        f = d / "trader.log"
+        if f.exists() and f.stat().st_size > 5_000_000:
+            os.replace(f, d / "trader.log.1")
+        with open(f, "a", encoding="utf-8") as h:
+            h.write(line + "\n")
+    except Exception:
+        pass
+
+
+def head():
+    """The repo's HEAD, or None where git is not at hand."""
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True, timeout=20).stdout.strip() or None
+    except Exception:
+        return None
+
+
 def make_broker(book, brokers, root):
     """The book's broker for this process: in sim, rebuilt from the ledger (its positions and the last orders record) when the
     process is fresh, so a --once run each night holds what the last cycle placed."""
@@ -74,7 +99,7 @@ def new_commands(root, name, ledger):
     return lines[acted:]
 
 
-def cycle(book, t, broker, bars_of, root, names_of=None, log=print):
+def cycle(book, t, broker, bars_of, root, names_of=None, log=say):
     """One exchange date for one book. Returns a word saying what happened."""
     ledger = L.read(root, book.name)
     st = L.load_state(root, book.name, book.capital)
@@ -112,6 +137,8 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=print):
         st.names = names; st.picked_on = t
         log("[%s %s] picked %d names" % (book.name, t, len(names)))
     # 4. orders for the next bar
+    attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a retried date's ids carry the attempt in the date field
+    tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
     marks = {}; orders = []
     for tk in sorted(set(st.names) | set(st.positions)):
         bars = bars_of(tk, t)
@@ -132,10 +159,10 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=print):
                 if qty <= 0:
                     continue
             ch = [dict(c, qty=qty) for c in (od.get("children") or [])]
-            orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s_%s_%s_%s" % (book.name, tk, t.replace("-", ""), od["why"].replace("-", ""))))   # the client id IBKR echoes back: book_TICKER_date_why, "_"-joined so a hyphenated why survives
+            orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s_%s_%s_%s" % (book.name, tk, tkey, od["why"].replace("-", ""))))   # the client id IBKR echoes back: book_TICKER_date_why, "_"-joined so a hyphenated why survives
     if st.status == "removed":
         broker.cancel(list(st.positions))
-        orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, t.replace("-", ""))) for tk, p in st.positions.items()]
+        orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, tkey)) for tk, p in st.positions.items()]
     # 5. risk
     try:
         orders = B.risk(book, st, orders, marks)
@@ -146,7 +173,13 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=print):
         return "halted"
     # 6. the ledger first, then the broker
     L.append(root, book.name, {"t": t, "kind": "orders", "from": t, "orders": [B.to_dict(o) for o in orders]})
-    broker.place(t, orders)
+    try:
+        broker.place(t, orders)
+    except Exception as ex:                                       # A BROKER FAILURE HALTS THE BOOK, NOT THE TRADER (the first night: the exception killed the process; the book shows the reason, resumes from the pane)
+        L.append(root, book.name, {"t": t, "kind": "halt", "reason": "broker: %s" % str(ex)[:400]})
+        L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
+        log("[%s %s] HALT: broker: %s" % (book.name, t, ex))
+        return "halted"
     for o in orders:
         log("[%s %s] rests %s %s %d %s @ %s%s" % (book.name, t, o.why, o.side, o.qty, o.ticker, ("%.4f" % o.level) if o.level is not None else "open", (" trail %.3f%%" % (100 * o.pct)) if o.pct else ""))
     # 7. done
@@ -174,7 +207,7 @@ def latest_date(book):
     return last
 
 
-def gateway_ready(books_, log=print):
+def gateway_ready(books_, log=say):
     """For any IBKR book: the gateway up and its session authenticated (app/gateway.py's ladder). A failure is said, and the
     IBKR books skip this cycle - their orders rest at IBKR untouched; the sim books run regardless."""
     if not any(b.mode in ("ibkr-paper", "ibkr-live") for b in books_):
@@ -188,7 +221,7 @@ def gateway_ready(books_, log=print):
         return False
 
 
-def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=print):
+def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
     out = {}
     gw = gateway_ready(books_, log)
     for book in books_:
@@ -215,7 +248,7 @@ def install_service():
         print(name, "->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
 
 
-def replay_from(books_, root, start, log=print):
+def replay_from(books_, root, start, log=say):
     """The sim, day by day from `start` over the real bars - a book's backfill and the rig on real data."""
     import candles as _c
     brokers = {}
@@ -287,6 +320,27 @@ def _selftest():
         cycle(book, t, make_broker(book, brokers2, root2), bars_of, root2, log=quiet)
     st2 = L.load_state(root2, "t1", 100000)
     chk("remove: the book is removed, holds nothing, and its last sell (if it held) was at the open, why removed", st2.status == "removed" and st2.positions == {} and all(r["why"] == "removed" for r in L.read(root2, "t1") if r["kind"] == "fill" and r["t"] >= tape[231]["date"] and r["side"] == "SELL"))
+    # a broker failure halts the book (the first night): a sim whose place raises -> a halt record with the reason, "halted", the loop would live
+    td = next(r["from"] for r in recs if r["kind"] == "orders" and r["orders"] and by_date[r["from"]] >= 120)   # a date the plain run rested at least one order on
+    root4 = tempfile.mkdtemp(prefix="orchard-trader4-"); brokers4 = {}
+    for t in [b["date"] for b in tape[40:by_date[td]]]:
+        cycle(book, t, make_broker(book, brokers4, root4), bars_of, root4, log=quiet)
+    class _Failing:
+        def __init__(self, inner): self.inner = inner
+        def __getattr__(self, k): return getattr(self.inner, k)
+        def place(self, t, orders): raise RuntimeError("IBKR refused the order: Local order ID=x is already registered.")
+    r4 = cycle(book, td, _Failing(brokers4[book.name]), bars_of, root4, log=quiet)
+    recs4 = L.read(root4, "t1"); halt4 = [r for r in recs4 if r["kind"] == "halt"]
+    chk("a broker failure halts the book, not the trader: the cycle returns halted, a halt record carries the broker's reason after the orders record, and the state reads halted",
+        r4 == "halted" and len(halt4) == 1 and halt4[0]["reason"].startswith("broker: IBKR refused") and recs4[-1]["kind"] == "halt" and recs4[-2]["kind"] == "orders" and L.load_state(root4, "t1", 100000).status == "halted", str(recs4[-3:]))
+    # one client id per submission: the book resumed and the same date retried with the working broker - the second attempt's ids carry a2 in the date field, the first attempt's the plain date
+    (Path(root4) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "resume"}) + "\n", encoding="utf-8")
+    r4b = cycle(book, td, brokers4[book.name], bars_of, root4, log=quiet)
+    orders4 = [r for r in L.read(root4, "t1") if r["kind"] == "orders" and r["from"] == td]
+    ids_first = [o["coid"] for o in orders4[0]["orders"]]; ids_second = [o["coid"] for o in orders4[-1]["orders"]]
+    chk("one client id per submission: the retried date's orders carry a2 in the date field, the first attempt's the plain date, and the retry completes",
+        r4b == "ok" and len(orders4) == 2 and len(ids_first) >= 1 and all(("_%s_" % td.replace("-", "")) in c for c in ids_first) and all(("_%sa2_" % td.replace("-", "")) in c for c in ids_second), str(ids_first) + str(ids_second) + " " + str(r4b))
+    shutil.rmtree(root4, ignore_errors=True)
     # a snapshot that disagrees with the ledger stops the cycle
     sp = Path(root) / "t1" / "state.json"; s_ = json.load(open(sp, encoding="utf-8")); s_["cash"] += 5; json.dump(s_, open(sp, "w", encoding="utf-8"))
     try:
@@ -331,13 +385,20 @@ if __name__ == "__main__":
     if a.once or a.date:
         run_once(books_, brokers, root, t=a.date); sys.exit(0)
     if a.loop:
-        seen = None; last_gw = 0.0
+        seen = None; last_gw = 0.0; born = head()
+        say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
-            t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
-            if t and t != seen:
-                if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
-                    seen = t                                  # an IBKR book skipped for the gateway is tried again next round
-            elif time.time() - last_gw > 240:
-                gateway_ready(books_); last_gw = time.time()
+            try:                                              # THE LOOP NEVER DIES ON AN EXCEPTION (the first night): a book's failure is a halt; anything else is said and tried again next round
+                if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the app server auto-pulled) - restart with the new code, between cycles only
+                    say("code changed (%s -> %s) - restarting" % (born[:7], head()[:7]))
+                    os.execv(sys.executable, [sys.executable] + sys.argv)
+                t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
+                if t and t != seen:
+                    if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
+                        seen = t                              # an IBKR book skipped for the gateway is tried again next round
+                elif time.time() - last_gw > 240:
+                    gateway_ready(books_); last_gw = time.time()
+            except Exception as ex:
+                say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
             time.sleep(120)
     ap.print_help()

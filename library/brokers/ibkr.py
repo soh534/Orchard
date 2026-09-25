@@ -223,9 +223,11 @@ class Ibkr(Broker):
 
     def cancel(self, tickers):
         """Every resting order of ours for these names: the parents first (IBKR cancels their children with them), then any
-        orphan; an order IBKR reports already filled or cancelled by the time we ask is not an error."""
+        orphan; an order IBKR reports already filled or cancelled by the time we ask is not an error. An INACTIVE order is ours
+        too (the first night, 2026-09-25: a bracket IBKR held inactive on an unanswered question sat there blocking its client id;
+        the cancel's answer "Order is inactive" means it is gone)."""
         c = self.client(); want = set(tickers)
-        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled", "inactive") and _ticker(str(r.get("order_ref") or r.get("orderRef") or "")) in want and r.get("orderId") is not None]
+        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled") and _ticker(str(r.get("order_ref") or r.get("orderRef") or "")) in want and r.get("orderId") is not None]
         for r in sorted(rows, key=lambda r: 1 if r.get("parentId") else 0):
             try:
                 c.cancel_order(str(r["orderId"]), self.account)
