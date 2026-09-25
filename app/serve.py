@@ -195,7 +195,7 @@ def _books_view():
                 eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
                 curve.append([r["t"], round(eq, 2)])
         marks = {tk: (close_on(tk, st.last_t) if st.last_t else None) for tk in st.positions}
-        equity = st.cash + sum(p.qty * (marks.get(tk) or p.entry) for tk, p in st.positions.items())
+        equity = curve[-1][1] if curve else st.cash + sum(p.qty * (marks.get(tk) or p.entry) for tk, p in st.positions.items())   # AT THE LAST CLOSE = the equity at the last completed date (a position opened today has no close yet - marking it at yesterday's close made a number that never existed, 2026-09-26)
         last_orders = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
         peak = 0.0; dd = 0.0
         for _t, e in curve:
