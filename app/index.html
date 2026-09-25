@@ -4484,12 +4484,23 @@ function bookCmd(name, cmd) {
   if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
   fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { $("booksInfo").textContent = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); });
 }
+function brokerBlock(br) {
+  const col = { filled: "#13c08a", resting: "#9aa3ad", held: "#13c08a", other: "#e0a52e", missing: "#f0455a", unknown: "#f0455a" };
+  if (br.view && br.view.error) { return `<div style="padding:2px 0"><span style="color:#566070">at IBKR</span> <span style="color:#e0a52e">${br.view.error}</span></div>`; }
+  const v = br.verdict || { orders: [], positions: [], ok: true };
+  const orders = v.orders.map(l => `<div style="padding:1px 0">${l.expected} <span style="color:#566070">→</span> <span style="color:${col[l.state] || "#9aa3ad"}">${l.ibkr}</span></div>`).join("");
+  const pos = v.positions.map(l => `<div style="padding:1px 0">${l.qty} ${l.ticker} <span style="color:#566070">→</span> <span style="color:${col[l.state] || "#9aa3ad"}">${l.ibkr}</span></div>`).join("");
+  const fills = (br.view.fills || []).map(f => `<div style="padding:1px 0;color:#9aa3ad">${f.side === "BUY" ? '<span style="color:#22d3ee">buy</span>' : '<span style="color:#ff4dd2">sell</span>'} ${f.qty} ${f.ticker} @ ${f.price.toFixed(4)} at ${f.at} (${f.why})</div>`).join("");
+  return `<div style="padding:2px 0;border-left:2px solid ${v.ok ? "#13c08a" : "#f0455a"};padding-left:6px;margin:2px 0"><span style="color:#566070">at IBKR ${br.view.account || ""} · ${br.view.at || ""} · ${v.ok ? '<span style="color:#13c08a">as the book expects</span>' : '<span style="color:#f0455a">NOT as the book expects</span>'}</span>
+    ${orders || '<div style="color:#6b7480">no orders placed for the next bar</div>'}${pos}
+    ${fills ? '<div style="color:#566070;padding-top:2px">fills today</div>' + fills : '<div style="color:#6b7480">no fills today</div>'}</div>`;
+}
 function renderBooksPanel() {
   const el = $("booksBody"), d = _booksData;
   if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">reading the books…</div>`; return; }
   if (d.error) { $("booksInfo").textContent = "not reachable"; el.innerHTML = `<div style="padding:10px;color:#f0455a">${d.error}</div>`; return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:#6b7480">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
-  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
+  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + (d.supervisor ? (d.supervisor.error ? " · supervisor status unreadable: " + d.supervisor.error : d.supervisor.age_s > 30 ? " · supervisor status STALE (written " + d.supervisor.now + ") - is it running?" : " · code " + String(d.supervisor.head || "?").slice(0, 7) + (d.supervisor.behind ? " (origin ahead - NOT landed)" : "") + (d.supervisor.gate === false ? " · gate RED" : "") + " · " + Object.entries(d.supervisor.children).map(([k, v]) => k + " " + v).join(" · ") + (d.supervisor.active.length ? " · " + d.supervisor.active.join(", ") : "") + " · supervisor http://" + d.supervisor.host + ":" + d.supervisor.port + "/") : " · no supervisor") + " · as of " + new Date(_booksAt).toLocaleTimeString();
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: "#22d3ee", "ibkr-paper": "#e0a52e", "ibkr-live": "#f0455a" };
@@ -4511,6 +4522,7 @@ function renderBooksPanel() {
       <div style="display:flex;gap:18px;padding:3px 0;color:#9aa3ad"><span>capital ${usd(b.capital)}</span><span>equity <b style="color:${ret >= 0 ? "#13c08a" : "#f0455a"}">${usd(b.equity)}</b> (${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%)</span><span>cash ${usd(b.cash)}</span><span>${b.slots} slot${b.slots === 1 ? "" : "s"}</span><span>${b.fills} fills</span><span>max drawdown ${b.maxdd.toFixed(2)}%</span><span>last close ${b.last_t || "—"}</span></div>
       <div style="padding:2px 0"><span style="color:#566070">positions</span>${pos}</div>
       <div style="padding:2px 0"><span style="color:#566070">resting for the next bar${b.resting_from ? " (placed at " + b.resting_from + "'s close)" : ""}</span>${rest}</div>
+      ${b.broker ? brokerBlock(b.broker) : ""}
       <details style="padding:2px 0"><summary style="color:#566070;cursor:pointer">ledger · last ${b.tail.length}</summary>${tail}</details>
     </div>`;
   }

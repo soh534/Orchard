@@ -117,6 +117,31 @@ def _books_forward(remote, path, method):
             return {"books": [], "root": remote, "error": "the trader machine at %s did not answer: %s" % (remote, str(ex)[:120])}
 
 
+_BROKER_READERS = {}
+
+
+def _broker_view(mode, timeout=25.0):
+    """THE BROKER'S LIVE VIEW FOR THE PANE (2026-09-26): the adapter's pure read, bounded - the pane must answer even when IBKR's
+    gateway hangs (the Sunday maintenance window, a lapsed session). One reader per config lives in this process (its session and
+    tickler reused); an error or a timeout is said as the view, never swallowed."""
+    from brokers.ibkr import Ibkr
+    key = "paper.json" if mode == "ibkr-paper" else "config.json"
+    rd = _BROKER_READERS.get(key)
+    if rd is None:
+        rd = _BROKER_READERS[key] = Ibkr(config=key)
+    out = {}
+
+    def go():
+        try:
+            out["view"] = rd.view()
+        except Exception as ex:
+            out["error"] = "%s: %s" % (type(ex).__name__, str(ex)[:200])
+    th = Thread(target=go, daemon=True); th.start(); th.join(timeout)
+    if th.is_alive():
+        return {"error": "IBKR did not answer within %d s" % timeout}
+    return out.get("view") or {"error": out.get("error") or "no view"}
+
+
 def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
@@ -154,6 +179,9 @@ def _books_view():
                     "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
                     "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
+        if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
+            bv = _broker_view(bk.mode)
+            out[-1]["broker"] = {"view": bv, "verdict": (B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv) if "error" not in bv else None)}
     gw = None
     if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out):   # the gateway's state beside the IBKR books: up, and logged in or not
         try:
@@ -167,7 +195,7 @@ def _books_view():
         sp = _p.LOCAL / "supervisor" / "status.json"
         if sp.exists():
             sv = json.loads(sp.read_text(encoding="utf-8"))
-            sv = {"now": sv.get("now"), "host": sv.get("host"), "port": sv.get("supervisor", {}).get("port"), "head": (sv.get("code") or {}).get("head"), "behind": (sv.get("code") or {}).get("behind"),
+            sv = {"now": sv.get("now"), "age_s": round(time.time() - sp.stat().st_mtime), "host": sv.get("host"), "port": sv.get("supervisor", {}).get("port"), "head": (sv.get("code") or {}).get("head"), "behind": (sv.get("code") or {}).get("behind"),
                   "gate": ((sv.get("code") or {}).get("gate") or {}).get("ok"), "children": {c["name"]: ("up %ds" % c["uptime_s"] if c.get("alive") else (c.get("blocked") or ("paused" if c.get("paused_s") else "starting"))) for c in sv.get("children", [])},
                   "active": (sv.get("notify") or {}).get("active", [])}
     except Exception as ex:
