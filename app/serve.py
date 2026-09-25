@@ -106,7 +106,7 @@ def _books_forward(remote, path, method):
     """The pane's request, verbatim, to the trader machine; its answer, verbatim - or a loud error naming the machine."""
     import urllib.request
     try:
-        req = urllib.request.Request(remote + path, method=method)
+        req = urllib.request.Request(remote + path, method=method, headers={"X-Orchard-Forwarded": "1"})
         with urllib.request.urlopen(req, timeout=60) as r:   # a cold trader machine replays ledgers and reads candles on its first answer
             return json.loads(r.read().decode("utf-8"))
     except Exception as ex:
@@ -484,7 +484,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _post(self):
         if self.path.startswith("/books/cmd"):             # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
             remote = _books_remote()
-            if remote:
+            if remote and not self.headers.get("X-Orchard-Forwarded"):
                 d = _books_forward(remote, self.path, "POST")
                 self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
                 return
@@ -1109,7 +1109,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
             remote = _books_remote()
-            if remote:
+            if remote and not self.headers.get("X-Orchard-Forwarded"):
                 self._reply(json.dumps(_books_forward(remote, self.path, "GET")).encode(), code=200)
                 return
             self._reply(json.dumps(_books_view()).encode(), code=200)
