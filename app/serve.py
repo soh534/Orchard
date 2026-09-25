@@ -89,6 +89,34 @@ def _books_root():
     return paths.LOCAL / "state" / "books"
 
 
+def _books_remote():
+    """The trader machine this app shows the books OF: `.local/books_remote.json` = {"url": "http://desktop:8770"} on a viewer
+    (the laptop); absent on the trader machine, which serves its own. Per machine, never in git."""
+    import paths
+    p = paths.LOCAL / "books_remote.json"
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8")).get("url", "").rstrip("/") or None
+    except Exception:
+        return None
+
+
+def _books_forward(remote, path, method):
+    """The pane's request, verbatim, to the trader machine; its answer, verbatim - or a loud error naming the machine."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(remote + path, method=method)
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception as ex:
+        body = getattr(ex, "read", lambda: b"")()
+        try:
+            return json.loads(body.decode("utf-8"))
+        except Exception:
+            return {"books": [], "root": remote, "error": "the trader machine at %s did not answer: %s" % (remote, str(ex)[:120])}
+
+
 def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
@@ -455,6 +483,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _post(self):
         if self.path.startswith("/books/cmd"):             # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
+            remote = _books_remote()
+            if remote:
+                d = _books_forward(remote, self.path, "POST")
+                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
+                return
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
             name = (q.get("name") or [""])[0].strip(); cmd = (q.get("cmd") or [""])[0].strip()
@@ -1075,6 +1108,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
         # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
         if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
+            remote = _books_remote()
+            if remote:
+                self._reply(json.dumps(_books_forward(remote, self.path, "GET")).encode(), code=200)
+                return
             self._reply(json.dumps(_books_view()).encode(), code=200)
             return
         if self.path.startswith("/portfolio"):
