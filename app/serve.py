@@ -161,10 +161,16 @@ def _books_view():
         cash = float(bk.capital); pos = {}; curve = []
         for r in recs:                                        # the equity by completed date: cash + every position at that day's close
             if r["kind"] == "fill":
-                if r["side"] == "BUY":
-                    pos[r["ticker"]] = (int(r["qty"]), float(r["price"])); cash -= int(r["qty"]) * float(r["price"])
+                q, px = int(r["qty"]), float(r["price"])
+                q0, p0 = pos.get(r["ticker"], (0, 0.0))
+                if r["side"] == "BUY":                                  # pieces of one order add up (the ledger's rule, 2026-09-25)
+                    pos[r["ticker"]] = (q0 + q, (q0 * p0 + q * px) / (q0 + q)); cash -= q * px
                 else:
-                    pos.pop(r["ticker"], None); cash += int(r["qty"]) * float(r["price"])
+                    cash += q * px
+                    if q0 - q > 0:
+                        pos[r["ticker"]] = (q0 - q, p0)
+                    else:
+                        pos.pop(r["ticker"], None)
             elif r["kind"] == "done":
                 eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
                 curve.append([r["t"], round(eq, 2)])

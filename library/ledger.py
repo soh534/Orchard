@@ -62,21 +62,32 @@ def read(root, name):
 
 def replay(name, capital, records):
     """The BookState from the ledger alone: fills move cash and positions, picks set the list, commands and halts set the status,
-    done marks the last completed date. A fill that contradicts the state (a sell of what is not held, a buy of what is) is a
-    corrupt ledger and raises - it is never smoothed over."""
+    done marks the last completed date. AN ORDER FILLS IN PIECES (2026-09-25: IBKR filled one buy stop as 100 + 557): every execution
+    is its own fill record; a BUY piece of the order that opened a position (the same client id) adds to it - quantity summed, the
+    entry the volume-weighted price; a SELL piece takes from the position and closes it at zero. A fill that contradicts the state
+    (a sell of what is not held or of more than held, a buy of a held name under another order) is a corrupt ledger and raises -
+    it is never smoothed over."""
     st = BookState(name=name, cash=float(capital))
     for r in records:
         k = r["kind"]
         if k == "fill":
-            tk, q, px = r["ticker"], int(r["qty"]), float(r["price"])
+            tk, q, px, coid = r["ticker"], int(r["qty"]), float(r["price"]), str(r.get("coid") or "")
             if r["side"] == "BUY":
-                if tk in st.positions:
+                held = st.positions.get(tk)
+                if held is not None and (not coid or held.coid != coid):
                     raise ValueError("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
-                st.positions[tk] = Position(tk, q, px, r["t"], r.get("why", "turn")); st.cash -= q * px
+                if held is not None:
+                    held.entry = (held.qty * held.entry + q * px) / (held.qty + q); held.qty += q
+                else:
+                    st.positions[tk] = Position(tk, q, px, r["t"], r.get("why", "turn"), coid)
+                st.cash -= q * px
             elif r["side"] == "SELL":
-                if tk not in st.positions or st.positions[tk].qty != q:
-                    raise ValueError("ledger %s: a sell of %d %s against %s (%s)" % (name, q, tk, st.positions.get(tk), r["t"]))
-                del st.positions[tk]; st.cash += q * px
+                held = st.positions.get(tk)
+                if held is None or q > held.qty:
+                    raise ValueError("ledger %s: a sell of %d %s against %s (%s)" % (name, q, tk, held, r["t"]))
+                held.qty -= q; st.cash += q * px
+                if held.qty == 0:
+                    del st.positions[tk]
             else:
                 raise ValueError("ledger %s: a fill with side %r" % (name, r["side"]))
         elif k == "pick":
@@ -162,6 +173,24 @@ def _selftest():
         replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 1, "qty": 1, "why": "trail"}]); chk("a sell of what is not held is a corrupt ledger", False)
     except ValueError:
         chk("a sell of what is not held is a corrupt ledger", True)
+    pieces = [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.42, "qty": 100, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"},
+              {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"}]
+    st = replay("x", 100000, pieces)
+    chk("an order filled in two pieces (the desktop's 100 + 557) is one position of 657 at the volume-weighted entry, the cash down by both",
+        st.positions["SPHB"].qty == 657 and abs(st.positions["SPHB"].entry - (100 * 152.42 + 557 * 152.54) / 657) < 1e-9 and abs(st.cash - (100000 - 100 * 152.42 - 557 * 152.54)) < 1e-6 and st.positions["SPHB"].coid == "p_SPHB_20260924a6_reentry")
+    try:
+        replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "p_SPHB_20260925_turn"}])
+        chk("a buy of a held name under ANOTHER order is still a corrupt ledger", False)
+    except ValueError:
+        chk("a buy of a held name under ANOTHER order is still a corrupt ledger", True)
+    st = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 200, "why": "trail", "coid": "p_SPHB_20260924a6_reentry_c0_trail"},
+                                      {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.1, "qty": 457, "why": "trail", "coid": "p_SPHB_20260924a6_reentry_c0_trail"}])
+    chk("an exit filled in two pieces takes the position to zero and closes it", "SPHB" not in st.positions and abs(st.cash - (100000 - 100 * 152.42 - 557 * 152.54 + 200 * 155.0 + 457 * 155.1)) < 1e-6)
+    try:
+        replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 700, "why": "trail", "coid": "c"}])
+        chk("a sell of more than held is a corrupt ledger", False)
+    except ValueError:
+        chk("a sell of more than held is a corrupt ledger", True)
     try:
         append(root, "sphb", {"kind": "done"}); chk("a record without a date is refused", False)
     except ValueError:
