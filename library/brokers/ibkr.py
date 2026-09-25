@@ -327,6 +327,51 @@ class Ibkr(Broker):
                 time.sleep(2.0 * (attempt + 1))
         return []
 
+    def quote(self, tickers):
+        """The last price of each name, {ticker: price or None}, from IBKR's market data snapshot (field 31; the first request of a
+        session primes the subscription, so it is asked twice). A conid not yet in memory is looked up and kept in THIS process only
+        - never written to the memory file, which belongs to the trader's adapter."""
+        if not tickers:
+            return {}
+        c = self.client()
+        cache = getattr(self, "_conid_cache", None)
+        if cache is None:
+            cache = self._conid_cache = {}
+        conids = {}
+        for tk in tickers:
+            cid = self.mem["conids"].get(tk) or cache.get(tk)
+            if cid is None:
+                res = c.security_stocks_by_symbol(tk).data
+                rows = res.get(tk) or res.get(tk.upper()) or []
+                for r in rows:
+                    for ct in r.get("contracts", []):
+                        if ct.get("isUS", True) and (ct.get("exchange") in ("NYSE", "NASDAQ", "ARCA", "AMEX", "BATS", "SMART", None)):
+                            cid = int(ct.get("conid")); break
+                    if cid:
+                        break
+                if cid:
+                    cache[tk] = cid
+            if cid:
+                conids[str(cid)] = tk
+        out = {tk: None for tk in tickers}
+        if not conids:
+            return out
+        rows = []
+        for _ in range(2):
+            rows = c.live_marketdata_snapshot(list(conids), ["31"]).data or []
+            if any(str(r.get("31") or "").strip() for r in rows):
+                break
+            time.sleep(0.6)
+        for r in rows:
+            tk = conids.get(str(r.get("conid")))
+            raw = str(r.get("31") or "").strip().lstrip("CHch")          # C = the closing price outside hours, H = halted: the number is the price either way
+            if tk and raw:
+                try:
+                    out[tk] = float(raw.replace(",", ""))
+                except ValueError:
+                    pass
+        return out
+
     def positions(self):
         """What the account holds: {ticker: (quantity, average cost)}."""
         rows = self._position_rows()
@@ -345,7 +390,7 @@ class _FakeClient:
     class _R:
         def __init__(self, d): self.data = d
     def receive_brokerage_accounts(self): return self._R({"accounts": ["ABC000000"]})
-    def security_stocks_by_symbol(self, q): return self._R({q: [{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}]})
+    def security_stocks_by_symbol(self, q): return self._R({q: ([{"contracts": [{"conid": 273950, "exchange": "ARCA", "isUS": True}]}] if q == "SPHB" else [])})   # IBKR answers an unknown symbol with nothing
     def place_order(self, reqs, answers, account_id=None):
         rows = []
         for r in reqs:
@@ -357,6 +402,7 @@ class _FakeClient:
         self.cancelled.append(oid); self.orders_rows = [r for r in self.orders_rows if str(r["orderId"]) != str(oid)]; return self._R({"msg": "ok"})
     def trades(self, days=None, account_id=None): return self._R(list(self.trade_rows))
     def positions(self, account_id=None, **k): return self._R(list(self.pos_rows))
+    def live_marketdata_snapshot(self, conids, fields): self.snap_calls = getattr(self, "snap_calls", 0) + 1; return self._R([{"conid": int(c), "31": ("C153.50" if self.snap_calls > 1 else "")} for c in conids])
     def portfolio_summary(self, account_id=None): return self._R({"netliquidation": {"amount": 100207.5, "currency": "USD"}, "totalcashvalue": {"amount": -32.1, "currency": "USD"}, "unrealizedpnl": {"amount": 59.13, "currency": "USD"}, "realizedpnl": {"amount": "", "currency": "USD"}})
     def start_tickler(self): pass
 
@@ -408,6 +454,10 @@ def _selftest():
         and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2, "mark": 153.47, "unrealized": 834.4}}, str(v)[:300])
     chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
     chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
+    mem_before = store.read_text(encoding="utf-8")
+    q = b.quote(["SPHB", "NOPE"])
+    chk("quote(): the last price per name from the snapshot (asked twice - the first primes; a C prefix is the closing price), None for a name IBKR does not know, the memory file untouched",
+        q == {"SPHB": 153.5, "NOPE": None} and fake.snap_calls == 2 and store.read_text(encoding="utf-8") == mem_before, str(q))
     chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
