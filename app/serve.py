@@ -89,7 +89,7 @@ def _autopull():
     moved, `git pull --ff-only` - the reloader then restarts what changed. A pull that cannot fast-forward is left alone and said."""
     import paths, subprocess
     if not (paths.LOCAL / "autopull").exists():
-        return
+        Timer(60.0, _autopull).start(); return                    # no marker yet: look again in a minute (the desktop 2026-09-25 created the marker 40 s after the worker's first look, and the follower stayed asleep)
     try:
         subprocess.run(["git", "fetch", "-q", "origin"], cwd=str(HERE.parent), check=False, timeout=60, capture_output=True)
         loc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(HERE.parent), capture_output=True, text=True, timeout=20).stdout.strip()
