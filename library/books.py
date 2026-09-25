@@ -219,7 +219,7 @@ def to_dict(x):
     return asdict(x)
 
 
-def broker_verdict(resting, held, view):
+def broker_verdict(resting, held, view, cash=None):
     """WHAT THE BOOK EXPECTS AGAINST WHAT THE BROKER SAYS (2026-09-26): for every order the ledger placed for the next bar (the
     parents and their children, by client id), the broker's word - resting with its status, filled (the quantity and average
     price on IBKR's order row, the time from its execution when listed), or MISSING; for every position at the broker, whether
@@ -227,17 +227,23 @@ def broker_verdict(resting, held, view):
     the book holds that the broker does not is MISSING too. WHAT WAS TRADED TODAY per name = the filled quantities on IBKR's order
     rows (the live snapshot - the first real read, 2026-09-25, had the row Filled while the executions feed still answered empty)
     plus any execution whose order is no longer listed. Pure: `resting` is the ledger's orders record (dicts), `held`
-    {ticker: qty} from the book's state, `view` the adapter's view(). ok = nothing missing and nothing unknown."""
+    {ticker: qty} from the book's state, `view` the adapter's view(). ok = nothing missing and nothing unknown. With `cash` (the
+    ledger's), equity_now = that cash less what was bought today plus what was sold today, plus every position at IBKR's own
+    mark - the BOOK's equity now, before today's fees (the account's net liquidation is the account's: $1M of paper money against
+    a $100k book, 2026-09-26); None when a position has no mark."""
     orders = view.get("orders", [])
     by_coid = {o.get("coid", ""): o for o in orders}
     fills = view.get("fills", [])
     traded = {}                                                   # (ticker, side) -> quantity traded today
+    value = {}                                                    # (ticker, side) -> dollars traded today
     for o in orders:
         if o.get("filled"):
-            traded[(o.get("ticker", ""), o.get("side", ""))] = traded.get((o.get("ticker", ""), o.get("side", "")), 0) + int(o["filled"])
+            k = (o.get("ticker", ""), o.get("side", ""))
+            traded[k] = traded.get(k, 0) + int(o["filled"]); value[k] = value.get(k, 0.0) + int(o["filled"]) * float(o.get("avg") or 0.0)
     for f in fills:
         if f.get("coid") not in by_coid and f.get("qty"):
-            traded[(f.get("ticker", ""), f.get("side", ""))] = traded.get((f.get("ticker", ""), f.get("side", "")), 0) + int(f["qty"])
+            k = (f.get("ticker", ""), f.get("side", ""))
+            traded[k] = traded.get(k, 0) + int(f["qty"]); value[k] = value.get(k, 0.0) + int(f["qty"]) * float(f.get("price") or 0.0)
     lines = []
     for o in resting:
         coid = o.get("coid", "")
@@ -277,7 +283,14 @@ def broker_verdict(resting, held, view):
             sold = traded.get((tk, "SELL"), 0)
             plines.append({"ticker": tk, "qty": q, "ibkr": ("sold today - the book records it at its cycle" if sold == q else "MISSING at IBKR"), "state": "filled" if sold == q else "missing"})
     ok = all(l["state"] in ("filled", "resting") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
-    return {"orders": lines, "positions": plines, "ok": ok}
+    equity_now = None
+    if cash is not None:
+        equity_now = float(cash) - sum(v for (tk, sd), v in value.items() if sd == "BUY") + sum(v for (tk, sd), v in value.items() if sd == "SELL")
+        for tk, p in (view.get("positions") or {}).items():
+            if not isinstance(p, dict) or p.get("mark") is None:
+                equity_now = None; break
+            equity_now += p["qty"] * p["mark"]
+    return {"orders": lines, "positions": plines, "ok": ok, "equity_now": (round(equity_now, 2) if equity_now is not None else None)}
 
 
 def _selftest():
@@ -342,6 +355,13 @@ def _selftest():
     chk("a position the book holds that the broker does not is MISSING", v3["positions"][0]["state"] == "missing" and not v3["ok"])
     v4 = broker_verdict([], {}, {"orders": [], "fills": [], "positions": {"XYZ": {"qty": 10, "avg": 1.0}}})
     chk("a position at the broker that nothing explains is UNKNOWN", v4["positions"][0]["state"] == "unknown" and not v4["ok"])
+    view["positions"] = {"SPHB": {"qty": 657, "avg": 152.5267, "mark": 153.47, "unrealized": 620.0}}
+    v5 = broker_verdict(rest, {}, view, cash=100000.0)
+    chk("the book's equity now = cash - bought today (657 x 152.52 per the order row) + positions at IBKR's mark (657 x 153.47) = 100,624.15, before fees",
+        abs(v5["equity_now"] - (100000.0 - 657 * 152.52 + 657 * 153.47)) < 0.01, v5["equity_now"])
+    v6 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.5267, "mark": None}}}, cash=-206.76)
+    chk("no mark at IBKR = no equity now (never a guess)", v6["equity_now"] is None and v6["positions"][0]["state"] == "held")
+    chk("without the ledger's cash there is no equity now", "equity_now" in v4 and v4["equity_now"] is None)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
