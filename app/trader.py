@@ -221,6 +221,39 @@ def gateway_ready(books_, log=say):
         return False
 
 
+def exchange_today():
+    """The exchange date now, New York's calendar date: an execution is today's by its trade time."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+
+def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
+    """FILLS ENTER THE LEDGER AS THEY ARRIVE: between cycles, every running IBKR book asks its broker for the
+    executions not yet reported and appends them - the state follows (positions, cash, the snapshot). Decisions, the reconcile and
+    the done mark stay at the cycle, which then finds nothing new to settle. Returns {book: fills appended}."""
+    t = t or exchange_today()
+    broker_of = broker_of or (lambda bk: make_broker(bk, brokers, root))
+    out = {}
+    for book in books_:
+        if book.mode not in ("ibkr-paper", "ibkr-live"):
+            continue
+        try:
+            st = L.replay(book.name, book.capital, L.read(root, book.name))
+            if st.status != "running":
+                continue
+            n = 0
+            for f in broker_of(book).settle(t, lambda tk: None):
+                L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid})
+                log("[%s %s] fill %s %d %s @ %.4f (%s) - as it arrived" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1
+            if n:
+                L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
+            out[book.name] = n
+        except Exception as ex:
+            log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+    return out
+
+
 def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
     out = {}
     gw = gateway_ready(books_, log)
@@ -335,6 +368,26 @@ def _selftest():
     except ValueError:
         chk("a snapshot that disagrees with the ledger stops the cycle", True)
     shutil.rmtree(root, ignore_errors=True); shutil.rmtree(root2, ignore_errors=True)
+    class _Stub:                                                  # a broker that reports one execution once, in two pieces
+        def __init__(self): self.given = False
+        def settle(self, t, bar_of):
+            if self.given:
+                return []
+            self.given = True
+            return [B.Fill(t=t, ticker="SPHB", side="BUY", price=152.42, qty=100, why="reentry", coid="ip_SPHB_20260925_reentry"), B.Fill(t=t, ticker="SPHB", side="BUY", price=152.54, qty=557, why="reentry", coid="ip_SPHB_20260925_reentry")]
+    root5 = Path(tempfile.mkdtemp(prefix="orchard-intraday-"))
+    bp = B.validate({"name": "ip", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(root5, "ip", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
+    stub = _Stub()
+    r1 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None)
+    st5 = L.replay("ip", 100000, L.read(root5, "ip"))
+    snap = json.load(open(Path(root5) / "ip" / "state.json", encoding="utf-8"))
+    r2 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None)
+    chk("intraday: the executions enter the ledger as they arrive (two pieces -> one position of 657, the snapshot written); a second round adds nothing; no done mark",
+        r1 == {"ip": 2} and st5.positions["SPHB"].qty == 657 and snap["positions"]["SPHB"]["qty"] == 657 and r2 == {"ip": 0} and st5.last_t is None and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fill") == 2, (r1, r2, st5.positions))
+    L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
+    stub.given = False
+    chk("a paused book is left alone between cycles", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {} and stub.given is False)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -380,7 +433,9 @@ if __name__ == "__main__":
                 if t and t != seen:
                     if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
                         seen = t                              # an IBKR book skipped for the gateway is tried again next round
-                elif time.time() - last_gw > 240:
+                else:
+                    intraday(books_, brokers, root)           # between cycles: the IBKR books' executions into the ledger as they arrive (one feed read per book per round)
+                if time.time() - last_gw > 240:
                     gateway_ready(books_); last_gw = time.time()
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))

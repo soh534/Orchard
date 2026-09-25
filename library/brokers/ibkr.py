@@ -250,8 +250,9 @@ class Ibkr(Broker):
 
     # ---- what happened -----------------------------------------------------------------------------------------------------
     def settle(self, t, bar_of):
-        """The executions IBKR reports (the last few days), not yet seen, dated by their trade time -> Fill records for t
-        (an execution dated another day is reported under its own date; the trader records it when it asks for that date)."""
+        """The executions IBKR reports (the last few days), not yet seen, dated by their trade time -> the NEW Fill records for t,
+        each execution reported to the caller once (fills(t) keeps every fill of t seen by this process; an execution dated another
+        day is kept under its own date and returned when that date is asked)."""
         c = self.client()
         rows = c.trades(days="3", account_id=self.account).data or []
         new = []
@@ -268,7 +269,7 @@ class Ibkr(Broker):
         self.mem["seen"] = self.mem["seen"][-2000:]; self._save()
         for f in new:
             self.by_t.setdefault(f.t, []).append(f)
-        return list(self.by_t.get(t, []))
+        return [f for f in new if f.t == t]
 
     def fills(self, t):
         return list(self.by_t.get(t, []))
@@ -438,8 +439,8 @@ def _selftest():
     fake.trade_rows = [{"execution_id": "e1", "order_ref": buy.coid, "trade_time": "20260924-14:31:02", "side": "B", "symbol": "SPHB", "price": "152.20", "size": "657"},
                        {"execution_id": "e2", "order_ref": buy.coid + "_c0_trail", "trade_time": "20260924-19:02:11", "side": "S", "symbol": "SPHB", "price": "153.90", "size": "657"}]
     f1 = b.settle("2026-09-24", None); f2 = b.settle("2026-09-24", None)
-    chk("executions become fills dated by their trade time, with the why from our client id; an execution already reported is not reported twice",
-        [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == f1 and b.mem["seen"] == ["e1", "e2"], str(f1))
+    chk("executions become fills dated by their trade time, with the why from our client id; an execution already reported is not reported twice (a second settle of the date returns nothing new; fills(t) keeps them)",
+        [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == [] and b.fills("2026-09-24") == f1 and b.mem["seen"] == ["e1", "e2"], str(f1))
     fake.pos_rows = [{"ticker": "SPHB", "position": "657", "avgCost": "152.2", "mktPrice": "153.47", "unrealizedPnl": "834.4"}]
     chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
     fake.orders_rows = [{"orderId": 7, "order_ref": buy.coid, "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "", "stop_price": "152.15", "totalSize": "657", "filledQuantity": "657", "avgPrice": "152.67", "status": "Filled"},
