@@ -299,7 +299,13 @@ class Ibkr(Broker):
                           "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
                           "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid)})
         pos = {tk: {"qty": q, "avg": a} for tk, (q, a) in self.positions().items()}
-        return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "account": self.account, "orders": orders, "fills": fills, "positions": pos}
+        summ = c.portfolio_summary(self.account).data or {}                     # the account's values as IBKR marks them (portfolio/{account}/summary: {key: {amount, currency}})
+
+        def amt(k):
+            v = summ.get(k)
+            return float(v["amount"]) if isinstance(v, dict) and v.get("amount") not in (None, "") else None
+        values = {"net_liq": amt("netliquidation"), "cash": amt("totalcashvalue"), "unrealized": amt("unrealizedpnl"), "realized": amt("realizedpnl")}
+        return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "account": self.account, "orders": orders, "fills": fills, "positions": pos, "values": values}
 
     def positions(self):
         """What the account holds - asked up to four times: the gateway's portfolio service answers 500 ("xcredserv comm failed")
@@ -340,6 +346,7 @@ class _FakeClient:
         self.cancelled.append(oid); self.orders_rows = [r for r in self.orders_rows if str(r["orderId"]) != str(oid)]; return self._R({"msg": "ok"})
     def trades(self, days=None, account_id=None): return self._R(list(self.trade_rows))
     def positions(self, account_id=None, **k): return self._R(list(self.pos_rows))
+    def portfolio_summary(self, account_id=None): return self._R({"netliquidation": {"amount": 100207.5, "currency": "USD"}, "totalcashvalue": {"amount": -32.1, "currency": "USD"}, "unrealizedpnl": {"amount": 59.13, "currency": "USD"}, "realizedpnl": {"amount": "", "currency": "USD"}})
     def start_tickler(self): pass
 
 
@@ -390,6 +397,7 @@ def _selftest():
         and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2}}, str(v)[:300])
     chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
     chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
+    chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

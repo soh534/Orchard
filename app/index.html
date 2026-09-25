@@ -4491,8 +4491,11 @@ function brokerBlock(br) {
   const orders = v.orders.map(l => `<div style="padding:1px 0">${l.expected} <span style="color:#566070">→</span> <span style="color:${col[l.state] || "#9aa3ad"}">${l.ibkr}</span></div>`).join("");
   const pos = v.positions.map(l => `<div style="padding:1px 0">${l.qty} ${l.ticker} <span style="color:#566070">→</span> <span style="color:${col[l.state] || "#9aa3ad"}">${l.ibkr}</span></div>`).join("");
   const fills = (br.view.fills || []).map(f => `<div style="padding:1px 0;color:#9aa3ad">${f.side === "BUY" ? '<span style="color:#22d3ee">buy</span>' : '<span style="color:#ff4dd2">sell</span>'} ${f.qty} ${f.ticker} @ ${f.price.toFixed(4)} at ${f.at} (${f.why})</div>`).join("");
+  const val = br.view.values || {};
+  const money = (x, signed) => x == null ? "—" : (signed ? (x >= 0 ? "+" : "−") : "") + "$" + Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: 0 });
+  const values = val.net_liq == null ? "" : `<div style="padding:1px 0;color:#9aa3ad">equity <b style="color:#e6e6e6">${money(val.net_liq)}</b> · cash ${money(val.cash)} · unrealized <span style="color:${(val.unrealized || 0) >= 0 ? "#13c08a" : "#f0455a"}">${money(val.unrealized, true)}</span>${val.realized != null ? " · realized today " + money(val.realized, true) : ""} <span style="color:#566070">(IBKR's marks, now)</span></div>`;
   return `<div style="padding:2px 0;border-left:2px solid ${v.ok ? "#13c08a" : "#f0455a"};padding-left:6px;margin:2px 0"><span style="color:#566070">at IBKR ${br.view.account || ""} · ${br.view.at || ""} · ${v.ok ? '<span style="color:#13c08a">as the book expects</span>' : '<span style="color:#f0455a">NOT as the book expects</span>'}</span>
-    ${orders || '<div style="color:#6b7480">no orders placed for the next bar</div>'}${pos}
+    ${values}${orders || '<div style="color:#6b7480">no orders placed for the next bar</div>'}${pos}
     ${fills ? '<div style="color:#566070;padding-top:2px">fills today</div>' + fills : '<div style="color:#6b7480">no fills today</div>'}</div>`;
 }
 function renderBooksPanel() {
@@ -5002,6 +5005,7 @@ $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.
 $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } render(); queueSave(); });
 $("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } render(); queueSave(); });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
+setInterval(() => { if (_dockOpen.books && !document.hidden) { fetchBooks(true); } }, 30000);
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } render(); queueSave(); });
 $("hdrClps").addEventListener("click", () => {     // compact header: charts get the height (see the CSS block for the why)
   const on = document.body.classList.toggle("hdrc");
