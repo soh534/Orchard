@@ -208,7 +208,10 @@ def _books_view():
         out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
         if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
             bv = _broker_view(bk.mode)
-            vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash) if "error" not in bv else None
+            from datetime import datetime as _dtm
+            from zoneinfo import ZoneInfo as _ZI
+            today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
+            vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny]) if "error" not in bv else None
             out[-1]["broker"] = {"view": bv, "verdict": vd}
             out[-1]["equity_now"] = vd.get("equity_now") if vd else None
         elif bk.mode == "sim" and _books_remote() is None and (HERE.parent / ".local" / "ibkr" / "paper.json").exists():

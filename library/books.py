@@ -219,7 +219,7 @@ def to_dict(x):
     return asdict(x)
 
 
-def broker_verdict(resting, held, view, cash=None):
+def broker_verdict(resting, held, view, cash=None, recorded=None):
     """WHAT THE BOOK EXPECTS AGAINST WHAT THE BROKER SAYS (2026-09-26): for every order the ledger placed for the next bar (the
     parents and their children, by client id), the broker's word - resting with its status, filled (the quantity and average
     price on IBKR's order row, the time from its execution when listed), or MISSING; for every position at the broker, whether
@@ -228,9 +228,10 @@ def broker_verdict(resting, held, view, cash=None):
     rows (the live snapshot - the first real read, 2026-09-25, had the row Filled while the executions feed still answered empty)
     plus any execution whose order is no longer listed. Pure: `resting` is the ledger's orders record (dicts), `held`
     {ticker: qty} from the book's state, `view` the adapter's view(). ok = nothing missing and nothing unknown. With `cash` (the
-    ledger's), equity_now = that cash less what was bought today plus what was sold today, plus every position at IBKR's own
-    mark - the BOOK's equity now, before today's fees (the account's net liquidation is the account's: $1M of paper money against
-    a $100k book, 2026-09-26); None when a position has no mark."""
+    ledger's) and `recorded` (the ledger's fill records of today), equity_now = that cash, less today's buys at IBKR the ledger has
+    not recorded yet, plus today's sells it has not, plus every position at IBKR's own mark - the BOOK's equity now, before today's
+    fees (the account's net liquidation is the account's: $1M of paper money against a $100k book, 2026-09-26); None when a
+    position has no mark. Fills enter the ledger as they arrive, so the unrecorded part is at most a round's worth."""
     orders = view.get("orders", [])
     by_coid = {o.get("coid", ""): o for o in orders}
     fills = view.get("fills", [])
@@ -285,7 +286,12 @@ def broker_verdict(resting, held, view, cash=None):
     ok = all(l["state"] in ("filled", "resting") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
     equity_now = None
     if cash is not None:
-        equity_now = float(cash) - sum(v for (tk, sd), v in value.items() if sd == "BUY") + sum(v for (tk, sd), v in value.items() if sd == "SELL")
+        seen = {}                                                 # (ticker, side) -> dollars the ledger already holds for today
+        for r in recorded or []:
+            k = (r.get("ticker", ""), r.get("side", ""))
+            seen[k] = seen.get(k, 0.0) + int(r.get("qty", 0)) * float(r.get("price", 0.0))
+        unrecorded = {k: max(0.0, v - seen.get(k, 0.0)) for k, v in value.items()}
+        equity_now = float(cash) - sum(v for (tk, sd), v in unrecorded.items() if sd == "BUY") + sum(v for (tk, sd), v in unrecorded.items() if sd == "SELL")
         for tk, p in (view.get("positions") or {}).items():
             if not isinstance(p, dict) or p.get("mark") is None:
                 equity_now = None; break
@@ -359,6 +365,13 @@ def _selftest():
     v5 = broker_verdict(rest, {}, view, cash=100000.0)
     chk("the book's equity now = cash - bought today (657 x 152.52 per the order row) + positions at IBKR's mark (657 x 153.47) = 100,624.15, before fees",
         abs(v5["equity_now"] - (100000.0 - 657 * 152.52 + 657 * 153.47)) < 0.01, v5["equity_now"])
+    rec = [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "qty": 100, "price": 152.42}, {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "qty": 557, "price": 152.54}]
+    view["orders"][1]["avg"] = 152.521735                          # the order row's average of the two pieces
+    v5b = broker_verdict(rest, {"SPHB": 657}, view, cash=100000.0 - 100206.78, recorded=rec)
+    chk("once the ledger holds today's pieces (cash -206.78), equity now nets nothing twice: -206.78 + 657 x 153.47 = 100,623.01",
+        abs(v5b["equity_now"] - (-206.78 + 657 * 153.47)) < 0.05, v5b["equity_now"])
+    v5c = broker_verdict(rest, {"SPHB": 657}, view, cash=100000.0 - 100206.78 + 200 * 155.0, recorded=rec + [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "SELL", "qty": 200, "price": 155.0}])
+    chk("a sell the ledger already holds is not added twice either", abs(v5c["equity_now"] - (100000.0 - 100206.78 + 200 * 155.0 + 657 * 153.47)) < 0.05, v5c["equity_now"])
     v6 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.5267, "mark": None}}}, cash=-206.76)
     chk("no mark at IBKR = no equity now (never a guess)", v6["equity_now"] is None and v6["positions"][0]["state"] == "held")
     chk("without the ledger's cash there is no equity now", "equity_now" in v4 and v4["equity_now"] is None)
