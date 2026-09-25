@@ -107,7 +107,7 @@ def _books_forward(remote, path, method):
     import urllib.request
     try:
         req = urllib.request.Request(remote + path, method=method)
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:   # a cold trader machine replays ledgers and reads candles on its first answer
             return json.loads(r.read().decode("utf-8"))
     except Exception as ex:
         body = getattr(ex, "read", lambda: b"")()
