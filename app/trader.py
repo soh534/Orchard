@@ -235,19 +235,6 @@ def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
     return out
 
 
-def install_service():
-    """This launcher (the trader) and launch.bat (the app) come back at every logon of this user: a shortcut each in the user's
-    Startup folder, minimised. (A logon-triggered scheduled task needs an elevated shell - schtasks /SC ONLOGON answered
-    "Access is denied" on the desktop 2026-09-25 - the Startup folder is the user-level equivalent and needs none.) Idempotent."""
-    startup = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-    for name, bat in (("Orchard trader", ROOT / "app" / "trader.bat"), ("Orchard server", ROOT / "app" / "launch.bat")):
-        lnk = startup / (name + ".lnk")
-        ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
-              "$s.WindowStyle = 7; $s.Description = 'Orchard: %s at logon'; $s.Save()") % (lnk, bat, ROOT, name)
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
-        print(name, "->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
-
-
 def replay_from(books_, root, start, log=say):
     """The sim, day by day from `start` over the real bars - a book's backfill and the rig on real data."""
     import candles as _c
@@ -357,12 +344,9 @@ if __name__ == "__main__":
     ap.add_argument("--once", action="store_true"); ap.add_argument("--loop", action="store_true"); ap.add_argument("--replay", metavar="DATE"); ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--date", metavar="DATE", help="run --once for this exchange date")
     ap.add_argument("--ibkr-check", metavar="paper|live", help="a READ of the IBKR account behind that config: the account, its positions, its live orders, SPHB's contract id - no order is placed")
-    ap.add_argument("--install-service", action="store_true", help="register trader.bat and launch.bat as scheduled tasks at logon")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if _selftest() else 1)
-    if a.install_service:
-        install_service(); sys.exit(0)
     if a.ibkr_check:
         from brokers.ibkr import Ibkr
         b = Ibkr(config="paper.json" if a.ibkr_check == "paper" else "config.json")
@@ -389,9 +373,9 @@ if __name__ == "__main__":
         say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
             try:                                              # THE LOOP NEVER DIES ON AN EXCEPTION (the first night): a book's failure is a halt; anything else is said and tried again next round
-                if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the app server auto-pulled) - restart with the new code, between cycles only
-                    say("code changed (%s -> %s) - restarting" % (born[:7], head()[:7]))
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
+                if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
+                    say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], head()[:7]))
+                    sys.exit(3)
                 t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
                 if t and t != seen:
                     if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
