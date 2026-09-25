@@ -205,11 +205,21 @@ def login(log=print):
     raise RuntimeError("logged in, but the session did not become authenticated")
 
 
+def tickle():
+    """IBKR's keep-alive: a session with no request for ~6 minutes lapses; the trader loop calls this every few minutes."""
+    try:
+        _get("tickle", "POST", timeout=8)
+        return True
+    except Exception:
+        return False
+
+
 def ensure_authenticated(log=print):
     """The whole ladder: the gateway up, the session authenticated - re-initialised when only lapsed, logged in again when ended."""
     start(log)
     st = status()
     if st.get("authenticated"):
+        tickle()
         return st
     if st.get("connected"):
         try:
