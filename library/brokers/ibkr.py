@@ -86,6 +86,7 @@ class Ibkr(Broker):
                         st = self._client.authentication_status().data or {}
                     if not st.get("authenticated"):
                         raise RuntimeError("the Client Portal Gateway on port %s has nobody logged in: open https://localhost:%s in a browser and log in as the paper user" % (cfg.get("port", 5000), cfg.get("port", 5000)))
+                self._suppress(self._client)
                 self._client.start_tickler()
             else:
                 from ibind.oauth.oauth1a import OAuth1aConfig
@@ -130,6 +131,17 @@ class Ibkr(Broker):
         return int(pick)
 
     # ---- orders ------------------------------------------------------------------------------------------------------------
+    def _suppress(self, c):
+        """THE KNOWN QUESTIONS, ANSWERED ONCE PER SESSION (2026-09-25 17:08 JST on the paper account: the bracket's placement looped
+        on o354 - "You are submitting an order without market data" - eight replies of yes and the same question back, outside
+        trading hours; the order sat Inactive). IBKR suppresses a question for the brokerage session on request: the two this
+        book always answers yes to are suppressed when the client opens - o354 (no market data) and o10331 (stop orders may fill
+        far from the trigger). The reply loop in _submit stays for anything else. A refusal here is not fatal: the loop still runs."""
+        try:
+            c.post("iserver/questions/suppress", params={"messageIds": ["o354", "o10331"]})
+        except Exception:
+            pass
+
     def _requests(self, od):
         """One books.Order (with its children) -> [OrderRequest], the children after the parent with parentId = its cOID."""
         from ibind import OrderRequest
