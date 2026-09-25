@@ -73,6 +73,7 @@ class Position:
     entry: float
     t: str                                                    # the exchange date of the fill that opened it
     why: str = "turn"
+    coid: str = ""                                            # the client id of the order that opened it: its later pieces add to this position
 
 
 @dataclass
