@@ -1,0 +1,928 @@
+# -*- coding: utf-8 -*-
+"""THE SUPERVISOR (2026-09-26, after the follower failed silently): the ONE process a trader machine starts at logon. Before it, every process on the desktop supervised
+itself - the app server pulled the code (for the trader too) and restarted itself, the trader restarted itself, each had its own
+Startup shortcut and reported only to its own console - so when one died, slept or never woke, its supervision and its reporting
+died with it (the laptop's first push, 2026-09-25 21:00 JST, never reached the desktop and nothing said why).
+
+Five duties, nothing else:
+
+  code      every minute `git fetch`; when origin moved: the GATE, then a fast-forward of the live checkout, then app/provision.py.
+            A pull that cannot fast-forward is left alone and recorded (a dirty tracked file is a person's to sort out).
+  gate      the pushed commit checked out in a git worktree (.local/supervisor/gate) and every rig in GATE_RIGS run there - no
+            store, no state: those rigs are pure. Red = the live checkout stays where it is; recorded and notified; the same
+            commit is not gated twice.
+  children  the app server (serve.py --worker on 8770) and the trader (trader.py --loop), each restarted when it exits: at once
+            when it exits 3 ("code changed - respawn me", said at the child's own safe moment: the server when no write is in
+            flight, the trader between cycles), after 5 s on a crash, and after a 10-minute pause when it crashes four times in
+            a minute (the pause ends early when a pull lands). A child never restarts itself. Every child's output goes to a
+            rolling log under .local/logs/. A server or trader started OUTSIDE the supervisor is never fought: the port or the
+            process list says so, the status says "close it", and the child waits.
+  status    http://<machine>:8700/ - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
+            The same status goes to .local/supervisor/status.json for the app server's /books.
+  notify    a red gate, a child that keeps dying, a halted book, a fetch failing for an hour, a pull that cannot fast-forward:
+            one email per event while it lasts (.local/supervisor/notify.json, filled once by --set-notify; absent = recorded,
+            not sent - the status page says so).
+
+The supervisor's own code changes only by an explicit restart: the status says when supervisor.py moved since it started.
+
+  python app/supervisor.py                     run (supervisor.bat provisions the venv first)
+  python app/supervisor.py --install-service   one Startup shortcut for supervisor.bat; the old trader/server shortcuts removed
+  python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
+  python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
+  options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
+"""
+import ctypes
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "library"))
+import paths
+
+LOCAL = paths.LOCAL                                   # the rig points this at a temp dir
+PORT = 8700                                           # the status page (8771/8772 are the app server's compute children - never those)
+SERVER_PORT = 8770
+FETCH_EVERY = 60.0
+CRASH_WAIT = 5.0
+STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
+FETCH_FAILING_AFTER = 3600.0
+RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
+GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/indicators.py",
+             "app/trader.py --selftest", "library/rules.py --selftest", "library/strategy.py --selftest", "library/comove.py",
+             "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest")
+_VENV = ROOT / ".venv" / "Scripts" / "python.exe"
+PY = str(_VENV) if _VENV.exists() else sys.executable
+
+
+def sup_dir():
+    return LOCAL / "supervisor"
+
+
+def logs_dir():
+    return LOCAL / "logs"
+
+
+def now_s():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def log_files():
+    """Every log the status page can show: the supervisor's captures and the two the processes write themselves."""
+    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision")}
+    d["gateway"] = LOCAL / "ibkr" / "gateway.log"
+    d["trader-own"] = LOCAL / "state" / "trader.log"
+    return d
+
+
+# ---- logs -------------------------------------------------------------------------------------------------------------------
+class Log:
+    """A rolling log file under .local/logs/: every line stamped, rolled at 5 MB with one previous kept."""
+    LIMIT = 5_000_000
+
+    def __init__(self, name):
+        self.name = name
+        self.lock = threading.Lock()
+
+    @property
+    def path(self):
+        return logs_dir() / (self.name + ".log")
+
+    def write(self, line):
+        with self.lock:
+            try:
+                p = self.path
+                p.parent.mkdir(parents=True, exist_ok=True)
+                if p.exists() and p.stat().st_size > self.LIMIT:
+                    os.replace(p, p.with_suffix(".log.1"))
+                with open(p, "a", encoding="utf-8", errors="replace") as h:
+                    h.write(now_s() + " " + str(line).rstrip("\r\n") + "\n")
+            except Exception:
+                pass
+
+
+def tail(path, n):
+    """The last n lines of a file (from at most its last 512 KB); [] when it does not exist."""
+    p = Path(path)
+    if not p.exists():
+        return []
+    try:
+        with open(p, "rb") as h:
+            h.seek(0, 2)
+            size = h.tell()
+            h.seek(max(0, size - 524288))
+            data = h.read()
+        lines = data.decode("utf-8", "replace").splitlines()
+        if size > 524288 and lines:
+            lines = lines[1:]
+        return lines[-n:] if n > 0 else lines
+    except Exception as ex:
+        return ["(unreadable: %s)" % ex]
+
+
+# ---- processes ----------------------------------------------------------------------------------------------------------------
+def pid_alive(pid):
+    """Is that process still running? (Windows: an OpenProcess + a zero wait; never os.kill, which TERMINATES on Windows.)"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(0x00100000, False, pid)         # SYNCHRONIZE
+    if not h:
+        return False
+    try:
+        return k.WaitForSingleObject(h, 0) == 0x102   # WAIT_TIMEOUT = still running
+    finally:
+        k.CloseHandle(h)
+
+
+def port_answers(port):
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+class Child:
+    """One supervised process: its spec, its log, its restart discipline. `blocked` (optional) answers why the child must NOT
+    start right now - a foreign process holding its place - and the child waits, saying so, until that clears."""
+
+    def __init__(self, name, argv, cwd, env=None, blocked=None):
+        self.name = name
+        self.argv = [str(a) for a in argv]
+        self.cwd = str(cwd)
+        self.env = dict(env or {})
+        self.blocked = blocked
+        self.log = Log(name)
+        self.p = None
+        self.pid = None
+        self.started = None
+        self.exits = []                               # times of the recent crashes (the storm counter)
+        self.restarts = 0
+        self.last = None                              # the last exit: {code, at, after_s, kind}
+        self.paused_until = 0.0
+        self.next_start = 0.0
+        self.block_reason = None
+
+    def alive(self):
+        return self.p is not None and self.p.poll() is None
+
+    def start(self):
+        env = dict(os.environ, **self.env)
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        self.pid = self.p.pid
+        self.started = time.time()
+        self.block_reason = None
+        threading.Thread(target=self._pump, args=(self.p,), daemon=True).start()
+        self.log.write("supervisor: started pid %d: %s" % (self.p.pid, " ".join(self.argv)))
+
+    def _pump(self, p):
+        for raw in iter(p.stdout.readline, b""):
+            self.log.write(raw.decode("utf-8", "replace"))
+
+    def stop(self):
+        if self.alive():
+            try:
+                self.p.terminate()
+                self.p.wait(timeout=10)
+            except Exception:
+                try:
+                    self.p.kill()
+                except Exception:
+                    pass
+        self.log.write("supervisor: stopped")
+
+    def resume(self):
+        """A pull landed: a paused child (a crash storm) is tried again now - the code may be what changed."""
+        if self.paused_until > time.time():
+            self.paused_until = 0.0
+            self.next_start = 0.0
+            self.log.write("supervisor: the pause ends early - a pull landed")
+
+    def tick(self, slog):
+        """Start, restart or wait. The restart discipline lives here and nowhere else."""
+        now = time.time()
+        if self.alive():
+            return
+        if self.p is not None:                        # an exit not yet handled
+            code = self.p.returncode
+            after = now - (self.started or now)
+            self.p = None
+            self.exits = [t for t in self.exits if now - t < STORM_WINDOW]
+            if code == RELOAD_EXIT:
+                kind = "code changed"
+                self.next_start = now
+            else:
+                kind = "crash" if code != 0 else "exit"
+                self.exits.append(now)
+                if len(self.exits) >= STORM_N:
+                    kind = "crash storm"
+                    self.paused_until = now + STORM_PAUSE
+                self.next_start = now + CRASH_WAIT
+            self.restarts += 1
+            self.last = {"code": code, "at": now_s(), "after_s": round(after, 1), "kind": kind}
+            line = "%s exit code=%s after %.1fs (%s)" % (self.name, code, after, kind)
+            self.log.write("supervisor: " + line)
+            slog.write(line + (" - paused %d s" % STORM_PAUSE if kind == "crash storm" else ""))
+        if now < self.paused_until or now < self.next_start:
+            return
+        reason = self.blocked() if self.blocked else None
+        if reason:
+            if reason != self.block_reason:
+                self.block_reason = reason
+                self.log.write("supervisor: not started - " + reason)
+                slog.write("%s not started - %s" % (self.name, reason))
+            return
+        self.start()
+
+    def status(self):
+        now = time.time()
+        return {"name": self.name, "pid": self.pid if self.alive() else None, "alive": self.alive(),
+                "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)) if self.started else None,
+                "uptime_s": round(now - self.started) if self.alive() and self.started else None,
+                "restarts": self.restarts, "last_exit": self.last,
+                "paused_s": round(self.paused_until - now) if self.paused_until > now else 0,
+                "blocked": self.block_reason if not self.alive() else None, "argv": self.argv}
+
+
+def trader_loops():
+    """Every process on this machine running `trader.py --loop`, by pid (the process list, not a pid file: a loop started by hand
+    or by the old Startup shortcut counts too)."""
+    if os.name != "nt":
+        return []
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object { $_.CommandLine -like '*trader.py*--loop*' } "
+          "| Select-Object -ExpandProperty ProcessId")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=30)
+        return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+    except Exception:
+        return []
+
+
+def foreign_trader(live):
+    """A trader loop the supervisor did not start, still alive: ours waits (two loops would trade the same books twice)."""
+    pids = trader_loops()
+    if pids:
+        return "a trader loop the supervisor did not start is running (pid %s) - close it" % ", ".join(str(p) for p in pids)
+    return None
+
+
+def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
+    app = Path(live) / "app"
+    kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
+                  blocked=lambda: ("port %d is answered by a server the supervisor did not start - close it" % server_port) if port_answers(server_port) else None)]
+    if trader:
+        kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live)))
+    return kids
+
+
+# ---- the code duty --------------------------------------------------------------------------------------------------------------
+class Code:
+    """Fetch, gate, fast-forward, provision - against the live checkout at `live`. gate_cmds=None runs GATE_RIGS in the worktree
+    (the rig injects its own commands)."""
+
+    def __init__(self, live, log, gate_cmds=None, provision=True):
+        self.live = Path(live)
+        self.log = log
+        self.gate_cmds = gate_cmds
+        self.provision = provision
+        self.head = None
+        self.origin = None
+        self.head_subject = ""
+        self.head_when = ""
+        self.fetch_at = None
+        self.fetch_ok_at = None
+        self.fetch_err = None
+        self.fetch_err_since = None
+        self.gate = {}                                # sha -> the gate's verdict; a commit is gated once
+        self.pull = None                              # the last fast-forward attempt
+        self.landed_at = None
+
+    def git(self, *args, timeout=60):
+        r = subprocess.run(["git", *args], cwd=str(self.live), capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+
+    def refresh_heads(self):
+        c, out, _ = self.git("rev-parse", "HEAD")
+        self.head = out if c == 0 and out else None
+        c, out, _ = self.git("rev-parse", "origin/main")
+        self.origin = out if c == 0 and out else None
+        c, out, _ = self.git("log", "-1", "--format=%s%n%ci", "HEAD")
+        if c == 0:
+            parts = out.split("\n")
+            self.head_subject = parts[0][:140]
+            self.head_when = parts[1] if len(parts) > 1 else ""
+
+    def fetch(self):
+        self.fetch_at = time.time()
+        try:
+            c, out, err = self.git("fetch", "-q", "origin", timeout=90)
+            if c == 0:
+                self.fetch_ok_at = time.time()
+                self.fetch_err = None
+                self.fetch_err_since = None
+            else:
+                self._fetch_failed(err or out or "exit %d" % c)
+        except Exception as ex:
+            self._fetch_failed(str(ex))
+        self.refresh_heads()
+
+    def _fetch_failed(self, text):
+        self.fetch_err = text[:300]
+        self.fetch_err_since = self.fetch_err_since or time.time()
+        self.log.write("fetch failed: " + self.fetch_err)
+
+    def run_gate(self, sha):
+        """The commit in its own worktree, the rigs run there. The verdict is kept per commit."""
+        wt = sup_dir() / "gate"
+        t0 = time.time()
+        glog = Log("gate")
+        glog.write("gate for %s" % sha[:7])
+        res = {"ok": True, "tail": [], "rigs": 0}
+        try:
+            if wt.exists():
+                self.git("worktree", "remove", "--force", str(wt))
+                shutil.rmtree(wt, ignore_errors=True)
+            self.git("worktree", "prune")
+            c, out, err = self.git("worktree", "add", "--detach", str(wt), sha, timeout=120)
+            if c != 0:
+                res = {"ok": False, "tail": ["worktree add failed: " + (err or out)[:300]], "rigs": 0}
+            else:
+                cmds = self.gate_cmds if self.gate_cmds is not None else [[PY, *rig.split()] for rig in GATE_RIGS]
+                env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+                env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
+                for cmd in cmds:
+                    label = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120]
+                    t1 = time.time()
+                    r = subprocess.run([str(a) for a in cmd], cwd=str(wt), capture_output=True, text=True, timeout=900, env=env, encoding="utf-8", errors="replace")
+                    text = (r.stdout or "") + (r.stderr or "")
+                    glog.write("%s -> exit %d (%.0fs)" % (label, r.returncode, time.time() - t1))
+                    res["rigs"] += 1
+                    if r.returncode != 0:
+                        res["ok"] = False
+                        res["tail"] = ["%s -> exit %d" % (label, r.returncode)] + text.splitlines()[-25:]
+                        for ln in res["tail"]:
+                            glog.write("  " + ln)
+                        break
+        except Exception as ex:
+            res = {"ok": False, "tail": ["gate error: %s" % ex], "rigs": res.get("rigs", 0)}
+        res.update(at=now_s(), secs=round(time.time() - t0, 1), sha=sha, worktree=str(wt))
+        self.gate[sha] = res
+        self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
+        return res
+
+    def tick(self):
+        """One minute's duty. True when a pull landed."""
+        self.fetch()
+        if not (self.head and self.origin) or self.head == self.origin:
+            return False
+        g = self.gate.get(self.origin) or self.run_gate(self.origin)
+        if not g["ok"]:
+            return False
+        frm = self.head
+        c, out, err = self.git("merge", "--ff-only", self.origin, timeout=120)
+        self.refresh_heads()
+        self.pull = {"at": now_s(), "from": frm[:7], "to": self.origin[:7], "ok": c == 0, "text": (err or out)[:300]}
+        self.log.write("pull %s -> %s: %s" % (frm[:7], self.origin[:7], "ok" if c == 0 else "NOT fast-forward - left alone: " + (err or out)[:200]))
+        if c != 0:
+            return False
+        self.landed_at = time.time()
+        if self.provision:
+            plog = Log("provision")
+            try:
+                r = subprocess.run([PY, str(self.live / "app" / "provision.py")], cwd=str(self.live), capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
+                for ln in ((r.stdout or "") + (r.stderr or "")).splitlines()[-40:]:
+                    plog.write(ln)
+                plog.write("provision -> exit %d" % r.returncode)
+            except Exception as ex:
+                plog.write("provision failed: %s" % ex)
+        return True
+
+    def behind_now(self):
+        return bool(self.head and self.origin and self.head != self.origin)
+
+    def status(self):
+        now = time.time()
+        g = self.gate.get(self.origin) if self.origin else None
+        return {"head": self.head, "head_subject": self.head_subject, "head_when": self.head_when, "origin": self.origin,
+                "behind": bool(self.head and self.origin and self.head != self.origin),
+                "fetch": {"at": time.strftime("%H:%M:%S", time.localtime(self.fetch_at)) if self.fetch_at else None,
+                          "ok_ago_s": round(now - self.fetch_ok_at) if self.fetch_ok_at else None,
+                          "error": self.fetch_err, "error_for_s": round(now - self.fetch_err_since) if self.fetch_err_since else None},
+                "gate": g, "pull": self.pull, "rigs": list(GATE_RIGS) if self.gate_cmds is None else ["(rig)"]}
+
+
+# ---- notify -----------------------------------------------------------------------------------------------------------------------
+class Notifier:
+    """One email per event while it lasts: a key seen for the first time is sent once; a key that disappears is forgotten, so its
+    return is sent again. No config = recorded in the log, not sent (the status says "not configured")."""
+
+    def __init__(self, log, send=None, cfg_path=None):
+        self.log = log
+        self.send_fn = send
+        self.cfg_path = cfg_path
+        self.notified = {}
+        self.sent = []
+
+    def config(self):
+        p = Path(self.cfg_path) if self.cfg_path else sup_dir() / "notify.json"
+        try:
+            return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+        except Exception:
+            return None
+
+    def configured(self):
+        return self.send_fn is not None or self.config() is not None
+
+    def sync(self, active):
+        for k in list(self.notified):
+            if k not in active:
+                del self.notified[k]
+        for k, text in active.items():
+            if k in self.notified:
+                continue
+            self.notified[k] = time.time()
+            self.send("Orchard: " + k, text)
+
+    def send(self, subject, body):
+        try:
+            if self.send_fn is not None:
+                self.send_fn(subject, body)
+                self.sent.append(subject)
+                return True
+            cfg = self.config()
+            if not cfg:
+                self.log.write("notify (not configured, recorded only): " + subject)
+                return False
+            import smtplib
+            from email.message import EmailMessage
+            m = EmailMessage()
+            m["Subject"] = subject
+            m["From"] = cfg["user"]
+            m["To"] = cfg["to"]
+            m.set_content(body)
+            with smtplib.SMTP(cfg["smtp"], int(cfg.get("port", 587)), timeout=30) as s:
+                s.starttls()
+                s.login(cfg["user"], cfg["password"])
+                s.send_message(m)
+            self.sent.append(subject)
+            self.log.write("notified: " + subject)
+            return True
+        except Exception as ex:
+            self.log.write("notify FAILED: %s - %s" % (subject, ex))
+            return False
+
+
+def set_notify():
+    import getpass
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    cfg = {"smtp": input("smtp host (e.g. smtp.gmail.com): ").strip() or "smtp.gmail.com",
+           "port": int(input("smtp port [587]: ").strip() or "587"),
+           "user": input("smtp user (the sending address): ").strip(),
+           "password": getpass.getpass("smtp password (an app password): "),
+           "to": input("send to: ").strip()}
+    p = sup_dir() / "notify.json"
+    p.write_text(json.dumps(cfg), encoding="utf-8")
+    print("stored in", p)
+
+
+# ---- the supervisor --------------------------------------------------------------------------------------------------------------
+class Supervisor:
+    def __init__(self, live=ROOT, children=None, code=None, notifier=None, port=PORT, server_port=SERVER_PORT, trader=True):
+        self.live = Path(live)
+        self.log = Log("supervisor")
+        self.started = time.time()
+        self.pid = os.getpid()
+        self.port = port
+        self.code = code if code is not None else Code(self.live, self.log)
+        self.children = children if children is not None else default_children(self.live, self.pid, server_port, trader)
+        self.notifier = notifier if notifier is not None else Notifier(self.log)
+        self.events = []                              # the last 50: {at, key, text}
+        self.status = {}
+        self.lock = threading.Lock()
+        self.code_last = 0.0
+        self.code_busy = False
+        self.gw_last = 0.0
+        self.gateway = None
+        self.books = []
+        self.own_hash = self._own_hash()
+        self.http = None
+
+    @staticmethod
+    def _own_hash():
+        try:
+            return hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
+        except Exception:
+            return None
+
+    # -- duties
+    def _code_thread(self):
+        try:
+            if self.code.tick():
+                for ch in self.children:
+                    ch.resume()
+        except Exception as ex:
+            self.log.write("code duty failed: %s" % ex)
+        finally:
+            self.code_busy = False
+            self.code_last = time.time()
+
+    def _side_facts(self):
+        """The gateway's state and the books' snapshots - facts owned elsewhere, read here for the page."""
+        try:
+            sys.path.insert(0, str(HERE))
+            import gateway
+            self.gateway = {"up": gateway.is_up(), **gateway.status()}
+        except Exception as ex:
+            self.gateway = {"up": False, "error": str(ex)[:120]}
+        books = []
+        root = LOCAL / "state" / "books"
+        if root.exists():
+            for d in sorted(root.iterdir()):
+                p = d / "state.json"
+                if not p.exists():
+                    continue
+                try:
+                    st = json.loads(p.read_text(encoding="utf-8"))
+                    books.append({"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
+                                  "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}})
+                except Exception as ex:
+                    books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
+        self.books = books
+
+    def active_events(self):
+        """The conditions that are true right now, by key - the notifier sends each once while it lasts."""
+        ev = {}
+        c = self.code
+        g = c.gate.get(c.origin) if c.origin else None
+        if g and not g["ok"] and c.behind_now():
+            ev["gate red " + c.origin[:7]] = "\n".join(g["tail"])
+        if c.pull and not c.pull["ok"] and c.behind_now():
+            ev["pull not fast-forward"] = c.pull["text"]
+        if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
+            ev["fetch failing"] = c.fetch_err or ""
+        for ch in self.children:
+            if ch.paused_until > time.time():
+                ev["%s keeps dying" % ch.name] = "last exit %s" % json.dumps(ch.last)
+            if ch.block_reason and not ch.alive():
+                ev["%s not started" % ch.name] = ch.block_reason
+        for b in self.books:
+            if b.get("status") == "halted":
+                ev["book %s halted" % b["name"]] = b.get("reason", "")
+        return ev
+
+    def tick(self):
+        for ch in self.children:
+            ch.tick(self.log)
+        now = time.time()
+        if not self.code_busy and now - self.code_last >= FETCH_EVERY:
+            self.code_busy = True
+            threading.Thread(target=self._code_thread, daemon=True).start()
+        if now - self.gw_last >= 15.0:
+            self.gw_last = now
+            self._side_facts()
+        active = self.active_events()
+        for k, text in active.items():
+            if not any(e["key"] == k for e in self.events[-50:]):
+                self.events.append({"at": now_s(), "key": k, "text": text[:400]})
+                self.events = self.events[-50:]
+        self.notifier.sync(active)
+        self.build_status(active)
+
+    def build_status(self, active):
+        st = {"now": now_s(), "host": socket.gethostname(),
+              "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
+                             "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
+              "code": self.code.status(), "children": [ch.status() for ch in self.children], "gateway": self.gateway, "books": self.books,
+              "notify": {"configured": self.notifier.configured(), "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
+        with self.lock:
+            self.status = st
+        try:
+            d = sup_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / "status.json.tmp"
+            tmp.write_text(json.dumps(st), encoding="utf-8")
+            os.replace(tmp, d / "status.json")
+        except Exception:
+            pass
+        return st
+
+    # -- http
+    def serve_http(self):
+        sup = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, body, ctype="text/plain; charset=utf-8", code=200):
+                data = body.encode("utf-8") if isinstance(body, str) else body
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                q = urllib.parse.parse_qs(u.query)
+                if u.path in ("/", "/index.html"):
+                    self._send(PAGE, "text/html; charset=utf-8")
+                elif u.path == "/status.json":
+                    with sup.lock:
+                        body = json.dumps(sup.status)
+                    self._send(body, "application/json")
+                elif u.path.startswith("/log/"):
+                    parts = u.path[5:].split("/")
+                    name = parts[0]
+                    files = log_files()
+                    if name not in files:
+                        self._send("no such log: %s (have %s)" % (name, ", ".join(sorted(files))), code=404)
+                        return
+                    n = 0 if (len(parts) > 1 and parts[1] == "all") else int(q.get("n", ["200"])[0])
+                    self._send("\n".join(tail(files[name], n)))
+                else:
+                    self._send("not found", code=404)
+
+        self.http = ThreadingHTTPServer(("", self.port), H)
+        self.http.daemon_threads = True
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.port = self.http.server_address[1]
+        return self.port
+
+    def shutdown(self):
+        for ch in self.children:
+            ch.stop()
+        if self.http is not None:
+            self.http.shutdown()
+        self.log.write("supervisor down")
+
+
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>Orchard supervisor</title>
+<style>
+body{margin:0;background:#0f1216;color:#d7dce2;font:13px/1.45 Segoe UI,system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:14px 16px}
+h1{font-size:15px;margin:0 0 10px;color:#9aa3ad;font-weight:600}h1 b{color:#e6e6e6}
+h2{font-size:12px;color:#7d8794;margin:16px 0 6px;text-transform:uppercase;letter-spacing:.04em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.card{background:#151a20;border:1px solid #232a33;border-radius:6px;padding:8px 10px}
+.k{color:#7d8794}.ok{color:#4cd18a}.bad{color:#ff5c5c;font-weight:600}.warn{color:#ffb454}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:2px 8px 2px 0;vertical-align:top;border-bottom:1px solid #1d232b}th{color:#7d8794;font-weight:500}
+pre{background:#0b0e12;border:1px solid #232a33;border-radius:6px;padding:8px;max-height:360px;overflow:auto;font:11.5px/1.35 Consolas,monospace;white-space:pre-wrap;word-break:break-all;margin:0}
+.tabs button{background:#20242b;color:#d7dce2;border:1px solid #313842;border-radius:4px;padding:2px 8px;margin:0 4px 6px 0;cursor:pointer;font:inherit}.tabs button.on{border-color:#7ad1ff;color:#7ad1ff}
+small{color:#566070}
+</style></head><body><main>
+<h1><b>Orchard supervisor</b> <span id="hd" class="k"></span></h1>
+<div class="grid">
+<div class="card"><h2 style="margin-top:0">code</h2><div id="code"></div></div>
+<div class="card"><h2 style="margin-top:0">gateway and books</h2><div id="side"></div></div>
+</div>
+<h2>children</h2><div class="card"><table id="kids"></table></div>
+<h2>events</h2><div class="card"><table id="ev"></table></div>
+<h2>logs</h2><div class="tabs" id="tabs"></div><pre id="log">(pick a log)</pre>
+<small>refreshes every 5 s · /status.json · /log/&lt;name&gt;?n=200 · /log/&lt;name&gt;/all</small>
+</main><script>
+let cur = "supervisor";
+const esc = s => String(s == null ? "" : s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const ago = s => s == null ? "" : (s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 172800 ? (s / 3600).toFixed(1) + " h" : Math.round(s / 86400) + " d");
+function render(d) {
+  const sup = d.supervisor, c = d.code;
+  document.getElementById("hd").textContent = d.host + " · " + d.now + " · pid " + sup.pid + " · up " + ago(sup.uptime_s) + (sup.own_changed ? " · supervisor.py CHANGED since start - restart it" : "");
+  const g = c.gate, p = c.pull, f = c.fetch;
+  document.getElementById("code").innerHTML =
+    `<div><span class="k">HEAD</span> <b>${esc((c.head || "?").slice(0, 7))}</b> ${esc(c.head_subject)} <small>${esc(c.head_when)}</small></div>` +
+    `<div><span class="k">origin/main</span> ${esc((c.origin || "?").slice(0, 7))} ${c.behind ? '<span class="warn">origin is ahead - not landed</span>' : '<span class="ok">in step</span>'}</div>` +
+    `<div><span class="k">fetch</span> ${f.error ? '<span class="bad">failing ' + ago(f.error_for_s) + ': ' + esc(f.error) + '</span>' : (f.ok_ago_s == null ? 'not yet' : 'ok ' + ago(f.ok_ago_s) + ' ago')}</div>` +
+    `<div><span class="k">gate</span> ${g ? (g.ok ? '<span class="ok">ok</span>' : '<span class="bad">RED</span>') + ' ' + esc(g.sha.slice(0, 7)) + ' · ' + g.rigs + ' rigs · ' + g.secs + ' s · ' + esc(g.at) + (g.ok ? '' : '<pre>' + esc(g.tail.join("\n")) + '</pre>') : 'nothing gated yet'}</div>` +
+    `<div><span class="k">last pull</span> ${p ? (p.ok ? '<span class="ok">' : '<span class="bad">') + esc(p.from) + ' → ' + esc(p.to) + ' ' + (p.ok ? 'ok' : 'NOT fast-forward: ' + esc(p.text)) + '</span> ' + esc(p.at) : 'none yet'}</div>` +
+    `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
+  const gw = d.gateway;
+  document.getElementById("side").innerHTML =
+    `<div><span class="k">IBKR gateway</span> ${gw ? (gw.up ? (gw.authenticated ? '<span class="ok">up, logged in</span>' : '<span class="warn">up, NOT logged in</span>') : '<span class="bad">down</span>') + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
+    (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");
+  document.getElementById("kids").innerHTML = "<tr><th>child</th><th>state</th><th>pid</th><th>up</th><th>restarts</th><th>last exit</th></tr>" + d.children.map(k =>
+    `<tr><td><b>${esc(k.name)}</b></td><td>${k.alive ? '<span class="ok">running</span>' : (k.paused_s ? '<span class="bad">paused ' + ago(k.paused_s) + ' (crash storm)</span>' : (k.blocked ? '<span class="bad">waiting: ' + esc(k.blocked) + '</span>' : '<span class="warn">starting</span>'))}</td><td>${esc(k.pid)}</td><td>${ago(k.uptime_s)}</td><td>${k.restarts}</td><td>${k.last_exit ? esc(k.last_exit.kind) + ' code ' + esc(k.last_exit.code) + ' at ' + esc(k.last_exit.at) + ' after ' + ago(k.last_exit.after_s) : ''}</td></tr>`).join("");
+  document.getElementById("ev").innerHTML = (d.events.length ? "" : "<tr><td class='k'>none</td></tr>") + d.events.slice().reverse().map(e => `<tr><td>${esc(e.at)}</td><td><b>${esc(e.key)}</b></td><td>${esc(e.text)}</td></tr>`).join("");
+  const tabs = document.getElementById("tabs");
+  if (!tabs.children.length) { d.logs.forEach(n => { const b = document.createElement("button"); b.textContent = n; b.onclick = () => { cur = n; pick(); }; tabs.appendChild(b); }); }
+  Array.from(tabs.children).forEach(b => b.classList.toggle("on", b.textContent === cur));
+}
+function pick() { fetch("/log/" + cur + "?n=120").then(r => r.text()).then(t => { const el = document.getElementById("log"); el.textContent = t || "(empty)"; el.scrollTop = el.scrollHeight; }); }
+function poll() { fetch("/status.json").then(r => r.json()).then(d => { render(d); pick(); }).catch(() => { document.getElementById("hd").textContent = "not answering"; }); }
+poll(); setInterval(poll, 5000);
+</script></body></html>"""
+
+
+# ---- install, run -----------------------------------------------------------------------------------------------------------------
+def install_service():
+    """One shortcut in the user's Startup folder, minimised: supervisor.bat. The old trader and server shortcuts (each process
+    starting itself) are removed. Idempotent, says what it wrote."""
+    startup = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    for old in ("Orchard trader", "Orchard server"):
+        p = startup / (old + ".lnk")
+        if p.exists():
+            p.unlink()
+            print("removed", p)
+    lnk = startup / "Orchard supervisor.lnk"
+    bat = ROOT / "app" / "supervisor.bat"
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
+          "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon'; $s.Save()") % (lnk, bat, ROOT)
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
+    print("Orchard supervisor ->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
+
+
+def run(port=PORT, server_port=SERVER_PORT, trader=True):
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    pidf = sup_dir() / "supervisor.pid"
+    try:
+        other = int(pidf.read_text().strip())
+    except Exception:
+        other = None
+    if other and other != os.getpid() and pid_alive(other):
+        print("another supervisor is running (pid %d) - one per machine; close it first" % other)
+        sys.exit(2)
+    pidf.write_text(str(os.getpid()))
+    sup = Supervisor(port=port, server_port=server_port, trader=trader)
+    sup.code.refresh_heads()
+    sup.serve_http()
+    line = "supervisor up (pid %d, code %s, status http://%s:%d/, children: %s)" % (os.getpid(), (sup.code.head or "?")[:7], socket.gethostname(), sup.port, ", ".join(c.name for c in sup.children))
+    sup.log.write(line)
+    print(line, flush=True)
+    try:
+        while True:
+            sup.tick()
+            time.sleep(2.0)
+    except KeyboardInterrupt:
+        print("\nstopping", flush=True)
+    finally:
+        sup.shutdown()
+
+
+# ---- rigs ---------------------------------------------------------------------------------------------------------------------------
+def _selftest():
+    global LOCAL, CRASH_WAIT, STORM_WINDOW
+    import tempfile
+    import urllib.error
+    import urllib.request
+    fails = []
+
+    def check(name, cond, detail=""):
+        print(("PASS " if cond else "FAIL ") + name + (("  " + str(detail)) if detail and not cond else ""))
+        if not cond:
+            fails.append(name)
+
+    tmp = Path(tempfile.mkdtemp(prefix="orchard_sup_"))
+    LOCAL = tmp / "local"
+    py = sys.executable
+    gitc = ["git", "-c", "user.email=rig@orchard", "-c", "user.name=rig"]
+
+    def g(cwd, *args):
+        return subprocess.run(gitc + list(args), cwd=str(cwd), capture_output=True, text=True, timeout=60)
+
+    # (a) the code duty against a constructed origin and two clones
+    origin = tmp / "origin.git"
+    g(tmp, "init", "-q", "--bare", str(origin))
+    g(origin, "symbolic-ref", "HEAD", "refs/heads/main")                 # a bare init points HEAD at master; the clone below must land on main
+    A = tmp / "live"
+    A.mkdir()
+    g(A, "init", "-q")
+    g(A, "checkout", "-q", "-b", "main")
+    (A / "f.txt").write_text("one\n")
+    g(A, "add", "."); g(A, "commit", "-q", "-m", "one")
+    g(A, "remote", "add", "origin", str(origin)); g(A, "push", "-q", "-u", "origin", "main")
+    B = tmp / "other"
+    g(tmp, "clone", "-q", str(origin), str(B))
+    (B / "f.txt").write_text("two\n"); g(B, "commit", "-q", "-am", "two"); g(B, "push", "-q")
+    slog = Log("rig")
+    green = [[py, "-c", "import sys; sys.exit(0)"]]
+    red = [[py, "-c", "print('boom'); import sys; sys.exit(1)"]]
+    code = Code(A, slog, gate_cmds=green, provision=False)
+    landed = code.tick()
+    sha_two = g(B, "rev-parse", "HEAD").stdout.strip()
+    check("green gate: the live checkout fast-forwarded to origin", landed and code.head == sha_two and (A / "f.txt").read_text() == "two\n", (code.head, sha_two))
+    check("the gate ran in a worktree of the live repo", code.gate[sha_two]["worktree"].startswith(str(sup_dir())) and code.gate[sha_two]["rigs"] == 1)
+    (B / "f.txt").write_text("three\n"); g(B, "commit", "-q", "-am", "three"); g(B, "push", "-q")
+    sha_three = g(B, "rev-parse", "HEAD").stdout.strip()
+    code.gate_cmds = red
+    landed = code.tick()
+    check("red gate: the live checkout did not move", (not landed) and code.head == sha_two and code.origin == sha_three)
+    check("the red verdict carries the rig's output", (not code.gate[sha_three]["ok"]) and any("boom" in ln for ln in code.gate[sha_three]["tail"]), code.gate[sha_three]["tail"])
+    code.gate_cmds = green
+    landed = code.tick()
+    check("a commit is gated once: the red verdict holds for that commit", (not landed) and code.head == sha_two and code.gate[sha_three]["ok"] is False)
+    (B / "f.txt").write_text("four\n"); g(B, "commit", "-q", "-am", "four"); g(B, "push", "-q")
+    sha_four = g(B, "rev-parse", "HEAD").stdout.strip()
+    landed = code.tick()
+    check("the next commit is gated afresh and lands", landed and code.head == sha_four and (A / "f.txt").read_text() == "four\n")
+    (A / "f.txt").write_text("dirty\n")                                  # a tracked file modified on the live machine
+    (B / "f.txt").write_text("five\n"); g(B, "commit", "-q", "-am", "five"); g(B, "push", "-q")
+    landed = code.tick()
+    check("a pull that cannot fast-forward is left alone and said", (not landed) and code.head == sha_four and code.pull and code.pull["ok"] is False and code.pull["text"], code.pull)
+    g(A, "checkout", "--", "f.txt")
+    landed = code.tick()
+    check("once the tree is clean the same commit lands (its gate verdict kept)", landed and (A / "f.txt").read_text() == "five\n")
+    check("the supervisor's log records the pulls", any("pull" in ln for ln in tail(slog.path, 50)))
+
+    # (b) children: the restart discipline
+    CRASH_WAIT, STORM_WINDOW = 0.05, 60.0
+    c1 = Child("c1", [py, "-c", "import sys,time; print('hi', flush=True); time.sleep(0.2); sys.exit(3)"], cwd=tmp)
+    t0 = time.time()
+    while time.time() - t0 < 3.0 and c1.restarts < 2:
+        c1.tick(slog); time.sleep(0.05)
+    check("a child that exits 3 (code changed) is respawned at once", c1.restarts >= 2 and c1.last["kind"] == "code changed", c1.status())
+    check("the child's output landed in its rolling log", any("hi" in ln for ln in tail(c1.log.path, 20)), tail(c1.log.path, 5))
+    c1.stop()
+    c2 = Child("c2", [py, "-c", "import sys; sys.exit(1)"], cwd=tmp)
+    t0 = time.time()
+    while time.time() - t0 < 6.0 and c2.paused_until == 0.0:
+        c2.tick(slog); time.sleep(0.05)
+    check("four crashes in a minute pause the child (a crash storm)", c2.paused_until > time.time() and c2.last["kind"] == "crash storm" and c2.restarts == 4, c2.status())
+    st = c2.status()
+    check("the status says paused, not running", st["alive"] is False and st["paused_s"] > 0)
+    c2.resume()
+    c2.tick(slog)
+    check("a landed pull ends the pause early", c2.paused_until == 0.0 and (c2.alive() or c2.restarts >= 5))
+    c2.stop()
+    held = {"why": "held by a stranger"}
+    c3 = Child("c3", [py, "-c", "import time; time.sleep(5)"], cwd=tmp, blocked=lambda: held["why"])
+    c3.tick(slog)
+    check("a blocked child waits and says why", (not c3.alive()) and c3.block_reason == "held by a stranger")
+    held["why"] = None
+    c3.tick(slog)
+    check("and starts once the block clears", c3.alive() and c3.block_reason is None)
+    c3.stop()
+    dead = subprocess.Popen([py, "-c", "pass"]); dead.wait()
+    check("pid_alive: mine yes, a finished one no", pid_alive(os.getpid()) and not pid_alive(dead.pid))
+    if os.name == "nt":
+        check("no trader loop running: nothing blocks ours", foreign_trader(A) is None, foreign_trader(A))
+        fake = subprocess.Popen([py, "-c", "import time; time.sleep(20)", "trader.py", "--loop"])       # a process whose command line says trader.py --loop
+        time.sleep(0.5)
+        why = foreign_trader(A)
+        check("a trader loop the supervisor did not start (found in the process list) blocks ours", why is not None and str(fake.pid) in (why or ""), why)
+        fake.kill(); fake.wait()
+        check("and once it is gone the block clears", foreign_trader(A) is None)
+
+    # (c) notify: once per event while it lasts
+    sent = []
+    n = Notifier(slog, send=lambda s, b: sent.append(s))
+    n.sync({"gate red abc1234": "boom"}); n.sync({"gate red abc1234": "boom"})
+    check("an event is sent once while it lasts", sent == ["Orchard: gate red abc1234"], sent)
+    n.sync({}); n.sync({"gate red abc1234": "boom"})
+    check("an event that cleared and returned is sent again", len(sent) == 2, sent)
+    check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json").configured() is False)
+
+    # (d) the status server
+    sup = Supervisor(live=A, children=[c3], code=code, notifier=n, port=0)
+    sup.tick()
+    port = sup.serve_http()
+    body = json.loads(urllib.request.urlopen("http://127.0.0.1:%d/status.json" % port, timeout=5).read().decode("utf-8"))
+    check("/status.json carries code, children, notify, events", body["code"]["head"] == code.head and body["children"][0]["name"] == "c3" and "notify" in body and "events" in body)
+    check("status.json on disk equals what is served", json.loads((sup_dir() / "status.json").read_text(encoding="utf-8"))["now"] == body["now"])
+    sup.log.write("the last line")
+    txt = urllib.request.urlopen("http://127.0.0.1:%d/log/supervisor?n=1" % port, timeout=5).read().decode("utf-8")
+    check("/log/<name>?n=1 is the log's last line", txt.endswith("the last line"), txt)
+    page = urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode("utf-8")
+    check("the page is served", "Orchard supervisor" in page)
+    try:
+        urllib.request.urlopen("http://127.0.0.1:%d/log/nope" % port, timeout=5)
+        check("an unknown log is a 404", False)
+    except urllib.error.HTTPError as e:
+        check("an unknown log is a 404", e.code == 404)
+    sup.http.shutdown()
+    print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
+    if "--set-notify" in sys.argv:
+        set_notify(); sys.exit(0)
+    if "--install-service" in sys.argv:
+        install_service(); sys.exit(0)
+    port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
+    sport = int(sys.argv[sys.argv.index("--server-port") + 1]) if "--server-port" in sys.argv else SERVER_PORT
+    run(port=port, server_port=sport, trader="--no-trader" not in sys.argv)

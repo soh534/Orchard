@@ -84,24 +84,6 @@ def _ensure_snapshot():
     return _snap_cache["data"]
 
 
-def _autopull():
-    """THE TRADER MACHINE FOLLOWS ORIGIN (2026-09-25): with the per-machine marker `.local/autopull` present, every minute `git fetch` and, when origin
-    moved, `git pull --ff-only` - the reloader then restarts what changed. A pull that cannot fast-forward is left alone and said."""
-    import paths, subprocess
-    if not (paths.LOCAL / "autopull").exists():
-        Timer(60.0, _autopull).start(); return                    # no marker yet: look again in a minute (the desktop 2026-09-25 created the marker 40 s after the worker's first look, and the follower stayed asleep)
-    try:
-        subprocess.run(["git", "fetch", "-q", "origin"], cwd=str(HERE.parent), check=False, timeout=60, capture_output=True)
-        loc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(HERE.parent), capture_output=True, text=True, timeout=20).stdout.strip()
-        rem = subprocess.run(["git", "rev-parse", "origin/main"], cwd=str(HERE.parent), capture_output=True, text=True, timeout=20).stdout.strip()
-        if loc and rem and loc != rem:
-            r = subprocess.run(["git", "pull", "--ff-only", "-q", "origin", "main"], cwd=str(HERE.parent), capture_output=True, text=True, timeout=120)
-            print("autopull:", ("pulled " + rem[:7]) if r.returncode == 0 else ("NOT fast-forward - left alone: " + (r.stderr or r.stdout).strip()[:160]), flush=True)
-    except Exception as ex:
-        print("autopull: failed -", str(ex)[:120], flush=True)
-    Timer(60.0, _autopull).start()
-
-
 def _books_root():
     import paths
     return paths.LOCAL / "state" / "books"
@@ -179,7 +161,18 @@ def _books_view():
             gw = {"up": _gw.is_up(), **_gw.status()}
         except Exception as ex:
             gw = {"up": False, "error": str(ex)[:120]}
-    return {"books": out, "root": str(_books_root()), "gateway": gw}
+    sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py on the trader machine; the pane's line reads it
+    try:
+        import paths as _p
+        sp = _p.LOCAL / "supervisor" / "status.json"
+        if sp.exists():
+            sv = json.loads(sp.read_text(encoding="utf-8"))
+            sv = {"now": sv.get("now"), "host": sv.get("host"), "port": sv.get("supervisor", {}).get("port"), "head": (sv.get("code") or {}).get("head"), "behind": (sv.get("code") or {}).get("behind"),
+                  "gate": ((sv.get("code") or {}).get("gate") or {}).get("ok"), "children": {c["name"]: ("up %ds" % c["uptime_s"] if c.get("alive") else (c.get("blocked") or ("paused" if c.get("paused_s") else "starting"))) for c in sv.get("children", [])},
+                  "active": (sv.get("notify") or {}).get("active", [])}
+    except Exception as ex:
+        sv = {"error": str(ex)[:120]}
+    return {"books": out, "root": str(_books_root()), "gateway": gw, "supervisor": sv}
 
 
 def _books_cmd(name, cmd):
@@ -1643,8 +1636,6 @@ def _serve():
         open_url = f"http://localhost:{PORT}/index.html?v={int(time.time() * 1000)}"
         Timer(0.6, lambda: _open_browser(open_url)).start()
     print(f"Orchard {'worker' if worker else 'server'} at http://localhost:{PORT}/  (Ctrl-C to stop)")
-    if not worker:
-        Timer(30.0, _autopull).start()                    # the trader machine follows origin (a no-op without .local/autopull)
     try:                                              # the data pipeline starts with the server (a cold machine begins its first-time setup at launch, not at the first page load), and the derived status replaces whatever a previous worker last wrote
         with _refresh_lock:
             refresh.main()
