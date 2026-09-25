@@ -332,7 +332,7 @@ if __name__ == "__main__":
             if t and t != seen:
                 if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
                     seen = t                                  # an IBKR book skipped for the gateway is tried again next round
-            elif time.time() - last_gw > 3600:                # once an hour between cycles: the gateway's session kept alive or logged in again (IBKR's midnight ends it)
+            elif time.time() - last_gw > 240:
                 gateway_ready(books_); last_gw = time.time()
-            time.sleep(600)
+            time.sleep(120)
     ap.print_help()

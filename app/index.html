@@ -4475,9 +4475,9 @@ let _booksData = null, _booksAt = 0, _booksBusy = false;
 function fetchBooks(force) {
   if (_booksBusy || (!force && Date.now() - _booksAt < 30000)) { return; }
   _booksBusy = true;
-  fetch("/books").then(r => r.json())
-    .then(d => { _booksBusy = false; _booksAt = Date.now(); _booksData = d; renderBooksPanel(); })
-    .catch(() => { _booksBusy = false; _booksAt = Date.now(); _booksData = { error: "the books feed is unreachable (needs the server)" }; renderBooksPanel(); });
+  const btn = $("booksRefresh"); btn.disabled = true; btn.textContent = "reading…";
+  const done = () => { _booksBusy = false; _booksAt = Date.now(); btn.disabled = false; btn.textContent = "refresh"; renderBooksPanel(); };
+  fetch("/books").then(r => r.json()).then(d => { _booksData = d; done(); }).catch(() => { _booksData = { error: "the books feed is unreachable (needs the server)" }; done(); });
 }
 function bookCmd(name, cmd) {
   if (cmd === "remove" && !window.confirm("Remove the book " + name + "? Its resting orders are cancelled and every position is sold at the next open.")) { return; }
@@ -4488,7 +4488,7 @@ function renderBooksPanel() {
   if (!d) { el.innerHTML = `<div style="padding:10px;color:#6b7480">reading the books…</div>`; return; }
   if (d.error) { $("booksInfo").textContent = "not reachable"; el.innerHTML = `<div style="padding:10px;color:#f0455a">${d.error}</div>`; return; }
   if (!d.books.length) { $("booksInfo").textContent = "no books"; el.innerHTML = `<div style="padding:10px;color:#6b7480">no books - a book is a file under books/ (rule, list, slots, capital, mode)</div>`; return; }
-  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "");
+  $("booksInfo").textContent = d.books.length + " book" + (d.books.length === 1 ? "" : "s") + " · " + (d.root.startsWith("http") ? "on the trader machine " + d.root : "state under " + d.root) + (d.gateway ? " · IBKR gateway " + (d.gateway.up ? (d.gateway.authenticated ? "logged in" : "up, NOT logged in") : "down") : "") + " · as of " + new Date(_booksAt).toLocaleTimeString();
   const usd = v => v == null ? "—" : "$" + Math.round(v).toLocaleString();
   const badge = (txt, col) => `<span style="display:inline-block;padding:0 5px;border-radius:3px;background:${col}22;color:${col};border:1px solid ${col}66;font-size:10px">${txt}</span>`;
   const modeCol = { sim: "#22d3ee", "ibkr-paper": "#e0a52e", "ibkr-live": "#f0455a" };
