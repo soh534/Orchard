@@ -288,8 +288,13 @@ class Ibkr(Broker):
                            "qty": int(float(r.get("totalSize") or r.get("remainingQuantity") or 0)), "filled": int(float(r.get("filledQuantity") or 0)),
                            "avg": float(r["avgPrice"]) if r.get("avgPrice") not in (None, "") else None, "status": str(r.get("status") or ""), "why": _why(coid)})
         fills = []
-        for r in c.trades(days="1", account_id=self.account).data or []:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y%m%d")      # the exchange date now: an execution is today's by its trade time
+        for r in c.trades(days="3", account_id=self.account).data or []:
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            if not str(r.get("trade_time") or r.get("tradeTime") or "").startswith(today):
+                continue
             fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": str(r.get("symbol") or r.get("ticker") or ""),
                           "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
                           "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid)})
@@ -375,12 +380,15 @@ def _selftest():
     chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
     fake.orders_rows = [{"orderId": 7, "order_ref": buy.coid, "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "", "stop_price": "152.15", "totalSize": "657", "filledQuantity": "657", "avgPrice": "152.67", "status": "Filled"},
                         {"orderId": 8, "order_ref": buy.coid + "_c0_trail", "parentId": 7, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
-    fake.trade_rows = fake.trade_rows + [{"execution_id": "e3", "order_ref": buy.coid, "trade_time": "20260925-13:30:01", "side": "B", "symbol": "SPHB", "price": "152.67", "size": "657"}]
+    import datetime as _dt, zoneinfo as _zi
+    _today = _dt.datetime.now(_zi.ZoneInfo("America/New_York")).strftime("%Y%m%d")
+    fake.trade_rows = fake.trade_rows + [{"execution_id": "e3", "order_ref": buy.coid, "trade_time": _today + "-13:30:01", "side": "B", "symbol": "SPHB", "price": "152.67", "size": "657"}]
     seen_before = list(b.mem["seen"])
     v = b.view()
     chk("view(): IBKR's orders with their own status (a stop's level from stop_price when price is empty), today's executions, the positions",
         [(o["coid"], o["type"], o["level"], o["filled"], o["avg"], o["status"]) for o in v["orders"]] == [(buy.coid, "STP", 152.15, 657, 152.67, "Filled"), (buy.coid + "_c0_trail", "STP", 150.72, 0, None, "PreSubmitted")]
-        and any(f["id"] == "e3" and f["price"] == 152.67 and f["at"] == "20260925-13:30:01" for f in v["fills"]) and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2}}, str(v)[:300])
+        and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2}}, str(v)[:300])
+    chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
     chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
