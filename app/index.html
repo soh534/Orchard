@@ -4493,7 +4493,10 @@ function brokerBlock(br) {
   const fills = (br.view.fills || []).map(f => `<div style="padding:1px 0;color:#9aa3ad">${f.side === "BUY" ? '<span style="color:#22d3ee">buy</span>' : '<span style="color:#ff4dd2">sell</span>'} ${f.qty} ${f.ticker} @ ${f.price.toFixed(4)} at ${f.at} (${f.why})</div>`).join("");
   const val = br.view.values || {};
   const money = (x, signed) => x == null ? "—" : (signed ? (x >= 0 ? "+" : "−") : "") + "$" + Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: 0 });
-  const values = val.net_liq == null ? "" : `<div style="padding:1px 0;color:#9aa3ad">equity <b style="color:#e6e6e6">${money(val.net_liq)}</b> · cash ${money(val.cash)} · unrealized <span style="color:${(val.unrealized || 0) >= 0 ? "#13c08a" : "#f0455a"}">${money(val.unrealized, true)}</span>${val.realized != null ? " · realized today " + money(val.realized, true) : ""} <span style="color:#566070">(IBKR's marks, now)</span></div>`;
+  const eq = v.equity_now, cap = br.capital;
+  const values = `<div style="padding:1px 0;color:#9aa3ad">book equity now ${eq == null ? "—" : `<b style="color:${cap != null && eq < cap ? "#f0455a" : "#e6e6e6"}">${money(eq)}</b>${cap != null ? ` (${eq >= cap ? "+" : ""}${((eq / cap - 1) * 100).toFixed(2)}%)` : ""}`} <span style="color:#566070">at IBKR's marks, before today's fees</span>` +
+    Object.entries(br.view.positions || {}).map(([tk, p]) => ` · ${tk} mark ${p.mark == null ? "—" : p.mark.toFixed(2)}${p.unrealized != null ? " (" + money(p.unrealized, true) + ")" : ""}`).join("") +
+    (val.net_liq == null ? "" : ` · <span style="color:#566070">account net liq ${money(val.net_liq)} · cash ${money(val.cash)}</span>`) + `</div>`;
   return `<div style="padding:2px 0;border-left:2px solid ${v.ok ? "#13c08a" : "#f0455a"};padding-left:6px;margin:2px 0"><span style="color:#566070">at IBKR ${br.view.account || ""} · ${br.view.at || ""} · ${v.ok ? '<span style="color:#13c08a">as the book expects</span>' : '<span style="color:#f0455a">NOT as the book expects</span>'}</span>
     ${values}${orders || '<div style="color:#6b7480">no orders placed for the next bar</div>'}${pos}
     ${fills ? '<div style="color:#566070;padding-top:2px">fills today</div>' + fills : '<div style="color:#6b7480">no fills today</div>'}</div>`;
@@ -4525,7 +4528,7 @@ function renderBooksPanel() {
       <div style="display:flex;gap:18px;padding:3px 0;color:#9aa3ad"><span>capital ${usd(b.capital)}</span><span>equity <b style="color:${ret >= 0 ? "#13c08a" : "#f0455a"}">${usd(b.equity)}</b> (${ret >= 0 ? "+" : ""}${ret.toFixed(2)}%)</span><span>cash ${usd(b.cash)}</span><span>${b.slots} slot${b.slots === 1 ? "" : "s"}</span><span>${b.fills} fills</span><span>max drawdown ${b.maxdd.toFixed(2)}%</span><span>last close ${b.last_t || "—"}</span></div>
       <div style="padding:2px 0"><span style="color:#566070">positions</span>${pos}</div>
       <div style="padding:2px 0"><span style="color:#566070">resting for the next bar${b.resting_from ? " (placed at " + b.resting_from + "'s close)" : ""}</span>${rest}</div>
-      ${b.broker ? brokerBlock(b.broker) : ""}
+      ${b.broker ? brokerBlock(Object.assign({ capital: b.capital }, b.broker)) : ""}
       <details style="padding:2px 0"><summary style="color:#566070;cursor:pointer">ledger · last ${b.tail.length}</summary>${tail}</details>
     </div>`;
   }

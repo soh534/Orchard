@@ -187,7 +187,7 @@ def _books_view():
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
         if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
             bv = _broker_view(bk.mode)
-            out[-1]["broker"] = {"view": bv, "verdict": (B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv) if "error" not in bv else None)}
+            out[-1]["broker"] = {"view": bv, "verdict": (B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash) if "error" not in bv else None)}
     gw = None
     if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out):   # the gateway's state beside the IBKR books: up, and logged in or not
         try:

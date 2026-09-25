@@ -298,7 +298,14 @@ class Ibkr(Broker):
             fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": str(r.get("symbol") or r.get("ticker") or ""),
                           "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
                           "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid)})
-        pos = {tk: {"qty": q, "avg": a} for tk, (q, a) in self.positions().items()}
+        pos = {}
+        for r in self._position_rows():
+            q = int(float(r.get("position") or 0))
+            if q:
+                mk = r.get("mktPrice")
+                pos[str(r.get("ticker") or r.get("contractDesc") or "")] = {"qty": q, "avg": float(r.get("avgCost") or r.get("avgPrice") or 0),
+                                                                          "mark": float(mk) if mk not in (None, "") else None,
+                                                                          "unrealized": float(r["unrealizedPnl"]) if r.get("unrealizedPnl") not in (None, "") else None}
         summ = c.portfolio_summary(self.account).data or {}                     # the account's values as IBKR marks them (portfolio/{account}/summary: {key: {amount, currency}})
 
         def amt(k):
@@ -307,18 +314,22 @@ class Ibkr(Broker):
         values = {"net_liq": amt("netliquidation"), "cash": amt("totalcashvalue"), "unrealized": amt("unrealizedpnl"), "realized": amt("realizedpnl")}
         return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "account": self.account, "orders": orders, "fills": fills, "positions": pos, "values": values}
 
-    def positions(self):
-        """What the account holds - asked up to four times: the gateway's portfolio service answers 500 ("xcredserv comm failed")
-        now and then (paper account, 2026-09-25); a persistent failure raises, and the trader halts rather than guess."""
+    def _position_rows(self):
+        """The account's position rows - asked up to four times: the gateway's portfolio service answers 500 ("xcredserv comm
+        failed") now and then (paper account, 2026-09-25); a persistent failure raises, and the trader halts rather than guess."""
         c = self.client()
-        rows = None
         for attempt in range(4):
             try:
-                rows = c.positions(self.account).data or []; break
-            except Exception as ex:
+                return c.positions(self.account).data or []
+            except Exception:
                 if attempt == 3:
                     raise
                 time.sleep(2.0 * (attempt + 1))
+        return []
+
+    def positions(self):
+        """What the account holds: {ticker: (quantity, average cost)}."""
+        rows = self._position_rows()
         out = {}
         for r in rows or []:
             q = int(float(r.get("position") or 0))
@@ -383,7 +394,7 @@ def _selftest():
     f1 = b.settle("2026-09-24", None); f2 = b.settle("2026-09-24", None)
     chk("executions become fills dated by their trade time, with the why from our client id; an execution already reported is not reported twice",
         [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == f1 and b.mem["seen"] == ["e1", "e2"], str(f1))
-    fake.pos_rows = [{"ticker": "SPHB", "position": "657", "avgCost": "152.2"}]
+    fake.pos_rows = [{"ticker": "SPHB", "position": "657", "avgCost": "152.2", "mktPrice": "153.47", "unrealizedPnl": "834.4"}]
     chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
     fake.orders_rows = [{"orderId": 7, "order_ref": buy.coid, "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "", "stop_price": "152.15", "totalSize": "657", "filledQuantity": "657", "avgPrice": "152.67", "status": "Filled"},
                         {"orderId": 8, "order_ref": buy.coid + "_c0_trail", "parentId": 7, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
@@ -394,7 +405,7 @@ def _selftest():
     v = b.view()
     chk("view(): IBKR's orders with their own status (a stop's level from stop_price when price is empty), today's executions, the positions",
         [(o["coid"], o["type"], o["level"], o["filled"], o["avg"], o["status"]) for o in v["orders"]] == [(buy.coid, "STP", 152.15, 657, 152.67, "Filled"), (buy.coid + "_c0_trail", "STP", 150.72, 0, None, "PreSubmitted")]
-        and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2}}, str(v)[:300])
+        and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2, "mark": 153.47, "unrealized": 834.4}}, str(v)[:300])
     chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
     chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
     chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
