@@ -273,6 +273,29 @@ class Ibkr(Broker):
     def fills(self, t):
         return list(self.by_t.get(t, []))
 
+    def view(self):
+        """WHAT IBKR SAYS RIGHT NOW: every order of the
+        account with IBKR's own status, today's executions, and the positions - a READ that touches none of the adapter's memory
+        (settle() is the one that marks executions seen; this never does). Intraday the truth about a book lives at the broker,
+        and this is how the trader machine's server asks for it when the laptop asks the server."""
+        c = self.client()
+        orders = []
+        for r in self._live():
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            price = r.get("price") if r.get("price") not in (None, "") else r.get("stop_price")     # the Web API's row: a stop's level is in price, or stop_price when price is empty
+            orders.append({"coid": coid, "ibkr_id": r.get("orderId"), "parent": r.get("parentId"), "ticker": str(r.get("ticker") or ""), "side": str(r.get("side") or "").upper(),
+                           "type": str(r.get("orderType") or r.get("origOrderType") or ""), "level": float(price) if price not in (None, "") else None,
+                           "qty": int(float(r.get("totalSize") or r.get("remainingQuantity") or 0)), "filled": int(float(r.get("filledQuantity") or 0)),
+                           "avg": float(r["avgPrice"]) if r.get("avgPrice") not in (None, "") else None, "status": str(r.get("status") or ""), "why": _why(coid)})
+        fills = []
+        for r in c.trades(days="1", account_id=self.account).data or []:
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": str(r.get("symbol") or r.get("ticker") or ""),
+                          "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
+                          "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid)})
+        pos = {tk: {"qty": q, "avg": a} for tk, (q, a) in self.positions().items()}
+        return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "account": self.account, "orders": orders, "fills": fills, "positions": pos}
+
     def positions(self):
         """What the account holds - asked up to four times: the gateway's portfolio service answers 500 ("xcredserv comm failed")
         now and then (paper account, 2026-09-25); a persistent failure raises, and the trader halts rather than guess."""
@@ -350,6 +373,15 @@ def _selftest():
         [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == f1 and b.mem["seen"] == ["e1", "e2"], str(f1))
     fake.pos_rows = [{"ticker": "SPHB", "position": "657", "avgCost": "152.2"}]
     chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
+    fake.orders_rows = [{"orderId": 7, "order_ref": buy.coid, "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "", "stop_price": "152.15", "totalSize": "657", "filledQuantity": "657", "avgPrice": "152.67", "status": "Filled"},
+                        {"orderId": 8, "order_ref": buy.coid + "_c0_trail", "parentId": 7, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
+    fake.trade_rows = fake.trade_rows + [{"execution_id": "e3", "order_ref": buy.coid, "trade_time": "20260925-13:30:01", "side": "B", "symbol": "SPHB", "price": "152.67", "size": "657"}]
+    seen_before = list(b.mem["seen"])
+    v = b.view()
+    chk("view(): IBKR's orders with their own status (a stop's level from stop_price when price is empty), today's executions, the positions",
+        [(o["coid"], o["type"], o["level"], o["filled"], o["avg"], o["status"]) for o in v["orders"]] == [(buy.coid, "STP", 152.15, 657, 152.67, "Filled"), (buy.coid + "_c0_trail", "STP", 150.72, 0, None, "PreSubmitted")]
+        and any(f["id"] == "e3" and f["price"] == 152.67 and f["at"] == "20260925-13:30:01" for f in v["fills"]) and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2}}, str(v)[:300])
+    chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

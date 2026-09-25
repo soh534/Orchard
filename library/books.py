@@ -218,6 +218,53 @@ def to_dict(x):
     return asdict(x)
 
 
+def broker_verdict(resting, held, view):
+    """WHAT THE BOOK EXPECTS AGAINST WHAT THE BROKER SAYS (2026-09-26): for every order the ledger placed for the next bar (the
+    parents and their children, by client id), the broker's word - resting with its status, filled today at a price and time, or
+    MISSING; for every position at the broker, whether the book holds it or today's fills explain it (the book records a fill at
+    its cycle, after the close); a position the book holds that the broker does not is MISSING too. Pure: `resting` is the
+    ledger's orders record (dicts), `held` {ticker: qty} from the book's state, `view` the adapter's view(). ok = nothing missing
+    and nothing unknown."""
+    by_coid = {o.get("coid", ""): o for o in view.get("orders", [])}
+    fills = view.get("fills", [])
+    lines = []
+    for o in resting:
+        coid = o.get("coid", "")
+        rows = [(coid, o)] + [("%s_c%d_%s" % (coid, k, str(c.get("why", "")).replace("-", "")), c) for k, c in enumerate(o.get("children") or [])]
+        for cid, rec in rows:
+            level = rec.get("level")
+            expected = "%s %s %s%s%s" % (rec.get("side", ""), rec.get("qty", ""), rec.get("type", ""), (" @ %.2f" % level) if level is not None else (" %.2f%%" % (100 * rec["pct"]) if rec.get("pct") is not None else ""), (" (%s)" % rec.get("why", "")) if rec.get("why") else "")
+            f = [x for x in fills if x.get("coid") == cid and x.get("qty")]
+            at = by_coid.get(cid)
+            if f:
+                q = sum(x["qty"] for x in f)
+                px = sum(x["qty"] * x["price"] for x in f) / q
+                lines.append({"coid": cid, "expected": expected, "ibkr": "filled %d @ %.4f at %s" % (q, px, f[-1].get("at", "")), "state": "filled"})
+            elif at is not None:
+                st = at.get("status", "")
+                lines.append({"coid": cid, "expected": expected, "ibkr": st + ((" filled %d @ %.4f" % (at["filled"], at["avg"])) if at.get("filled") and at.get("avg") else ""),
+                              "state": "filled" if st.lower() == "filled" else ("resting" if st.lower() in ("submitted", "presubmitted", "pendingsubmit") else "other")})
+            else:
+                lines.append({"coid": cid, "expected": expected, "ibkr": "MISSING at IBKR", "state": "missing"})
+    plines = []
+    for tk, p in (view.get("positions") or {}).items():
+        bought = sum(x["qty"] for x in fills if x.get("ticker") == tk and x.get("side") == "BUY")
+        sold = sum(x["qty"] for x in fills if x.get("ticker") == tk and x.get("side") == "SELL")
+        q = p.get("qty", 0) if isinstance(p, dict) else p
+        if tk in held and held[tk] == q:
+            plines.append({"ticker": tk, "qty": q, "ibkr": "held, as the book has it", "state": "held"})
+        elif held.get(tk, 0) + bought - sold == q:
+            plines.append({"ticker": tk, "qty": q, "ibkr": "filled today - the book records it at its cycle, after the close", "state": "filled"})
+        else:
+            plines.append({"ticker": tk, "qty": q, "ibkr": "UNKNOWN to the book (held %s, today bought %d sold %d)" % (held.get(tk, 0), bought, sold), "state": "unknown"})
+    for tk, q in held.items():
+        if tk not in (view.get("positions") or {}):
+            sold = sum(x["qty"] for x in fills if x.get("ticker") == tk and x.get("side") == "SELL")
+            plines.append({"ticker": tk, "qty": q, "ibkr": ("sold today - the book records it at its cycle" if sold == q else "MISSING at IBKR"), "state": "filled" if sold == q else "missing"})
+    ok = all(l["state"] in ("filled", "resting") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
+    return {"orders": lines, "positions": plines, "ok": ok}
+
+
 def _selftest():
     ok = True
     def chk(name, cond, note=""):
@@ -262,6 +309,19 @@ def _selftest():
     chk("risk halts: a sell with no position, a buy while held, a partial sell, a buy beyond cash (leverage), a side that is neither", halts == 5)
     full = BookState(name="one", cash=1000.0, positions={"A": Position("A", 1, 1.0, "d")})
     chk("risk with every slot held: a buy simply waits (not a halt)", risk(validate(dict(asdict(beta), slots=1)), full, [Order("B", "BUY", "STP", 1.0, 1, "turn")], {}) == [])
+    rest = [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "type": "STP", "level": 152.15, "qty": 657, "why": "re-entry",
+             "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0094, "why": "trail", "qty": 657}, {"side": "SELL", "type": "STP", "level": 147.82, "pct": None, "why": "swing-end", "qty": 657}]}]
+    view = {"orders": [{"coid": "p_SPHB_20260924_reentry_c0_trail", "status": "PreSubmitted", "filled": 0, "avg": None}, {"coid": "p_SPHB_20260924_reentry", "status": "Filled", "filled": 657, "avg": 152.67}],
+            "fills": [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "price": 152.67, "qty": 657, "at": "20260925-13:30:01"}], "positions": {"SPHB": {"qty": 657, "avg": 152.67}}}
+    v = broker_verdict(rest, {}, view)
+    chk("broker verdict: the parent filled today (from the execution), the trail child resting, the swing-end child MISSING; the position explained by today's fill",
+        [(l["state"], l["ibkr"][:6]) for l in v["orders"]] == [("filled", "filled"), ("resting", "PreSub"), ("missing", "MISSIN")] and v["positions"][0]["state"] == "filled" and v["ok"] is False, str(v))
+    v2 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.67}}})
+    chk("a held position at the broker as the book has it is fine", v2["positions"][0]["state"] == "held" and v2["ok"])
+    v3 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {}})
+    chk("a position the book holds that the broker does not is MISSING", v3["positions"][0]["state"] == "missing" and not v3["ok"])
+    v4 = broker_verdict([], {}, {"orders": [], "fills": [], "positions": {"XYZ": {"qty": 10, "avg": 1.0}}})
+    chk("a position at the broker that nothing explains is UNKNOWN", v4["positions"][0]["state"] == "unknown" and not v4["ok"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
