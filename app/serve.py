@@ -142,6 +142,26 @@ def _broker_view(mode, timeout=25.0):
     return out.get("view") or {"error": out.get("error") or "no view"}
 
 
+def _broker_quote(tickers, timeout=15.0):
+    """A live quote per name through the machine's paper session (the one broker session a trader machine has), bounded; a machine
+    without the gateway answers {} and the headline says so."""
+    if not tickers:
+        return {}
+    from brokers.ibkr import Ibkr
+    rd = _BROKER_READERS.get("paper.json")
+    if rd is None:
+        rd = _BROKER_READERS["paper.json"] = Ibkr(config="paper.json")
+    out = {}
+
+    def go():
+        try:
+            out["q"] = rd.quote(list(tickers))
+        except Exception as ex:
+            out["error"] = str(ex)[:120]
+    th = Thread(target=go, daemon=True); th.start(); th.join(timeout)
+    return out.get("q") or {}
+
+
 def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
@@ -185,9 +205,20 @@ def _books_view():
                     "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
                     "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
+        out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
         if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
             bv = _broker_view(bk.mode)
-            out[-1]["broker"] = {"view": bv, "verdict": (B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash) if "error" not in bv else None)}
+            vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash) if "error" not in bv else None
+            out[-1]["broker"] = {"view": bv, "verdict": vd}
+            out[-1]["equity_now"] = vd.get("equity_now") if vd else None
+        elif bk.mode == "sim" and _books_remote() is None and (HERE.parent / ".local" / "ibkr" / "paper.json").exists():
+            if not st.positions:
+                out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
+            else:
+                q = _broker_quote(sorted(st.positions))
+                if all(q.get(tk) is not None for tk in st.positions):
+                    out[-1]["equity_now"] = round(st.cash + sum(p.qty * q[tk] for tk, p in st.positions.items()), 2)
+                    out[-1]["marks_now"] = {tk: q[tk] for tk in st.positions}
     gw = None
     if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out):   # the gateway's state beside the IBKR books: up, and logged in or not
         try:
