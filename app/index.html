@@ -133,7 +133,8 @@
   #stockHead button:disabled { opacity: .35; cursor: default; }
   #stockHead input { width: 46px; }
   #stockHead input[type=checkbox] { width: auto; }  /* the 46px is for the number boxes — it was detaching every checkbox from its own label */
-  #stockHead .addind { display: flex; gap: 4px; align-items: center; }
+  #stockHead .addind { display: flex; flex-wrap: wrap; gap: 4px; row-gap: 3px; align-items: center; min-width: 0; }   /* THE ADD ROW WRAPS (with the Books pane open the chart was narrower, the labels stacked word by word and "+ add" fell off the edge): a narrow pane gets a second line, never a cut */
+  #stockHead .addind label, #stockHead .addind > span { white-space: nowrap; }
   #stockHead .chip { border: 1px solid; border-radius: 10px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }
   #stockHead .chip .ce { margin-left: 4px; opacity: .8; }   /* the pencil on a strategy chip: opens its editor */
   #ruleEd { flex-basis: 100%; border: 1px solid #2a3140; border-radius: 6px; padding: 6px 8px; margin: 4px 0 2px; font-size: 11px; color: #9aa3ad; background: #11151b; }
