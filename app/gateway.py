@@ -169,13 +169,12 @@ def start(log=print):
     """The gateway up and answering. A gateway that holds the port but does not answer is HUNG (the desktop 2026-09-27: a window
     spawned every four minutes, each unable to bind): it is stopped, every stray gateway Java with it, and a fresh one started
     without a console of its own."""
-    if is_up():
-        return True
     owner = port_owner(port())
-    strays = [pid for pid in gateway_pids() if pid != owner]
-    for pid in strays:
+    for pid in [pid for pid in gateway_pids() if pid != owner]:  # a stray is wrong whether or not the gateway answers (the desktop 2026-09-27: it had recovered, the strays stayed)
         log("gateway: stopping a stray gateway Java (pid %d) that does not hold port %d" % (pid, port()))
         stop_pid(pid)
+    if is_up():
+        return True
     if owner:
         log("gateway: pid %d holds port %d but does not answer - stopping it" % (owner, port()))
         stop_pid(owner)
