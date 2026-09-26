@@ -29,6 +29,9 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
+_VERIFY = "--verify" in sys.argv
+if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
+    os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and
@@ -86,14 +89,14 @@ def _ensure_snapshot():
 
 def _books_root():
     import paths
-    return paths.LOCAL / "state" / "books"
+    return paths.STATE / "state" / "books"
 
 
 def _books_remote():
     """The trader machine this app shows the books OF: `.local/books_remote.json` = {"url": "http://desktop:8770"} on a viewer
     (the laptop); absent on the trader machine, which serves its own. Per machine, never in git."""
     import paths
-    p = paths.LOCAL / "books_remote.json"
+    p = paths.STATE / "books_remote.json"
     if not p.exists():
         return None
     try:
@@ -120,10 +123,12 @@ def _books_forward(remote, path, method):
 _BROKER_READERS = {}
 
 
-def _broker_view(mode, timeout=25.0):
+def _broker_view(mode, timeout=25.0, stand_in=None):
     """THE BROKER'S LIVE VIEW FOR THE PANE (2026-09-26): the adapter's pure read, bounded - the pane must answer even when IBKR's
     gateway hangs (the Sunday maintenance window, a lapsed session). One reader per config lives in this process (its session and
     tickler reused); an error or a timeout is said as the view, never swallowed."""
+    if _VERIFY:                                                        # the verify instance: the sim's word stands in for the broker's (its resting set, its positions)
+        return stand_in.view()
     from brokers.ibkr import Ibkr
     key = "paper.json" if mode == "ibkr-paper" else "config.json"
     rd = _BROKER_READERS.get(key)
@@ -145,7 +150,7 @@ def _broker_view(mode, timeout=25.0):
 def _broker_quote(tickers, timeout=15.0):
     """A live quote per name through the machine's paper session (the one broker session a trader machine has), bounded; a machine
     without the gateway answers {} and the headline says so."""
-    if not tickers:
+    if not tickers or _VERIFY:
         return {}
     from brokers.ibkr import Ibkr
     rd = _BROKER_READERS.get("paper.json")
@@ -166,6 +171,7 @@ def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
     import books as B, ledger as L, candles as _c
+    from brokers.sim import Sim as _Sim
     bdir = HERE.parent / "books"
     if not bdir.exists():
         return {"books": [], "root": str(_books_root())}
@@ -207,7 +213,7 @@ def _books_view():
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
         out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
         if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-            bv = _broker_view(bk.mode)
+            bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders")) if _VERIFY else None))
             from datetime import datetime as _dtm
             from zoneinfo import ZoneInfo as _ZI
             today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
@@ -223,7 +229,7 @@ def _books_view():
                     out[-1]["equity_now"] = round(st.cash + sum(p.qty * q[tk] for tk, p in st.positions.items()), 2)
                     out[-1]["marks_now"] = {tk: q[tk] for tk in st.positions}
     gw = None
-    if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out):   # the gateway's state beside the IBKR books: up, and logged in or not
+    if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out) and not _VERIFY:   # the gateway's state beside the IBKR books: up, and logged in or not (a verify instance has none)
         try:
             sys.path.insert(0, str(HERE)); import gateway as _gw
             gw = {"up": _gw.is_up(), **_gw.status()}
@@ -232,7 +238,7 @@ def _books_view():
     sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py on the trader machine; the pane's line reads it
     try:
         import paths as _p
-        sp = _p.LOCAL / "supervisor" / "status.json"
+        sp = _p.STATE / "supervisor" / "status.json"
         if sp.exists():
             sv = json.loads(sp.read_text(encoding="utf-8"))
             sv = {"now": sv.get("now"), "age_s": round(time.time() - sp.stat().st_mtime), "host": sv.get("host"), "port": sv.get("supervisor", {}).get("port"), "head": (sv.get("code") or {}).get("head"), "behind": (sv.get("code") or {}).get("behind"),
@@ -240,7 +246,7 @@ def _books_view():
                   "active": (sv.get("notify") or {}).get("active", [])}
     except Exception as ex:
         sv = {"error": str(ex)[:120]}
-    return {"books": out, "root": str(_books_root()), "gateway": gw, "supervisor": sv}
+    return {"books": out, "root": str(_books_root()), "gateway": gw, "supervisor": sv, "verify": _VERIFY}
 
 
 def _books_cmd(name, cmd):
@@ -1409,7 +1415,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/index.html"):
             with _refresh_lock:
                 try:
-                    refresh.main()                            # non-blocking: starts the data worker if none runs, writes the derived status
+                    (None if _VERIFY else refresh.main())                            # non-blocking: starts the data worker if none runs, writes the derived status
                 except Exception as e:
                     refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
         super().do_GET()
@@ -1613,7 +1619,7 @@ def _data_refresher():
         cycle += 1
         try:
             with _refresh_lock:
-                refresh.main()
+                (None if _VERIFY else refresh.main())
         except Exception as e:
             refresh.note_error("auto-refresh", e)     # recorded in the status, never swallowed; the thread lives on and retries next cycle
 
@@ -1720,7 +1726,7 @@ def _serve():
     print(f"Orchard {'worker' if worker else 'server'} at http://localhost:{PORT}/  (Ctrl-C to stop)")
     try:                                              # the data pipeline starts with the server (a cold machine begins its first-time setup at launch, not at the first page load), and the derived status replaces whatever a previous worker last wrote
         with _refresh_lock:
-            refresh.main()
+            (None if _VERIFY else refresh.main())
     except Exception as e:
         refresh.note_error("startup refresh", e)
     try:

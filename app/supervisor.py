@@ -50,7 +50,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 import paths
 
-LOCAL = paths.LOCAL                                   # the rig points this at a temp dir
+LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 PORT = 8700                                           # the status page (8771/8772 are the app server's compute children - never those)
 SERVER_PORT = 8770
 FETCH_EVERY = 60.0
@@ -58,6 +58,7 @@ CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
+GATE_SUITE = "app/suite.py --port 8795"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data read-only, its own state under the worktree
 GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/indicators.py",
              "app/trader.py --selftest", "library/rules.py --selftest", "library/strategy.py --selftest", "library/comove.py",
              "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest")
@@ -373,16 +374,25 @@ class Code:
                 cmds = self.gate_cmds if self.gate_cmds is not None else [[PY, *rig.split()] for rig in GATE_RIGS]
                 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
+                if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
+                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"), ORCHARD_CACHE_RO="1")
+                    cmds = cmds + [("suite", [PY, *GATE_SUITE.split()], senv, 1800)]
                 for cmd in cmds:
-                    label = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120]
+                    if isinstance(cmd, tuple):
+                        label, cmd, cenv, tmo = cmd
+                    else:
+                        label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], env, 900
                     t1 = time.time()
-                    r = subprocess.run([str(a) for a in cmd], cwd=str(wt), capture_output=True, text=True, timeout=900, env=env, encoding="utf-8", errors="replace")
+                    r = subprocess.run([str(a) for a in cmd], cwd=str(wt), capture_output=True, text=True, timeout=tmo, env=cenv, encoding="utf-8", errors="replace")
                     text = (r.stdout or "") + (r.stderr or "")
                     glog.write("%s -> exit %d (%.0fs)" % (label, r.returncode, time.time() - t1))
+                    if label == "suite":
+                        for ln in text.splitlines()[-3:]:
+                            glog.write("  " + ln)
                     res["rigs"] += 1
                     if r.returncode != 0:
                         res["ok"] = False
-                        res["tail"] = ["%s -> exit %d" % (label, r.returncode)] + text.splitlines()[-25:]
+                        res["tail"] = ["%s -> exit %d" % (label, r.returncode)] + [ln for ln in text.splitlines() if not ln.startswith("PASS ")][-25:]
                         for ln in res["tail"]:
                             glog.write("  " + ln)
                         break

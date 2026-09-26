@@ -39,7 +39,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 import paths
 
-IBKR = paths.LOCAL / "ibkr"
+IBKR = paths.STATE / "ibkr"
 GW_DIR = IBKR / "clientportal.gw"
 GW_ZIP = IBKR / "clientportal.gw.zip"
 GW_URL = "https://download2.interactivebrokers.com/portal/clientportal.gw.zip"

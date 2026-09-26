@@ -44,7 +44,7 @@ BOOKS_DIR = ROOT / "books"
 
 def state_root():
     import paths
-    return paths.LOCAL / "state" / "books"
+    return paths.STATE / "state" / "books"
 
 
 def say(msg):
@@ -54,7 +54,7 @@ def say(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + str(msg)
     print(line, flush=True)
     try:
-        d = paths.LOCAL / "state"; d.mkdir(parents=True, exist_ok=True)
+        d = paths.STATE / "state"; d.mkdir(parents=True, exist_ok=True)
         f = d / "trader.log"
         if f.exists() and f.stat().st_size > 5_000_000:
             os.replace(f, d / "trader.log.1")
