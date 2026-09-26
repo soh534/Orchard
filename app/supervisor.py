@@ -25,8 +25,8 @@ Five duties, nothing else:
 
 The supervisor's own code changes only by an explicit restart: the status says when supervisor.py moved since it started.
 
-  python app/supervisor.py                     run (supervisor.bat provisions the venv first)
-  python app/supervisor.py --install-service   one Startup shortcut for supervisor.bat (one console for everything); the old trader/server shortcuts removed
+  python app/supervisor.py                     run (launch.bat provisions the venv first)
+  python app/supervisor.py --install-service   one Startup shortcut for launch.bat (one console for everything); the old trader/server shortcuts removed
   python app/supervisor.py --stop              end the running supervisor and everything under it
   python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
@@ -749,7 +749,7 @@ poll(); setInterval(poll, 5000);
 
 # ---- install, run -----------------------------------------------------------------------------------------------------------------
 def install_service():
-    """One shortcut in the user's Startup folder, minimised: supervisor.bat. The old trader and server shortcuts (each process
+    """One shortcut in the user's Startup folder, minimised: launch.bat. The old trader and server shortcuts (each process
     starting itself) are removed. Idempotent, says what it wrote."""
     startup = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
     for old in ("Orchard trader", "Orchard server"):
@@ -758,7 +758,7 @@ def install_service():
             p.unlink()
             print("removed", p)
     lnk = startup / "Orchard supervisor.lnk"
-    bat = ROOT / "app" / "supervisor.bat"
+    bat = ROOT / "app" / "launch.bat"
     ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
           "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon (http://localhost:%d/)'; $s.Save()") % (lnk, bat, ROOT, PORT)
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
@@ -802,7 +802,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
         print("another supervisor is running (pid %d) - one per machine; close it first" % other)
         sys.exit(2)
     pidf.write_text(str(os.getpid()))
-    provision(Log("supervisor"))                                         # the venv follows requirements.txt before anything starts (supervisor.bat used to do it; a windowless start has no bat)
+    provision(Log("supervisor"))                                         # the venv follows requirements.txt before anything starts (launch.bat used to do it; a windowless start has no bat)
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
     sup.code.refresh_heads()
     sup.serve_http()
