@@ -134,22 +134,83 @@ def status():
         return {"authenticated": False, "connected": False}
 
 
+def port_owner(port_):
+    """The pid listening on port_ (netstat), or None."""
+    try:
+        r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+    for ln in r.stdout.splitlines():
+        f = ln.split()
+        if len(f) >= 5 and f[0] == "TCP" and f[1].endswith(":%d" % port_) and f[3] == "LISTENING":
+            try:
+                return int(f[4])
+            except ValueError:
+                return None
+    return None
+
+
+def gateway_pids():
+    """Every Java on this machine running the Client Portal Gateway, by pid (the process list; a stray that failed to bind counts)."""
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | Where-Object { $_.CommandLine -like '*clientportal*' } "
+          "| Select-Object -ExpandProperty ProcessId")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=30)
+        return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+    except Exception:
+        return []
+
+
+def stop_pid(pid):
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
+
+
 def start(log=print):
+    """The gateway up and answering. A gateway that holds the port but does not answer is HUNG (the desktop 2026-09-27: a window
+    spawned every four minutes, each unable to bind): it is stopped, every stray gateway Java with it, and a fresh one started
+    without a console of its own."""
     if is_up():
         return True
+    owner = port_owner(port())
+    strays = [pid for pid in gateway_pids() if pid != owner]
+    for pid in strays:
+        log("gateway: stopping a stray gateway Java (pid %d) that does not hold port %d" % (pid, port()))
+        stop_pid(pid)
+    if owner:
+        log("gateway: pid %d holds port %d but does not answer - stopping it" % (owner, port()))
+        stop_pid(owner)
+        for _ in range(15):
+            time.sleep(1.0)
+            if port_owner(port()) is None:
+                break
+        else:
+            raise RuntimeError("port %d is still held by pid %s after stopping it" % (port(), port_owner(port())))
     ensure_java(log); ensure_gateway(log)
     log("gateway: starting (log: %s)" % LOG)
     env = dict(os.environ)
     jdir = str(Path(java_exe()).parent)
     env["PATH"] = jdir + os.pathsep + env.get("PATH", "")
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)   # no console of its own: a console child of a detached parent used to get a fresh window
     with open(LOG, "ab") as out:
-        subprocess.Popen(["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], cwd=str(GW_DIR), stdout=out, stderr=out, env=env, creationflags=flags)
+        subprocess.Popen(["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], cwd=str(GW_DIR), stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=env, creationflags=flags)
     for _ in range(60):
         time.sleep(1.0)
         if is_up():
             return True
     raise RuntimeError("the gateway did not answer on port %d within a minute - see %s" % (port(), LOG))
+
+
+def _selftest():
+    """The port owner is found by netstat: a socket this process listens on names this process."""
+    import socket
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+    p_ = srv.getsockname()[1]
+    got = port_owner(p_)
+    srv.close()
+    ok = got == os.getpid() and port_owner(p_) is None
+    print(("PASS " if ok else "FAIL ") + "port_owner: a listening socket of this process names this pid, and none once closed", got, os.getpid())
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
 
 
 def set_login():
@@ -242,6 +303,8 @@ def ensure_authenticated(log=print):
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
     if "--set-login" in sys.argv:
         set_login(); sys.exit(0)
     if "--status" in sys.argv:
