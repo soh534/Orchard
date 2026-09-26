@@ -56,6 +56,22 @@ def _progdone(job):
     if job:
         _PROGRESS.pop(job, None)
         _CANCELLED.pop(job, None)                  # a job that finished before its cancel landed must not poison a reused id
+    if getattr(_TL, "job", None) == job:
+        _TL.job = None
+
+
+import threading as _threading
+_TL = _threading.local()                           # THE ROUTE'S JOB, BOUND TO ITS THREAD (2026-09-26): bind(job) at the route, tick(done, total) anywhere below it -
+                                                   # an indicator walk, a stop walk, the backtest's day loop - reports and is cancellable with no plumbing through the calls
+
+
+def bind(job):
+    _TL.job = job
+
+
+def tick(done, total):
+    """A checkpoint inside any long loop: progress for the bar, and the raise when the bound job was cancelled. Nothing bound = nothing."""
+    _prog(getattr(_TL, "job", None), done, total)
 def get_progress(job):
     p = _PROGRESS.get(job)
     return {"done": p[0], "total": p[1]} if p else None

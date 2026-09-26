@@ -437,6 +437,8 @@ def apply_exits(U, held, cfg, PF, hDay=None):
         return bool(lastStop.get(name) and i - lastStop[name]["day"] <= cool)
 
     for i in range(N):
+        if i % 256 == 0:
+            import derivations; derivations.tick(i, N)   # the route's job, if any: progress, and the stop when superseded (2026-09-26)
         evs = day_events(INSTR, held, i, PF, hDay)
         name_i = _one_name(held[i])[0] or _one_name(held[i - 1] if i >= 1 else CASH)[0] or (evs and evs[0].get("tk")) or None
         n1, w1 = _one_name(held[i])
@@ -514,6 +516,8 @@ def decisions(U, strat, cfg):
     lag = 0 if ((strat["key"] == "signal" and (cfg.get("signalExec") == "close" or _reader_spec(cfg.get("spec")))) or strat.get("fillClose")) else 1   # a swing reader fills at the close by its own definition
     held = [CASH] * N
     for i in range(1, N):
+        if i % 256 == 0:
+            import derivations; derivations.tick(i, N)   # the route's job, if any: progress, and the stop when superseded (2026-09-26)
         held[i] = decide(i - lag) if decide is not None else CASH
     fills = decide.fills if (decide is not None and decide.fills) else None
     dayfills = decide.dayfills if (decide is not None and decide.dayfills) else None
