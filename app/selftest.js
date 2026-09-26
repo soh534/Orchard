@@ -1964,7 +1964,7 @@
       $("indPeriod").value = "20"; $("indStop").value = ""; $("indSide").value = ""; $("indLateOn").checked = false; $("indLate").value = "2";
       const blank = $("indType").value === "atr" && $("indStop").style.display === "none";
       loadView();
-      const got = { type: $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value, stop: $("indStop").value, su: $("indStopUnit").value, sk: $("indStopK").value, side: $("indSide").value, late: $("indLate").value, lateOn: $("indLateOn").checked };
+      const got = { type: $("stratType").value || $("indType").value, unit: $("indUnit").value, k: $("indPeriod").value, stop: $("indStop").value, su: $("indStopUnit").value, sk: $("indStopK").value, side: $("indSide").value, late: $("indLate").value, lateOn: $("indLateOn").checked };
       const conjured = $("indStop").style.display !== "none" && $("indStopK").style.display !== "none" && $("indLate").style.display !== "none" && $("indLateOn").checked && $("indPeriodLbl").textContent === "k" && $("indUnit").compareDocumentPosition($("indPeriod")) === Node.DOCUMENT_POSITION_FOLLOWING;
       ok = blank && got.type === "swturn" && got.unit === "wig" && got.k === "1.5" && got.stop === "trail" && got.su === "pct" && got.sk === "4" && got.side === "both" && got.late === "3" && got.lateOn === true && conjured;
       note = "reset to atr first=" + blank + " · after load: " + JSON.stringify(got) + " · boxes conjured for it=" + conjured;
