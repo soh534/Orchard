@@ -87,6 +87,24 @@ class Sim(Broker):
         for tk in tickers:
             self.rest.pop(tk, None)
 
+    def view(self):
+        """THE BROKER'S WORD AS THE SIM KNOWS IT (2026-09-26: the verify instance's stand-in for IBKR): every resting order and its children
+        PreSubmitted under the same client ids the IBKR adapter would use, no executions today, the positions at their entry (the sim
+        has no quote: mark None), no account values."""
+        import time as _t
+        orders = []
+        for tk, ords in self.rest.items():
+            for od in ords:
+                orders.append({"coid": od.coid, "ibkr_id": None, "parent": None, "ticker": tk, "side": od.side, "type": od.type, "level": od.level, "qty": od.qty, "filled": 0, "avg": None, "status": "PreSubmitted", "why": od.why})
+                for k, ch in enumerate(od.children or []):
+                    orders.append({"coid": "%s_c%d_%s" % (od.coid, k, str(ch.get("why", "")).replace("-", "")), "ibkr_id": None, "parent": od.coid, "ticker": tk, "side": ch.get("side", ""), "type": ch.get("type", ""),
+                                   "level": ch.get("level"), "qty": od.qty, "filled": 0, "avg": None, "status": "PreSubmitted", "why": ch.get("why", "")})
+        pos = {tk: {"qty": h["qty"], "avg": h["entry"], "mark": None, "unrealized": None} for tk, h in self.held.items()}
+        return {"at": _t.strftime("%Y-%m-%d %H:%M:%S"), "account": "SIM", "orders": orders, "fills": [], "positions": pos, "values": {"net_liq": None, "cash": None, "unrealized": None, "realized": None}}
+
+    def quote(self, tickers):
+        return {tk: None for tk in tickers}
+
 
 def _selftest():
     import math, random
@@ -116,6 +134,9 @@ def _selftest():
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)))
     chk("positions and resting read back what was placed and filled; cancel empties a name",
         (sim.positions() == {} or all(v[0] == 10 for v in sim.positions().values())) and isinstance(sim.resting(), list) and (sim.cancel(["T"]) or sim.resting() == []))
+    v = Sim.from_ledger(type("S", (), {"positions": {"SPHB": type("P", (), {"entry": 152.52, "qty": 657})()}})(), [{"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "coid": "b_SPHB_20260925_trail", "children": []}]).view()
+    chk("view(): the resting set PreSubmitted under its client ids, the position at its entry with no mark, no account values",
+        [(o["coid"], o["status"]) for o in v["orders"]] == [("b_SPHB_20260925_trail", "PreSubmitted")] and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.52, "mark": None, "unrealized": None}} and v["values"]["net_liq"] is None and v["fills"] == [])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

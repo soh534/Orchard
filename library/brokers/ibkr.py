@@ -39,7 +39,8 @@ from brokers.base import Broker
 from books import Fill, Order
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-IBKR_DIR = ROOT / ".local" / "ibkr"
+import paths
+IBKR_DIR = paths.STATE / "ibkr"                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
 
 
 def _ticker(coid):

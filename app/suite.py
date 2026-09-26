@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+"""THE UI SUITE, HEADLESS (2026-09-26, environments: dev/staging on the laptop, production on the trader machine, the
+suite in the gate): a VERIFY instance of the app server on a spare port - its own state, the sim standing in for every IBKR book,
+no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/selftest.js drives the real controls). The suite's
+own record is read back: one line per step, the exit code the verdict.
+
+  python app/suite.py                      the laptop's check before a push (state under .local/verify, the machine's price data)
+  python app/suite.py --port 8795          the gate's run on the trader machine (the supervisor sets ORCHARD_LOCAL to the live data,
+                                           ORCHARD_STATE to the worktree's own, ORCHARD_CACHE_RO=1: the live data is read, never written)
+  options: --port N (default 8795; the server's compute children take N+1 and N+2)  --keep (leave the server up afterwards)
+           --timeout S (the suite's budget, default 1500)
+
+KNOWN FAILURES: app/suite_known.txt lists steps that fail today (a line = a step's name or its beginning). They are printed as KNOWN and
+do not fail the run; a step outside the list that fails does. The list shrinks as they are fixed and must never grow silently: a new
+failure is a red gate.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+KNOWN = HERE / "suite_known.txt"
+
+
+def known_prefixes():
+    if not KNOWN.exists():
+        return []
+    return [ln.strip() for ln in KNOWN.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+
+
+def is_known(name, prefixes):
+    return any(name.startswith(p) for p in prefixes)
+
+
+def wait_up(port, secs=180):
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        try:
+            urllib.request.urlopen("http://127.0.0.1:%d/datastatus" % port, timeout=5).read()
+            return True
+        except Exception:
+            time.sleep(1.0)
+    return False
+
+
+def run(port=8795, keep=False, timeout=1500, log=print):
+    env = dict(os.environ)
+    env.setdefault("ORCHARD_STATE", str(ROOT / ".local" / "verify"))
+    env["PYTHONIOENCODING"] = "utf-8"
+    Path(env["ORCHARD_STATE"]).mkdir(parents=True, exist_ok=True)
+    slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")
+    srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--verify", "--no-reload"], cwd=str(HERE), env=env, stdout=slog, stderr=subprocess.STDOUT,
+                           creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    fails = []
+    known = known_prefixes()
+    try:
+        if not wait_up(port):
+            log("FAIL the verify server did not answer on port %d (see %s)" % (port, slog.name))
+            return False
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(headless=True)
+            pg = b.new_context(viewport={"width": 1600, "height": 1000}).new_page()
+            pg.goto("http://127.0.0.1:%d/index.html?selftest=1&v=%d" % (port, int(time.time())), wait_until="domcontentloaded", timeout=120000)
+            t0 = time.time()
+            seen = 0
+            result = None
+            while time.time() - t0 < timeout:
+                time.sleep(3.0)
+                try:
+                    rec = pg.evaluate("() => ({log: (window.__selftestLog || []), res: window._selftest || null})")
+                except Exception as ex:
+                    log("FAIL the page went away: %s" % str(ex)[:120])
+                    return False
+                for x in rec["log"][seen:]:
+                    if x.get("ok"):
+                        log("PASS " + x["name"])
+                    elif is_known(x["name"], known):
+                        log("KNOWN " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else ""))
+                    else:
+                        log("FAIL " + x["name"] + (" - " + x.get("note", "")[:200] if x.get("note") else ""))
+                        fails.append(x["name"])
+                seen = len(rec["log"])
+                if rec["res"]:
+                    result = rec["res"]
+                    break
+            b.close()
+        if result is None:
+            log("FAIL the suite did not finish within %d s (%d steps logged)" % (timeout, seen))
+            return False
+        log("RESULT: %d/%d passed · %d known failures · %d new failures%s" % (result["passed"], result["total"], (result["total"] - result["passed"]) - len(fails), len(fails), " · ALL PASS" if not fails else ""))
+        return not fails
+    finally:
+        if not keep:
+            try:
+                srv.terminate()
+                srv.wait(timeout=15)
+            except Exception:
+                try:
+                    srv.kill()
+                except Exception:
+                    pass
+        slog.close()
+
+
+if __name__ == "__main__":
+    a = sys.argv
+    port = int(a[a.index("--port") + 1]) if "--port" in a else 8795
+    tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 1500
+    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo) else 1)
