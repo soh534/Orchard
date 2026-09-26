@@ -263,7 +263,8 @@ class Ibkr(Broker):
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else ""
             out.append({"id": ex, "coid": coid, "t": day, "ticker": str(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
-                        "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)), "why": _why(coid), "fee": abs(float(r.get("commission") or 0))})
+                        "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)), "why": _why(coid), "fee": abs(float(r.get("commission") or 0)),
+                        "fields": sorted(r.keys())})                     # the row's own field names: when no commission shows up, the log says what IBKR did send
         return out
 
     def settle(self, t, bar_of):
