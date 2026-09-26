@@ -45,7 +45,7 @@ _WORLD_PORT = None
 _COMPUTE_PORT = None   # set in _serve() after spawning the compute child; None inside the child itself (its own /derive is handled locally) and under --compute-off. One GIL cannot serve both a chart's 6ms fetch and a whole-universe build (measured 2026-08-27: 6ms -> 320ms behind ONE derive) — so the heavy family runs in its own process
 _refresh_lock = Lock()   # serialize: concurrent page loads must not refetch in parallel
 _BT_CACHE = {}                                # /backtest results by (dataset mtime, config): the panel re-asks on every slider move; the engine runs once per config
-_min_locks, _min_locks_guard = {}, Lock()   # per-ticker minute-fetch locks (see _minute_lock): /candles, /cmfflow, /derive?name=offexrows
+_min_locks, _min_locks_guard = {}, Lock()   # (retired 2026-09-26: the minute store shares in-flight months itself; kept empty for _writes_in_flight's check)rows
 _ib_lock = Lock()                           # /portfolio: one IBKR OAuth call at a time
 _snap_lock = Lock()                         # /snapshot: one whole-market snapshot fetch at a time
 _snap_cache = {"t": 0.0, "data": None}      # 55s in-memory cache (parsed {asof, rows}) for the today-LIVE views
@@ -444,13 +444,12 @@ def _ibkr_snapshot_via(c):
             "stopsError": orders_err if orders_err else ("orders snapshot EMPTY after 3 polls (gateway warm-up quirk?)" if (orders_seen == 0 and pos) else None)}
 
 
-def _minute_lock(tk):
-    """One minute-fetch per ticker at a time: month caches are the shared resource, so a
-    duplicate request should WAIT and then read from cache, not redo the same downloads."""
-    with _min_locks_guard:
-        if tk not in _min_locks:
-            _min_locks[tk] = Lock()
-        return _min_locks[tk]
+def _nullctx():
+    """NO PER-NAME MINUTE LOCK ANY MORE (2026-09-26): a 6-month ask used to queue behind a 5-year fetch of the same name until every month had
+    landed. Months in flight are shared inside polygon_minute.month_bars (one download per month, whoever asks) and the store serializes its own
+    writes, so no request waits for another request's work it does not need."""
+    import contextlib
+    return contextlib.nullcontext()
 
 # Browser-liveness state for the auto-exit watchdog (launch.bat mode): the page
 # heartbeats /ping every 10s and beacons /bye when a tab closes, so the server can
@@ -649,9 +648,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             kind = (q.get("set") or ["sp500"])[0]
             floor = float((q.get("floor") or ["50000000"])[0])
             job = (q.get("job") or [None])[0]                          # client job id: report the cold slice's mask-build to /progress so the download bar fills during time-to-first-byte
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 body = dataset_query.slice_universe(kind, floor, progress=prog)
+            except derivations.JobCancelled:              # superseded: said as such
+                self._reply(json.dumps({"aborted": job}).encode(), code=200)
+                return
             except Exception as e:
                 self._reply(json.dumps({"error": str(e)[:200]}).encode(), code=500)
                 return
@@ -729,7 +731,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             b = (q.get("end") or [None])[0]
             eth = (q.get("eth") or ["0"])[0]
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
             own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
             try:
@@ -752,11 +754,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                with _minute_lock(tk):                    # intraday res + offex fetch minutes into minutes.bin — serialize per ticker (a duplicate request waits, then reads the months the first one just cached)
-                    rows = _candles.candles(tk, res, a, b, eth, progress=prog)
+                rows = _candles.candles(tk, res, a, b, eth, progress=prog)
                 self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
+                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -782,7 +785,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             i1 = (q.get("i1") or [None])[0]
             own = (q.get("own") or [None])[0]             # the series' own-moves lens (same address as /candles?own=): the indicators run over the OWN closes
             job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (CMF fine over daily-family candles) -> /progress fills a real bar
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if not specs:
                     raise RuntimeError("no indicator specs (ind=)")
@@ -794,11 +797,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                with _minute_lock(tk):
-                    out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
+                out = _ind.indicators(specs, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
+                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -822,7 +826,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
             own = g1("own")                               # the series' own-moves lens (same address as /candles?own=): refused — volume-at-price is a raw-price fact and cannot sit on a residual axis
             job = g1("job")                               # progress for a cold minute fetch (minute granularity over daily-family candles)
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if group is not None:
                     g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000"))}
@@ -831,11 +835,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
-                with _minute_lock(tk):
-                    out = _prof.profile(src, gran, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog, own=own)
+                out = _prof.profile(src, gran, ticker=tk, res=res, start=a, end=b, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2, progress=prog, own=own)
                 self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
             except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except derivations.JobCancelled:              # superseded by a newer request for the same slot: said as such, never an error
+                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             finally:
@@ -945,6 +950,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import strategy as _eng
             import dataset_query
             q = parse_qs(urlparse(self.path).query)
+            job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
+            import derivations                                          # (a local import: later routes in this method import it locally, which makes the name local to the whole method)
+            derivations.bind(job)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
             try:
                 ds = dataset_query._load()
@@ -960,7 +968,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 key = (ds["mtime"], json.dumps(cfg, sort_keys=True))
                 out = _BT_CACHE.get(key)
                 if out is None:
-                    out = json.dumps(_eng.run(cfg)).encode()
+                    try:
+                        out = json.dumps(_eng.run(cfg)).encode()
+                    except derivations.JobCancelled:
+                        self._reply(json.dumps({"aborted": job}).encode(), code=200); return
+                    finally:
+                        derivations._progdone(job)
                     if len(_BT_CACHE) > 24:
                         _BT_CACHE.pop(next(iter(_BT_CACHE)))
                     _BT_CACHE[key] = out
@@ -1059,7 +1072,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self._reply(json.dumps({"name": name, **out}).encode(), code=200)
                     return
                 if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (per-name minutes under the minute lock)
-                    out = derivations.offexrows(kind, floor, i, w, names, tier, job, _minute_lock)
+                    out = derivations.offexrows(kind, floor, i, w, names, tier, job, lambda tk: _nullctx())   # no per-name lock: the minute store shares in-flight months itself (2026-09-26)
                     self._reply(json.dumps({"name": name, **out}).encode(), code=200)
                     return
                 out = derivations.compute(name, kind, floor, i, w, job, cw=cw)
@@ -1360,13 +1373,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
             eth = (q.get("eth") or ["0"])[0] == "1"
             job = (q.get("job") or [None])[0]                          # client job id: report the cold multi-month minute fetch to /progress so the off-exchange bar fills
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 import polygon_minute
-                with _minute_lock(tk):
-                    rows = polygon_minute.session_flow(tk, a, b, rth=not eth, progress=prog)
+                rows = polygon_minute.session_flow(tk, a, b, rth=not eth, progress=prog)
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
                 self._reply(body, code=200)
+            except derivations.JobCancelled:              # superseded: said as such
+                self._reply(json.dumps({"aborted": job}).encode(), code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
                 self._reply(body, code=500)

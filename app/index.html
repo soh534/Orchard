@@ -1054,7 +1054,8 @@ const _btS = lazyStore(                             // THE backtest source: one 
   (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
-  () => { _listKey = ""; _stockKey = ""; render(); });
+  () => { _listKey = ""; _stockKey = ""; render(); },
+  { progress: true, slot: (sk, W, a, b, momN, momVol, xs, xt, xc, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 let _btHeldLegs = null;                             // the strategy's trades as last landed for the chart: {sk, tk, sig, legs, adds} - held while the next window's run is on its way (2026-09-21)
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
@@ -1409,6 +1410,9 @@ function pickIndColor() {                          // first color NOT worn by an
 // One contract: store.map[key] = {loading:true} | {err:"..."} | land(payload); store.seq bumps on
 // EVERY arrival (success or error — progress must never stick on a failed name); onLand runs after
 // either. Consumers keep reading the map synchronously; ensure() is idempotent per key.
+function seriesSlot(tk, res, own) {                 // THE SERIES SLOT: one intraday load per name (every intraday size shares the name's minute store, so a newer window or size supersedes the fetch in flight) and, apart from it, one daily-family load per name - the chart holds both at once
+  return tk + "|" + (/^\d+(m|h)$/.test(String(res || "")) ? "i" : "d") + "|" + (own || "");
+}
 function lazyStore(urlOf, land, onLand, opts) {
   const useProg = !!(opts && opts.progress);   // opt-in: send a job id, poll /progress while in flight, fill the entry's .prog so a slow fetch shows a REAL bar (not a fake sweep) — the candle / indicator / profile stores' cold minute-month fetches
   const st = { map: {}, seq: 0, url: urlOf };   // url: the request an argument list makes, for the suite and the console
@@ -1421,16 +1425,19 @@ function lazyStore(urlOf, land, onLand, opts) {
   };
   st.ensure = (...args) => {
     const key = st.key(...args);
+    if (opts && opts.slot) { st.want(opts.slot(...args), key); }
     const hit = st.map[key];
     if (hit) {
       if (hit.err && hit.transient && performance.now() - hit.at > 5000) { delete st.map[key]; }   // a TRANSPORT error is mortal: after 5s the next ensure refetches (the dev-server reload window is 2-5s — one blip must never kill a chart for the whole session). Server-REPORTED errors stay: they are answers
       else { return hit; }
     }
     const entry = { loading: true };
+    if (opts && opts.slot) { entry._slot = opts.slot(...args); }
     st.map[key] = entry;
     let url = urlOf(...args);
     if (useProg) {
       const job = "lz" + (++_jobN);
+      entry._job = job;
       url += (url.includes("?") ? "&" : "?") + "job=" + job;
       const tick = () => {
         if (st.map[key] !== entry) { return; }                              // settled -> stop polling
@@ -1445,16 +1452,29 @@ function lazyStore(urlOf, land, onLand, opts) {
     }
     entry._ctrl = new AbortController();
     const go = attempt => fetch(url, { signal: entry._ctrl.signal }).then(r => r.json())
-      .then(d => { if (st.map[key] !== entry) { return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })
+      .then(d => { if (st.map[key] !== entry) { return; } if (d && d.aborted) { delete st.map[key]; st.seq++; return; } settle(key, (d && d.error) ? { err: String(d.error).slice(0, 80) } : land(d), args); })   // {aborted}: the server dropped it as superseded - forget it, a later ask refetches
       .catch(e => { if (st.map[key] !== entry || e.name === "AbortError") { return; } if (attempt < 1) { setTimeout(() => go(attempt + 1), 1000); } else { settle(key, { err: String(e).slice(0, 80), transient: true, at: performance.now() }, args); } });   // a TRANSPORT failure (the dev server reloading mid-request, a dropped socket) gets one retry, and the error entry it settles is MORTAL (5s TTL in ensure) — a server-reported error and an ABANDONED request are neither retried nor expired
     go(0);
     return entry;
+  };
+  st.want = (sl, key) => {
+    st._want = st._want || {};
+    const A = st._want[sl] || (st._want[sl] = { keys: new Map(), timer: null });
+    A.keys.set(key, performance.now());
+    if (A.timer) { clearTimeout(A.timer); }
+    A.timer = setTimeout(() => {
+      A.timer = null;
+      const now = performance.now();
+      for (const k2 of Object.keys(st.map)) { const e2 = st.map[k2]; if (e2 && e2.loading && e2._slot === sl && !(A.keys.has(k2) && now - A.keys.get(k2) < 1500)) { st.abandon(k2); } }
+      for (const [k2, t2] of A.keys) { if (now - t2 > 1500) { A.keys.delete(k2); } }
+    }, 400);
   };
   st.abandon = key => {                              // forget an IN-FLIGHT entry: abort the fetch, stop its progress poll, delete it — a later ensure re-requests (anything the server already built stays cached ITS side, so the re-request resumes, never restarts)
     const e = st.map[key];
     if (!e || !e.loading) { return; }
     if (e._poll) { clearTimeout(e._poll); e._poll = null; }
     if (e._ctrl) { try { e._ctrl.abort(); } catch (x) {} }
+    if (e._job) { fetch("/cancel?job=" + e._job).catch(() => {}); }        // and the server stops at its next tick - the month fetch, the indicator walk, the backtest's day loop
     delete st.map[key]; st.seq++;
   };
   st.refresh = (...args) => {                        // re-fetch a LANDED entry in the background (new bars may exist server-side); the old value keeps rendering until the new one settles
@@ -1488,12 +1508,12 @@ const _candleS = lazyStore(                           // THE candle source: dail
     _stockKey = ""; redrawStock();
     if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
   },
-  { progress: true });
+  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // one candle load per name (and lens): a new period or bar size for the same name supersedes the old load
 const _indS = lazyStore(                              // THE indicator source (L2): server-computed values per candle for the SAME series a candle entry holds (same seriesQuery => aligned rows), plus the spec list (+ the visible bar range for window-relative specs); the browser draws the arrays, computes nothing
   (tk, res, a, b, eth, own, specs, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + specs + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : ""),
   d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   () => { _stockKey = ""; redrawStock(); },
-  { progress: true });                                // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
+  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one indicator load per name
 const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b"], ["showSetup", () => "setup:b"], ["showAbsorb", () => "absorb:b"], ["showWallSig", () => "wallsig:b"], ["showWallSig2", () => "wallrev:b"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon:b"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
@@ -1502,7 +1522,7 @@ const _profS = lazyStore(                             // THE profile source (L2)
   (tk, res, a, b, eth, own, src, gran, i0, i1, nbins, dollar, inv, dstep, daily2) => "/profile?" + seriesQuery(tk, res, a, b, eth, own) + "&src=" + src + "&gran=" + gran + "&i0=" + i0 + "&i1=" + i1 + "&nbins=" + nbins + "&dollar=" + (dollar ? 1 : 0) + "&inv=" + (inv ? 1 : 0) + (dstep ? "&dstep=" + dstep : "") + (daily2 ? "&daily2=1" : ""),
   d => ({ profile: d.profile || null, profile2: d.profile2 || null }),
   () => { _stockKey = ""; redrawStock(); },
-  { progress: true });                                // minute granularity over daily-family candles fetches minute months cold — the store shows the server's real months-done bar
+  { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // minute granularity over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one profile load per name
 const VP_MINUTE_MAX_SESSIONS = 130;                   // fetch economy, not a mode: a minute profile over more than ~6 months of sessions is not requested (zoom in, or use the session granularity) — the same bound the old client had
 function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the server request for the profile column: {args} for _profS, or {note} when it is not requested. `src` = what to compute, `gran` = out of what: minute / both / delta ask the minutes beneath the visible candles (the fine tick-rule split IS the minute one); walls / $@VWAP use the bars the chart is made of (minutes intraday, sessions on the daily family); daily = sessions; the ledgers = full daily history through the last visible candle's day, at the client's dollar step (the pixel law: row height == candle body width — a rendering PARAMETER, the server bins)
   const sel = $("vpSrc").value, subDaily = bv.n > 0 && bv.candles[0].t != null;

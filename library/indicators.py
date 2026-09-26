@@ -642,6 +642,12 @@ def _wiggle_pct(highs, los, closes, min_n=WIG_MIN):
     return out
 
 
+def _tick(i, n):
+    """A checkpoint every so many bars inside the long walks (2026-09-26): the route's job, if any, sees progress and can stop the walk."""
+    import derivations
+    derivations.tick(i, n)
+
+
 def _swing_pivots(highs, los, thr, state=None, trace=None):
     """Backward-looking ZigZag on the wicks; thr = fraction or per-bar list. Each pivot: {i, px, hi, conf, lvl}. `state`, when
     given, is filled with the walk's end: the direction and the running extremes - the leg not yet confirmed. `trace`, when
@@ -654,6 +660,8 @@ def _swing_pivots(highs, los, thr, state=None, trace=None):
     piv = []
     d, hiI, hiP, loI, loP = 0, -1, None, -1, None
     for i in range(N):
+        if i & 2047 == 0:
+            _tick(i, N)
         h, l = highs[i], los[i]
         if h is None or l is None:
             continue
@@ -906,6 +914,8 @@ def _apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_f
             return ((o if beyond(o, endl[i]) else endl[i]), "turn")   # the confirming bar: at the level, at the open through it
         return None
     for i in range(N):
+        if i & 2047 == 0:
+            _tick(i, N)
         p = closes[i]; r = raw[i]
         if rest is not None and leg[i] != sgn:
             rest = None                                            # THE LEG RULE: the swing runs against the side - the resting re-entry is cancelled
@@ -2772,7 +2782,8 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
     shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
-    for spec_in in specs:
+    for k_spec, spec_in in enumerate(specs):
+        _tick(k_spec, len(specs))
         if spec_in.startswith("rule:"):
             import rules as _rules
             N_ = len(cands); hi_ = N_ - 1 if i1 is None else max(0, min(N_ - 1, int(i1)))

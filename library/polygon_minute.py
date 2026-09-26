@@ -12,7 +12,9 @@ import datetime as dt
 import json
 import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed, Future
 from pathlib import Path
 
 import minute_store as _mstore       # minutes.bin: the binary minute store (same encoding as dataset.bin)
@@ -89,9 +91,65 @@ def month_bars(ticker, y, m, key=None):
         mtime_et = (dt.datetime.fromtimestamp(seg_mt, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
         if mtime_et >= need_through:                 # written after everything it should hold (intra-session growth comes from /live)
             return _mstore.read_month(ticker, y, m)
-    rows = _fetch_month(ticker, y, m, key or _key())
-    _mstore.write_month(ticker, y, m, rows, time.time())
-    return rows
+    return _fetch_shared(ticker, y, m, key or _key())
+
+
+_INFLIGHT, _INFLIGHT_GUARD = {}, threading.Lock()   # (ticker, y, m) -> the Future of the one fetch in flight: whoever needs that month waits on IT, never on another request's other months (2026-09-26)
+
+
+def _fetch_shared(ticker, y, m, key):
+    """One download per month however many requests want it at once: the first caller fetches and writes, the others wait for that
+    same future. A cancelled request simply stops asking for months; a month already in flight completes into the store for the next."""
+    k = (ticker, y, m)
+    with _INFLIGHT_GUARD:
+        fut = _INFLIGHT.get(k)
+        mine = fut is None
+        if mine:
+            fut = _INFLIGHT[k] = Future()
+    if not mine:
+        return fut.result()
+    try:
+        rows = _fetch_month(ticker, y, m, key)
+        _mstore.write_month(ticker, y, m, rows, time.time())
+        fut.set_result(rows)
+        return rows
+    except BaseException as ex:
+        fut.set_exception(ex)
+        raise
+    finally:
+        with _INFLIGHT_GUARD:
+            _INFLIGHT.pop(k, None)
+
+
+def _selftest():
+    """The in-flight sharing, rigged: eight threads want the same month at once -> one download; a second month is its own."""
+    import time as _t
+    calls = []
+    store = {}
+    orig = (globals()["_fetch_month"], _mstore.write_month, _mstore.read_month, _mstore.segment_mtime)
+    def fake_fetch(ticker, y, m, key):
+        calls.append((ticker, y, m)); _t.sleep(0.2); return [{"t": y * 100 + m}]
+    globals()["_fetch_month"] = fake_fetch
+    _mstore.write_month = lambda ticker, y, m, rows, mtime: store.__setitem__((ticker, y, m), rows)
+    _mstore.read_month = lambda ticker, y, m: store[(ticker, y, m)]
+    _mstore.segment_mtime = lambda ticker, y, m: None
+    try:
+        out = {}
+        def want(i, m):
+            out[i] = month_bars("RIG", 2025, m, key="k")
+        ths = [threading.Thread(target=want, args=(i, 1 if i < 8 else 2)) for i in range(9)]
+        for th in ths:
+            th.start()
+        for th in ths:
+            th.join()
+        ok1 = calls.count(("RIG", 2025, 1)) == 1 and calls.count(("RIG", 2025, 2)) == 1 and all(out[i] == [{"t": 202501}] for i in range(8)) and out[8] == [{"t": 202502}]
+        print(("PASS " if ok1 else "FAIL ") + "eight requests for one month = one download, all served; another month is its own download", calls)
+        ok2 = not _INFLIGHT
+        print(("PASS " if ok2 else "FAIL ") + "the registry is empty afterwards")
+        print("RESULT:", "ALL PASS" if ok1 and ok2 else "FAILURES")
+        return ok1 and ok2
+    finally:
+        globals()["_fetch_month"], _mstore.write_month, _mstore.read_month, _mstore.segment_mtime = orig
 
 
 def _et_offset(d):
@@ -174,14 +232,19 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     parts_by_ym = {}
     if progress is not None:
         progress(0, N)
-    with ThreadPoolExecutor(max_workers=min(8, N)) as ex:            # months are I/O-bound; fetch concurrently (each caches its own file)
-        futs = {ex.submit(month_bars, ticker, ym[0], ym[1], key): ym for ym in months}
+    ex = ThreadPoolExecutor(max_workers=min(8, N))                   # months are I/O-bound; fetch concurrently (each caches its own file)
+    try:
+        futs = {ex.submit(month_bars, ticker, ym[0], ym[1], key): ym for ym in list(reversed(months))}   # newest first: a shorter window's months land first
         done = 0
         for fut in as_completed(futs):
             parts_by_ym[futs[fut]] = fut.result()
             done += 1
             if progress is not None:
-                progress(done, N)                                   # report completions as they arrive (out of order under the pool)
+                progress(done, N)                                   # report completions as they arrive (out of order under the pool); a cancelled job raises here
+    except BaseException:
+        ex.shutdown(wait=False, cancel_futures=True)                # THE 5-YEAR STALL (2026-09-26): the pool's context manager waited for every submitted month even after the cancel; pending months are dropped, the few in flight finish into their own cache files
+        raise
+    ex.shutdown(wait=True)
     parts = [parts_by_ym[ym] for ym in months]                      # reassemble in chronological order
     out = [r for part in parts for r in part]
     if e >= _et_now().date():                                       # window reaches today -> the not-yet-settled tail is part of "all the bars there are"
@@ -302,6 +365,8 @@ def daily_volume(ticker, start, end, key=None):
 
 
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
     import sys
     r = bars_range(sys.argv[1], sys.argv[2], sys.argv[3])
     print(len(r), "bars (regular session)")
