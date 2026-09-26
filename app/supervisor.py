@@ -26,7 +26,8 @@ Five duties, nothing else:
 The supervisor's own code changes only by an explicit restart: the status says when supervisor.py moved since it started.
 
   python app/supervisor.py                     run (supervisor.bat provisions the venv first)
-  python app/supervisor.py --install-service   one Startup shortcut for supervisor.bat; the old trader/server shortcuts removed
+  python app/supervisor.py --install-service   one Startup shortcut, windowless (pythonw); the old trader/server shortcuts removed
+  python app/supervisor.py --stop              end the running supervisor and everything under it
   python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
   options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
@@ -191,7 +192,7 @@ class Child:
     def start(self):
         env = dict(os.environ, **self.env)
         env.setdefault("PYTHONIOENCODING", "utf-8")
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)   # no console of its own (a console child of a windowless parent would get a fresh window, 2026-09-27)
         self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
         self.pid = self.p.pid
         self.started = time.time()
@@ -757,11 +758,37 @@ def install_service():
             p.unlink()
             print("removed", p)
     lnk = startup / "Orchard supervisor.lnk"
-    bat = ROOT / "app" / "supervisor.bat"
-    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
-          "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon'; $s.Save()") % (lnk, bat, ROOT)
+    pyw = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.Arguments = '%s'; $s.WorkingDirectory = '%s'; "
+          "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon (no window: http://localhost:%d/)'; $s.Save()") % (lnk, pyw, str(ROOT / "app" / "supervisor.py"), ROOT, PORT)
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
     print("Orchard supervisor ->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
+
+
+def provision(log):
+    """app/provision.py, its output to the provision log: idempotent, a few seconds once satisfied."""
+    plog = Log("provision")
+    try:
+        r = subprocess.run([PY, str(ROOT / "app" / "provision.py")], cwd=str(ROOT), capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for ln in ((r.stdout or "") + (r.stderr or "")).splitlines()[-40:]:
+            plog.write(ln)
+        plog.write("provision -> exit %d" % r.returncode)
+    except Exception as ex:
+        log.write("provision failed: %s" % ex)
+
+
+def stop():
+    """End the running supervisor and everything under it (there is no window to close): the pid file names it."""
+    pidf = sup_dir() / "supervisor.pid"
+    try:
+        pid = int(pidf.read_text().strip())
+    except Exception:
+        print("no supervisor pid file at", pidf); return
+    if not pid_alive(pid):
+        print("the supervisor (pid %d) is not running" % pid); return
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
+    print("stopped the supervisor (pid %d) and its children" % pid)
 
 
 def run(port=PORT, server_port=SERVER_PORT, trader=True):
@@ -775,18 +802,20 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
         print("another supervisor is running (pid %d) - one per machine; close it first" % other)
         sys.exit(2)
     pidf.write_text(str(os.getpid()))
+    provision(Log("supervisor"))                                         # the venv follows requirements.txt before anything starts (supervisor.bat used to do it; a windowless start has no bat)
     sup = Supervisor(port=port, server_port=server_port, trader=trader)
     sup.code.refresh_heads()
     sup.serve_http()
     line = "supervisor up (pid %d, code %s, status http://%s:%d/, children: %s)" % (os.getpid(), (sup.code.head or "?")[:7], socket.gethostname(), sup.port, ", ".join(c.name for c in sup.children))
     sup.log.write(line)
-    print(line, flush=True)
+    if sys.stdout is not None:                                          # under pythonw there is no console at all
+        print(line, flush=True)
     try:
         while True:
             sup.tick()
             time.sleep(2.0)
     except KeyboardInterrupt:
-        print("\nstopping", flush=True)
+        sup.log.write("stopping (Ctrl-C)")
     finally:
         sup.shutdown()
 
@@ -931,6 +960,8 @@ if __name__ == "__main__":
         sys.exit(0 if _selftest() else 1)
     if "--set-notify" in sys.argv:
         set_notify(); sys.exit(0)
+    if "--stop" in sys.argv:
+        stop(); sys.exit(0)
     if "--install-service" in sys.argv:
         install_service(); sys.exit(0)
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PORT
