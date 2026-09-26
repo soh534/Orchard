@@ -26,7 +26,7 @@ Five duties, nothing else:
 The supervisor's own code changes only by an explicit restart: the status says when supervisor.py moved since it started.
 
   python app/supervisor.py                     run (supervisor.bat provisions the venv first)
-  python app/supervisor.py --install-service   one Startup shortcut, windowless (pythonw); the old trader/server shortcuts removed
+  python app/supervisor.py --install-service   one Startup shortcut for supervisor.bat (one console for everything); the old trader/server shortcuts removed
   python app/supervisor.py --stop              end the running supervisor and everything under it
   python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
@@ -758,9 +758,9 @@ def install_service():
             p.unlink()
             print("removed", p)
     lnk = startup / "Orchard supervisor.lnk"
-    pyw = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.Arguments = '%s'; $s.WorkingDirectory = '%s'; "
-          "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon (no window: http://localhost:%d/)'; $s.Save()") % (lnk, pyw, str(ROOT / "app" / "supervisor.py"), ROOT, PORT)
+    bat = ROOT / "app" / "supervisor.bat"
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
+          "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon (http://localhost:%d/)'; $s.Save()") % (lnk, bat, ROOT, PORT)
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
     print("Orchard supervisor ->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
 
