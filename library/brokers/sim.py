@@ -13,18 +13,19 @@ from books import Fill, Order
 class Sim(Broker):
     mode = "sim"
 
-    def __init__(self):
+    def __init__(self, costs=None):
         self.rest = {}                                            # ticker -> [Order] resting for the next bar
         self.held = {}                                            # ticker -> {"entry": px, "qty": n}
         self.by_t = {}                                            # exchange date -> [Fill]
         self.seq = 0
+        self.costs = costs                                        # THE COST MODEL the sim pays (2026-09-26, the book's costs block): slipped fills, a commission on every fill; None = the pure model
 
     @classmethod
-    def from_ledger(cls, state, last_orders):
+    def from_ledger(cls, state, last_orders, costs=None):
         """A sim broker rebuilt from the book's own records - the positions the ledger replays and the resting set of the last
         orders record - so a process that starts fresh each night holds exactly what the last cycle placed (the broker's memory
         IS the ledger, in sim)."""
-        b = cls()
+        b = cls(costs=costs)
         for tk, p in state.positions.items():
             b.held[tk] = {"entry": p.entry, "qty": p.qty}
         for od in last_orders or []:
@@ -56,11 +57,16 @@ class Sim(Broker):
             for side, px, why in fills:
                 self.seq += 1
                 q = held["qty"] if (side == "SELL" and held) else qty_buy
+                if self.costs:                                    # the model's fill slipped against the trade, the commission on the fill
+                    import costs as _costs
+                    px = _costs.fill_price(side, px, self.costs); fee = _costs.fee(q, self.costs)
+                else:
+                    fee = 0.0
                 if side == "BUY":
                     held = {"entry": px, "qty": q}
                 else:
                     held = None
-                out.append(Fill(t=t, ticker=tk, side=side, price=px, qty=q, why=why, coid="sim-%d" % self.seq))
+                out.append(Fill(t=t, ticker=tk, side=side, price=px, qty=q, why=why, coid="sim-%d" % self.seq, fee=fee))
             if held_after is None:
                 self.held.pop(tk, None)
             else:

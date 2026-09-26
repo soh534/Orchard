@@ -18,7 +18,8 @@ from dataclasses import dataclass, field, asdict
 
 MODES = ("sim", "ibkr-paper", "ibkr-live")
 REPICK = ("never", "quarterly", "yearly")
-BOOK_KEYS = {"name", "rule", "list", "slots", "capital", "mode", "repick"}
+BOOK_KEYS = {"name", "rule", "list", "slots", "capital", "mode", "repick", "costs"}
+COST_KEYS = {"per_share", "min", "slip"}                      # THE COSTS a sim book pays (2026-09-26): the commission per share, the least per order, slippage in dollars per share per side
 LIST_KEYS_NAMES = {"names"}
 LIST_KEYS_RULE = {"rule", "universe", "top", "window"}
 
@@ -36,6 +37,7 @@ class Book:
     capital: float
     mode: str = "sim"
     repick: str = "never"
+    costs: dict | None = None                                 # the cost model a sim book's broker pays (None = the pure model); a paper or live book pays the broker's real fee
 
 
 @dataclass
@@ -100,7 +102,12 @@ def validate(d):
     missing = {"name", "rule", "list", "slots", "capital"} - set(d)
     if missing:
         raise ValueError("book %r: missing %s" % (d.get("name"), sorted(missing)))
-    b = Book(name=str(d["name"]), rule=str(d["rule"]), list=dict(d["list"]), slots=int(d["slots"]), capital=float(d["capital"]), mode=str(d.get("mode", "sim")), repick=str(d.get("repick", "never")))
+    b = Book(name=str(d["name"]), rule=str(d["rule"]), list=dict(d["list"]), slots=int(d["slots"]), capital=float(d["capital"]), mode=str(d.get("mode", "sim")), repick=str(d.get("repick", "never")),
+             costs=(dict(d["costs"]) if d.get("costs") is not None else None))
+    if b.costs is not None:
+        bad = set(b.costs) - COST_KEYS
+        if bad or not all(isinstance(b.costs.get(k, 0), (int, float)) and b.costs.get(k, 0) >= 0 for k in COST_KEYS):
+            raise ValueError("book %s: costs is {per_share, min, slip}, numbers >= 0, got %s" % (b.name, b.costs))
     if not b.name or "/" in b.name or "\\" in b.name or b.name.startswith("."):
         raise ValueError("book name %r: a plain word (it names a folder)" % b.name)
     if b.mode not in MODES:
@@ -376,6 +383,12 @@ def _selftest():
     v6 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.5267, "mark": None}}}, cash=-206.76)
     chk("no mark at IBKR = no equity now (never a guess)", v6["equity_now"] is None and v6["positions"][0]["state"] == "held")
     chk("without the ledger's cash there is no equity now", "equity_now" in v4 and v4["equity_now"] is None)
+    bc = validate({"name": "c", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
+    chk("a book may carry its cost model", bc.costs == {"per_share": 0.005, "min": 1.0, "slip": 0.0})
+    try:
+        validate({"name": "c", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
+    except ValueError:
+        chk("a cost model with an unknown key is refused", True)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

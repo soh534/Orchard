@@ -216,7 +216,7 @@ def _books_view():
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
         out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
         if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-            bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders")) if _VERIFY else None))
+            bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders"), costs=bk.costs) if _VERIFY else None))
             from datetime import datetime as _dtm
             from zoneinfo import ZoneInfo as _ZI
             today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
