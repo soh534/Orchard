@@ -119,7 +119,7 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say):
         bars = bars_of(tk, t)
         return bars[-1] if bars and bars[-1].get("date") == t else None
     for f in broker.settle(t, bar_on):
-        L.append(root, book.name, {"t": t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid})
+        L.append(root, book.name, {"t": t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee})
         log("[%s %s] fill %s %d %s @ %.4f (%s)" % (book.name, t, f.side, f.qty, f.ticker, f.price, f.why))
     st = L.replay(book.name, book.capital, L.read(root, book.name))
     mine = {tk: p.qty for tk, p in st.positions.items()}; theirs = {tk: q for tk, (q, _px) in broker.positions().items()}
@@ -244,14 +244,39 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
                 continue
             n = 0
             for f in broker_of(book).settle(t, lambda tk: None):
-                L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid})
+                L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee})
                 log("[%s %s] fill %s %d %s @ %.4f (%s) - as it arrived" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1
+            n += fees_learned(root, book, broker_of(book), log)
             if n:
                 L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
             out[book.name] = n
         except Exception as ex:
             log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
     return out
+
+
+def fees_learned(root, book, broker, log=say):
+    """A FACT LEARNED LATER (2026-09-26): a fill recorded without its fee (the ones before fees were read) gets ONE fee record when the
+    broker's execution list shows the commission - matched by client id, side, quantity and price on the same day; an execution already
+    carrying a fee record, or a fill recorded with its fee, is left alone. Returns the records appended."""
+    if not hasattr(broker, "executions"):
+        return 0
+    recs = L.read(root, book.name)
+    have = {r.get("exec") for r in recs if r["kind"] == "fee"}
+    bare = [r for r in recs if r["kind"] == "fill" and "fee" not in r]
+    if not bare:
+        return 0
+    n = 0
+    for e in broker.executions(7):
+        if e["id"] in have or not e["fee"]:
+            continue
+        hit = next((r for r in bare if r.get("coid") == e["coid"] and r["side"] == e["side"] and int(r["qty"]) == e["qty"] and abs(float(r["price"]) - e["price"]) < 1e-6 and r["t"] == e["t"]), None)
+        if hit is None:
+            continue
+        bare.remove(hit)
+        L.append(root, book.name, {"t": e["t"], "kind": "fee", "exec": e["id"], "coid": e["coid"], "ticker": e["ticker"], "side": e["side"], "qty": e["qty"], "price": e["price"], "fee": e["fee"]})
+        log("[%s %s] fee $%.2f learned for %s %d %s @ %.4f" % (book.name, e["t"], e["fee"], e["side"], e["qty"], e["ticker"], e["price"])); n += 1
+    return n
 
 
 def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
@@ -385,6 +410,19 @@ def _selftest():
     r2 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None)
     chk("intraday: the executions enter the ledger as they arrive (two pieces -> one position of 657, the snapshot written); a second round adds nothing; no done mark",
         r1 == {"ip": 2} and st5.positions["SPHB"].qty == 657 and snap["positions"]["SPHB"]["qty"] == 657 and r2 == {"ip": 0} and st5.last_t is None and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fill") == 2, (r1, r2, st5.positions))
+    class _Late(_Stub):                                       # the same broker, now able to list its executions with their commissions
+        def executions(self, days=3):
+            return [{"id": "x1", "coid": "ip_SPHB_20260925_reentry", "t": "2026-09-25", "ticker": "SPHB", "side": "BUY", "price": 152.42, "qty": 100, "why": "reentry", "fee": 1.0},
+                    {"id": "x2", "coid": "ip_SPHB_20260925_reentry", "t": "2026-09-25", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "fee": 2.285}]
+    late = _Late(); late.given = True
+    recs5 = L.read(root5, "ip")
+    lp = Path(root5) / "ip" / "ledger.jsonl"                    # the two fills were written by the stub WITHOUT a fee field (the records before fees were read): strip it to rig the past
+    lp.write_text("".join(json.dumps({k: v for k, v in r.items() if k != "fee"}) + "\n" for r in recs5), encoding="utf-8")
+    r3 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: late, log=lambda m: None)
+    st6 = L.replay("ip", 100000, L.read(root5, "ip"))
+    r4 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: late, log=lambda m: None)
+    chk("a fill recorded without its fee gets one fee record when the broker lists the execution's commission; the cash pays it; a second round appends nothing",
+        r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
     chk("a paused book is left alone between cycles", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {} and stub.given is False)

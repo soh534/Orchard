@@ -64,6 +64,7 @@ class Fill:
     qty: int
     why: str
     coid: str = ""
+    fee: float = 0.0                                          # the broker's commission on this execution, as reported (2026-09-26); the sim's fills carry 0
 
 
 @dataclass
