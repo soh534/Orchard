@@ -2467,6 +2467,15 @@ def _ratio_cols(a, b):
     return [((x / y) if (x is not None and y is not None and y != 0) else None) for x, y in zip(a, b)]
 
 
+def split_costs(spec):
+    """'swturnwig:2,0.5b~c0.005/1/100/0' -> ('swturnwig:2,0.5b', the cost model); no suffix -> (spec, None)."""
+    if "~c" not in spec:
+        return spec, None
+    base, _, tail = spec.rpartition("~c")
+    import costs as _costs
+    return base, _costs.parse(tail)
+
+
 def split_deriv(spec):
     """'ema:20b~d~d' -> ('ema:20b', 2): a spec may carry a chain of `~d` suffixes = repeated first differences
     (change per bar) of the base spec's column — the browser's derivative chip, composable server-side."""
@@ -2808,6 +2817,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             cols[spec_in] = _ratio_cols(sides[0], sides[1])
             continue
         spec, nd = split_deriv(spec_in)                          # a ~d chain: compute the base, then difference nd times under the requested name
+        pspec, cost_model = split_costs(spec)                    # a ~c suffix (2026-09-26): the strategy's cost model - the rectangles come out net; the key keeps the suffix
         if nd:
             base = indicators([spec], ticker=ticker, group=group, res=res, start=start, end=end, eth=eth, i0=i0, i1=i1, own=own)
             for k, arr in base["cols"].items():
@@ -2815,12 +2825,15 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                     arr = _diff(arr)
                 cols[spec_in + k[len(spec):]] = arr
             continue
-        name, ps, unit = parse_spec(spec)
+        name, ps, unit = parse_spec(pspec)
         if name in SERIES_FN:                                    # whole-series indicators (the swing family): several columns + marks/vlines/rects, bar unit
             r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
             rr = r["rects"]
+            if cost_model is not None:
+                import costs as _costs
+                rr = _costs.net_rects(rr, cost_model)
             if group is not None and rr:
                 rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
@@ -3587,6 +3600,8 @@ def _selftest():
     dn = _run("align:5b", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
     fl = _run("align:5b", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
     chk("alignment: hi/lo split == v masked at the 0.5 majority", all((x["hi"] == x["v"] and x["lo"] is None) if (x["v"] is not None and x["v"] > 0.5) else (x["hi"] is None and x["lo"] == x["v"]) for x in up + dn if x["v"] is not None))
+    base_sp, cm = split_costs("swturnwig:2,0.5b~c0.005/1/100/0.05")
+    chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swturnwig:2,0.5b" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20b") == ("ema:20b", None))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

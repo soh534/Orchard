@@ -79,7 +79,7 @@ def make_broker(book, brokers, root):
         if book.name not in brokers:
             recs = L.read(root, book.name)
             last = next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), None)
-            brokers[book.name] = Sim.from_ledger(L.replay(book.name, book.capital, recs), last)
+            brokers[book.name] = Sim.from_ledger(L.replay(book.name, book.capital, recs), last, costs=book.costs)
         return brokers[book.name]
     if book.mode in ("ibkr-paper", "ibkr-live"):
         from brokers.ibkr import Ibkr
