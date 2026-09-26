@@ -469,7 +469,7 @@ if __name__ == "__main__":
     if a.once or a.date:
         run_once(books_, brokers, root, t=a.date); sys.exit(0)
     if a.loop:
-        seen = None; last_gw = 0.0; born = head()
+        seen = None; last_gw = time.time(); born = head()      # the first cycle's own gateway check counts: no second check twenty seconds later (2026-09-27)
         say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
             try:                                              # THE LOOP NEVER DIES ON AN EXCEPTION (the first night): a book's failure is a halt; anything else is said and tried again next round
