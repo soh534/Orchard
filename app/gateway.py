@@ -165,16 +165,34 @@ def stop_pid(pid):
     subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
 
 
+_STARTED_AT = 0.0                                     # when this process last started a gateway: one still coming up holds the port before it answers and is NOT hung
+_START_LOCK = __import__("threading").Lock()
+
+
 def start(log=print):
     """The gateway up and answering. A gateway that holds the port but does not answer is HUNG (the desktop 2026-09-27: a window
     spawned every four minutes, each unable to bind): it is stopped, every stray gateway Java with it, and a fresh one started
-    without a console of its own."""
-    owner = port_owner(port())
-    for pid in [pid for pid in gateway_pids() if pid != owner]:  # a stray is wrong whether or not the gateway answers (the desktop 2026-09-27: it had recovered, the strays stayed)
-        log("gateway: stopping a stray gateway Java (pid %d) that does not hold port %d" % (pid, port()))
-        stop_pid(pid)
-    if is_up():
-        return True
+    without a console of its own. One we started ourselves within the last two minutes is still coming up: waited for, not stopped
+    (the second check of the same round killed a healthy newborn, 2026-09-27 04:59 JST)."""
+    with _START_LOCK:
+        owner = port_owner(port())
+        for pid in [pid for pid in gateway_pids() if pid != owner]:  # a stray is wrong whether or not the gateway answers (the desktop 2026-09-27: it had recovered, the strays stayed)
+            log("gateway: stopping a stray gateway Java (pid %d) that does not hold port %d" % (pid, port()))
+            stop_pid(pid)
+        if is_up():
+            return True
+        if owner and time.time() - _STARTED_AT < 120:
+            log("gateway: pid %d is the gateway started %.0f s ago - waiting for it" % (owner, time.time() - _STARTED_AT))
+            for _ in range(60):
+                time.sleep(1.0)
+                if is_up():
+                    return True
+            raise RuntimeError("the gateway started %.0f s ago still does not answer on port %d - see %s" % (time.time() - _STARTED_AT, port(), LOG))
+        return _start_fresh(owner, log)
+
+
+def _start_fresh(owner, log):
+    global _STARTED_AT
     if owner:
         log("gateway: pid %d holds port %d but does not answer - stopping it" % (owner, port()))
         stop_pid(owner)
@@ -192,6 +210,7 @@ def start(log=print):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)   # no console of its own: a console child of a detached parent used to get a fresh window
     with open(LOG, "ab") as out:
         subprocess.Popen(["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], cwd=str(GW_DIR), stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=env, creationflags=flags)
+    _STARTED_AT = time.time()
     for _ in range(60):
         time.sleep(1.0)
         if is_up():
@@ -252,7 +271,10 @@ def login(log=print):
         ok = False
         for _ in range(60):
             time.sleep(1.0)
-            txt = pg.content()
+            try:
+                txt = pg.content()
+            except Exception:                                    # the page mid-navigation (Playwright refuses to read it): look again next second
+                continue
             if "Client login succeeds" in txt:
                 ok = True; break
             skip = pg.query_selector(".ibkey-promo-skip")
