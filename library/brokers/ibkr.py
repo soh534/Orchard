@@ -250,6 +250,22 @@ class Ibkr(Broker):
                 raise
 
     # ---- what happened -----------------------------------------------------------------------------------------------------
+    def executions(self, days=3):
+        """Every execution IBKR lists for the last `days`, reported or not, as plain facts: {id, coid, t, ticker, side, price, qty, why, fee}.
+        A read that touches no memory - the trader uses it to learn a fact about a fill it already recorded (its fee, 2026-09-26)."""
+        c = self.client()
+        out = []
+        for r in c.trades(days=str(days), account_id=self.account).data or []:
+            ex = str(r.get("execution_id") or r.get("executionId") or "")
+            if not ex:
+                continue
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
+            day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else ""
+            out.append({"id": ex, "coid": coid, "t": day, "ticker": str(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
+                        "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)), "why": _why(coid), "fee": abs(float(r.get("commission") or 0))})
+        return out
+
     def settle(self, t, bar_of):
         """The executions IBKR reports (the last few days), not yet seen, dated by their trade time -> the NEW Fill records for t,
         each execution reported to the caller once (fills(t) keeps every fill of t seen by this process; an execution dated another
@@ -265,7 +281,8 @@ class Ibkr(Broker):
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else t
             side = "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL"
-            new.append(Fill(t=day, ticker=str(r.get("symbol") or r.get("ticker") or ""), side=side, price=float(r.get("price") or 0), qty=int(float(r.get("size") or 0)), why=_why(coid), coid=coid))
+            new.append(Fill(t=day, ticker=str(r.get("symbol") or r.get("ticker") or ""), side=side, price=float(r.get("price") or 0), qty=int(float(r.get("size") or 0)), why=_why(coid), coid=coid,
+                            fee=abs(float(r.get("commission") or 0))))                 # THE FEE, as IBKR reports it per execution (2026-09-26)
             self.mem["seen"].append(ex)
         self.mem["seen"] = self.mem["seen"][-2000:]; self._save()
         for f in new:
@@ -299,7 +316,7 @@ class Ibkr(Broker):
                 continue
             fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": str(r.get("symbol") or r.get("ticker") or ""),
                           "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
-                          "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid)})
+                          "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "why": _why(coid), "fee": abs(float(r.get("commission") or 0))})
         pos = {}
         for r in self._position_rows():
             q = int(float(r.get("position") or 0))
@@ -437,24 +454,28 @@ def _selftest():
     moo = Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=657, why="swing-end", coid="sphb_SPHB_20260925_swingend")
     fake.placed = []; b.place("2026-09-25", [moo])
     chk("a market-on-open exit is a MKT with tif OPG", fake.placed[0].order_type == "MKT" and fake.placed[0].tif == "OPG")
-    fake.trade_rows = [{"execution_id": "e1", "order_ref": buy.coid, "trade_time": "20260924-14:31:02", "side": "B", "symbol": "SPHB", "price": "152.20", "size": "657"},
-                       {"execution_id": "e2", "order_ref": buy.coid + "_c0_trail", "trade_time": "20260924-19:02:11", "side": "S", "symbol": "SPHB", "price": "153.90", "size": "657"}]
+    fake.trade_rows = [{"execution_id": "e1", "order_ref": buy.coid, "trade_time": "20260924-14:31:02", "side": "B", "symbol": "SPHB", "price": "152.20", "size": "657", "commission": "3.285"},
+                       {"execution_id": "e2", "order_ref": buy.coid + "_c0_trail", "trade_time": "20260924-19:02:11", "side": "S", "symbol": "SPHB", "price": "153.90", "size": "657", "commission": "-3.29"}]
     f1 = b.settle("2026-09-24", None); f2 = b.settle("2026-09-24", None)
     chk("executions become fills dated by their trade time, with the why from our client id; an execution already reported is not reported twice (a second settle of the date returns nothing new; fills(t) keeps them)",
-        [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == [] and b.fills("2026-09-24") == f1 and b.mem["seen"] == ["e1", "e2"], str(f1))
+        [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == [] and b.fills("2026-09-24") == f1 and b.mem["seen"] == ["e1", "e2"] and [f.fee for f in f1] == [3.285, 3.29], str(f1))
+    chk("the fee rides on the fill as IBKR reports it (a negative sign on their side is still a cost)", [f.fee for f in f1] == [3.285, 3.29])
     fake.pos_rows = [{"ticker": "SPHB", "position": "657", "avgCost": "152.2", "mktPrice": "153.47", "unrealizedPnl": "834.4"}]
     chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
     fake.orders_rows = [{"orderId": 7, "order_ref": buy.coid, "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "", "stop_price": "152.15", "totalSize": "657", "filledQuantity": "657", "avgPrice": "152.67", "status": "Filled"},
                         {"orderId": 8, "order_ref": buy.coid + "_c0_trail", "parentId": 7, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
     import datetime as _dt, zoneinfo as _zi
     _today = _dt.datetime.now(_zi.ZoneInfo("America/New_York")).strftime("%Y%m%d")
-    fake.trade_rows = fake.trade_rows + [{"execution_id": "e3", "order_ref": buy.coid, "trade_time": _today + "-13:30:01", "side": "B", "symbol": "SPHB", "price": "152.67", "size": "657"}]
+    fake.trade_rows = fake.trade_rows + [{"execution_id": "e3", "order_ref": buy.coid, "trade_time": _today + "-13:30:01", "side": "B", "symbol": "SPHB", "price": "152.67", "size": "657", "commission": "3.285"}]
     seen_before = list(b.mem["seen"])
     v = b.view()
     chk("view(): IBKR's orders with their own status (a stop's level from stop_price when price is empty), today's executions, the positions",
         [(o["coid"], o["type"], o["level"], o["filled"], o["avg"], o["status"]) for o in v["orders"]] == [(buy.coid, "STP", 152.15, 657, 152.67, "Filled"), (buy.coid + "_c0_trail", "STP", 150.72, 0, None, "PreSubmitted")]
         and [f["id"] for f in v["fills"]] == ["e3"] and v["fills"][0]["price"] == 152.67 and v["fills"][0]["at"] == _today + "-13:30:01" and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.2, "mark": 153.47, "unrealized": 834.4}}, str(v)[:300])
     chk("view() keeps today's executions only (e1/e2 of 2026-09-24 are not today's)", all(f["at"].startswith(_today) for f in v["fills"]))
+    chk("view() carries the fee per execution", v["fills"][0]["fee"] == 3.285)
+    ex = b.executions(3)
+    chk("executions(): every listed execution as a plain fact, reported or not, with its fee and its day", [(e["id"], e["t"], e["fee"]) for e in ex] == [("e1", "2026-09-24", 3.285), ("e2", "2026-09-24", 3.29), ("e3", _today[:4] + "-" + _today[4:6] + "-" + _today[6:8], 3.285)], str(ex)[:200])
     chk("view() is a pure read: the executions it shows are not marked seen (settle's job)", b.mem["seen"] == seen_before and "e3" not in b.mem["seen"])
     mem_before = store.read_text(encoding="utf-8")
     q = b.quote(["SPHB", "NOPE"])

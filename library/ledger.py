@@ -3,7 +3,8 @@
 line. Every record carries the exchange date it belongs to and a kind:
 
   orders  {"t", "kind": "orders", "from": the close it was computed at, "orders": [...]}   written BEFORE the day exists
-  fill    {"t", "kind": "fill", "ticker", "side", "price", "qty", "why", "coid"}           what the broker reported
+  fill    {"t", "kind": "fill", "ticker", "side", "price", "qty", "why", "coid", "fee"}    what the broker reported
+  fee     {"t", "kind": "fee", "exec", "coid", "ticker", "side", "qty", "price", "fee"}     a fill's commission learned after the fill was recorded (once per execution)
   pick    {"t", "kind": "pick", "names": [...]}                                            the list in force from this close
   cmd     {"t", "kind": "cmd", "cmd": pause | resume | remove}                              a command the trader acted on
   halt    {"t", "kind": "halt", "reason"}                                                   the risk stage's refusal / the ladder's end
@@ -72,6 +73,7 @@ def replay(name, capital, records):
         k = r["kind"]
         if k == "fill":
             tk, q, px, coid = r["ticker"], int(r["qty"]), float(r["price"]), str(r.get("coid") or "")
+            st.cash -= float(r.get("fee") or 0.0)                   # THE FEE (2026-09-26): the broker's commission on this execution leaves the cash - equity is net of fees; a record without one (the sim's, the old ones) costs nothing
             if r["side"] == "BUY":
                 held = st.positions.get(tk)
                 if held is not None and (not coid or held.coid != coid):
@@ -103,6 +105,8 @@ def replay(name, capital, records):
                 raise ValueError("ledger %s: command %r" % (name, r["cmd"]))
         elif k == "halt":
             st.status = "halted"; st.reason = r.get("reason", "")
+        elif k == "fee":                                              # A FACT LEARNED LATER (2026-09-26): the commission of a fill recorded before fees were read - appended once per execution, taken from cash
+            st.cash -= float(r.get("fee") or 0.0)
         elif k == "done":
             st.last_t = r["t"]
         elif k == "orders":
@@ -176,6 +180,11 @@ def _selftest():
     pieces = [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.42, "qty": 100, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"},
               {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"}]
     st = replay("x", 100000, pieces)
+    st_fee = replay("x", 100000, [dict(pieces[0], fee=1.0), dict(pieces[1], fee=2.285)])
+    st_late = replay("x", 100000, pieces + [{"t": "2026-09-25", "kind": "fee", "exec": "x1", "coid": pieces[0]["coid"], "ticker": "SPHB", "qty": 100, "price": 152.42, "fee": 1.0}])
+    chk("a fee record learned later leaves the cash like the fill's own fee would have", abs(st_late.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 1.0)) < 1e-6)
+    chk("the fee on a fill leaves the cash: 100 + 557 shares with $1.00 + $2.285 of commission -> cash down by the shares AND $3.285",
+        abs(st_fee.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and st_fee.positions["SPHB"].qty == 657, st_fee.cash)
     chk("an order filled in two pieces (the desktop's 100 + 557) is one position of 657 at the volume-weighted entry, the cash down by both",
         st.positions["SPHB"].qty == 657 and abs(st.positions["SPHB"].entry - (100 * 152.42 + 557 * 152.54) / 657) < 1e-9 and abs(st.cash - (100000 - 100 * 152.42 - 557 * 152.54)) < 1e-6 and st.positions["SPHB"].coid == "p_SPHB_20260924a6_reentry")
     try:

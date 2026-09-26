@@ -189,6 +189,7 @@ def _books_view():
             if r["kind"] == "fill":
                 q, px = int(r["qty"]), float(r["price"])
                 q0, p0 = pos.get(r["ticker"], (0, 0.0))
+                cash -= float(r.get("fee") or 0.0)                  # the fee leaves the cash (the ledger's rule)
                 if r["side"] == "BUY":                                  # pieces of one order add up (the ledger's rule, 2026-09-25)
                     pos[r["ticker"]] = (q0 + q, (q0 * p0 + q * px) / (q0 + q)); cash -= q * px
                 else:
@@ -197,6 +198,8 @@ def _books_view():
                         pos[r["ticker"]] = (q0 - q, p0)
                     else:
                         pos.pop(r["ticker"], None)
+            elif r["kind"] == "fee":
+                cash -= float(r.get("fee") or 0.0)
             elif r["kind"] == "done":
                 eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
                 curve.append([r["t"], round(eq, 2)])
