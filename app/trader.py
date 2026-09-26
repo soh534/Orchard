@@ -267,7 +267,8 @@ def fees_learned(root, book, broker, log=say):
     if not bare:
         return 0
     n = 0
-    for e in broker.executions(7):
+    exs = broker.executions(7)
+    for e in exs:
         if e["id"] in have or not e["fee"]:
             continue
         hit = next((r for r in bare if r.get("coid") == e["coid"] and r["side"] == e["side"] and int(r["qty"]) == e["qty"] and abs(float(r["price"]) - e["price"]) < 1e-6 and r["t"] == e["t"]), None)
@@ -276,7 +277,15 @@ def fees_learned(root, book, broker, log=say):
         bare.remove(hit)
         L.append(root, book.name, {"t": e["t"], "kind": "fee", "exec": e["id"], "coid": e["coid"], "ticker": e["ticker"], "side": e["side"], "qty": e["qty"], "price": e["price"], "fee": e["fee"]})
         log("[%s %s] fee $%.2f learned for %s %d %s @ %.4f" % (book.name, e["t"], e["fee"], e["side"], e["qty"], e["ticker"], e["price"])); n += 1
+    if not n:                                                         # THE LOOP SAYS WHY IT DID NOTHING (once per situation): bare fills remain and no execution matched
+        msg = "[%s] fees: %d fill records without a fee; IBKR lists %d executions, %d with a commission%s" % (book.name, len(bare), len(exs), sum(1 for e in exs if e["fee"]),
+              ("; IBKR's execution fields: " + ", ".join(exs[0].get("fields", []))) if exs and not any(e["fee"] for e in exs) else "")
+        if _FEES_SAID.get(book.name) != msg:
+            _FEES_SAID[book.name] = msg; log(msg)
     return n
+
+
+_FEES_SAID = {}
 
 
 def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
