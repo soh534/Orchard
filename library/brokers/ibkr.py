@@ -62,12 +62,22 @@ def _answers():
 
 
 class Ibkr(Broker):
-    def __init__(self, config="paper.json", client=None, account=None, store=None):
+    def __init__(self, config="paper.json", client=None, account=None, store=None, book=None):
         self.cfg_path = IBKR_DIR / config
         self.mode = "ibkr-paper" if config.startswith("paper") else "ibkr-live"
         self._client = client                                    # injected for the rig; built lazily otherwise
         self.account = account
-        self.store = Path(store) if store else (IBKR_DIR / ("book_" + config.replace(".json", "") + ".json"))   # the broker's own memory: conids, our order ids, the executions already reported
+        self.book = book                                         # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): this adapter sees only the orders and executions whose client id carries this book's name
+        stem = config.replace(".json", "")
+        if store:
+            self.store = Path(store)
+        elif book:
+            self.store = IBKR_DIR / ("book_%s_%s.json" % (stem, book))   # one memory file per book: two adapters in one process must never clobber each other's seen executions
+            legacy = IBKR_DIR / ("book_%s.json" % stem)
+            if not self.store.exists() and legacy.exists():          # the memory from the one-book days is this book's (the first paper book): adopted once, never re-reported
+                self.store.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            self.store = IBKR_DIR / ("book_%s.json" % stem)
         self.mem = {"conids": {}, "orders": {}, "seen": []}
         if self.store.exists():
             self.mem.update(json.loads(self.store.read_text(encoding="utf-8")))
@@ -212,14 +222,19 @@ class Ibkr(Broker):
                     time.sleep(1.0)
         raise RuntimeError("IBKR kept asking: %r" % res)
 
+    def mine(self, coid):
+        """Is this client id this book's? Without a book name the adapter is the account's one book and everything is its."""
+        return (not self.book) or str(coid).startswith(self.book + "_")
+
     def _live(self):
-        """The account's live orders, polled up to three times (a fresh session's first snapshot is often empty)."""
+        """This book's live orders (the account's, polled up to three times - a fresh session's first snapshot is often empty - then
+        kept to the ones whose client id is this book's)."""
         c = self.client()
         for attempt in range(4):
             res = c.live_orders(force=(attempt == 0), account_id=self.account).data   # force once (a fresh snapshot), then read the snapshot it builds - the first read of a session is often empty
             rows = (res or {}).get("orders") or []
             if rows or attempt == 3:
-                return rows
+                return [r for r in rows if self.mine(r.get("order_ref") or r.get("orderRef") or "")]
             time.sleep(1.5)
         return []
 
@@ -257,9 +272,9 @@ class Ibkr(Broker):
         out = []
         for r in c.trades(days=str(days), account_id=self.account).data or []:
             ex = str(r.get("execution_id") or r.get("executionId") or "")
-            if not ex:
-                continue
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            if not ex or not self.mine(coid):
+                continue
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else ""
             out.append({"id": ex, "coid": coid, "t": day, "ticker": str(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
@@ -276,9 +291,9 @@ class Ibkr(Broker):
         new = []
         for r in rows:
             ex = str(r.get("execution_id") or r.get("executionId") or "")
-            if not ex or ex in self.mem["seen"]:
-                continue
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            if not ex or ex in self.mem["seen"] or not self.mine(coid):
+                continue
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else t
             side = "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL"
@@ -313,7 +328,7 @@ class Ibkr(Broker):
         today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y%m%d")      # the exchange date now: an execution is today's by its trade time
         for r in c.trades(days="3", account_id=self.account).data or []:
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
-            if not str(r.get("trade_time") or r.get("tradeTime") or "").startswith(today):
+            if not str(r.get("trade_time") or r.get("tradeTime") or "").startswith(today) or not self.mine(coid):
                 continue
             fills.append({"id": str(r.get("execution_id") or r.get("executionId") or ""), "coid": coid, "ticker": str(r.get("symbol") or r.get("ticker") or ""),
                           "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL", "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)),
@@ -482,6 +497,18 @@ def _selftest():
     q = b.quote(["SPHB", "NOPE"])
     chk("quote(): the last price per name from the snapshot (asked twice - the first primes; a C prefix is the closing price), None for a name IBKR does not know, the memory file untouched",
         q == {"SPHB": 153.5, "NOPE": None} and fake.snap_calls == 2 and store.read_text(encoding="utf-8") == mem_before, str(q))
+    fake2 = _FakeClient(); st_a = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "a.json"; st_b = st_a.parent / "b.json"
+    ba = Ibkr(config="paper.json", client=fake2, store=st_a, book="alpha"); bb = Ibkr(config="paper.json", client=fake2, store=st_b, book="beta")
+    ba.client(); bb.client()
+    ba.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="alpha_SPHB_20260928_turn")])
+    bb.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=151.0, qty=20, why="turn", coid="beta_SPHB_20260928_turn")])
+    fake2.trade_rows = [{"execution_id": "x1", "order_ref": "alpha_SPHB_20260928_turn", "trade_time": "20260928-14:00:00", "side": "B", "symbol": "SPHB", "price": "150.0", "size": "10", "commission": "1"},
+                        {"execution_id": "x2", "order_ref": "beta_SPHB_20260928_turn", "trade_time": "20260928-14:00:01", "side": "B", "symbol": "SPHB", "price": "151.0", "size": "20", "commission": "1"}]
+    chk("two books on one account: each sees only its own resting orders, executions and view rows (by the client id's book name)",
+        [o.coid for o in ba.resting()] == ["alpha_SPHB_20260928_turn"] and [o.coid for o in bb.resting()] == ["beta_SPHB_20260928_turn"]
+        and [f.coid for f in ba.settle("2026-09-28", None)] == ["alpha_SPHB_20260928_turn"] and [f.coid for f in bb.settle("2026-09-28", None)] == ["beta_SPHB_20260928_turn"]
+        and [e["id"] for e in ba.executions()] == ["x1"] and [o["coid"] for o in bb.view()["orders"]] == ["beta_SPHB_20260928_turn"])
+    chk("each book's memory is its own file", st_a.exists() and st_b.exists() and ba.mem["seen"] == ["x1"] and bb.mem["seen"] == ["x2"])
     chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
