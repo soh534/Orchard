@@ -14,7 +14,6 @@ import time
 import urllib.request
 import sys
 import threading
-import paths
 from concurrent.futures import ThreadPoolExecutor, as_completed, Future
 from pathlib import Path
 
@@ -111,8 +110,7 @@ def _fetch_shared(ticker, y, m, key):
         return fut.result()
     try:
         rows = _fetch_month(ticker, y, m, key)
-        if not paths.CACHE_RO:                                            # an instance that does not own the price data reads it and fetches what it lacks, but never writes it
-            _mstore.write_month(ticker, y, m, rows, time.time())
+        _mstore.write_month(ticker, y, m, rows, time.time())                 # the store is safe across processes (its file lock): every instance keeps what it fetched
         fut.set_result(rows)
         return rows
     except BaseException as ex:

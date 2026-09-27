@@ -51,6 +51,21 @@ class Sim(Broker):
                 continue
             ords = self.rest.get(tk, [])
             held = self.held.get(tk)
+            for od in [o for o in ords if o.why == "resize"]:     # A RESIZE (the capital command): fills at the open for its own quantity, adding to or taking from the position
+                px = float(bar["o"]) if bar.get("o") is not None else float(bar["c"])
+                fee = 0.0
+                if self.costs:
+                    import costs as _costs
+                    px = _costs.fill_price(od.side, px, self.costs); fee = _costs.fee(od.qty, self.costs)
+                self.seq += 1
+                if od.side == "BUY":
+                    held = {"entry": ((held["entry"] * held["qty"] + px * od.qty) / (held["qty"] + od.qty)) if held else px, "qty": (held["qty"] if held else 0) + od.qty}
+                else:
+                    held = {"entry": held["entry"], "qty": held["qty"] - od.qty} if held and held["qty"] > od.qty else None
+                out.append(Fill(t=t, ticker=tk, side=od.side, price=px, qty=od.qty, why="resize", coid=od.coid or ("sim-%d" % self.seq), fee=fee))
+            ords = [o for o in ords if o.why != "resize"]
+            if held is None and not ords:
+                self.held.pop(tk, None); self.rest.pop(tk, None); continue
             raw = [self._plain(od) for od in ords]
             fills, held_after = I.fill_orders(raw, bar, {"entry": held["entry"]} if held else None)
             qty_buy = next((od.qty for od in ords if od.side == "BUY"), 0)
@@ -143,6 +158,13 @@ def _selftest():
     v = Sim.from_ledger(type("S", (), {"positions": {"SPHB": type("P", (), {"entry": 152.52, "qty": 657})()}})(), [{"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "coid": "b_SPHB_20260925_trail", "children": []}]).view()
     chk("view(): the resting set PreSubmitted under its client ids, the position at its entry with no mark, no account values",
         [(o["coid"], o["status"]) for o in v["orders"]] == [("b_SPHB_20260925_trail", "PreSubmitted")] and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.52, "mark": None, "unrealized": None}} and v["values"]["net_liq"] is None and v["fills"] == [])
+    sr = Sim(); sr.held["Z"] = {"entry": 50.0, "qty": 100}
+    sr.place("d1", [Order("Z", "BUY", "MOO", None, 40, "resize", coid="b_Z_d1_resize")])
+    f = sr.settle("d1", lambda tk: {"date": "d1", "o": 52.0, "h": 53.0, "l": 51.0, "c": 52.5})
+    chk("a resize buy fills at the open for its own quantity and adds to the position at the weighted entry", [(x.side, x.qty, x.price, x.why) for x in f] == [("BUY", 40, 52.0, "resize")] and sr.held["Z"] == {"entry": (50.0 * 100 + 52.0 * 40) / 140, "qty": 140}, (f, sr.held))
+    sr.place("d2", [Order("Z", "SELL", "MOO", None, 60, "resize", coid="b_Z_d2_resize")])
+    f2 = sr.settle("d2", lambda tk: {"date": "d2", "o": 55.0, "h": 56.0, "l": 54.0, "c": 55.5})
+    chk("a resize sell takes part of the position at the open", [(x.side, x.qty, x.price) for x in f2] == [("SELL", 60, 55.0)] and sr.held["Z"]["qty"] == 80, (f2, sr.held))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

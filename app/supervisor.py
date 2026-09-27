@@ -59,7 +59,7 @@ CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
-GATE_SUITE = "app/suite.py --port 8795"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data read-only, its own state under the worktree
+GATE_SUITE = "app/suite.py --port 8795"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data (shared, the minute store locks its writes), its own state under the worktree
 GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/indicators.py",
              "app/trader.py --selftest", "library/rules.py --selftest", "library/strategy.py --selftest", "library/comove.py",
              "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest")
@@ -376,7 +376,7 @@ class Code:
                 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
                 if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
-                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"), ORCHARD_CACHE_RO="1")
+                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"))   # the live price data (the minute store is safe across processes), the worktree's own state
                     cmds = cmds + [("suite", [PY, *GATE_SUITE.split()], senv, 1800)]
                 for cmd in cmds:
                     if isinstance(cmd, tuple):

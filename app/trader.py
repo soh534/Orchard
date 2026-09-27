@@ -110,7 +110,13 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
         return "removed"
     rname, rps, _u = I.parse_spec(book.rule)
     # 1. commands
+    resize = False
     for c in new_commands(root, book.name, ledger):
+        if c.get("cmd") == "capital":                               # THE CAPITAL COMMAND (2026-09-28): the allocation the pane set - a capital record, then every held name resized to its slice at the open
+            L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": "capital"})
+            L.append(root, book.name, {"t": t, "kind": "capital", "capital": float(c["value"])})
+            log("[%s %s] capital set to %s" % (book.name, t, "{:,.0f}".format(float(c["value"])))); resize = True
+            continue
         if c.get("cmd") not in ("pause", "resume", "remove"):
             raise ValueError("book %s: command %r" % (book.name, c.get("cmd")))
         L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": c["cmd"]})
@@ -167,6 +173,18 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
                     continue
             ch = [dict(c, qty=qty) for c in (od.get("children") or [])]
             orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s_%s_%s_%s" % (book.name, tk, tkey, od["why"].replace("-", ""))))   # the client id IBKR echoes back: book_TICKER_date_why, "_"-joined so a hyphenated why survives
+    if resize and st.status == "running":                          # every held name to its new slice at the next open: more when the allocation rose, less when it fell
+        eq = B.equity(st, marks)
+        for tk, p in st.positions.items():
+            if tk not in marks or tk not in st.names:
+                continue
+            target = int(eq / book.slots / marks[tk])
+            if target > p.qty:
+                orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=target - p.qty, why="resize", coid="%s_%s_%s_resize" % (book.name, tk, tkey)))
+            elif 0 < target < p.qty:
+                orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty - target, why="resize", coid="%s_%s_%s_resize" % (book.name, tk, tkey)))
+            if target != p.qty:
+                log("[%s %s] resize %s: %d -> %d shares at the open" % (book.name, t, tk, p.qty, max(target, 0)))
     if st.status == "removed":
         broker.cancel(list(st.positions))
         orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, tkey)) for tk, p in st.positions.items()]
@@ -482,6 +500,19 @@ def _selftest():
     L.append(root8, "dr", {"t": "2026-09-25", "kind": "done"})
     r7b = cycle(bd, "2026-09-26", _Acct(), bars6, root8, log=lambda m: None, others={})
     chk("the reconcile subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees and halts", r7 != "halted" and r7b == "halted", (r7, r7b))
+    # the capital command: the record, then the held name resized at the open
+    root9 = Path(tempfile.mkdtemp(prefix="orchard-capital-"))
+    bc = B.validate({"name": "cp", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["Y"]}, "slots": 1, "capital": 10000, "mode": "sim"})
+    L.append(root9, "cp", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
+    L.append(root9, "cp", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "cp_Y_20260925_turn"})
+    L.append(root9, "cp", {"t": "2026-09-25", "kind": "done"})
+    (Path(root9) / "cp").mkdir(parents=True, exist_ok=True)
+    (Path(root9) / "cp" / "commands.jsonl").write_text(json.dumps({"cmd": "capital", "value": 20000}) + "\n", encoding="utf-8")
+    simc = Sim.from_ledger(L.replay("cp", 10000, L.read(root9, "cp")), [])
+    cycle(bc, "2026-09-26", simc, bars6, root9, log=lambda m: None)
+    recs9 = L.read(root9, "cp"); st9 = L.replay("cp", 10000, recs9); last9 = next(r for r in reversed(recs9) if r["kind"] == "orders")
+    chk("the capital command: a capital record (the cash up by 10,000, the allocation 20,000) and a resize buy of 300 at the open (20,000 / 1 slot / 50 = 400 against 100 held)",
+        st9.capital == 20000.0 and abs(st9.cash - 15000.0) < 1e-6 and any(o["ticker"] == "Y" and o["side"] == "BUY" and o["type"] == "MOO" and o["why"] == "resize" and o["qty"] == 300 for o in last9["orders"]), (st9.capital, st9.cash, str(last9["orders"])[:200]))
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
     chk("a paused book is left alone between cycles", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {} and stub.given is False)

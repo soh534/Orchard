@@ -5,6 +5,7 @@ line. Every record carries the exchange date it belongs to and a kind:
   orders  {"t", "kind": "orders", "from": the close it was computed at, "orders": [...]}   written BEFORE the day exists
   fill    {"t", "kind": "fill", "ticker", "side", "price", "qty", "why", "coid", "fee"}    what the broker reported
   fee     {"t", "kind": "fee", "exec", "coid", "ticker", "side", "qty", "price", "fee"}     a fill's commission learned after the fill was recorded (once per execution)
+  capital {"t", "kind": "capital", "capital"}                                                the allocation set from the pane: the difference enters or leaves the cash; held names resize at the next open
   pick    {"t", "kind": "pick", "names": [...]}                                            the list in force from this close
   cmd     {"t", "kind": "cmd", "cmd": pause | resume | remove}                              a command the trader acted on
   halt    {"t", "kind": "halt", "reason"}                                                   the risk stage's refusal / the ladder's end
@@ -68,7 +69,7 @@ def replay(name, capital, records):
     entry the volume-weighted price; a SELL piece takes from the position and closes it at zero. A fill that contradicts the state
     (a sell of what is not held or of more than held, a buy of a held name under another order) is a corrupt ledger and raises -
     it is never smoothed over."""
-    st = BookState(name=name, cash=float(capital))
+    st = BookState(name=name, cash=float(capital), capital=float(capital))
     for r in records:
         k = r["kind"]
         if k == "fill":
@@ -76,7 +77,7 @@ def replay(name, capital, records):
             st.cash -= float(r.get("fee") or 0.0)                   # THE FEE (2026-09-26): the broker's commission on this execution leaves the cash - equity is net of fees; a record without one (the sim's, the old ones) costs nothing
             if r["side"] == "BUY":
                 held = st.positions.get(tk)
-                if held is not None and (not coid or held.coid != coid):
+                if held is not None and (not coid or held.coid != coid) and r.get("why") != "resize":   # a resize buy adds to a held position under its own id (the capital command)
                     raise ValueError("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
                 if held is not None:
                     held.entry = (held.qty * held.entry + q * px) / (held.qty + q); held.qty += q
@@ -101,10 +102,15 @@ def replay(name, capital, records):
                 st.status = "running"; st.reason = ""
             elif r["cmd"] == "remove":
                 st.status = "removed"
+            elif r["cmd"] == "capital":
+                pass                                              # acted on: the capital record that follows carries the effect
             else:
                 raise ValueError("ledger %s: command %r" % (name, r["cmd"]))
         elif k == "halt":
             st.status = "halted"; st.reason = r.get("reason", "")
+        elif k == "capital":                                          # THE ALLOCATION MOVES (2026-09-28, the capital command): the difference enters or leaves the cash
+            new = float(r["capital"])
+            st.cash += new - st.capital; st.capital = new
         elif k == "fee":                                              # A FACT LEARNED LATER (2026-09-26): the commission of a fill recorded before fees were read - appended once per execution, taken from cash
             st.cash -= float(r.get("fee") or 0.0)
         elif k == "done":
@@ -181,6 +187,10 @@ def _selftest():
               {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"}]
     st = replay("x", 100000, pieces)
     st_fee = replay("x", 100000, [dict(pieces[0], fee=1.0), dict(pieces[1], fee=2.285)])
+    st_cap = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "capital", "capital": 130000.0},
+                                          {"t": "2026-09-29", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 153.0, "qty": 100, "why": "resize", "coid": "p_SPHB_20260926_resize"}])
+    chk("a capital record moves the allocation and the cash by the difference; a resize buy adds to the held position under its own id",
+        st_cap.capital == 130000.0 and abs(st_cap.cash - (100000 - 100 * 152.42 - 557 * 152.54 + 30000 - 100 * 153.0)) < 1e-6 and st_cap.positions["SPHB"].qty == 757, (st_cap.capital, st_cap.cash))
     st_late = replay("x", 100000, pieces + [{"t": "2026-09-25", "kind": "fee", "exec": "x1", "coid": pieces[0]["coid"], "ticker": "SPHB", "qty": 100, "price": 152.42, "fee": 1.0}])
     chk("a fee record learned later leaves the cash like the fill's own fee would have", abs(st_late.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 1.0)) < 1e-6)
     chk("the fee on a fill leaves the cash: 100 + 557 shares with $1.00 + $2.285 of commission -> cash down by the shares AND $3.285",

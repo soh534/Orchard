@@ -90,6 +90,7 @@ class BookState:
     status: str = "running"                                   # running | paused | halted | removed
     reason: str = ""
     last_t: str | None = None                                 # the last exchange date the book completed
+    capital: float = 0.0                                      # THE ALLOCATION IN FORCE (2026-09-28): the file's capital until a capital record moves it
 
 
 def validate(d):
@@ -208,11 +209,18 @@ def risk(book, state, orders, marks):
         if od.side == "SELL":
             if od.ticker not in held:
                 raise Halt("a sell for %s with no position" % od.ticker)
+            if od.why == "resize" and 0 < od.qty < state.positions[od.ticker].qty:
+                out.append(od); continue                          # a resize takes part of the position (the capital command, 2026-09-28)
             if od.qty != state.positions[od.ticker].qty:
                 raise Halt("a sell for %s of %d shares against a position of %d" % (od.ticker, od.qty, state.positions[od.ticker].qty))
         elif od.side == "BUY":
-            if od.ticker in held:
+            if od.ticker in held and od.why != "resize":          # a resize adds to a held position (the capital command, 2026-09-28)
                 raise Halt("a buy for %s while it is held" % od.ticker)
+            if od.why == "resize":                                # the held name's own slot; paid at the mark (a market order at the open has no level)
+                cost = od.qty * float(marks.get(od.ticker) or 0)
+                if cost > cash + 1e-9:
+                    raise Halt("a resize buy for %s of %.2f against cash %.2f" % (od.ticker, cost, cash))
+                cash -= cost; out.append(od); continue
             if len(held) + buys >= book.slots:
                 continue                                          # no slot free: the buy waits (not a contradiction)
             cost = od.qty * (od.level or 0)
@@ -393,6 +401,9 @@ def _selftest():
         chk("a cost model with an unknown key is refused", True)
     bm = validate(dict(asdict(beta), repick="monthly"))
     chk("monthly: the first close of a new calendar month re-picks, the same month does not", is_pick_date(bm, "2026-10-01", "2026-09-25") and not is_pick_date(bm, "2026-09-30", "2026-09-25") and is_pick_date(bm, "2027-01-04", "2026-12-31"))
+    stA = BookState(name="x", cash=50000.0, positions={"A": Position("A", 100, 200.0, "d")}, capital=70000.0)
+    rz = risk(beta, stA, [Order("A", "BUY", "MOO", None, 50, "resize"), Order("A", "SELL", "MOO", None, 40, "resize")], {"A": 250.0})
+    chk("risk lets a resize buy add to a held name and a resize sell take part of it", len(rz) == 2)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

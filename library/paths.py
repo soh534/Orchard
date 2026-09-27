@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parent.parent
 LOCAL = Path(os.environ.get("ORCHARD_LOCAL") or (ROOT / ".local")).resolve()
 STATE = Path(os.environ.get("ORCHARD_STATE") or LOCAL).resolve()      # THE INSTANCE'S OWN STATE (2026-09-26, state vs data): books, ledgers, the broker's memory, the supervisor, logs.
                                                                        # ORCHARD_STATE relocates it ALONE - a verify instance keeps its state apart while reading the machine's price data
-CACHE_RO = os.environ.get("ORCHARD_CACHE_RO") == "1"                   # the price data belongs to another instance (the gate's suite beside the live server): read it, never write it
 CACHE_ROOT = LOCAL / "cache"
 REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per ticker
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV (minutes.bin + manifest): volume profile / intraday candles
