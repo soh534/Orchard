@@ -123,7 +123,7 @@ def _books_forward(remote, path, method):
 _BROKER_READERS = {}
 
 
-def _broker_view(mode, timeout=25.0, stand_in=None):
+def _broker_view(mode, timeout=25.0, stand_in=None, book=None):
     """THE BROKER'S LIVE VIEW FOR THE PANE (2026-09-26): the adapter's pure read, bounded - the pane must answer even when IBKR's
     gateway hangs (the Sunday maintenance window, a lapsed session). One reader per config lives in this process (its session and
     tickler reused); an error or a timeout is said as the view, never swallowed."""
@@ -131,9 +131,9 @@ def _broker_view(mode, timeout=25.0, stand_in=None):
         return stand_in.view()
     from brokers.ibkr import Ibkr
     key = "paper.json" if mode == "ibkr-paper" else "config.json"
-    rd = _BROKER_READERS.get(key)
+    rd = _BROKER_READERS.get((key, book))
     if rd is None:
-        rd = _BROKER_READERS[key] = Ibkr(config=key)
+        rd = _BROKER_READERS[(key, book)] = Ibkr(config=key, book=book)   # one reader per book: it sees the book's own orders and executions (the account's positions are offset by the caller)
     out = {}
 
     def go():
@@ -216,7 +216,19 @@ def _books_view():
                     "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
         out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
         if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-            bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders"), costs=bk.costs) if _VERIFY else None))
+            bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders"), costs=bk.costs) if _VERIFY else None), book=bk.name)
+            if "error" not in bv:                                   # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28)
+                others = {}
+                for ob in B.load(str(bdir)):
+                    if ob.name != bk.name and ob.mode == bk.mode:
+                        for tk, p in L.replay(ob.name, ob.capital, L.read(_books_root(), ob.name)).positions.items():
+                            others[tk] = others.get(tk, 0) + p.qty
+                pos = {}
+                for tk, p in (bv.get("positions") or {}).items():
+                    q = p["qty"] - others.get(tk, 0)
+                    if q > 0:
+                        pos[tk] = dict(p, qty=q)
+                bv = dict(bv, positions=pos)
             from datetime import datetime as _dtm
             from zoneinfo import ZoneInfo as _ZI
             today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")

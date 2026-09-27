@@ -17,7 +17,7 @@ import os
 from dataclasses import dataclass, field, asdict
 
 MODES = ("sim", "ibkr-paper", "ibkr-live")
-REPICK = ("never", "quarterly", "yearly")
+REPICK = ("never", "monthly", "quarterly", "yearly")
 BOOK_KEYS = {"name", "rule", "list", "slots", "capital", "mode", "repick", "costs"}
 COST_KEYS = {"per_share", "min", "slip"}                      # THE COSTS a sim book pays (2026-09-26): the commission per share, the least per order, slippage in dollars per share per side
 LIST_KEYS_NAMES = {"names"}
@@ -173,6 +173,8 @@ def is_pick_date(book, t, picked_on):
     y0, m0 = int(picked_on[:4]), int(picked_on[5:7]); y1, m1 = int(t[:4]), int(t[5:7])
     if book.repick == "yearly":
         return y1 > y0
+    if book.repick == "monthly":
+        return (y1, m1) > (y0, m0)
     return (y1, (m1 - 1) // 3) > (y0, (m0 - 1) // 3)
 
 
@@ -389,6 +391,8 @@ def _selftest():
         validate({"name": "c", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
     except ValueError:
         chk("a cost model with an unknown key is refused", True)
+    bm = validate(dict(asdict(beta), repick="monthly"))
+    chk("monthly: the first close of a new calendar month re-picks, the same month does not", is_pick_date(bm, "2026-10-01", "2026-09-25") and not is_pick_date(bm, "2026-09-30", "2026-09-25") and is_pick_date(bm, "2027-01-04", "2026-12-31"))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

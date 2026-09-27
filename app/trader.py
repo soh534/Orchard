@@ -38,6 +38,7 @@ import books as B
 import ledger as L
 import indicators as I
 from brokers.sim import Sim
+import picks
 
 BOOKS_DIR = ROOT / "books"
 
@@ -84,7 +85,7 @@ def make_broker(book, brokers, root):
     if book.mode in ("ibkr-paper", "ibkr-live"):
         from brokers.ibkr import Ibkr
         if book.name not in brokers:
-            brokers[book.name] = Ibkr(config="paper.json" if book.mode == "ibkr-paper" else "config.json")
+            brokers[book.name] = Ibkr(config="paper.json" if book.mode == "ibkr-paper" else "config.json", book=book.name)
         return brokers[book.name]
     raise ValueError("book %s: mode %r has no adapter" % (book.name, book.mode))
 
@@ -99,7 +100,7 @@ def new_commands(root, name, ledger):
     return lines[acted:]
 
 
-def cycle(book, t, broker, bars_of, root, names_of=None, log=say):
+def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     """One exchange date for one book. Returns a word saying what happened."""
     ledger = L.read(root, book.name)
     st = L.load_state(root, book.name, book.capital)
@@ -122,7 +123,9 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say):
         L.append(root, book.name, {"t": t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee})
         log("[%s %s] fill %s %d %s @ %.4f (%s)" % (book.name, t, f.side, f.qty, f.ticker, f.price, f.why))
     st = L.replay(book.name, book.capital, L.read(root, book.name))
-    mine = {tk: p.qty for tk, p in st.positions.items()}; theirs = {tk: q for tk, (q, _px) in broker.positions().items()}
+    mine = {tk: p.qty for tk, p in st.positions.items()}
+    theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}   # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): the account's position less what the other books on it hold is this book's
+    theirs = {tk: q for tk, q in theirs.items() if q}
     if mine != theirs:
         L.append(root, book.name, {"t": t, "kind": "halt", "reason": "positions disagree: ledger %s, broker %s" % (mine, theirs)})
         L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
@@ -132,10 +135,11 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say):
         return "halted"
     # 3. pick
     if B.is_pick_date(book, t, st.picked_on):
-        names = B.universe(book, t, names_of)
+        names = B.universe(book, t, names_of or picks.names_of)   # a rule list's names as of t, walk-forward (library/picks.py)
+        was = set(st.names)
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = t
-        log("[%s %s] picked %d names" % (book.name, t, len(names)))
+        log("[%s %s] picked %d names%s%s" % (book.name, t, len(names), (" · in: " + ", ".join(sorted(set(names) - was))) if set(names) - was else "", (" · out: " + ", ".join(sorted(was - set(names)))) if was - set(names) else ""))
     # 4. orders for the next bar
     attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a retried date's ids carry the attempt in the date field
     tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
@@ -147,6 +151,9 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say):
             continue
         marks[tk] = bars[-1]["c"]
         held = st.positions.get(tk)
+        if held is not None and tk not in st.names:
+            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
+            continue
         for od in I.orders_after(rname, rps, bars):
             if od["side"] == "SELL":
                 if held is None:
@@ -288,6 +295,17 @@ def fees_learned(root, book, broker, log=say):
 _FEES_SAID = {}
 
 
+def others_holdings(books_, root, book):
+    """What the OTHER IBKR books on the same account hold, {ticker: qty}, from their ledgers - the account's position less this is the book's."""
+    out = {}
+    for b in books_:
+        if b.name == book.name or b.mode != book.mode or b.mode not in ("ibkr-paper", "ibkr-live"):
+            continue
+        for tk, p in L.replay(b.name, b.capital, L.read(root, b.name)).positions.items():
+            out[tk] = out.get(tk, 0) + p.qty
+    return out
+
+
 def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
     out = {}
     gw = gateway_ready(books_, log)
@@ -297,7 +315,7 @@ def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
         tt = t or latest_date(book)
         if tt is None:
             log("[%s] no bars at all" % book.name); continue
-        out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, log=log)
+        out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, log=log, others=others_holdings(books_, root, book))
         log("[%s %s] %s" % (book.name, tt, out[book.name]))
     return out
 
@@ -432,6 +450,38 @@ def _selftest():
     r4 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: late, log=lambda m: None)
     chk("a fill recorded without its fee gets one fee record when the broker lists the execution's commission; the cash pays it; a second round appends nothing",
         r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
+    # the drop rule and the others' holdings, on a sim book with a constant list that shrinks
+    root6 = Path(tempfile.mkdtemp(prefix="orchard-drop-"))
+    bd = B.validate({"name": "dr", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["X", "Y"]}, "slots": 2, "capital": 100000, "mode": "sim"})
+    L.append(root6, "dr", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
+    L.append(root6, "dr", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "dr_Y_20260925_turn"})
+    L.append(root6, "dr", {"t": "2026-09-25", "kind": "pick", "names": ["X"]})       # Y left the list at this pick
+    L.append(root6, "dr", {"t": "2026-09-25", "kind": "done"})
+    simd = Sim.from_ledger(L.replay("dr", 100000, L.read(root6, "dr")), [])
+    def bars6(tk, t):
+        return [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0, "v": 1.0} for d in ("2026-09-24", "2026-09-25", "2026-09-26")]
+    cycle(bd, "2026-09-26", simd, bars6, root6, log=lambda m: None)
+    last6 = next(r for r in reversed(L.read(root6, "dr")) if r["kind"] == "orders")
+    chk("the drop rule: a held name that left the list is sold at the next open (MOO, why dropped); the entrant gets the rule's own entry only",
+        any(o["ticker"] == "Y" and o["side"] == "SELL" and o["type"] == "MOO" and o["why"] == "dropped" for o in last6["orders"]) and not any(o["ticker"] == "Y" and o["side"] == "BUY" for o in last6["orders"]), str(last6["orders"])[:300])
+    class _Acct:                                                  # a broker whose account holds MORE than this book: the other book's 300 on the same name
+        def settle(self, t, bar_of): return []
+        def positions(self): return {"Y": (400, 50.0)}
+        def resting(self): return []
+        def place(self, t, orders): pass
+        def cancel(self, tickers): pass
+    root7 = Path(tempfile.mkdtemp(prefix="orchard-others-"))
+    L.append(root7, "dr", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
+    L.append(root7, "dr", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "dr_Y_20260925_turn"})
+    L.append(root7, "dr", {"t": "2026-09-25", "kind": "done"})
+    r7 = cycle(bd, "2026-09-26", _Acct(), bars6, root7, log=lambda m: None, others={"Y": 300})
+    root8 = Path(tempfile.mkdtemp(prefix="orchard-others2-"))                 # the same ledger again, fresh: the first cycle marked the date done
+    for rec in L.read(root7, "dr"):
+        if rec["kind"] in ("orders", "fill") and rec["t"] <= "2026-09-25":
+            L.append(root8, "dr", rec)
+    L.append(root8, "dr", {"t": "2026-09-25", "kind": "done"})
+    r7b = cycle(bd, "2026-09-26", _Acct(), bars6, root8, log=lambda m: None, others={})
+    chk("the reconcile subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees and halts", r7 != "halted" and r7b == "halted", (r7, r7b))
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
     chk("a paused book is left alone between cycles", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {} and stub.given is False)
@@ -459,9 +509,12 @@ if __name__ == "__main__":
     books_ = B.load(str(BOOKS_DIR)) if BOOKS_DIR.exists() else []
     if not books_:
         print("no books under", BOOKS_DIR); sys.exit(0)
-    for mode in ("ibkr-paper", "ibkr-live"):
-        if sum(1 for b in books_ if b.mode == mode) > 1:
-            print("two books in mode %s: one book per IBKR account - the account's positions are the book's" % mode); sys.exit(2)
+    cap = {}                                                      # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): allowed since the adapter attributes by book; their capital must fit the account's
+    for b in books_:
+        if b.mode in ("ibkr-paper", "ibkr-live"):
+            cap[b.mode] = cap.get(b.mode, 0.0) + b.capital
+    for mode, total in cap.items():
+        say("%s: %d book(s), capital allocated %s" % (mode, sum(1 for b in books_ if b.mode == mode), "{:,.0f}".format(total)))
     root = str(state_root())
     if a.replay:
         replay_from(books_, root, a.replay); sys.exit(0)
