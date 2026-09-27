@@ -376,7 +376,12 @@ class Code:
                 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
                 if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
-                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"))   # the live price data (the minute store is safe across processes), the worktree's own state
+                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"))
+                    envf = self.live / ".env"                   # the live checkout's Polygon key handed to the worktree's instance (a worktree has no .env; the key is never logged)
+                    if envf.exists():
+                        for ln in envf.read_text(encoding="utf-8").splitlines():
+                            if ln.startswith("POLYGON_API_KEY="):
+                                senv["POLYGON_API_KEY"] = ln.split("=", 1)[1].strip()   # the live price data (the minute store is safe across processes), the worktree's own state
                     cmds = cmds + [("suite", [PY, *GATE_SUITE.split()], senv, 1800)]
                 for cmd in cmds:
                     if isinstance(cmd, tuple):

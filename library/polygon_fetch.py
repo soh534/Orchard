@@ -9,6 +9,7 @@ the whole market per session, and every name's history is a column of it.
 import json
 import time
 import urllib.error
+import os
 import urllib.request
 from pathlib import Path
 
@@ -16,6 +17,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _key():
+    if os.environ.get("POLYGON_API_KEY"):                    # the process's own environment first (the gate's suite runs in a worktree that has no .env - the supervisor hands the key down)
+        return os.environ["POLYGON_API_KEY"].strip()
+    if not (ROOT / ".env").exists():
+        raise RuntimeError("no POLYGON_API_KEY in the environment and no .env at %s" % ROOT)
     for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
         if line.startswith("POLYGON_API_KEY="):
             return line.split("=", 1)[1].strip()
