@@ -209,7 +209,7 @@ def _books_view():
         peak = 0.0; dd = 0.0
         for _t, e in curve:
             peak = max(peak, e); dd = max(dd, 1 - e / peak) if peak else dd
-        out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick,
+        out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                     "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2),
                     "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
                     "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
@@ -267,14 +267,23 @@ def _books_view():
 def _books_cmd(name, cmd):
     """Append a command line for the trader; the book must exist and the command be one of its three."""
     import books as B, re as _re
-    if cmd not in ("pause", "resume", "remove"):
-        raise ValueError("command %r (pause | resume | remove)" % cmd)
+    value = None
+    if cmd.startswith("capital:"):                                     # THE CAPITAL COMMAND (2026-09-28): capital:<dollars> - the allocation set from the pane
+        try:
+            value = float(cmd.split(":", 1)[1])
+        except ValueError:
+            raise ValueError("capital: a number of dollars")
+        if not (0 < value <= 100_000_000):
+            raise ValueError("capital: a positive number of dollars")
+        cmd = "capital"
+    if cmd not in ("pause", "resume", "remove", "capital"):
+        raise ValueError("command %r (pause | resume | remove | capital:<dollars>)" % cmd)
     if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or not any(b.name == name for b in B.load(str(HERE.parent / "books"))):
         raise ValueError("no book named %r" % name)
     d = _books_root() / name; d.mkdir(parents=True, exist_ok=True)
     with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n"); f.flush()
-    return {"ok": True, "name": name, "cmd": cmd, "note": "the trader acts on it at its next cycle"}
+        f.write(json.dumps({"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}) + "\n"); f.flush()
+    return {"ok": True, "name": name, "cmd": cmd + ((" %s" % "{:,.0f}".format(value)) if value is not None else ""), "note": "the trader acts on it at its next cycle" + (" - held names resize at the following open" if value is not None else "")}
 
 
 def _oauth_ready():

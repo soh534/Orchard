@@ -5,8 +5,10 @@ no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/s
 own record is read back: one line per step, the exit code the verdict.
 
   python app/suite.py                      the laptop's check before a push (state under .local/verify, the machine's price data)
-  python app/suite.py --port 8795          the gate's run on the trader machine (the supervisor sets ORCHARD_LOCAL to the live data,
-                                           ORCHARD_STATE to the worktree's own, ORCHARD_CACHE_RO=1: the live data is read, never written)
+  python app/suite.py --port 8795          the gate's run on the trader machine (the supervisor sets ORCHARD_LOCAL to the live data and
+                                           ORCHARD_STATE to the worktree's own; the minute store locks its writes across processes)
+Before the browser, the runner WARMS the minute months of the names the suite's chart is likely to pick (the largest full-history
+names and SPY, the last seven months): a cold multi-month fetch inside a 30-second step was a red gate on a fresh machine.
   options: --port N (default 8795; the server's compute children take N+1 and N+2)  --keep (leave the server up afterwards)
            --timeout S (the suite's budget, default 1500)
 
@@ -49,8 +51,28 @@ def wait_up(port, secs=180):
     return False
 
 
+WARM = ("SPY", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "BRK-B", "SPHB")
+
+
+def warm(log=print):
+    """The minute months the suite's intraday steps will need, fetched into the shared store now rather than inside a timed step."""
+    import datetime as dt
+    sys.path.insert(0, str(ROOT / "library"))
+    import polygon_minute as pm
+    end = dt.date.today(); start = end - dt.timedelta(days=210)
+    t0 = time.time()
+    for tk in WARM:
+        try:
+            n = len(pm.bars_range(tk, start.isoformat(), end.isoformat()))
+            log("warm %s: %d minute bars" % (tk, n))
+        except Exception as ex:
+            log("warm %s: %s" % (tk, str(ex)[:100]))
+    log("warm: %.0f s" % (time.time() - t0))
+
+
 def run(port=8795, keep=False, timeout=1500, log=print):
     env = dict(os.environ)
+    warm(log)
     env.setdefault("ORCHARD_STATE", str(ROOT / ".local" / "verify"))
     env["PYTHONIOENCODING"] = "utf-8"
     Path(env["ORCHARD_STATE"]).mkdir(parents=True, exist_ok=True)

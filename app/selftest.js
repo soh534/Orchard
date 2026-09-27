@@ -2362,7 +2362,7 @@
       const consistent = !!b && Math.abs(b.equity - (b.cash + b.positions.reduce((s_, p) => s_ + p.qty * (p.mark != null ? p.mark : p.entry), 0))) < 1e-6 && b.resting.every(o => o.qty > 0 && ["BUY", "SELL"].includes(o.side));
       const wasOpen = _dockOpen.books; _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = d; render(); renderBooksPanel();
       const row = $("booksBody").querySelector('.bookrow[data-book="sphb"]');
-      const drawn = !!row && row.textContent.includes(b.rule) && row.textContent.includes("resting for the next bar") && row.querySelectorAll("button").length === 3;
+      const drawn = !!row && row.textContent.includes(b.rule) && row.textContent.includes("resting for the next bar") && [...row.querySelectorAll("button")].filter(x => ["pause", "resume", "remove"].includes(x.textContent.trim())).length === 3 && !!row.querySelector("input.capbox") && [...row.querySelectorAll("button")].some(x => x.textContent.trim() === "set");   // the three commands, and the allocation box with its set button (the capital command, 2026-09-28)
       const refused = await fetch("/books/cmd?name=nosuchbook&cmd=pause", { method: "POST" }).then(r => r.status === 400);
       const badCmd = await fetch("/books/cmd?name=sphb&cmd=explode", { method: "POST" }).then(r => r.status === 400);
       _dockOpen.books = wasOpen; render();
