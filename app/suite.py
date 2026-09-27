@@ -70,7 +70,21 @@ def warm(log=print):
     log("warm: %.0f s" % (time.time() - t0))
 
 
+def polygon_key_from_live(log=print):
+    """A worktree has no .env: the key lives beside the live checkout, the parent of the shared ORCHARD_LOCAL. Set into this process's
+    environment (never logged) so the warm-up and the verify server inherit it; nothing to do when the environment already has it."""
+    if os.environ.get("POLYGON_API_KEY") or (ROOT / ".env").exists():
+        return
+    live = Path(os.environ.get("ORCHARD_LOCAL", "")).parent / ".env" if os.environ.get("ORCHARD_LOCAL") else None
+    if live and live.exists():
+        for ln in live.read_text(encoding="utf-8").splitlines():
+            if ln.startswith("POLYGON_API_KEY="):
+                os.environ["POLYGON_API_KEY"] = ln.split("=", 1)[1].strip(); log("polygon key: from the live checkout"); return
+    log("polygon key: none in the environment, no .env here or beside the live data - minute fetches will fail")
+
+
 def run(port=8795, keep=False, timeout=1500, log=print):
+    polygon_key_from_live(log)
     env = dict(os.environ)
     warm(log)
     env.setdefault("ORCHARD_STATE", str(ROOT / ".local" / "verify"))
