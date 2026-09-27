@@ -324,7 +324,7 @@
   await step("events: IPO rows present", async () => {
     if (!await showPanel("events", "dockEvents", "eventspane", "Events")) { log(false, "events: IPO rows present", "panel would not show"); return; }
     const ipoRows = () => [...$("eventspane").querySelectorAll(".erow")].filter(r => { const b = r.querySelector("span"); return b && b.textContent.trim() === "IPO"; }).length;   // COUNT real IPO .erow rows — the old /IPO/ substring matched the section label even with ZERO rows, so the empty-list bug it exists for (SK-hynix pagination) passed
-    await until(() => typeof _evData !== "undefined" && _evData, 12000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…")
+    await until(() => typeof _evData !== "undefined" && _evData, 60000);   // wait for the feed to actually LAND (not "loading IPOs + dividends…") - a minute: a fresh verify instance fetches it cold (the desktop's gate, 2026-09-28)
     const declared = (_evData && _evData.ipos) ? _evData.ipos.length : 0, rendered = ipoRows();
     const ok = !!_evData && (declared === 0 || rendered > 0);   // the BUG: feed HAS ipos but none render (dropped). A genuinely empty upcoming-IPO feed is not a bug -> don't false-fail on it.
     log(ok, "events: IPO rows present", !_evData ? "feed never landed" : declared + " IPOs declared · " + rendered + " rendered" + (declared > 0 && rendered === 0 ? " — RENDER DROPPED THEM" : ""));
