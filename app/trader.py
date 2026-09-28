@@ -127,7 +127,7 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
         bars = bars_of(tk, t)
         return bars[-1] if bars and bars[-1].get("date") == t else None
     for f in broker.settle(t, bar_on):
-        L.append(root, book.name, {"t": t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee})
+        L.append(root, book.name, {"t": t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
         log("[%s %s] fill %s %d %s @ %.4f (%s)" % (book.name, t, f.side, f.qty, f.ticker, f.price, f.why))
     st = L.replay(book.name, book.capital, L.read(root, book.name))
     mine = {tk: p.qty for tk, p in st.positions.items()}
@@ -270,7 +270,7 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
                 continue
             n = 0
             for f in broker_of(book).settle(t, lambda tk: None):
-                L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee})
+                L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
                 log("[%s %s] fill %s %d %s @ %.4f (%s) - as it arrived" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1
             n += fees_learned(root, book, broker_of(book), log)
             if n:

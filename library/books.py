@@ -67,6 +67,7 @@ class Fill:
     why: str
     coid: str = ""
     fee: float = 0.0                                          # the broker's commission on this execution, as reported (2026-09-26); the sim's fills carry 0
+    at: str = ""                                              # WHEN the execution happened, as the broker stamps it (IBKR: "YYYYMMDD-HH:MM:SS", 2026-09-28): the order the ledger takes fills in; the sim's carry none
 
 
 @dataclass

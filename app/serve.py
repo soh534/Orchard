@@ -177,72 +177,76 @@ def _books_view():
         return {"books": [], "root": str(_books_root())}
     out = []
     for bk in B.load(str(bdir)):
-        recs = L.read(str(_books_root()), bk.name)
-        st = L.replay(bk.name, bk.capital, recs)
-        closes = {}
-        def close_on(tk, t):                                  # the settled close of tk on t (None if the day has none)
-            if tk not in closes:
-                closes[tk] = {b["date"]: b["c"] for b in _c.candles(tk, "1D") if not b.get("forming") and b.get("c") is not None}
-            return closes[tk].get(t)
-        cash = float(bk.capital); pos = {}; curve = []
-        for r in recs:                                        # the equity by completed date: cash + every position at that day's close
-            if r["kind"] == "fill":
-                q, px = int(r["qty"]), float(r["price"])
-                q0, p0 = pos.get(r["ticker"], (0, 0.0))
-                cash -= float(r.get("fee") or 0.0)                  # the fee leaves the cash (the ledger's rule)
-                if r["side"] == "BUY":                                  # pieces of one order add up (the ledger's rule, 2026-09-25)
-                    pos[r["ticker"]] = (q0 + q, (q0 * p0 + q * px) / (q0 + q)); cash -= q * px
-                else:
-                    cash += q * px
-                    if q0 - q > 0:
-                        pos[r["ticker"]] = (q0 - q, p0)
+        try:
+            recs = L.read(str(_books_root()), bk.name)
+            st = L.replay(bk.name, bk.capital, recs)
+            closes = {}
+            def close_on(tk, t):                                  # the settled close of tk on t (None if the day has none)
+                if tk not in closes:
+                    closes[tk] = {b["date"]: b["c"] for b in _c.candles(tk, "1D") if not b.get("forming") and b.get("c") is not None}
+                return closes[tk].get(t)
+            cash = float(bk.capital); pos = {}; curve = []
+            for r in recs:                                        # the equity by completed date: cash + every position at that day's close
+                if r["kind"] == "fill":
+                    q, px = int(r["qty"]), float(r["price"])
+                    q0, p0 = pos.get(r["ticker"], (0, 0.0))
+                    cash -= float(r.get("fee") or 0.0)                  # the fee leaves the cash (the ledger's rule)
+                    if r["side"] == "BUY":                                  # pieces of one order add up (the ledger's rule, 2026-09-25)
+                        pos[r["ticker"]] = (q0 + q, (q0 * p0 + q * px) / (q0 + q)); cash -= q * px
                     else:
-                        pos.pop(r["ticker"], None)
-            elif r["kind"] == "fee":
-                cash -= float(r.get("fee") or 0.0)
-            elif r["kind"] == "done":
-                eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
-                curve.append([r["t"], round(eq, 2)])
-        marks = {tk: (close_on(tk, st.last_t) if st.last_t else None) for tk in st.positions}
-        equity = curve[-1][1] if curve else st.cash + sum(p.qty * (marks.get(tk) or p.entry) for tk, p in st.positions.items())   # AT THE LAST CLOSE = the equity at the last completed date (a position opened today has no close yet - marking it at yesterday's close made a number that never existed, 2026-09-26)
-        last_orders = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
-        peak = 0.0; dd = 0.0
-        for _t, e in curve:
-            peak = max(peak, e); dd = max(dd, 1 - e / peak) if peak else dd
-        out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
-                    "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2),
-                    "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
-                    "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
-                    "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
-        out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
-        if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-            bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders"), costs=bk.costs) if _VERIFY else None), book=bk.name)
-            if "error" not in bv:                                   # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28)
-                others = {}
-                for ob in B.load(str(bdir)):
-                    if ob.name != bk.name and ob.mode == bk.mode:
-                        for tk, p in L.replay(ob.name, ob.capital, L.read(_books_root(), ob.name)).positions.items():
-                            others[tk] = others.get(tk, 0) + p.qty
-                pos = {}
-                for tk, p in (bv.get("positions") or {}).items():
-                    q = p["qty"] - others.get(tk, 0)
-                    if q > 0:
-                        pos[tk] = dict(p, qty=q)
-                bv = dict(bv, positions=pos)
-            from datetime import datetime as _dtm
-            from zoneinfo import ZoneInfo as _ZI
-            today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
-            vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny]) if "error" not in bv else None
-            out[-1]["broker"] = {"view": bv, "verdict": vd}
-            out[-1]["equity_now"] = vd.get("equity_now") if vd else None
-        elif bk.mode == "sim" and _books_remote() is None and (HERE.parent / ".local" / "ibkr" / "paper.json").exists():
-            if not st.positions:
-                out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
-            else:
-                q = _broker_quote(sorted(st.positions))
-                if all(q.get(tk) is not None for tk in st.positions):
-                    out[-1]["equity_now"] = round(st.cash + sum(p.qty * q[tk] for tk, p in st.positions.items()), 2)
-                    out[-1]["marks_now"] = {tk: q[tk] for tk in st.positions}
+                        cash += q * px
+                        if q0 - q > 0:
+                            pos[r["ticker"]] = (q0 - q, p0)
+                        else:
+                            pos.pop(r["ticker"], None)
+                elif r["kind"] == "fee":
+                    cash -= float(r.get("fee") or 0.0)
+                elif r["kind"] == "done":
+                    eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
+                    curve.append([r["t"], round(eq, 2)])
+            marks = {tk: (close_on(tk, st.last_t) if st.last_t else None) for tk in st.positions}
+            equity = curve[-1][1] if curve else st.cash + sum(p.qty * (marks.get(tk) or p.entry) for tk, p in st.positions.items())   # AT THE LAST CLOSE = the equity at the last completed date (a position opened today has no close yet - marking it at yesterday's close made a number that never existed, 2026-09-26)
+            last_orders = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
+            peak = 0.0; dd = 0.0
+            for _t, e in curve:
+                peak = max(peak, e); dd = max(dd, 1 - e / peak) if peak else dd
+            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
+                        "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2),
+                        "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
+                        "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
+                        "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
+            out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
+            if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
+                bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders"), costs=bk.costs) if _VERIFY else None), book=bk.name)
+                if "error" not in bv:                                   # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28)
+                    others = {}
+                    for ob in B.load(str(bdir)):
+                        if ob.name != bk.name and ob.mode == bk.mode:
+                            for tk, p in L.replay(ob.name, ob.capital, L.read(_books_root(), ob.name)).positions.items():
+                                others[tk] = others.get(tk, 0) + p.qty
+                    pos = {}
+                    for tk, p in (bv.get("positions") or {}).items():
+                        q = p["qty"] - others.get(tk, 0)
+                        if q > 0:
+                            pos[tk] = dict(p, qty=q)
+                    bv = dict(bv, positions=pos)
+                from datetime import datetime as _dtm
+                from zoneinfo import ZoneInfo as _ZI
+                today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
+                vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny]) if "error" not in bv else None
+                out[-1]["broker"] = {"view": bv, "verdict": vd}
+                out[-1]["equity_now"] = vd.get("equity_now") if vd else None
+            elif bk.mode == "sim" and _books_remote() is None and (HERE.parent / ".local" / "ibkr" / "paper.json").exists():
+                if not st.positions:
+                    out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
+                else:
+                    q = _broker_quote(sorted(st.positions))
+                    if all(q.get(tk) is not None for tk in st.positions):
+                        out[-1]["equity_now"] = round(st.cash + sum(p.qty * q[tk] for tk, p in st.positions.items()), 2)
+                        out[-1]["marks_now"] = {tk: q[tk] for tk in st.positions}
+        except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
+            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
+                        "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
     gw = None
     if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out) and not _VERIFY:   # the gateway's state beside the IBKR books: up, and logged in or not (a verify instance has none)
         try:
