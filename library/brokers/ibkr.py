@@ -5,9 +5,9 @@ fills read back from the account. Two ways in, one code path (ibind either way):
     login (IBKR offers the self-service console to live logins only; the paper login is sent to an "institutional clients" page,
     found 2026-09-25)
   - the CLIENT PORTAL GATEWAY (IBKR's Java program on the trader's machine, logged into ONCE in a browser at https://localhost:5000
-    as the paper user): `.local/ibkr/paper.json` = {"gateway": true, "port": 5000}. The session lives up to 24 h (it resets at
-    midnight New York) and needs /tickle; a session that is connected but no longer authenticated is re-initialised here
-    (iserver/auth/ssodh/init); a gateway with nobody logged in is a loud error, never a guess.
+    as the paper user): `.local/ibkr/paper.json` = {"gateway": true, "port": 5000}. THE SESSION HAS ONE OWNER (2026-09-29):
+    app/gateway.py --own logs in, keeps it alive and writes its fact (library/brokers/session.py); this adapter only reads the
+    fact - not ready = SessionNotReady and the round waits - and rebuilds its client when the session's generation moved.
 The account is the one the session sees (a paper account's number starts with DU).
 
 What goes to IBKR each evening, per name (books.Order -> ibind.OrderRequest):
@@ -36,11 +36,35 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brokers.base import Broker
+from brokers import session as S
 from books import Fill, Order
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 import paths
 IBKR_DIR = paths.STATE / "ibkr"                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
+
+
+class SessionNotReady(RuntimeError):
+    """The broker session is not usable right now (the owner's fact says so): the round waits; nothing here logs in."""
+
+
+def session_lost(ex):
+    """An IBKR answer that says the session is gone (401) - the owner will see it within a check; the caller waits, never logs in."""
+    code = getattr(ex, "status_code", None)
+    return code == 401 or " 401 " in str(ex) or ":: 401 ::" in str(ex)
+
+
+def session_problem(ex):
+    return isinstance(ex, SessionNotReady) or session_lost(ex)
+
+
+def _gateway_client(cfg):
+    """One ibind client for the Client Portal Gateway on this machine - no keep-alive thread (the owner ticks for everyone), the
+    self-signed certificate's warning silenced once here instead of once per request in the log."""
+    import urllib3
+    urllib3.disable_warnings()
+    from ibind import IbkrClient
+    return IbkrClient(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
 
 
 def _ticker(coid):
@@ -62,10 +86,13 @@ def _answers():
 
 
 class Ibkr(Broker):
-    def __init__(self, config="paper.json", client=None, account=None, store=None, book=None):
+    def __init__(self, config="paper.json", client=None, account=None, store=None, book=None, factory=None, session=None):
         self.cfg_path = IBKR_DIR / config
         self.mode = "ibkr-paper" if config.startswith("paper") else "ibkr-live"
         self._client = client                                    # injected for the rig; built lazily otherwise
+        self._factory = factory                                  # the rig's client maker in place of ibind's (the gateway path)
+        self._session = session                                  # the rig's session fact in place of the owner's file
+        self._gen = None                                         # the session generation the client was built under
         self.account = account
         self.book = book                                         # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): this adapter sees only the orders and executions whose client id carries this book's name
         stem = config.replace(".json", "")
@@ -84,22 +111,29 @@ class Ibkr(Broker):
         self.by_t = {}
 
     # ---- the session -------------------------------------------------------------------------------------------------------
+    def _cfg(self):
+        if self.cfg_path.exists():
+            return json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        return {"gateway": True, "port": 5000}
+
     def client(self):
-        if self._client is None:
-            from ibind import IbkrClient
-            cfg = json.loads(self.cfg_path.read_text(encoding="utf-8"))
-            if cfg.get("gateway"):                               # the Client Portal Gateway on this machine, logged into in a browser as the paper user
-                self._client = IbkrClient(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
-                st = self._client.authentication_status().data or {}
-                if not st.get("authenticated"):
-                    if st.get("connected"):
-                        self._client.initialize_brokerage_session()   # connected but the brokerage session lapsed (IBKR's nightly reset): re-initialised, as the FAQ says
-                        st = self._client.authentication_status().data or {}
-                    if not st.get("authenticated"):
-                        raise RuntimeError("the Client Portal Gateway on port %s has nobody logged in: open https://localhost:%s in a browser and log in as the paper user" % (cfg.get("port", 5000), cfg.get("port", 5000)))
-                self._suppress(self._client)
-                self._client.start_tickler()
-            else:
+        """THE CLIENT FOLLOWS THE SESSION (2026-09-29): the owner (app/gateway.py --own) logs in and keeps the session; this adapter
+        reads its fact - not ready = SessionNotReady, the round waits, nothing here logs in, tickles or probes - and rebuilds its
+        ibind client when the session's generation moved (a new brokerage session forgets the suppressed questions and the accounts
+        call). The OAuth path (the live login's self-service tokens) keeps its own keep-alive: that session is the client's."""
+        if self._client is None or self._gen is not None:      # built here, not injected: it follows the session
+            cfg = self._cfg()
+            if cfg.get("gateway"):
+                f = (self._session or S.read)()
+                if not S.ready(f):
+                    raise SessionNotReady("the broker session is not ready: %s" % S.phrase(f))
+                if self._client is None or self._gen != f.get("generation"):
+                    self._client = (self._factory or _gateway_client)(cfg)
+                    self._gen = f.get("generation")
+                    self.account = None                          # a new session: the accounts call again
+                    self._suppress(self._client)
+            elif self._client is None:
+                from ibind import IbkrClient
                 from ibind.oauth.oauth1a import OAuth1aConfig
                 if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
                     raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
@@ -458,7 +492,7 @@ class _FakeClient:
     def positions(self, account_id=None, **k): return self._R(list(self.pos_rows))
     def live_marketdata_snapshot(self, conids, fields): self.snap_calls = getattr(self, "snap_calls", 0) + 1; return self._R([{"conid": int(c), "31": ("C153.50" if self.snap_calls > 1 else "")} for c in conids])
     def portfolio_summary(self, account_id=None): return self._R({"netliquidation": {"amount": 100207.5, "currency": "USD"}, "totalcashvalue": {"amount": -32.1, "currency": "USD"}, "unrealizedpnl": {"amount": 59.13, "currency": "USD"}, "realizedpnl": {"amount": "", "currency": "USD"}})
-    def start_tickler(self): pass
+    def start_tickler(self): self.tickled = True            # never called on the gateway path (the owner ticks for everyone)
 
 
 def _selftest():
@@ -541,6 +575,27 @@ def _selftest():
     chk("executions come out in the order they happened, whatever order IBKR lists them, and each carries its time",
         [(f.ticker, f.side, f.at) for f in f3] == [("KLAC", "BUY", "20260928-14:00:03"), ("KLAC", "SELL", "20260928-14:00:07"), ("SPHB", "SELL", "20260928-14:00:09")], str([(f.ticker, f.side, f.at) for f in f3]))
     chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
+    # THE CLIENT FOLLOWS THE SESSION (2026-09-29)
+    made = []; sess = {"g": 1, "ok": True}
+
+    def fact():
+        return {"up": sess["ok"], "authenticated": sess["ok"], "connected": True, "generation": sess["g"], "phase": "authenticated" if sess["ok"] else "lost", "since": "t", "logins": 1, "age_s": 1}
+
+    def factory(cfg):
+        made.append(_FakeClient()); return made[-1]
+    bs = Ibkr(config="paper.json", store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
+    c1 = bs.client(); c1b = bs.client()
+    chk("a client is built from the session's generation and kept while it stands; the account is read; no keep-alive thread is started", len(made) == 1 and c1 is c1b and bs.account == "ABC000000" and not getattr(c1, "tickled", False))
+    sess["g"] = 2; c2 = bs.client()
+    chk("the generation moved: a new client, the account read again", len(made) == 2 and c2 is not c1 and bs.account == "ABC000000")
+    sess["ok"] = False
+    try:
+        bs.client(); raised = None
+    except SessionNotReady as ex:
+        raised = str(ex)
+    chk("the session not ready: SessionNotReady with the owner's words, nothing built", raised and "lost" in raised and len(made) == 2, raised)
+    from ibind.support.errors import ExternalBrokerError
+    chk("a 401 from IBKR is a lost session; any other error is not", session_lost(ExternalBrokerError("x", status_code=401)) and not session_lost(RuntimeError("x")) and session_problem(SessionNotReady("y")))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

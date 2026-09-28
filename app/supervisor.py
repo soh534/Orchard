@@ -11,7 +11,8 @@ Five duties, nothing else:
   gate      the pushed commit checked out in a git worktree (.local/supervisor/gate) and every rig in GATE_RIGS run there - no
             store, no state: those rigs are pure. Red = the live checkout stays where it is; recorded and notified; the same
             commit is not gated twice.
-  children  the app server (serve.py --worker on 8770) and the trader (trader.py --loop), each restarted when it exits: at once
+  children  the app server (serve.py --worker on 8770), the trader (trader.py --loop) and the session owner (gateway.py --own,
+            where IBKR is configured), each restarted when it exits: at once
             when it exits 3 ("code changed - respawn me", said at the child's own safe moment: the server when no write is in
             flight, the trader between cycles), after 5 s on a crash, and after a 10-minute pause when it crashes four times in
             a minute (the pause ends early when a pull lands). A child never restarts itself. THE SUPERVISOR IS KEPT TOO (2026-09-29):
@@ -63,7 +64,7 @@ STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 GATE_SUITE = "app/suite.py --port 8795"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data (shared, the minute store locks its writes), its own state under the worktree
-GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/indicators.py", "library/swings.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
+GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "library/rules.py --selftest", "library/strategy.py --selftest", "library/comove.py",
              "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -85,7 +86,8 @@ def now_s():
 def log_files():
     """Every log the status page can show: the supervisor's captures and the two the processes write themselves."""
     d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision")}
-    d["gateway"] = LOCAL / "ibkr" / "gateway.log"
+    d["gateway"] = logs_dir() / "gateway.log"            # the session owner's narration (app/gateway.py --own, the supervisor's child)
+    d["gateway-java"] = LOCAL / "ibkr" / "gateway-java.log"   # the Java's console, written by the owner
     d["trader-own"] = LOCAL / "state" / "trader.log"
     own = sorted((LOCAL / "ibkr" / "clientportal.gw").rglob("*.log"), key=lambda p: p.stat().st_mtime) if (LOCAL / "ibkr" / "clientportal.gw").exists() else []
     if own:
@@ -169,28 +171,8 @@ def tail(path, n):
 
 
 # ---- processes ----------------------------------------------------------------------------------------------------------------
-def pid_alive(pid):
-    """Is that process still running? (Windows: an OpenProcess + a zero wait; never os.kill, which TERMINATES on Windows.)"""
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if os.name != "nt":
-        try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
-            return False
-    k = ctypes.windll.kernel32
-    h = k.OpenProcess(0x00100000, False, pid)         # SYNCHRONIZE
-    if not h:
-        return False
-    try:
-        return k.WaitForSingleObject(h, 0) == 0x102   # WAIT_TIMEOUT = still running
-    finally:
-        k.CloseHandle(h)
+sys.path.insert(0, str(HERE))
+from gateway import pid_alive                   # one definition (app/gateway.py, the process-facts module beside port_owner)
 
 
 def port_answers(port):
@@ -382,43 +364,23 @@ def foreign_trader(live):
     return None
 
 
-def end_unowned(port, log, gateway=None):
-    """ONE OWNER, EVEN AT THE START (2026-09-29): a process answering on the gateway's port that this supervisor did not start (the
-    old trader's gateway, orphaned by a relaunch) is ended once, by the port's owner pid, and said; the supervisor's own child then
-    takes the port. Returns the pid ended, or None."""
-    if not port_answers(port):
-        return None
-    if gateway is None:
-        sys.path.insert(0, str(HERE)); import gateway as gateway
-    pid = gateway.port_owner(port)
-    if not pid or pid == os.getpid():
-        return None
-    log.write("gateway: port %d is answered by pid %d, a gateway this supervisor did not start - ending it to run my own" % (port, pid))
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
-    for _ in range(20):
-        if not port_answers(port):
-            break
-        time.sleep(0.5)
-    return pid
+def session_fresh(live):
+    """The gateway child's liveness probe: the session owner writes its fact every check - a fact older than its staleness is a silent owner."""
+    sys.path.insert(0, str(Path(live) / "library"))
+    from brokers import session as S
+    f = S.read()
+    return bool(f) and float(f.get("age_s") or 1e9) < S.STALE_S
 
 
 def gateway_child(live):
-    """THE GATEWAY IS A CHILD (2026-09-28): on a machine with the paper adapter configured (.local/ibkr/paper.json), IBKR's Client
-    Portal Gateway runs under the supervisor like the server and the trader - one owner. Its command comes from app/gateway.py
-    (Java and the gateway provisioned there); a gateway already answering on its port that this supervisor did not start (the
-    one the trader used to run) is left to serve until it ends, and the child starts then. Alive but silent for five minutes
-    (the hang after IBKR's weekend reset) = restarted by the probe ladder. None where IBKR is not configured."""
-    try:
-        sys.path.insert(0, str(Path(live) / "app")); import gateway
-    except Exception:
-        return None
+    """THE GATEWAY CHILD IS THE SESSION OWNER (2026-09-29): app/gateway.py --own runs IBKR's Client Portal Gateway and owns its
+    session - the login, the keep-alive, the fact every reader reads (library/brokers/session.py). The Java is the owner's child
+    with its console in a file, so it outlives the owner, and the owner that comes next adopts it by the recorded pid: a supervisor
+    restart costs no login. The probe is the fact's age; nothing here touches the port. None where IBKR is not configured."""
     if not (LOCAL / "ibkr" / "paper.json").exists():
         return None
-    spec = gateway.child_spec()
-    end_unowned(gateway.port(), Log("gateway"), gateway)          # whatever answers on the port now is nobody's: ended once, so the child below is the one gateway
-    return Child("gateway", spec["argv"], cwd=spec["cwd"], env={"PATH": spec["env"]["PATH"]},
-                 blocked=lambda: ("port %d is answered by a process the supervisor did not start" % gateway.port()) if port_answers(gateway.port()) else None,
-                 probe=lambda: gateway.is_up(timeout=10), probe_every=60.0, probe_misses=5)
+    app = Path(live) / "app"
+    return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5)
 
 
 def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
@@ -704,11 +666,11 @@ class Supervisor:
     def _side_facts(self):
         """The gateway's state and the books' snapshots - facts owned elsewhere, read here for the page."""
         try:
-            sys.path.insert(0, str(HERE))
-            import gateway
-            self.gateway = {"up": gateway.is_up(), **gateway.status()}
+            sys.path.insert(0, str(Path(self.live) / "library"))
+            from brokers import session as S                # THE SESSION FACT (2026-09-29): the owner's word, read - the supervisor polls the gateway nowhere
+            self.gateway = S.summary(S.read())
         except Exception as ex:
-            self.gateway = {"up": False, "error": str(ex)[:120]}
+            self.gateway = {"up": False, "authenticated": False, "error": str(ex)[:120]}
         books = []
         root = LOCAL / "state" / "books"
         if root.exists():
@@ -780,7 +742,7 @@ class Supervisor:
         kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
         gw = st.get("gateway") or {}
         return trader_phrase(st.get("trader")) + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
-                                                                          "authenticated" if gw.get("authenticated") else ("up, not logged in" if gw.get("up") else "down"), ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
+                                                                          gw.get("word") or "?", ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
 
     def build_status(self, active):
         st = {"now": now_s(), "host": socket.gethostname(),
@@ -925,7 +887,7 @@ function render(d) {
     `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
   const gw = d.gateway;
   document.getElementById("side").innerHTML =
-    `<div><span class="k">IBKR gateway</span> ${gw ? (gw.up ? (gw.authenticated ? '<span class="ok">up, logged in</span>' : '<span class="warn">up, NOT logged in</span>') : '<span class="bad">down</span>') + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
+    `<div><span class="k">IBKR session</span> ${gw ? '<span class="' + (gw.authenticated ? 'ok' : (gw.up ? 'warn' : 'bad')) + '">' + esc(gw.word || '?') + '</span>' + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
     `<div><span class="k">trader</span> ${d.trader ? ((d.trader.stale ? '<span class="bad">SILENT - last round ' : '<span class="ok">round ') + esc(d.trader.phase) + ' ' + ago(d.trader.age_s) + ' ago</span> · ' + esc(d.trader.t || '-') + ' · ' + esc(Object.entries(d.trader.books || {}).filter(([k, v]) => !k.endsWith(':sync') || v).map(([k, v]) => k + ' ' + v).join(', ') || 'nothing to say')) : '<span class="warn">no round yet</span>'}</div>` +
     (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");
   document.getElementById("kids").innerHTML = "<tr><th>child</th><th>state</th><th>pid</th><th>up</th><th>restarts</th><th>last exit</th></tr>" + d.children.map(k =>
@@ -1164,17 +1126,7 @@ def _selftest():
     rj.write_text(json.dumps({"at": "x", "epoch": time.time() - TRADER_ROUND_S * TRADER_STALE_ROUNDS - 5, "pid": 5, "code": "abc", "phase": "starting", "t": None, "books": {}}), encoding="utf-8")
     check("a marker older than three rounds: stale, the probe misses, the phrase says SILENT", not trader_fresh() and trader_round()["stale"] and trader_phrase(trader_round()).startswith("TRADER SILENT: round starting"), trader_phrase(trader_round()))
     rj.unlink()
-    if os.name == "nt":
-        import socket as _sk
-        probe_s = _sk.socket(); probe_s.bind(("127.0.0.1", 0)); free_port = probe_s.getsockname()[1]; probe_s.close()
-        squatter = subprocess.Popen([py, "-c", "import socket,time; s=socket.socket(); s.bind(('127.0.0.1', %d)); s.listen(1); time.sleep(60)" % free_port])
-        time.sleep(1.0)
-        sys.path.insert(0, str(HERE)); import gateway as _gw
-        owner = _gw.port_owner(free_port)                     # the pid that holds the socket (a venv's python.exe is a launcher whose child holds it)
-        ended = end_unowned(free_port, slog, _gw)
-        check("a process answering on the gateway's port that the supervisor did not start is ended once at start, by the port's owner, and the port is free after", owner and ended == owner and not port_answers(free_port), (ended, owner, squatter.pid))
-        squatter.wait(timeout=10)
-        check("nothing on the port: nothing ended", end_unowned(free_port, slog, _gw) is None)
+    check("the gateway child is the session owner, probed by its fact; without a paper config there is none", gateway_child(A) is None)
     if os.name == "nt":
         check("no trader loop running: nothing blocks ours", foreign_trader(A) is None, foreign_trader(A))
         fake = subprocess.Popen([py, "-c", "import time; time.sleep(20)", "trader.py", "--loop"])       # a process whose command line says trader.py --loop
