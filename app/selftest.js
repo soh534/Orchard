@@ -2363,19 +2363,22 @@
     let ok = false, note = "";
     try {
       const d = await fetch("/books").then(r => r.json());
-      const b = (d.books || []).find(x => x.name === "sphb");
+      const b = (d.books || []).find(x => x.name === "sphb_paper");
       const shape = !!b && ["mode", "rule", "list", "slots", "capital", "status", "cash", "equity", "positions", "resting", "curve", "tail"].every(k => k in b) && ["sim", "ibkr-paper", "ibkr-live"].includes(b.mode);
       const consistent = !!b && Math.abs(b.equity - (b.cash + b.positions.reduce((s_, p) => s_ + p.qty * (p.mark != null ? p.mark : p.entry), 0))) < 1e-6 && b.resting.every(o => o.qty > 0 && ["BUY", "SELL"].includes(o.side));
       const wasOpen = _dockOpen.books; _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = d; render(); renderBooksPanel();
-      const row = $("booksBody").querySelector('.bookrow[data-book="sphb"]');
+      const row = $("booksBody").querySelector('.bookrow[data-book="sphb_paper"]');
+      const m = (d.books || []).find(x => x.name === "sphb_paper.mirror"), mrow = $("booksBody").querySelector('.bookrow[data-book="sphb_paper.mirror"]');   // THE MIRROR (2026-09-29): comes with the paper book, its own row right after it
+      const mirrored = !!m && m.mirror_of === "sphb_paper" && m.mode === "sim" && !!mrow && mrow.textContent.includes("mirror of sphb_paper") && !!m.gap && "equity_now" in m.gap && Array.isArray(m.gap.fills)
+        && (d.books || []).findIndex(x => x.name === "sphb_paper.mirror") === (d.books || []).findIndex(x => x.name === "sphb_paper") + 1;
       const drawn = !!row && row.textContent.includes(b.rule) && row.textContent.includes("resting for the next bar") && [...row.querySelectorAll("button")].filter(x => ["pause", "resume", "remove"].includes(x.textContent.trim())).length === 3 && !!row.querySelector("input.capbox") && [...row.querySelectorAll("button")].some(x => x.textContent.trim() === "set");   // the three commands, and the allocation box with its set button (the capital command, 2026-09-28)
       const refused = await fetch("/books/cmd?name=nosuchbook&cmd=pause", { method: "POST" }).then(r => r.status === 400);
-      const badCmd = await fetch("/books/cmd?name=sphb&cmd=explode", { method: "POST" }).then(r => r.status === 400);
+      const badCmd = await fetch("/books/cmd?name=sphb_paper&cmd=explode", { method: "POST" }).then(r => r.status === 400);
       _dockOpen.books = wasOpen; render();
-      ok = shape && consistent && drawn && refused && badCmd;
-      note = "sphb served=" + !!b + " shape=" + shape + " equity = cash + positions at their marks=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
+      ok = shape && consistent && drawn && refused && badCmd && mirrored;
+      note = "sphb_paper served=" + !!b + " shape=" + shape + " equity = cash + positions at their marks=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " mirror row after it with the gap=" + mirrored + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; unknown book or command refused", note);
+    log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; a paper book's mirror comes right after it with the gap; unknown book or command refused", note);
   });
   await step("memo after a loss: a checkbox for swing turn only (not for swing break); the spec ends in memo and the chip says so; on the served chart every memo entry sits at a confirmed low times one plus the average of the legs since the loss, every trade after a loss is a memo entry or none, and a win returns the reader to plain turns", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, memoWas = $("indMemo").checked;

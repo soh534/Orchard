@@ -92,14 +92,42 @@ def head():
         return None
 
 
-def make_broker(book, brokers, root):
+_MINUTES_SAID = {}
+
+
+def minutes_of(tk, t):
+    """THE FINEST BARS for a mirror (2026-09-29): exchange date t's RTH minutes from the minute source - the settled months, and
+    today's not-yet-settled tail (Polygon's 15-minute-delayed feed) - each with its exchange-time stamp (YYYYMMDD-HH:MM:SS, the
+    form IBKR stamps its executions with). A feed error is no minutes this round, said once per name and date."""
+    import polygon_minute as _pm
+    try:
+        rows = _pm.bars_range(tk, t, t, rth=True)
+    except Exception as ex:
+        if _MINUTES_SAID.get((tk, t)) != str(ex)[:80]:
+            _MINUTES_SAID[(tk, t)] = str(ex)[:80]
+            say("[minutes] %s %s: %s: %s - no minutes this round" % (tk, t, type(ex).__name__, str(ex)[:120]))
+        return []
+    out = []
+    for r in rows:
+        if r.get("c") is None:
+            continue
+        out.append({"at": _pm._et(r.get("t", 0)).strftime("%Y%m%d-%H:%M:%S"), "o": r.get("o"), "h": r.get("h"), "l": r.get("l"), "c": r.get("c")})
+    return out
+
+
+def make_broker(book, brokers, root, minutes=True):
     """The book's broker for this process: in sim, rebuilt from the ledger (its positions and the last orders record) when the
-    process is fresh, so a --once run each night holds what the last cycle placed."""
+    process is fresh, so a --once run each night holds what the last cycle placed. A MIRROR's sim walks the day's minutes
+    (minutes_of) and resumes after the fills its ledger already holds for today; minutes=False (the replay) keeps every sim on
+    the daily bar - the backtest's model, a mirror's own history."""
     if book.mode == "sim":
         if book.name not in brokers:
             recs = L.read(root, book.name)
             last = next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), None)
-            brokers[book.name] = Sim.from_ledger(L.replay(book.name, book.capital, recs), last, costs=book.costs)
+            today = exchange_today()
+            brokers[book.name] = Sim.from_ledger(L.replay(book.name, book.capital, recs), last, costs=book.costs,
+                                                 minutes_of=(minutes_of if (minutes and B.is_mirror(book)) else None),
+                                                 fills_today=[r for r in recs if r["kind"] == "fill" and r["t"] == today], t=today)
         return brokers[book.name]
     if book.mode in ("ibkr-paper", "ibkr-live"):
         from brokers.ibkr import Ibkr
@@ -284,15 +312,32 @@ def exchange_today():
     return datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
 
 
-def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
+def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
     """FILLS ENTER THE LEDGER AS THEY ARRIVE: between cycles, every running IBKR book asks its broker for the
     executions not yet reported and appends them - the state follows (positions, cash, the snapshot). Decisions, the reconcile and
-    the done mark stay at the cycle, which then finds nothing new to settle. Returns {book: fills appended}."""
+    the done mark stay at the cycle, which then finds nothing new to settle. A MIRROR (2026-09-29) settles the same way from the
+    day's minutes so far - its fills enter as the minute that made them arrives; it needs no session (gw=False leaves only the
+    IBKR books waiting). Returns {book: fills appended}."""
     t = t or exchange_today()
     broker_of = broker_of or (lambda bk: make_broker(bk, brokers, root))
     out = {}
     for book in books_:
-        if book.mode not in ("ibkr-paper", "ibkr-live"):
+        if B.is_mirror(book):
+            try:
+                st = L.replay(book.name, book.capital, L.read(root, book.name))
+                if st.status == "removed" or (st.last_t is not None and t <= st.last_t):
+                    continue                                          # the day is settled already (the cycle ran), or the book is gone
+                n = 0
+                for f in broker_of(book).settle(t, lambda tk: None, final=False):
+                    L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
+                    log("[%s %s] fill %s %d %s @ %.4f (%s) - as the minute came" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1
+                if n:
+                    L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
+                out[book.name] = n
+            except Exception as ex:
+                log("[%s] intraday: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+            continue
+        if book.mode not in ("ibkr-paper", "ibkr-live") or not gw:
             continue
         try:
             st = L.replay(book.name, book.capital, L.read(root, book.name))
@@ -505,10 +550,11 @@ def one_round(books_, brokers, root, seen, ready=gateway_ready, log=say):
         if words.get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
             seen = t                                              # an IBKR book skipped for the gateway is tried again next round
         mark_round("cycle", t, words)
-    elif gw:
-        mark_round("intraday", seen, intraday(books_, brokers, root, log=log))   # between cycles: the IBKR books' executions into the ledger as they arrive, then the reconcile - each book's word in the marker
     else:
-        mark_round("gateway not ready", seen, {"gateway": "not ready - the account round and the IBKR books wait"})
+        words = intraday(books_, brokers, root, log=log, gw=gw)       # between cycles: the IBKR books' executions into the ledger as they arrive, then the reconcile; the mirrors' fills from the day's minutes - each book's word in the marker
+        if not gw:
+            words["gateway"] = "not ready - the account round and the IBKR books wait"
+        mark_round("intraday" if gw else "gateway not ready", seen, words)
     return seen
 
 
@@ -558,7 +604,7 @@ def replay_from(books_, root, start, log=say):
         names = book.list.get("names") or []
         dates = sorted({b["date"] for tk in names for b in _c.candles(tk, "1D") if b["date"] >= start and not b.get("forming")})
         for t in dates:
-            cycle(book, t, make_broker(book, brokers, root), real_bars_of, root, log=log)
+            cycle(book, t, make_broker(book, brokers, root, minutes=False), real_bars_of, root, log=log)   # the replay: the daily bar for every sim, a mirror's included (the backtest's model is its history)
     return brokers
 
 
@@ -821,16 +867,17 @@ def _selftest():
     calls = {"account": 0, "intraday": 0}
     _ar, _id, _ld, _st = account_round, intraday, latest_date, _paths.STATE
     globals()["account_round"] = lambda *a, **k: calls.__setitem__("account", calls["account"] + 1)
-    globals()["intraday"] = lambda *a, **k: calls.__setitem__("intraday", calls["intraday"] + 1) or {}
+    gws = []
+    globals()["intraday"] = lambda *a, **k: (calls.__setitem__("intraday", calls["intraday"] + 1), gws.append(k.get("gw"))) and {}
     globals()["latest_date"] = lambda b: "2026-09-25"
     _paths.STATE = rootG
     try:
         seenG = one_round([bg, bi], {}, str(rootG), "2026-09-25", ready=lambda bks: False, log=lambda m: None)
         mk = json.loads((rootG / "state" / "round.json").read_text(encoding="utf-8"))
-        chk("the gateway not ready: the account round and the intraday are not asked (no 401 to say), the marker says the gateway is what the round waits for", calls == {"account": 0, "intraday": 0} and mk["phase"] == "gateway not ready" and seenG == "2026-09-25", str(calls) + str(mk))
+        chk("the gateway not ready: the account round is not asked; the intraday round runs for the mirrors only (gw=False - the IBKR books wait, no 401 to say); the marker says the gateway is what the round waits for", calls == {"account": 0, "intraday": 1} and gws == [False] and mk["phase"] == "gateway not ready" and "gateway" in mk["books"], str(calls) + str(gws) + str(mk))
         seenG = one_round([bg, bi], {}, str(rootG), "2026-09-25", ready=lambda bks: True, log=lambda m: None)
         mk = json.loads((rootG / "state" / "round.json").read_text(encoding="utf-8"))
-        chk("the gateway ready: the account round, then the intraday (no new date), the marker's phase intraday", calls == {"account": 1, "intraday": 1} and mk["phase"] == "intraday", str(calls) + str(mk))
+        chk("the gateway ready: the account round, then the intraday for everyone (no new date), the marker's phase intraday", calls == {"account": 1, "intraday": 2} and gws == [False, True] and mk["phase"] == "intraday", str(calls) + str(gws) + str(mk))
     finally:
         globals()["account_round"] = _ar; globals()["intraday"] = _id; globals()["latest_date"] = _ld; _paths.STATE = _st
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
@@ -855,6 +902,38 @@ def _selftest():
     said = []
     out6 = intraday([ibk], {}, root6, t="2026-09-25", broker_of=lambda bk: _NotReady(), log=said.append)
     chk("a session problem inside the round: said as the session's, no trouble file, nothing appended", out6 == {} and not (Path(root6) / ibk.name / "trouble.json").exists() and len(said) == 1 and "broker session" in said[0], said)
+    # THE MIRROR IN THE ROUND (2026-09-29)
+    rootM = tempfile.mkdtemp(prefix="orchard-trader-")
+    bpm = B.validate({"name": "mp", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    mm = B.mirror_of(bpm)
+    entryM = B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="mp.mirror_T_20260925_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}])
+    L.append(rootM, mm.name, {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(entryM)]})
+    L.append(rootM, mm.name, {"t": "2026-09-25", "kind": "done"})
+    DM = "2026-09-28"
+    def mrow(hhmm, o, h, l, c):
+        return {"at": "20260928-%s:00" % hhmm, "o": o, "h": h, "l": l, "c": c}
+    dayM = [mrow("09:30", 99.0, 99.5, 98.8, 99.2), mrow("09:31", 99.3, 100.4, 99.1, 100.2), mrow("09:32", 100.1, 100.6, 99.8, 100.3), mrow("09:33", 100.2, 100.3, 97.5, 97.9), mrow("09:34", 97.8, 98.9, 97.6, 98.7)]
+    cutM = [3]; brokersM = {}
+    def boM(bk):
+        if bk.name not in brokersM:
+            recs = L.read(rootM, bk.name)
+            brokersM[bk.name] = Sim.from_ledger(L.replay(bk.name, bk.capital, recs), next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), None), costs=bk.costs,
+                                                minutes_of=lambda tk, t: dayM[:cutM[0]], fills_today=[r for r in recs if r["kind"] == "fill" and r["t"] == DM], t=DM)
+        return brokersM[bk.name]
+    saidM = []
+    o1 = intraday([bpm, mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append, gw=False)
+    recsM = L.read(rootM, mm.name)
+    chk("the mirror settles in the intraday round without a session (the paper book waits): the buy that the minutes reached enters its ledger, stamped with the minute, the snapshot written; the paper book untouched",
+        o1 == {mm.name: 1} and [(r["side"], r["price"], r["at"]) for r in recsM if r["kind"] == "fill"] == [("BUY", 100.0, "20260928-09:31:00")] and (Path(rootM) / mm.name / "state.json").exists() and not L.read(rootM, bpm.name), str((o1, saidM[-2:])))
+    cutM[0] = 5
+    o2 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
+    chk("two minutes later: the trail's exit enters, once; nothing fills twice", o2 == {mm.name: 1} and [(r["side"], r["price"], r["why"]) for r in L.read(rootM, mm.name) if r["kind"] == "fill"] == [("BUY", 100.0, "turn"), ("SELL", 98.0, "trail")], str(o2))
+    o3 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
+    chk("the same minutes again: nothing new", o3 == {mm.name: 0})
+    brokersM.clear()                                                   # a restart mid-session: the sim rebuilt from the ledger resumes after the last fill recorded today
+    o4 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
+    chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 2)
+    chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -876,7 +955,7 @@ if __name__ == "__main__":
         print("live orders", [(o.ticker, o.side, o.type, o.level, o.qty, o.coid) for o in b.resting()])
         print("SPHB conid", b.conid("SPHB"))
         sys.exit(0)
-    books_ = B.load(str(BOOKS_DIR)) if BOOKS_DIR.exists() else []
+    books_ = B.with_mirrors(B.load(str(BOOKS_DIR))) if BOOKS_DIR.exists() else []   # every IBKR book with its mirror (2026-09-29): a sim is never added on its own
     if not books_:
         print("no books under", BOOKS_DIR); sys.exit(0)
     cap = {}                                                      # SEVERAL BOOKS ON ONE ACCOUNT (2026-09-28): allowed since the adapter attributes by book; their capital must fit the account's
