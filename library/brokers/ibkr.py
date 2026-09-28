@@ -267,6 +267,21 @@ class Ibkr(Broker):
                     continue
                 raise
 
+    def cancel_orders(self, coids):
+        """These live orders of ours, by client id (the reconcile's extras, 2026-09-29): cancelled one by one; one gone by the time
+        we ask (filled, cancelled, inactive) is not an error."""
+        c = self.client(); want = set(coids)
+        for r in self._live():
+            coid = str(r.get("order_ref") or r.get("orderRef") or "")
+            if coid not in want or (r.get("status") or "").lower() in ("filled", "cancelled") or r.get("orderId") is None:
+                continue
+            try:
+                c.cancel_order(str(r["orderId"]), self.account)
+            except Exception as ex:
+                if "filled or canceled" in str(ex) or "is inactive" in str(ex):
+                    continue
+                raise
+
     # ---- what happened -----------------------------------------------------------------------------------------------------
     def executions(self, days=3):
         """Every execution IBKR lists for the last `days`, reported or not, as plain facts: {id, coid, t, ticker, side, price, qty, why, fee}.
@@ -518,6 +533,9 @@ def _selftest():
         {"execution_id": "x4", "order_ref": "alpha_KLAC_20260928_turn", "trade_time": "20260928-14:00:03", "side": "B", "symbol": "KLAC", "price": "185.0", "size": "10", "commission": "1"},
         {"execution_id": "x5", "order_ref": "alpha_KLAC_20260928_turn_c0_trail", "trade_time": "20260928-14:00:07", "side": "S", "symbol": "KLAC", "price": "184.0", "size": "10", "commission": "1"}]
     f3 = ba.settle("2026-09-28", None)
+    fake2.orders_rows.append({"orderId": 777, "order_ref": "alpha_SPHB_20260924a6_reentry_c0_trail", "ticker": "SPHB", "side": "SELL", "orderType": "Stop", "price": 150.72, "remainingQuantity": 10, "status": "PreSubmitted"})
+    ba.cancel_orders(["alpha_SPHB_20260924a6_reentry_c0_trail", "alpha_SPHB_never_there"])
+    chk("cancel by client id: the named live order is cancelled, one that is not there is no error, the other orders stay", "777" in fake2.cancelled and not any(str(r["orderId"]) == "777" for r in fake2.orders_rows) and any(r["order_ref"] == "alpha_SPHB_20260928_turn" for r in fake2.orders_rows), str(fake2.cancelled))
     chk("a market order is placed as MKT for the day, no children", (lambda rq: rq[0].order_type == "MKT" and rq[0].tif == "DAY" and len(rq) == 1)(ba._requests(Order(ticker="SPHB", side="BUY", type="MKT", level=None, qty=657, why="flatten", coid="account_SPHB_20260928_flatten"))))
     chk("the executions list carries each execution's time", all(e.get("at", "").startswith("20260928-") for e in ba.executions()) and len(ba.executions()) >= 1, str([e.get("at") for e in ba.executions()]))
     chk("executions come out in the order they happened, whatever order IBKR lists them, and each carries its time",

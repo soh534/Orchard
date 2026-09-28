@@ -128,6 +128,8 @@ def replay(name, capital, records):
             st.last_t = r["t"]
         elif k == "orders":
             pass
+        elif k == "sync":
+            pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:
             raise ValueError("ledger %s: record kind %r" % (name, k))
     return st
