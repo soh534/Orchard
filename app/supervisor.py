@@ -14,7 +14,10 @@ Five duties, nothing else:
   children  the app server (serve.py --worker on 8770) and the trader (trader.py --loop), each restarted when it exits: at once
             when it exits 3 ("code changed - respawn me", said at the child's own safe moment: the server when no write is in
             flight, the trader between cycles), after 5 s on a crash, and after a 10-minute pause when it crashes four times in
-            a minute (the pause ends early when a pull lands). A child never restarts itself. Every child's output goes to a
+            a minute (the pause ends early when a pull lands). A child never restarts itself. THE SUPERVISOR IS KEPT TOO (2026-09-29):
+            launch.bat is a loop that starts it again when it exits 3 - which it does by itself when a landed pull changed
+            app/supervisor.py, and when POST /restart is asked (the page's button, or curl from the laptop); Ctrl-C and --stop
+            leave the stop flag so the loop ends. Its children stop and start with it. Every child's output goes to a
             rolling log under .local/logs/. A server or trader started OUTSIDE the supervisor is never fought: the port or the
             process list says so, the status says "close it", and the child waits.
   status    http://<machine>:8700/ - a page; /status.json for the app and for a laptop's session; /log/<name>?n=200 for any log.
@@ -589,6 +592,7 @@ class Supervisor:
         self.gateway = None
         self.books = []
         self.own_hash = self._own_hash()
+        self.reload = None                            # why this supervisor is about to exit 3 for the keeper (its own file changed after a landed pull; a /restart asked)
         self.http = None
 
     @staticmethod
@@ -670,6 +674,8 @@ class Supervisor:
         if now - self.gw_last >= 15.0:
             self.gw_last = now
             self._side_facts()
+        if not self.reload and not self.code_busy and self._own_hash() != self.own_hash:   # MY OWN FILE CHANGED (a landed pull): the keeper brings me back on it
+            self.reload = "app/supervisor.py changed since I started (the pull landed)"
         active = self.active_events()
         for k, text in active.items():
             if not any(e["key"] == k for e in self.events[-50:]):
@@ -734,6 +740,15 @@ class Supervisor:
                 else:
                     self._send("not found", code=404)
 
+            def do_POST(self):
+                u = urllib.parse.urlparse(self.path)
+                if u.path == "/restart":                       # asked from the page or the laptop: exit 3 at the next tick, the keeper starts the new one
+                    sup.reload = "restart asked by %s" % self.client_address[0]
+                    sup.log.write("supervisor: " + sup.reload)
+                    self._send(json.dumps({"ok": True, "restarting": True}), "application/json")
+                else:
+                    self._send("not found", code=404)
+
         self.http = ThreadingHTTPServer(("", self.port), H)
         self.http.daemon_threads = True
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
@@ -762,7 +777,7 @@ pre{background:#0b0e12;border:1px solid #232a33;border-radius:6px;padding:8px;ma
 .tabs button{background:#20242b;color:#d7dce2;border:1px solid #313842;border-radius:4px;padding:2px 8px;margin:0 4px 6px 0;cursor:pointer;font:inherit}.tabs button.on{border-color:#7ad1ff;color:#7ad1ff}
 small{color:#566070}
 </style></head><body><main>
-<h1><b>Orchard supervisor</b> <span id="hd" class="k"></span></h1>
+<h1><b>Orchard supervisor</b> <span id="hd" class="k"></span> <button id="rs" style="float:right;font:12px Segoe UI;background:#1b1f25;color:#9aa3ad;border:1px solid #2a3038;border-radius:3px;padding:2px 8px;cursor:pointer" title="the supervisor exits and the keeper (launch.bat) starts it again on the code it has; its children restart with it">restart</button></h1>
 <div class="grid">
 <div class="card"><h2 style="margin-top:0">code</h2><div id="code"></div></div>
 <div class="card"><h2 style="margin-top:0">gateway and books</h2><div id="side"></div></div>
@@ -798,6 +813,7 @@ function render(d) {
   Array.from(tabs.children).forEach(b => b.classList.toggle("on", b.textContent === cur));
 }
 function pick() { fetch("/log/" + cur + "?n=120").then(r => r.text()).then(t => { const el = document.getElementById("log"); el.textContent = t || "(empty)"; el.scrollTop = el.scrollHeight; }); }
+document.getElementById("rs").onclick = () => { if (confirm("restart the supervisor and its children?")) { fetch("/restart", { method: "POST" }); } };
 function poll() { fetch("/status.json").then(r => r.json()).then(d => { render(d); pick(); }).catch(() => { document.getElementById("hd").textContent = "not answering"; }); }
 poll(); setInterval(poll, 5000);
 </script></body></html>"""
@@ -843,6 +859,7 @@ def stop():
         print("no supervisor pid file at", pidf); return
     if not pid_alive(pid):
         print("the supervisor (pid %d) is not running" % pid); return
+    (sup_dir() / "stop").write_text("stop asked %s" % time.strftime("%Y-%m-%d %H:%M:%S"))   # the keeper's sign to end its loop
     subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
     print("stopped the supervisor (pid %d) and its children" % pid)
 
@@ -866,14 +883,21 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
     sup.log.write(line)
     if sys.stdout is not None:                                          # under pythonw there is no console at all
         print(line, flush=True)
+    code = 0
     try:
         while True:
             sup.tick()
+            if sup.reload:
+                sup.log.write("supervisor: %s - exiting %d for the keeper to start me again" % (sup.reload, RELOAD_EXIT))
+                code = RELOAD_EXIT
+                break
             time.sleep(2.0)
     except KeyboardInterrupt:
         sup.log.write("stopping (Ctrl-C)")
+        (sup_dir() / "stop").write_text("Ctrl-C %s" % time.strftime("%Y-%m-%d %H:%M:%S"))   # a person at the console: the keeper ends its loop
     finally:
         sup.shutdown()
+    sys.exit(code)
 
 
 # ---- rigs ---------------------------------------------------------------------------------------------------------------------------
@@ -1014,6 +1038,13 @@ def _selftest():
     sup.log.write("the last line")
     txt = urllib.request.urlopen("http://127.0.0.1:%d/log/supervisor?n=1" % port, timeout=5).read().decode("utf-8")
     check("/log/<name>?n=1 is the log's last line", txt.endswith("the last line"), txt)
+    rq = urllib.request.Request("http://127.0.0.1:%d/restart" % port, method="POST")
+    ans = json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
+    check("POST /restart marks the supervisor for the keeper: it will exit 3 at the next tick", ans.get("restarting") is True and sup.reload and "restart asked" in sup.reload, sup.reload)
+    sup.reload = None; sup.own_hash = "not-my-file-any-more"
+    sup.tick()
+    check("a supervisor whose own file changed marks itself for the keeper", sup.reload and "changed since I started" in sup.reload, sup.reload)
+    sup.reload = None; sup.own_hash = sup._own_hash()
     page = urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=5).read().decode("utf-8")
     check("the page is served", "Orchard supervisor" in page)
     try:
