@@ -187,25 +187,11 @@ def _books_view():
                 if tk not in closes:
                     closes[tk] = {b["date"]: b["c"] for b in _c.candles(tk, "1D") if not b.get("forming") and b.get("c") is not None}
                 return closes[tk].get(t)
-            cash = float(bk.capital); pos = {}; curve = []
-            for r in recs:                                        # the equity by completed date: cash + every position at that day's close
-                if r["kind"] == "fill":
-                    q, px = int(r["qty"]), float(r["price"])
-                    q0, p0 = pos.get(r["ticker"], (0, 0.0))
-                    cash -= float(r.get("fee") or 0.0)                  # the fee leaves the cash (the ledger's rule)
-                    if r["side"] == "BUY":                                  # pieces of one order add up (the ledger's rule, 2026-09-25)
-                        pos[r["ticker"]] = (q0 + q, (q0 * p0 + q * px) / (q0 + q)); cash -= q * px
-                    else:
-                        cash += q * px
-                        if q0 - q > 0:
-                            pos[r["ticker"]] = (q0 - q, p0)
-                        else:
-                            pos.pop(r["ticker"], None)
-                elif r["kind"] == "fee":
-                    cash -= float(r.get("fee") or 0.0)
-                elif r["kind"] == "done":
-                    eq = cash + sum(q * (close_on(tk, r["t"]) or px) for tk, (q, px) in pos.items())
-                    curve.append([r["t"], round(eq, 2)])
+            curve = []
+            for k, r in enumerate(recs):                          # THE EQUITY BY COMPLETED DATE (2026-09-29): the ledger's own replay up to each done record - it knows a short, a fee learned later, a capital move; a hand-rolled loop here did not (sphb_paper showed 198,006 at the last close after the double sell)
+                if r["kind"] == "done":
+                    sk = L.replay(bk.name, bk.capital, recs[:k + 1])
+                    curve.append([r["t"], round(sk.cash + sum(p.qty * (close_on(tk, r["t"]) or p.entry) for tk, p in sk.positions.items()), 2)])
             marks = {tk: (close_on(tk, st.last_t) if st.last_t else None) for tk in st.positions}
             equity = curve[-1][1] if curve else st.cash + sum(p.qty * (marks.get(tk) or p.entry) for tk, p in st.positions.items())   # AT THE LAST CLOSE = the equity at the last completed date (a position opened today has no close yet - marking it at yesterday's close made a number that never existed, 2026-09-26)
             last_orders = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
