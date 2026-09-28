@@ -298,9 +298,10 @@ class Ibkr(Broker):
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else t
             side = "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL"
             new.append(Fill(t=day, ticker=str(r.get("symbol") or r.get("ticker") or ""), side=side, price=float(r.get("price") or 0), qty=int(float(r.get("size") or 0)), why=_why(coid), coid=coid,
-                            fee=abs(float(r.get("commission") or 0))))                 # THE FEE, as IBKR reports it per execution (2026-09-26)
+                            fee=abs(float(r.get("commission") or 0)), at=str(r.get("trade_time") or r.get("tradeTime") or "")))   # THE FEE, as IBKR reports it per execution (2026-09-26); THE TIME it stamps
             self.mem["seen"].append(ex)
         self.mem["seen"] = self.mem["seen"][-2000:]; self._save()
+        new.sort(key=lambda f: f.at)                              # IN TIME ORDER (2026-09-28): IBKR's list is not chronological - KLAC's sell came before its buy - and the ledger takes fills in the order they happened
         for f in new:
             self.by_t.setdefault(f.t, []).append(f)
         return [f for f in new if f.t == t]
@@ -509,6 +510,13 @@ def _selftest():
         and [f.coid for f in ba.settle("2026-09-28", None)] == ["alpha_SPHB_20260928_turn"] and [f.coid for f in bb.settle("2026-09-28", None)] == ["beta_SPHB_20260928_turn"]
         and [e["id"] for e in ba.executions()] == ["x1"] and [o["coid"] for o in bb.view()["orders"]] == ["beta_SPHB_20260928_turn"])
     chk("each book's memory is its own file", st_a.exists() and st_b.exists() and ba.mem["seen"] == ["x1"] and bb.mem["seen"] == ["x2"])
+    fake2.trade_rows = fake2.trade_rows + [                                                     # IBKR lists the sell first: the fills come out in the order they happened
+        {"execution_id": "x3", "order_ref": "alpha_SPHB_20260928_turn_c0_trail", "trade_time": "20260928-14:00:09", "side": "S", "symbol": "SPHB", "price": "149.0", "size": "10", "commission": "1"},
+        {"execution_id": "x4", "order_ref": "alpha_KLAC_20260928_turn", "trade_time": "20260928-14:00:03", "side": "B", "symbol": "KLAC", "price": "185.0", "size": "10", "commission": "1"},
+        {"execution_id": "x5", "order_ref": "alpha_KLAC_20260928_turn_c0_trail", "trade_time": "20260928-14:00:07", "side": "S", "symbol": "KLAC", "price": "184.0", "size": "10", "commission": "1"}]
+    f3 = ba.settle("2026-09-28", None)
+    chk("executions come out in the order they happened, whatever order IBKR lists them, and each carries its time",
+        [(f.ticker, f.side, f.at) for f in f3] == [("KLAC", "BUY", "20260928-14:00:03"), ("KLAC", "SELL", "20260928-14:00:07"), ("SPHB", "SELL", "20260928-14:00:09")], str([(f.ticker, f.side, f.at) for f in f3]))
     chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
