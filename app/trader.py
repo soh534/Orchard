@@ -39,6 +39,7 @@ import ledger as L
 import indicators as I
 import readers as _rd
 import account as A
+import reconcile as R
 from brokers.sim import Sim
 import picks
 
@@ -278,6 +279,14 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
             if n:
                 L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
             out[book.name] = n
+            if hasattr(broker_of(book), "resting"):                # THE RECONCILE ROUND (2026-09-29): after the fills, the orders and the positions against the broker
+                try:
+                    word = reconcile_book(book, broker_of(book), root, t, others_holdings(books_, root, book), log)
+                    if word and word != "in sync":
+                        out[book.name + ":sync"] = word
+                except Waiting as w:
+                    log("[%s] waits: %s" % (book.name, w))
+                    out[book.name + ":sync"] = "waiting"
         except Exception as ex:
             log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
             trouble(root, book.name, "intraday: %s: %s" % (type(ex).__name__, str(ex)[:400]))
@@ -292,11 +301,12 @@ def fees_learned(root, book, broker, log=say):
         return 0
     recs = L.read(root, book.name)
     have = {r.get("exec") for r in recs if r["kind"] == "fee"}
-    bare = [r for r in recs if r["kind"] == "fill" and "fee" not in r]
+    keyed = {(r.get("coid"), r.get("side"), int(r.get("qty") or 0), round(float(r.get("price") or 0), 6)) for r in recs if r["kind"] == "fee"}   # a fee record answers its fill by client id, side, quantity and price - with or without an execution id
+    bare = [r for r in recs if r["kind"] == "fill" and "fee" not in r and (r.get("coid"), r["side"], int(r["qty"]), round(float(r["price"]), 6)) not in keyed]
     if not bare:
         return 0
     n = 0
-    exs = broker.executions(7)
+    exs = broker.executions(3)                                        # THE BROKER'S REACH (2026-09-29): its execution list answers three days back; asked for seven it answered nothing
     for e in exs:
         if e["id"] in have or not e["fee"]:
             continue
@@ -306,6 +316,17 @@ def fees_learned(root, book, broker, log=say):
         bare.remove(hit)
         L.append(root, book.name, {"t": e["t"], "kind": "fee", "exec": e["id"], "coid": e["coid"], "ticker": e["ticker"], "side": e["side"], "qty": e["qty"], "price": e["price"], "fee": e["fee"]})
         log("[%s %s] fee $%.2f learned for %s %d %s @ %.4f" % (book.name, e["t"], e["fee"], e["side"], e["qty"], e["ticker"], e["price"])); n += 1
+    import datetime as _dt
+    today = exchange_today()
+    for r in list(bare):                                              # A FILL BEYOND THE BROKER'S REACH (2026-09-29): its fee will never be listed - recorded once as unknown, so the round is quiet after
+        try:
+            age = (_dt.date.fromisoformat(today) - _dt.date.fromisoformat(r["t"])).days
+        except Exception:
+            age = 0
+        if age > 3:
+            bare.remove(r)
+            L.append(root, book.name, {"t": today, "kind": "fee", "exec": None, "coid": r.get("coid"), "ticker": r["ticker"], "side": r["side"], "qty": int(r["qty"]), "price": float(r["price"]), "fee": None, "note": "no execution listed by the broker within its three-day reach"})
+            log("[%s] fee unknown for %s %d %s @ %.4f on %s: beyond the broker's reach - recorded once" % (book.name, r["side"], int(r["qty"]), r["ticker"], float(r["price"]), r["t"])); n += 1
     if not n:                                                         # THE LOOP SAYS WHY IT DID NOTHING (once per situation): bare fills remain and no execution matched
         msg = "[%s] fees: %d fill records without a fee; IBKR lists %d executions, %d with a commission%s" % (book.name, len(bare), len(exs), sum(1 for e in exs if e["fee"]),
               ("; IBKR's execution fields: " + ", ".join(exs[0].get("fields", []))) if exs and not any(e["fee"] for e in exs) else "")
@@ -317,15 +338,81 @@ def fees_learned(root, book, broker, log=say):
 _FEES_SAID = {}
 
 
+class Waiting(Exception):
+    """A book that cannot act this round for a reason that is not its own (an account-mate's ledger cannot be replayed, so the account's
+    positions cannot be attributed): said each round, never a halt - there is nothing to resume."""
+
+
 def others_holdings(books_, root, book):
-    """What the OTHER IBKR books on the same account hold, {ticker: qty}, from their ledgers - the account's position less this is the book's."""
+    """What the OTHER IBKR books on the same account hold, {ticker: qty}, from their ledgers - the account's position less this is the
+    book's. A mate whose ledger cannot be replayed raises Waiting: this book waits, said, until the mate is whole (2026-09-29)."""
     out = {}
     for b in books_:
         if b.name == book.name or b.mode != book.mode or b.mode not in ("ibkr-paper", "ibkr-live"):
             continue
-        for tk, p in L.replay(b.name, b.capital, L.read(root, b.name)).positions.items():
+        try:
+            st = L.replay(b.name, b.capital, L.read(root, b.name))
+        except Exception as ex:
+            raise Waiting("%s: its ledger cannot be replayed (%s: %s) - the account's positions cannot be attributed" % (b.name, type(ex).__name__, str(ex)[:160]))
+        for tk, p in st.positions.items():
             out[tk] = out.get(tk, 0) + p.qty
     return out
+
+
+_MISMATCH = {}                                                    # book -> rounds in a row its positions disagreed with the broker's
+
+
+def reconcile_book(book, broker, root, t, others, log=say):
+    """THE RECONCILE ROUND (2026-09-29: Orchard in full sync with the broker), for one running IBKR book after its fills
+    are settled: the resting orders at the broker against the intent (the last orders record) - extras cancelled, a name's whole set
+    re-placed when one of its orders is missing or drifted, the deed a sync record, the broker read back next round; the positions
+    against the ledger less the account-mates' - a disagreement said the first round (the executions feed lags the positions by
+    minutes) and a halt the second; a short halted at once with its flatten queued for the account layer. Returns a word."""
+    recs = L.read(root, book.name)
+    st = L.replay(book.name, book.capital, recs)
+    if st.status != "running":
+        return None                                               # not running: nothing to reconcile (a halted book is the account layer's until resumed)
+    held = {tk: p.qty for tk, p in st.positions.items()}
+    short = sorted(tk for tk, q in held.items() if q < 0)
+    if short:
+        aroot = A.root_of(root)
+        for tk in short:
+            queued = any(c.get("cmd") == "flatten" and c.get("book") == book.name and c.get("ticker") == tk for c in A.new_commands(aroot))
+            done_ = any(r["kind"] == "flatten" and r.get("book") == book.name and r.get("ticker") == tk and r["t"] == t and r.get("qty") for r in A.read(aroot))
+            if not queued and not done_:
+                aroot.mkdir(parents=True, exist_ok=True)
+                with open(aroot / "commands.jsonl", "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"cmd": "flatten", "book": book.name, "ticker": tk}) + "\n")
+                log("[%s %s] a short of %d %s: its flatten queued for the account layer" % (book.name, t, -held[tk], tk))
+        return halt_book(root, book, t, "a short of %s: a long-only book cannot hold it - flattened by the account layer, resume when flat" % ", ".join("%d %s" % (-held[tk], tk) for tk in short), log)
+    intent = next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), [])
+    filled = {}
+    for r in recs:
+        if r["kind"] == "fill" and r.get("coid"):
+            filled[r["coid"]] = filled.get(r["coid"], 0) + int(r["qty"])
+    live = broker.resting()
+    d = R.orders_diff(R.expected(intent), live, filled, held)
+    deed = {}
+    if d["extra"]:
+        broker.cancel_orders(d["extra"]); deed["cancelled"] = d["extra"]
+    redo = sorted({c.split("_")[1] for c in d["missing"] + d["drifted"] if len(c.split("_")) >= 2})
+    if redo:
+        broker.place(t, [B.Order(**od) for od in intent if od["ticker"] in redo])   # the name's whole set again: the set placed last is the whole truth
+        deed["replaced"] = redo; deed["missing"] = d["missing"]; deed["drifted"] = d["drifted"]
+    if deed:
+        L.append(root, book.name, {"t": t, "kind": "sync", **deed})
+        log("[%s %s] sync: %s" % (book.name, t, json.dumps(deed)))
+    theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}
+    pd = R.positions_diff(held, {tk: q for tk, q in theirs.items() if q})
+    if pd:
+        n = _MISMATCH.get(book.name, 0) + 1; _MISMATCH[book.name] = n
+        if n >= 2:
+            _MISMATCH.pop(book.name, None)
+            return halt_book(root, book, t, "positions disagree two rounds running: (ledger, broker) %s" % pd, log)
+        log("[%s %s] positions differ this round: %s (the executions feed lags the positions by minutes; halted if still so next round)" % (book.name, t, pd))
+        return "positions differ"
+    _MISMATCH.pop(book.name, None)
+    return "synced" if deed else "in sync"
 
 
 def trouble(root, name, reason=None):
@@ -396,6 +483,8 @@ def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
             log("[%s] no bars at all" % book.name); continue
         try:
             out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, log=log, others=others_holdings(books_, root, book))
+        except Waiting as w:                                          # an account-mate's trouble: this book waits, said, no halt
+            out[book.name] = "waiting"; log("[%s %s] waits: %s" % (book.name, tt, w)); continue
         except Exception as ex:                                       # this book's failure, this book's halt: the next book runs
             out[book.name] = halt_book(root, book, tt, "%s: %s" % (type(ex).__name__, str(ex)[:400]), log)
             continue
@@ -588,6 +677,74 @@ def _selftest():
     recs9 = L.read(root9, "cp"); st9 = L.replay("cp", 10000, recs9); last9 = next(r for r in reversed(recs9) if r["kind"] == "orders")
     chk("the capital command: a capital record (the cash up by 10,000, the allocation 20,000) and a resize buy of 300 at the open (20,000 / 1 slot / 50 = 400 against 100 held)",
         st9.capital == 20000.0 and abs(st9.cash - 15000.0) < 1e-6 and any(o["ticker"] == "Y" and o["side"] == "BUY" and o["type"] == "MOO" and o["why"] == "resize" and o["qty"] == 300 for o in last9["orders"]), (st9.capital, st9.cash, str(last9["orders"])[:200]))
+    # THE RECONCILE ROUND (2026-09-29): a fake broker that says what rests and what is held, and remembers what it was told to do
+    class _FakeBroker:
+        def __init__(self): self.live = []; self.pos = {}; self.cancelled = []; self.placed = []; self.fills = []; self.exs = []
+        def resting(self): return list(self.live)
+        def cancel_orders(self, coids): self.cancelled += list(coids); self.live = [o for o in self.live if o.coid not in set(coids)]
+        def place(self, t, orders):
+            self.placed.append((t, [o.coid for o in orders])); tks = {o.ticker for o in orders}
+            self.live = [o for o in self.live if o.ticker not in tks] + [B.Order(ticker=r["ticker"], side=r["side"], type=r["type"], level=r["level"], qty=r["qty"], why="", coid=r["coid"]) for r in R.expected([B.to_dict(o) for o in orders])]
+        def positions(self): return {tk: (q, 0.0) for tk, q in self.pos.items()}
+        def settle(self, t, bar_of): out, self.fills = self.fills, []; return out
+        def executions(self, days=3): return list(self.exs)
+    rootR = Path(tempfile.mkdtemp(prefix="orchard-reconcile-"))
+    br = B.validate({"name": "rc", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB", "HOOD"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootR, "rc", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.52, "qty": 657, "why": "reentry", "coid": "rc_SPHB_20260924a6_reentry", "fee": 3.29})
+    intentR = [{"ticker": "HOOD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "pct": None, "floor": None, "coid": "rc_HOOD_20260925_reentry", "children": [{"type": "TRAIL", "pct": 0.02, "floor": 123.0, "why": "trail", "qty": 16}, {"type": "STP", "level": 113.63, "why": "swing-end", "qty": 16}]},
+               {"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "pct": 0.0094, "floor": None, "coid": "rc_SPHB_20260925_trail", "children": []},
+               {"ticker": "SPHB", "side": "SELL", "type": "STP", "level": 147.9, "qty": 657, "why": "turn-exit", "pct": None, "floor": None, "coid": "rc_SPHB_20260925_turnexit", "children": []}]
+    L.append(rootR, "rc", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": intentR}); L.append(rootR, "rc", {"t": "2026-09-25", "kind": "done"})
+    fb = _FakeBroker(); fb.pos = {"SPHB": 657}
+    mk = lambda coid, side, typ, lvl, qty: B.Order(ticker=coid.split("_")[1], side=side, type=typ, level=lvl, qty=qty, why="", coid=coid)
+    fb.live = [mk("rc_HOOD_20260925_reentry", "BUY", "Stop", 123.0, 16), mk("rc_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), mk("rc_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16),
+               mk("rc_SPHB_20260925_trail", "SELL", "TRAILING_STOP", 150.26, 657), mk("rc_SPHB_20260925_turnexit", "SELL", "Stop", 147.9, 657),
+               mk("rc_SPHB_20260924a6_reentry_c0_trail", "SELL", "Stop", 150.72, 657), mk("rc_SPHB_20260924a6_reentry_c1_swingend", "SELL", "Stop", 147.82, 657)]
+    saidR = []
+    rr1 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    syncs = [r for r in L.read(rootR, "rc") if r["kind"] == "sync"]
+    chk("the reconcile round: the two stale children (Thursday's re-entry beside Friday's exits) are cancelled at the broker on the first round, the deed a sync record, the book running",
+        fb.cancelled == ["rc_SPHB_20260924a6_reentry_c0_trail", "rc_SPHB_20260924a6_reentry_c1_swingend"] and rr1.get("rc:sync") == "synced" and len(syncs) == 1 and syncs[0]["cancelled"] == fb.cancelled and L.replay("rc", 100000, L.read(rootR, "rc")).status == "running", str(rr1) + str(fb.cancelled))
+    rr2 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    chk("the next round: in sync, nothing done, nothing recorded", "rc:sync" not in rr2 and len([r for r in L.read(rootR, "rc") if r["kind"] == "sync"]) == 1, str(rr2))
+    fb.live = [o for o in fb.live if not o.coid.startswith("rc_HOOD")]
+    rr3 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    chk("a buy that vanished without a fill: the name's whole set is placed again (the parent with its children), the deed recorded, and the next round finds it resting",
+        fb.placed and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and any(o.coid == "rc_HOOD_20260925_reentry_c1_swingend" for o in fb.live) and rr3.get("rc:sync") == "synced" and "rc:sync" not in intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append), str(fb.placed) + str(rr3))
+    fb.pos = {"SPHB": 657, "KLAC": 5}
+    rr4 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    st4 = L.replay("rc", 100000, L.read(rootR, "rc"))
+    rr5 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    st5 = L.replay("rc", 100000, L.read(rootR, "rc"))
+    chk("positions that disagree: said the first round (the executions feed lags), halted the second with both sides named",
+        rr4.get("rc:sync") == "positions differ" and st4.status == "running" and rr5.get("rc:sync") == "halted" and st5.status == "halted" and "KLAC" in st5.reason and "(5" not in st5.reason.replace("(0, 5)", "") , str(rr4) + str(rr5) + st5.reason)
+    # a short: halted at once, its flatten queued for the account layer (once)
+    rootS = Path(tempfile.mkdtemp(prefix="orchard-short-"))
+    bs = B.validate({"name": "sh", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootS, "sh", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "sh_SPHB_20260925_trail", "fee": 5.0})
+    fs = _FakeBroker(); fs.pos = {"SPHB": -657}
+    rs1 = intraday([bs], {}, rootS, t="2026-09-28", broker_of=lambda bk: fs, log=saidR.append)
+    cmds = [json.loads(x) for x in (A.root_of(rootS) / "commands.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    rs2 = intraday([bs], {}, rootS, t="2026-09-28", broker_of=lambda bk: fs, log=saidR.append)
+    cmds2 = [json.loads(x) for x in (A.root_of(rootS) / "commands.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    chk("a short in the ledger: the book halts at once, its flatten is queued for the account layer once, and a halted book is left to the account layer next round",
+        rs1.get("sh:sync") == "halted" and cmds == [{"cmd": "flatten", "book": "sh", "ticker": "SPHB"}] and L.replay("sh", 100000, L.read(rootS, "sh")).status == "halted" and cmds2 == cmds and "sh:sync" not in rs2, str(rs1) + str(cmds))
+    # an account-mate that cannot be replayed: this book waits, said, no halt
+    rootW = Path(tempfile.mkdtemp(prefix="orchard-wait-"))
+    bw = B.validate({"name": "wa", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bm = B.validate({"name": "wb", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_SPHB_x"})   # a side that is neither: a corrupt ledger
+    fw = _FakeBroker(); saidW = []
+    rw = intraday([bw, bm], {}, rootW, t="2026-09-28", broker_of=lambda bk: fw, log=saidW.append)
+    chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and (rootW / "wb" / "trouble.json").exists(), str(rw) + str(saidW[-2:]))
+    # a fee beyond the broker's reach: recorded once as unknown, the round quiet after
+    rootF = Path(tempfile.mkdtemp(prefix="orchard-fee-"))
+    bf = B.validate({"name": "fe", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootF, "fe", {"t": "2026-09-15", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "fe_SPHB_20260914_turn"})
+    ff = _FakeBroker(); saidF = []
+    n1 = fees_learned(rootF, bf, ff, log=saidF.append); n2 = fees_learned(rootF, bf, ff, log=saidF.append)
+    fees = [r for r in L.read(rootF, "fe") if r["kind"] == "fee"]
+    chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
     chk("a paused book still settles its fills between cycles (they are facts: its resting exits can fill) - the broker is asked, nothing new here", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {"ip": 2} and stub.given is True)

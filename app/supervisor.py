@@ -63,7 +63,7 @@ STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
 RELOAD_EXIT = 3                                       # a child's "code changed - respawn me" (serve.py's _RELOAD_EXIT, the trader's exit between cycles)
 GATE_SUITE = "app/suite.py --port 8795"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data (shared, the minute store locks its writes), its own state under the worktree
-GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/indicators.py", "library/swings.py", "library/readers.py", "library/candles.py --test", "library/account.py",
+GATE_RIGS = ("library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/indicators.py", "library/swings.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "library/rules.py --selftest", "library/strategy.py --selftest", "library/comove.py",
              "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
