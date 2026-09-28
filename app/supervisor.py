@@ -754,7 +754,7 @@ poll(); setInterval(poll, 5000);
 
 # ---- install, run -----------------------------------------------------------------------------------------------------------------
 def install_service():
-    """One shortcut in the user's Startup folder, minimised: launch.bat. The old trader and server shortcuts (each process
+    """One shortcut in the user's Startup folder, a normal window: launch.bat. The old trader and server shortcuts (each process
     starting itself) are removed. Idempotent, says what it wrote."""
     startup = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
     for old in ("Orchard trader", "Orchard server"):
@@ -765,7 +765,7 @@ def install_service():
     lnk = startup / "Orchard supervisor.lnk"
     bat = ROOT / "app" / "launch.bat"
     ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath = '%s'; $s.WorkingDirectory = '%s'; "
-          "$s.WindowStyle = 7; $s.Description = 'Orchard: the supervisor at logon (http://localhost:%d/)'; $s.Save()") % (lnk, bat, ROOT, PORT)
+          "$s.WindowStyle = 1; $s.Description = 'Orchard: the supervisor at logon (http://localhost:%d/)'; $s.Save()") % (lnk, bat, ROOT, PORT)
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True)
     print("Orchard supervisor ->", lnk if lnk.exists() else "FAILED: " + (r.stderr or r.stdout).strip()[:200])
 
