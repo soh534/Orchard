@@ -921,9 +921,8 @@ def prep_xover(cfg, U):
 def _reader_spec(spec):
     """True when a Signal-test spec is a swing READER (swing break / swing turn, any unit, any stop): its fills are its own."""
     try:
-        import indicators as I
-        name = str(spec or "").split(":")[0]
-        return name in I.SERIES_FN and I._swing_parse(name)["entry"] in I.SWING_ENTRIES
+        import readers as _rd
+        return _rd.is_name(str(spec or "").split(":")[0])
     except Exception:
         return False
 

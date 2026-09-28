@@ -27,6 +27,8 @@ Run the rigs: python library/rules.py --selftest
 import sys
 
 import indicators as I
+import readers as _rd
+import swings as _sw
 
 OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
 SWING_EVENTS = ("upturn", "downturn", "breakup", "breakdown")
@@ -37,20 +39,20 @@ TRADE_FACTS = ("lost", "paid")
 # ---------------------------------------------------------------- the vocabulary: what each kind of chip can say ---
 def _swing_words(spec, cands):
     """A swings chip's words: its four EVENTS as {bar: (fill price, facts)} - the very orders the swing turn and swing break
-    chips trade on (_swing_turn / _swing_break_touch over the same zigzag) - so a rule built from them can be held to those chips
+    chips trade on (swings.turn_events / swings.break_events over the same zigzag) - so a rule built from them can be held to those chips
     trade for trade. facts: delay = bars from the pivot to the bar that confirmed it (a turn) / from the broken pivot's
     confirmation to the break (a break)."""
     name, ps, _u = I.parse_spec(spec)
-    q = I._swing_parse(name)
+    q = _sw.parse(name)
     if q["entry"] != "swings":
         raise ValueError(f"a rule's swing source is a swings chip, not {spec!r}")
-    k, unit, H, L, cl, opens, hasHL = I._swing_inputs(q, ps, cands)[:7]
+    k, unit, H, L, cl, opens, hasHL = _sw.inputs(q, ps, cands)[:7]
     if k == 0:
         raise ValueError("auto k is not in the rule layer yet")
     thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
-    sw = I._swing_lines(H, L, thr)
-    traw, tfills = I._swing_turn(sw, cl, opens)
-    braw, bfills = I._swing_break_touch(sw, cl, opens, H, L)
+    sw = _sw.lines(H, L, thr)
+    traw, tfills = _sw.turn_events(sw, cl, opens)
+    braw, bfills = _sw.break_events(sw, cl, opens, H, L)
     conf = {v["conf"]: v for v in sw["piv"]}
     ev = {w: {} for w in SWING_EVENTS}
     for i, px in tfills.items():
@@ -223,7 +225,7 @@ def run(rule, cands):
                 else:
                     fills.append((i, "in", px, "entry")); cur = 1; entry = px
         pos[i] = cur
-    return {"fills": fills, "pos": pos, "rects": I._swing_rects(cl, fills)}
+    return {"fills": fills, "pos": pos, "rects": _rd.trade_rects(cl, fills)}
 
 
 # ---------------------------------------------------------------- serving a rule to the chart ---
@@ -251,7 +253,7 @@ def serve(rule, cands):
     r = run(rule, cands)
     cl = [c.get("c") for c in cands]
     marks = [{"t": f[0], "v": f[2], "dir": "up" if f[1] == "in" else "down"} for f in r["fills"]]
-    rects = I._rects_metrics(cl, r["fills"])
+    rects = _rd.rects_metrics(cl, r["fills"])
     return {"pos": r["pos"], "marks": marks, "rects": rects, "meta": {"rule": True, "trades": sum(1 for x in rects if x["why"] != "open")}}
 
 
@@ -295,13 +297,13 @@ def _selftest():
         return out
     tape = zz([1.5, 1.5, 4, 4, 1.5, 4, 2.5, 1.2, 3, 1.3, 3.5, 1.2, 4, 1.5, 1.4, 5, 1.2, 3], jag=0.02)
     for label, rule, chip in (("swing turn", turn, "swturn"), ("swing break", {"buy": [bu], "sell": [bd]}, "swbreak")):
-        a = [key(x) for x in run(rule, tape)["rects"]]; b = [key(x) for x in I._swing_family(chip, [10], tape)["rects"]]
+        a = [key(x) for x in run(rule, tape)["rects"]]; b = [key(x) for x in _rd.family(chip, [10], tape)["rects"]]
         chk("the %s chip is a sentence: the rule's trades are the chip's, trade for trade, on a jagged gapping tape (%d trades)" % (label, len(b)), a == b and len(b) >= 5, (len(a), len(b)))
     cts = [{"c": x["c"]} for x in tape]
-    a = [key(x) for x in run(turn, cts)["rects"]]; b = [key(x) for x in I._swing_family("swturn", [10], cts)["rects"]]
+    a = [key(x) for x in run(turn, cts)["rects"]]; b = [key(x) for x in _rd.family("swturn", [10], cts)["rects"]]
     chk("the same on a closes-only series (a group average): fills at the close", a == b and len(b) >= 5, (len(a), len(b)))
     a = [key(x) for x in run({"buy": [{"on": {"src": "swingscl:10b", "ev": "upturn"}}], "sell": [{"on": {"src": "swingscl:10b", "ev": "downturn"}}]}, tape)["rects"]]
-    b = [key(x) for x in I._swing_family("swturncl", [10], tape)["rects"]]
+    b = [key(x) for x in _rd.family("swturncl", [10], tape)["rects"]]
     chk("the same in the closes view over real bars (the swings chip's own cl token)", a == b and len(b) >= 5, (len(a), len(b)))
 
     # OR: two buy lines are alternatives - the position opens on whichever comes first
@@ -373,7 +375,7 @@ def _selftest():
 
     # SERVED TO THE CHART: the spec round-trips, and the served trades carry the swing chips' own numbers
     sp_ = encode(turn)
-    sv = serve(decode(sp_), tape); fam = I._swing_family("swturn", [10], tape)
+    sv = serve(decode(sp_), tape); fam = _rd.family("swturn", [10], tape)
     chk("a rule served to the chart: the spec round-trips through base64url, the served trades equal the swing turn chip's WITH their result / drawdown / worst cost, one mark per fill, the position column is the chip's",
         decode(sp_) == turn and [(x["a"], x["b"], R(x["pct"]), R(x["dd"]), R(x["cl"])) for x in sv["rects"]] == [(x["a"], x["b"], R(x["pct"]), R(x["dd"]), R(x["cl"])) for x in fam["rects"]]
         and len(sv["marks"]) == len(run(turn, tape)["fills"]) and sv["pos"] == fam["cols"]["sig"], (len(sv["rects"]), len(fam["rects"])))

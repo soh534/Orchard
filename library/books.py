@@ -3,7 +3,7 @@
 small functions, each pure, each rigged on its own:
 
   universe   (the book, a date, a names-provider)     -> the names the rule runs on today (a constant list, or a rule as of the date)
-  alpha      (the rule, one name's bars)               -> its resting orders for the next bar   (indicators.orders_after - the flagship as itself)
+  alpha      (the rule, one name's bars)               -> its resting orders for the next bar   (readers.orders_after - the flagship as itself)
   allocation (the book, its state, a buy at a level)   -> whole shares for the slot
   risk       (the book, its state, the orders)         -> the orders, or a halt
   execution                                            -> library/brokers: sim | ibkr-paper | ibkr-live (the mode)
@@ -133,8 +133,9 @@ def validate(d):
     else:
         raise ValueError("book %s: list is {names: [...]} or {rule, universe, top, window}, got %s" % (b.name, sorted(keys)))
     import indicators as I
+    import readers as _rd
     name, ps, unit = I.parse_spec(b.rule)                     # the alpha must speak it: parse, then orders_after's own refusal on a token v1 does not trade
-    I.orders_after(name, ps, [])
+    _rd.orders_after(name, ps, [])
     return b
 
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""THE SIM BROKER (mode "sim"): fills the resting orders from the next real bar by the model's own rule (indicators.fill_orders),
+"""THE SIM BROKER (mode "sim"): fills the resting orders from the next real bar by the model's own rule (readers.fill_orders),
 so the paper book inside Orchard and the backtest are one machine - the rig replays a tape through place / settle and gets the
 family's boxes. It holds what a broker holds: the resting set per ticker, the positions, the fills by date. Nothing here reads a
 file or a clock; the trader hands it the bars."""
@@ -43,7 +43,7 @@ class Sim(Broker):
     def settle(self, t, bar_of):
         """Exchange date t's bars: every ticker with resting orders (or a position) is filled by fill_orders; the quantities are
         the orders' own (a sell's = the position's)."""
-        import indicators as I
+        import readers as _rd
         out = []
         for tk in sorted(set(self.rest) | set(self.held)):
             bar = bar_of(tk)
@@ -67,7 +67,7 @@ class Sim(Broker):
             if held is None and not ords:
                 self.held.pop(tk, None); self.rest.pop(tk, None); continue
             raw = [self._plain(od) for od in ords]
-            fills, held_after = I.fill_orders(raw, bar, {"entry": held["entry"]} if held else None)
+            fills, held_after = _rd.fill_orders(raw, bar, {"entry": held["entry"]} if held else None)
             qty_buy = next((od.qty for od in ords if od.side == "BUY"), 0)
             for side, px, why in fills:
                 self.seq += 1
@@ -129,7 +129,7 @@ class Sim(Broker):
 
 def _selftest():
     import math, random
-    import indicators as I
+    import readers as _rd
     ok = True
     def chk(nm, cond, note=""):
         nonlocal ok
@@ -142,7 +142,7 @@ def _selftest():
     name, ps = "swturnwigtrailwigre", [2, 0.5]
     sim = Sim(); trades = []; opened = None
     for i in range(40, len(tape) - 1):
-        raw = I.orders_after(name, ps, tape[:i + 1])
+        raw = _rd.orders_after(name, ps, tape[:i + 1])
         ords = [Order(ticker="T", side=od["side"], type=od["type"], level=od["level"], qty=(sim.held.get("T", {}).get("qty", 0) if od["side"] == "SELL" else 10), why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=od.get("children") or []) for od in raw]
         sim.place(tape[i]["date"], ords)
         for f in sim.settle(tape[i + 1]["date"], lambda tk: tape[i + 1]):
@@ -150,7 +150,7 @@ def _selftest():
                 opened = (i + 1, f.price, f.qty)
             else:
                 trades.append((opened[0], i + 1, round(opened[1], 6), round(f.price, 6), f.qty)); opened = None
-    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), 10) for x in I._swing_family(name, ps, tape)["rects"] if x["why"] != "open" and x["a"] > 40]
+    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), 10) for x in _rd.family(name, ps, tape)["rects"] if x["why"] != "open" and x["a"] > 40]
     chk("the sim broker replayed over a 300-bar tape gives the family's boxes exactly, 10 shares a trade (%d trades)" % len(want), trades == want and len(want) >= 5,
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)))
     chk("positions and resting read back what was placed and filled; cancel empties a name",
