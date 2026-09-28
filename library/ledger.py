@@ -138,15 +138,18 @@ def schema():
     older code is known to be OLDER, not wrong - the sim SPHB book's Friday snapshot, without the capital field added on Sunday, was
     refused as a disagreement every round for twenty hours."""
     from dataclasses import fields
-    return "|".join(f.name for f in fields(BookState))
+    return "v2:" + "|".join(f.name for f in fields(BookState))   # v2 (2026-09-29): the snapshot also carries the count of records it was replayed from
 
 
-def snapshot(root, name, st):
-    """Write the state atomically beside the ledger, under the shape it has now."""
+def snapshot(root, name, st, n=None):
+    """Write the state atomically beside the ledger, under the shape it has now, with the count of records it stands on (the
+    ledger's length now, unless given)."""
     d = state_dir(root, name); tmp = d / "state.json.tmp"; dest = d / "state.json"
     from dataclasses import asdict
+    if n is None:
+        n = len(read(root, name))
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"schema": schema(), "state": asdict(st)}, f, indent=1, sort_keys=True)
+        json.dump({"schema": schema(), "n": int(n), "state": asdict(st)}, f, indent=1, sort_keys=True)
     _replace(str(tmp), str(dest))
 
 
@@ -165,7 +168,8 @@ def load_state(root, name, capital, log=None):
     disagrees is raised with the fields named, never resolved silently; a snapshot of another shape (older code wrote it) is a
     stale cache: rebuilt from the ledger, and said through `log`."""
     from dataclasses import asdict
-    st = replay(name, capital, read(root, name))
+    recs = read(root, name)
+    st = replay(name, capital, recs)
     p = Path(root) / name / "state.json"
     if p.exists():
         with open(p, encoding="utf-8") as f:
@@ -173,12 +177,21 @@ def load_state(root, name, capital, log=None):
         if not (isinstance(snap, dict) and snap.get("schema") == schema()):
             if log:
                 log("book %s: the snapshot's shape (%s) is not the code's (%s) - rebuilt from the ledger" % (name, (snap.get("schema") if isinstance(snap, dict) else None) or "no schema", schema()))
-            snapshot(root, name, st)
-        elif snap["state"] != asdict(st):
-            a, b = snap["state"], asdict(st)
-            diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
-            raise ValueError("book %s: the snapshot disagrees with the ledger's replay on %s (snapshot %s, replay %s) - stop and look"
-                             % (name, diff, {k: a.get(k) for k in diff}, {k: b.get(k) for k in diff}))
+            snapshot(root, name, st, len(recs))
+        else:
+            n = int(snap.get("n", len(recs)))
+            if n > len(recs):
+                raise ValueError("book %s: the ledger holds %d records, the snapshot was replayed from %d - records are missing - stop and look" % (name, len(recs), n))
+            seen = asdict(replay(name, capital, recs[:n]))
+            if snap["state"] != seen:                              # the records the snapshot stood on no longer replay to it: the ledger was changed under it
+                a, b = snap["state"], seen
+                diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+                raise ValueError("book %s: the snapshot disagrees with the ledger's replay of its %d records on %s (snapshot %s, replay %s) - stop and look"
+                                 % (name, n, diff, {k: a.get(k) for k in diff}, {k: b.get(k) for k in diff}))
+            if n < len(recs):                                      # the ledger grew after the snapshot (2026-09-29: fills appended while the replay was refusing them): a cache behind, not a disagreement
+                if log:
+                    log("book %s: the snapshot stood on %d of %d records - rebuilt from the ledger" % (name, n, len(recs)))
+                snapshot(root, name, st, len(recs))
     return st
 
 
@@ -221,6 +234,25 @@ def _selftest():
     json.dump({"schema": "name|cash", "state": {"name": "sphb", "cash": 1.0}}, open(p, "w", encoding="utf-8"))
     got = load_state(root, "sphb", 100000)
     chk("a snapshot under another shape's name is rebuilt too, whatever its numbers", got == st and json.load(open(p, encoding="utf-8")).get("schema") == schema())
+    n_now = len(read(root, "sphb"))
+    append(root, "sphb", {"t": "2026-09-27", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "z"})
+    said2 = []
+    got2 = load_state(root, "sphb", 100000, log=said2.append)
+    snap2 = json.load(open(p, encoding="utf-8"))
+    chk("a ledger that grew after the snapshot is a cache behind, not a disagreement: rebuilt, said, and the snapshot now stands on every record",
+        got2.positions["SPHB"].qty == 10 and len(said2) == 1 and "stood on %d of %d" % (n_now, n_now + 1) in said2[0] and snap2["n"] == n_now + 1 and snap2["state"]["positions"]["SPHB"]["qty"] == 10, str(said2))
+    s3 = json.load(open(p, encoding="utf-8")); s3["state"]["cash"] += 1; json.dump(s3, open(p, "w", encoding="utf-8"))
+    append(root, "sphb", {"t": "2026-09-28", "kind": "done"})
+    try:
+        load_state(root, "sphb", 100000); chk("a snapshot whose own records replay to something else is refused even when the ledger grew since", False)
+    except ValueError as ex:
+        chk("a snapshot whose own records replay to something else is refused even when the ledger grew since", "['cash']" in str(ex), str(ex))
+    snapshot(root, "sphb", replay("sphb", 100000, read(root, "sphb")))
+    s4 = json.load(open(p, encoding="utf-8")); s4["n"] = 999; json.dump(s4, open(p, "w", encoding="utf-8"))
+    try:
+        load_state(root, "sphb", 100000); chk("a snapshot that stood on more records than the ledger holds means records are missing: refused", False)
+    except ValueError as ex:
+        chk("a snapshot that stood on more records than the ledger holds means records are missing: refused", "missing" in str(ex))
     try:
         append(root, "sphb", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
     except ValueError:

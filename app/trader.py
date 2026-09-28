@@ -361,7 +361,7 @@ def account_round(books_, brokers, root, t=None, log=say):
         return []
     aroot = A.root_of(root)
     try:
-        out = A.run_commands(lambda name: acct if name == A.BOOK else make_broker(next(b for b in books_ if b.name == name), brokers, root), root, aroot, t, log)
+        out = A.run_commands(lambda name: acct if name == A.BOOK else make_broker(next(b for b in books_ if b.name == name), brokers, root), root, aroot, t, log, books=[b.name for b in books_])
         A.settle(acct, aroot, t, log)
         return out
     except Exception as ex:
@@ -377,7 +377,8 @@ def halt_book(root, book, t, reason, log=say):
     log("[%s %s] HALT: %s" % (book.name, t, reason))
     trouble(root, book.name, reason)
     try:
-        L.append(root, book.name, {"t": t, "kind": "halt", "reason": reason[:600]})
+        hd = max([t, exchange_today()] + [r["t"] for r in L.read(root, book.name)])   # A HALT IS DATED THE DAY IT HAPPENS (2026-09-29): never before the ledger's last record (the date rule refused it, and the halt went unwritten round after round)
+        L.append(root, book.name, {"t": hd, "kind": "halt", "reason": reason[:600]})
         L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
     except Exception as ex:
         log("[%s %s] the halt could not be recorded (%s: %s) - the ledger is left untouched" % (book.name, t, type(ex).__name__, str(ex)[:200]))
