@@ -281,7 +281,10 @@ def _account_cmd(q):
         tk = (q.get("ticker") or "").strip().upper()
         if not _re.match(r"^[A-Z0-9.\-]{1,10}$", tk):
             raise ValueError("flatten: a ticker")
-        line = {"cmd": "flatten", "ticker": tk}
+        book = (q.get("book") or "").strip()
+        if book and not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
+            raise ValueError("no book named %r" % book)
+        line = {"cmd": "flatten", "ticker": tk, "book": book} if book else {"cmd": "flatten", "ticker": tk}
     elif cmd == "repair":
         book = (q.get("book") or "").strip(); day = (q.get("date") or "").strip()
         if not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
