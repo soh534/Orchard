@@ -54,9 +54,17 @@ def write(f, path=None):
     return f
 
 
+def fresh(f):
+    """The owner said so recently: the fact's age is known and under STALE_S (an age of 0 - written this second - is the freshest of all;
+    `or` would have made it missing, and did: the trader called an authenticated session not ready at 04:50:56 on 2026-09-29)."""
+    if not f or f.get("age_s") is None:
+        return False
+    return float(f["age_s"]) < STALE_S
+
+
 def ready(f):
     """The session can be used right now: the gateway answers, the session is authenticated, and the owner said so recently."""
-    return bool(f) and bool(f.get("up")) and bool(f.get("authenticated")) and float(f.get("age_s") or 1e9) < STALE_S
+    return bool(f) and bool(f.get("up")) and bool(f.get("authenticated")) and fresh(f)
 
 
 def phrase(f, now=None):
@@ -90,7 +98,7 @@ def summary(f):
     """What a page shows: the keys the pane and the status page read, plus the words."""
     if not f:
         return {"up": False, "authenticated": False, "phase": None, "generation": None, "word": phrase(f)}
-    return {"up": bool(f.get("up")) and float(f.get("age_s") or 1e9) < STALE_S, "authenticated": ready(f), "phase": f.get("phase"), "generation": f.get("generation"),
+    return {"up": bool(f.get("up")) and fresh(f), "authenticated": ready(f), "phase": f.get("phase"), "generation": f.get("generation"),
             "since": f.get("since"), "logins": f.get("logins"), "login": f.get("login"), "java_pid": f.get("java_pid"), "age_s": f.get("age_s"), "word": phrase(f)}
 
 
@@ -105,6 +113,8 @@ def _selftest():
     good = {"up": True, "authenticated": True, "connected": True, "phase": "authenticated", "generation": 3, "since": "2026-09-29 04:00:00", "logins": 1, "epoch": now}
     good["age_s"] = 5
     chk("up + authenticated + fresh = ready", ready(good))
+    chk("a fact written this second (age 0) is the freshest of all: ready, up", ready(dict(good, age_s=0)) and summary(dict(good, age_s=0))["up"] and fresh(dict(good, age_s=0)))
+    chk("a fact without an age is not fresh", not fresh(dict(good, age_s=None)) and not ready({k: v for k, v in good.items() if k != "age_s"}))
     chk("a stale fact is not ready, and says the owner is silent", not ready(dict(good, age_s=STALE_S + 1)) and "silent" in phrase(dict(good, age_s=STALE_S + 1)))
     chk("authenticated False = not ready", not ready(dict(good, authenticated=False)))
     chk("no fact = not ready, said", not ready(None) and "no session fact" in phrase(None))

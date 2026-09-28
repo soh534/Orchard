@@ -368,8 +368,7 @@ def session_fresh(live):
     """The gateway child's liveness probe: the session owner writes its fact every check - a fact older than its staleness is a silent owner."""
     sys.path.insert(0, str(Path(live) / "library"))
     from brokers import session as S
-    f = S.read()
-    return bool(f) and float(f.get("age_s") or 1e9) < S.STALE_S
+    return S.fresh(S.read())
 
 
 def gateway_child(live):
