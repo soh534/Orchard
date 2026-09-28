@@ -318,6 +318,26 @@ def foreign_trader(live):
     return None
 
 
+def end_unowned(port, log, gateway=None):
+    """ONE OWNER, EVEN AT THE START (2026-09-29): a process answering on the gateway's port that this supervisor did not start (the
+    old trader's gateway, orphaned by a relaunch) is ended once, by the port's owner pid, and said; the supervisor's own child then
+    takes the port. Returns the pid ended, or None."""
+    if not port_answers(port):
+        return None
+    if gateway is None:
+        sys.path.insert(0, str(HERE)); import gateway as gateway
+    pid = gateway.port_owner(port)
+    if not pid or pid == os.getpid():
+        return None
+    log.write("gateway: port %d is answered by pid %d, a gateway this supervisor did not start - ending it to run my own" % (port, pid))
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
+    for _ in range(20):
+        if not port_answers(port):
+            break
+        time.sleep(0.5)
+    return pid
+
+
 def gateway_child(live):
     """THE GATEWAY IS A CHILD (2026-09-28): on a machine with the paper adapter configured (.local/ibkr/paper.json), IBKR's Client
     Portal Gateway runs under the supervisor like the server and the trader - one owner. Its command comes from app/gateway.py
@@ -331,8 +351,9 @@ def gateway_child(live):
     if not (LOCAL / "ibkr" / "paper.json").exists():
         return None
     spec = gateway.child_spec()
+    end_unowned(gateway.port(), Log("gateway"), gateway)          # whatever answers on the port now is nobody's: ended once, so the child below is the one gateway
     return Child("gateway", spec["argv"], cwd=spec["cwd"], env={"PATH": spec["env"]["PATH"]},
-                 blocked=lambda: ("port %d is answered by a gateway the supervisor did not start - it serves until it ends" % gateway.port()) if port_answers(gateway.port()) else None,
+                 blocked=lambda: ("port %d is answered by a process the supervisor did not start" % gateway.port()) if port_answers(gateway.port()) else None,
                  probe=lambda: gateway.is_up(timeout=10), probe_every=60.0, probe_misses=5)
 
 
@@ -1010,6 +1031,17 @@ def _selftest():
     c4.stop()
     dead = subprocess.Popen([py, "-c", "pass"]); dead.wait()
     check("pid_alive: mine yes, a finished one no", pid_alive(os.getpid()) and not pid_alive(dead.pid))
+    if os.name == "nt":
+        import socket as _sk
+        probe_s = _sk.socket(); probe_s.bind(("127.0.0.1", 0)); free_port = probe_s.getsockname()[1]; probe_s.close()
+        squatter = subprocess.Popen([py, "-c", "import socket,time; s=socket.socket(); s.bind(('127.0.0.1', %d)); s.listen(1); time.sleep(60)" % free_port])
+        time.sleep(1.0)
+        sys.path.insert(0, str(HERE)); import gateway as _gw
+        owner = _gw.port_owner(free_port)                     # the pid that holds the socket (a venv's python.exe is a launcher whose child holds it)
+        ended = end_unowned(free_port, slog, _gw)
+        check("a process answering on the gateway's port that the supervisor did not start is ended once at start, by the port's owner, and the port is free after", owner and ended == owner and not port_answers(free_port), (ended, owner, squatter.pid))
+        squatter.wait(timeout=10)
+        check("nothing on the port: nothing ended", end_unowned(free_port, slog, _gw) is None)
     if os.name == "nt":
         check("no trader loop running: nothing blocks ours", foreign_trader(A) is None, foreign_trader(A))
         fake = subprocess.Popen([py, "-c", "import time; time.sleep(20)", "trader.py", "--loop"])       # a process whose command line says trader.py --loop

@@ -192,6 +192,8 @@ def load_state(root, name, capital, log=None):
                 if log:
                     log("book %s: the snapshot stood on %d of %d records - rebuilt from the ledger" % (name, n, len(recs)))
                 snapshot(root, name, st, len(recs))
+    else:
+        snapshot(root, name, st, len(recs))                        # no snapshot (a fresh book; a repair removed it): the cache is written now - the page lists books by it (2026-09-29)
     return st
 
 
@@ -217,6 +219,9 @@ def _selftest():
         st.names == ["SPHB"] and st.positions == {} and abs(st.cash - (100000 - 650 * 153.2 + 650 * 155.0)) < 1e-6 and st.status == "paused" and st.last_t == "2026-09-26" and st.picked_on == "2026-09-24", str(st))
     st2 = replay("sphb", 100000, read(root, "sphb"))
     chk("replay is deterministic", st == st2)
+    (Path(root) / "sphb" / "state.json").unlink(missing_ok=True)
+    got0 = load_state(root, "sphb", 100000)
+    chk("no snapshot yet: load_state writes it from the ledger", got0 == st and (Path(root) / "sphb" / "state.json").exists())
     snapshot(root, "sphb", st)
     chk("the snapshot equals its replay and load_state accepts it", load_state(root, "sphb", 100000) == st)
     p = Path(root) / "sphb" / "state.json"
