@@ -471,6 +471,28 @@ def account_round(books_, brokers, root, t=None, log=say):
         return []
 
 
+def one_round(books_, brokers, root, seen, ready=gateway_ready, log=say):
+    """ONE ROUND OF THE LOOP (2026-09-29): the marker, the gateway first (its readiness logs in when needed; not ready = said by the
+    ladder, and the account round and the IBKR books' intraday wait for it - the sim books run regardless), the account's business,
+    then the day's cycle when a new date landed or the intraday settle + reconcile, and the marker with every book's word. Returns
+    the date cycled (the loop's `seen`)."""
+    mark_round("starting", seen, {})
+    gw = ready(books_)
+    if gw:
+        account_round(books_, brokers, root, log=log)              # the account's commands and its own fills, before any book
+    t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
+    if t and t != seen:
+        words = run_once(books_, brokers, root, t=t)
+        if words.get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
+            seen = t                                              # an IBKR book skipped for the gateway is tried again next round
+        mark_round("cycle", t, words)
+    elif gw:
+        mark_round("intraday", seen, intraday(books_, brokers, root, log=log))   # between cycles: the IBKR books' executions into the ledger as they arrive, then the reconcile - each book's word in the marker
+    else:
+        mark_round("gateway not ready", seen, {"gateway": "not ready - the account round and the IBKR books wait"})
+    return seen
+
+
 def halt_book(root, book, t, reason, log=say):
     """A BOOK'S FAILURE HALTS THE BOOK (2026-09-28): the reason enters its ledger as a halt record, its snapshot follows, the pane shows
     it, and the other books run their round. Before this the loop's one try-block abandoned the whole round on the first book's
@@ -760,6 +782,27 @@ def _selftest():
     n1 = fees_learned(rootF, bf, ff, log=saidF.append); n2 = fees_learned(rootF, bf, ff, log=saidF.append)
     fees = [r for r in L.read(rootF, "fe") if r["kind"] == "fee"]
     chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
+    # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' intraday wait, said by the marker, no 401; the sim books cycle
+    import paths as _paths
+    rootG = Path(tempfile.mkdtemp(prefix="orchard-round-"))
+    bg = B.validate({"name": "gs", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
+    bi = B.validate({"name": "gi", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootG, "gs", {"t": "2026-09-25", "kind": "done"}); L.append(rootG, "gi", {"t": "2026-09-25", "kind": "done"})
+    calls = {"account": 0, "intraday": 0}
+    _ar, _id, _ld, _st = account_round, intraday, latest_date, _paths.STATE
+    globals()["account_round"] = lambda *a, **k: calls.__setitem__("account", calls["account"] + 1)
+    globals()["intraday"] = lambda *a, **k: calls.__setitem__("intraday", calls["intraday"] + 1) or {}
+    globals()["latest_date"] = lambda b: "2026-09-25"
+    _paths.STATE = rootG
+    try:
+        seenG = one_round([bg, bi], {}, str(rootG), "2026-09-25", ready=lambda bks: False, log=lambda m: None)
+        mk = json.loads((rootG / "state" / "round.json").read_text(encoding="utf-8"))
+        chk("the gateway not ready: the account round and the intraday are not asked (no 401 to say), the marker says the gateway is what the round waits for", calls == {"account": 0, "intraday": 0} and mk["phase"] == "gateway not ready" and seenG == "2026-09-25", str(calls) + str(mk))
+        seenG = one_round([bg, bi], {}, str(rootG), "2026-09-25", ready=lambda bks: True, log=lambda m: None)
+        mk = json.loads((rootG / "state" / "round.json").read_text(encoding="utf-8"))
+        chk("the gateway ready: the account round, then the intraday (no new date), the marker's phase intraday", calls == {"account": 1, "intraday": 1} and mk["phase"] == "intraday", str(calls) + str(mk))
+    finally:
+        globals()["account_round"] = _ar; globals()["intraday"] = _id; globals()["latest_date"] = _ld; _paths.STATE = _st
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
     chk("a paused book still settles its fills between cycles (they are facts: its resting exits can fill) - the broker is asked, nothing new here", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {"ip": 2} and stub.given is True)
@@ -800,25 +843,14 @@ if __name__ == "__main__":
     if a.once or a.date:
         run_once(books_, brokers, root, t=a.date); sys.exit(0)
     if a.loop:
-        seen = None; last_gw = time.time(); born = head()      # the first cycle's own gateway check counts: no second check twenty seconds later (2026-09-27)
+        seen = None; born = head()
         say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
             try:                                              # THE LOOP NEVER DIES ON AN EXCEPTION (the first night): a book's failure is a halt; anything else is said and tried again next round
                 if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                     say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], head()[:7]))
                     sys.exit(3)
-                mark_round("starting", seen, {})              # THE ROUND MARKER: the round has begun (a long cycle still shows life)
-                account_round(books_, brokers, root)              # the account's commands and its own fills, before any book
-                t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
-                if t and t != seen:
-                    words = run_once(books_, brokers, root, t=t)
-                    if words.get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
-                        seen = t                              # an IBKR book skipped for the gateway is tried again next round
-                    mark_round("cycle", t, words)
-                else:
-                    mark_round("intraday", seen, intraday(books_, brokers, root))   # between cycles: the IBKR books' executions into the ledger as they arrive, then the reconcile - each book's word in the marker
-                if time.time() - last_gw > 240:
-                    gateway_ready(books_); last_gw = time.time()
+                seen = one_round(books_, brokers, root, seen)  # the gateway first (asked every round: the session is kept alive by the asking), the account, the cycle or the intraday, the marker
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
                 mark_round("error", seen, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})
