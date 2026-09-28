@@ -326,6 +326,37 @@ class Child:
                 "probe_misses": self.misses if self.probe else None}
 
 
+TRADER_ROUND_S = 120                                  # the loop's cadence (trader.py: time.sleep(120))
+TRADER_STALE_ROUNDS = 3                               # a marker older than this many rounds = the trader is silent (my default, 2026-09-29)
+
+
+def trader_round():
+    """THE TRADER'S ROUND MARKER (2026-09-29): what the loop last did and when (.local/state/round.json, written by trader.mark_round
+    every round), with its age; None when there is none. A loop in sync is silent in its log - this is how that differs from a
+    loop that is stuck."""
+    p = LOCAL / "state" / "round.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    d["age_s"] = round(time.time() - float(d.get("epoch") or 0))
+    d["stale"] = d["age_s"] > TRADER_ROUND_S * TRADER_STALE_ROUNDS
+    return d
+
+
+def trader_fresh():
+    """The trader child's liveness probe: its marker is younger than TRADER_STALE_ROUNDS rounds."""
+    d = trader_round()
+    return bool(d) and not d["stale"]
+
+
+def trader_phrase(d):
+    if not d:
+        return "trader: no round yet"
+    words = ", ".join("%s %s" % (k, v) for k, v in sorted((d.get("books") or {}).items()) if not str(k).endswith(":sync") or v) or "nothing to say"
+    return "%s round %s %ds ago (%s%s: %s)" % ("TRADER SILENT:" if d.get("stale") else "trader", d.get("phase"), d["age_s"], d.get("t") or "-", " pid %s" % d.get("pid"), words)
+
+
 def trader_loops():
     """Every process on this machine running `trader.py --loop`, by pid (the process list, not a pid file: a loop started by hand
     or by the old Startup shortcut counts too)."""
@@ -392,7 +423,8 @@ def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
                   blocked=lambda: ("port %d is answered by a server the supervisor did not start - close it" % server_port) if port_answers(server_port) else None)]
     if trader:
-        kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live)))
+        kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live),
+                          probe=trader_fresh, probe_every=60.0, probe_misses=5))   # THE ROUND MARKER AS THE PROBE (2026-09-29): stale three rounds, missed five minutes running = restarted, said
     gw = gateway_child(live)
     if gw is not None:
         kids.append(gw)
@@ -744,14 +776,14 @@ class Supervisor:
         gate = ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else ("gate running" if c.get("origin") and c.get("origin") != c.get("head") else "no gate pending")
         kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
         gw = st.get("gateway") or {}
-        return "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
+        return trader_phrase(st.get("trader")) + " · " + "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
                                                                           "authenticated" if gw.get("authenticated") else ("up, not logged in" if gw.get("up") else "down"), ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
 
     def build_status(self, active):
         st = {"now": now_s(), "host": socket.gethostname(),
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
                              "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
-              "code": self.code.status(), "children": [ch.status() for ch in self.children], "gateway": self.gateway, "books": self.books,
+              "code": self.code.status(), "children": [ch.status() for ch in self.children], "gateway": self.gateway, "books": self.books, "trader": trader_round(),
               "notify": {"configured": self.notifier.configured(), "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
         with self.lock:
             self.status = st
@@ -891,6 +923,7 @@ function render(d) {
   const gw = d.gateway;
   document.getElementById("side").innerHTML =
     `<div><span class="k">IBKR gateway</span> ${gw ? (gw.up ? (gw.authenticated ? '<span class="ok">up, logged in</span>' : '<span class="warn">up, NOT logged in</span>') : '<span class="bad">down</span>') + (gw.error ? ' ' + esc(gw.error) : '') : '?'}</div>` +
+    `<div><span class="k">trader</span> ${d.trader ? ((d.trader.stale ? '<span class="bad">SILENT - last round ' : '<span class="ok">round ') + esc(d.trader.phase) + ' ' + ago(d.trader.age_s) + ' ago</span> · ' + esc(d.trader.t || '-') + ' · ' + esc(Object.entries(d.trader.books || {}).filter(([k, v]) => !k.endsWith(':sync') || v).map(([k, v]) => k + ' ' + v).join(', ') || 'nothing to say')) : '<span class="warn">no round yet</span>'}</div>` +
     (d.books || []).map(b => `<div><span class="k">book</span> <b>${esc(b.name)}</b> <span class="${b.status === 'running' ? 'ok' : (b.status === 'halted' ? 'bad' : 'warn')}">${esc(b.status)}</span>${b.reason ? ' ' + esc(b.reason) : ''} · through ${esc(b.last_t || '?')} · ${Object.keys(b.positions || {}).length ? Object.entries(b.positions).map(([k, v]) => esc(k) + ' ' + esc(v)).join(", ") : 'flat'}</div>`).join("");
   document.getElementById("kids").innerHTML = "<tr><th>child</th><th>state</th><th>pid</th><th>up</th><th>restarts</th><th>last exit</th></tr>" + d.children.map(k =>
     `<tr><td><b>${esc(k.name)}</b></td><td>${k.alive ? '<span class="ok">running</span>' : (k.paused_s ? '<span class="bad">paused ' + ago(k.paused_s) + ' (crash storm)</span>' : (k.blocked ? '<span class="bad">waiting: ' + esc(k.blocked) + '</span>' : '<span class="warn">starting</span>'))}</td><td>${esc(k.pid)}</td><td>${ago(k.uptime_s)}</td><td>${k.restarts}</td><td>${k.last_exit ? esc(k.last_exit.kind) + ' code ' + esc(k.last_exit.code) + ' at ' + esc(k.last_exit.at) + ' after ' + ago(k.last_exit.after_s) : ''}</td></tr>`).join("");
@@ -1120,6 +1153,14 @@ def _selftest():
     c4.stop()
     dead = subprocess.Popen([py, "-c", "pass"]); dead.wait()
     check("pid_alive: mine yes, a finished one no", pid_alive(os.getpid()) and not pid_alive(dead.pid))
+    rj = LOCAL / "state" / "round.json"; rj.parent.mkdir(parents=True, exist_ok=True)
+    check("no round marker: the trader is not fresh, the phrase says no round yet", trader_round() is None and not trader_fresh() and trader_phrase(None) == "trader: no round yet")
+    rj.write_text(json.dumps({"at": "x", "epoch": time.time() - 30, "pid": 5, "code": "abc", "phase": "intraday", "t": "2026-09-28", "books": {"sphb_paper": 0, "sphb_paper:sync": "synced", "beta15_paper": 0}}), encoding="utf-8")
+    d_ = trader_round()
+    check("a marker 30 s old: fresh, not stale, its phrase names the phase, the date, the pid and the books' words (a sync deed shown, a quiet fill count too)", trader_fresh() and not d_["stale"] and 25 <= d_["age_s"] <= 40 and trader_phrase(d_).startswith("trader round intraday") and "sphb_paper:sync synced" in trader_phrase(d_) and "pid 5" in trader_phrase(d_), trader_phrase(d_))
+    rj.write_text(json.dumps({"at": "x", "epoch": time.time() - TRADER_ROUND_S * TRADER_STALE_ROUNDS - 5, "pid": 5, "code": "abc", "phase": "starting", "t": None, "books": {}}), encoding="utf-8")
+    check("a marker older than three rounds: stale, the probe misses, the phrase says SILENT", not trader_fresh() and trader_round()["stale"] and trader_phrase(trader_round()).startswith("TRADER SILENT: round starting"), trader_phrase(trader_round()))
+    rj.unlink()
     if os.name == "nt":
         import socket as _sk
         probe_s = _sk.socket(); probe_s.bind(("127.0.0.1", 0)); free_port = probe_s.getsockname()[1]; probe_s.close()

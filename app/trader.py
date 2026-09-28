@@ -51,6 +51,21 @@ def state_root():
     return paths.STATE / "state" / "books"
 
 
+def mark_round(phase, t, words):
+    """THE ROUND MARKER (2026-09-29): what the loop is doing, written atomically to .local/state/round.json every round - the
+    supervisor's liveness probe for the trader and the page's 'last round' line. A loop in sync says nothing in its log; the marker
+    is how that silence differs from a stuck loop."""
+    import paths
+    try:
+        d = paths.STATE / "state"; d.mkdir(parents=True, exist_ok=True)
+        body = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "pid": os.getpid(), "code": (head() or "?")[:7], "phase": phase, "t": t, "books": words or {}}
+        tmp = d / "round.json.tmp"
+        tmp.write_text(json.dumps(body), encoding="utf-8")
+        os.replace(tmp, d / "round.json")
+    except Exception as ex:
+        say("round marker not written: %s: %s" % (type(ex).__name__, str(ex)[:120]))
+
+
 def say(msg):
     """THE TRADER'S OWN LOG (the first night's lesson: launched detached, its output was lost and it died without a trace): every
     line to .local/state/trader.log with a timestamp, rolled at 5 MB (one previous kept), and to stdout as before."""
@@ -792,16 +807,20 @@ if __name__ == "__main__":
                 if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                     say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], head()[:7]))
                     sys.exit(3)
+                mark_round("starting", seen, {})              # THE ROUND MARKER: the round has begun (a long cycle still shows life)
                 account_round(books_, brokers, root)              # the account's commands and its own fills, before any book
                 t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
                 if t and t != seen:
-                    if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
+                    words = run_once(books_, brokers, root, t=t)
+                    if words.get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":
                         seen = t                              # an IBKR book skipped for the gateway is tried again next round
+                    mark_round("cycle", t, words)
                 else:
-                    intraday(books_, brokers, root)           # between cycles: the IBKR books' executions into the ledger as they arrive (one feed read per book per round)
+                    mark_round("intraday", seen, intraday(books_, brokers, root))   # between cycles: the IBKR books' executions into the ledger as they arrive, then the reconcile - each book's word in the marker
                 if time.time() - last_gw > 240:
                     gateway_ready(books_); last_gw = time.time()
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
+                mark_round("error", seen, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})
             time.sleep(120)
     ap.print_help()
