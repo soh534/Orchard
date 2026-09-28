@@ -453,8 +453,9 @@ def _selftest():
         dq._ints, dq.umask = orig_ints, orig_umask
     # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last
     # settled session, minutes are faked, nothing is fetched or written). Answers by construction.
-    real_now, real_today = pm._et_now, pm.today_rows
+    real_now, real_today, real_load = pm._et_now, pm.today_rows, dq._load
     try:
+        dq._load = lambda: {"by_t": {}}                     # NO DATASET HERE (2026-09-29: the gate's worktree has none - this rig failed there and nowhere else): the forming bar's label lookup finds no record and asks the faked minutes by the ticker
         import datetime as _dt
         settled = [{"date": "2026-08-18", "di": 100, "o": 10.0, "h": 11.0, "l": 9.0, "c": 10.5, "v": 1.0, "vw": 10.4},
                    {"date": "2026-08-19", "di": 101, "o": 10.5, "h": 12.0, "l": 10.0, "c": 11.5, "v": 2.0, "vw": 11.2}]
@@ -481,7 +482,7 @@ def _selftest():
         pm.today_rows = lambda t, key=None: []
         chk("forming: no RTH minute yet -> no bar (pre-market / closed)", _forming_day("RIG", settled, None) is None)
     finally:
-        pm._et_now, pm.today_rows = real_now, real_today
+        pm._et_now, pm.today_rows, dq._load = real_now, real_today, real_load
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
