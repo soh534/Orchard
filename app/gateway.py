@@ -6,17 +6,21 @@ module owns the gateway end to end - a machine becomes a trader by running app\\
 
   ensure_java()          Java present, or Microsoft's OpenJDK 21 installed through winget (one elevation prompt, once)
   ensure_gateway()       IBKR's clientportal.gw.zip downloaded and unpacked under .local/ibkr/clientportal.gw/ (10 MB, once)
-  start()                the gateway launched detached (bin\\run.bat root\\conf.yaml), its output to .local/ibkr/gateway.log,
-                         if nothing answers on the port yet
+  child_spec()           what the SUPERVISOR runs as its "gateway" child (2026-09-28): bin\\run.bat root\\conf.yaml under the gateway
+                         directory with Java on the path - one owner, started once, restarted when its process exits or when it
+                         has not answered a probe for five minutes; nothing else starts or stops a gateway
   status()               iserver/auth/status -> {authenticated, connected}
   login()                a headless Chromium (Playwright) does the localhost login page: the Paper switch, the paper username and
                          password from .local/ibkr/paper_login.json - a file the owner fills once by hand (never in git, never
                          in chat) - and waits for "Client login succeeds"
-  ensure_authenticated() start -> status -> re-initialise a lapsed brokerage session -> log in again if the session ended
+  ensure_authenticated() up -> status -> re-initialise a lapsed brokerage session -> log in again if the session ended; a gateway
+                         that is not answering is an error (the supervisor brings it back), never a kill and a restart from here
 
-The trader calls ensure_authenticated() before every IBKR cycle and once an hour in --loop, so the daily lapse is the process's
-business, not a person's. Everything here is loud: a missing credentials file, a login that does not land, a gateway that will not
-start are errors with the next step in them.
+The trader calls ensure_authenticated() before every IBKR cycle and every four minutes in --loop, so the daily lapse is the
+process's business, not a person's. Everything here is loud: a missing credentials file, a login that does not land, a gateway
+that is not answering are errors with the next step in them. THE PROCESS HAS ONE OWNER (2026-09-28): the trader's own liveness
+probe - a four-second timeout, one miss = "hung", kill every gateway Java not on the port - killed a healthy gateway every two
+minutes for seven hours (169 logins) with the market open. Process life is the supervisor's; this module reads and logs in.
 
   python app/gateway.py --ensure      everything above, then the status
   python app/gateway.py --status
@@ -115,9 +119,11 @@ def _get(path, method="GET", body=None, timeout=8):
         return r.status_code, {"text": r.text[:200]}
 
 
-def is_up():
+def is_up(timeout=10):
+    """Something answers on the port (a status request that returns at all - authenticated or not). A probe, not a verdict: the
+    supervisor counts misses over minutes before it restarts the gateway; a caller that finds it down waits for that."""
     try:
-        _get("iserver/auth/status", "POST", timeout=4)
+        _get("iserver/auth/status", "POST", timeout=timeout)
         return True
     except Exception:
         return False
@@ -150,72 +156,20 @@ def port_owner(port_):
     return None
 
 
-def gateway_pids():
-    """Every Java on this machine running the Client Portal Gateway, by pid (the process list; a stray that failed to bind counts)."""
-    ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | Where-Object { $_.CommandLine -like '*clientportal*' } "
-          "| Select-Object -ExpandProperty ProcessId")
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=30)
-        return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
-    except Exception:
-        return []
-
-
-def stop_pid(pid):
-    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
-
-
-_STARTED_AT = 0.0                                     # when this process last started a gateway: one still coming up holds the port before it answers and is NOT hung
-_START_LOCK = __import__("threading").Lock()
-
-
-def start(log=print):
-    """The gateway up and answering. A gateway that holds the port but does not answer is HUNG (the desktop 2026-09-27: a window
-    spawned every four minutes, each unable to bind): it is stopped, every stray gateway Java with it, and a fresh one started
-    without a console of its own. One we started ourselves within the last two minutes is still coming up: waited for, not stopped
-    (the second check of the same round killed a healthy newborn, 2026-09-27 04:59 JST)."""
-    with _START_LOCK:
-        owner = port_owner(port())
-        for pid in [pid for pid in gateway_pids() if pid != owner]:  # a stray is wrong whether or not the gateway answers (the desktop 2026-09-27: it had recovered, the strays stayed)
-            log("gateway: stopping a stray gateway Java (pid %d) that does not hold port %d" % (pid, port()))
-            stop_pid(pid)
-        if is_up():
-            return True
-        if owner and time.time() - _STARTED_AT < 120:
-            log("gateway: pid %d is the gateway started %.0f s ago - waiting for it" % (owner, time.time() - _STARTED_AT))
-            for _ in range(60):
-                time.sleep(1.0)
-                if is_up():
-                    return True
-            raise RuntimeError("the gateway started %.0f s ago still does not answer on port %d - see %s" % (time.time() - _STARTED_AT, port(), LOG))
-        return _start_fresh(owner, log)
-
-
-def _start_fresh(owner, log):
-    global _STARTED_AT
-    if owner:
-        log("gateway: pid %d holds port %d but does not answer - stopping it" % (owner, port()))
-        stop_pid(owner)
-        for _ in range(15):
-            time.sleep(1.0)
-            if port_owner(port()) is None:
-                break
-        else:
-            raise RuntimeError("port %d is still held by pid %s after stopping it" % (port(), port_owner(port())))
-    ensure_java(log); ensure_gateway(log)
-    log("gateway: starting (log: %s)" % LOG)
+def child_spec():
+    """WHAT THE SUPERVISOR RUNS as its gateway child (2026-09-28): the command, its directory and its environment - Java first on the
+    path. Java and the gateway are provisioned here if missing (winget once, the zip once); the supervisor calls this at start and
+    whenever the child is to be started again."""
+    ensure_java(); ensure_gateway()
     env = dict(os.environ)
-    jdir = str(Path(java_exe()).parent)
-    env["PATH"] = jdir + os.pathsep + env.get("PATH", "")
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)   # no console of its own: a console child of a detached parent used to get a fresh window
-    with open(LOG, "ab") as out:
-        subprocess.Popen(["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], cwd=str(GW_DIR), stdout=out, stderr=out, stdin=subprocess.DEVNULL, env=env, creationflags=flags)
-    _STARTED_AT = time.time()
-    for _ in range(60):
-        time.sleep(1.0)
-        if is_up():
-            return True
-    raise RuntimeError("the gateway did not answer on port %d within a minute - see %s" % (port(), LOG))
+    env["PATH"] = str(Path(java_exe()).parent) + os.pathsep + env.get("PATH", "")
+    return {"argv": ["cmd", "/c", "bin\\run.bat", "root\\conf.yaml"], "cwd": str(GW_DIR), "env": env}
+
+
+def require_up():
+    """The gateway answering, or an error that says whose job it is: nobody here starts, stops or kills a gateway process."""
+    if not is_up():
+        raise RuntimeError("the gateway is not answering on port %d - the supervisor runs it (its log: .local/logs/gateway.log); the IBKR books wait" % port())
 
 
 def _selftest():
@@ -302,8 +256,9 @@ def tickle():
 
 
 def ensure_authenticated(log=print):
-    """The whole ladder: the gateway up, the session authenticated - re-initialised when only lapsed, logged in again when ended."""
-    start(log)
+    """The whole ladder: the gateway answering (the supervisor's child), the session authenticated - re-initialised when only lapsed,
+    logged in again when ended."""
+    require_up()
     st = status()
     if st.get("authenticated"):
         tickle()

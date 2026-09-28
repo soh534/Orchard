@@ -122,26 +122,52 @@ def replay(name, capital, records):
     return st
 
 
+def schema():
+    """THE STATE'S SHAPE (2026-09-28): the BookState fields in order. A snapshot carries the shape it was written under, so one from
+    older code is known to be OLDER, not wrong - the sim SPHB book's Friday snapshot, without the capital field added on Sunday, was
+    refused as a disagreement every round for twenty hours."""
+    from dataclasses import fields
+    return "|".join(f.name for f in fields(BookState))
+
+
 def snapshot(root, name, st):
-    """Write the state atomically beside the ledger."""
+    """Write the state atomically beside the ledger, under the shape it has now."""
     d = state_dir(root, name); tmp = d / "state.json.tmp"; dest = d / "state.json"
     from dataclasses import asdict
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(asdict(st), f, indent=1, sort_keys=True)
+        json.dump({"schema": schema(), "state": asdict(st)}, f, indent=1, sort_keys=True)
     _replace(str(tmp), str(dest))
 
 
-def load_state(root, name, capital):
-    """The state on start: the ledger replayed, CHECKED against the snapshot if one exists (a disagreement is raised, never
-    resolved silently)."""
+def read_snapshot(root, name):
+    """The snapshot's state as written, whatever its shape (the supervisor's page reads it); None without one."""
+    p = Path(root) / name / "state.json"
+    if not p.exists():
+        return None
+    with open(p, encoding="utf-8") as f:
+        snap = json.load(f)
+    return snap.get("state") if isinstance(snap, dict) and "schema" in snap else snap
+
+
+def load_state(root, name, capital, log=None):
+    """The state on start: the ledger replayed, CHECKED against the snapshot if one exists. A snapshot of the same shape that
+    disagrees is raised with the fields named, never resolved silently; a snapshot of another shape (older code wrote it) is a
+    stale cache: rebuilt from the ledger, and said through `log`."""
+    from dataclasses import asdict
     st = replay(name, capital, read(root, name))
     p = Path(root) / name / "state.json"
     if p.exists():
-        from dataclasses import asdict
         with open(p, encoding="utf-8") as f:
             snap = json.load(f)
-        if snap != asdict(st):
-            raise ValueError("book %s: the snapshot disagrees with the ledger's replay - stop and look" % name)
+        if not (isinstance(snap, dict) and snap.get("schema") == schema()):
+            if log:
+                log("book %s: the snapshot's shape (%s) is not the code's (%s) - rebuilt from the ledger" % (name, (snap.get("schema") if isinstance(snap, dict) else None) or "no schema", schema()))
+            snapshot(root, name, st)
+        elif snap["state"] != asdict(st):
+            a, b = snap["state"], asdict(st)
+            diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+            raise ValueError("book %s: the snapshot disagrees with the ledger's replay on %s (snapshot %s, replay %s) - stop and look"
+                             % (name, diff, {k: a.get(k) for k in diff}, {k: b.get(k) for k in diff}))
     return st
 
 
@@ -170,11 +196,20 @@ def _selftest():
     snapshot(root, "sphb", st)
     chk("the snapshot equals its replay and load_state accepts it", load_state(root, "sphb", 100000) == st)
     p = Path(root) / "sphb" / "state.json"
-    s_ = json.load(open(p, encoding="utf-8")); s_["cash"] += 1; json.dump(s_, open(p, "w", encoding="utf-8"))
+    s_ = json.load(open(p, encoding="utf-8")); s_["state"]["cash"] += 1; json.dump(s_, open(p, "w", encoding="utf-8"))
     try:
-        load_state(root, "sphb", 100000); chk("a snapshot that disagrees with the ledger is refused", False)
-    except ValueError:
-        chk("a snapshot that disagrees with the ledger is refused", True)
+        load_state(root, "sphb", 100000); chk("a snapshot of the same shape that disagrees with the ledger is refused, naming the field", False)
+    except ValueError as ex:
+        chk("a snapshot of the same shape that disagrees with the ledger is refused, naming the field", "['cash']" in str(ex) and "snapshot" in str(ex), str(ex))
+    from dataclasses import asdict
+    json.dump(dict(asdict(st), cash=st.cash + 1), open(p, "w", encoding="utf-8"))          # a snapshot as older code wrote it: no shape, and the numbers of an older state
+    said = []
+    got = load_state(root, "sphb", 100000, log=said.append)
+    chk("a snapshot of another shape is a stale cache: rebuilt from the ledger and said, and the file now carries the code's shape",
+        got == st and len(said) == 1 and "rebuilt" in said[0] and json.load(open(p, encoding="utf-8")).get("schema") == schema() and read_snapshot(root, "sphb") == asdict(st), str(said))
+    json.dump({"schema": "name|cash", "state": {"name": "sphb", "cash": 1.0}}, open(p, "w", encoding="utf-8"))
+    got = load_state(root, "sphb", 100000)
+    chk("a snapshot under another shape's name is rebuilt too, whatever its numbers", got == st and json.load(open(p, encoding="utf-8")).get("schema") == schema())
     try:
         append(root, "sphb", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
     except ValueError:

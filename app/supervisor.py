@@ -169,12 +169,18 @@ class Child:
     """One supervised process: its spec, its log, its restart discipline. `blocked` (optional) answers why the child must NOT
     start right now - a foreign process holding its place - and the child waits, saying so, until that clears."""
 
-    def __init__(self, name, argv, cwd, env=None, blocked=None):
+    def __init__(self, name, argv, cwd, env=None, blocked=None, probe=None, probe_every=60.0, probe_misses=5):
         self.name = name
         self.argv = [str(a) for a in argv]
         self.cwd = str(cwd)
         self.env = dict(env or {})
         self.blocked = blocked
+        self.probe = probe                            # THE LIVENESS LADDER (2026-09-28): a callable that says whether the running child answers; asked every probe_every seconds,
+        self.probe_every = probe_every                # and only probe_misses misses IN A ROW restart it (a process that is alive but silent for minutes - the gateway hung after
+        self.probe_misses = probe_misses              # IBKR's weekend reset). One miss is never a verdict: the old gateway check killed a healthy newborn on a slow answer
+        self.misses = 0
+        self.probed_at = 0.0
+        self.probe_kill = False
         self.log = Log(name)
         self.p = None
         self.pid = None
@@ -227,13 +233,30 @@ class Child:
         """Start, restart or wait. The restart discipline lives here and nowhere else."""
         now = time.time()
         if self.alive():
+            if self.probe and now - self.started > self.probe_every and now - self.probed_at >= self.probe_every:
+                self.probed_at = now
+                ok = False
+                try:
+                    ok = bool(self.probe())
+                except Exception:
+                    ok = False
+                self.misses = 0 if ok else self.misses + 1
+                if self.misses >= self.probe_misses:
+                    line = "%s has not answered %d probes over %.0f s - restarting it" % (self.name, self.misses, self.misses * self.probe_every)
+                    self.log.write("supervisor: " + line); slog.write(line)
+                    self.probe_kill = True
+                    self.stop()
             return
         if self.p is not None:                        # an exit not yet handled
             code = self.p.returncode
             after = now - (self.started or now)
             self.p = None
             self.exits = [t for t in self.exits if now - t < STORM_WINDOW]
-            if code == RELOAD_EXIT:
+            if self.probe_kill:                       # our own restart after the probes: not a crash, not a storm
+                kind = "not answering"
+                self.probe_kill = False; self.misses = 0
+                self.next_start = now + CRASH_WAIT
+            elif code == RELOAD_EXIT:
                 kind = "code changed"
                 self.next_start = now
             else:
@@ -266,7 +289,8 @@ class Child:
                 "uptime_s": round(now - self.started) if self.alive() and self.started else None,
                 "restarts": self.restarts, "last_exit": self.last,
                 "paused_s": round(self.paused_until - now) if self.paused_until > now else 0,
-                "blocked": self.block_reason if not self.alive() else None, "argv": self.argv}
+                "blocked": self.block_reason if not self.alive() else None, "argv": self.argv,
+                "probe_misses": self.misses if self.probe else None}
 
 
 def trader_loops():
@@ -291,12 +315,33 @@ def foreign_trader(live):
     return None
 
 
+def gateway_child(live):
+    """THE GATEWAY IS A CHILD (2026-09-28): on a machine with the paper adapter configured (.local/ibkr/paper.json), IBKR's Client
+    Portal Gateway runs under the supervisor like the server and the trader - one owner. Its command comes from app/gateway.py
+    (Java and the gateway provisioned there); a gateway already answering on its port that this supervisor did not start (the
+    one the trader used to run) is left to serve until it ends, and the child starts then. Alive but silent for five minutes
+    (the hang after IBKR's weekend reset) = restarted by the probe ladder. None where IBKR is not configured."""
+    try:
+        sys.path.insert(0, str(Path(live) / "app")); import gateway
+    except Exception:
+        return None
+    if not (LOCAL / "ibkr" / "paper.json").exists():
+        return None
+    spec = gateway.child_spec()
+    return Child("gateway", spec["argv"], cwd=spec["cwd"], env={"PATH": spec["env"]["PATH"]},
+                 blocked=lambda: ("port %d is answered by a gateway the supervisor did not start - it serves until it ends" % gateway.port()) if port_answers(gateway.port()) else None,
+                 probe=lambda: gateway.is_up(timeout=10), probe_every=60.0, probe_misses=5)
+
+
 def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     app = Path(live) / "app"
     kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
                   blocked=lambda: ("port %d is answered by a server the supervisor did not start - close it" % server_port) if port_answers(server_port) else None)]
     if trader:
         kids.append(Child("trader", [PY, app / "trader.py", "--loop"], cwd=live, blocked=lambda: foreign_trader(live)))
+    gw = gateway_child(live)
+    if gw is not None:
+        kids.append(gw)
     return kids
 
 
@@ -582,6 +627,7 @@ class Supervisor:
                     continue
                 try:
                     st = json.loads(p.read_text(encoding="utf-8"))
+                    st = st.get("state", st) if isinstance(st, dict) and "schema" in st else st   # the snapshot carries its shape (ledger.snapshot, 2026-09-28)
                     books.append({"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
                                   "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}})
                 except Exception as ex:
@@ -918,6 +964,21 @@ def _selftest():
     c3.tick(slog)
     check("and starts once the block clears", c3.alive() and c3.block_reason is None)
     c3.stop()
+    answers = {"ok": False}
+    c4 = Child("c4", [py, "-c", "import time; time.sleep(30)"], cwd=tmp, probe=lambda: answers["ok"], probe_every=0.0, probe_misses=3)
+    c4.tick(slog); time.sleep(0.3)
+    for _ in range(2):
+        c4.tick(slog); time.sleep(0.05)
+    check("a child alive but not answering its probe is not restarted on one or two misses", c4.alive() and c4.misses == 2 and c4.restarts == 0, c4.status())
+    c4.tick(slog)
+    t0 = time.time()
+    while time.time() - t0 < 3.0 and not (c4.alive() and c4.restarts == 1):
+        c4.tick(slog); time.sleep(0.05)
+    check("at the third miss in a row it is stopped and started again, the exit named 'not answering' and no crash counted", c4.alive() and c4.restarts == 1 and c4.last["kind"] == "not answering" and c4.exits == [] and c4.misses == 0, c4.status())
+    answers["ok"] = True
+    c4.tick(slog); c4.tick(slog)
+    check("an answer resets the count", c4.misses == 0 and c4.alive())
+    c4.stop()
     dead = subprocess.Popen([py, "-c", "pass"]); dead.wait()
     check("pid_alive: mine yes, a finished one no", pid_alive(os.getpid()) and not pid_alive(dead.pid))
     if os.name == "nt":

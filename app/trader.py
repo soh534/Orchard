@@ -104,7 +104,7 @@ def new_commands(root, name, ledger):
 def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     """One exchange date for one book. Returns a word saying what happened."""
     ledger = L.read(root, book.name)
-    st = L.load_state(root, book.name, book.capital)
+    st = L.load_state(root, book.name, book.capital, log=log)
     if st.last_t is not None and t <= st.last_t:
         return "done already"
     if st.status == "removed":
@@ -325,6 +325,20 @@ def others_holdings(books_, root, book):
     return out
 
 
+def halt_book(root, book, t, reason, log=say):
+    """A BOOK'S FAILURE HALTS THE BOOK (2026-09-28): the reason enters its ledger as a halt record, its snapshot follows, the pane shows
+    it, and the other books run their round. Before this the loop's one try-block abandoned the whole round on the first book's
+    error - the sim SPHB book's stale snapshot stopped every book, the paper books included, for twenty hours with the market open.
+    A ledger that cannot even be replayed is said each round and left as it is: it is not written to."""
+    log("[%s %s] HALT: %s" % (book.name, t, reason))
+    try:
+        L.append(root, book.name, {"t": t, "kind": "halt", "reason": reason[:600]})
+        L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
+    except Exception as ex:
+        log("[%s %s] the halt could not be recorded (%s: %s) - the ledger is left untouched" % (book.name, t, type(ex).__name__, str(ex)[:200]))
+    return "halted"
+
+
 def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
     out = {}
     gw = gateway_ready(books_, log)
@@ -334,7 +348,11 @@ def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say):
         tt = t or latest_date(book)
         if tt is None:
             log("[%s] no bars at all" % book.name); continue
-        out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, log=log, others=others_holdings(books_, root, book))
+        try:
+            out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, log=log, others=others_holdings(books_, root, book))
+        except Exception as ex:                                       # this book's failure, this book's halt: the next book runs
+            out[book.name] = halt_book(root, book, tt, "%s: %s" % (type(ex).__name__, str(ex)[:400]), log)
+            continue
         log("[%s %s] %s" % (book.name, tt, out[book.name]))
     return out
 
@@ -433,11 +451,21 @@ def _selftest():
         r4b == "ok" and len(orders4) == 2 and len(ids_first) >= 1 and all(("_%s_" % td.replace("-", "")) in c for c in ids_first) and all(("_%sa2_" % td.replace("-", "")) in c for c in ids_second), str(ids_first) + str(ids_second) + " " + str(r4b))
     shutil.rmtree(root4, ignore_errors=True)
     # a snapshot that disagrees with the ledger stops the cycle
-    sp = Path(root) / "t1" / "state.json"; s_ = json.load(open(sp, encoding="utf-8")); s_["cash"] += 5; json.dump(s_, open(sp, "w", encoding="utf-8"))
+    sp = Path(root) / "t1" / "state.json"; s_ = json.load(open(sp, encoding="utf-8")); s_["state"]["cash"] += 5; json.dump(s_, open(sp, "w", encoding="utf-8"))
     try:
         cycle(book, "2026-01-01", make_broker(book, brokers, root), bars_of, root, log=quiet); chk("a snapshot that disagrees with the ledger stops the cycle", False)
     except ValueError:
         chk("a snapshot that disagrees with the ledger stops the cycle", True)
+    # A BOOK'S FAILURE HALTS THE BOOK, NOT THE ROUND (2026-09-28): the disagreeing book is halted with the reason in its ledger and its
+    # snapshot rebuilt; the book after it runs its cycle in the same round; the halted one stays halted next round (no re-trade)
+    book2 = B.validate({"name": "t2", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    said = []
+    r_iso = run_once([book, book2], brokers, root, t=tape[-1]["date"], bars_of=bars_of, log=said.append)
+    halts = [r for r in L.read(root, "t1") if r["kind"] == "halt"]
+    r_iso2 = run_once([book, book2], brokers, root, t=tape[-1]["date"], bars_of=bars_of, log=quiet)
+    chk("a book's failure halts the book, not the round: t1 halted with the snapshot's disagreement in its ledger (the field named), t2 ran its cycle in the same round, and t1 stays halted next round",
+        r_iso.get("t1") == "halted" and r_iso.get("t2") not in (None, "halted") and len(halts) == 1 and "snapshot disagrees" in halts[-1]["reason"] and "cash" in halts[-1]["reason"]
+        and any("HALT" in m for m in said) and r_iso2.get("t1") in ("halted", "done already") and L.load_state(root, "t1", 100000).status == "halted" and sum(1 for r in L.read(root, "t1") if r["kind"] == "halt") == 1, str(r_iso) + str(halts[-1:]) + str(r_iso2))
     shutil.rmtree(root, ignore_errors=True); shutil.rmtree(root2, ignore_errors=True)
     class _Stub:                                                  # a broker that reports one execution once, in two pieces
         def __init__(self): self.given = False
@@ -452,7 +480,7 @@ def _selftest():
     stub = _Stub()
     r1 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None)
     st5 = L.replay("ip", 100000, L.read(root5, "ip"))
-    snap = json.load(open(Path(root5) / "ip" / "state.json", encoding="utf-8"))
+    snap = L.read_snapshot(root5, "ip")
     r2 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None)
     chk("intraday: the executions enter the ledger as they arrive (two pieces -> one position of 657, the snapshot written); a second round adds nothing; no done mark",
         r1 == {"ip": 2} and st5.positions["SPHB"].qty == 657 and snap["positions"]["SPHB"]["qty"] == 657 and r2 == {"ip": 0} and st5.last_t is None and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fill") == 2, (r1, r2, st5.positions))
