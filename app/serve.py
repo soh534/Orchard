@@ -176,9 +176,11 @@ def _books_view():
     if not bdir.exists():
         return {"books": [], "root": str(_books_root())}
     out = []
-    for bk in B.load(str(bdir)):
+    fills_by = {}
+    for bk in B.with_mirrors(B.load(str(bdir))):                    # every IBKR book with its mirror right after it (2026-09-29)
         try:
             recs = L.read(str(_books_root()), bk.name)
+            fills_by[bk.name] = [r for r in recs if r["kind"] == "fill"]
             st = L.replay(bk.name, bk.capital, recs)
             closes = {}
             def close_on(tk, t):                                  # the settled close of tk on t (None if the day has none)
@@ -252,6 +254,13 @@ def _books_view():
                     out[-1]["broker"] = {"view": _broker_view(bk.mode, stand_in=None, book=bk.name), "verdict": None}
                 except Exception as ex2:
                     out[-1]["broker"] = {"view": None, "error": str(ex2)[:200]}
+    by_name = {b["name"]: b for b in out}
+    for b in out:
+        if b["name"].endswith(B.MIRROR):                               # THE MIRROR'S ROW (2026-09-29): named as its book's, with the gap against it
+            b["mirror_of"] = b["name"][:-len(B.MIRROR)]
+            pb = by_name.get(b["mirror_of"])
+            if pb is not None:
+                b["gap"] = _mirror_gap(pb, b, fills_by.get(pb["name"], []), fills_by.get(b["name"], []))
     gw = None
     if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out) and not _VERIFY:   # the broker session beside the IBKR books, as its owner last wrote it (a verify instance has none)
         try:
@@ -334,8 +343,29 @@ def _account_cmd(q):
     return {"ok": True, "queued": line}
 
 
+def _mirror_gap(paper, mirror, pf, mf):
+    """REALITY AGAINST ITS SIMULATION (2026-09-29): the equity gap now and at the last close (paper minus mirror: positive = reality did
+    better), and per order the fill price on both sides where both placed it - the same date, name, side and why, pieces averaged
+    by quantity - the last twelve."""
+    def agg(fills):
+        d = {}
+        for r in fills:
+            k = (r["t"], r["ticker"], r["side"], r.get("why"))
+            q, px = int(r["qty"]), float(r["price"])
+            a = d.setdefault(k, [0, 0.0]); a[0] += q; a[1] += q * px
+        return {k: (v[0], v[1] / v[0]) for k, v in d.items() if v[0]}
+    P, M = agg(pf), agg(mf)
+    rows = []
+    for k in sorted(set(P) & set(M), reverse=True)[:12]:
+        (pq, pp), (mq, mp) = P[k], M[k]
+        rows.append({"t": k[0], "ticker": k[1], "side": k[2], "why": k[3], "paper": round(pp, 4), "mirror": round(mp, 4), "per_share": round(pp - mp, 4), "paper_qty": pq, "mirror_qty": mq})
+    en = paper.get("equity_now"), mirror.get("equity_now")
+    eq = paper.get("equity"), mirror.get("equity")
+    return {"equity_now": round(en[0] - en[1], 2) if None not in en else None, "equity": round(eq[0] - eq[1], 2) if None not in eq else None, "fills": rows}
+
+
 def _books_cmd(name, cmd):
-    """Append a command line for the trader; the book must exist and the command be one of its three."""
+    """Append a command line for the trader; the book (or a book's mirror) must exist and the command be one of its three."""
     import books as B, re as _re
     value = None
     if cmd.startswith("capital:"):                                     # THE CAPITAL COMMAND (2026-09-28): capital:<dollars> - the allocation set from the pane
@@ -348,7 +378,7 @@ def _books_cmd(name, cmd):
         cmd = "capital"
     if cmd not in ("pause", "resume", "remove", "capital"):
         raise ValueError("command %r (pause | resume | remove | capital:<dollars>)" % cmd)
-    if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or not any(b.name == name for b in B.load(str(HERE.parent / "books"))):
+    if not _re.match(r"^[a-z0-9_\-]{1,40}(\.mirror)?$", name) or not any(b.name == name for b in B.with_mirrors(B.load(str(HERE.parent / "books")))):
         raise ValueError("no book named %r" % name)
     d = _books_root() / name; d.mkdir(parents=True, exist_ok=True)
     with open(d / "commands.jsonl", "a", encoding="utf-8") as f:

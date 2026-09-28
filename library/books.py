@@ -140,8 +140,38 @@ def validate(d):
     return b
 
 
+MIRROR = ".mirror"                                            # a paper book's mirror is named <book>.mirror: a folder of its own beside the book's, never a file under books/
+MIRROR_COSTS = {"per_share": 0.005, "min": 1.0, "slip": 0.0}    # what the mirror charges itself when the book names no costs: IBKR's Fixed pricing on the paper account, no slippage (measured, not typed - agenda)
+
+
+def is_mirror(book):
+    return book.name.endswith(MIRROR)
+
+
+def mirror_of(book):
+    """THE MIRROR OF A PAPER OR LIVE BOOK (2026-09-29): the same rule, list, slots, capital and repick, run by the sim with its OWN state (its own cash
+    and positions, so the paths may part - that is how the gap with reality shows), paying the book's costs or IBKR's fixed pricing.
+    None for a sim book: a mirror has no mirror."""
+    if book.mode not in ("ibkr-paper", "ibkr-live"):
+        return None
+    return Book(name=book.name + MIRROR, rule=book.rule, list=dict(book.list), slots=book.slots, capital=book.capital, mode="sim", repick=book.repick,
+                costs=dict(book.costs) if book.costs else dict(MIRROR_COSTS))
+
+
+def with_mirrors(books):
+    """Every book, each IBKR book followed by its mirror - the list the trader runs and the pane shows."""
+    out = []
+    for b in books:
+        out.append(b)
+        m = mirror_of(b)
+        if m is not None:
+            out.append(m)
+    return out
+
+
 def load(path):
-    """Every books/*.json under `path` -> [Book], validated; a broken file is a loud error, never a skipped book."""
+    """Every books/*.json under `path` -> [Book], validated; a broken file is a loud error, never a skipped book. A file may not
+    define a mirror: mirrors come with their books (with_mirrors)."""
     out = []
     for fn in sorted(os.listdir(path)):
         if fn.endswith(".json"):
@@ -150,6 +180,9 @@ def load(path):
     names = [b.name for b in out]
     if len(set(names)) != len(names):
         raise ValueError("two books share a name: %s" % sorted(n for n in names if names.count(n) > 1))
+    for b in out:
+        if is_mirror(b):
+            raise ValueError("book %s: a mirror is not defined in a file - it comes with its paper or live book" % b.name)
     return out
 
 
@@ -439,6 +472,15 @@ def _selftest():
     stA = BookState(name="x", cash=50000.0, positions={"A": Position("A", 100, 200.0, "d")}, capital=70000.0)
     rz = risk(beta, stA, [Order("A", "BUY", "MOO", None, 50, "resize"), Order("A", "SELL", "MOO", None, 40, "resize")], {"A": 250.0})
     chk("risk lets a resize buy add to a held name and a resize sell take part of it", len(rz) == 2)
+    # THE MIRROR (2026-09-29)
+    bp_ = validate({"name": "px", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
+    mm = mirror_of(bp_)
+    chk("a paper book's mirror: <name>.mirror, mode sim, the same rule / list / slots / capital / repick, IBKR's fixed pricing as its costs when the book names none",
+        mm and mm.name == "px.mirror" and mm.mode == "sim" and (mm.rule, mm.list, mm.slots, mm.capital, mm.repick) == (bp_.rule, bp_.list, bp_.slots, bp_.capital, bp_.repick) and mm.costs == MIRROR_COSTS and is_mirror(mm) and not is_mirror(bp_))
+    bc_ = validate({"name": "pc", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
+    chk("a book that names costs hands them to its mirror; a sim book has no mirror; with_mirrors puts each mirror right after its book",
+        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
+        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

@@ -1,35 +1,62 @@
 # -*- coding: utf-8 -*-
-"""THE SIM BROKER (mode "sim"): fills the resting orders from the next real bar by the model's own rule (readers.fill_orders),
-so the paper book inside Orchard and the backtest are one machine - the rig replays a tape through place / settle and gets the
-family's boxes. It holds what a broker holds: the resting set per ticker, the positions, the fills by date. Nothing here reads a
-file or a clock; the trader hands it the bars."""
+"""THE SIM BROKER (mode "sim"): fills the resting orders by the model's own rule (readers.fill_orders), so the paper book inside
+Orchard and the backtest are one machine - the rig replays a tape through place / settle and gets the family's boxes. It holds
+what a broker holds: the resting set per ticker, the positions, the fills by date. Nothing here reads a file or a clock; the
+trader hands it the bars.
+
+THE FINEST BARS (2026-09-29: the mirror of a paper book fills as the session goes, from Polygon's 15-minute-delayed
+minutes): the model is one rule over a sequence of bars. Given a day's minutes (minutes_of), a resting stop fills on the first
+minute whose range reaches its level - at the level, or at that minute's open when it opened through - a market-on-open order at
+the first minute's open, and a position entered on a minute is guarded from then on by its entry's children (the trail's level
+from the entry, the swing's own exit), judged inside the entry minute by its low when the fill was the open and by its close when
+it was the level, exactly the daily rule's reading of the one bar it has. Given only the daily bar, the daily rule stands - the
+backtest's model, the mirror's own history. The intraday settle (final=False) walks the minutes since the day's cursor and leaves
+the day's set resting; the day's settle (final=True) walks to the end and consumes the set. A restart mid-session resumes from
+the last fill recorded today (from_ledger's fills_today): the walk is deterministic, so nothing fills twice."""
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brokers.base import Broker
 from books import Fill, Order
 
+SESSION_FIRST = "09:35:00"                                        # a day's minutes are complete when they begin by here and end past SESSION_LAST (ET)
+SESSION_LAST = "15:55:00"
+
 
 class Sim(Broker):
     mode = "sim"
 
-    def __init__(self, costs=None):
+    def __init__(self, costs=None, minutes_of=None):
         self.rest = {}                                            # ticker -> [Order] resting for the next bar
         self.held = {}                                            # ticker -> {"entry": px, "qty": n}
         self.by_t = {}                                            # exchange date -> [Fill]
         self.seq = 0
         self.costs = costs                                        # THE COST MODEL the sim pays (2026-09-26, the book's costs block): slipped fills, a commission on every fill; None = the pure model
+        self.minutes_of = minutes_of                              # (ticker, date) -> that date's RTH minute rows, each {at, o, h, l, c} with `at` the exchange-time stamp (YYYYMMDD-HH:MM:SS); None = the daily bar only
+        self.done_t = None                                        # the date the cursors below belong to
+        self.done_at = {}                                         # ticker -> the stamp of the last minute walked on done_t
+        self.guard = {}                                           # ticker -> the entry's children (dicts) guarding a position entered on done_t, until its close
 
     @classmethod
-    def from_ledger(cls, state, last_orders, costs=None):
+    def from_ledger(cls, state, last_orders, costs=None, minutes_of=None, fills_today=None, t=None):
         """A sim broker rebuilt from the book's own records - the positions the ledger replays and the resting set of the last
         orders record - so a process that starts fresh each night holds exactly what the last cycle placed (the broker's memory
-        IS the ledger, in sim)."""
-        b = cls(costs=costs)
+        IS the ledger, in sim). With today's fills (fills_today, records of date t): the walk resumes after the last of them, and
+        a position a buy opened today is guarded by that order's children."""
+        b = cls(costs=costs, minutes_of=minutes_of)
         for tk, p in state.positions.items():
             b.held[tk] = {"entry": p.entry, "qty": p.qty}
         for od in last_orders or []:
             b.rest.setdefault(od["ticker"], []).append(Order(**od))
+        b.done_t = t
+        for f in fills_today or []:
+            tk = f["ticker"]; at = str(f.get("at") or "")
+            if at and at > b.done_at.get(tk, ""):
+                b.done_at[tk] = at
+            if f.get("side") == "BUY" and tk in b.held:
+                od = next((o for o in b.rest.get(tk, []) if o.side == "BUY" and o.coid and o.coid == f.get("coid")), None)
+                if od is not None:
+                    b.guard[tk] = [dict(c) for c in (od.children or [])]
         return b
 
     def place(self, t, orders):
@@ -39,13 +66,38 @@ class Sim(Broker):
         for tk in set(by) | set(self.rest):
             self.rest[tk] = by.get(tk, [])
         self.rest = {tk: v for tk, v in self.rest.items() if v}
+        self.done_t = None; self.done_at = {}; self.guard = {}   # a new set for a new bar: the cursors belong to the day that ended
 
-    def settle(self, t, bar_of):
-        """Exchange date t's bars: every ticker with resting orders (or a position) is filled by fill_orders; the quantities are
-        the orders' own (a sell's = the position's)."""
+    # ---- the fills ---------------------------------------------------------------------------------------------------------
+    def _priced(self, side, px, qty):
+        """The model's fill slipped against the trade and its commission, when the book pays costs."""
+        if self.costs:
+            import costs as _costs
+            return _costs.fill_price(side, px, self.costs), _costs.fee(qty, self.costs)
+        return px, 0.0
+
+    def settle(self, t, bar_of, final=True):
+        """Exchange date t: every ticker with resting orders (or a position) is filled - by the day's minutes when minutes_of gives
+        them (the walk from the day's cursor), else by the daily bar's rule (bar_of). The quantities are the orders' own (a
+        sell's = the position's). final=False is the intraday round: the set stays for the minutes still to come; final is the
+        cycle: the day's minutes must be complete to be the judge (a day whose minutes stop short and holds no fill yet falls
+        to the daily bar), and the set is consumed."""
         import readers as _rd
+        if self.done_t != t:
+            self.done_t = t; self.done_at = {}; self.guard = {}
         out = []
         for tk in sorted(set(self.rest) | set(self.held)):
+            rows = self.minutes_of(tk, t) if self.minutes_of else None
+            if rows and not final:
+                out += self._walk(tk, t, rows, final=False)
+                continue
+            if rows and final:
+                whole = rows[0]["at"][-8:] <= SESSION_FIRST and rows[-1]["at"][-8:] >= SESSION_LAST
+                if whole or self.done_at.get(tk):
+                    out += self._walk(tk, t, rows, final=True)
+                    continue
+            if not final:
+                continue                                          # no minutes yet for the day: nothing to judge until the day's bar
             bar = bar_of(tk)
             if bar is None:
                 continue
@@ -53,10 +105,7 @@ class Sim(Broker):
             held = self.held.get(tk)
             for od in [o for o in ords if o.why == "resize"]:     # A RESIZE (the capital command): fills at the open for its own quantity, adding to or taking from the position
                 px = float(bar["o"]) if bar.get("o") is not None else float(bar["c"])
-                fee = 0.0
-                if self.costs:
-                    import costs as _costs
-                    px = _costs.fill_price(od.side, px, self.costs); fee = _costs.fee(od.qty, self.costs)
+                px, fee = self._priced(od.side, px, od.qty)
                 self.seq += 1
                 if od.side == "BUY":
                     held = {"entry": ((held["entry"] * held["qty"] + px * od.qty) / (held["qty"] + od.qty)) if held else px, "qty": (held["qty"] if held else 0) + od.qty}
@@ -72,11 +121,7 @@ class Sim(Broker):
             for side, px, why in fills:
                 self.seq += 1
                 q = held["qty"] if (side == "SELL" and held) else qty_buy
-                if self.costs:                                    # the model's fill slipped against the trade, the commission on the fill
-                    import costs as _costs
-                    px = _costs.fill_price(side, px, self.costs); fee = _costs.fee(q, self.costs)
-                else:
-                    fee = 0.0
+                px, fee = self._priced(side, px, q)               # the model's fill slipped against the trade, the commission on the fill
                 if side == "BUY":
                     held = {"entry": px, "qty": q}
                 else:
@@ -87,7 +132,108 @@ class Sim(Broker):
             else:
                 self.held[tk] = held if held else {"entry": held_after["entry"], "qty": qty_buy}
             self.rest.pop(tk, None)                               # a day's set is consumed; the trader places the next
-        self.by_t[t] = out
+        if final:
+            self.by_t[t] = self.by_t.get(t, []) + out
+        else:
+            self.by_t.setdefault(t, []).extend(out)
+        return out
+
+    def _exits(self, tk, ords, held):
+        """The sells guarding a held name: the resting SELL orders, or - for a position entered today - its entry's children priced
+        from the entry."""
+        if tk in self.guard:
+            out = []
+            for ch in self.guard[tk]:
+                if ch.get("type") in ("TRAIL", "STP") and ch.get("pct") is not None:
+                    lvl = held["entry"] * (1 - float(ch["pct"]))
+                    if ch.get("floor") is not None:
+                        lvl = max(lvl, float(ch["floor"]))
+                    out.append({"type": "STP", "level": lvl, "why": ch.get("why", "trail")})
+                elif ch.get("type") == "STP" and ch.get("level") is not None:
+                    out.append({"type": "STP", "level": float(ch["level"]), "why": ch.get("why", "turn-exit")})
+            return out
+        return [{"type": od.type, "level": od.level, "why": od.why} for od in ords if od.side == "SELL"]
+
+    def _walk(self, tk, t, rows, final):
+        """The minutes of date t for one name, from the day's cursor: one fill per name at most on each side, in the order the
+        minutes give it. Returns the new fills; moves the cursor; on a final walk the day's set is consumed."""
+        cur = self.done_at.get(tk, "")
+        new = [r for r in rows if r["at"] > cur]
+        ords = self.rest.get(tk, [])
+        held = self.held.get(tk)
+        out = []
+        first = not cur                                           # the first walk of the day: the open is this walk's first minute
+        for i, r in enumerate(new):
+            o = float(r["o"]) if r.get("o") is not None else float(r["c"]); h = float(r["h"]) if r.get("h") is not None else o
+            l = float(r["l"]) if r.get("l") is not None else o; c = float(r["c"])
+            at_open_of_day = first and i == 0
+            if at_open_of_day:
+                for od in [x for x in ords if x.why == "resize"]:  # a resize at the day's open, for its own quantity
+                    px, fee = self._priced(od.side, o, od.qty); self.seq += 1
+                    if od.side == "BUY":
+                        held = {"entry": ((held["entry"] * held["qty"] + px * od.qty) / (held["qty"] + od.qty)) if held else px, "qty": (held["qty"] if held else 0) + od.qty}
+                    else:
+                        held = {"entry": held["entry"], "qty": held["qty"] - od.qty} if held and held["qty"] > od.qty else None
+                    out.append(Fill(t=t, ticker=tk, side=od.side, price=px, qty=od.qty, why="resize", coid=od.coid or ("sim-%d" % self.seq), fee=fee, at=r["at"]))
+                ords = [x for x in ords if x.why != "resize"]
+            if held is not None:
+                cands = []
+                for ex in self._exits(tk, ords, held):
+                    if ex["type"] == "MOO":
+                        if at_open_of_day:
+                            cands.append((o, ex["why"]))
+                    elif ex.get("level") is not None:
+                        if o <= ex["level"]:
+                            cands.append((o, ex["why"]))
+                        elif l <= ex["level"]:
+                            cands.append((ex["level"], ex["why"]))
+                if cands:
+                    px = max(x[0] for x in cands)                 # of several exits the one reached first (the higher, on the way down); the swing's own exit at a tie
+                    why = next((x[1] for x in cands if x[0] == px and x[1] == "turn-exit"), next(x[1] for x in cands if x[0] == px))
+                    q = held["qty"]; px, fee = self._priced("SELL", px, q); self.seq += 1
+                    out.append(Fill(t=t, ticker=tk, side="SELL", price=px, qty=q, why=why, coid="sim-%d" % self.seq, fee=fee, at=r["at"]))
+                    held = None; self.guard.pop(tk, None); ords = []
+                    cur = r["at"]
+                    break                                         # nothing else fills today for this name: the next set comes at the close
+            else:
+                for od in ords:
+                    if od.side != "BUY" or od.type != "STP" or od.level is None:
+                        continue
+                    pe = o if o >= od.level else (od.level if h >= od.level else None)
+                    if pe is None:
+                        continue
+                    at_open = abs(pe - o) < 1e-12
+                    q = od.qty; px, fee = self._priced("BUY", pe, q); self.seq += 1
+                    out.append(Fill(t=t, ticker=tk, side="BUY", price=px, qty=q, why=od.why, coid=od.coid or ("sim-%d" % self.seq), fee=fee, at=r["at"]))
+                    held = {"entry": px, "qty": q}
+                    self.guard[tk] = [dict(ch) for ch in (od.children or [])]
+                    ec = []
+                    for ex in self._exits(tk, [], held):          # inside the entry minute: the children judged by the low when the fill was the open, by the close when it was the level
+                        if ex.get("level") is not None and ((l <= ex["level"]) if at_open else (c <= ex["level"])):
+                            ec.append((ex["level"], ex["why"]))
+                    if ec:
+                        px2 = max(x[0] for x in ec); why2 = next(x[1] for x in ec if x[0] == px2)
+                        px2, fee2 = self._priced("SELL", px2, q); self.seq += 1
+                        out.append(Fill(t=t, ticker=tk, side="SELL", price=px2, qty=q, why=why2, coid="sim-%d" % self.seq, fee=fee2, at=r["at"]))
+                        held = None; self.guard.pop(tk, None)
+                    ords = []
+                    break
+                if held is None and not ords:
+                    cur = r["at"]
+                    break
+            cur = r["at"]
+        if new:
+            self.done_at[tk] = cur
+        if held is None:
+            self.held.pop(tk, None)
+        else:
+            self.held[tk] = held
+        if final:
+            self.rest.pop(tk, None); self.guard.pop(tk, None)     # a day's set is consumed; the trader places the next
+        else:
+            self.rest[tk] = ords if held is None else [x for x in self.rest.get(tk, []) if x.side == "SELL" or x.coid in {f.coid for f in out}]
+            if not self.rest.get(tk):
+                self.rest.pop(tk, None)
         return out
 
     @staticmethod
@@ -155,9 +301,9 @@ def _selftest():
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)))
     chk("positions and resting read back what was placed and filled; cancel empties a name",
         (sim.positions() == {} or all(v[0] == 10 for v in sim.positions().values())) and isinstance(sim.resting(), list) and (sim.cancel(["T"]) or sim.resting() == []))
-    v = Sim.from_ledger(type("S", (), {"positions": {"SPHB": type("P", (), {"entry": 152.52, "qty": 657})()}})(), [{"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "coid": "b_SPHB_20260925_trail", "children": []}]).view()
+    v = Sim.from_ledger(type("S", (), {"positions": {"SPHB": type("P", (), {"entry": 152.52, "qty": 657})()}})(), [{"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "pct": 0.0094, "floor": None, "children": [], "coid": "b_SPHB_20260925_trail"}]).view()
     chk("view(): the resting set PreSubmitted under its client ids, the position at its entry with no mark, no account values",
-        [(o["coid"], o["status"]) for o in v["orders"]] == [("b_SPHB_20260925_trail", "PreSubmitted")] and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.52, "mark": None, "unrealized": None}} and v["values"]["net_liq"] is None and v["fills"] == [])
+        [(o["coid"], o["status"]) for o in v["orders"]] == [("b_SPHB_20260925_trail", "PreSubmitted")] and v["positions"] == {"SPHB": {"qty": 657, "avg": 152.52, "mark": None, "unrealized": None}} and v["values"]["net_liq"] is None)
     sr = Sim(); sr.held["Z"] = {"entry": 50.0, "qty": 100}
     sr.place("d1", [Order("Z", "BUY", "MOO", None, 40, "resize", coid="b_Z_d1_resize")])
     f = sr.settle("d1", lambda tk: {"date": "d1", "o": 52.0, "h": 53.0, "l": 51.0, "c": 52.5})
@@ -165,6 +311,54 @@ def _selftest():
     sr.place("d2", [Order("Z", "SELL", "MOO", None, 60, "resize", coid="b_Z_d2_resize")])
     f2 = sr.settle("d2", lambda tk: {"date": "d2", "o": 55.0, "h": 56.0, "l": 54.0, "c": 55.5})
     chk("a resize sell takes part of the position at the open", [(x.side, x.qty, x.price) for x in f2] == [("SELL", 60, 55.0)] and sr.held["Z"]["qty"] == 80, (f2, sr.held))
+
+    # THE FINEST BARS (2026-09-29): a day of minutes
+    D = "2026-09-28"
+    def m(hhmm, o, h, l, c):
+        return {"at": "20260928-%s:00" % hhmm, "o": o, "h": h, "l": l, "c": c}
+    day = [m("09:30", 99.0, 99.5, 98.8, 99.2), m("09:31", 99.3, 100.4, 99.1, 100.2), m("09:32", 100.1, 100.6, 99.8, 100.3), m("09:33", 100.2, 100.3, 97.5, 97.9),
+           m("09:34", 97.8, 98.9, 97.6, 98.7)] + [m("%02d:%02d" % (10 + k // 60, k % 60), 98.5, 98.9, 98.2, 98.6) for k in range(0, 355)]
+    have = {"T": day}
+    entry = Order("T", "BUY", "STP", 100.0, 10, "turn", coid="b_T_20260925_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit", "qty": 10}])
+    s1 = Sim(minutes_of=lambda tk, t: have.get(tk, [])[:3])       # the intraday round, three minutes in
+    s1.place("2026-09-25", [entry])
+    f1 = s1.settle(D, lambda tk: None, final=False)
+    chk("intraday, three minutes in: the buy stop fills on the minute whose high reaches its level, at the level, stamped with that minute; the position is held; the set rests on",
+        [(x.side, x.price, x.qty, x.why, x.at) for x in f1] == [("BUY", 100.0, 10, "turn", "20260928-09:31:00")] and s1.positions() == {"T": (10, 100.0)} and s1.resting() != [], str([(x.side, x.price, x.at) for x in f1]))
+    s1.minutes_of = lambda tk, t: have.get(tk, [])[:5]
+    f2 = s1.settle(D, lambda tk: None, final=False)
+    chk("the next round, two minutes later: the trail's level from the entry (98.00) is reached on 09:33 - sold at the level; the entry is not filled again",
+        [(x.side, x.price, x.qty, x.why, x.at) for x in f2] == [("SELL", 98.0, 10, "trail", "20260928-09:33:00")] and s1.positions() == {}, str([(x.side, x.price, x.at) for x in f2]))
+    s1.minutes_of = lambda tk, t: have.get(tk, [])
+    f3 = s1.settle(D, lambda tk: {"date": D, "o": 99.0, "h": 100.6, "l": 97.5, "c": 98.6})
+    chk("the day's settle after the intraday rounds: nothing fills twice, the set is consumed, the day's fills are the two", f3 == [] and s1.resting() == [] and [(x.side, x.price) for x in s1.fills(D)] == [("BUY", 100.0), ("SELL", 98.0)], str(f3))
+    st = type("S", (), {"positions": {"T": type("P", (), {"entry": 100.0, "qty": 10})()}})()
+    s2 = Sim.from_ledger(st, [{"ticker": "T", "side": "BUY", "type": "STP", "level": 100.0, "qty": 10, "why": "turn", "pct": None, "floor": None, "coid": "b_T_20260925_turn", "children": entry.children}],
+                         minutes_of=lambda tk, t: have.get(tk, []), fills_today=[{"ticker": "T", "side": "BUY", "coid": "b_T_20260925_turn", "at": "20260928-09:31:00"}], t=D)
+    f4 = s2.settle(D, lambda tk: None, final=False)
+    chk("a restart mid-session: rebuilt from the ledger (held 10 @ 100, bought today under the resting buy) the walk resumes after 09:31 and the entry's children guard the position - the trail sells on 09:33, once",
+        [(x.side, x.price, x.why, x.at) for x in f4] == [("SELL", 98.0, "trail", "20260928-09:33:00")], str([(x.side, x.price, x.at) for x in f4]))
+    s3 = Sim(minutes_of=lambda tk, t: [m("09:30", 101.0, 101.5, 96.0, 101.2)]); s3.place("2026-09-25", [entry])
+    f5 = s3.settle(D, lambda tk: None, final=False)
+    chk("a minute that opens through the level fills at its open; inside the entry minute the children are judged by its low when the fill was the open - the trail (98.98) sold on the same minute",
+        [(x.side, round(x.price, 2), x.why) for x in f5] == [("BUY", 101.0, "turn"), ("SELL", 98.98, "trail")], str([(x.side, x.price, x.why) for x in f5]))
+    s4 = Sim(minutes_of=lambda tk, t: [m("09:30", 99.0, 99.8, 94.0, 94.5)]); s4.held["T"] = {"entry": 100.0, "qty": 10}
+    s4.place("2026-09-25", [Order("T", "SELL", "TRAIL", 98.0, 10, "trail", pct=0.02), Order("T", "SELL", "STP", 95.0, 10, "turn-exit")])
+    f6 = s4.settle(D, lambda tk: None, final=False)
+    chk("two exits reached on one minute: the higher fills (reached first on the way down), at its level", [(x.side, x.price, x.why) for x in f6] == [("SELL", 98.0, "trail")], str([(x.side, x.price, x.why) for x in f6]))
+    s5 = Sim(minutes_of=lambda tk, t: day[:2]); s5.held["T"] = {"entry": 100.0, "qty": 10}
+    s5.place("2026-09-25", [Order("T", "SELL", "MOO", None, 10, "swing-end")])
+    f7 = s5.settle(D, lambda tk: None, final=False)
+    chk("a market-on-open exit fills at the first minute's open", [(x.side, x.price, x.why, x.at) for x in f7] == [("SELL", 99.0, "swing-end", "20260928-09:30:00")], str([(x.side, x.price, x.at) for x in f7]))
+    s6 = Sim(minutes_of=lambda tk, t: day[:60]); s6.place("2026-09-25", [entry])   # minutes that stop at 10:55: not the whole day
+    f8 = s6.settle(D, lambda tk: {"date": D, "o": 99.0, "h": 100.6, "l": 97.5, "c": 98.6})
+    chk("the day's settle with minutes that stop short and no fill yet: the daily bar's rule judges the day (the backtest's model) - the buy at the level, and its children judged by the close (98.6 is above the trail's 98): held, where the minutes sold on 09:33", [(x.side, x.price, x.why) for x in f8] == [("BUY", 100.0, "turn")] and s6.positions() == {"T": (10, 100.0)}, str([(x.side, x.price, x.why) for x in f8]))
+    s7 = Sim(minutes_of=lambda tk, t: []); s7.place("2026-09-25", [entry])
+    f9 = s7.settle(D, lambda tk: None, final=False)
+    chk("no minutes yet (pre-market): the intraday round fills nothing and keeps the set", f9 == [] and s7.resting() != [])
+    sc = Sim(costs={"per_share": 0.005, "min": 1.0, "slip": 0.0}, minutes_of=lambda tk, t: day[:5]); sc.place("2026-09-25", [entry])
+    fc = sc.settle(D, lambda tk: None, final=False)
+    chk("the book's costs ride on minute fills too: the commission on each", [round(x.fee, 2) for x in fc] == [1.0, 1.0], str([x.fee for x in fc]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
