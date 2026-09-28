@@ -67,12 +67,6 @@ def _gateway_client(cfg):
     return IbkrClient(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
 
 
-def _ticker(coid):
-    """Our client id's second field: book_TICKER_date_why[_cN_why]."""
-    f = coid.split("_")
-    return f[1] if len(f) >= 4 else ""
-
-
 def _why(coid):
     f = coid.split("_")
     return f[-1] if len(f) >= 4 else ""
@@ -292,7 +286,7 @@ class Ibkr(Broker):
         too (the first night, 2026-09-25: a bracket IBKR held inactive on an unanswered question sat there blocking its client id;
         the cancel's answer "Order is inactive" means it is gone)."""
         c = self.client(); want = set(tickers)
-        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled") and _ticker(str(r.get("order_ref") or r.get("orderRef") or "")) in want and r.get("orderId") is not None]
+        rows = [r for r in self._live() if (r.get("status") or "").lower() not in ("filled", "cancelled") and str(r.get("ticker") or "") in want]   # THE ROW'S TICKER (2026-09-29): a parse of the client id read the book name's second word as the ticker for sphb_paper and cancelled nothing - the double sell of 09-28
         for r in sorted(rows, key=lambda r: 1 if r.get("parentId") else 0):
             try:
                 c.cancel_order(str(r["orderId"]), self.account)
@@ -596,6 +590,16 @@ def _selftest():
     chk("the session not ready: SessionNotReady with the owner's words, nothing built", raised and "lost" in raised and len(made) == 2, raised)
     from ibind.support.errors import ExternalBrokerError
     chk("a 401 from IBKR is a lost session; any other error is not", session_lost(ExternalBrokerError("x", status_code=401)) and not session_lost(RuntimeError("x")) and session_problem(SessionNotReady("y")))
+    # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
+    fake4 = _FakeClient(); bu = Ibkr(config="paper.json", client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
+    bu.place("2026-09-24", [Order(ticker="SPHB", side="BUY", type="STP", level=152.15, qty=657, why="re-entry", coid="sphb_paper_SPHB_20260924_reentry",
+                                  children=[{"side": "SELL", "type": "STP", "level": 150.72, "pct": None, "floor": None, "why": "trail", "qty": 657}])])
+    fake4.orders_rows = [{"orderId": 91, "order_ref": "sphb_paper_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "152.15", "totalSize": "657", "filledQuantity": "657", "status": "Filled"},
+                         {"orderId": 92, "order_ref": "sphb_paper_SPHB_20260924_reentry_c0_trail", "parentId": 91, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
+    n4 = len(fake4.cancelled); fake4.placed = []
+    bu.place("2026-09-25", [Order(ticker="SPHB", side="SELL", type="TRAIL", level=152.24, qty=657, why="trail", pct=0.0094, coid="sphb_paper_SPHB_20260925_trail")])
+    chk("a book named with an underscore: placing the next set first cancels the name's resting exit at IBKR (matched by the row's ticker, not a parse of the client id) - the old child is gone before the new pair rests",
+        "92" in {str(x) for x in fake4.cancelled} and len(fake4.cancelled) - n4 == 1 and len(fake4.placed) == 1, "cancelled %s placed %d" % (fake4.cancelled[n4:], len(fake4.placed)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

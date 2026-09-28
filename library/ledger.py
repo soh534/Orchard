@@ -185,14 +185,18 @@ def load_state(root, name, capital, log=None):
             if n > len(recs):
                 raise ValueError("book %s: the ledger holds %d records, the snapshot was replayed from %d - records are missing - stop and look" % (name, len(recs), n))
             seen = asdict(replay(name, capital, recs[:n]))
-            if snap["state"] != seen:                              # the records the snapshot stood on no longer replay to it: the ledger was changed under it
-                a, b = snap["state"], seen
+            a, b = {k: v for k, v in snap["state"].items() if k != "name"}, {k: v for k, v in seen.items() if k != "name"}   # THE NAME IS THE FOLDER'S, NOT THE LEDGER'S (2026-09-29): a renamed folder's snapshot names the old book; the records replay the same
+            if a != b:                                             # the records the snapshot stood on no longer replay to it: the ledger was changed under it
                 diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
                 raise ValueError("book %s: the snapshot disagrees with the ledger's replay of its %d records on %s (snapshot %s, replay %s) - stop and look"
                                  % (name, n, diff, {k: a.get(k) for k in diff}, {k: b.get(k) for k in diff}))
             if n < len(recs):                                      # the ledger grew after the snapshot (2026-09-29: fills appended while the replay was refusing them): a cache behind, not a disagreement
                 if log:
                     log("book %s: the snapshot stood on %d of %d records - rebuilt from the ledger" % (name, n, len(recs)))
+                snapshot(root, name, st, len(recs))
+            elif snap["state"].get("name") != name:                 # the folder was renamed under its snapshot: the cache takes the folder's name
+                if log:
+                    log("book %s: the snapshot was written under the name %r - rewritten under the folder's" % (name, snap["state"].get("name")))
                 snapshot(root, name, st, len(recs))
     else:
         snapshot(root, name, st, len(recs))                        # no snapshot (a fresh book; a repair removed it): the cache is written now - the page lists books by it (2026-09-29)
@@ -303,6 +307,24 @@ def _selftest():
         append(root, "sphb", {"kind": "done"}); chk("a record without a date is refused", False)
     except ValueError:
         chk("a record without a date is refused", True)
+    # THE NAME IS THE FOLDER'S (2026-09-29): a renamed folder loads
+    import shutil as _sh
+    rootN = tempfile.mkdtemp(prefix="orchard-ledger-")
+    append(rootN, "old", {"t": "2026-09-25", "kind": "pick", "names": ["SPHB"]}); append(rootN, "old", {"t": "2026-09-25", "kind": "done"})
+    load_state(rootN, "old", 1000.0)
+    _sh.move(str(Path(rootN) / "old"), str(Path(rootN) / "new.mirror"))
+    saidN = []
+    stN = load_state(rootN, "new.mirror", 1000.0, log=saidN.append)
+    snapN = read_snapshot(rootN, "new.mirror")
+    chk("a folder renamed under its snapshot loads: the state replays, the snapshot is rewritten under the folder's name, said once", stN.name == "new.mirror" and stN.names == ["SPHB"] and snapN and snapN.get("name") == "new.mirror" and len(saidN) == 1 and "rewritten" in saidN[0], str(saidN))
+    chk("loaded again: quiet", load_state(rootN, "new.mirror", 1000.0, log=saidN.append).name == "new.mirror" and len(saidN) == 1)
+    append(rootN, "new.mirror", {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 10.0, "qty": 1, "why": "turn", "coid": "x"})
+    (Path(rootN) / "new.mirror" / "state.json").write_text((Path(rootN) / "new.mirror" / "state.json").read_text(encoding="utf-8").replace('"cash": 1000.0', '"cash": 999.0'), encoding="utf-8")
+    try:
+        load_state(rootN, "new.mirror", 1000.0); refusedN = False
+    except ValueError as ex:
+        refusedN = "cash" in str(ex)
+    chk("a snapshot whose records replay to something else is still refused (the cash named), the name aside", refusedN)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
