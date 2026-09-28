@@ -273,6 +273,31 @@ def _books_view():
     return {"books": out, "root": str(_books_root()), "gateway": gw, "supervisor": sv, "verify": _VERIFY}
 
 
+def _account_cmd(q):
+    """Append an account command for the trader: flatten&ticker=X, or repair&book=B&date=YYYY-MM-DD."""
+    import books as B, re as _re
+    cmd = (q.get("cmd") or "").strip()
+    if cmd == "flatten":
+        tk = (q.get("ticker") or "").strip().upper()
+        if not _re.match(r"^[A-Z0-9.\-]{1,10}$", tk):
+            raise ValueError("flatten: a ticker")
+        line = {"cmd": "flatten", "ticker": tk}
+    elif cmd == "repair":
+        book = (q.get("book") or "").strip(); day = (q.get("date") or "").strip()
+        if not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
+            raise ValueError("no book named %r" % book)
+        if not _re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+            raise ValueError("repair: a date YYYY-MM-DD")
+        line = {"cmd": "repair", "book": book, "date": day}
+    else:
+        raise ValueError("account command %r (flatten&ticker=X | repair&book=B&date=D)" % cmd)
+    import account as _A
+    d = _A.root_of(_books_root()); d.mkdir(parents=True, exist_ok=True)
+    with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(line) + "\n")
+    return {"ok": True, "queued": line}
+
+
 def _books_cmd(name, cmd):
     """Append a command line for the trader; the book must exist and the command be one of its three."""
     import books as B, re as _re
@@ -599,6 +624,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
+        if self.path.startswith("/account/cmd"):           # a command for the ACCOUNT LAYER (2026-09-28): flatten a name, repair a book's day - appended to the account's commands.jsonl, acted on at the trader's next round
+            remote = _books_remote()
+            if remote and not self.headers.get("X-Orchard-Forwarded"):
+                d = _books_forward(remote, self.path, "POST")
+                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
+                return
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                self._reply(json.dumps(_account_cmd({k: v[0] for k, v in q.items()})).encode(), code=200)
+            except ValueError as ex:
+                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+            return
         if self.path.startswith("/books/cmd"):             # a command for the trader: appended to the book's commands.jsonl, acted on at its next cycle (pause / resume / remove)
             remote = _books_remote()
             if remote and not self.headers.get("X-Orchard-Forwarded"):

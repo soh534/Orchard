@@ -205,6 +205,9 @@ def risk(book, state, orders, marks):
     never more than `slots` positions; every buy paid from cash (no leverage); the quantities whole and positive. Returns the
     orders it lets through; raises Halt on a contradiction that means the state and the orders disagree."""
     out = []; cash = state.cash; held = set(state.positions); buys = 0
+    for p in state.positions.values():
+        if p.qty < 0:                                             # A SHORT IN A LONG-ONLY BOOK (2026-09-28): the ledger holds it because the broker did it; the book cannot keep it - halted until the account layer flattens it (flatten&book=..&ticker=..) and the book is resumed
+            raise Halt("a short of %d %s: a long-only book cannot hold it - flatten it (the account layer) and resume" % (-p.qty, p.ticker))
     for od in orders:
         if od.qty <= 0 and od.type != "MOO":
             continue
@@ -361,6 +364,10 @@ def _selftest():
         except Halt:
             halts += 1
     chk("risk halts: a sell with no position, a buy while held, a partial sell, a buy beyond cash (leverage), a side that is neither", halts == 5)
+    try:
+        risk(beta, BookState(name="x", cash=1000.0, positions={"A": Position("A", -43, 155.0, "d")}), [], marks); chk("a short position halts the book before any order is looked at, naming it", False)
+    except Halt as ex:
+        chk("a short position halts the book before any order is looked at, naming it", "short of 43 A" in str(ex) and "flatten" in str(ex), str(ex))
     full = BookState(name="one", cash=1000.0, positions={"A": Position("A", 1, 1.0, "d")})
     chk("risk with every slot held: a buy simply waits (not a halt)", risk(validate(dict(asdict(beta), slots=1)), full, [Order("B", "BUY", "STP", 1.0, 1, "turn")], {}) == [])
     rest = [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "type": "STP", "level": 152.15, "qty": 657, "why": "re-entry",

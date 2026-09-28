@@ -628,8 +628,13 @@ class Supervisor:
                 try:
                     st = json.loads(p.read_text(encoding="utf-8"))
                     st = st.get("state", st) if isinstance(st, dict) and "schema" in st else st   # the snapshot carries its shape (ledger.snapshot, 2026-09-28)
-                    books.append({"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
-                                  "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}})
+                    row = {"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
+                           "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}}
+                    tp = d / "trouble.json"                        # the trader's word on a ledger that cannot be replayed (trader.trouble, 2026-09-28): louder than the last good snapshot
+                    if tp.exists():
+                        tr = json.loads(tp.read_text(encoding="utf-8"))
+                        row["status"] = "in trouble"; row["reason"] = "%s (since %s)" % (tr.get("reason", ""), tr.get("at", "?"))
+                    books.append(row)
                 except Exception as ex:
                     books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
         self.books = books
@@ -651,8 +656,8 @@ class Supervisor:
             if ch.block_reason and not ch.alive():
                 ev["%s not started" % ch.name] = ch.block_reason
         for b in self.books:
-            if b.get("status") == "halted":
-                ev["book %s halted" % b["name"]] = b.get("reason", "")
+            if b.get("status") in ("halted", "in trouble"):
+                ev["book %s %s" % (b["name"], b.get("status"))] = b.get("reason", "")
         return ev
 
     def tick(self):

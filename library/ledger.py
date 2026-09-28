@@ -67,32 +67,43 @@ def replay(name, capital, records):
     done marks the last completed date. AN ORDER FILLS IN PIECES (2026-09-25: IBKR filled one buy stop as 100 + 557): every execution
     is its own fill record; a BUY piece of the order that opened a position (the same client id) adds to it - quantity summed, the
     entry the volume-weighted price; a SELL piece takes from the position and closes it at zero. A fill that contradicts the state
-    (a sell of what is not held or of more than held, a buy of a held name under another order) is a corrupt ledger and raises -
-    it is never smoothed over."""
+    (a buy of a held long under another order, a side that is neither) is a corrupt ledger and raises - it is never smoothed over.
+    A SELL BEYOND WHAT IS HELD OPENS A SHORT (2026-09-28, the SPHB over-sell: the broker filled the trader's own trail after a stale
+    child had already sold the position): a fact the broker reported under this book's client ids, held here as a negative
+    position; a long-only book cannot keep it - books.risk halts on it - but the ledger never refuses what happened."""
     st = BookState(name=name, cash=float(capital), capital=float(capital))
     for r in records:
         k = r["kind"]
         if k == "fill":
             tk, q, px, coid = r["ticker"], int(r["qty"]), float(r["price"]), str(r.get("coid") or "")
             st.cash -= float(r.get("fee") or 0.0)                   # THE FEE (2026-09-26): the broker's commission on this execution leaves the cash - equity is net of fees; a record without one (the sim's, the old ones) costs nothing
+            held = st.positions.get(tk)
             if r["side"] == "BUY":
-                held = st.positions.get(tk)
-                if held is not None and (not coid or held.coid != coid) and r.get("why") != "resize":   # a resize buy adds to a held position under its own id (the capital command)
+                if held is not None and held.qty > 0 and (not coid or held.coid != coid) and r.get("why") not in ("resize", "flatten"):   # a resize buy adds to a held position under its own id (the capital command)
                     raise ValueError("ledger %s: a buy of %s while held (%s)" % (name, tk, r["t"]))
-                if held is not None:
-                    held.entry = (held.qty * held.entry + q * px) / (held.qty + q); held.qty += q
-                else:
+                if held is None:
                     st.positions[tk] = Position(tk, q, px, r["t"], r.get("why", "turn"), coid)
+                elif held.qty > 0:
+                    held.entry = (held.qty * held.entry + q * px) / (held.qty + q); held.qty += q
+                elif q <= -held.qty:                                   # covering a short (the account layer's flatten): the short shrinks, its entry stays
+                    held.qty += q
+                else:                                                  # covered and beyond: what remains is a long opened at this fill
+                    held.qty += q; held.entry = px; held.t = r["t"]; held.why = r.get("why", "turn"); held.coid = coid
                 st.cash -= q * px
             elif r["side"] == "SELL":
-                held = st.positions.get(tk)
-                if held is None or q > held.qty:
-                    raise ValueError("ledger %s: a sell of %d %s against %s (%s)" % (name, q, tk, held, r["t"]))
-                held.qty -= q; st.cash += q * px
-                if held.qty == 0:
-                    del st.positions[tk]
+                if held is None:                                       # nothing held: a short opens - the broker did it under this book's ids
+                    st.positions[tk] = Position(tk, -q, px, r["t"], r.get("why", "turn"), coid)
+                elif held.qty < 0:                                     # more short, at the volume-weighted price
+                    held.entry = (-held.qty * held.entry + q * px) / (-held.qty + q); held.qty -= q
+                elif held.qty >= q:
+                    held.qty -= q
+                else:                                                  # the long closed and a short opened with the excess, at this fill
+                    held.qty -= q; held.entry = px; held.t = r["t"]; held.why = r.get("why", "turn"); held.coid = coid
+                st.cash += q * px
             else:
                 raise ValueError("ledger %s: a fill with side %r" % (name, r["side"]))
+            if tk in st.positions and st.positions[tk].qty == 0:
+                del st.positions[tk]
         elif k == "pick":
             st.names = list(r["names"]); st.picked_on = r["t"]
         elif k == "cmd":
@@ -214,10 +225,17 @@ def _selftest():
         append(root, "sphb", {"t": "2026-09-20", "kind": "done"}); chk("a record dated before the last is refused", False)
     except ValueError:
         chk("a record dated before the last is refused", True)
-    try:
-        replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 1, "qty": 1, "why": "trail"}]); chk("a sell of what is not held is a corrupt ledger", False)
-    except ValueError:
-        chk("a sell of what is not held is a corrupt ledger", True)
+    st_sh = replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 10.0, "qty": 3, "why": "trail", "coid": "x_A_d_trail"}])
+    chk("a sell of what is not held opens a SHORT - the fact the broker reported, never refused: -3 at the fill, the cash up", st_sh.positions["A"].qty == -3 and st_sh.positions["A"].entry == 10.0 and abs(st_sh.cash - 1030.0) < 1e-9)
+    st_kl = replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 10.0, "qty": 3, "why": "trail", "coid": "x_A_d_trail"},
+                                {"t": "d", "kind": "fill", "ticker": "A", "side": "BUY", "price": 9.0, "qty": 3, "why": "turn", "coid": "x_A_d_turn"}])
+    chk("a buy covers the short exactly: flat, the cash the round trip", "A" not in st_kl.positions and abs(st_kl.cash - (1000 + 30 - 27)) < 1e-9)
+    st_ov = replay("x", 1000, [{"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 10.0, "qty": 3, "why": "trail", "coid": "x_A_d_trail"},
+                                {"t": "d", "kind": "fill", "ticker": "A", "side": "SELL", "price": 12.0, "qty": 1, "why": "trail", "coid": "x_A_d_trail"},
+                                {"t": "d", "kind": "fill", "ticker": "A", "side": "BUY", "price": 9.0, "qty": 1, "why": "flatten", "coid": "x_A_d_flatten"},
+                                {"t": "e", "kind": "fill", "ticker": "A", "side": "BUY", "price": 8.0, "qty": 5, "why": "flatten", "coid": "x_A_e_flatten"}])
+    chk("a short grows at the volume-weighted price (-4 @ 10.5), a partial cover shrinks it (-3, entry kept), a cover beyond it leaves a long of the excess at that fill (+2 @ 8)",
+        st_ov.positions["A"].qty == 2 and st_ov.positions["A"].entry == 8.0 and st_ov.positions["A"].t == "e" and abs(st_ov.cash - (1000 + 30 + 12 - 9 - 40)) < 1e-9, str(st_ov.positions))
     pieces = [{"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.42, "qty": 100, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"},
               {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.54, "qty": 557, "why": "reentry", "coid": "p_SPHB_20260924a6_reentry"}]
     st = replay("x", 100000, pieces)
@@ -240,11 +258,8 @@ def _selftest():
     st = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 200, "why": "trail", "coid": "p_SPHB_20260924a6_reentry_c0_trail"},
                                       {"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.1, "qty": 457, "why": "trail", "coid": "p_SPHB_20260924a6_reentry_c0_trail"}])
     chk("an exit filled in two pieces takes the position to zero and closes it", "SPHB" not in st.positions and abs(st.cash - (100000 - 100 * 152.42 - 557 * 152.54 + 200 * 155.0 + 457 * 155.1)) < 1e-6)
-    try:
-        replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 700, "why": "trail", "coid": "c"}])
-        chk("a sell of more than held is a corrupt ledger", False)
-    except ValueError:
-        chk("a sell of more than held is a corrupt ledger", True)
+    st_x = replay("x", 100000, pieces + [{"t": "2026-09-26", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 155.0, "qty": 700, "why": "trail", "coid": "c"}])
+    chk("a sell of more than held (the SPHB over-sell): the long closes and a short of the excess opens at that fill - the fact, held", st_x.positions["SPHB"].qty == -43 and st_x.positions["SPHB"].entry == 155.0 and st_x.positions["SPHB"].coid == "c")
     try:
         append(root, "sphb", {"kind": "done"}); chk("a record without a date is refused", False)
     except ValueError:
