@@ -91,8 +91,36 @@ def log_files():
 
 
 # ---- logs -------------------------------------------------------------------------------------------------------------------
+_SUBS = []                                            # THE NARRATION (2026-09-29): every log line, the moment it is written, to whoever subscribed (GET /stream) - nobody polls to learn what is happening
+_SUBS_LOCK = threading.Lock()
+
+
+def subscribe():
+    import queue
+    q = queue.Queue(maxsize=2000)
+    with _SUBS_LOCK:
+        _SUBS.append(q)
+    return q
+
+
+def unsubscribe(q):
+    with _SUBS_LOCK:
+        if q in _SUBS:
+            _SUBS.remove(q)
+
+
+def _publish(name, line):
+    with _SUBS_LOCK:
+        subs = list(_SUBS)
+    for q in subs:
+        try:
+            q.put_nowait((name, line))
+        except Exception:
+            pass                                       # a subscriber that stopped reading loses lines, never blocks the writer
+
+
 class Log:
-    """A rolling log file under .local/logs/: every line stamped, rolled at 5 MB with one previous kept."""
+    """A rolling log file under .local/logs/: every line stamped, rolled at 5 MB with one previous kept - and published (subscribe())."""
     LIMIT = 5_000_000
 
     def __init__(self, name):
@@ -110,8 +138,10 @@ class Log:
                 p.parent.mkdir(parents=True, exist_ok=True)
                 if p.exists() and p.stat().st_size > self.LIMIT:
                     os.replace(p, p.with_suffix(".log.1"))
+                stamped = now_s() + " " + str(line).rstrip("\r\n")
                 with open(p, "a", encoding="utf-8", errors="replace") as h:
-                    h.write(now_s() + " " + str(line).rstrip("\r\n") + "\n")
+                    h.write(stamped + "\n")
+                _publish(self.name, stamped)
             except Exception:
                 pass
 
@@ -452,7 +482,8 @@ class Code:
                             if ln.startswith("POLYGON_API_KEY="):
                                 senv["POLYGON_API_KEY"] = ln.split("=", 1)[1].strip()   # the live price data (the minute store is safe across processes), the worktree's own state
                     cmds = cmds + [("suite", [PY, *GATE_SUITE.split()], senv, 1800)]
-                for cmd in cmds:
+                for k_, cmd in enumerate(cmds):
+                    glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):
                         label, cmd, cenv, tmo = cmd
                     else:
@@ -705,6 +736,17 @@ class Supervisor:
         self.notifier.sync(active)
         self.build_status(active)
 
+    def one_line(self):
+        """Where things stand, in one line: the code, the gate, the children - what a follower sees the moment it connects."""
+        with self.lock:
+            st = dict(self.status or {})
+        c = st.get("code") or {}; g = c.get("gate") or {}
+        gate = ("gate %s: %s" % ((g.get("sha") or "")[:7], "ok" if g.get("ok") else "RED")) if g else ("gate running" if c.get("origin") and c.get("origin") != c.get("head") else "no gate pending")
+        kids = ", ".join("%s %s" % (k["name"], "up" if k.get("alive") else ("blocked" if k.get("blocked") else "down")) for k in st.get("children") or [])
+        gw = st.get("gateway") or {}
+        return "code %s%s · %s · children: %s · gateway %s · books %s" % ((c.get("head") or "?")[:7], (" (origin %s ahead)" % (c.get("origin") or "")[:7]) if c.get("origin") and c.get("origin") != c.get("head") else "", gate, kids or "none",
+                                                                          "authenticated" if gw.get("authenticated") else ("up, not logged in" if gw.get("up") else "down"), ", ".join("%s %s" % (b["name"], b.get("status")) for b in st.get("books") or []) or "none")
+
     def build_status(self, active):
         st = {"now": now_s(), "host": socket.gethostname(),
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
@@ -749,6 +791,29 @@ class Supervisor:
                     with sup.lock:
                         body = json.dumps(sup.status)
                     self._send(body, "application/json")
+                elif u.path == "/stream":                  # SERVER-SENT EVENTS: every log line as it is written (the supervisor's and the gate's; ?logs=all for the children's too), a status line first
+                    import queue
+                    want = (q.get("logs", ["supervisor,gate"])[0] or "").split(",")
+                    sub = subscribe()
+                    try:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("X-Accel-Buffering", "no")
+                        self.end_headers()
+                        self.wfile.write(("data: [status] " + sup.one_line() + "\n\n").encode("utf-8")); self.wfile.flush()
+                        while True:
+                            try:
+                                name, line = sub.get(timeout=15)
+                            except queue.Empty:
+                                self.wfile.write(b": keepalive\n\n"); self.wfile.flush()
+                                continue
+                            if "all" in want or name in want:
+                                self.wfile.write(("data: [%s] %s\n\n" % (name, line)).encode("utf-8")); self.wfile.flush()
+                    except Exception:
+                        pass                               # the client went away
+                    finally:
+                        unsubscribe(sub)
                 elif u.path.startswith("/log/"):
                     parts = u.path[5:].split("/")
                     name = parts[0]
@@ -804,6 +869,7 @@ small{color:#566070}
 <div class="card"><h2 style="margin-top:0">gateway and books</h2><div id="side"></div></div>
 </div>
 <h2>children</h2><div class="card"><table id="kids"></table></div>
+<h2>live</h2><div id="live" class="card" style="max-height:260px;overflow:auto;font:12px Consolas,monospace"></div>
 <h2>events</h2><div class="card"><table id="ev"></table></div>
 <h2>logs</h2><div class="tabs" id="tabs"></div><pre id="log">(pick a log)</pre>
 <small>refreshes every 5 s · /status.json · /log/&lt;name&gt;?n=200 · /log/&lt;name&gt;/all</small>
@@ -835,6 +901,10 @@ function render(d) {
 }
 function pick() { fetch("/log/" + cur + "?n=120").then(r => r.text()).then(t => { const el = document.getElementById("log"); el.textContent = t || "(empty)"; el.scrollTop = el.scrollHeight; }); }
 document.getElementById("rs").onclick = () => { if (confirm("restart the supervisor and its children?")) { fetch("/restart", { method: "POST" }); } };
+(function follow() { const box = document.getElementById("live"); if (!box || !window.EventSource) { return; } let es = null;
+  const open = () => { es = new EventSource("/stream"); es.onmessage = e => { const d = document.createElement("div"); d.textContent = e.data; box.prepend(d); while (box.children.length > 200) { box.lastChild.remove(); } };
+    es.onerror = () => { es.close(); const d = document.createElement("div"); d.textContent = "… stream lost (the supervisor restarting?) - reconnecting"; box.prepend(d); setTimeout(open, 3000); }; };
+  open(); })();
 function poll() { fetch("/status.json").then(r => r.json()).then(d => { render(d); pick(); }).catch(() => { document.getElementById("hd").textContent = "not answering"; }); }
 poll(); setInterval(poll, 5000);
 </script></body></html>"""
@@ -869,6 +939,25 @@ def provision(log):
         plog.write("provision -> exit %d" % r.returncode)
     except Exception as ex:
         log.write("provision failed: %s" % ex)
+
+
+def follow(host):
+    """Print the supervisor's stream on this console as it happens, reconnecting across its restarts (Ctrl-C ends)."""
+    import urllib.request
+    url = "http://%s%s/stream" % (host, "" if ":" in host else ":%d" % PORT)
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                print("-- following %s" % url, flush=True)
+                for raw in r:
+                    ln = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if ln.startswith("data: "):
+                        print(ln[6:], flush=True)
+        except KeyboardInterrupt:
+            return
+        except Exception as ex:
+            print("-- %s not answering (%s) - again in 3 s" % (url, str(ex)[:80]), flush=True)
+            time.sleep(3.0)
 
 
 def stop():
@@ -1070,6 +1159,20 @@ def _selftest():
     sup.log.write("the last line")
     txt = urllib.request.urlopen("http://127.0.0.1:%d/log/supervisor?n=1" % port, timeout=5).read().decode("utf-8")
     check("/log/<name>?n=1 is the log's last line", txt.endswith("the last line"), txt)
+    sub_q = subscribe(); slog.write("a line for the stream"); got = sub_q.get(timeout=2); unsubscribe(sub_q)
+    check("a log line is published the moment it is written, with its log's name", got[0] == "rig" and got[1].endswith("a line for the stream"), got)
+    import threading as _th
+    seen = {"status": None, "line": None}
+    def reader():
+        with urllib.request.urlopen("http://127.0.0.1:%d/stream" % port, timeout=10) as r:
+            for raw in r:
+                ln = raw.decode("utf-8", "replace").rstrip("\r\n")
+                if ln.startswith("data: [status]"): seen["status"] = ln
+                elif ln.startswith("data: ["):
+                    seen["line"] = ln; break
+    th = _th.Thread(target=reader, daemon=True); th.start()
+    time.sleep(0.8); Log("gate").write("gate rig line for the stream"); th.join(timeout=5)
+    check("GET /stream: a status line first, then the gate's lines as they are written", seen["status"] and "children:" in seen["status"] and seen["line"] and "[gate]" in seen["line"] and seen["line"].endswith("gate rig line for the stream"), seen)
     rq = urllib.request.Request("http://127.0.0.1:%d/restart" % port, method="POST")
     ans = json.loads(urllib.request.urlopen(rq, timeout=5).read().decode("utf-8"))
     check("POST /restart marks the supervisor for the keeper: it will exit 3 at the next tick", ans.get("restarting") is True and sup.reload and "restart asked" in sup.reload, sup.reload)
@@ -1094,6 +1197,8 @@ if __name__ == "__main__":
         sys.exit(0 if _selftest() else 1)
     if "--set-notify" in sys.argv:
         set_notify(); sys.exit(0)
+    if "--follow" in sys.argv:
+        follow(sys.argv[sys.argv.index("--follow") + 1] if len(sys.argv) > sys.argv.index("--follow") + 1 else "127.0.0.1"); sys.exit(0)
     if "--stop" in sys.argv:
         stop(); sys.exit(0)
     if "--install-service" in sys.argv:
