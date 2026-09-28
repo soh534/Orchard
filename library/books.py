@@ -242,6 +242,11 @@ def to_dict(x):
     return asdict(x)
 
 
+def _view_qty(view, ticker):
+    p = (view.get("positions") or {}).get(ticker)
+    return int(p.get("qty", 0)) if isinstance(p, dict) else int(p or 0)
+
+
 def broker_verdict(resting, held, view, cash=None, recorded=None):
     """WHAT THE BOOK EXPECTS AGAINST WHAT THE BROKER SAYS (2026-09-26): for every order the ledger placed for the next bar (the
     parents and their children, by client id), the broker's word - resting with its status, filled (the quantity and average
@@ -273,6 +278,7 @@ def broker_verdict(resting, held, view, cash=None, recorded=None):
         coid = o.get("coid", "")
         rows = [(coid, o)] + [("%s_c%d_%s" % (coid, k, str(c.get("why", "")).replace("-", "")), c) for k, c in enumerate(o.get("children") or [])]
         for cid, rec in rows:
+            n0 = len(lines)
             level = rec.get("level")
             expected = "%s %s %s%s%s" % (rec.get("side", ""), rec.get("qty", ""), rec.get("type", ""), (" @ %.2f" % level) if level is not None else (" %.2f%%" % (100 * rec["pct"]) if rec.get("pct") is not None else ""), (" (%s)" % rec.get("why", "")) if rec.get("why") else "")
             at = by_coid.get(cid)
@@ -291,6 +297,16 @@ def broker_verdict(resting, held, view, cash=None, recorded=None):
                 lines.append({"coid": cid, "expected": expected, "ibkr": "filled %d @ %.4f%s" % (q, px, when), "state": "filled"})
             else:
                 lines.append({"coid": cid, "expected": expected, "ibkr": "MISSING at IBKR", "state": "missing"})
+            for l in lines[n0:]:
+                l["ticker"] = o.get("ticker", ""); l["side"] = str(rec.get("side", "")).upper(); l["why"] = str(rec.get("why", ""))
+    for l in lines:                                                   # A SPENT EXIT (2026-09-29): a SELL cancelled or gone whose sibling exit for the name filled (IBKR cancels the pair), or whose name the book no longer holds, is not a fault
+        if l["side"] != "SELL" or l["state"] not in ("other", "missing"):
+            continue
+        twin = next((x for x in lines if x is not l and x.get("ticker") == l["ticker"] and x.get("side") == "SELL" and x["state"] == "filled"), None)
+        if twin is not None:
+            l["ibkr"] = "%s - its pair filled (%s)" % ("cancelled by IBKR" if l["state"] == "other" else "gone", twin.get("why", "")); l["state"] = "spent"
+        elif l["state"] == "missing" and held.get(l["ticker"], 0) <= 0 and not _view_qty(view, l["ticker"]):
+            l["ibkr"] = "gone - nothing held to sell"; l["state"] = "spent"   # held on neither side (a position bought today rests at IBKR before the book's cycle records it: its child missing is a fault)
     plines = []
     for tk, p in (view.get("positions") or {}).items():
         bought = traded.get((tk, "BUY"), 0)
@@ -306,7 +322,7 @@ def broker_verdict(resting, held, view, cash=None, recorded=None):
         if tk not in (view.get("positions") or {}):
             sold = traded.get((tk, "SELL"), 0)
             plines.append({"ticker": tk, "qty": q, "ibkr": ("sold today - the book records it at its cycle" if sold == q else "MISSING at IBKR"), "state": "filled" if sold == q else "missing"})
-    ok = all(l["state"] in ("filled", "resting") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
+    ok = all(l["state"] in ("filled", "resting", "spent") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
     equity_now = None
     if cash is not None:
         seen = {}                                                 # (ticker, side) -> dollars the ledger already holds for today
@@ -382,6 +398,16 @@ def _selftest():
     chk("with the execution listed too: the time joins the line and the quantity is not counted twice", v["orders"][0]["ibkr"].endswith("at 20260925-13:30:01") and v["positions"][0]["state"] == "filled", str(v["orders"][0]))
     v = broker_verdict(rest, {}, {"orders": [], "fills": view["fills"], "positions": {"SPHB": {"qty": 657, "avg": 152.52}}})
     chk("an execution whose order is no longer listed still explains the position and fills its line", v["orders"][0]["state"] == "filled" and v["positions"][0]["state"] == "filled")
+    exits = [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "pct": 0.0094, "qty": 657, "why": "trail", "children": []},
+             {"coid": "p_SPHB_20260925_turnexit", "ticker": "SPHB", "side": "SELL", "type": "STP", "level": 147.9, "pct": None, "qty": 657, "why": "turn-exit", "children": []}]
+    vs = broker_verdict(exits, {}, {"orders": [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "status": "Filled", "filled": 657, "avg": 150.11}, {"coid": "p_SPHB_20260925_turnexit", "ticker": "SPHB", "side": "SELL", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
+    chk("a position's two exits, one filled and the other cancelled by IBKR (the pair): the cancelled one is SPENT, said so with its pair's name, and the book is fine", [l["state"] for l in vs["orders"]] == ["filled", "spent"] and vs["orders"][1]["ibkr"] == "cancelled by IBKR - its pair filled (trail)" and vs["ok"], str(vs["orders"]))
+    vs2 = broker_verdict(exits, {}, {"orders": [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "status": "Filled", "filled": 657, "avg": 150.11}], "fills": [], "positions": {}})
+    chk("the cancelled pair no longer listed at all: gone, its pair filled - spent, fine", vs2["orders"][1]["state"] == "spent" and vs2["orders"][1]["ibkr"].startswith("gone - its pair filled") and vs2["ok"], str(vs2["orders"][1]))
+    vs3 = broker_verdict(exits, {}, {"orders": [{"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
+    chk("an exit cancelled with no filled pair and nothing held: the cancelled one stays OTHER (unexplained, the book not fine); the unlisted one with nothing held to sell is spent", vs3["orders"][0]["state"] == "other" and vs3["orders"][1]["state"] == "spent" and not vs3["ok"], str(vs3["orders"]))
+    vs4 = broker_verdict(rest, {}, {"orders": [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "status": "Cancelled", "filled": 0, "avg": None}], "fills": [], "positions": {}})
+    chk("a cancelled BUY is never spent: other, the book not fine", vs4["orders"][0]["state"] == "other" and not vs4["ok"], str(vs4["orders"][0]))
     v2 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.67}}})
     chk("a held position at the broker as the book has it is fine", v2["positions"][0]["state"] == "held" and v2["ok"])
     v3 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {}})

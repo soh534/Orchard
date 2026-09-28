@@ -4531,7 +4531,7 @@ function bookCmd(name, cmd) {
   fetch("/books/cmd?name=" + encodeURIComponent(name) + "&cmd=" + cmd, { method: "POST" }).then(r => r.json()).then(d => { $("booksInfo").textContent = d.error ? d.error : (d.cmd + " queued for " + d.name + " - " + d.note); fetchBooks(true); });
 }
 function brokerBlock(br) {
-  const col = { filled: "#13c08a", resting: "#9aa3ad", held: "#13c08a", other: "#e0a52e", missing: "#f0455a", unknown: "#f0455a" };
+  const col = { filled: "#13c08a", resting: "#9aa3ad", held: "#13c08a", spent: "#6b7480", other: "#e0a52e", missing: "#f0455a", unknown: "#f0455a" };   // spent (2026-09-29): an exit whose pair filled, or whose name is no longer held - explained, muted
   if (br.view && br.view.error) { return `<div style="padding:2px 0"><span style="color:#566070">at IBKR</span> <span style="color:#e0a52e">${br.view.error}</span></div>`; }
   const v = br.verdict || { orders: [], positions: [], ok: true };
   const orders = v.orders.map(l => `<div style="padding:1px 0">${l.expected} <span style="color:#566070">→</span> <span style="color:${col[l.state] || "#9aa3ad"}">${l.ibkr}</span></div>`).join("");
