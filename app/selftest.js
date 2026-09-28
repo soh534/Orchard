@@ -3348,7 +3348,10 @@
     const now = new Date().toISOString().slice(0, 19), last = dates[dates.length - 1];
     const base = { target: last, checked: now, retry_s: 300, error: null, progress: null, audit: null };
     const render = d => { _dsSeen = d; renderDataStatus(); return el.textContent; };
-    let t = render(Object.assign({}, base, { state: "syncing", through: null, progress: { done: 1234, total: 2167 }, store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
+    const _es = _expectedSession; _expectedSession = () => last;   // THE CLOCK HELD STILL (2026-09-29): the constructed statuses are judged as of the dataset's last date, whatever session the wall clock says has closed
+    let t;
+    try {
+    t = render(Object.assign({}, base, { state: "syncing", through: null, progress: { done: 1234, total: 2167 }, store: { expected: 2167, present: 1234, missing: 933, through: "2022-11-01" } }));
     if (!/first-time setup — 1234 of 2167 sessions/.test(t)) { bad.push("setup: " + t); }
     t = render(Object.assign({}, base, { state: "syncing", through: last, progress: { done: 0, total: 1 }, store: { expected: 2168, present: 2167, missing: 1, through: last } }));
     if (!/data → .* · syncing 0 of 1 session/.test(t) || /first-time/.test(t)) { bad.push("syncing 1: " + t); }
@@ -3362,6 +3365,10 @@
     if (!/first-time setup — 500 of 24000 reference facts/.test(t)) { bad.push("facts setup: " + t); }
     t = render(Object.assign({}, base, { state: "waiting", through: last, store: { expected: 2168, present: 2168, missing: 0, through: last }, facts: { expected: 24000, present: 23997, missing: 3, missing_first: ["SPCX", "XYZ", "ZZT"] } }));
     if (!/reference facts missing for 3 of 24000 names \(SPCX, XYZ, ZZT\)/.test(t)) { bad.push("facts missing: " + t); }
+    _expectedSession = () => "2099-12-31";                          // the BEHIND branch, rigged: a session the dataset cannot have - red, the count, the latest, the server's activity
+    t = render(Object.assign({}, base, { state: "building", through: last, store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    if (!/BEHIND · latest 2099-12-31 · building the dataset now/.test(t)) { bad.push("behind: " + t); }
+    } finally { _expectedSession = _es; }
     const live = await fetch("/datastatus").then(r => r.json()).catch(() => null);
     const okLive = live && ["current", "waiting", "syncing", "building", "behind", "failed"].includes(live.state) && live.store && typeof live.store.expected === "number" && live.facts && typeof live.facts.expected === "number";
     if (!okLive) { bad.push("live /datastatus not a derived status: " + JSON.stringify(live).slice(0, 80)); }
