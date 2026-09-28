@@ -273,6 +273,32 @@ def _books_view():
     return {"books": out, "root": str(_books_root()), "gateway": gw, "supervisor": sv, "verify": _VERIFY}
 
 
+def _relaunch():
+    """Open a new console running app/launch.bat (the keeper, orphaned from this process tree through `start`), then end the
+    supervisor's tree named by its pid file two seconds later (this server dies with it); the keeper's next attempt starts the
+    new supervisor with its children. The stop flag is cleared first so the keeper does not end. Returns what it is doing."""
+    import subprocess, threading, paths as _p
+    if os.name != "nt":
+        raise ValueError("relaunch: the keeper is launch.bat - a Windows machine's")
+    root = HERE.parent; sup = _p.STATE / "supervisor"
+    flag = sup / "stop"
+    if flag.exists():
+        flag.unlink()
+    pid = None
+    try:
+        pid = int((sup / "supervisor.pid").read_text().strip())
+    except Exception:
+        pass
+    subprocess.Popen(["cmd", "/c", "start", "Orchard", "/D", str(root), str(root / "app" / "launch.bat")],
+                     cwd=str(root), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
+    def end_old():
+        time.sleep(2.0)
+        if pid:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
+    threading.Thread(target=end_old, daemon=True).start()
+    return {"ok": True, "keeper": "a new console running app/launch.bat", "ending": pid, "note": "this server goes with the old supervisor; the new one answers in about half a minute"}
+
+
 def _account_cmd(q):
     """Append an account command for the trader: flatten&ticker=X, or repair&book=B&date=YYYY-MM-DD."""
     import books as B, re as _re
@@ -634,6 +660,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _post(self):
+        if self.path.startswith("/admin/relaunch"):        # THE MACHINE RESTARTED FROM ELSEWHERE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
+            remote = _books_remote()
+            if remote and not self.headers.get("X-Orchard-Forwarded"):
+                d = _books_forward(remote, self.path, "POST")
+                self._reply(json.dumps(d).encode(), code=400 if d.get("error") else 200)
+                return
+            try:
+                self._reply(json.dumps(_relaunch()).encode(), code=200)
+            except Exception as ex:
+                self._reply(json.dumps({"error": str(ex)[:300]}).encode(), code=400)
+            return
         if self.path.startswith("/account/cmd"):           # a command for the ACCOUNT LAYER (2026-09-28): flatten a name, repair a book's day - appended to the account's commands.jsonl, acted on at the trader's next round
             remote = _books_remote()
             if remote and not self.headers.get("X-Orchard-Forwarded"):
