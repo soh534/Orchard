@@ -38,6 +38,7 @@ import books as B
 import ledger as L
 import indicators as I
 import readers as _rd
+import account as A
 from brokers.sim import Sim
 import picks
 
@@ -105,6 +106,7 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     """One exchange date for one book. Returns a word saying what happened."""
     ledger = L.read(root, book.name)
     st = L.load_state(root, book.name, book.capital, log=log)
+    trouble(root, book.name, None)                                # the ledger replays: whatever trouble was said is over
     if st.last_t is not None and t <= st.last_t:
         return "done already"
     if st.status == "removed":
@@ -266,8 +268,8 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
             continue
         try:
             st = L.replay(book.name, book.capital, L.read(root, book.name))
-            if st.status != "running":
-                continue
+            if st.status == "removed":
+                continue                                          # FILLS ARE FACTS (2026-09-28): a paused or halted book still settles what the broker did under its ids (the flatten that ends a halt arrives this way); only a removed book is done
             n = 0
             for f in broker_of(book).settle(t, lambda tk: None):
                 L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
@@ -278,6 +280,7 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
             out[book.name] = n
         except Exception as ex:
             log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+            trouble(root, book.name, "intraday: %s: %s" % (type(ex).__name__, str(ex)[:400]))
     return out
 
 
@@ -325,12 +328,54 @@ def others_holdings(books_, root, book):
     return out
 
 
+def trouble(root, name, reason=None):
+    """A BOOK IN TROUBLE, SAID WHERE THE SUPERVISOR READS IT (2026-09-28): a ledger that cannot be replayed has no snapshot to carry
+    its state, so the page and the notifier would show the last good one. trouble.json beside the ledger says what is wrong; a
+    replay that succeeds removes it."""
+    p = Path(root) / name / "trouble.json"
+    if reason is None:
+        if p.exists():
+            p.unlink()
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reason": reason[:600]}), encoding="utf-8")
+
+
+def make_account_broker(books_, brokers, root):
+    """The account's own adapter (client-id prefix `account`): the paper account when a paper book sits on it, the live one otherwise."""
+    if "account" not in brokers:
+        from brokers.ibkr import Ibkr
+        mode = next((b.mode for b in books_ if b.mode in ("ibkr-paper", "ibkr-live")), None)
+        if mode is None:
+            return None
+        brokers["account"] = Ibkr(config="paper.json" if mode == "ibkr-paper" else "config.json", book=A.BOOK)
+    return brokers["account"]
+
+
+def account_round(books_, brokers, root, t=None, log=say):
+    """THE ACCOUNT'S BUSINESS FIRST (2026-09-28): the new account commands (flatten a name, repair a book's day) executed and recorded,
+    then the account's own executions settled into its ledger. Nothing here touches a book's decisions."""
+    t = t or exchange_today()
+    acct = make_account_broker(books_, brokers, root)
+    if acct is None:
+        return []
+    aroot = A.root_of(root)
+    try:
+        out = A.run_commands(lambda name: acct if name == A.BOOK else make_broker(next(b for b in books_ if b.name == name), brokers, root), root, aroot, t, log)
+        A.settle(acct, aroot, t, log)
+        return out
+    except Exception as ex:
+        log("[account] %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
+        return []
+
+
 def halt_book(root, book, t, reason, log=say):
     """A BOOK'S FAILURE HALTS THE BOOK (2026-09-28): the reason enters its ledger as a halt record, its snapshot follows, the pane shows
     it, and the other books run their round. Before this the loop's one try-block abandoned the whole round on the first book's
     error - the sim SPHB book's stale snapshot stopped every book, the paper books included, for twenty hours with the market open.
     A ledger that cannot even be replayed is said each round and left as it is: it is not written to."""
     log("[%s %s] HALT: %s" % (book.name, t, reason))
+    trouble(root, book.name, reason)
     try:
         L.append(root, book.name, {"t": t, "kind": "halt", "reason": reason[:600]})
         L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
@@ -544,7 +589,7 @@ def _selftest():
         st9.capital == 20000.0 and abs(st9.cash - 15000.0) < 1e-6 and any(o["ticker"] == "Y" and o["side"] == "BUY" and o["type"] == "MOO" and o["why"] == "resize" and o["qty"] == 300 for o in last9["orders"]), (st9.capital, st9.cash, str(last9["orders"])[:200]))
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
-    chk("a paused book is left alone between cycles", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {} and stub.given is False)
+    chk("a paused book still settles its fills between cycles (they are facts: its resting exits can fill) - the broker is asked, nothing new here", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {"ip": 2} and stub.given is True)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -589,6 +634,7 @@ if __name__ == "__main__":
                 if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                     say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], head()[:7]))
                     sys.exit(3)
+                account_round(books_, brokers, root)              # the account's commands and its own fills, before any book
                 t = min((latest_date(b) for b in books_ if latest_date(b)), default=None)
                 if t and t != seen:
                     if run_once(books_, brokers, root, t=t).get(next((b.name for b in books_ if b.mode.startswith("ibkr")), ""), "") != "gateway not ready - skipped":

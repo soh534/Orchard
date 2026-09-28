@@ -161,6 +161,9 @@ class Ibkr(Broker):
         if od.type == "MOO":
             reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="MKT", acct_id=acct, tif="OPG", coid=od.coid))
             return reqs
+        if od.type == "MKT":                                     # at market, now (the account layer's flatten, 2026-09-28): a day order, no children
+            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="MKT", acct_id=acct, tif="DAY", coid=od.coid))
+            return reqs
         if od.type == "TRAIL":                                   # a held position's trail: IBKR's own trailing stop, starting at our level (auxPrice) and trailing the high by the percent from there
             reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="TRAIL", acct_id=acct, aux_price=round(od.level, 2), trailing_amt=round(100 * od.pct, 4), trailing_type="%", tif="GTC", coid=od.coid))
         else:
@@ -277,7 +280,7 @@ class Ibkr(Broker):
                 continue
             day = str(r.get("trade_time") or r.get("tradeTime") or "")[:8]
             day = "%s-%s-%s" % (day[:4], day[4:6], day[6:8]) if len(day) == 8 else ""
-            out.append({"id": ex, "coid": coid, "t": day, "ticker": str(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
+            out.append({"id": ex, "coid": coid, "t": day, "at": str(r.get("trade_time") or r.get("tradeTime") or ""), "ticker": str(r.get("symbol") or r.get("ticker") or ""), "side": "BUY" if str(r.get("side") or "").upper().startswith("B") else "SELL",
                         "price": float(r.get("price") or 0), "qty": int(float(r.get("size") or 0)), "why": _why(coid), "fee": abs(float(r.get("commission") or 0)),
                         "fields": sorted(r.keys())})                     # the row's own field names: when no commission shows up, the log says what IBKR did send
         return out
@@ -515,6 +518,8 @@ def _selftest():
         {"execution_id": "x4", "order_ref": "alpha_KLAC_20260928_turn", "trade_time": "20260928-14:00:03", "side": "B", "symbol": "KLAC", "price": "185.0", "size": "10", "commission": "1"},
         {"execution_id": "x5", "order_ref": "alpha_KLAC_20260928_turn_c0_trail", "trade_time": "20260928-14:00:07", "side": "S", "symbol": "KLAC", "price": "184.0", "size": "10", "commission": "1"}]
     f3 = ba.settle("2026-09-28", None)
+    chk("a market order is placed as MKT for the day, no children", (lambda rq: rq[0].order_type == "MKT" and rq[0].tif == "DAY" and len(rq) == 1)(ba._requests(Order(ticker="SPHB", side="BUY", type="MKT", level=None, qty=657, why="flatten", coid="account_SPHB_20260928_flatten"))))
+    chk("the executions list carries each execution's time", all(e.get("at", "").startswith("20260928-") for e in ba.executions()) and len(ba.executions()) >= 1, str([e.get("at") for e in ba.executions()]))
     chk("executions come out in the order they happened, whatever order IBKR lists them, and each carries its time",
         [(f.ticker, f.side, f.at) for f in f3] == [("KLAC", "BUY", "20260928-14:00:03"), ("KLAC", "SELL", "20260928-14:00:07"), ("SPHB", "SELL", "20260928-14:00:09")], str([(f.ticker, f.side, f.at) for f in f3]))
     chk("view() carries the account's values as IBKR marks them (an empty amount is None)", v["values"] == {"net_liq": 100207.5, "cash": -32.1, "unrealized": 59.13, "realized": None}, str(v["values"]))
