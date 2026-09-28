@@ -30,7 +30,8 @@ import numpy as np
 
 import strategy as E
 import dataset_query as dq
-import indicators as I
+import readers as _rd
+import swings as _sw
 
 CASH = E.CASH
 
@@ -215,7 +216,7 @@ def _build_core(U, progress=None):
     log = progress or (lambda s: None)
     PX = _matrix(stocks, "px")
     R, mkt, r126 = _returns(PX)
-    atr_lists = [I._trail_atr_pct(s["h"], s["l"], s["px"]) for s in stocks]           # JS 923
+    atr_lists = [_sw.trail_atr_pct(s["h"], s["l"], s["px"]) for s in stocks]           # JS 923
     ATR = np.array([[np.nan if v is None else v for v in a] for a in atr_lists]) if M else np.zeros((0, N))
     thr2_lists = [[None if v is None else v * 2 for v in a] for a in atr_lists]       # JS 924
     log("crowd pass …")
@@ -224,9 +225,9 @@ def _build_core(U, progress=None):
     log("swing series …")
     sigT = np.zeros((M, N), dtype=np.int8); sigB = np.zeros((M, N), dtype=np.int8); PL = np.full((M, N), np.nan)
     for k, s in enumerate(stocks):
-        sigT[k] = I._swing_trail(s["h"], s["l"], s["px"], thr2_lists[k])["sig"]
-        sigB[k] = I._swing_break(s["h"], s["l"], s["px"], thr2_lists[k])
-        pl = I._swing_lines(s["h"], s["l"], thr2_lists[k])["pl"]
+        sigT[k] = _rd.trail_state(s["h"], s["l"], s["px"], thr2_lists[k])["sig"]
+        sigB[k] = _rd.break_state(s["h"], s["l"], s["px"], thr2_lists[k])
+        pl = _sw.lines(s["h"], s["l"], thr2_lists[k])["pl"]
         PL[k] = [np.nan if v is None else v for v in pl]
     # ---- leaderPair's residual paths + their break signal (JS 1527-1535)
     log("residual fits …")
@@ -235,8 +236,8 @@ def _build_core(U, progress=None):
     for k in range(M):
         px = _resid_path(rr[k])
         RES[k] = [np.nan if v is None else v for v in px]
-        rthr = [None if z is None else z * 2 for z in I._trail_atr_pct(px, px, px)]   # closes-only ATR (JS 1534)
-        resSig[k] = I._swing_break(px, px, px, rthr)                                # JS 1535
+        rthr = [None if z is None else z * 2 for z in _sw.trail_atr_pct(px, px, px)]   # closes-only ATR (JS 1534)
+        resSig[k] = _rd.break_state(px, px, px, rthr)                                # JS 1535
     return {"N": N, "M": M, "R": R, "mkt": mkt, "r126": r126, "ATR": ATR, "rsC": rsC, "rp": rp,
             "sigT": sigT, "sigB": sigB, "PL": PL, "RES": RES, "resSig": resSig,
             "tickers": np.array([s["t"] for s in stocks])}

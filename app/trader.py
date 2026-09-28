@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """THE TRADER (the Books foundation, 2026-09-24): the one always-on process that owns the books. Orchestration only - every
-number comes from the library: universe / alpha (indicators.orders_after) / allocation / risk (books.py), the ledger (ledger.py),
+number comes from the library: universe / alpha (readers.orders_after) / allocation / risk (books.py), the ledger (ledger.py),
 the broker (brokers/). It runs on the DESKTOP, separately from serve.py, so a file save never restarts it; the app reads its
 state files and appends commands to `commands.jsonl` beside the ledger - the only things that cross the process line.
 
@@ -37,6 +37,7 @@ sys.path.insert(0, str(ROOT / "library"))
 import books as B
 import ledger as L
 import indicators as I
+import readers as _rd
 from brokers.sim import Sim
 import picks
 
@@ -160,7 +161,7 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
         if held is not None and tk not in st.names:
             orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
             continue
-        for od in I.orders_after(rname, rps, bars):
+        for od in _rd.orders_after(rname, rps, bars):
             if od["side"] == "SELL":
                 if held is None:
                     continue                                      # the reader is in on price alone; the book never bought (no slot) - nothing to sell
@@ -377,7 +378,7 @@ def _selftest():
             op = (by_date[f["t"]], f["price"], f["qty"])
         else:
             trades.append((op[0], by_date[f["t"]], round(op[1], 6), round(f["price"], 6))); op = None
-    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in I._swing_family("swturnwigtrailwigre", [2, 0.5], tape)["rects"] if x["why"] != "open" and x["a"] > 41]
+    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in _rd.family("swturnwigtrailwigre", [2, 0.5], tape)["rects"] if x["why"] != "open" and x["a"] > 41]
     chk("the trader's cycle, day by day through the ledger and the sim broker, gives the family's boxes exactly (%d trades)" % len(want), trades == want and len(want) >= 5,
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d" % len(trades))
     root3 = tempfile.mkdtemp(prefix="orchard-trader3-")
