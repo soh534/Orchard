@@ -247,6 +247,11 @@ def _books_view():
         except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
                         "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
+            if bk.mode in ("ibkr-paper", "ibkr-live"):                # THE BROKER'S WORD STANDS WHATEVER THE LEDGER'S STATE: the account's positions, orders and fills for this book are facts the broker holds - the one thing to look at when the ledger cannot be replayed
+                try:
+                    out[-1]["broker"] = {"view": _broker_view(bk.mode, stand_in=None, book=bk.name), "verdict": None}
+                except Exception as ex2:
+                    out[-1]["broker"] = {"view": None, "error": str(ex2)[:200]}
     gw = None
     if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out) and not _VERIFY:   # the gateway's state beside the IBKR books: up, and logged in or not (a verify instance has none)
         try:
