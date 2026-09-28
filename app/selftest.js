@@ -39,7 +39,10 @@
   const range = () => $("stockRange").textContent;
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
   const orderIs = () => $("cluOrder").value, setOrder = v => { $("cluOrder").value = v; $("cluOrder").dispatchEvent(new Event("input", { bubbles: true })); };   // cluster order: "tree" (the clustering's own order) | "alpha" (2026-09-05; replaced sort groups)
-  const step = async (name, fn) => { try { await fn(); } catch (e) { log(false, name, e.message || e); } };
+  const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
+  const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
+  let reached = !from, past = false;
+  const step = async (name, fn) => { if (from && !reached && name.includes(from)) { reached = true; } if (past || !reached || (only && !name.includes(only))) { return; } if (to && name.includes(to)) { past = true; } try { await fn(); } catch (e) { log(false, name, e.message || e); } };
 
   // Probe the save-list POST reply NOW, while the connection pool is still empty, and report it at
   // its narrative position (12b) later. Browsers cap ~6 connections per origin; run mid-suite it
@@ -1816,7 +1819,7 @@
     const wasG = $("mapGroup").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, tileWas = $("tileWindow").value;
     let ok = false, note = "";
     try {
-      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; }   // the treemap showing, the chart closed: the pick's no-chart note
+      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; } selectedTicker = null; _stockKey = "";   // the treemap showing, the chart closed, nothing pinned (a pin would chart again on the next render): the pick's no-chart note
       if ($("tileWindow").value === "today") { $("tileWindow").value = "21"; $("tileWindow").dispatchEvent(new Event("change")); }   // a settled window: under today · LIVE the frame's line is the snapshot's own and the pick's note is not said (by design)
       _dockKey = ""; $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
       await until(() => mapCluGate() === "ready" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50, 400000); paint();
@@ -1831,10 +1834,11 @@
       $("search").value = tk; $("search").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 150));                       // the naming pass says its words after the layout
       const bar1 = $("bar").clientHeight, h1 = $("map").clientHeight, said = /chart NOT opened/.test($("status").textContent);
+      const readF = "status@read: '" + $("status").textContent.slice(0, 90) + "' owned=" + !!$("status")._jobPoll + " mapWait=" + _mapWaitSince + " note=" + !!_pickNote + " mayOpen=" + chartMayOpen() + " docks=" + Object.keys(_dockOpen).filter(k => _dockOpen[k]).join("/") + " sel=" + selectedTicker + " tile=" + mapTileOf(tk).sel.size();   // forensics (2026-09-28): the line as it was read, and who held the pen
       paint();                                                          // the next full render: no tile may move
       const s1 = snap(); let moved = 0; for (const [t2, p] of s0) { if (s1.get(t2) !== p) { moved += 1; } }
       ok = rigOk && bar1 === bar0 && h1 === h0 && $("map").clientWidth === w0 && said && moved === 0;
-      note = "rigged 600-word line: header " + bar0 + "px, canvas " + h0 + "px kept=" + rigOk + " · search " + tk + ": note said=" + said + ", header " + bar1 + "px, canvas " + h1 + "px, tiles moved on the next render " + moved;
+      note = "rigged 600-word line: header " + bar0 + "px, canvas " + h0 + "px kept=" + rigOk + " · search " + tk + ": note said=" + said + ", header " + bar1 + "px, canvas " + h1 + "px, tiles moved on the next render " + moved + " · " + readF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("search").value = ""; selectedTicker = selWas; $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); if ($("tileWindow").value !== tileWas) { $("tileWindow").value = tileWas; $("tileWindow").dispatchEvent(new Event("change")); } Object.assign(_dockOpen, dockWas); _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", note);
@@ -1843,6 +1847,7 @@
   // add handler floored every parameter at 2, a law for periods in bars applied to a threshold; the box said "thr %" under x ATR).
   await step("chip add: the swing family keeps its threshold - k = 1 x ATR stays 1, 1.5 % stays 1.5, 1 x wiggle stays 1, an empty box takes the server's default, the box names the unit", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    const unitTxt = () => { const u = $("indUnit"); return u.options[u.selectedIndex] ? u.options[u.selectedIndex].textContent : ""; };   // what the unit dropdown shows for the chosen unit
     let ok = false, note = "";
     try {
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
@@ -1863,7 +1868,7 @@
       ok = activeInds.length === n0 + 4 && d1.key === "swings" && d1.unit === "atr" && d1.period === 1 && indSpec(d1, 0, 10) === "swingsatr:1b"
         && d2.unit !== "atr" && d2.period === 1.5 && indSpec(d2, 0, 10) === "swings:1.5b" && d3.unit === "atr" && d3.period === 2
         && d4.unit === "wig" && d4.period === 1 && indSpec(d4, 0, 10) === "swingswig:1b" && /1\u00d7wiggle/.test(indLabel(d4))
-        && /1\u00d7ATR/.test(indLabel(d1)) && /1\.5%/.test(indLabel(d2)) && lblAtr === "k \u00d7ATR" && lblPct === "thr %" && lblWig === "k \u00d7wiggle";
+        && /1\u00d7ATR/.test(indLabel(d1)) && /1\.5%/.test(indLabel(d2)) && lblAtr === "k" && lblPct === "thr" && lblWig === "k" && unitTxt() === "\u00d7wiggle";   // THE UNIT COMES FIRST (b20a5f5): the dropdown names it (\u00d7ATR / \u00d7wiggle / %), the box carries only its letter - k on a unit, thr on a percent
       note = "added " + (activeInds.length - n0) + ": " + [d1, d2, d3, d4].map(indLabel).join(" \u00b7 ") + " \u00b7 specs " + [indSpec(d1, 0, 10), indSpec(d2, 0, 10), indSpec(d3, 0, 10), indSpec(d4, 0, 10)].join(",") + " \u00b7 box labels " + lblAtr + " / " + lblPct + " / " + lblWig;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
@@ -2627,7 +2632,10 @@
       selectedTicker = "MSFT"; paint();
       const frameOnAnotherStock = !!pane();
       ok = landed && held.every(Boolean) && frameOnAnotherStock && inFlight.every(Boolean) && heldOver.every(Boolean) && rowsSame.every(Boolean) && rowOrder;
-      note = "a request really in flight after each move=" + inFlight.join(",") + " \u00b7 the readers' bands still drawn=" + heldOver.join(",") + " \u00b7 the strip's rows in the same slots=" + rowsSame.join(",") + " \u00b7 rows read top to bottom as the chips left to right=" + rowOrder + " \u00b7 landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock;
+      const askedF = indRequests(_ssa, _ssb).filter(r => r.kind !== "flow").map(r => r.spec), heldF = _indHeld ? _indHeld.specs.split(",") : [];
+      const holdF = _indHeld ? ("held layer: trades " + _indHeld.layer.trades.length + ", specs match=" + (_indHeld.specs === askedF.join(",")) + (_indHeld.specs === askedF.join(",") ? "" : " (held-only: " + heldF.filter(x => !askedF.includes(x)).join(";") + " | asked-only: " + askedF.filter(x => !heldF.includes(x)).join(";") + ")")) : "no held layer";   // forensics (2026-09-28): what the hold had to offer at the last move, and where its spec list parted from the ask
+      const loadF = Object.keys(_indS.map).filter(k => _indS.map[k] && _indS.map[k].loading).map(k => k.slice(0, 80)).join(" | ");
+      note = "a request really in flight after each move=" + inFlight.join(",") + " \u00b7 the readers' bands still drawn=" + heldOver.join(",") + " \u00b7 the strip's rows in the same slots=" + rowsSame.join(",") + " \u00b7 rows read top to bottom as the chips left to right=" + rowOrder + " \u00b7 landed=" + landed + " · still drawn the instant after each of three window moves=" + held.join(",") + " · its frame stays on another stock=" + frameOnAnotherStock + " · " + holdF + " · loading: " + loadF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; setView(snap); renderChips(); _stockKey = ""; render(); }
     log(ok, "the panes hold: a pane never disappears while the next window's indicators are on their way - the moment the chart window moves the pane is still there and still drawn; on another stock its frame stays so the layout does not jump", note);
@@ -2677,14 +2685,15 @@
   });
 
   await step("signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", async () => {
-    const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
+    const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker, skWas = $("strategy").value, dockWas = { ..._dockOpen };
     let ok = false, note = "";
     try {
-      selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();   // the chart on AAPL: the test's stock is what the chart shows when the test starts (its own state, 89bc253) - a request exists for a STARTED test only
       const rd = { key: "swturn", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", stop: { kind: "trail", unit: "wig", k: 2 } };
       const md = { key: "macd", id: _indSeq++, color: pickIndColor(), mode: "classic" };
       activeInds.push(rd, md); renderChips();
-      signalIndId = rd.id; sigExecShow(); const cfgR = signalCfg(); const hiddenR = $("sigExec").style.display === "none";
+      signalIndId = rd.id; $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the select starts the test: its stock is the chart's, its request the reader's
+      sigExecShow(); const cfgR = signalCfg(); const hiddenR = $("sigExec").style.display === "none";
       const sideHidR = $("sigSide").style.display === "none" && cfgR && cfgR.side === "";
       signalIndId = md.id; sigExecShow(); const cfgM = signalCfg(); const shownM = $("sigExec").style.display !== "none";
       const sideWas = signalSide, sideShown = $("sigSide").style.display !== "none" && $("sigSide").value === signalSide && cfgM && cfgM.side === signalSide;
@@ -2695,7 +2704,7 @@
       const note0 = note;
       note = note0 + "reader: box hidden=" + hiddenR + ", ex=" + (cfgR && cfgR.ex) + ", spec " + (cfgR && cfgR.spec) + " \u00b7 MACD: box shown=" + shownM + ", ex=" + (cfgM && cfgM.ex);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas; sigExecShow(); renderChips(); _stockKey = ""; paint(); }
+    finally { $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; sigExecShow(); renderChips(); _stockKey = ""; paint(); }
     log(ok, "signal test: a swing reader brings its own fills - the fill box is not conjured for it, the request says close, and it stays for a chip that has no fill of its own", note);
   });
 
@@ -2801,11 +2810,12 @@
   });
 
   await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
-    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight, tkWas = selectedTicker;
+    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight, tkWas = selectedTicker, chartWas = _dockOpen.chart;
     let ok = false, note = "";
     try {
       if (!panelOpen) { click($("dockStrat")); }
-      $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+      if (!_dockOpen.chart || !selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint(); }   // a chart open at its span: the click moves ITS window (alone, the step began with no chart and no span to keep)
+      $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a single-name strategy: its list IS the trades (in -> out rows); a basket's list is its holdings or its ledger (event rows), never trade rows
       _panelList = "trades"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-i]").length > 3, 60000);
       const rows = [...document.querySelectorAll("#tradesList .trow[data-i]")], row = rows[rows.length - 1];
@@ -2820,7 +2830,7 @@
       note = "trade " + row.dataset.tk + " " + dates[+row.dataset.i] + " -> " + dates[+row.dataset.o] + ": centred=" + centred + " (window " + dates[_ssa] + " .. " + dates[_ssb] + ") \u00b7 span " + span0 + " -> " + span1 + ", bars " + res0 + " -> " + $("stockInterval").value + " \u00b7 backtest window/scrubber untouched=" + ($("bktStart").value === a0 && $("bktEnd").value === b0 && $("slider").value === s0) + " \u00b7 no back button=" + noBtn + " \u00b7 list scroll " + sc0 + " -> " + sc.scrollTop + " \u00b7 \u27e8 armed=" + navGrew;
       if (navGrew) { navBack(); }
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { _panelList = wasList; _listKey = ""; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; } selectedTicker = tkWas; _stockKey = ""; paint(); }
+    finally { _panelList = wasList; _listKey = ""; $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; } selectedTicker = tkWas; _dockOpen.chart = chartWas; _dockKey = ""; _stockKey = ""; paint(); }
     log(ok, "trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", note);
   });
 
@@ -2956,14 +2966,16 @@
         $("cmSlider").value = mid; cmAtSync(); paint();
         $("cmPredict").value = "predicted"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
         await until(() => paneFrameReady(), 180000); drawComoveView();
-        await new Promise(r => setTimeout(r, 450));   // the rings' fills TWEEN into the new colour (380 ms): read them settled, as the position reads do
         const ch = _predChannel(_cmw.wa, _cmw.wb, _cmwCo(), _cmw.uni, "predicted");
+        const vidOf = r => { const d = r.__data__; return d && (d.vid || (d.it && d.it.vid)); };
+        const wearing = f => { const rs = [...$("comovemap").querySelectorAll("circle.wring")]; return rs.length > 3 && rs.every(r => r.getAttribute("fill") === f(vidOf(r))); };
+        await until(() => wearing(ch.fill), 8000);    // the rings' fills TWEEN into the new colour (380 ms): read them once they wear it - a fixed sleep read them mid-tween under a busy server (2026-09-28)
         const rings = [...$("comovemap").querySelectorAll("circle.wring")];
         const worn = rings.filter(r => { const d = r.__data__, vid = d && (d.vid || (d.it && d.it.vid)); return vid && r.getAttribute("fill") === ch.fill(vid); }).length;   // a ring's datum carries its node under `it` (the mirror reads it the same way)
         const colLine = ([...$("comovemap").querySelectorAll("text")].find(t => /^colour:/.test(t.textContent)) || {}).textContent || "";
         $("cmPredict").value = "split"; $("cmPredict").dispatchEvent(new Event("input", { bubbles: true })); drawComoveView();
         await until(() => paneFrameReady(), 180000); drawComoveView();
-        await new Promise(r => setTimeout(r, 450)); _cmvMirror();   // settled, then the mirror of the settled frame
+        await until(() => wearing(_cmwColor(_cmw.vis.ids).fill), 8000); _cmvMirror();   // the actual colours back on every ring (the tween done), then the mirror of that settled frame
         const r1 = $("comovemap").querySelectorAll("circle.wring").length, r2 = $("comovemap2").querySelectorAll("circle.wring").length;
         const same = r1 > 3 && r1 === r2 && [...$("comovemap").querySelectorAll("circle.wring")].every((r, i) => { const m = $("comovemap2").querySelectorAll("circle.wring")[i]; return m && m.getAttribute("cx") === r.getAttribute("cx") && m.getAttribute("r") === r.getAttribute("r"); });
         const differs = [...$("comovemap").querySelectorAll("circle.wring")].some((r, i) => $("comovemap2").querySelectorAll("circle.wring")[i].getAttribute("fill") !== r.getAttribute("fill"));

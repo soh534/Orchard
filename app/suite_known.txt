@@ -1,12 +1,3 @@
 # KNOWN FAILURES of the UI suite (app/selftest.js), one per line: a step's name or its beginning. Read by app/suite.py: these are
-# printed as KNOWN and do not fail the run; any other failing step does. Found 2026-09-26 on the laptop, 104/113 on the committed
-# baseline (85476a7) - regressions from earlier commits, to be fixed one by one; a line leaves this file when its step is green.
-scrubbed List click lands at the cursor date
-status line: one line always
-chip add: the swing family keeps its threshold
-the panes hold: a pane never disappears while the next window's indicators are on their way
-signal test: a swing reader brings its own fills
-signal test: its stock is its own
-trade row click: the chart moves to the trade at the current span and bar size
-prediction: the panes wear the net's answer
-treemap headers: click charts the
+# printed as KNOWN and do not fail the run; any other failing step does. The nine found 2026-09-26 (104/113 on 85476a7) were fixed
+# one by one on 2026-09-28 and left this file; a line enters only with its failure understood, and leaves when its step is green.

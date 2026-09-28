@@ -231,10 +231,10 @@ def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
     day the membership was knowable - 100 marks that day)."""
     out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor), res, start, end)
     if start and out and out[0].get("c"):
-        base = out[0]["c"] / 100.0
+        first = out[0]["c"]
         for c in out:
             if c.get("c") is not None:
-                c["c"] = c["c"] / base
+                c["c"] = 100.0 * (c["c"] / first)                   # the base bar is 100 EXACTLY: x / x is 1.0 in floating point, where x / (x / 100) landed an ulp off (99.99999999999999 on the suite's group rig, 2026-09-28)
     return out
 
 
@@ -439,6 +439,16 @@ def _selftest():
         chk("a single member -> no index at all", group_index(ds, ["A"], "sp500", 0) == [])
         cw = group_candles(ds, ["A", "B", "C"], "sp500", 0, "1D")
         chk("group candles are CLOSES ONLY: o/h/l/v/vw null, c present", all(c["o"] is None and c["h"] is None and c["v"] is None and c["c"] is not None for c in cw))
+        # (c) THE BASE BAR IS EXACTLY 100 (2026-09-28): a group charted from a start date is rebased to 100 on its first served bar; these two
+        # members' level on d5 (122.2061984880...) is one the old x / (x / 100) rebase returned as 99.99999999999999
+        ds = {"dates": [f"d{i}" for i in range(6)], "null": -1, "scales": {"px": 1},
+              "recs": [rec("A", 0, [171, 353, 328, 116, 239, 359]), rec("B", 0, [292, 370, 347, 83, 360, 56])]}
+        lv = dict(group_index(ds, ["A", "B"], "sp500", 0))
+        cs = group_candles(ds, ["A", "B"], "sp500", 0, "1D", start="d5")
+        c3 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", start="d3")
+        chk("a group charted from a start date: its first served bar is 100.0 exactly, the bars after it the levels' ratios to that day's",
+            lv[5] / (lv[5] / 100.0) != 100.0 and cs and cs[0]["date"] == "d5" and cs[0]["c"] == 100.0
+            and [c_["date"] for c_ in c3] == ["d3", "d4", "d5"] and c3[0]["c"] == 100.0 and all(abs(c_["c"] - 100.0 * lv[i] / lv[3]) < 1e-9 for i, c_ in zip(range(3, 6), c3)))
     finally:
         dq._ints, dq.umask = orig_ints, orig_umask
     # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last
