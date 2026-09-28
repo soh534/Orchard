@@ -139,9 +139,28 @@ def repair_order(broker, books_root, root, book, day, log=print):
     return rec
 
 
-def run_commands(broker_of, books_root, root, t, log=print):
-    """The new commands, executed and recorded once each: {"cmd": "flatten", "ticker"[, "book"]} | {"cmd": "repair", "book", "date"}.
-    A flatten with a book closes THAT BOOK's ledger position under its own client id; without one, the account's net position."""
+def assign(books_root, root, book, coid, log=print):
+    """AN EXECUTION THE ACCOUNT MADE ON A BOOK'S BEHALF, ATTRIBUTED TO THE BOOK (2026-09-29): the account's fill records under
+    `coid` (its flatten of a short that was the book's) enter the book's ledger as fills - the same executions, marked as coming
+    from the account - and the account's ledger records the assignment. Each client id is assigned once."""
+    recs = read(root)
+    if any(r["kind"] == "assigned" and r.get("coid") == coid for r in recs):
+        raise ValueError("assign: %s was assigned already" % coid)
+    fills = [r for r in recs if r["kind"] == "fill" and r.get("coid") == coid]
+    if not fills:
+        raise ValueError("assign: the account ledger holds no fill under %s" % coid)
+    for f in fills:
+        L.append(books_root, book, {"t": f["t"], "at": f.get("at", ""), "kind": "fill", "ticker": f["ticker"], "side": f["side"], "price": f["price"], "qty": f["qty"], "why": f.get("why", "flatten"), "coid": coid, "fee": f.get("fee", 0.0), "from": BOOK})
+    rec = {"t": fills[-1]["t"], "at": now_s(), "kind": "assigned", "book": book, "coid": coid, "fills": len(fills), "qty": sum(int(f["qty"]) for f in fills)}
+    append(root, rec)
+    log("[account] assigned %s to %s: %d fills, %d shares" % (coid, book, len(fills), rec["qty"]))
+    return rec
+
+
+def run_commands(broker_of, books_root, root, t, log=print, books=None):
+    """The new commands, executed and recorded once each: {"cmd": "flatten", "ticker"[, "book"]} | {"cmd": "repair", "book", "date"}
+    | {"cmd": "assign", "book", "coid"}. A flatten with a book closes THAT BOOK's ledger position under its own client id; without
+    one, the account's net position - refused when a book's ledger holds the name (`books`: the books on this account)."""
     out = []
     for c in new_commands(root):
         append(root, {"t": t, "at": now_s(), "kind": "cmd", "cmd": c})
@@ -152,9 +171,15 @@ def run_commands(broker_of, books_root, root, t, log=print):
                 held = st.positions[tk].qty if tk in st.positions else 0
                 out.append(flatten(broker_of(bk), root, tk, t, log, held=held))
             elif c.get("cmd") == "flatten":
-                out.append(flatten(broker_of(BOOK), root, str(c["ticker"]).upper(), t, log))
+                tk = str(c["ticker"]).upper()
+                owners = [b for b in (books or []) if tk in L.replay(b, 0.0, L.read(books_root, b)).positions]   # THE ACCOUNT'S FLATTEN IS FOR A POSITION NO BOOK HOLDS: a book's position is closed as the book's, under its own id, so its ledger ends whole
+                if owners:
+                    raise ValueError("%s is held by book %s - flatten it as that book's (flatten&book=%s&ticker=%s)" % (tk, ", ".join(owners), owners[0], tk))
+                out.append(flatten(broker_of(BOOK), root, tk, t, log))
             elif c.get("cmd") == "repair":
                 out.append(repair_order(broker_of(str(c["book"])), books_root, root, str(c["book"]), str(c["date"]), log))
+            elif c.get("cmd") == "assign":
+                out.append(assign(books_root, root, str(c["book"]), str(c["coid"]), log))
             else:
                 raise ValueError("account command %r" % c)
         except Exception as ex:
@@ -223,14 +248,31 @@ def _selftest():
         repair_order(bb, books_root, root, bk, "2026-09-28", log=said.append); chk("a record the broker does not list refuses the repair, nothing written", False)
     except ValueError as ex:
         chk("a record the broker does not list refuses the repair, nothing written", "matches no execution" in str(ex) and L.read(books_root, bk) == recs)
+    # (b2) ASSIGN: the account's flatten fills attributed to the book whose short they closed
+    bk2 = "b2"; (books_root / bk2).mkdir(parents=True)
+    L.append(books_root, bk2, {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "b2_SPHB_20260925_trail"})
+    rec6 = assign(books_root, root, bk2, "account_SPHB_20260928_flatten", log=said.append)
+    st2 = L.replay(bk2, 100000, L.read(books_root, bk2))
+    chk("assign: the account's fill under the flatten's client id enters the book's ledger marked from the account, the book replays flat with the round trip's cash, and the account ledger records the assignment",
+        rec6["qty"] == 657 and st2.positions == {} and abs(st2.cash - (100000 + 657 * 150.11 - 657 * 149.90 - 3.3)) < 1e-6 and L.read(books_root, bk2)[-1].get("from") == BOOK and read(root)[-1]["kind"] == "assigned", str(st2))
+    try:
+        assign(books_root, root, bk2, "account_SPHB_20260928_flatten", log=said.append); chk("a client id is assigned once", False)
+    except ValueError as ex:
+        chk("a client id is assigned once", "assigned already" in str(ex))
     # (c) COMMANDS: acted on once each, a refused one recorded with its reason
     (root / "commands.jsonl").write_text(json.dumps({"cmd": "flatten", "ticker": "sphb"}) + "\n" + json.dumps({"cmd": "repair", "book": bk, "date": "2026-09-27"}) + "\n" + json.dumps({"cmd": "flatten", "book": bk, "ticker": "KLAC"}) + "\n", encoding="utf-8")
     fake.pos_rows = []
-    out = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-28", log=said.append)
+    out = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-28", log=said.append, books=[bk, bk2])
     kinds = [r["kind"] for r in read(root)]
-    out2 = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-28", log=said.append)
+    out2 = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-28", log=said.append, books=[bk, bk2])
     chk("commands: the account flatten acted on (flat already), the repair refused (no fills that day), the book's flatten acted on (its ledger is flat: nothing placed), each recorded once; a second round finds nothing new",
         len(out) == 2 and kinds.count("cmd") == 3 and kinds.count("refused") == 1 and out[-1]["qty"] == 0 and out[-1]["book"] == bk and out2 == [] and kinds.count("cmd") == 3, str(kinds))
+    L.append(books_root, bk, {"t": "2026-09-29", "kind": "fill", "ticker": "KLAC", "side": "SELL", "price": 180.0, "qty": 5, "why": "trail", "coid": "b1_KLAC_20260929_trail"})   # the book is short 5 KLAC
+    with open(root / "commands.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"cmd": "flatten", "ticker": "KLAC"}) + "\n")
+    out3 = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-29", log=said.append, books=[bk, bk2])
+    last = read(root)[-1]
+    chk("an account flatten of a name a book holds is refused and names the book: the position is closed as the book's, under its own id, never as the account's", out3 == [] and last["kind"] == "refused" and "held by book b1" in last["reason"] and len(fake.placed) == 2, str(last))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

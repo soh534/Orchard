@@ -285,6 +285,13 @@ def _account_cmd(q):
         if book and not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
             raise ValueError("no book named %r" % book)
         line = {"cmd": "flatten", "ticker": tk, "book": book} if book else {"cmd": "flatten", "ticker": tk}
+    elif cmd == "assign":
+        book = (q.get("book") or "").strip(); coid = (q.get("coid") or "").strip()
+        if not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
+            raise ValueError("no book named %r" % book)
+        if not _re.match(r"^[A-Za-z0-9_.\-]{4,80}$", coid):
+            raise ValueError("assign: a client id")
+        line = {"cmd": "assign", "book": book, "coid": coid}
     elif cmd == "repair":
         book = (q.get("book") or "").strip(); day = (q.get("date") or "").strip()
         if not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
@@ -293,7 +300,7 @@ def _account_cmd(q):
             raise ValueError("repair: a date YYYY-MM-DD")
         line = {"cmd": "repair", "book": book, "date": day}
     else:
-        raise ValueError("account command %r (flatten&ticker=X | repair&book=B&date=D)" % cmd)
+        raise ValueError("account command %r (flatten&ticker=X[&book=B] | repair&book=B&date=D | assign&book=B&coid=C)" % cmd)
     import account as _A
     d = _A.root_of(_books_root()); d.mkdir(parents=True, exist_ok=True)
     with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
