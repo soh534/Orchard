@@ -41,6 +41,7 @@ import readers as _rd
 import account as A
 import reconcile as R
 from brokers.sim import Sim
+from brokers import session as SESSION
 import picks
 
 BOOKS_DIR = ROOT / "books"
@@ -251,18 +252,29 @@ def latest_date(book):
     return last
 
 
-def gateway_ready(books_, log=say):
-    """For any IBKR book: the gateway up and its session authenticated (app/gateway.py's ladder). A failure is said, and the
-    IBKR books skip this cycle - their orders rest at IBKR untouched; the sim books run regardless."""
+_SESSION_SAID = {"word": None, "at": 0.0}
+
+
+def gateway_ready(books_, log=say, fact=None):
+    """For any IBKR book: the broker session's fact says ready (the owner, app/gateway.py --own, logs in and keeps it; nothing
+    here logs in, tickles or probes). Not ready is said when its word changes and every half hour while it lasts; the IBKR books
+    wait with their orders at IBKR untouched; the sim books run regardless."""
     if not any(b.mode in ("ibkr-paper", "ibkr-live") for b in books_):
         return True
-    try:
-        sys.path.insert(0, str(HERE)); import gateway
-        st = gateway.ensure_authenticated(log)
-        return bool(st.get("authenticated"))
-    except Exception as ex:
-        log("gateway: NOT READY - %s" % ex)
-        return False
+    f = fact if fact is not None else SESSION.read()
+    if SESSION.ready(f):
+        _SESSION_SAID["word"] = None
+        return True
+    word = SESSION.phrase(f); now = time.time()
+    if word != _SESSION_SAID["word"] or now - _SESSION_SAID["at"] > 1800:
+        log("session: not ready - %s" % word)
+        _SESSION_SAID["word"] = word; _SESSION_SAID["at"] = now
+    return False
+
+
+def session_problem(ex):
+    from brokers.ibkr import session_problem as _sp
+    return _sp(ex)
 
 
 def exchange_today():
@@ -304,6 +316,9 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
                     out[book.name + ":sync"] = "waiting"
             trouble(root, book.name, None)                         # THE ROUND WENT THROUGH (2026-09-29): whatever trouble an earlier round said of this book is over - said where the supervisor reads it
         except Exception as ex:
+            if session_problem(ex):                                # the owner's business, seen within a check: said, waited for - no trouble file
+                log("[%s] intraday: the broker session - %s - next round" % (book.name, str(ex)[:160]))
+                continue
             log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
             trouble(root, book.name, "intraday: %s: %s" % (type(ex).__name__, str(ex)[:400]))
     return out
@@ -468,13 +483,16 @@ def account_round(books_, brokers, root, t=None, log=say):
         A.settle(acct, aroot, t, log)
         return out
     except Exception as ex:
+        if session_problem(ex):
+            log("[account] the broker session - %s - next round" % str(ex)[:160])
+            return []
         log("[account] %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
         return []
 
 
 def one_round(books_, brokers, root, seen, ready=gateway_ready, log=say):
-    """ONE ROUND OF THE LOOP (2026-09-29): the marker, the gateway first (its readiness logs in when needed; not ready = said by the
-    ladder, and the account round and the IBKR books' intraday wait for it - the sim books run regardless), the account's business,
+    """ONE ROUND OF THE LOOP (2026-09-29): the marker, the gateway first (its readiness is the session owner's fact, nothing here logs in; not ready =
+    said, and the account round and the IBKR books' intraday wait for it - the sim books run regardless), the account's business,
     then the day's cycle when a new date landed or the intraday settle + reconcile, and the marker with every book's word. Returns
     the date cycled (the loop's `seen`)."""
     mark_round("starting", seen, {})
@@ -818,6 +836,25 @@ def _selftest():
     L.append(root5, "ip", {"t": "2026-09-25", "kind": "cmd", "cmd": "pause"})
     stub.given = False
     chk("a paused book still settles its fills between cycles (they are facts: its resting exits can fill) - the broker is asked, nothing new here", intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None) == {"ip": 2} and stub.given is True)
+    # THE SESSION FACT IN THE ROUND (2026-09-29)
+    said = []
+    ibk = type("Bk", (), {"name": "sess_paper", "mode": "ibkr-paper", "capital": 1000.0, "list": {"names": []}, "slots": 1})()
+    good = {"up": True, "authenticated": True, "connected": True, "generation": 1, "phase": "authenticated", "since": "t", "logins": 1, "age_s": 1}
+    chk("gateway_ready: a ready fact = ready; no IBKR book = ready without a fact", gateway_ready([ibk], log=said.append, fact=good) and gateway_ready([], log=said.append, fact=None) and not said)
+    chk("a stale fact is not ready, said once with the owner's words", not gateway_ready([ibk], log=said.append, fact=dict(good, age_s=999)) and len(said) == 1 and "silent" in said[0], said)
+    gateway_ready([ibk], log=said.append, fact=dict(good, age_s=999))
+    chk("the same word again is not said again", len(said) == 1)
+    chk("a lost session is not ready, said as its own word", not gateway_ready([ibk], log=said.append, fact=dict(good, authenticated=False, phase="lost", why="session ended")) and len(said) == 2 and "lost" in said[1])
+    chk("ready again: quiet, and the next trouble will be said afresh", gateway_ready([ibk], log=said.append, fact=good) and _SESSION_SAID["word"] is None)
+    from brokers.ibkr import SessionNotReady
+    root6 = tempfile.mkdtemp(prefix="orchard-trader-")
+
+    class _NotReady:
+        def settle(self, t, bar_of):
+            raise SessionNotReady("the broker session is not ready: lost since t")
+    said = []
+    out6 = intraday([ibk], {}, root6, t="2026-09-25", broker_of=lambda bk: _NotReady(), log=said.append)
+    chk("a session problem inside the round: said as the session's, no trouble file, nothing appended", out6 == {} and not (Path(root6) / ibk.name / "trouble.json").exists() and len(said) == 1 and "broker session" in said[0], said)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -862,7 +899,7 @@ if __name__ == "__main__":
                 if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
                     say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], head()[:7]))
                     sys.exit(3)
-                seen = one_round(books_, brokers, root, seen)  # the gateway first (asked every round: the session is kept alive by the asking), the account, the cycle or the intraday, the marker
+                seen = one_round(books_, brokers, root, seen)  # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle or the intraday, the marker
             except Exception as ex:
                 say("loop: %s: %s - next round" % (type(ex).__name__, str(ex)[:300]))
                 mark_round("error", seen, {"loop": "%s: %s" % (type(ex).__name__, str(ex)[:200])})

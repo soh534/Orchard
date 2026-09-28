@@ -253,10 +253,10 @@ def _books_view():
                 except Exception as ex2:
                     out[-1]["broker"] = {"view": None, "error": str(ex2)[:200]}
     gw = None
-    if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out) and not _VERIFY:   # the gateway's state beside the IBKR books: up, and logged in or not (a verify instance has none)
+    if any(b["mode"] in ("ibkr-paper", "ibkr-live") for b in out) and not _VERIFY:   # the broker session beside the IBKR books, as its owner last wrote it (a verify instance has none)
         try:
-            sys.path.insert(0, str(HERE)); import gateway as _gw
-            gw = {"up": _gw.is_up(), **_gw.status()}
+            from brokers import session as _S              # THE SESSION FACT (2026-09-29): the owner's word, read - this process polls nothing and logs in nowhere
+            gw = _S.summary(_S.read())
         except Exception as ex:
             gw = {"up": False, "error": str(ex)[:120]}
     sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py on the trader machine; the pane's line reads it
