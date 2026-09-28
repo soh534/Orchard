@@ -87,6 +87,9 @@ def log_files():
     d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision")}
     d["gateway"] = LOCAL / "ibkr" / "gateway.log"
     d["trader-own"] = LOCAL / "state" / "trader.log"
+    own = sorted((LOCAL / "ibkr" / "clientportal.gw").rglob("*.log"), key=lambda p: p.stat().st_mtime) if (LOCAL / "ibkr" / "clientportal.gw").exists() else []
+    if own:
+        d["gateway-own"] = own[-1]                        # THE GATEWAY'S OWN LOG (2026-09-29): the Client Portal Gateway's newest log file - the only place that says why a session ended
     return d
 
 

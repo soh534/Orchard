@@ -222,11 +222,12 @@ def login(log=print):
         if btn is None:
             b.close(); raise RuntimeError("the login page has no submit button - IBKR changed the page")
         btn.click()
-        ok = False
+        ok = False; last_seen = ""
         for _ in range(60):
             time.sleep(1.0)
             try:
                 txt = pg.content()
+                last_seen = " ".join(pg.evaluate("() => document.body ? document.body.innerText : ''").split())[:240]   # WHAT THE PAGE SAID (2026-09-29): kept for the failure line - a page that does not confirm is not a blank fact
             except Exception:                                    # the page mid-navigation (Playwright refuses to read it): look again next second
                 continue
             if "Client login succeeds" in txt:
@@ -238,7 +239,7 @@ def login(log=print):
                 b.close(); raise RuntimeError("IBKR refused the paper login: check %s (the paper password is 6-8 characters with a number)" % LOGIN_FILE)
         b.close()
     if not ok:
-        raise RuntimeError("the login page did not say 'Client login succeeds' within a minute")
+        raise RuntimeError("the login page did not say 'Client login succeeds' within a minute - it said: %s" % (last_seen or "(nothing readable)"))
     for _ in range(20):
         time.sleep(1.5)
         if status().get("authenticated"):
@@ -274,7 +275,13 @@ def ensure_authenticated(log=print):
             if st.get("authenticated"):
                 log("gateway: the brokerage session was re-initialised"); return st
     log("gateway: logging in as the paper user")
-    login(log)
+    try:
+        login(log)
+    except RuntimeError as ex:
+        if "did not say" not in str(ex):
+            raise
+        log("gateway: %s - once more" % ex)                          # THE SECOND TRY IN THE SAME ROUND (2026-09-29): twice tonight the page did not confirm the first time and did the second - two minutes blind, not five
+        login(log)
     return status()
 
 

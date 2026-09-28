@@ -302,6 +302,7 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say):
                 except Waiting as w:
                     log("[%s] waits: %s" % (book.name, w))
                     out[book.name + ":sync"] = "waiting"
+            trouble(root, book.name, None)                         # THE ROUND WENT THROUGH (2026-09-29): whatever trouble an earlier round said of this book is over - said where the supervisor reads it
         except Exception as ex:
             log("[%s] intraday fills: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
             trouble(root, book.name, "intraday: %s: %s" % (type(ex).__name__, str(ex)[:400]))
@@ -782,6 +783,17 @@ def _selftest():
     n1 = fees_learned(rootF, bf, ff, log=saidF.append); n2 = fees_learned(rootF, bf, ff, log=saidF.append)
     fees = [r for r in L.read(rootF, "fe") if r["kind"] == "fee"]
     chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
+    # TROUBLE ENDS WHEN THE ROUND GOES THROUGH (2026-09-29): a book whose intraday failed (the session dropped) is in trouble until a round succeeds - not until tomorrow's cycle
+    rootT = Path(tempfile.mkdtemp(prefix="orchard-trouble-"))
+    bt = B.validate({"name": "tr", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootT, "tr", {"t": "2026-09-25", "kind": "done"})
+    class _Dead:
+        def settle(self, t, bar_of): raise RuntimeError("the Client Portal Gateway on port 5000 has nobody logged in")
+    intraday([bt], {}, rootT, t="2026-09-28", broker_of=lambda bk: _Dead(), log=lambda m: None)
+    tj = rootT / "tr" / "trouble.json"
+    chk("a round whose settle fails leaves the book in trouble, the reason in the file the supervisor reads", tj.exists() and "nobody logged in" in tj.read_text(encoding="utf-8"), tj.read_text(encoding="utf-8") if tj.exists() else "no file")
+    intraday([bt], {}, rootT, t="2026-09-28", broker_of=lambda bk: _FakeBroker(), log=lambda m: None)
+    chk("the next round goes through: the trouble is over, the file gone", not tj.exists())
     # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' intraday wait, said by the marker, no 401; the sim books cycle
     import paths as _paths
     rootG = Path(tempfile.mkdtemp(prefix="orchard-round-"))
