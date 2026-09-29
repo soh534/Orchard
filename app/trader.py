@@ -968,17 +968,17 @@ def _selftest():
     bcm = B.validate({"name": "cm", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     L.append(rootC, "cm", {"t": "2026-09-28", "kind": "done"}); L.append(rootC, "cm", {"t": "2026-09-28", "kind": "halt", "reason": "a check that tripped"})
     L.snapshot(rootC, "cm", L.replay("cm", 100000.0, L.read(rootC, "cm")))
-    (Path(rootC) / "cm" / "commands.jsonl").write_text(json.dumps({"cmd": "resume", "at": "x"}) + "\n" + json.dumps({"cmd": "capital", "value": 50000, "at": "x"}) + "\n" + json.dumps({"cmd": "pause", "at": "x"}) + "\n", encoding="utf-8")
+    qC = Path(rootC) / "cm" / "commands.jsonl"
+    qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "capital", "value": 50000, "at": "x"}, {"cmd": "pause", "at": "x"})), encoding="utf-8")
     saidC = []
     a1 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
     stC = L.replay("cm", 100000.0, L.read(rootC, "cm")); snapC = L.read_snapshot(rootC, "cm")
     chk("a halted book with a queued resume is running after one round - the cmd record dated the round's day, the snapshot rewritten; the capital line waits for the cycle and holds the pause behind it",
         a1 == {"cm": ["resume"]} and stC.status == "running" and snapC and snapC.get("status") == "running" and [r for r in L.read(rootC, "cm") if r["kind"] == "cmd"][-1]["t"] == "2026-09-29" and len(new_commands(rootC, "cm", L.read(rootC, "cm"))) == 2, str((a1, stC.status, saidC)))
     chk("the next round takes nothing more: the capital line is the cycle's", act_commands([bcm], rootC, "2026-09-29", log=saidC.append) == {} and stC.status == "running")
-    (Path(rootC) / "cm" / "commands.jsonl").write_text(json.dumps({"cmd": "explode", "at": "x"}) + "\n", encoding="utf-8")
-    L.append(rootC, "cm", {"t": "2026-09-29", "kind": "done"})                                       # a fresh queue for a clean count
+    qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "explode", "at": "x"})), encoding="utf-8")   # the first line stands for the one already acted on (the count), the second is new
     a3 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
-    chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")))
+    chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")), str(saidC[-1:]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
