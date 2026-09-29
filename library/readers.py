@@ -856,7 +856,7 @@ def fill_orders(orders, bar, held):
     return fills, held
 
 
-EXECUTABLE = "next-open"                           # THE ENTRY-DAY READING A BROKER CAN EXECUTE, the one the chart shows (2026-09-30): on the day a buy fills at its level the close judges its exits and the sale is the next bar's open - what the paper book does. The study's own reading ("close") booked that sale at the exit's level, a price already passed when the close decided: look-ahead inside the bar
+EXECUTABLE = "entry-next-open"
 
 
 def chart(name, ps, cands):
@@ -1587,9 +1587,9 @@ def _selftest():
         o_ = px_ * (1 + g_.uniform(-0.01, 0.01)); c_ = o_ * (1 + g_.uniform(-0.03, 0.03))
         tapeC.append({"date": "d%03d" % j_, "o": o_, "h": max(o_, c_) * (1 + g_.uniform(0, 0.015)), "l": min(o_, c_) * (1 - g_.uniform(0, 0.015)), "c": c_}); px_ = c_
     key_ = lambda rs: [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), x["why"]) for x in rs]
-    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC, entry_day="next-open"); rs_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
-    chk("the chart's reader is the family under the executable reading (next-open), its meta says so, and it differs from the study's reading on this tape (%d boxes against %d)" % (len(rc_["rects"]), len(rs_["rects"])),
-        EXECUTABLE == "next-open" and key_(rc_["rects"]) == key_(rn_["rects"]) and rc_["meta"].get("entryDay") == "next-open" and "entryDay" not in rs_["meta"] and key_(rc_["rects"]) != key_(rs_["rects"]))
+    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC, entry_day="entry-next-open"); rs_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
+    chk("the chart's reader is the family under the executable reading (entry-next-open), its meta says so, and it differs from the study's reading on this tape (%d boxes against %d)" % (len(rc_["rects"]), len(rs_["rects"])),
+        EXECUTABLE == "entry-next-open" and key_(rc_["rects"]) == key_(rn_["rects"]) and rc_["meta"].get("entryDay") == "entry-next-open" and "entryDay" not in rs_["meta"] and key_(rc_["rects"]) != key_(rs_["rects"]))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
