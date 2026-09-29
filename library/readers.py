@@ -179,7 +179,7 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
     sgn = 1 if side > 0 else -1
     beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
-    out_next_open = False                                          # THE TRADABLE ENTRY DAY (2026-09-30, entry_day next-open): the level fill closed under its stop - sold at the next bar's open
+    out_next_open = None                                           # THE TRADABLE ENTRY DAY (2026-09-30, entry_day next-open): the level fill's bar closed beyond an exit - sold at the next bar's open; holds the exit's name until then
     dist_at = (lambda i: (dist[i - 1] if i >= 1 else None)) if isinstance(dist, list) else (lambda i: dist)   # THE UNIT PLACED AT THE PREVIOUS CLOSE (2026-09-24, the Books foundation): the stop's distance on bar i is the unit as of bar i - 1 - what an order resting from that close can carry; the swing's threshold already reads it so (_sw.pivots)
     leg = [0] * N                                                  # THE LEG as known at the previous close: +1 from the bar after a low was confirmed, -1 after a high, 0 before the first pivot
     endl = [None] * N                                              # THE SWING'S END: the confirmation level of the pivot against the side, on the bar that confirmed it
@@ -245,8 +245,9 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 memo_lvl = base * (1 + sgn * sum(memo_legs) / len(memo_legs))
         if inpos:
             cands = []
-            if out_next_open:
-                cands.append((so, "stop")); out_next_open = False   # the sale deferred from the level-fill entry bar: at this bar's open, whatever else the bar does
+            deferred, out_next_open = out_next_open, None
+            if deferred:
+                cands.append((so, deferred))                       # the sale deferred from the level-fill entry bar: at this bar's open, whatever else the bar does
             if kind == "time":
                 if bars and i - entry_i >= bars:
                     cands.append((p, "time"))                      # time: leaves at the close
@@ -266,6 +267,8 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 why = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px)
                 if real is not None and any(cd[1] == "stop" for cd in cands):   # in the closes view every other exit is decided AT THE CLOSE; a stop that triggers during the day came first
                     px, why = next(cd for cd in cands if cd[1] == "stop")
+                if deferred:
+                    px, why = so, deferred                         # THE DEFERRED SALE IS THE OPEN'S (2026-09-30): decided at yesterday's close, it is the first print of the bar - a level above the open was never reached before it
                 inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
                 lost = (px - entry_px) * sgn <= 0                  # the trade's result: a trade that did not pay counts as a loss
                 if memo:
@@ -361,16 +364,17 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 hit = entry_day(i, pe, lvl)
             ec = []                                                # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
             if lvl is not None and (hit if hit is not None else (beyond(x, lvl) if judge_low else beyond(p, lvl))):
-                if not at_open and entry_day == "next-open":       # THE TRADABLE READINGS (2026-09-30): the close judged it - sold at the NEXT open (paper today) ...
-                    out_next_open = True
-                elif not at_open and entry_day == "close-price":   # ... or AT THE CLOSE (a market-on-close): the close's own price, not the stop's level the study booked
-                    ec.append((p, "stop"))
-                else:
-                    ec.append((lvl, "stop"))
+                ec.append((lvl, "stop"))
             if re_pos and endl[i] is not None and (beyond(x, endl[i]) if judge_low else beyond(p, endl[i])):
                 ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
             if (memo_in or brk_in) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if judge_low else beyond(p, rule_fills[i])):
                 ec.append((rule_fills[i], "signal"))               # the memo level or the break order filled on the very bar that confirmed the turn against the side (AAPL 2020-03-03): the turn's resting sell takes it out the same day
+            if ec and not at_open and entry_day in ("next-open", "close-price"):   # THE TRADABLE READINGS (2026-09-30): the CLOSE judged a level fill, so the sale is priced where a price still existed - EVERY exit of that bar (the stop, the swing's end, the signal), not the stop alone: their levels were passed before the close said so
+                why_ = (max(ec) if sgn > 0 else min(ec))[1]        # the exit the bar names: the one reached first
+                if entry_day == "close-price":
+                    ec = [(p, why_)]                               # at the close's own price (a market-on-close)
+                else:
+                    ec = []; out_next_open = why_                  # at the next bar's open (paper today)
             if ec:
                 px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
                 inpos = False; fl.append((i, "out", px, why))
@@ -840,6 +844,18 @@ def fill_orders(orders, bar, held):
                 fills.append(("SELL", px, why)); held = None
             break
     return fills, held
+
+
+EXECUTABLE = "next-open"                           # THE ENTRY-DAY READING A BROKER CAN EXECUTE, the one the chart shows (2026-09-30): on the day a buy fills at its level the close judges its exits and the sale is the next bar's open - what the paper book does. The study's own reading ("close") booked that sale at the exit's level, a price already passed when the close decided: look-ahead inside the bar
+
+
+def chart(name, ps, cands):
+    """THE READER AS THE CHART SHOWS IT (2026-09-30): family under the executable entry-day reading, and the meta says which. The
+    boxes, their percents and the curve drawn from them are what an order could have earned. `family`'s own default stays the
+    study's reading because orders_after and the simulator still stand on it (the trader's and the mirror's turn, not the chart's)."""
+    r = family(name, ps, cands, entry_day=EXECUTABLE)
+    r["meta"]["entryDay"] = EXECUTABLE
+    return r
 
 
 def family(name, ps, cands, tail=None, entry_day="close"):
@@ -1531,6 +1547,29 @@ def _selftest():
     fO = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2, entry_day="next-open")[2]
     chk("the same level fill on a bar that closes under the stop: the study books the sale at the stop's level 97 that bar; at-the-close books the close 96.5; next-open books the next bar's open 95.0 on the next bar",
         [(f[0], f[1], round(f[2], 2)) for f in fS] == [(2, "in", 100.0), (2, "out", 97.0)] and [(f[0], f[1], round(f[2], 2)) for f in fC] == [(2, "in", 100.0), (2, "out", 96.5)] and [(f[0], f[1], round(f[2], 2)) for f in fO] == [(2, "in", 100.0), (3, "out", 95.0)], str((fS, fC, fO)))
+    # THE DEFERRED SALE IS THE OPEN'S: the rule's own exit rests at 97.5 on the bar after, the bar opens at 95 and never trades above 96.5 - the sale is the open, not a level the bar never reached
+    raw3 = [0, 0, 1, 0, 0, 0]
+    fD = apply_stop(raw3, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0, 3: 97.5}, side=1, highs=hi2, entry_day="next-open")[2]
+    chk("next-open: the sale deferred from the entry bar fills at the next bar's open (95.0) even when another exit's level (97.5) sits above that open", [(f[0], f[1], round(f[2], 2), f[3]) for f in fD] == [(2, "in", 100.0, "entry"), (3, "out", 95.0, "stop")], str(fD))
+    # EVERY EXIT OF A LEVEL-FILL ENTRY BAR FOLLOWS THE READING, not the stop alone: a re-entry fills at 106.7 inside bar 6, the bar that confirms its swing's end at 105.0, and closes at 104.5 - above its stop (103.5), under the swing's end
+    opT = [99.0, 99.0, 99.0, 101.0, 109.0, 106.0, 106.0, 104.0, 104.0]; hiT = [99.5, 99.5, 101.0, 110.0, 109.5, 106.5, 107.0, 104.5, 104.5]
+    loT = [98.5, 98.5, 98.8, 100.5, 105.0, 105.5, 104.2, 103.8, 103.8]; clT = [99.0, 99.0, 100.5, 109.0, 106.0, 106.0, 104.5, 104.0, 104.0]
+    rawT = [0, 0, 1, 1, 1, 1, 1, 1, 1]
+    swT = {"piv": [{"conf": 1, "hi": False, "lvl": 99.0, "px": 98.5}, {"conf": 6, "hi": True, "lvl": 105.0, "px": 110.0}], "ph": [None] * 9, "pl": [None] * 9}
+    runT = lambda mode: [(f[0], f[1], round(f[2], 2), f[3]) for f in apply_stop(rawT, clT, "trail", 0.03, swT, None, opens=opT, lows=loT, rule_fills={2: 100.0}, side=1, highs=hiT, reenter=True, entry_day=mode)[2]][-2:]
+    chk("the swing's end on a re-entry's own entry bar: the study books its level 105.0 that bar (a price passed before the close decided); at-the-close books the close 104.5; next-open books the next bar's open 104.0 - named the turn in all three",
+        runT("close") == [(6, "in", 106.7, "re-entry"), (6, "out", 105.0, "turn")] and runT("close-price") == [(6, "in", 106.7, "re-entry"), (6, "out", 104.5, "turn")] and runT("next-open") == [(6, "in", 106.7, "re-entry"), (7, "out", 104.0, "turn")],
+        str((runT("close"), runT("close-price"), runT("next-open"))))
+    # THE CHART'S READER: family under the executable reading, said in the meta
+    import random as _rnd
+    g_ = _rnd.Random(7); tapeC = []; px_ = 100.0
+    for j_ in range(400):
+        o_ = px_ * (1 + g_.uniform(-0.01, 0.01)); c_ = o_ * (1 + g_.uniform(-0.03, 0.03))
+        tapeC.append({"date": "d%03d" % j_, "o": o_, "h": max(o_, c_) * (1 + g_.uniform(0, 0.015)), "l": min(o_, c_) * (1 - g_.uniform(0, 0.015)), "c": c_}); px_ = c_
+    key_ = lambda rs: [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), x["why"]) for x in rs]
+    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC, entry_day="next-open"); rs_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
+    chk("the chart's reader is the family under the executable reading (next-open), its meta says so, and it differs from the study's reading on this tape (%d boxes against %d)" % (len(rc_["rects"]), len(rs_["rects"])),
+        EXECUTABLE == "next-open" and key_(rc_["rects"]) == key_(rn_["rects"]) and rc_["meta"].get("entryDay") == "next-open" and "entryDay" not in rs_["meta"] and key_(rc_["rects"]) != key_(rs_["rects"]))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
