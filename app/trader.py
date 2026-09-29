@@ -535,12 +535,41 @@ def account_round(books_, brokers, root, t=None, log=say):
         return []
 
 
+def act_commands(books_, root, t, log=say):
+    """A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): the leading pause / resume / remove lines of every book's queue enter the
+    ledger now, dated t, and the snapshot follows - the pane's word takes effect within a round, not at the next close. A capital line
+    waits for the cycle (its resize is an order at the next open) and holds whatever is queued behind it; an unknown command is said
+    and left. Returns {book: [commands acted on]}."""
+    out = {}
+    for book in books_:
+        try:
+            ledger = L.read(root, book.name)
+            acted = []
+            for c in new_commands(root, book.name, ledger):
+                cmd = c.get("cmd")
+                if cmd == "capital":
+                    break
+                if cmd not in ("pause", "resume", "remove"):
+                    log("[%s] command %r is not one of pause / resume / remove / capital - left in the queue" % (book.name, cmd))
+                    break
+                L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": cmd})
+                acted.append(cmd)
+                log("[%s %s] command %s" % (book.name, t, cmd))
+            if acted:
+                L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
+                out[book.name] = acted
+        except Exception as ex:
+            log("[%s] commands: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
+    return out
+
+
 def one_round(books_, brokers, root, seen, ready=gateway_ready, log=say):
     """ONE ROUND OF THE LOOP (2026-09-29): the marker, the gateway first (its readiness is the session owner's fact, nothing here logs in; not ready =
     said, and the account round and the IBKR books' intraday wait for it - the sim books run regardless), the account's business,
     then the day's cycle when a new date landed or the intraday settle + reconcile, and the marker with every book's word. Returns
     the date cycled (the loop's `seen`)."""
     mark_round("starting", seen, {})
+    act_commands(books_, root, exchange_today(), log=log)         # the pane's pause / resume / remove, this round (2026-09-29)
     gw = ready(books_)
     if gw:
         account_round(books_, brokers, root, log=log)              # the account's commands and its own fills, before any book
@@ -934,6 +963,22 @@ def _selftest():
     o4 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
     chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 2)
     chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
+    # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29)
+    rootC = tempfile.mkdtemp(prefix="orchard-trader-")
+    bcm = B.validate({"name": "cm", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    L.append(rootC, "cm", {"t": "2026-09-28", "kind": "done"}); L.append(rootC, "cm", {"t": "2026-09-28", "kind": "halt", "reason": "a check that tripped"})
+    L.snapshot(rootC, "cm", L.replay("cm", 100000.0, L.read(rootC, "cm")))
+    (Path(rootC) / "cm" / "commands.jsonl").write_text(json.dumps({"cmd": "resume", "at": "x"}) + "\n" + json.dumps({"cmd": "capital", "value": 50000, "at": "x"}) + "\n" + json.dumps({"cmd": "pause", "at": "x"}) + "\n", encoding="utf-8")
+    saidC = []
+    a1 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
+    stC = L.replay("cm", 100000.0, L.read(rootC, "cm")); snapC = L.read_snapshot(rootC, "cm")
+    chk("a halted book with a queued resume is running after one round - the cmd record dated the round's day, the snapshot rewritten; the capital line waits for the cycle and holds the pause behind it",
+        a1 == {"cm": ["resume"]} and stC.status == "running" and snapC and snapC.get("status") == "running" and [r for r in L.read(rootC, "cm") if r["kind"] == "cmd"][-1]["t"] == "2026-09-29" and len(new_commands(rootC, "cm", L.read(rootC, "cm"))) == 2, str((a1, stC.status, saidC)))
+    chk("the next round takes nothing more: the capital line is the cycle's", act_commands([bcm], rootC, "2026-09-29", log=saidC.append) == {} and stC.status == "running")
+    (Path(rootC) / "cm" / "commands.jsonl").write_text(json.dumps({"cmd": "explode", "at": "x"}) + "\n", encoding="utf-8")
+    L.append(rootC, "cm", {"t": "2026-09-29", "kind": "done"})                                       # a fresh queue for a clean count
+    a3 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
+    chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
