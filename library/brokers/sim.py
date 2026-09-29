@@ -35,6 +35,7 @@ class Sim(Broker):
         self.minutes_of = minutes_of                              # (ticker, date) -> that date's RTH minute rows, each {at, o, h, l, c} with `at` the exchange-time stamp (YYYYMMDD-HH:MM:SS); None = the daily bar only
         self.done_t = None                                        # the date the cursors below belong to
         self.done_at = {}                                         # ticker -> the stamp of the last minute walked on done_t
+        self.done = set()                                         # DONE FOR THE DAY (2026-09-30): the names whose position LEFT on done_t - nothing more fills for them until the next set
         self.guard = {}                                           # ticker -> the entry's children (dicts) guarding a position entered AT THE OPEN of done_t (the day gapped through the level: the whole day came after the fill)
         self.judge = {}                                           # ticker -> the entry's children of a position entered AT ITS LEVEL during done_t: no stop that day, the day's close judges them at the day's settle
 
@@ -54,6 +55,8 @@ class Sim(Broker):
             tk = f["ticker"]; at = str(f.get("at") or "")
             if at and at > b.done_at.get(tk, ""):
                 b.done_at[tk] = at
+            if f.get("side") == "SELL":
+                b.done.add(tk)                                    # its position left today: done for the day (a rebuild must not rest its buy again, 2026-09-30)
             if f.get("side") == "BUY" and tk in b.held:
                 od = next((o for o in b.rest.get(tk, []) if o.side == "BUY" and o.coid and o.coid == f.get("coid")), None)
                 if od is not None:
@@ -67,7 +70,7 @@ class Sim(Broker):
         for tk in set(by) | set(self.rest):
             self.rest[tk] = by.get(tk, [])
         self.rest = {tk: v for tk, v in self.rest.items() if v}
-        self.done_t = None; self.done_at = {}; self.guard = {}; self.judge = {}   # a new set for a new bar: the cursors belong to the day that ended
+        self.done_t = None; self.done_at = {}; self.guard = {}; self.judge = {}; self.done = set()   # a new set for a new bar: the cursors belong to the day that ended
 
     def revise(self, orders):
         """THE SET CHANGED MID-DAY (2026-09-29, a command between cycles - a capital move, a pause, a resume): these are the resting
@@ -94,7 +97,7 @@ class Sim(Broker):
         to the daily bar), and the set is consumed."""
         import readers as _rd
         if self.done_t != t:
-            self.done_t = t; self.done_at = {}; self.guard = {}; self.judge = {}
+            self.done_t = t; self.done_at = {}; self.guard = {}; self.judge = {}; self.done = set()
         out = []
         for tk in sorted(set(self.rest) | set(self.held)):
             rows = self.minutes_of(tk, t) if self.minutes_of else None
@@ -202,10 +205,12 @@ class Sim(Broker):
                     why = next((x[1] for x in cands if x[0] == px and x[1] == "turn-exit"), next(x[1] for x in cands if x[0] == px))
                     q = held["qty"]; px, fee = self._priced("SELL", px, q); self.seq += 1
                     out.append(Fill(t=t, ticker=tk, side="SELL", price=px, qty=q, why=why, coid="sim-%d" % self.seq, fee=fee, at=r["at"]))
-                    held = None; self.guard.pop(tk, None); ords = []
+                    held = None; self.guard.pop(tk, None); ords = []; self.done.add(tk)
                     cur = r["at"]
                     break                                         # nothing else fills today for this name: the next set comes at the close
             else:
+                if tk in self.done:
+                    cur = r["at"]; continue                       # DONE FOR THE DAY: its position left earlier today - no entry until the next set (a rebuild or a revise rested the buy again, 2026-09-30)
                 for od in ords:
                     if od.side != "BUY" or od.type != "STP" or od.level is None:
                         continue
@@ -226,7 +231,7 @@ class Sim(Broker):
                             px2 = max(x[0] for x in ec); why2 = next(x[1] for x in ec if x[0] == px2)
                             px2, fee2 = self._priced("SELL", px2, q); self.seq += 1
                             out.append(Fill(t=t, ticker=tk, side="SELL", price=px2, qty=q, why=why2, coid="sim-%d" % self.seq, fee=fee2, at=r["at"]))
-                            held = None; self.guard.pop(tk, None)
+                            held = None; self.guard.pop(tk, None); self.done.add(tk)
                     else:                                             # bought at its level during the day - no stop that day; the day's close judges the children at the day's settle
                         self.judge[tk] = [dict(ch) for ch in (od.children or [])]
                     ords = []
@@ -253,7 +258,7 @@ class Sim(Broker):
                 px2 = max(x[0] for x in ec); why2 = next(x[1] for x in ec if x[0] == px2)
                 q = held["qty"]; px2, fee2 = self._priced("SELL", px2, q); self.seq += 1
                 out.append(Fill(t=t, ticker=tk, side="SELL", price=px2, qty=q, why=why2, coid="sim-%d" % self.seq, fee=fee2, at=rows[-1]["at"]))
-                held = None
+                held = None; self.done.add(tk)
         if held is None:
             self.held.pop(tk, None)
         else:
@@ -410,6 +415,23 @@ def _selftest():
     f9 = s9.settle(D, lambda tk: None, final=False)
     chk("revised after today's fill with the same rows: nothing fills twice, the position and its judgement stand (no stop live: 09:33's dip enters nothing)",
         f9 == [] and s9.positions() == {"T": (10, 100.0)} and "T" in s9.judge, str([(x.side, x.qty, x.at) for x in f9]))
+    # DONE FOR THE DAY (2026-09-30): a name whose position left today buys nothing more that day - across a rebuild and a revise
+    reday = [m("09:30", 101.0, 101.5, 100.8, 101.2), m("09:31", 101.0, 101.2, 97.0, 97.5), m("09:32", 97.6, 100.5, 97.4, 100.4), m("09:33", 100.4, 101.0, 100.2, 100.9)]   # bought at the open 101, stopped 09:31 (the guard at 98.98), back over the level 09:32
+    sD = Sim(minutes_of=lambda tk, t: reday[:2]); sD.place("2026-09-25", [entry])
+    fD1 = sD.settle(D, lambda tk: None, final=False)
+    chk("bought at the open, stopped a minute later", [(x.side, x.at[-8:-3]) for x in fD1] == [("BUY", "09:30"), ("SELL", "09:31")] and sD.positions() == {}, str([(x.side, x.price, x.at) for x in fD1]))
+    sD.minutes_of = lambda tk, t: reday
+    chk("the same process: the level crossed again at 09:32 - nothing fills, the name is done for the day", sD.settle(D, lambda tk: None, final=False) == [] and sD.positions() == {})
+    stD = type("S", (), {"positions": {}})()
+    sR = Sim.from_ledger(stD, [{"ticker": "T", "side": "BUY", "type": "STP", "level": 100.0, "qty": 10, "why": "turn", "pct": None, "floor": None, "coid": "b_T_20260925_turn", "children": entry.children}],
+                         minutes_of=lambda tk, t: reday, fills_today=[{"ticker": "T", "side": "BUY", "coid": "b_T_20260925_turn", "at": "20260928-09:30:00"}, {"ticker": "T", "side": "SELL", "coid": "sim-1", "at": "20260928-09:31:00"}], t=D)
+    chk("a rebuild after the sale (a trader restart): the buy rests in the set again but the name is done - nothing fills at 09:32 (the beta15 mirror churned SMCI five times on 2026-09-29 through this)",
+        sR.settle(D, lambda tk: None, final=False) == [] and sR.positions() == {} and "T" in sR.done, str(sR.done))
+    sV = Sim(minutes_of=lambda tk, t: reday[:2]); sV.place("2026-09-25", [entry]); sV.settle(D, lambda tk: None, final=False)
+    sV.revise([entry]); sV.minutes_of = lambda tk, t: reday
+    chk("a revise after the sale (a command): the buy is in the revised set but the name is done - nothing fills", sV.settle(D, lambda tk: None, final=False) == [] and sV.positions() == {})
+    sV.place("2026-09-28", [entry]); sV.minutes_of = lambda tk, t: [m("09:30", 99.0, 100.5, 98.9, 100.2)]
+    chk("the next bar's set (place) starts the day over: the name may enter again", [x.side for x in sV.settle("2026-09-29", lambda tk: None, final=False)] == ["BUY"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
