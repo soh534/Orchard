@@ -5,7 +5,8 @@ the broker (brokers/). It runs on the DESKTOP, separately from serve.py, so a fi
 state files and appends commands to `commands.jsonl` beside the ledger - the only things that cross the process line.
 
 The cycle, once exchange date t's bar has landed, per book:
-  1. commands  - pause / resume / remove lines not yet acted on go into the ledger and take effect
+  0. commands  - every round, before anything: pause / resume / remove / capital lines not yet acted on enter the ledger and the
+                 book's orders are derived again from the last close (a command acts the round it arrives, 2026-09-29)
   2. settle    - the broker reports what filled on t; every fill goes into the ledger; the state is REPLAYED from the ledger and
                  reconciled against the broker's positions (a disagreement halts the book - verify, don't assume)
   3. pick      - on a pick date the list is re-picked and recorded
@@ -137,38 +138,108 @@ def make_broker(book, brokers, root, minutes=True):
     raise ValueError("book %s: mode %r has no adapter" % (book.name, book.mode))
 
 
-def new_commands(root, name, ledger):
-    """Command lines in commands.jsonl not yet in the ledger (matched by count: the ledger's cmd records are the ones acted on)."""
-    p = Path(root) / name / "commands.jsonl"
-    if not p.exists():
-        return []
-    lines = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-    acted = sum(1 for r in ledger if r["kind"] == "cmd")
-    return lines[acted:]
+def derive_orders(book, st, t, bars_of, ledger, log=say):
+    """THE BOOK'S ORDERS FROM A CLOSE (2026-09-29): one derivation for the cycle (t = the date that just closed) and for a command
+    between cycles (t = the last close, the state as the command left it). The studied reader's orders on the bars through t, sized
+    from the allocation; the drop rule; the book following the model; a name filled since that close kept as placed (the model has
+    not seen the fill; the same ids - the entry's children, its entry-day reading and the reconcile's view hang on them); the resize
+    a capital move owes every held name (the last capital record with no fill for the name after it - a resize filled, or an entry
+    sized from the new allocation, settles it; owed until then, derivation after derivation); every exit sized to what the book will
+    surely hold after the next open (the held quantity less a resize sale: the sale and a stop can both fill at the open and leave
+    the book flat, never short; a resize buy is not counted on until it fills, when the exits follow); a removed book's positions
+    sold at the next open. Returns (orders, marks, tkey), tkey the client ids' submission key - unique per derivation from one close."""
+    rname, rps, _u = I.parse_spec(book.rule)
+    attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a further derivation from the same close carries a2, a3 ...
+    tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
+    last = next((r for r in reversed(ledger) if r["kind"] == "orders"), None)
+    unseen = {r["ticker"] for r in ledger if r["kind"] == "fill" and r["t"] > t}
+    cap_i = max((i for i, r in enumerate(ledger) if r["kind"] == "capital"), default=None)
+    owed = set()
+    if cap_i is not None and st.status == "running":
+        touched = {r["ticker"] for r in ledger[cap_i + 1:] if r["kind"] == "fill"}
+        owed = {tk for tk in st.positions if tk not in touched}
+    marks = {}; bars_by = {}
+    for tk in sorted(set(st.names) | set(st.positions)):
+        bars = bars_of(tk, t)
+        if not bars or bars[-1].get("date") != t:
+            log("[%s %s] %s: no bar for %s - no orders for it" % (book.name, t, tk, t))
+            continue
+        bars_by[tk] = bars; marks[tk] = bars[-1]["c"]
+    resize = {}                                                       # ticker -> shares at the next open: + a buy, - a sale
+    if owed:
+        eq = B.equity(st, marks)
+        for tk in sorted(owed):
+            if tk in marks and tk in st.names:
+                target = int(eq / book.slots / marks[tk])
+                if target > 0 and target != st.positions[tk].qty:
+                    resize[tk] = target - st.positions[tk].qty
+    cover = {tk: p.qty + min(0, resize.get(tk, 0)) for tk, p in st.positions.items()}   # what the book surely holds after the next open
+    orders = []
+    for tk in sorted(bars_by):
+        bars = bars_by[tk]
+        held = st.positions.get(tk)
+        if tk in unseen:                                          # FILLED SINCE THAT CLOSE: the rows stand as placed, an exit at the cover
+            for od in (last or {}).get("orders", []):
+                if od["ticker"] != tk:
+                    continue
+                if held is not None:
+                    if od["side"] == "SELL":
+                        od = dict(od, qty=cover[tk])
+                    elif od.get("children"):
+                        od = dict(od, children=[dict(c, qty=cover[tk]) for c in od["children"]])
+                orders.append(B.Order(**od))
+            continue
+        if held is not None and tk not in st.names:
+            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
+            resize.pop(tk, None)
+            continue
+        mstate = []
+        model = _rd.orders_after(rname, rps, bars, state=mstate)
+        model_in = bool(mstate and mstate[0].get("inpos"))
+        if held is not None and held.qty > 0 and not model_in and st.status != "removed":   # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model is out at this close (its entry day judged by the close, or a stop it reached that the broker did not) - out at the next open; the model's next buy rests from the following close
+            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="follow", coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
+            resize.pop(tk, None)
+            log("[%s %s] %s: the model is out at this close, the book still holds %d - sold at the next open (follow)" % (book.name, t, tk, held.qty))
+            continue
+        if held is None and model_in and st.status == "running":  # the model holds, the book does not (a buy it filled that the broker did not): in at the next open with the model's exits attached, when a slot and the cash allow
+            qty = B.allocation(book, st, tk, marks[tk], marks)
+            if qty > 0:
+                ch = [{"side": "SELL", "type": "STP", "level": od["level"], "pct": None, "floor": None, "why": od["why"], "qty": qty} for od in model if od["side"] == "SELL" and od.get("level") is not None]
+                orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=qty, why="follow", children=ch, coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
+                log("[%s %s] %s: the model holds since before this close, the book does not - bought at the next open with the model's exits (follow)" % (book.name, t, tk))
+            continue
+        for od in model:
+            if od["side"] == "SELL":
+                if held is None:
+                    continue                                      # the reader is in on price alone; the book never bought (no slot) - nothing to sell
+                qty = cover[tk]
+            else:
+                if st.status != "running" or held is not None:
+                    continue                                      # paused / removed: no new entries
+                qty = B.allocation(book, st, tk, od["level"], marks)
+                if qty <= 0:
+                    continue
+            ch = [dict(c, qty=qty) for c in (od.get("children") or [])]
+            orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s_%s_%s_%s" % (book.name, tk, tkey, od["why"].replace("-", ""))))
+    for tk, delta in sorted(resize.items()):                          # THE RESIZE OWED (the capital command, 2026-09-28/29): every held name to its slice at the next open - more when the allocation rose, less when it fell
+        if delta > 0:
+            orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=delta, why="resize", coid="%s_%s_%s_resize" % (book.name, tk, tkey)))
+        else:
+            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=-delta, why="resize", coid="%s_%s_%s_resize" % (book.name, tk, tkey)))
+        log("[%s %s] resize %s: %d -> %d shares at the open" % (book.name, t, tk, st.positions[tk].qty, st.positions[tk].qty + delta))
+    if st.status == "removed":
+        orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, tkey)) for tk, p in st.positions.items()]
+    return orders, marks, tkey
 
 
 def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     """One exchange date for one book. Returns a word saying what happened."""
-    ledger = L.read(root, book.name)
     st = L.load_state(root, book.name, book.capital, log=log)
     trouble(root, book.name, None)                                # the ledger replays: whatever trouble was said is over
     if st.last_t is not None and t <= st.last_t:
         return "done already"
     if st.status == "removed":
         return "removed"
-    rname, rps, _u = I.parse_spec(book.rule)
-    # 1. commands
-    resize = False
-    for c in new_commands(root, book.name, ledger):
-        if c.get("cmd") == "capital":                               # THE CAPITAL COMMAND (2026-09-28): the allocation the pane set - a capital record, then every held name resized to its slice at the open
-            L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": "capital"})
-            L.append(root, book.name, {"t": t, "kind": "capital", "capital": float(c["value"])})
-            log("[%s %s] capital set to %s" % (book.name, t, "{:,.0f}".format(float(c["value"])))); resize = True
-            continue
-        if c.get("cmd") not in ("pause", "resume", "remove"):
-            raise ValueError("book %s: command %r" % (book.name, c.get("cmd")))
-        L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": c["cmd"]})
-        log("[%s %s] command %s" % (book.name, t, c["cmd"]))
     # 2. settle: what filled on t
     def bar_on(tk):
         bars = bars_of(tk, t)
@@ -194,62 +265,10 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = t
         log("[%s %s] picked %d names%s%s" % (book.name, t, len(names), (" · in: " + ", ".join(sorted(set(names) - was))) if set(names) - was else "", (" · out: " + ", ".join(sorted(was - set(names)))) if was - set(names) else ""))
-    # 4. orders for the next bar
-    attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a retried date's ids carry the attempt in the date field
-    tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
-    marks = {}; orders = []
-    for tk in sorted(set(st.names) | set(st.positions)):
-        bars = bars_of(tk, t)
-        if not bars or bars[-1].get("date") != t:
-            log("[%s %s] %s: no bar for %s - no orders for it" % (book.name, t, tk, t))
-            continue
-        marks[tk] = bars[-1]["c"]
-        held = st.positions.get(tk)
-        if held is not None and tk not in st.names:
-            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
-            continue
-        mstate = []
-        model = _rd.orders_after(rname, rps, bars, state=mstate)
-        model_in = bool(mstate and mstate[0].get("inpos"))
-        if held is not None and held.qty > 0 and not model_in and st.status != "removed":   # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model is out at this close (its entry day judged by the close, or a stop it reached that the broker did not) - out at the next open; the model's next buy rests from the following close
-            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="follow", coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
-            log("[%s %s] %s: the model is out at this close, the book still holds %d - sold at the next open (follow)" % (book.name, t, tk, held.qty))
-            continue
-        if held is None and model_in and st.status == "running":  # the model holds, the book does not (a buy it filled that the broker did not): in at the next open with the model's exits attached, when a slot and the cash allow
-            qty = B.allocation(book, st, tk, marks[tk], marks)
-            if qty > 0:
-                ch = [{"side": "SELL", "type": "STP", "level": od["level"], "pct": None, "floor": None, "why": od["why"], "qty": qty} for od in model if od["side"] == "SELL" and od.get("level") is not None]
-                orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=qty, why="follow", children=ch, coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
-                log("[%s %s] %s: the model holds since before this close, the book does not - bought at the next open with the model's exits (follow)" % (book.name, t, tk))
-            continue
-        for od in model:
-            if od["side"] == "SELL":
-                if held is None:
-                    continue                                      # the reader is in on price alone; the book never bought (no slot) - nothing to sell
-                qty = held.qty
-            else:
-                if st.status != "running" or held is not None:
-                    continue                                      # paused / removed: no new entries
-                qty = B.allocation(book, st, tk, od["level"], marks)
-                if qty <= 0:
-                    continue
-            ch = [dict(c, qty=qty) for c in (od.get("children") or [])]
-            orders.append(B.Order(ticker=tk, side=od["side"], type=od["type"], level=od["level"], qty=qty, why=od["why"], pct=od.get("pct"), floor=od.get("floor"), children=ch, coid="%s_%s_%s_%s" % (book.name, tk, tkey, od["why"].replace("-", ""))))   # the client id IBKR echoes back: book_TICKER_date_why, "_"-joined so a hyphenated why survives
-    if resize and st.status == "running":                          # every held name to its new slice at the next open: more when the allocation rose, less when it fell
-        eq = B.equity(st, marks)
-        for tk, p in st.positions.items():
-            if tk not in marks or tk not in st.names:
-                continue
-            target = int(eq / book.slots / marks[tk])
-            if target > p.qty:
-                orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=target - p.qty, why="resize", coid="%s_%s_%s_resize" % (book.name, tk, tkey)))
-            elif 0 < target < p.qty:
-                orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty - target, why="resize", coid="%s_%s_%s_resize" % (book.name, tk, tkey)))
-            if target != p.qty:
-                log("[%s %s] resize %s: %d -> %d shares at the open" % (book.name, t, tk, p.qty, max(target, 0)))
+    # 4. orders for the next bar: the one derivation (derive_orders) - the cycle's here, a command's between cycles (rederive)
+    orders, marks, tkey = derive_orders(book, st, t, bars_of, L.read(root, book.name), log=log)
     if st.status == "removed":
         broker.cancel(list(st.positions))
-        orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, tkey)) for tk, p in st.positions.items()]
     # 5. risk
     try:
         orders = B.risk(book, st, orders, marks)
@@ -341,10 +360,12 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
                 st = L.replay(book.name, book.capital, L.read(root, book.name))
                 if st.status == "removed" or (st.last_t is not None and t <= st.last_t):
                     continue                                          # the day is settled already (the cycle ran), or the book is gone
-                n = 0
+                n = 0; whys = []
                 for f in broker_of(book).settle(t, lambda tk: None, final=False):
                     L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
-                    log("[%s %s] fill %s %d %s @ %.4f (%s) - as the minute came" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1
+                    log("[%s %s] fill %s %d %s @ %.4f (%s) - as the minute came" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1; whys.append(f.why)
+                if "resize" in whys:                              # A RESIZE FILLED (2026-09-29): the record's exits follow the new quantity
+                    rederive(book, L.replay(book.name, book.capital, L.read(root, book.name)), root, t, brokers, log=log)
                 if n:
                     L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
                 out[book.name] = n
@@ -357,11 +378,13 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
             st = L.replay(book.name, book.capital, L.read(root, book.name))
             if st.status == "removed":
                 continue                                          # FILLS ARE FACTS (2026-09-28): a paused or halted book still settles what the broker did under its ids (the flatten that ends a halt arrives this way); only a removed book is done
-            n = 0
+            n = 0; whys = []
             for f in broker_of(book).settle(t, lambda tk: None):
                 L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
-                log("[%s %s] fill %s %d %s @ %.4f (%s) - as it arrived" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1
+                log("[%s %s] fill %s %d %s @ %.4f (%s) - as it arrived" % (book.name, f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += 1; whys.append(f.why)
             n += fees_learned(root, book, broker_of(book), log)
+            if "resize" in whys:                                  # A RESIZE FILLED (2026-09-29): the exits follow the new quantity - derived again, matched by this round's reconcile
+                rederive(book, L.replay(book.name, book.capital, L.read(root, book.name)), root, t, brokers, log=log)
             if n:
                 L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
             out[book.name] = n
@@ -486,6 +509,28 @@ def judge_entries(book, broker, root, t, log=say, minutes=None):
     return n
 
 
+def replaceable(intent, names, filled, held, judged=()):
+    """A NAME'S SET, PLACED AGAIN (2026-09-29): the intent's orders for these names as they can be placed now. An order that filled is
+    not placed again (a parent placed twice buys twice); its children stand alone as the position's exits under their own client ids,
+    at the intent's quantity within what is held (the reconcile's expected rows still match); the children of an entry judged for
+    the day are off. A partly filled parent goes for its remaining quantity."""
+    out = []
+    for od in intent:
+        if od["ticker"] not in names:
+            continue
+        done = filled.get(od["coid"], 0)
+        if done >= int(od["qty"]):
+            if od["coid"] in judged:
+                continue
+            q = held.get(od["ticker"], 0)
+            for r in B.ibkr_rows(od):
+                if r["parent"] is not None and q > 0:
+                    out.append(B.Order(ticker=od["ticker"], side=r["side"], type="STP", level=r["level"], qty=min(int(r["qty"]), q), why=r["why"], coid=r["coid"]))
+            continue
+        out.append(B.Order(**dict(od, qty=int(od["qty"]) - done)) if done else B.Order(**od))
+    return out
+
+
 def reconcile_book(book, broker, root, t, others, log=say):
     """THE RECONCILE ROUND (2026-09-29: Orchard in full sync with the broker), for one running IBKR book after its fills
     are settled: the resting orders at the broker against the intent (the last orders record) - extras cancelled, a name's whole set
@@ -494,8 +539,8 @@ def reconcile_book(book, broker, root, t, others, log=say):
     minutes) and a halt the second; a short halted at once with its flatten queued for the account layer. Returns a word."""
     recs = L.read(root, book.name)
     st = L.replay(book.name, book.capital, recs)
-    if st.status != "running":
-        return None                                               # not running: nothing to reconcile (a halted book is the account layer's until resumed)
+    if st.status == "halted":
+        return None                                               # halted: the account layer's until resumed (a paused or removed book's intent - no entries, or every position sold at the open - is held to, 2026-09-29)
     held = {tk: p.qty for tk, p in st.positions.items()}
     short = sorted(tk for tk, q in held.items() if q < 0)
     if short:
@@ -516,13 +561,15 @@ def reconcile_book(book, broker, root, t, others, log=say):
             filled[r["coid"]] = filled.get(r["coid"], 0) + int(r["qty"])
     live = broker.resting()
     judged = {r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}   # a level entry's children are off for the day (judge_entries): not expected at the broker
-    d = R.orders_diff(R.expected(intent, judged=judged), live, filled, held)
+    rows = R.expected(intent, judged=judged)
+    d = R.orders_diff(rows, live, filled, held)
     deed = {}
     if d["extra"]:
         broker.cancel_orders(d["extra"]); deed["cancelled"] = d["extra"]
-    redo = sorted({c.split("_")[1] for c in d["missing"] + d["drifted"] if len(c.split("_")) >= 2})
+    name_of = {r["coid"]: r["ticker"] for r in rows}
+    redo = sorted({name_of[c] for c in d["missing"] + d["drifted"]})   # THE NAME FROM THE ROW (2026-09-29): a parse of the client id read a book name's second word (sphb_paper -> "paper"), so no set was ever placed again for a book named with an underscore
     if redo:
-        broker.place(t, [B.Order(**od) for od in intent if od["ticker"] in redo])   # the name's whole set again: the set placed last is the whole truth
+        broker.place(t, replaceable(intent, redo, filled, held, judged))   # the name's whole set again: the set placed last is the whole truth
         deed["replaced"] = redo; deed["missing"] = d["missing"]; deed["drifted"] = d["drifted"]
     if deed:
         L.append(root, book.name, {"t": t, "kind": "sync", **deed})
@@ -584,29 +631,54 @@ def account_round(books_, brokers, root, t=None, log=say):
         return []
 
 
-def act_commands(books_, root, t, log=say):
-    """A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): the leading pause / resume / remove lines of every book's queue enter the
-    ledger now, dated t, and the snapshot follows - the pane's word takes effect within a round, not at the next close. A capital line
-    waits for the cycle (its resize is an order at the next open) and holds whatever is queued behind it; an unknown command is said
-    and left. Returns {book: [commands acted on]}."""
+def rederive(book, st, root, t, brokers, log=say, bars_of=real_bars_of):
+    """A COMMAND RE-DERIVES THE BOOK'S ORDERS (2026-09-29: a command acts when it arrives): the derivation the cycle
+    makes, from the last close with the state as the command left it - a capital move re-sizes the entries still resting and owes
+    every held name its slice at the next open, a pause takes the entries away, a resume brings them back, a remove sells everything
+    at the next open. The record enters the ledger dated today, from the last close, with fresh client ids; a sim (the mirror)
+    takes the set from now (revise); an IBKR book's broker is brought to the record by this round's reconcile. Returns a word."""
+    orders, marks, tkey = derive_orders(book, st, st.last_t, bars_of, L.read(root, book.name), log=log)
+    try:
+        orders = B.risk(book, st, orders, marks)
+    except B.Halt as ex:
+        L.append(root, book.name, {"t": t, "kind": "halt", "reason": str(ex)})
+        log("[%s %s] HALT: %s" % (book.name, t, ex))
+        return "halted"
+    L.append(root, book.name, {"t": t, "kind": "orders", "from": st.last_t, "orders": [B.to_dict(o) for o in orders]})
+    if book.mode == "sim":
+        make_broker(book, brokers, root).revise(orders)
+    log("[%s %s] orders derived again from %s's close: %s" % (book.name, t, st.last_t, "; ".join("%s %s %d %s%s" % (o.why, o.side, o.qty, o.ticker, (" @ %.2f" % o.level) if o.level is not None else " at the open") for o in orders) or "none"))
+    return "ok"
+
+
+def act_commands(books_, brokers, root, t, log=say, bars_of=real_bars_of):
+    """A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): every untaken line of a book's queue - pause / resume / remove / capital -
+    enters the ledger now, dated t (a capital line as its cmd record and the capital record: the difference enters or leaves the
+    cash); when anything was taken the book's orders are derived again from the last close (rederive) and the snapshot follows. An
+    unknown command is said and left, holding the queue behind it. Returns {book: [commands acted on]}."""
     out = {}
     for book in books_:
         try:
             ledger = L.read(root, book.name)
             acted = []
-            for c in new_commands(root, book.name, ledger):
+            for c in L.pending_commands(root, book.name, ledger):
                 cmd = c.get("cmd")
-                if cmd == "capital":
-                    break
-                if cmd not in ("pause", "resume", "remove"):
+                if cmd not in ("pause", "resume", "remove", "capital"):
                     log("[%s] command %r is not one of pause / resume / remove / capital - left in the queue" % (book.name, cmd))
                     break
                 L.append(root, book.name, {"t": t, "kind": "cmd", "cmd": cmd})
+                if cmd == "capital":
+                    L.append(root, book.name, {"t": t, "kind": "capital", "capital": float(c["value"])})
+                    log("[%s %s] capital set to %s" % (book.name, t, "{:,.0f}".format(float(c["value"]))))
+                else:
+                    log("[%s %s] command %s" % (book.name, t, cmd))
                 acted.append(cmd)
-                log("[%s %s] command %s" % (book.name, t, cmd))
             if acted:
-                L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
                 out[book.name] = acted
+                st = L.replay(book.name, book.capital, L.read(root, book.name))
+                if st.last_t is not None and st.status in ("running", "paused", "removed"):
+                    rederive(book, st, root, t, brokers, log=log, bars_of=bars_of)
+                L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
         except Exception as ex:
             log("[%s] commands: %s: %s - next round" % (book.name, type(ex).__name__, str(ex)[:200]))
     return out
@@ -618,7 +690,7 @@ def one_round(books_, brokers, root, seen, ready=gateway_ready, log=say):
     then the day's cycle when a new date landed or the intraday settle + reconcile, and the marker with every book's word. Returns
     the date cycled (the loop's `seen`)."""
     mark_round("starting", seen, {})
-    act_commands(books_, root, exchange_today(), log=log)         # the pane's pause / resume / remove, this round (2026-09-29)
+    act_commands(books_, brokers, root, exchange_today(), log=log)   # the pane's pause / resume / remove / capital, this round (2026-09-29)
     gw = ready(books_)
     if gw:
         account_round(books_, brokers, root, log=log)              # the account's commands and its own fills, before any book
@@ -734,12 +806,14 @@ def _selftest():
         cycle(book, t, make_broker(book, brokers2, root2), bars_of, root2, log=quiet)
     p = Path(root2) / "t1" / "commands.jsonl"
     p.write_text(json.dumps({"cmd": "pause"}) + "\n", encoding="utf-8")
+    act_commands([book], brokers2, root2, tape[200]["date"], log=quiet, bars_of=bars_of)   # the loop's order: the commands, then the cycle
     for t in [b["date"] for b in tape[200:230]]:
         cycle(book, t, make_broker(book, brokers2, root2), bars_of, root2, log=quiet)
     recs2 = L.read(root2, "t1"); after = [r for r in recs2 if r["t"] >= tape[201]["date"]]
     buys_after = [r for r in after if r["kind"] == "fill" and r["side"] == "BUY"]
     chk("pause: the command is recorded once, and no buy fills after it", sum(1 for r in recs2 if r["kind"] == "cmd") == 1 and buys_after == [] and L.load_state(root2, "t1", 100000).status == "paused")
     p.write_text(p.read_text(encoding="utf-8") + json.dumps({"cmd": "remove"}) + "\n", encoding="utf-8")
+    act_commands([book], brokers2, root2, tape[230]["date"], log=quiet, bars_of=bars_of)
     for t in [b["date"] for b in tape[230:236]]:
         cycle(book, t, make_broker(book, brokers2, root2), bars_of, root2, log=quiet)
     st2 = L.load_state(root2, "t1", 100000)
@@ -759,6 +833,7 @@ def _selftest():
         r4 == "halted" and len(halt4) == 1 and halt4[0]["reason"].startswith("broker: IBKR refused") and recs4[-1]["kind"] == "halt" and recs4[-2]["kind"] == "orders" and L.load_state(root4, "t1", 100000).status == "halted", str(recs4[-3:]))
     # one client id per submission: the book resumed and the same date retried with the working broker - the second attempt's ids carry a2 in the date field, the first attempt's the plain date
     (Path(root4) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "resume"}) + "\n", encoding="utf-8")
+    act_commands([book], brokers4, root4, td, log=quiet, bars_of=bars_of)
     r4b = cycle(book, td, brokers4[book.name], bars_of, root4, log=quiet)
     orders4 = [r for r in L.read(root4, "t1") if r["kind"] == "orders" and r["from"] == td]
     ids_first = [o["coid"] for o in orders4[0]["orders"]]; ids_second = [o["coid"] for o in orders4[-1]["orders"]]
@@ -844,19 +919,50 @@ def _selftest():
     L.append(root8, "dr", {"t": "2026-09-25", "kind": "done"})
     r7b = cycle(bd, "2026-09-26", _Acct(), bars6, root8, log=lambda m: None, others={})
     chk("the reconcile subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees and halts", r7 != "halted" and r7b == "halted", (r7, r7b))
-    # the capital command: the record, then the held name resized at the open
+    # THE CAPITAL COMMAND ACTS THE ROUND IT ARRIVES (2026-09-29): the record, the resting entry re-sized, the held name's resize owed at the next open, the exits at the cover
     root9 = Path(tempfile.mkdtemp(prefix="orchard-capital-"))
-    bc = B.validate({"name": "cp", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["Y"]}, "slots": 1, "capital": 10000, "mode": "sim"})
-    L.append(root9, "cp", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
-    L.append(root9, "cp", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "cp_Y_20260925_turn"})
+    bc = B.validate({"name": "cp", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["Y", "Z"]}, "slots": 2, "capital": 10000, "mode": "sim"})
+    barsYZ = lambda tk, t: [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0, "tk": tk} for d in ("2026-09-23", "2026-09-24", "2026-09-25", "2026-09-26") if d <= t]
+
+    def model_yz(name, ps, cands, state=None):
+        tk = cands[-1]["tk"]
+        if state is not None:
+            state.append({"inpos": tk == "Y", "re_pos": False})
+        if tk == "Y":
+            return [{"side": "SELL", "type": "STP", "level": 47.0, "pct": None, "floor": None, "why": "turn-exit"}]
+        return [{"side": "BUY", "type": "STP", "level": 52.0, "pct": None, "floor": None, "why": "turn", "children": [{"side": "SELL", "type": "STP", "level": 49.0, "pct": None, "floor": None, "why": "swing-end"}]}]
+    L.append(root9, "cp", {"t": "2026-09-24", "kind": "pick", "names": ["Y", "Z"]})
+    L.append(root9, "cp", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "cp_Y_20260924_turn"})
+    L.append(root9, "cp", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="Y", side="SELL", type="STP", level=47.0, qty=100, why="turn-exit", coid="cp_Y_20260925_turnexit")), B.to_dict(B.Order(ticker="Z", side="BUY", type="STP", level=52.0, qty=96, why="turn", coid="cp_Z_20260925_turn"))]})
     L.append(root9, "cp", {"t": "2026-09-25", "kind": "done"})
-    (Path(root9) / "cp").mkdir(parents=True, exist_ok=True)
-    (Path(root9) / "cp" / "commands.jsonl").write_text(json.dumps({"cmd": "capital", "value": 20000}) + "\n", encoding="utf-8")
-    simc = Sim.from_ledger(L.replay("cp", 10000, L.read(root9, "cp")), [])
-    cycle(bc, "2026-09-26", simc, bars6, root9, log=lambda m: None)
-    recs9 = L.read(root9, "cp"); st9 = L.replay("cp", 10000, recs9); last9 = next(r for r in reversed(recs9) if r["kind"] == "orders")
-    chk("the capital command: a capital record (the cash up by 10,000, the allocation 20,000) and a resize buy of 300 at the open (20,000 / 1 slot / 50 = 400 against 100 held)",
-        st9.capital == 20000.0 and abs(st9.cash - 15000.0) < 1e-6 and any(o["ticker"] == "Y" and o["side"] == "BUY" and o["type"] == "MOO" and o["why"] == "resize" and o["qty"] == 300 for o in last9["orders"]), (st9.capital, st9.cash, str(last9["orders"])[:200]))
+    q9 = Path(root9) / "cp" / "commands.jsonl"
+    q9.write_text(json.dumps({"cmd": "capital", "value": 20000, "at": "x"}) + "\n", encoding="utf-8")
+    brokers9 = {}; _oa2 = _rd.orders_after
+    try:
+        _rd.orders_after = model_yz
+        a9 = act_commands([bc], brokers9, root9, "2026-09-26", log=lambda m: None, bars_of=barsYZ)
+        recs9 = L.read(root9, "cp"); st9 = L.replay("cp", 10000, recs9); last9 = next(r for r in reversed(recs9) if r["kind"] == "orders")
+        by9 = {(o["ticker"], o["why"]): o for o in last9["orders"]}
+        chk("capital 10,000 -> 20,000 the round it arrives: cmd + capital records (cash 5,000 -> 15,000); the orders derived again from 09-25's close, dated 09-26, fresh ids (a2): Z's entry re-sized 96 -> 192 at the same 52.00 (its child too), Y's resize buy of 100 at the open (20,000 / 2 slots / 50 = 200 against 100 held), Y's exit for the 100 surely held",
+            a9 == {"cp": ["capital"]} and st9.capital == 20000.0 and abs(st9.cash - 15000.0) < 1e-6 and last9["t"] == "2026-09-26" and last9["from"] == "2026-09-25"
+            and by9.get(("Z", "turn"), {}).get("qty") == 192 and by9[("Z", "turn")]["level"] == 52.0 and by9[("Z", "turn")]["coid"] == "cp_Z_20260925a2_turn" and by9[("Z", "turn")]["children"][0]["qty"] == 192
+            and by9.get(("Y", "resize"), {}).get("qty") == 100 and by9[("Y", "resize")]["side"] == "BUY" and by9[("Y", "resize")]["type"] == "MOO" and by9[("Y", "resize")]["coid"] == "cp_Y_20260925a2_resize"
+            and by9.get(("Y", "turn-exit"), {}).get("qty") == 100, str((a9, st9.capital, st9.cash, last9)))
+        chk("the sim took the set from now: Z's entry rests for 192, Y's exit and resize rest", sorted((o.ticker, o.why, o.qty) for o in brokers9["cp"].resting()) == [("Y", "resize", 100), ("Y", "turn-exit", 100), ("Z", "turn", 192)], str([(o.ticker, o.why, o.qty) for o in brokers9["cp"].resting()]))
+        q9.write_text(q9.read_text(encoding="utf-8") + json.dumps({"cmd": "capital", "value": 6000, "at": "x"}) + "\n", encoding="utf-8")
+        act_commands([bc], brokers9, root9, "2026-09-26", log=lambda m: None, bars_of=barsYZ)
+        recs9b = L.read(root9, "cp"); st9b = L.replay("cp", 10000, recs9b); last9b = next(r for r in reversed(recs9b) if r["kind"] == "orders")
+        by9b = {(o["ticker"], o["why"]): o for o in last9b["orders"]}
+        chk("capital down to 6,000 (cash 1,000): Y's resize is a sale of 40 at the open (6,000 / 2 / 50 = 60 against 100) and Y's exit covers the 60 surely held - the sale and the stop can both fill at the open and leave the book flat, never short; Z's entry re-sized to the cash (19); ids a3",
+            abs(st9b.cash - 1000.0) < 1e-6 and by9b.get(("Y", "resize"), {}).get("qty") == 40 and by9b[("Y", "resize")]["side"] == "SELL" and by9b.get(("Y", "turn-exit"), {}).get("qty") == 60 and by9b.get(("Z", "turn"), {}).get("qty") == 19 and by9b[("Y", "resize")]["coid"] == "cp_Y_20260925a3_resize", str((st9b.cash, last9b["orders"])))
+        L.append(root9, "cp", {"t": "2026-09-26", "kind": "fill", "ticker": "Y", "side": "SELL", "price": 50.0, "qty": 40, "why": "resize", "coid": "cp_Y_20260925a3_resize"})
+        q9.write_text(q9.read_text(encoding="utf-8") + json.dumps({"cmd": "resume", "at": "x"}) + "\n", encoding="utf-8")
+        act_commands([bc], brokers9, root9, "2026-09-26", log=lambda m: None, bars_of=barsYZ)
+        last9c = next(r for r in reversed(L.read(root9, "cp")) if r["kind"] == "orders")
+        chk("the resize filled (Y 60 now): nothing owed - the next derivation (a resume on a running book) carries no new resize; Y, filled since 09-25's close, keeps its rows as placed, its exit at the 60 held",
+            not any(o["why"] == "resize" and o["coid"].endswith("a4_resize") for o in last9c["orders"]) and any(o["ticker"] == "Y" and o["why"] == "turn-exit" and o["qty"] == 60 and o["coid"] == "cp_Y_20260925a3_turnexit" for o in last9c["orders"]), str(last9c["orders"]))
+    finally:
+        _rd.orders_after = _oa2
     # THE RECONCILE ROUND (2026-09-29): a fake broker that says what rests and what is held, and remembers what it was told to do
     class _FakeBroker:
         def __init__(self): self.live = []; self.pos = {}; self.cancelled = []; self.placed = []; self.fills = []; self.exs = []
@@ -1012,7 +1118,7 @@ def _selftest():
     o4 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
     chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 1)
     chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
-    # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29)
+    # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): every kind, the capital included
     rootC = tempfile.mkdtemp(prefix="orchard-trader-")
     bcm = B.validate({"name": "cm", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     L.append(rootC, "cm", {"t": "2026-09-28", "kind": "done"}); L.append(rootC, "cm", {"t": "2026-09-28", "kind": "halt", "reason": "a check that tripped"})
@@ -1020,13 +1126,14 @@ def _selftest():
     qC = Path(rootC) / "cm" / "commands.jsonl"
     qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "capital", "value": 50000, "at": "x"}, {"cmd": "pause", "at": "x"})), encoding="utf-8")
     saidC = []
-    a1 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
+    a1 = act_commands([bcm], {}, rootC, "2026-09-29", log=saidC.append, bars_of=lambda tk, t: [])
     stC = L.replay("cm", 100000.0, L.read(rootC, "cm")); snapC = L.read_snapshot(rootC, "cm")
-    chk("a halted book with a queued resume is running after one round - the cmd record dated the round's day, the snapshot rewritten; the capital line waits for the cycle and holds the pause behind it",
-        a1 == {"cm": ["resume"]} and stC.status == "running" and snapC and snapC.get("status") == "running" and [r for r in L.read(rootC, "cm") if r["kind"] == "cmd"][-1]["t"] == "2026-09-29" and len(new_commands(rootC, "cm", L.read(rootC, "cm"))) == 2, str((a1, stC.status, saidC)))
-    chk("the next round takes nothing more: the capital line is the cycle's", act_commands([bcm], rootC, "2026-09-29", log=saidC.append) == {} and stC.status == "running")
-    qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "explode", "at": "x"})), encoding="utf-8")   # the first line stands for the one already acted on (the count), the second is new
-    a3 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
+    chk("a halted book with resume, capital 50,000 and pause queued: all three taken in one round, in order - running, then the capital (cash 50,000), then paused; the cmd records dated the round's day, the snapshot rewritten, the orders derived again from 09-28's close (no bar: none), nothing left pending",
+        a1 == {"cm": ["resume", "capital", "pause"]} and stC.status == "paused" and stC.capital == 50000.0 and abs(stC.cash - 50000.0) < 1e-6 and snapC and snapC.get("status") == "paused" and [r for r in L.read(rootC, "cm") if r["kind"] == "cmd"][-1]["t"] == "2026-09-29"
+        and L.pending_commands(rootC, "cm", L.read(rootC, "cm")) == [] and any(r["kind"] == "orders" and r["t"] == "2026-09-29" and r.get("from") == "2026-09-28" for r in L.read(rootC, "cm")), str((a1, stC.status, stC.capital, stC.cash)))
+    chk("the next round takes nothing more", act_commands([bcm], {}, rootC, "2026-09-29", log=saidC.append, bars_of=lambda tk, t: []) == {})
+    qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "capital", "value": 50000, "at": "x"}, {"cmd": "pause", "at": "x"}, {"cmd": "explode", "at": "x"})), encoding="utf-8")   # the first three stand for the ones acted on (the count), the fourth is new
+    a3 = act_commands([bcm], {}, rootC, "2026-09-29", log=saidC.append, bars_of=lambda tk, t: [])
     chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")), str(saidC[-1:]))
     # THE ENTRY DAY READ AS THE STUDY READS IT (2026-09-29)
     rootJ = tempfile.mkdtemp(prefix="orchard-trader-")
@@ -1084,12 +1191,43 @@ def _selftest():
         _rd.orders_after = model_in
         bk2 = _Bk({})
         w2 = cycle(bf, "2026-09-28", bk2, lambda tk, t: [b for b in barsF if b["date"] <= t], rootF2, log=saidF.append)
+        rootF3 = tempfile.mkdtemp(prefix="orchard-trader-")
+        L.append(rootF3, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
+        L.append(rootF3, "fl", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="fl_T_20260928_turn", children=[{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}]))]})
+        L.append(rootF3, "fl", {"t": "2026-09-28", "kind": "done"})
+        L.append(rootF3, "fl", {"t": "2026-09-29", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "fl_T_20260928_turn", "at": "20260929-10:00:00"})
+        _rd.orders_after = model_out
+        stF3 = L.replay("fl", 100000.0, L.read(rootF3, "fl"))
+        o3, _m3, k3 = derive_orders(bf, stF3, "2026-09-28", lambda tk, t: [b for b in barsF if b["date"] <= t], L.read(rootF3, "fl"), log=saidF.append)
+        chk("a derivation between cycles: T filled this morning, after 09-28's close - the model, out at that close, has not seen it: no follow sale; the name's rows stand as placed under the same id; the next key is a2",
+            [(o.side, o.coid, [c["qty"] for c in o.children]) for o in o3] == [("BUY", "fl_T_20260928_turn", [10])] and k3 == "20260928a2", str([(o.side, o.why, o.coid) for o in o3]) + " " + k3)
     finally:
         _rd.orders_after = _oa
     chk("the model is out at the close while the book holds 10: the book sells at the next open, marked follow; the model's next buy is not placed that night",
         w1 == "ok" and bk1.placed and bk1.placed[-1] == [("SELL", "MOO", 10, "follow", "fl_T_20260928_follow", [])], str((w1, bk1.placed[-1:])))
     chk("the model holds while the book is flat with a free slot: the book buys at the next open, marked follow, with the model's exits attached as stops at their levels",
         w2 == "ok" and bk2.placed and bk2.placed[-1][0][:4] == ("BUY", "MOO", 1000, "follow") and bk2.placed[-1][0][5] == [("STP", 98.5, "trail"), ("STP", 95.0, "turn-exit")], str((w2, bk2.placed[-1:])))
+    # THE NAME FROM THE ROW; A SET PLACED AGAIN WITHOUT ITS FILLED PARENT; A PAUSED BOOK RECONCILED (2026-09-29)
+    rootU = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    bu = B.validate({"name": "u_book", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    kidsU = [{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}, {"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]
+    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "pick", "names": ["HOOD"]})
+    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="HOOD", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="u_book_HOOD_20260925_turn", children=kidsU))]})
+    L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "done"})
+    L.append(rootU, "u_book", {"t": "2026-09-26", "kind": "fill", "ticker": "HOOD", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "u_book_HOOD_20260925_turn", "at": "20260926-09:30:00"})
+    fu = _FakeBroker(); fu.pos = {"HOOD": 10}
+    fu.live = [B.Order(ticker="HOOD", side="SELL", type="Stop", level=95.0, qty=10, why="", coid="u_book_HOOD_20260925_turn_c0_swingend")]   # the trail child is gone from the broker
+    wu = reconcile_book(bu, fu, rootU, "2026-09-26", {}, log=lambda m: None)
+    syncU = [r for r in L.read(rootU, "u_book") if r["kind"] == "sync"]
+    chk("a book named with an underscore, a child missing under a filled parent: the name comes from the row (HOOD, not 'book'); the set is placed again as the two exits alone, under the children's ids - the filled parent is never placed again",
+        wu == "synced" and syncU and syncU[-1].get("replaced") == ["HOOD"] and fu.placed and fu.placed[-1][1] == ["u_book_HOOD_20260925_turn_c0_swingend", "u_book_HOOD_20260925_turn_c1_trail"], str((wu, syncU[-1:], fu.placed[-1:])))
+    rootP = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    bpz = B.validate({"name": "pz", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootP, "pz", {"t": "2026-09-25", "kind": "done"}); L.append(rootP, "pz", {"t": "2026-09-26", "kind": "cmd", "cmd": "pause"})
+    L.append(rootP, "pz", {"t": "2026-09-26", "kind": "orders", "from": "2026-09-25", "orders": []})
+    fpz = _FakeBroker(); fpz.live = [B.Order(ticker="HOOD", side="BUY", type="Stop", level=100.0, qty=10, why="", coid="pz_HOOD_20260925_turn")]
+    wp = reconcile_book(bpz, fpz, rootP, "2026-09-26", {}, log=lambda m: None)
+    chk("a paused book is reconciled too: the entry still resting at the broker is not in the intent (no entries while paused) - cancelled", wp == "synced" and fpz.cancelled == ["pz_HOOD_20260925_turn"] and fpz.live == [], str((wp, fpz.cancelled)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

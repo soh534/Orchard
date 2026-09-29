@@ -203,7 +203,7 @@ class Ibkr(Broker):
         self.cancel(tickers)                                     # the set placed last is gone; the new set is the whole truth
         for tk in tickers:
             reqs = [r for od in orders if od.ticker == tk for r in self._requests(od)]
-            tops = [r for r in reqs if r.parent_id is None]
+            tops = [r for r in reqs if r.parent_id is None and r.side == "SELL" and r.order_type == "STP"]   # A HELD POSITION'S EXITS, one cancelling the other; a resize at the open is not of the group (2026-09-29: its fill must not cancel the exits)
             if len(tops) > 1:
                 for r in tops:
                     r.is_single_group = True                     # a held position's two exits (two orders, one name): one cancels the other
@@ -501,6 +501,11 @@ def _selftest():
         len(fake.cancelled) - n_before == 3 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "STP" and fake.placed[0].price == 151.0 and fake.placed[1].price == 149.5,
         "cancelled %d, placed %d, single group %s" % (len(fake.cancelled) - n_before, len(fake.placed), [r.is_single_group for r in fake.placed]))
     moo = Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=657, why="swing-end", coid="sphb_SPHB_20260925_swingend")
+    fake.placed = []
+    b.place("2026-09-25", [B.Order(ticker="SPHB", side="SELL", type="STP", level=151.0, qty=657, why="trail", coid="b_SPHB_20260926_trail"), B.Order(ticker="SPHB", side="SELL", type="STP", level=149.5, qty=657, why="turn-exit", coid="b_SPHB_20260926_turnexit"),
+                          B.Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=50, why="resize", coid="b_SPHB_20260926_resize")])
+    chk("a held position's two exits beside a resize at the open: the exits are the one-cancels-the-other group, the resize stands outside it (its fill at the open must not cancel the exits)",
+        len(fake.placed) == 3 and [(r.order_type, bool(getattr(r, "is_single_group", False))) for r in fake.placed] == [("STP", True), ("STP", True), ("MKT", False)], str([(r.order_type, getattr(r, "is_single_group", None)) for r in fake.placed]))
     fake.placed = []; b.place("2026-09-25", [moo])
     chk("a market-on-open exit is a MKT with tif OPG", fake.placed[0].order_type == "MKT" and fake.placed[0].tif == "OPG")
     fake.trade_rows = [{"execution_id": "e1", "order_ref": buy.coid, "trade_time": "20260924-14:31:02", "side": "B", "symbol": "SPHB", "price": "152.20", "size": "657", "commission": "3.285"},

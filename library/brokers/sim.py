@@ -69,6 +69,15 @@ class Sim(Broker):
         self.rest = {tk: v for tk, v in self.rest.items() if v}
         self.done_t = None; self.done_at = {}; self.guard = {}; self.judge = {}   # a new set for a new bar: the cursors belong to the day that ended
 
+    def revise(self, orders):
+        """THE SET CHANGED MID-DAY (2026-09-29, a command between cycles - a capital move, a pause, a resume): these are the resting
+        orders from now on; the day's cursors and the guard or judgement of a position entered today stay as they are (place() is
+        a new bar's set and starts the day over). A name filled today keeps its rows as placed, so nothing fills twice."""
+        by = {}
+        for od in orders:
+            by.setdefault(od.ticker, []).append(od)
+        self.rest = {tk: v for tk, v in by.items() if v}
+
     # ---- the fills ---------------------------------------------------------------------------------------------------------
     def _priced(self, side, px, qty):
         """The model's fill slipped against the trade and its commission, when the book pays costs."""
@@ -385,6 +394,22 @@ def _selftest():
     sc = Sim(costs={"per_share": 0.005, "min": 1.0, "slip": 0.0}, minutes_of=lambda tk, t: day[:5]); sc.place("2026-09-25", [entry])
     fc = sc.settle(D, lambda tk: None, final=False)
     chk("the book's costs ride on minute fills too: the commission on the buy (the exit waits for the close under the study's entry-day rule)", [round(x.fee, 2) for x in fc] == [1.0], str([x.fee for x in fc]))
+    # THE SET CHANGED MID-DAY (2026-09-29): revise keeps the day's cursor and today's entry
+    s8 = Sim(minutes_of=lambda tk, t: have.get(tk, [])[:1]); s8.place("2026-09-25", [entry])
+    s8.settle(D, lambda tk: None, final=False)                     # 09:30 alone: no touch
+    smaller = Order("T", "BUY", "STP", 100.0, 3, "turn", coid="b_T_20260925a2_turn", children=entry.children)
+    s8.revise([smaller])
+    s8.minutes_of = lambda tk, t: have.get(tk, [])[:3]
+    f8 = s8.settle(D, lambda tk: None, final=False)
+    chk("revised mid-day before any fill: the smaller entry rests from now and the cursor stays - it fills on 09:31 for 3 under its new id",
+        [(x.side, x.qty, x.coid, x.at) for x in f8] == [("BUY", 3, "b_T_20260925a2_turn", "20260928-09:31:00")] and s8.positions() == {"T": (3, 100.0)}, str([(x.side, x.qty, x.coid, x.at) for x in f8]))
+    s9 = Sim(minutes_of=lambda tk, t: have.get(tk, [])[:3]); s9.place("2026-09-25", [entry])
+    s9.settle(D, lambda tk: None, final=False)                     # filled 10 at 09:31
+    s9.revise([entry])                                             # a name filled today keeps its rows as placed
+    s9.minutes_of = lambda tk, t: have.get(tk, [])[:5]
+    f9 = s9.settle(D, lambda tk: None, final=False)
+    chk("revised after today's fill with the same rows: nothing fills twice, the position and its judgement stand (no stop live: 09:33's dip enters nothing)",
+        f9 == [] and s9.positions() == {"T": (10, 100.0)} and "T" in s9.judge, str([(x.side, x.qty, x.at) for x in f9]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
