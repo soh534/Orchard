@@ -144,7 +144,7 @@ def trail_state(highs, los, closes, thr):
     return {"sig": out, "stop": stopA}
 
 
-def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None, real=None, memo=False, memo_ref=None, tail=None):
+def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None, real=None, memo=False, memo_ref=None, tail=None, entry_day="close"):
     """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (side +1 = the long
     taken while the state is +1, side -1 = the short while it is -1; the bidirectional reader). The stop is LIVE FROM
     THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the running HIGH
@@ -352,12 +352,16 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
             fixed_lvl = lvl if kind == "fixed" else None
             stopA[i] = lvl
             at_open = abs(pe - o) < 1e-12
+            judge_low = at_open or entry_day == "low"              # WITHOUT THE BEND (2026-09-30): entry_day "low" judges a level fill by the bar's low too - the pessimistic bound of the stop live from the fill; "close" is the study's convention
+            hit = None                                             # THE EXACT ENTRY DAY: a callable entry_day is an oracle over the day's minutes - was the stop touched after the fill? True / False / None (unknown: the close judges)
+            if not at_open and callable(entry_day) and lvl is not None:
+                hit = entry_day(i, pe, lvl)
             ec = []                                                # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
-            if lvl is not None and (beyond(x, lvl) if at_open else beyond(p, lvl)):
+            if lvl is not None and (hit if hit is not None else (beyond(x, lvl) if judge_low else beyond(p, lvl))):
                 ec.append((lvl, "stop"))
-            if re_pos and endl[i] is not None and (beyond(x, endl[i]) if at_open else beyond(p, endl[i])):
+            if re_pos and endl[i] is not None and (beyond(x, endl[i]) if judge_low else beyond(p, endl[i])):
                 ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
-            if (memo_in or brk_in) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if at_open else beyond(p, rule_fills[i])):
+            if (memo_in or brk_in) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if judge_low else beyond(p, rule_fills[i])):
                 ec.append((rule_fills[i], "signal"))               # the memo level or the break order filled on the very bar that confirmed the turn against the side (AAPL 2020-03-03): the turn's resting sell takes it out the same day
             if ec:
                 px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
@@ -830,7 +834,7 @@ def fill_orders(orders, bar, held):
     return fills, held
 
 
-def family(name, ps, cands, tail=None):
+def family(name, ps, cands, tail=None, entry_day="close"):
     """A READER of the swings (swbreak | swturn, + a side, the swing's unit, + a stop and its unit, + the options): the position per
     bar, the flips, the trade rectangles with their numbers, the stop's level, the resting entry's level while one waits. Params:
     k[, the stop's k or bars[, the gates' numbers in the grammar's order]]. Bar-space indices. `tail`, a list, receives the reader's
@@ -919,7 +923,7 @@ def family(name, ps, cands, tail=None):
         dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
         stopA = [None] * len(cl)
         for sd in sides:                                          # the stop applies per side; the sides never hold at once
-            p_, sa, fl, ra = apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref, tail=tail)
+            p_, sa, fl, ra = apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, entry_day=entry_day, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref, tail=tail)
             for i in range(len(cl)):
                 if p_[i]:
                     pos[i] = p_[i]
@@ -1497,6 +1501,21 @@ def _selftest():
     chk("swing break+trail: same entry on the 111 break, the trail exits at 175 < 180 while the break rides to 150, the ratchet is monotone and sits at 200x0.9 at the peak",
         sbR[4] == 1 and trR["sig"][4] == 1 and sbR[13] == 1 and trR["sig"][10] == 1 and trR["sig"][11] == -1 and ratchet and abs(trR["stop"][9] - 180) < 1e-9)
     chk("break vs trail identical on the crash path (both the floor and the trail break on the same bar)", break_state(highs, los, px, 0.10) == trail_state(highs, los, px, 0.10)["sig"])
+    # THE ENTRY DAY WITHOUT THE BEND (2026-09-30): a level fill judged by the low (the pessimistic bound of the stop live from the fill) vs the close (the study's convention)
+    rawE = [0, 0, 1, 1, 1, 1]; clE = [99.0, 99.0, 101.0, 101.0, 101.0, 101.0]; opE = [99.0, 99.0, 98.0, 101.0, 101.0, 101.0]; hiE = [99.5, 99.5, 102.0, 101.5, 101.5, 101.5]; loE = [98.5, 98.5, 96.0, 100.0, 100.0, 100.0]
+    _pE, _sE, flC, _rE = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE)
+    _pE, _sE, flL, _rE = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day="low")
+    chk("the study's convention: bought at the level 100 inside a bar whose low 96 went under the stop 97 but which closed 101 - held (the close judges)", [(f[1], f[2], f[3]) for f in flC] == [("in", 100.0, "entry")], str(flC))
+    chk("without the bend, the pessimistic bound: the same bar judged by its low - out at the stop 97 the same day", [(f[1], round(f[2], 2), f[3]) for f in flL] == [("in", 100.0, "entry"), ("out", 97.0, "stop")], str(flL))
+    askedO = []
+    def oracle_no(i, pe, lvl): askedO.append((i, pe, round(lvl, 2))); return False
+    def oracle_yes(i, pe, lvl): return True
+    def oracle_unknown(i, pe, lvl): return None
+    flN = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_no)[2]
+    flY = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_yes)[2]
+    flU = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_unknown)[2]
+    chk("the exact entry day through an oracle over the minutes: asked once for the level fill (bar 2, fill 100, stop 97); 'the dip came before the fill' holds, 'after' sells at the stop, unknown falls to the close (held)",
+        askedO == [(2, 100.0, 97.0)] and [f[1] for f in flN] == ["in"] and [(f[1], round(f[2], 2)) for f in flY] == [("in", 100.0), ("out", 97.0)] and [f[1] for f in flU] == ["in"], str((askedO, flN, flY, flU)))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
