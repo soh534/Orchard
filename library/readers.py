@@ -179,6 +179,7 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
     sgn = 1 if side > 0 else -1
     beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
+    in_next_open = None                                            # ENTRY-NEXT-OPEN (2026-09-30): a level fill deferred to the next bar's open - holds the entry's name until then
     out_next_open = None                                           # THE TRADABLE ENTRY DAY (2026-09-30, entry_day next-open): the level fill's bar closed beyond an exit - sold at the next bar's open; holds the exit's name until then
     dist_at = (lambda i: (dist[i - 1] if i >= 1 else None)) if isinstance(dist, list) else (lambda i: dist)   # THE UNIT PLACED AT THE PREVIOUS CLOSE (2026-09-24, the Books foundation): the stop's distance on bar i is the unit as of bar i - 1 - what an order resting from that close can carry; the swing's threshold already reads it so (_sw.pivots)
     leg = [0] * N                                                  # THE LEG as known at the previous close: +1 from the bar after a low was confirmed, -1 after a high, 0 before the first pivot
@@ -304,7 +305,12 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 pos[i] = side
                 continue
         pe = None; re_pos = False; brk_in = False; memo_in = False
-        if memo_on and memo_lvl is not None:                       # THE MEMO LEVEL rests from the previous close: filled at it, or at the open through it
+        if in_next_open is not None and not inpos:                 # ENTRY-NEXT-OPEN: the buy deferred from a level fill - at this bar's open, an open fill (the stop live from it)
+            pe = o; re_pos = in_next_open == "re-entry"; brk_in = in_next_open == "break"; memo_in = in_next_open == "memo"
+            if re_pos:
+                rest = None
+            in_next_open = None
+        elif memo_on and memo_lvl is not None:                     # THE MEMO LEVEL rests from the previous close: filled at it, or at the open through it
             restA[i] = memo_lvl
             if (o >= memo_lvl) if sgn > 0 else (o <= memo_lvl):
                 pe = o
@@ -347,6 +353,10 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 pe = rest_live                                     # reached inside the bar: filled at the level
             if pe is not None:
                 rest = None; re_pos = True
+        if pe is not None and abs(pe - o) >= 1e-12 and entry_day in ("open-only", "entry-next-open"):   # A LEVEL FILL under the open readings (2026-09-30): not taken, or taken at the next open
+            if entry_day == "entry-next-open":
+                in_next_open = "re-entry" if re_pos else "break" if brk_in else "memo" if memo_in else "entry"
+            pe = None; re_pos = False; brk_in = False; memo_in = False
         if pe is not None:
             floor = prev_buy if re_pos else None                   # only a re-entry after a LOSS carries the floor; a fresh entry has none
             armed = False                                          # an entry of any kind consumes the pending break order
@@ -1547,6 +1557,16 @@ def _selftest():
     fO = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2, entry_day="next-open")[2]
     chk("the same level fill on a bar that closes under the stop: the study books the sale at the stop's level 97 that bar; at-the-close books the close 96.5; next-open books the next bar's open 95.0 on the next bar",
         [(f[0], f[1], round(f[2], 2)) for f in fS] == [(2, "in", 100.0), (2, "out", 97.0)] and [(f[0], f[1], round(f[2], 2)) for f in fC] == [(2, "in", 100.0), (2, "out", 96.5)] and [(f[0], f[1], round(f[2], 2)) for f in fO] == [(2, "in", 100.0), (3, "out", 95.0)], str((fS, fC, fO)))
+    # THE OPEN READINGS OF THE ENTRY (2026-09-30): a level fill is skipped, or taken at the next open
+    opL = [99.0, 99.0, 98.0, 101.5, 102.0, 102.0]; hiL = [99.5, 99.5, 102.0, 103.0, 102.5, 102.5]; loL = [98.5, 98.5, 97.5, 101.0, 101.5, 101.5]; clL = [99.0, 99.0, 101.0, 102.5, 102.0, 102.0]
+    fOO = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL, entry_day="open-only")[2]
+    fEN = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL, entry_day="entry-next-open")[2]
+    fST = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL)[2]
+    chk("the level 100 reached inside bar 2 (open 98): the study buys at 100 that bar; open-only takes nothing; entry-next-open buys at bar 3's open 101.5 as an open fill",
+        [(f[0], f[1], f[2]) for f in fST] == [(2, "in", 100.0)] and fOO == [] and [(f[0], f[1], round(f[2], 2), f[3]) for f in fEN] == [(3, "in", 101.5, "entry")], str((fST, fOO, fEN)))
+    opG = [99.0, 99.0, 100.5, 101.5, 102.0, 102.0]
+    fOG = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opG, lows=loL, rule_fills={2: 100.5}, side=1, highs=hiL, entry_day="open-only")[2]
+    chk("a bar that opens through the level (100.5 over 100): open-only buys at the open like every reading", [(f[0], f[1], round(f[2], 2)) for f in fOG] == [(2, "in", 100.5)], str(fOG))
     # THE DEFERRED SALE IS THE OPEN'S: the rule's own exit rests at 97.5 on the bar after, the bar opens at 95 and never trades above 96.5 - the sale is the open, not a level the bar never reached
     raw3 = [0, 0, 1, 0, 0, 0]
     fD = apply_stop(raw3, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0, 3: 97.5}, side=1, highs=hi2, entry_day="next-open")[2]
