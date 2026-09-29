@@ -392,7 +392,7 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
                 judge_entries(book, broker_of(book), root, t, log)  # THE ENTRY DAY READ AS THE STUDY READS IT (2026-09-29), before the reconcile expects anything
             if hasattr(broker_of(book), "resting"):                # THE RECONCILE ROUND (2026-09-29): after the fills, the orders and the positions against the broker
                 try:
-                    word = reconcile_book(book, broker_of(book), root, t, others_holdings(books_, root, book), log)
+                    word = reconcile_book(book, broker_of(book), root, t, others_holdings(books_, root, book), log, traded=traded_today(books_, root, book, t))
                     if word and word != "in sync":
                         out[book.name + ":sync"] = word
                 except Waiting as w:
@@ -456,6 +456,20 @@ _FEES_SAID = {}
 class Waiting(Exception):
     """A book that cannot act this round for a reason that is not its own (an account-mate's ledger cannot be replayed, so the account's
     positions cannot be attributed): said each round, never a halt - there is nothing to resume."""
+
+
+def traded_today(books_, root, book, t):
+    """THE ACCOUNT'S NAMES TRADED TODAY (2026-09-30): every name any IBKR book on this book's account filled on date t, this book's own
+    included. IBKR's positions view lags its executions by minutes, and the attribution (the account less the mates' ledgers) lands a
+    mate's sale still showing on THIS book's side: beta15_paper sold TER at 00:10, the view still held 5, sphb_paper saw TER (0, 5)."""
+    out = set()
+    for b in books_:
+        if b.mode != book.mode or b.mode not in ("ibkr-paper", "ibkr-live"):
+            continue
+        for r in L.read(root, b.name):
+            if r["kind"] == "fill" and r["t"] == t:
+                out.add(r["ticker"])
+    return out
 
 
 def others_holdings(books_, root, book):
@@ -531,7 +545,7 @@ def replaceable(intent, names, filled, held, judged=(), fills=None):
     return out
 
 
-def reconcile_book(book, broker, root, t, others, log=say):
+def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset()):
     """THE RECONCILE ROUND (2026-09-29: Orchard in full sync with the broker), for one running IBKR book after its fills
     are settled: the resting orders at the broker against the intent (the last orders record) - extras cancelled, a name's whole set
     re-placed when one of its orders is missing or drifted, the deed a sync record, the broker read back next round; the positions
@@ -578,7 +592,7 @@ def reconcile_book(book, broker, root, t, others, log=say):
         log("[%s %s] sync: %s" % (book.name, t, json.dumps(deed)))
     theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}
     pd = R.positions_diff(held, {tk: q for tk, q in theirs.items() if q})
-    lag = {tk for tk in pd if any(r["kind"] == "fill" and r["ticker"] == tk and r["t"] == t for r in recs)}   # IBKR'S POSITIONS VIEW LAGS ITS OWN EXECUTIONS (2026-09-29: eight fills at the open, five still missing from the view three minutes later, a false halt): a name this book traded today differs because the view has not caught up - its fills ARE IBKR's executions - said, never counted
+    lag = {tk for tk in pd if tk in traded}                          # IBKR'S POSITIONS VIEW LAGS ITS OWN EXECUTIONS (2026-09-29: eight fills at the open, five still missing from the view three minutes later, a false halt): a name any book on the account traded today (traded_today - this one's fills are IBKR's executions, a mate's sale still showing lands on this side of the attribution, 2026-09-30) differs because the view has not caught up - said, never counted
     if pd and set(pd) <= lag:
         log("[%s %s] positions differ on names traded today: %s - IBKR's positions view lags its executions; waiting" % (book.name, t, pd))
         return "positions lag"
@@ -1245,8 +1259,8 @@ def _selftest():
     L.append(rootV, "v_book", {"t": "2026-09-29", "kind": "fill", "ticker": "AMAT", "side": "BUY", "price": 506.32, "qty": 4, "why": "re-entry", "coid": "v_book_AMAT_20260928_reentry", "at": "20260929-13:30:27"})
     fv = _FakeBroker(); fv.pos = {}                                   # the positions view has not caught up
     fv.live = [B.Order(ticker="AMAT", side="SELL", type="Stop", level=472.4, qty=4, why="", coid="v_book_AMAT_20260928_reentry_c0_trail"), B.Order(ticker="AMAT", side="SELL", type="Stop", level=456.88, qty=4, why="", coid="v_book_AMAT_20260928_reentry_c1_swingend")]
-    wv1 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, log=lambda m: None)
-    wv2 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, log=lambda m: None)
+    wv1 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, log=lambda m: None, traded=traded_today([bv], rootV, bv, "2026-09-29"))
+    wv2 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, log=lambda m: None, traded=traded_today([bv], rootV, bv, "2026-09-29"))
     trailV = next((o for o in fv.live if o.coid == "v_book_AMAT_20260928_reentry_c0_trail"), None)
     chk("AMAT bought at the open on a gap (506.32 over its 479.98 level): the trail child resting under the level (472.40) is drifted and placed again alone at 498.32, 1.58% under the fill - the study's entry-day stop; the swing's exit with it",
         trailV is not None and abs(trailV.level - 498.32) < 1e-9 and fv.placed and fv.placed[-1][1] == ["v_book_AMAT_20260928_reentry_c0_trail", "v_book_AMAT_20260928_reentry_c1_swingend"], str((fv.placed[-1:], [(o.coid, o.level) for o in fv.live])))
@@ -1264,6 +1278,18 @@ def _selftest():
     stW2 = L.replay("w2", 100000.0, L.read(rootW2, "w2")); lastW2 = next(r for r in reversed(L.read(rootW2, "w2")) if r["kind"] == "orders")
     chk("a resume while T, bought this morning, is held: the filled entry's row stands in the new record as a fact (its children hang on it) and the book runs - no 'buy while held' halt",
         aw2 == {"w2": ["resume"]} and stW2.status == "running" and [o["coid"] for o in lastW2["orders"]] == ["w2_T_20260928_turn"] and lastW2["t"] == "2026-09-29", str((aw2, stW2.status, stW2.reason, [o["coid"] for o in lastW2["orders"]])))
+    # A MATE'S SALE STILL SHOWING IN THE VIEW LANDS ON THIS BOOK: the lag rule is the account's (2026-09-30)
+    rootX = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    bx = B.validate({"name": "x_flat", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    by = B.validate({"name": "y_mate", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["TER"]}, "slots": 1, "capital": 30000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "done"}); L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "orders", "from": "2026-09-29", "orders": []})
+    L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "BUY", "price": 411.99, "qty": 5, "why": "reentry", "coid": "y_mate_TER_20260928_reentry", "at": "20260929-13:30:10"})
+    L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "SELL", "price": 405.0, "qty": 5, "why": "trail", "coid": "y_mate_TER_20260928_reentry_c0_trail", "at": "20260929-15:10:51"})
+    fx = _FakeBroker(); fx.pos = {"TER": 5}                            # the account's view still holds the mate's TER
+    chk("traded_today names the account's fills of the day, the mate's included", traded_today([bx, by], rootX, bx, "2026-09-29") == {"TER"} and traded_today([bx, by], rootX, bx, "2026-09-28") == set())
+    wx1 = reconcile_book(bx, fx, rootX, "2026-09-29", others_holdings([bx, by], rootX, bx), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
+    wx2 = reconcile_book(bx, fx, rootX, "2026-09-29", others_holdings([bx, by], rootX, bx), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
+    chk("a flat book sees the mate's sold TER (0 held, 5 in the view) two rounds running: the view lagging on a name the account traded today - never a halt", wx1 == "positions lag" and wx2 == "positions lag" and L.replay("x_flat", 100000.0, L.read(rootX, "x_flat")).status == "running", str((wx1, wx2)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
