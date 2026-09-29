@@ -69,6 +69,13 @@ def _gateway_client(cfg):
     return IbkrClient(host=cfg.get("host", "127.0.0.1"), port=str(cfg.get("port", 5000)), cacert=False)
 
 
+def _row_level(r):
+    """THE ROW'S STOP LEVEL, one reader (2026-09-29): the Web API puts a stop's trigger in price, or in stop_price when price is empty - a
+    child stop after its parent filled reports it there. None when the row carries neither (a market order)."""
+    v = r.get("price") if r.get("price") not in (None, "") else r.get("stop_price")
+    return float(v) if v not in (None, "") else None
+
+
 def _why(coid):
     f = coid.split("_")
     return f[-1] if len(f) >= 4 else ""
@@ -262,7 +269,7 @@ class Ibkr(Broker):
             if st in ("filled", "cancelled", "inactive"):
                 continue
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
-            out.append(Order(ticker=str(r.get("ticker") or ""), side=str(r.get("side") or "").upper(), type=str(r.get("orderType") or r.get("origOrderType") or ""), level=float(r["price"]) if r.get("price") not in (None, "") else None,
+            out.append(Order(ticker=str(r.get("ticker") or ""), side=str(r.get("side") or "").upper(), type=str(r.get("orderType") or r.get("origOrderType") or ""), level=_row_level(r),
                              qty=int(float(r.get("remainingQuantity") or r.get("totalSize") or 0)), why=_why(coid), coid=coid))
         return out
 
@@ -350,7 +357,7 @@ class Ibkr(Broker):
         orders = []
         for r in self._live():
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
-            price = r.get("price") if r.get("price") not in (None, "") else r.get("stop_price")     # the Web API's row: a stop's level is in price, or stop_price when price is empty
+            price = _row_level(r)                                                                  # one reader of the row's level (2026-09-29)
             orders.append({"coid": coid, "ibkr_id": r.get("orderId"), "parent": r.get("parentId"), "ticker": str(r.get("ticker") or ""), "side": str(r.get("side") or "").upper(),
                            "type": str(r.get("orderType") or r.get("origOrderType") or ""), "level": float(price) if price not in (None, "") else None,
                            "qty": int(float(r.get("totalSize") or r.get("remainingQuantity") or 0)), "filled": int(float(r.get("filledQuantity") or 0)),
@@ -591,6 +598,9 @@ def _selftest():
     bu.place("2026-09-25", [Order(ticker="SPHB", side="SELL", type="TRAIL", level=152.24, qty=657, why="trail", pct=0.0094, coid="sphb_paper_SPHB_20260925_trail")])
     chk("a book named with an underscore: placing the next set first cancels the name's resting exit at IBKR (matched by the row's ticker, not a parse of the client id) - the old child is gone before the new pair rests",
         "92" in {str(x) for x in fake4.cancelled} and len(fake4.cancelled) - n4 == 1 and len(fake4.placed) == 1, "cancelled %s placed %d" % (fake4.cancelled[n4:], len(fake4.placed)))
+    fake.orders_rows = [{"orderId": 9, "order_ref": "b_AMAT_20260928_reentry_c0_trail", "ticker": "AMAT", "side": "SELL", "orderType": "Stop", "price": "", "stop_price": "472.40", "totalSize": "4", "remainingQuantity": "4", "filledQuantity": "0", "status": "PreSubmitted", "parentId": 8}]
+    rs = b.resting()
+    chk("a child stop after its parent filled: the Web API leaves price empty and puts the trigger in stop_price - resting() reads it there (the reconcile saw no level and could not move AMAT's stop from 472.40 to 498.33)", len(rs) == 1 and rs[0].level == 472.4 and rs[0].coid == "b_AMAT_20260928_reentry_c0_trail", str([(o.coid, o.level) for o in rs]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
