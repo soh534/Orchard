@@ -643,9 +643,10 @@ def rederive(book, st, root, t, brokers, log=say, bars_of=real_bars_of):
     every held name its slice at the next open, a pause takes the entries away, a resume brings them back, a remove sells everything
     at the next open. The record enters the ledger dated today, from the last close, with fresh client ids; a sim (the mirror)
     takes the set from now (revise); an IBKR book's broker is brought to the record by this round's reconcile. Returns a word."""
-    orders, marks, tkey = derive_orders(book, st, st.last_t, bars_of, L.read(root, book.name), log=log)
+    ledger = L.read(root, book.name)
+    orders, marks, tkey = derive_orders(book, st, st.last_t, bars_of, ledger, log=log)
     try:
-        orders = B.risk(book, st, orders, marks)
+        orders = B.risk(book, st, orders, marks, filled={r["coid"] for r in ledger if r["kind"] == "fill" and r.get("coid")})   # a filled entry's row is a fact (2026-09-29)
     except B.Halt as ex:
         L.append(root, book.name, {"t": t, "kind": "halt", "reason": str(ex)})
         log("[%s %s] HALT: %s" % (book.name, t, ex))
@@ -1250,6 +1251,19 @@ def _selftest():
     chk("AMAT bought at the open on a gap (506.32 over its 479.98 level): the trail child resting under the level (472.40) is drifted and placed again alone at 498.32, 1.58% under the fill - the study's entry-day stop; the swing's exit with it",
         trailV is not None and abs(trailV.level - 498.32) < 1e-9 and fv.placed and fv.placed[-1][1] == ["v_book_AMAT_20260928_reentry_c0_trail", "v_book_AMAT_20260928_reentry_c1_swingend"], str((fv.placed[-1:], [(o.coid, o.level) for o in fv.live])))
     chk("the positions view missing a name bought today, two rounds running: said as the view lagging, the book never halted", wv1 == "positions lag" and wv2 == "positions lag" and L.replay("v_book", 100000.0, L.read(rootV, "v_book")).status == "running", str((wv1, wv2)))
+    # A RESUME WITH A NAME BOUGHT TODAY: the filled entry's row is a fact, not a new buy (2026-09-29, the halt "a buy for AMAT while it is held")
+    rootW2 = tempfile.mkdtemp(prefix="orchard-trader-")
+    bw2 = B.validate({"name": "w2", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootW2, "w2", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
+    L.append(rootW2, "w2", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="w2_T_20260928_turn", children=[{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}]))]})
+    L.append(rootW2, "w2", {"t": "2026-09-28", "kind": "done"})
+    L.append(rootW2, "w2", {"t": "2026-09-29", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "w2_T_20260928_turn", "at": "20260929-13:30:01"})
+    L.append(rootW2, "w2", {"t": "2026-09-29", "kind": "halt", "reason": "a false one"})
+    (Path(rootW2) / "w2" / "commands.jsonl").write_text(json.dumps({"cmd": "resume", "at": "x"}) + "\n", encoding="utf-8")
+    aw2 = act_commands([bw2], {}, rootW2, "2026-09-29", log=lambda m: None, bars_of=lambda tk, t: [b for b in barsF if b["date"] <= t])
+    stW2 = L.replay("w2", 100000.0, L.read(rootW2, "w2")); lastW2 = next(r for r in reversed(L.read(rootW2, "w2")) if r["kind"] == "orders")
+    chk("a resume while T, bought this morning, is held: the filled entry's row stands in the new record as a fact (its children hang on it) and the book runs - no 'buy while held' halt",
+        aw2 == {"w2": ["resume"]} and stW2.status == "running" and [o["coid"] for o in lastW2["orders"]] == ["w2_T_20260928_turn"] and lastW2["t"] == "2026-09-29", str((aw2, stW2.status, stW2.reason, [o["coid"] for o in lastW2["orders"]])))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
