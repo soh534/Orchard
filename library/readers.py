@@ -705,7 +705,7 @@ def rects_metrics(cl, fills, sideOf=None):
     return rects
 
 
-def orders_after(name, ps, cands):
+def orders_after(name, ps, cands, state=None):
     """THE ALPHA'S ORDERS (2026-09-24, the Books foundation; the field's word for the stage): the resting orders for the bar AFTER the
     last one given, from the reader's state at that close - what the trader places overnight, what the chart draws as its resting
     levels, what the sim fills. v1 speaks the flagship family only: swing turn, long, a unit, an optional trailing or fixed stop,
@@ -725,6 +725,8 @@ def orders_after(name, ps, cands):
     tail = []
     fam = family(name, ps, cands, tail=tail)
     T = tail[0]; run = (T.get("sw") or {}).get("run") or []
+    if state is not None:                                                    # THE MODEL'S POSITION AT THIS CLOSE (2026-09-29): what the paper book must hold too - it follows at the next open where reality parted
+        state.append({"inpos": bool(T.get("inpos")), "re_pos": bool(T.get("re_pos"))})
     if not run:
         return []
     d, hiP, loP = run[-1]

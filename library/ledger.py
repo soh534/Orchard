@@ -128,6 +128,8 @@ def replay(name, capital, records):
             st.last_t = r["t"]
         elif k == "orders":
             pass
+        elif k == "entryday":
+            pass                                              # THE ENTRY DAY'S READING (2026-09-29): a buy filled at the open (its stop live that day) or at its level (the close judges) - a fact about orders, no effect on the state
         elif k == "sync":
             pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:
