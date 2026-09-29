@@ -2369,14 +2369,15 @@
       const wasOpen = _dockOpen.books; _dockOpen.books = true; _dockFocusPanel = "books"; _booksData = d; render(); renderBooksPanel();
       const row = $("booksBody").querySelector('.bookrow[data-book="sphb_paper"]');
       const m = (d.books || []).find(x => x.name === "sphb_paper.mirror"), mrow = $("booksBody").querySelector('.bookrow[data-book="sphb_paper.mirror"]');   // THE MIRROR (2026-09-29): comes with the paper book, its own row right after it
-      const mirrored = !!m && m.mirror_of === "sphb_paper" && m.mode === "sim" && !!mrow && mrow.textContent.includes("mirror of sphb_paper") && !!m.gap && "equity_now" in m.gap && Array.isArray(m.gap.fills)
+      const mirrored = !!m && m.mirror_of === "sphb_paper" && m.mode === "sim" && !!mrow && mrow.textContent.includes("mirror of sphb_paper") && !!m.gap && "equity_now" in m.gap && Array.isArray(m.gap.fills) && mrow.querySelectorAll("button").length === 0 && !mrow.querySelector("input.capbox")   // no controls of its own (2026-09-29): it takes the commands of its book
         && (d.books || []).findIndex(x => x.name === "sphb_paper.mirror") === (d.books || []).findIndex(x => x.name === "sphb_paper") + 1;
       const drawn = !!row && row.textContent.includes(b.rule) && row.textContent.includes("resting for the next bar") && [...row.querySelectorAll("button")].filter(x => ["pause", "resume", "remove"].includes(x.textContent.trim())).length === 3 && !!row.querySelector("input.capbox") && [...row.querySelectorAll("button")].some(x => x.textContent.trim() === "set");   // the three commands, and the allocation box with its set button (the capital command, 2026-09-28)
       const refused = await fetch("/books/cmd?name=nosuchbook&cmd=pause", { method: "POST" }).then(r => r.status === 400);
       const badCmd = await fetch("/books/cmd?name=sphb_paper&cmd=explode", { method: "POST" }).then(r => r.status === 400);
+      const mirrorCmd = await fetch("/books/cmd?name=sphb_paper.mirror&cmd=pause", { method: "POST" }).then(r => r.status === 400);   // a mirror is not addressed: its book is
       _dockOpen.books = wasOpen; render();
-      ok = shape && consistent && drawn && refused && badCmd && mirrored;
-      note = "sphb_paper served=" + !!b + " shape=" + shape + " equity = cash + positions at their marks=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " mirror row after it with the gap=" + mirrored + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
+      ok = shape && consistent && drawn && refused && badCmd && mirrored && mirrorCmd;
+      note = "sphb_paper served=" + !!b + " shape=" + shape + " equity = cash + positions at their marks=" + consistent + " row drawn with three commands=" + drawn + " unknown book refused=" + refused + " unknown command refused=" + badCmd + " command to a mirror refused=" + mirrorCmd + " mirror row after it with the gap, no controls of its own=" + mirrored + (b ? " | " + b.status + ", equity " + b.equity + ", " + b.resting.length + " resting, last " + b.last_t : "");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "the Books pane: /books serves every book with its state replayed from its ledger; the pane draws a row per book with pause / resume / remove; a paper book's mirror comes right after it with the gap; unknown book or command refused", note);
   });

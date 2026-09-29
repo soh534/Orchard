@@ -238,6 +238,7 @@ def risk(book, state, orders, marks):
     never more than `slots` positions; every buy paid from cash (no leverage); the quantities whole and positive. Returns the
     orders it lets through; raises Halt on a contradiction that means the state and the orders disagree."""
     out = []; cash = state.cash; held = set(state.positions); buys = 0
+    rsell = {od.ticker: od.qty for od in orders if od.side == "SELL" and od.why == "resize"}   # A RESIZE SALE AT THE OPEN beside the exits (2026-09-29): an exit covers what surely remains
     for p in state.positions.values():
         if p.qty < 0:                                             # A SHORT IN A LONG-ONLY BOOK (2026-09-28): the ledger holds it because the broker did it; the book cannot keep it - halted until the account layer flattens it (flatten&book=..&ticker=..) and the book is resumed
             raise Halt("a short of %d %s: a long-only book cannot hold it - flatten it (the account layer) and resume" % (-p.qty, p.ticker))
@@ -249,8 +250,8 @@ def risk(book, state, orders, marks):
                 raise Halt("a sell for %s with no position" % od.ticker)
             if od.why == "resize" and 0 < od.qty < state.positions[od.ticker].qty:
                 out.append(od); continue                          # a resize takes part of the position (the capital command, 2026-09-28)
-            if od.qty != state.positions[od.ticker].qty:
-                raise Halt("a sell for %s of %d shares against a position of %d" % (od.ticker, od.qty, state.positions[od.ticker].qty))
+            if od.qty != state.positions[od.ticker].qty - rsell.get(od.ticker, 0):
+                raise Halt("a sell for %s of %d shares against a position of %d%s" % (od.ticker, od.qty, state.positions[od.ticker].qty, (" less a resize sale of %d" % rsell[od.ticker]) if od.ticker in rsell else ""))
         elif od.side == "BUY":
             if od.ticker in held and od.why != "resize":          # a resize adds to a held position (the capital command, 2026-09-28)
                 raise Halt("a buy for %s while it is held" % od.ticker)
@@ -503,6 +504,12 @@ def _selftest():
     bm = validate(dict(asdict(beta), repick="monthly"))
     chk("monthly: the first close of a new calendar month re-picks, the same month does not", is_pick_date(bm, "2026-10-01", "2026-09-25") and not is_pick_date(bm, "2026-09-30", "2026-09-25") and is_pick_date(bm, "2027-01-04", "2026-12-31"))
     stA = BookState(name="x", cash=50000.0, positions={"A": Position("A", 100, 200.0, "d")}, capital=70000.0)
+    stC = BookState(name="x", cash=1000.0, positions={"A": Position("A", 100, 50.0, "t")})
+    chk("an exit beside a resize sale covers what surely remains: a stop for 60 with a resize sale of 40 on 100 held passes", len(risk(beta, stC, [Order("A", "SELL", "MOO", None, 40, "resize"), Order("A", "SELL", "STP", 47.0, 60, "turn-exit")], {"A": 50.0})) == 2)
+    try:
+        risk(beta, stC, [Order("A", "SELL", "MOO", None, 40, "resize"), Order("A", "SELL", "STP", 47.0, 100, "turn-exit")], {"A": 50.0}); chk("a stop for the whole 100 beside a resize sale of 40 is a halt (both could fill at the open: short 40)", False)
+    except Halt as ex:
+        chk("a stop for the whole 100 beside a resize sale of 40 is a halt (both could fill at the open: short 40)", "less a resize sale of 40" in str(ex), str(ex))
     rz = risk(beta, stA, [Order("A", "BUY", "MOO", None, 50, "resize"), Order("A", "SELL", "MOO", None, 40, "resize")], {"A": 250.0})
     chk("risk lets a resize buy add to a held name and a resize sell take part of it", len(rz) == 2)
     # THE MIRROR (2026-09-29)

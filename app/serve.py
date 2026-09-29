@@ -201,7 +201,7 @@ def _books_view():
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2),
                         "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
-                        "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("t"),
+                        "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "pending": L.pending_commands(str(_books_root()), bk.name, recs),
                         "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
@@ -364,12 +364,19 @@ def _books_cmd(name, cmd):
         cmd = "capital"
     if cmd not in ("pause", "resume", "remove", "capital"):
         raise ValueError("command %r (pause | resume | remove | capital:<dollars>)" % cmd)
-    if not _re.match(r"^[a-z0-9_\-]{1,40}(\.mirror)?$", name) or not any(b.name == name for b in B.with_mirrors(B.load(str(HERE.parent / "books")))):
+    if name.endswith(B.MIRROR):
+        raise ValueError("a mirror takes the commands of its book - address %s" % name[:-len(B.MIRROR)])
+    bk = next((b for b in B.load(str(HERE.parent / "books")) if b.name == name), None)
+    if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or bk is None:
         raise ValueError("no book named %r" % name)
-    d = _books_root() / name; d.mkdir(parents=True, exist_ok=True)
-    with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}) + "\n"); f.flush()
-    return {"ok": True, "name": name, "cmd": cmd + ((" %s" % "{:,.0f}".format(value)) if value is not None else ""), "note": "the trader acts on it at its next cycle" + (" - held names resize at the following open" if value is not None else "")}
+    targets = [name] + ([name + B.MIRROR] if bk.mode in ("ibkr-paper", "ibkr-live") else [])   # ONE COMMAND, TWO QUEUES (2026-09-29): the book's and its mirror's
+    line = json.dumps({"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})})
+    for tg in targets:
+        d = _books_root() / tg; d.mkdir(parents=True, exist_ok=True)
+        with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
+            f.write(line + "\n"); f.flush()
+    return {"ok": True, "name": name, "cmd": cmd + ((" %s" % "{:,.0f}".format(value)) if value is not None else ""),
+            "note": "the trader takes it within a round" + (" - the resting entries re-sized now, held names resize at the next open" if value is not None else "") + (" - the mirror with it" if len(targets) > 1 else "")}
 
 
 def _oauth_ready():

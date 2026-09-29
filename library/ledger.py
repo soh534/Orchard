@@ -62,6 +62,18 @@ def read(root, name):
     return out
 
 
+def pending_commands(root, name, records):
+    """THE QUEUE'S UNTAKEN LINES (2026-09-29, one reader for the trader and the pane): the lines of commands.jsonl beside the ledger
+    not yet acted on - matched by count, the ledger's cmd records being the ones taken (the file is append-only, the app writes it,
+    the trader reads it; the count is the cursor)."""
+    p = Path(root) / name / "commands.jsonl"
+    if not p.exists():
+        return []
+    lines = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+    acted = sum(1 for r in records if r["kind"] == "cmd")
+    return lines[acted:]
+
+
 def replay(name, capital, records):
     """The BookState from the ledger alone: fills move cash and positions, picks set the list, commands and halts set the status,
     done marks the last completed date. AN ORDER FILLS IN PIECES (2026-09-25: IBKR filled one buy stop as 100 + 557): every execution
@@ -327,6 +339,13 @@ def _selftest():
     except ValueError as ex:
         refusedN = "cash" in str(ex)
     chk("a snapshot whose records replay to something else is still refused (the cash named), the name aside", refusedN)
+    # THE QUEUE'S UNTAKEN LINES (2026-09-29): the count is the cursor
+    rootQ = tempfile.mkdtemp(prefix="orchard-ledger-")
+    chk("no queue file: nothing pending", pending_commands(rootQ, "q", []) == [])
+    (Path(rootQ) / "q").mkdir(parents=True, exist_ok=True)
+    (Path(rootQ) / "q" / "commands.jsonl").write_text('{"cmd": "pause"}\n{"cmd": "capital", "value": 30000}\n\n{"cmd": "resume"}\n', encoding="utf-8")
+    chk("three lines, none taken: all three pending, blank lines skipped", [c["cmd"] for c in pending_commands(rootQ, "q", [])] == ["pause", "capital", "resume"])
+    chk("two cmd records in the ledger: the third line alone is pending", [c["cmd"] for c in pending_commands(rootQ, "q", [{"kind": "cmd"}, {"kind": "fill"}, {"kind": "cmd"}])] == ["resume"])
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

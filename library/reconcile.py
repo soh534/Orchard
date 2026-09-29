@@ -69,6 +69,8 @@ def orders_diff(intent_rows, live, filled_qty, held):
             drifted.append(c); continue
         if r["parent"] is None and r["type"] != "MKT" and o.qty != r["qty"] - filled_qty.get(c, 0):
             drifted.append(c); continue                           # a parent's remaining quantity (a child's is the pair's: IBKR keeps it)
+        if r["parent"] is not None and r["parent"] not in live_by and o.qty != r["qty"]:
+            drifted.append(c); continue                           # ITS PARENT FILLED (2026-09-29): the child is the position's exit now and its quantity is the cover the intent states (a resize moved it), not the pair's
         if r["type"] == "STP" and r["parent"] is None and r["level"] is not None and o.level is not None and abs(o.level - r["level"]) > TOL:
             drifted.append(c); continue                           # a stop's trigger moved (a trailing stop's moves by design: not compared)
         if r["parent"] is not None and r["level"] is not None and o.level is not None and abs(o.level - r["level"]) > TOL and (o.type or "").upper().startswith(("STP", "STOP")):   # IBKR says "Stop"; the adapter asks "STP"
@@ -129,6 +131,8 @@ def _selftest():
     child_moved = [o for o in live_ok]; child_moved[2] = L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 110.0, 16)
     d = orders_diff(rows, child_moved, {}, {"SPHB": 657})
     chk("a child resting at another level is drifted - with the type as IBKR reports it (\"Stop\", not the \"STP\" the adapter asked)", d["drifted"] == ["b_HOOD_20260925_reentry_c1_swingend"], str(d))
+    d = orders_diff(expected([dict(buy, qty=16)]), [L("b_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 20), L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16)], {"b_HOOD_20260925_reentry": 20}, {"HOOD": 16})
+    chk("a filled parent's child at another quantity than the intent's cover (20 resting, 16 to be held after a resize sale) is drifted; the sibling at the cover is not", d["drifted"] == ["b_HOOD_20260925_reentry_c0_trail"] and not d["missing"], str(d))
     d = orders_diff(rows, [], {}, {})
     chk("nothing at the broker and nothing filled: the buy is missing; the position's exits are not (nothing held to sell)", d["missing"] == ["b_HOOD_20260925_reentry"], str(d))
     chk("positions: the ledger against the broker, differences only, absent = 0", positions_diff({"SPHB": 657, "KLAC": 10}, {"SPHB": 657}) == {"KLAC": (10, 0)} and positions_diff({}, {"SPHB": -657}) == {"SPHB": (0, -657)} and positions_diff({"A": 1}, {"A": 1}) == {})
