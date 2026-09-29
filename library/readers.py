@@ -179,6 +179,7 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
     sgn = 1 if side > 0 else -1
     beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
+    in_next_open_done = None                                       # the bar a deferred entry landed on (under -all it is not deferred again)
     in_next_open = None                                            # ENTRY-NEXT-OPEN (2026-09-30): a level fill deferred to the next bar's open - holds the entry's name until then
     out_next_open = None                                           # THE TRADABLE ENTRY DAY (2026-09-30, entry_day next-open): the level fill's bar closed beyond an exit - sold at the next bar's open; holds the exit's name until then
     dist_at = (lambda i: (dist[i - 1] if i >= 1 else None)) if isinstance(dist, list) else (lambda i: dist)   # THE UNIT PLACED AT THE PREVIOUS CLOSE (2026-09-24, the Books foundation): the stop's distance on bar i is the unit as of bar i - 1 - what an order resting from that close can carry; the swing's threshold already reads it so (_sw.pivots)
@@ -221,6 +222,8 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
         p = closes[i]; r = raw[i]
         if rest is not None and leg[i] != sgn:
             rest = None                                            # THE LEG RULE: the swing runs against the side - the resting re-entry is cancelled
+        if in_next_open == "re-entry" and leg[i] != sgn:
+            in_next_open = None                                    # THE LEG RULE reaches a re-entry deferred to this open too (2026-09-30): the bar that reached its level turned the swing - no re-entry
         if rest is not None and small_leg is not None and small_leg[i] != sgn:
             rest = None
         if p is None:
@@ -309,7 +312,7 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
             pe = o; re_pos = in_next_open == "re-entry"; brk_in = in_next_open == "break"; memo_in = in_next_open == "memo"
             if re_pos:
                 rest = None
-            in_next_open = None
+            in_next_open = None; in_next_open_done = i
         elif memo_on and memo_lvl is not None:                     # THE MEMO LEVEL rests from the previous close: filled at it, or at the open through it
             restA[i] = memo_lvl
             if (o >= memo_lvl) if sgn > 0 else (o <= memo_lvl):
@@ -353,8 +356,8 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 pe = rest_live                                     # reached inside the bar: filled at the level
             if pe is not None:
                 rest = None; re_pos = True
-        if pe is not None and abs(pe - o) >= 1e-12 and entry_day in ("open-only", "entry-next-open"):   # A LEVEL FILL under the open readings (2026-09-30): not taken, or taken at the next open
-            if entry_day == "entry-next-open":
+        if pe is not None and ((abs(pe - o) >= 1e-12 and entry_day in ("open-only", "entry-next-open")) or (entry_day == "entry-next-open-all" and in_next_open_done != i)):   # A LEVEL FILL under the open readings (2026-09-30): not taken, or taken at the next open; under -all a gap-open fill is deferred too (every entry a market-on-open the morning after the level was reached)
+            if entry_day in ("entry-next-open", "entry-next-open-all"):
                 in_next_open = "re-entry" if re_pos else "break" if brk_in else "memo" if memo_in else "entry"
             pe = None; re_pos = False; brk_in = False; memo_in = False
         if pe is not None:
@@ -374,10 +377,10 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 hit = entry_day(i, pe, lvl)
             ec = []                                                # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
             if lvl is not None and (hit if hit is not None else (beyond(x, lvl) if judge_low else beyond(p, lvl))):
-                ec.append((lvl, "stop"))
+                ec.append(((so if (at_open and beyond(so, lvl)) else lvl), "stop"))   # the level - or the open when the bar opened through it (a re-entry's floor above a gap-down landing, 2026-09-30)
             if re_pos and endl[i] is not None and (beyond(x, endl[i]) if judge_low else beyond(p, endl[i])):
-                ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
-            if (memo_in or brk_in) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if judge_low else beyond(p, rule_fills[i])):
+                ec.append(((so if (at_open and beyond(so, endl[i])) else endl[i]), "turn"))   # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level - or at the open when the bar opened through it (2026-09-30)
+            if (memo_in or brk_in or in_next_open_done == i) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if judge_low else beyond(p, rule_fills[i])):   # ... or a deferred entry landing on the very bar that confirmed the turn against it (2026-09-30)
                 ec.append((rule_fills[i], "signal"))               # the memo level or the break order filled on the very bar that confirmed the turn against the side (AAPL 2020-03-03): the turn's resting sell takes it out the same day
             if ec and not at_open and entry_day in ("next-open", "close-price"):   # THE TRADABLE READINGS (2026-09-30): the CLOSE judged a level fill, so the sale is priced where a price still existed - EVERY exit of that bar (the stop, the swing's end, the signal), not the stop alone: their levels were passed before the close said so
                 why_ = (max(ec) if sgn > 0 else min(ec))[1]        # the exit the bar names: the one reached first
@@ -421,7 +424,7 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
     if tail is not None:                                           # THE STATE AT THE LAST CLOSE (the Books foundation, 2026-09-24): what orders_after reads to place the next bar's orders
         piv_ = sw["piv"] if sw else []
         tail.append({"inpos": inpos, "entry_px": entry_px, "best": best, "lvl": lvl, "stop": kind or "", "dist": dist_at(N), "rest": rest, "re_pos": re_pos, "floor": floor,
-                     "prev_buy": prev_buy, "armed": armed, "leg_next": ((-1 if piv_[-1]["hi"] else 1) if piv_ else 0)})
+                     "prev_buy": prev_buy, "armed": armed, "leg_next": ((-1 if piv_[-1]["hi"] else 1) if piv_ else 0), "in_next_open": in_next_open})
     return pos, stopA, fl, restA
 
 
@@ -731,7 +734,7 @@ def rects_metrics(cl, fills, sideOf=None):
     return rects
 
 
-def orders_after(name, ps, cands, state=None):
+def orders_after(name, ps, cands, state=None, entry_day=None):
     """THE ALPHA'S ORDERS (2026-09-24, the Books foundation; the field's word for the stage): the resting orders for the bar AFTER the
     last one given, from the reader's state at that close - what the trader places overnight, what the chart draws as its resting
     levels, what the sim fills. v1 speaks the flagship family only: swing turn, long, a unit, an optional trailing or fixed stop,
@@ -749,7 +752,8 @@ def orders_after(name, ps, cands, state=None):
     if not cands:
         return []
     tail = []
-    fam = family(name, ps, cands, tail=tail)
+    reading = EXECUTABLE if entry_day is None else entry_day        # THE ONE READING (2026-09-30): the model the book follows is the chart's; a study may name another
+    fam = family(name, ps, cands, tail=tail, entry_day=reading)
     T = tail[0]; run = (T.get("sw") or {}).get("run") or []
     if state is not None:                                                    # THE MODEL'S POSITION AT THIS CLOSE (2026-09-29): what the paper book must hold too - it follows at the next open where reality parted
         state.append({"inpos": bool(T.get("inpos")), "re_pos": bool(T.get("re_pos"))})
@@ -776,6 +780,17 @@ def orders_after(name, ps, cands, state=None):
             out.append({"side": "SELL", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "swing-end"})
         elif d >= 0 and hiP is not None:
             out.append({"side": "SELL", "type": "STP", "level": hiP * (1 - t), "pct": None, "floor": None, "why": "turn-exit"})
+    if reading == "entry-next-open-all" and stop in ("trail", "fixed"):
+        kind = T.get("in_next_open")
+        if kind == "re-entry" and T["leg_next"] != 1:
+            kind = None                                            # THE LEG RULE: the swing turned on the bar that reached the re-entry's level - no market-on-open for it
+        if kind and not T["inpos"]:
+            re_ = kind == "re-entry"
+            ch = children(T["prev_buy"] if re_ else None)
+            if d >= 0 and hiP is not None:
+                ch.append({"side": "SELL", "type": "STP", "level": hiP * (1 - t), "pct": None, "floor": None, "why": "swing-end" if re_ else "turn-exit"})   # the reader's own exit beside the stop: the running high's confirmation level - the landing day may be the day the swing turns
+            out.append({"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "re-entry" if re_ else "turn", "children": ch})
+        return out
     if not T["inpos"] or leaving:
         if not T["inpos"] and T["rest"] is not None and T["leg_next"] == 1:
             ch = children(T["prev_buy"])
@@ -828,9 +843,11 @@ def fill_orders(orders, bar, held):
                 return fills, held
     if held is None:
         for od in orders:
-            if od["side"] != "BUY" or od["type"] != "STP" or od["level"] is None:
+            if od["side"] != "BUY" or od["type"] not in ("STP", "MOO") or (od["type"] == "STP" and od["level"] is None):
                 continue
-            if od["why"] == "turn" and o_raw is None:                 # the reader's own entry on a bar without an open: judged by the high, filled at the level
+            if od["type"] == "MOO":
+                pe = o                                                # ENTRY AT THE OPEN (2026-09-30): a market-on-open buys the first print; the children live from it
+            elif od["why"] == "turn" and o_raw is None:               # the reader's own entry on a bar without an open: judged by the high, filled at the level
                 pe = od["level"] if h >= od["level"] else None
             else:
                 pe = o if o >= od["level"] else (od["level"] if h >= od["level"] else None)
@@ -845,10 +862,10 @@ def fill_orders(orders, bar, held):
                     if ch.get("floor") is not None:
                         lvl = max(lvl, ch["floor"])
                     if (l <= lvl) if at_open else (c <= lvl):
-                        ec.append((lvl, ch["why"]))
+                        ec.append((min(lvl, o) if at_open else lvl, ch["why"]))   # the level, or the open when the bar opened through it (an open fill under a level already passed: the sale is the open, 2026-09-30)
                 elif ch["type"] == "STP" and ch.get("level") is not None:
                     if (l <= ch["level"]) if at_open else (c <= ch["level"]):
-                        ec.append((ch["level"], ch["why"]))
+                        ec.append((min(ch["level"], o) if at_open else ch["level"], ch["why"]))
             if ec:
                 px = max(x[0] for x in ec); why = next(x[1] for x in ec if x[0] == px)
                 fills.append(("SELL", px, why)); held = None
@@ -856,7 +873,7 @@ def fill_orders(orders, bar, held):
     return fills, held
 
 
-EXECUTABLE = "entry-next-open"
+EXECUTABLE = "entry-next-open-all"
 
 
 def chart(name, ps, cands):
@@ -1285,10 +1302,10 @@ def _selftest():
         o_ = px_ * (1 + rg_.gauss(0, 0.006)); c_ = o_ * (1 + drift + rg_.gauss(0, 0.012))
         h_ = max(o_, c_) * (1 + abs(rg_.gauss(0, 0.006))); l_ = min(o_, c_) * (1 - abs(rg_.gauss(0, 0.006)))
         ot_.append({"o": o_, "h": h_, "l": l_, "c": c_}); px_ = c_
-    def replay_(name_, ps_):
+    def replay_(name_, ps_, ed_=None):
         held_ = None; trades_ = []; open_ = None
         for i_ in range(40, len(ot_) - 1):
-            ords_ = orders_after(name_, ps_, ot_[:i_ + 1])
+            ords_ = orders_after(name_, ps_, ot_[:i_ + 1], entry_day=ed_)
             fills_, held_ = fill_orders(ords_, ot_[i_ + 1], held_)
             for side_, p_, why_ in fills_:
                 if side_ == "BUY":
@@ -1296,21 +1313,21 @@ def _selftest():
                 else:
                     trades_.append((open_[0], i_ + 1, R(open_[1]), R(p_))); open_ = None
         return trades_, open_
-    for name_, ps_ in (("swturnwigtrailwigre", [2, 0.5]), ("swturnwig", [2]), ("swturnfixedpctre", [2, 1.5])):
-        fam_ = family(name_, ps_, ot_)
+    for name_, ps_, ed_ in (("swturnwigtrailwigre", [2, 0.5], "close"), ("swturnwig", [2], "close"), ("swturnfixedpctre", [2, 1.5], "close"), ("swturnwigtrailwigre", [2, 0.5], EXECUTABLE), ("swturnfixedpctre", [2, 1.5], EXECUTABLE)):   # a reader without a stop has no entry-day reading (family reads it without apply_stop)
+        fam_ = family(name_, ps_, ot_, entry_day=ed_)
         want_ = [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in fam_["rects"] if x["why"] != "open" and x["a"] > 40]
-        got_, open_ = replay_(name_, ps_)
+        got_, open_ = replay_(name_, ps_, ed_)
         wopen_ = [(x["a"], R(x["p0"])) for x in fam_["rects"] if x["why"] == "open"]
-        chk("the alpha's orders, filled bar by bar by the model's rule, reproduce the backtest's boxes exactly: " + name_ + " (" + str(len(want_)) + " trades on the constructed tape)",
+        chk("the alpha's orders, filled bar by bar by the model's rule, reproduce the backtest's boxes exactly under the " + ed_ + " reading: " + name_ + " (" + str(len(want_)) + " trades on the constructed tape)",
             got_ == want_ and (open_ is None or [(open_[0], R(open_[1]))] == wopen_) and len(want_) >= 5,
             "first difference: " + str(next(((a_, b_) for a_, b_ in zip(got_, want_) if a_ != b_), None)) + " got %d vs want %d" % (len(got_), len(want_)) + " open " + str(open_) + " vs " + str(wopen_))
     # CASE 2 IN ORDERS (the swing-end at the open, then the turn's buy the same bar - AAPL 2018-10-24's shape): on the exit-at-open tape (10 %, 0.5 % fixed, re-enter) the orders placed at bar 4's close are a MOO sell and a buy stop at 97.9; bar 5 opens 98.5: sold at the open, bought at the open
     xo2 = [{"h": 100, "l": 100, "c": 100}, {"h": 90, "l": 90, "c": 90}, {"h": 99.5, "l": 99.5, "c": 99.5}, {"h": 98, "l": 98, "c": 98}, {"o": 97, "h": 99.8, "l": 89, "c": 99.7}, {"o": 98.5, "h": 101, "l": 98.2, "c": 100.5}, {"h": 105, "l": 105, "c": 105}]
-    o4 = orders_after("swturnfixedpctre", [10, 0.5], xo2[:5])
+    o4 = orders_after("swturnfixedpctre", [10, 0.5], xo2[:5], entry_day="close")
     kinds4 = sorted((od["side"], od["type"], od["why"]) for od in o4)
     held_ = None; seq_ = []
     for i_ in range(1, len(xo2) - 1):
-        f_, held_ = fill_orders(orders_after("swturnfixedpctre", [10, 0.5], xo2[:i_ + 1]), xo2[i_ + 1], held_)
+        f_, held_ = fill_orders(orders_after("swturnfixedpctre", [10, 0.5], xo2[:i_ + 1], entry_day="close"), xo2[i_ + 1], held_)
         seq_ += [(i_ + 1, sd_, R(p_), w_) for sd_, p_, w_ in f_]
     chk("case 2 as orders: at bar 4's close a re-entered position whose swing turned down carries a MOO sell, its stop, and the next turn's buy stop at 97.9; bar 5 sells at the open 98.5 and buys at that same open; the whole tape's fills are the family's",
         kinds4 == [("BUY", "STP", "turn"), ("SELL", "MOO", "swing-end"), ("SELL", "STP", "fixed")] and abs(next(od["level"] for od in o4 if od["side"] == "BUY") - 97.9) < 1e-9
@@ -1567,6 +1584,12 @@ def _selftest():
     opG = [99.0, 99.0, 100.5, 101.5, 102.0, 102.0]
     fOG = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opG, lows=loL, rule_fills={2: 100.5}, side=1, highs=hiL, entry_day="open-only")[2]
     chk("a bar that opens through the level (100.5 over 100): open-only buys at the open like every reading", [(f[0], f[1], round(f[2], 2)) for f in fOG] == [(2, "in", 100.5)], str(fOG))
+    fGA = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opG, lows=loL, rule_fills={2: 100.5}, side=1, highs=hiL, entry_day="entry-next-open-all")[2]
+    fLA = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL, entry_day="entry-next-open-all")[2]
+    chk("entry-next-open-all: the gap-open day and the level day alike buy at the NEXT bar's open (101.5) - every entry a market-on-open, none deferred twice", [(f[0], f[1], round(f[2], 2)) for f in fGA] == [(3, "in", 101.5)] and [(f[0], f[1], round(f[2], 2)) for f in fLA] == [(3, "in", 101.5)], str((fGA, fLA)))
+    tailA = []
+    apply_stop([0, 0, 1], [99.0, 99.0, 101.0], "trail", 0.03, None, None, opens=[99.0, 99.0, 98.0], lows=[98.5, 98.5, 97.5], rule_fills={2: 100.0}, side=1, highs=[99.5, 99.5, 102.0], entry_day="entry-next-open-all", tail=tailA)
+    chk("the level reached on the last bar: the entry is pending in the tail (in_next_open = entry) - what orders_after turns into a market-on-open", tailA and tailA[0].get("in_next_open") == "entry" and not tailA[0]["inpos"], str(tailA))
     # THE DEFERRED SALE IS THE OPEN'S: the rule's own exit rests at 97.5 on the bar after, the bar opens at 95 and never trades above 96.5 - the sale is the open, not a level the bar never reached
     raw3 = [0, 0, 1, 0, 0, 0]
     fD = apply_stop(raw3, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0, 3: 97.5}, side=1, highs=hi2, entry_day="next-open")[2]
@@ -1587,9 +1610,23 @@ def _selftest():
         o_ = px_ * (1 + g_.uniform(-0.01, 0.01)); c_ = o_ * (1 + g_.uniform(-0.03, 0.03))
         tapeC.append({"date": "d%03d" % j_, "o": o_, "h": max(o_, c_) * (1 + g_.uniform(0, 0.015)), "l": min(o_, c_) * (1 - g_.uniform(0, 0.015)), "c": c_}); px_ = c_
     key_ = lambda rs: [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), x["why"]) for x in rs]
-    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC, entry_day="entry-next-open"); rs_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
-    chk("the chart's reader is the family under the executable reading (entry-next-open), its meta says so, and it differs from the study's reading on this tape (%d boxes against %d)" % (len(rc_["rects"]), len(rs_["rects"])),
-        EXECUTABLE == "entry-next-open" and key_(rc_["rects"]) == key_(rn_["rects"]) and rc_["meta"].get("entryDay") == "entry-next-open" and "entryDay" not in rs_["meta"] and key_(rc_["rects"]) != key_(rs_["rects"]))
+    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC, entry_day="entry-next-open-all"); rs_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
+    chk("the chart's reader is the family under the executable reading (entry-next-open-all), its meta says so, and it differs from the study's reading on this tape (%d boxes against %d)" % (len(rc_["rects"]), len(rs_["rects"])),
+        EXECUTABLE == "entry-next-open-all" and key_(rc_["rects"]) == key_(rn_["rects"]) and rc_["meta"].get("entryDay") == "entry-next-open-all" and "entryDay" not in rs_["meta"] and key_(rc_["rects"]) != key_(rs_["rects"]))
+    # THE MODEL'S ORDERS UNDER THE ONE READING (2026-09-30): no buy ever rests; a day that reached its level -> a market-on-open with the stop attached
+    kinds = set(); moo = None
+    for k_ in range(80, len(tapeC), 3):
+        for o_ in orders_after("swturnwigtrailwigre", [2, 0.5], tapeC[:k_]):
+            if o_["side"] == "BUY":
+                kinds.add(o_["type"])
+                if moo is None and o_["why"] == "turn":
+                    moo = o_
+    chk("orders_after under entry-next-open-all: every buy it ever places on this tape is a market-on-open (no resting stop), and a turn's buy carries the trail child",
+        kinds == {"MOO"} and moo is not None and [c["why"] for c in moo["children"]][:1] == ["trail"] and moo["children"][0]["pct"] is not None, str((kinds, moo)))
+    fm, hm = fill_orders([{"side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "turn", "coid": "m", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]}], {"o": 101.0, "h": 103.0, "l": 100.0, "c": 102.0}, None)
+    fm2, hm2 = fill_orders([{"side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "turn", "coid": "m", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]}], {"o": 101.0, "h": 103.0, "l": 98.0, "c": 102.0}, None)
+    chk("the daily fill rule buys a market-on-open at the open (101) with the stop live from it: a low of 100 holds, a low of 98 (under 98.98) sells at the stop the same day",
+        [(f[0], f[1]) for f in fm] == [("BUY", 101.0)] and hm == {"entry": 101.0} and [(f[0], round(f[1], 2), f[2]) for f in fm2] == [("BUY", 101.0, "turn"), ("SELL", 98.98, "trail")] and hm2 is None, str((fm, fm2)))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
