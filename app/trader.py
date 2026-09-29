@@ -509,7 +509,7 @@ def judge_entries(book, broker, root, t, log=say, minutes=None):
     return n
 
 
-def replaceable(intent, names, filled, held, judged=()):
+def replaceable(intent, names, filled, held, judged=(), fills=None):
     """A NAME'S SET, PLACED AGAIN (2026-09-29): the intent's orders for these names as they can be placed now. An order that filled is
     not placed again (a parent placed twice buys twice); its children stand alone as the position's exits under their own client ids,
     at the intent's quantity within what is held (the reconcile's expected rows still match); the children of an entry judged for
@@ -523,7 +523,7 @@ def replaceable(intent, names, filled, held, judged=()):
             if od["coid"] in judged:
                 continue
             q = held.get(od["ticker"], 0)
-            for r in B.ibkr_rows(od):
+            for r in B.ibkr_rows(od, fill=(fills or {}).get(od["coid"])):
                 if r["parent"] is not None and q > 0:
                     out.append(B.Order(ticker=od["ticker"], side=r["side"], type="STP", level=r["level"], qty=min(int(r["qty"]), q), why=r["why"], coid=r["coid"]))
             continue
@@ -555,13 +555,15 @@ def reconcile_book(book, broker, root, t, others, log=say):
                 log("[%s %s] a short of %d %s: its flatten queued for the account layer" % (book.name, t, -held[tk], tk))
         return halt_book(root, book, t, "a short of %s: a long-only book cannot hold it - flattened by the account layer, resume when flat" % ", ".join("%d %s" % (-held[tk], tk) for tk in short), log)
     intent = next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), [])
-    filled = {}
+    filled = {}; fill_px = {}
     for r in recs:
         if r["kind"] == "fill" and r.get("coid"):
             filled[r["coid"]] = filled.get(r["coid"], 0) + int(r["qty"])
+            if r["side"] == "BUY":
+                fill_px[r["coid"]] = float(r["price"])            # a trail child belongs pct under the FILL once known (the study's entry day, 2026-09-29)
     live = broker.resting()
     judged = {r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}   # a level entry's children are off for the day (judge_entries): not expected at the broker
-    rows = R.expected(intent, judged=judged)
+    rows = R.expected(intent, judged=judged, fills=fill_px)
     d = R.orders_diff(rows, live, filled, held)
     deed = {}
     if d["extra"]:
@@ -569,13 +571,17 @@ def reconcile_book(book, broker, root, t, others, log=say):
     name_of = {r["coid"]: r["ticker"] for r in rows}
     redo = sorted({name_of[c] for c in d["missing"] + d["drifted"]})   # THE NAME FROM THE ROW (2026-09-29): a parse of the client id read a book name's second word (sphb_paper -> "paper"), so no set was ever placed again for a book named with an underscore
     if redo:
-        broker.place(t, replaceable(intent, redo, filled, held, judged))   # the name's whole set again: the set placed last is the whole truth
+        broker.place(t, replaceable(intent, redo, filled, held, judged, fills=fill_px))   # the name's whole set again: the set placed last is the whole truth
         deed["replaced"] = redo; deed["missing"] = d["missing"]; deed["drifted"] = d["drifted"]
     if deed:
         L.append(root, book.name, {"t": t, "kind": "sync", **deed})
         log("[%s %s] sync: %s" % (book.name, t, json.dumps(deed)))
     theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}
     pd = R.positions_diff(held, {tk: q for tk, q in theirs.items() if q})
+    lag = {tk for tk in pd if any(r["kind"] == "fill" and r["ticker"] == tk and r["t"] == t for r in recs)}   # IBKR'S POSITIONS VIEW LAGS ITS OWN EXECUTIONS (2026-09-29: eight fills at the open, five still missing from the view three minutes later, a false halt): a name this book traded today differs because the view has not caught up - its fills ARE IBKR's executions - said, never counted
+    if pd and set(pd) <= lag:
+        log("[%s %s] positions differ on names traded today: %s - IBKR's positions view lags its executions; waiting" % (book.name, t, pd))
+        return "positions lag"
     if pd:
         n = _MISMATCH.get(book.name, 0) + 1; _MISMATCH[book.name] = n
         if n >= 2:
@@ -1228,6 +1234,22 @@ def _selftest():
     fpz = _FakeBroker(); fpz.live = [B.Order(ticker="HOOD", side="BUY", type="Stop", level=100.0, qty=10, why="", coid="pz_HOOD_20260925_turn")]
     wp = reconcile_book(bpz, fpz, rootP, "2026-09-26", {}, log=lambda m: None)
     chk("a paused book is reconciled too: the entry still resting at the broker is not in the intent (no entries while paused) - cancelled", wp == "synced" and fpz.cancelled == ["pz_HOOD_20260925_turn"] and fpz.live == [], str((wp, fpz.cancelled)))
+    # THE ENTRY DAY'S TRAIL UNDER THE FILL, PLACED AGAIN; A LAGGING POSITIONS VIEW IS NOT A DISAGREEMENT (2026-09-29)
+    rootV = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
+    bv = B.validate({"name": "v_book", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["AMAT"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    kidsV = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0158, "floor": None, "why": "trail", "qty": 4}, {"side": "SELL", "type": "STP", "level": 456.88, "pct": None, "floor": None, "why": "swing-end", "qty": 4}]
+    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "pick", "names": ["AMAT"]})
+    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="AMAT", side="BUY", type="STP", level=479.98, qty=4, why="re-entry", coid="v_book_AMAT_20260928_reentry", children=kidsV))]})
+    L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "done"})
+    L.append(rootV, "v_book", {"t": "2026-09-29", "kind": "fill", "ticker": "AMAT", "side": "BUY", "price": 506.32, "qty": 4, "why": "re-entry", "coid": "v_book_AMAT_20260928_reentry", "at": "20260929-13:30:27"})
+    fv = _FakeBroker(); fv.pos = {}                                   # the positions view has not caught up
+    fv.live = [B.Order(ticker="AMAT", side="SELL", type="Stop", level=472.4, qty=4, why="", coid="v_book_AMAT_20260928_reentry_c0_trail"), B.Order(ticker="AMAT", side="SELL", type="Stop", level=456.88, qty=4, why="", coid="v_book_AMAT_20260928_reentry_c1_swingend")]
+    wv1 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, log=lambda m: None)
+    wv2 = reconcile_book(bv, fv, rootV, "2026-09-29", {}, log=lambda m: None)
+    trailV = next((o for o in fv.live if o.coid == "v_book_AMAT_20260928_reentry_c0_trail"), None)
+    chk("AMAT bought at the open on a gap (506.32 over its 479.98 level): the trail child resting under the level (472.40) is drifted and placed again alone at 498.32, 1.58% under the fill - the study's entry-day stop; the swing's exit with it",
+        trailV is not None and abs(trailV.level - 498.32) < 1e-9 and fv.placed and fv.placed[-1][1] == ["v_book_AMAT_20260928_reentry_c0_trail", "v_book_AMAT_20260928_reentry_c1_swingend"], str((fv.placed[-1:], [(o.coid, o.level) for o in fv.live])))
+    chk("the positions view missing a name bought today, two rounds running: said as the view lagging, the book never halted", wv1 == "positions lag" and wv2 == "positions lag" and L.replay("v_book", 100000.0, L.read(rootV, "v_book")).status == "running", str((wv1, wv2)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

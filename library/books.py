@@ -276,11 +276,11 @@ def to_dict(x):
     return asdict(x)
 
 
-def ibkr_rows(od):
+def ibkr_rows(od, fill=None):
     """THE ROWS IBKR GETS FOR ONE ORDER (2026-09-29, one definition for the adapter, the reconcile and the pane's verdict). The parent as
     the studied rule states it: a stop at a fixed price - a trail included, at the level the reader set at the close (IBKR's own trailing
     order moved inside the day, which the study never did: 151.69 by the rule against 150.11 at IBKR on 09-28); a market-on-open as MKT
-    OPG; a market order as MKT DAY. Then its children, stops by parentId: a trail child at the parent's level less its distance, never
+    OPG; a market order as MKT DAY. Then its children, stops by parentId: a trail child at the parent's fill once known (`fill`: the study's entry-day stop is pct under the FILL, readers.fill_orders), else its level, less its distance, never
     below its floor; a STP child at its level; a STP child with only a distance at its floor (none without one). `od` is an order dict
     as the ledger's orders record holds it (to_dict). A row: coid, side, type (STP | MKT), level, qty, tif, parent, why."""
     rows = []
@@ -292,7 +292,7 @@ def ibkr_rows(od):
     for k, ch in enumerate(od.get("children") or []):
         cl = None
         if ch.get("type") == "TRAIL" and lvl is not None and ch.get("pct") is not None:
-            cl = float(lvl) * (1 - float(ch["pct"]))
+            cl = float(fill if fill is not None else lvl) * (1 - float(ch["pct"]))   # under the fill once it is known (2026-09-29: AMAT bought 506.32 on a gap over 479.98 - the study's stop 498.32, not 472.40)
             if ch.get("floor") is not None:
                 cl = max(cl, float(ch["floor"]))
         elif ch.get("type") == "STP" and ch.get("level") is not None:
@@ -339,7 +339,7 @@ def broker_verdict(resting, held, view, cash=None, recorded=None, judged=()):
     lines = []
     for o in resting:
         coid = o.get("coid", "")
-        rows = [(r["coid"], r) for r in ibkr_rows(o)]              # the rows IBKR holds for it (one definition, 2026-09-29)
+        rows = [(r["coid"], r) for r in ibkr_rows(o, fill=next((float(f["price"]) for f in (recorded or []) if f.get("coid") == o["coid"] and f.get("side") == "BUY"), None))]   # the rows IBKR holds for it (one definition, 2026-09-29; a trail child under the fill once recorded)
         for cid, rec in rows:
             n0 = len(lines)
             if rec["parent"] is not None and rec["parent"] in judged:   # THE ENTRY DAY READ (2026-09-29): the buy filled at its level, not the open - its children are off for the day, the close judges
@@ -522,6 +522,10 @@ def _selftest():
         mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
         and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
     # THE ROWS IBKR GETS (2026-09-29)
+    odF = {"coid": "p_AMAT_20260928_reentry", "ticker": "AMAT", "side": "BUY", "type": "STP", "level": 479.98, "qty": 4, "why": "re-entry", "children": [{"type": "TRAIL", "pct": 0.0158, "floor": None, "why": "trail"}, {"type": "STP", "level": 456.88, "why": "swing-end"}]}
+    rwf = ibkr_rows(odF, fill=506.32); rwl = ibkr_rows(odF)
+    chk("the entry day's trail: pct under the FILL once known (AMAT bought 506.32 on a gap over its 479.98 level: the stop at 498.32, the study's), under the level until then (472.40); the swing's exit unmoved",
+        [r["level"] for r in rwf] == [479.98, 498.32, 456.88] and [r["level"] for r in rwl] == [479.98, 472.4, 456.88], str(([r["level"] for r in rwf], [r["level"] for r in rwl])))
     rws = ibkr_rows({"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.2355, "pct": 0.0094, "qty": 657, "why": "trail", "children": []})
     chk("a trail goes to IBKR as a STOP at the level the reader set at the close (2 dp), GTC - never a trailing order", rws == [{"coid": "p_SPHB_20260925_trail", "side": "SELL", "type": "STP", "level": 152.24, "qty": 657, "tif": "GTC", "parent": None, "why": "trail"}], str(rws))
     rws = ibkr_rows(rest[0])

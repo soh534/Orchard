@@ -27,13 +27,13 @@ import books as B
 TOL = 0.011                                                       # a stop level's tolerance: a cent, and rounding
 
 
-def expected(orders, judged=()):
+def expected(orders, judged=(), fills=None):
     """The intent (order dicts as the ledger's orders record holds them) as the rows the broker holds: books.ibkr_rows - the parents, then
     their children - less the children of an entry judged for the day (it filled at its level, not the open: no stop that day, the close
     judges - trader.judge_entries records it as an entryday record)."""
     rows = []
     for od in orders:
-        for r in B.ibkr_rows(od):
+        for r in B.ibkr_rows(od, fill=(fills or {}).get(od["coid"])):   # fills = {parent id: its fill price}: a trail child under the fill once known (the study's entry-day stop)
             if r["parent"] is not None and r["parent"] in judged:
                 continue
             rows.append({"coid": r["coid"], "ticker": od["ticker"], "side": r["side"], "type": r["type"], "level": r["level"], "qty": r["qty"], "parent": r["parent"]})
@@ -136,6 +136,8 @@ def _selftest():
     d = orders_diff(rows, [], {}, {})
     chk("nothing at the broker and nothing filled: the buy is missing; the position's exits are not (nothing held to sell)", d["missing"] == ["b_HOOD_20260925_reentry"], str(d))
     chk("positions: the ledger against the broker, differences only, absent = 0", positions_diff({"SPHB": 657, "KLAC": 10}, {"SPHB": 657}) == {"KLAC": (10, 0)} and positions_diff({}, {"SPHB": -657}) == {"SPHB": (0, -657)} and positions_diff({"A": 1}, {"A": 1}) == {})
+    d = orders_diff(expected([buy], fills={"b_HOOD_20260925_reentry": 130.0}), [L("b_HOOD_20260925_reentry_c0_trail", "SELL", "Stop", 123.0, 16), L("b_HOOD_20260925_reentry_c1_swingend", "SELL", "Stop", 113.63, 16)], {"b_HOOD_20260925_reentry": 16}, {"HOOD": 16})
+    chk("the parent filled at 130 on a gap over its 123 level: its trail child belongs at 127.40 (2% under the fill, the study's entry day), so the one resting at 123 (under the level) is drifted", d["drifted"] == ["b_HOOD_20260925_reentry_c0_trail"] and not d["missing"], str(d))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
