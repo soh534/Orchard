@@ -212,9 +212,14 @@ class Sim(Broker):
                 if tk in self.done:
                     cur = r["at"]; continue                       # DONE FOR THE DAY: its position left earlier today - no entry until the next set (a rebuild or a revise rested the buy again, 2026-09-30)
                 for od in ords:
-                    if od.side != "BUY" or od.type != "STP" or od.level is None:
+                    if od.side != "BUY" or od.type not in ("STP", "MOO") or (od.type == "STP" and od.level is None):
                         continue
-                    pe = o if o >= od.level else (od.level if h >= od.level else None)
+                    if od.type == "MOO":                          # A MARKET-ON-OPEN BUY (2026-09-30, the paper variant): the day's first minute, at its open - an open fill, the children guard it from then
+                        if not at_open_of_day:
+                            continue
+                        pe = o
+                    else:
+                        pe = o if o >= od.level else (od.level if h >= od.level else None)
                     if pe is None:
                         continue
                     at_open = abs(pe - o) < 1e-12
@@ -331,7 +336,7 @@ def _selftest():
                 opened = (i + 1, f.price, f.qty)
             else:
                 trades.append((opened[0], i + 1, round(opened[1], 6), round(f.price, 6), f.qty)); opened = None
-    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), 10) for x in _rd.family(name, ps, tape)["rects"] if x["why"] != "open" and x["a"] > 40]
+    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), 10) for x in _rd.family(name, ps, tape, entry_day=_rd.EXECUTABLE)["rects"] if x["why"] != "open" and x["a"] > 40]   # the family under the one reading the orders follow (2026-09-30)
     chk("the sim broker replayed over a 300-bar tape gives the family's boxes exactly, 10 shares a trade (%d trades)" % len(want), trades == want and len(want) >= 5,
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)))
     chk("positions and resting read back what was placed and filled; cancel empties a name",
@@ -432,6 +437,16 @@ def _selftest():
     chk("a revise after the sale (a command): the buy is in the revised set but the name is done - nothing fills", sV.settle(D, lambda tk: None, final=False) == [] and sV.positions() == {})
     sV.place("2026-09-28", [entry]); sV.minutes_of = lambda tk, t: [m("09:30", 99.0, 100.5, 98.9, 100.2)]
     chk("the next bar's set (place) starts the day over: the name may enter again", [x.side for x in sV.settle("2026-09-29", lambda tk: None, final=False)] == ["BUY"])
+    # A MARKET-ON-OPEN BUY in the minute walk (2026-09-30): filled at the first minute's open, guarded from then; not filled later in the day
+    mo = Order("T", "BUY", "MOO", None, 10, "turn", coid="b_T_20260928_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}])
+    sM = Sim(minutes_of=lambda tk, t: day[:3]); sM.place("2026-09-25", [mo])
+    fM = sM.settle(D, lambda tk: None, final=False)
+    chk("a market-on-open buy fills at the first minute's open (99.0) and is guarded: 09:31's high does not sell it, its stop sits at 97.02", [(x.side, x.price, x.at[-8:-3]) for x in fM] == [("BUY", 99.0, "09:30")] and "T" in sM.guard and sM.positions() == {"T": (10, 99.0)}, str(fM))
+    sM.minutes_of = lambda tk, t: day[:5]
+    fM2 = sM.settle(D, lambda tk: None, final=False)
+    chk("the guard is live: 09:33's low 97.5 does not reach 97.02 - still held; a deeper minute would sell", fM2 == [] and sM.positions() == {"T": (10, 99.0)}, str(fM2))
+    sN = Sim(minutes_of=lambda tk, t: day[1:3]); sN.done_t = D; sN.done_at["T"] = day[0]["at"]; sN.rest["T"] = [mo]
+    chk("a market-on-open buy resting after the first minute is gone (a rebuild mid-day): it does not fill later in the day", sN.settle(D, lambda tk: None, final=False) == [] and sN.positions() == {})
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

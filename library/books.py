@@ -264,7 +264,7 @@ def risk(book, state, orders, marks, filled=()):
                 cash -= cost; out.append(od); continue
             if len(held) + buys >= book.slots:
                 continue                                          # no slot free: the buy waits (not a contradiction)
-            cost = od.qty * (od.level or 0)
+            cost = od.qty * (float(marks.get(od.ticker) or 0) if od.type == "MOO" else (od.level or 0))   # a market-on-open buy is paid at the mark (2026-09-30)
             if cost > cash + 1e-9:
                 raise Halt("a buy for %s of %.2f against cash %.2f" % (od.ticker, cost, cash))
             cash -= cost; buys += 1
@@ -442,6 +442,11 @@ def _selftest():
         and allocation(beta, BookState(name="x", cash=100.0, positions={"A": Position("A", 100, 200.0, "d")}), "B", 40.0, marks) == 2)
     buy = Order("B", "BUY", "STP", 40.0, 93, "turn"); sell = Order("A", "SELL", "TRAIL", 240.0, 100, "trail")
     chk("risk lets a buy paid from cash and a sell of the whole position through", risk(beta, st, [buy, sell], marks) == [buy, sell])
+    try:
+        risk(beta, BookState(name="x", cash=1000.0, positions={}), [Order("A", "BUY", "MOO", None, 30, "turn")], {"A": 50.0}); chk("a market-on-open buy is paid at the mark: 30 x 50 against 1,000 is a halt", False)
+    except Halt as ex:
+        chk("a market-on-open buy is paid at the mark: 30 x 50 against 1,000 is a halt", "1500.00 against cash 1000.00" in str(ex), str(ex))
+    chk("a market-on-open buy within the cash passes", len(risk(beta, BookState(name="x", cash=1000.0, positions={}), [Order("A", "BUY", "MOO", None, 10, "turn")], {"A": 50.0})) == 1)
     stH = BookState(name="x", cash=1000.0, positions={"A": Position("A", 10, 50.0, "t")}); odH = Order("A", "BUY", "STP", 50.0, 10, "turn", coid="x_A_1_turn")
     chk("a buy already filled (its id among the fills) passes through as a fact while the name is held - the intent keeps it for its children", risk(beta, stH, [odH], {"A": 50.0}, filled={"x_A_1_turn"}) == [odH])
     try:

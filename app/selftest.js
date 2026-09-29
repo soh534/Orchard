@@ -2045,11 +2045,12 @@
       });
       const down = {}; marks.forEach(mk => { if (mk.dir === "down") { down[mk.t] = mk; } });
       const rects = (r.rects || {})[sp] || [], turns = rects.filter(x => x.why === "turn");
-      let atLevel = 0, atOpen = 0, stray = 0;
-      turns.forEach(x => { if (down[x.b] && Math.abs(x.p1 - down[x.b].lvl) < 1e-6) { atLevel++; } else if (down[x.b - 1]) { atOpen++; } else { stray++; } });
+      const csR = await fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), openR = i => (csR.candles[i] || {}).o;
+      let atLevel = 0, atOpen = 0, atOpenThrough = 0, stray = 0;
+      turns.forEach(x => { if (down[x.b] && Math.abs(x.p1 - down[x.b].lvl) < 1e-6) { atLevel++; } else if (down[x.b] && Math.abs(x.p1 - openR(x.b)) < 1e-6 && down[x.b].lvl >= openR(x.b) - 1e-9) { atOpenThrough++; } else if (down[x.b - 1]) { atOpen++; } else { stray++; } });   // THE ONE READING (2026-09-30): the entry is the open; a bar that opened through the confirmation level takes the position out at that open at once
       const flagged = rects.filter(x => x.re === true).length;
       ok = waiting > 0 && against === 0 && !!m && m.reentries > 0 && turns.length > 0 && stray === 0 && flagged === m.reentries;
-      note = waiting + " bars with a resting level, " + against + " against the leg \u00b7 " + (m && m.reentries) + " re-entries, " + flagged + " boxes flagged \u00b7 " + turns.length + " swing-end exits: " + atLevel + " at the confirmation level, " + atOpen + " at the next open, " + stray + " stray";
+      note = waiting + " bars with a resting level, " + against + " against the leg \u00b7 " + (m && m.reentries) + " re-entries, " + flagged + " boxes flagged \u00b7 " + turns.length + " swing-end exits: " + atLevel + " at the confirmation level, " + atOpenThrough + " at the open the bar opened through it, " + atOpen + " at the next open, " + stray + " stray";
     } catch (e) { note = "error: " + e; }
     log(ok, "re-enter only while the swing's leg runs with the side: the break reader's resting level never sits on a bar whose last confirmed pivot is a high; re-entries still happen while the leg is up; a re-entered position leaves with its swing; the box says it is a re-entry", note);
   });
@@ -2203,7 +2204,7 @@
     log(ok, "the small swing: its checkbox conjures the size (the reader's own unit echoed as text) and the two rules, the re-entry's guard only while re-enter is on, none of it under an auto unit; both rules compose into the spec after skip ranges with one number; the reader brings the small swings chip; the server arms every event and fills at a small turn", note);
   });
 
-  await step("after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at or beyond that level", async () => {
+  await step("after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at the open after the day the level was reached", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, was = ["indAlb", "indSm", "indRng", "indBB", "indLateOn", "indReenter", "indTrend"].map(id => [id, $(id).checked]), stopWas = $("indStop").value;
     let ok = false, note = "";
     try {
@@ -2222,12 +2223,13 @@
       const [r, r0] = await Promise.all([spec, "swturnwigtrailwigre:2,1b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
       const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swturnwigtrailwigre:2,1b"] || [], m = r.meta && r.meta[spec], wait = (r.cols || {})[spec + ":wait"] || [];
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && x.note === "skipped: after a loss, waiting for a break"), brk = rects.filter(x => x.brk === true);
-      const brkOk = brk.every(x => wait[x.a] != null && x.p0 >= wait[x.a] - 1e-9);
+      const csA = await fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), openA = i => (csA.candles[i] || {}).o;
+      const brkOk = brk.every(x => wait[x.a - 1] != null && Math.abs(x.p0 - openA(x.a)) < 1e-6);   // THE ONE READING (2026-09-30): the break level rested the day before, the entry is that day's open (a market-on-open)
       ok = hiddenForEma && shownForBreak && shownForTurn && !!d && d.alb === true && spec === "swturnwigtrailwigrealb:2,1b" && /after a loss, only a break/.test(indLabel(d)) && !!m && m.alb === true && m.albSkipped > 0 && hollow.length === m.albSkipped && hollow.every(x => x.lvl != null) && m.albBreaks > 0 && brk.length === m.albBreaks && brkOk && rects.length < plain.length;
-      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the break=" + shownForBreak + ", for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.albSkipped) + " turns refused (" + hollow.length + " hollow), " + (m && m.albBreaks) + " break entries (" + brk.length + " flagged boxes, each at or beyond its level=" + brkOk + ") \u00b7 rects " + rects.length + " vs the plain " + plain.length;
+      note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the break=" + shownForBreak + ", for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.albSkipped) + " turns refused (" + hollow.length + " hollow), " + (m && m.albBreaks) + " break entries (" + brk.length + " flagged boxes, each the open after the day its level rested=" + brkOk + ") \u00b7 rects " + rects.length + " vs the plain " + plain.length;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).checked = v; }); $("indStop").value = stopWas; $("indStop").dispatchEvent(new Event("change")); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at or beyond that level", note);
+    log(ok, "after a loss, enter only on a break: the checkbox conjures for both readers with no number, composes into the spec last and onto the chip; the server refuses turns after a loss (hollow, stem to the level to break), rests the break order, and its break entries open flagged boxes at the open after the day the level was reached", note);
   });
 
   // column narrows the bar space of every pane under the price pane, not the price pane alone.
@@ -2392,19 +2394,28 @@
       const shownForTurn = $("indMemoLbl").style.display !== "none";
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2"; $("indMemo").checked = true; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", plain = spec.replace("memo:", ":");
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain) + ",swingswig:2b").then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const M = r.rects[spec], P = r.rects[plain], wait = r.cols[spec + ":wait"] || [];
-      let rule = true, prev = null;
-      const watchedPaid = (a, b) => P.some(y => y.a > a && y.b <= b && y.pct > 0);   // the plain reader paid on a leg between the two: the memo watched it and closed
-      for (const x of M) { if (prev && prev.pct <= 0 && !prev.memo && !x.memo && !watchedPaid(prev.b, x.a)) { rule = false; } if (prev && prev.pct > 0 && !prev.memo && x.memo) { rule = false; } prev = x; }   // after a PLAIN loss a memo entry, or a plain one only once a WATCHED leg paid (AAPL 2020-03-03); after a PLAIN win never a memo entry. A memo entry's own result does not decide: its LEG does (a memo loss on a paying leg closes the memo; a memo win on a losing leg - a gap fill below the level - keeps it)
-      const memoOnLevel = M.filter(x => x.memo).every(x => wait[x.a] != null && Math.abs(x.p0 - wait[x.a]) < 1e-6 || (x.p0 > wait[x.a]));   // filled at the resting level, or at the open through it
+      const csM = await fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), openM = i => (csM.candles[i] || {}).o;
+      const mks = ((r.marks || {})["swingswig:2b"] || []).slice().sort((a, b) => a.t - b.t), paidAt = {};
+      let lastUp = null;
+      mks.forEach(mk => { if (mk.dir === "up") { lastUp = mk; } else if (lastUp) { const fo = openM(mk.t), fi = openM(lastUp.t); paidAt[mk.t] = (fo <= mk.lvl ? fo : mk.lvl) > (fi >= lastUp.lvl ? fi : lastUp.lvl); } });
+      const ins = {}, outs = {}; M.forEach(x => { ins[x.a] = x; outs[x.b] = x; });
+      let rule = true, memoOn = false, inpos = false;
+      for (let i = 0; i < csM.candles.length; i++) {
+        let judged = false;
+        if (ins[i]) { if (!!ins[i].memo !== memoOn) { rule = false; } inpos = true; }
+        if (outs[i]) { inpos = false; judged = true; memoOn = (i in paidAt) ? !paidAt[i] : outs[i].pct <= 0; }
+        if (memoOn && !inpos && (i in paidAt) && !judged && paidAt[i]) { memoOn = false; }
+      }
+      const memoOnLevel = M.filter(x => x.memo).every(x => wait[x.a - 1] != null && Math.abs(x.p0 - openM(x.a)) < 1e-6);   // THE ONE READING (2026-09-30): the memo level rested the day before, the entry is that day's open (a market-on-open)
       const fewer = M.length < P.length && M.some(x => x.memo) && r.meta[spec].memo === true && r.meta[spec].memoEntries === M.filter(x => x.memo).length;
       ok = hiddenForBreak && shownForTurn && !!d && d.memo === true && /memo:2b$/.test(spec) && indLabel(d).endsWith("memo after a loss") && rule && memoOnLevel && fewer;
-      note = "checkbox hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + ", spec " + spec + " | AAPL: " + M.length + " trades (plain " + P.length + "), " + M.filter(x => x.memo).length + " at the memo level; after a plain loss only a memo entry and after a plain win none=" + rule + "; each filled at its resting level or the open through it=" + memoOnLevel;
+      note = "checkbox hidden for the break=" + hiddenForBreak + ", shown for the turn=" + shownForTurn + ", spec " + spec + " | AAPL: " + M.length + " trades (plain " + P.length + "), " + M.filter(x => x.memo).length + " at the memo level; every entry a memo entry exactly when the leg verdicts have the memo on=" + rule + "; each the open after the day its level rested=" + memoOnLevel;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indMemo").checked = memoWas; $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "memo after a loss: a checkbox for swing turn only; the spec ends in memo and the chip says so; on the served chart every memo entry sits at its resting level, every trade after a loss is a memo entry, and a win returns the reader to plain turns", note);
+    log(ok, "memo after a loss: a checkbox for swing turn only; the spec ends in memo and the chip says so; on the served chart every memo entry is the open after the day its level was reached, every trade after a loss is a memo entry, and a win returns the reader to plain turns", note);
   });
 
   await step("strategy chip: it opens as the plain swing turn of the swings chip on the chart and its trades ARE the swing turn chip's (result, drawdown, worst cost); a condition added in the editor (ratio at or above 1.6) keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed chip ends the request", async () => {

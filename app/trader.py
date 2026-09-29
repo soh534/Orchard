@@ -216,7 +216,7 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
             else:
                 if st.status != "running" or held is not None:
                     continue                                      # paused / removed: no new entries
-                qty = B.allocation(book, st, tk, od["level"], marks)
+                qty = B.allocation(book, st, tk, marks[tk] if od["type"] == "MOO" else od["level"], marks)   # a market-on-open has no level: sized at the mark (2026-09-30)
                 if qty <= 0:
                     continue
             ch = [dict(c, qty=qty) for c in (od.get("children") or [])]
@@ -388,8 +388,6 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
             if n:
                 L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
             out[book.name] = n
-            if hasattr(broker_of(book), "cancel_orders"):
-                judge_entries(book, broker_of(book), root, t, log)  # THE ENTRY DAY READ AS THE STUDY READS IT (2026-09-29), before the reconcile expects anything
             if hasattr(broker_of(book), "resting"):                # THE RECONCILE ROUND (2026-09-29): after the fills, the orders and the positions against the broker
                 try:
                     word = reconcile_book(book, broker_of(book), root, t, others_holdings(books_, root, book), log, traded=traded_today(books_, root, book, t))
@@ -489,38 +487,6 @@ def others_holdings(books_, root, book):
 
 
 _MISMATCH = {}                                                    # book -> rounds in a row its positions disagreed with the broker's
-
-
-def judge_entries(book, broker, root, t, log=say, minutes=None):
-    """THE ENTRY DAY, AS THE STUDY READS IT (2026-09-29): a buy that filled AT THE OPEN (the day gapped through its level) keeps its stop
-    live for the rest of the day - the whole day came after the fill; a buy that filled AT ITS LEVEL during the day has no stop live that
-    day - the close judges it (readers.fill_orders). The children rest at IBKR from the fill, so once today's open is known (the first
-    minute, 15 minutes late) a level entry's children are cancelled for the day and the reading recorded (kind entryday: the reconcile
-    stops expecting them; the cycle's follow rule sells at the next open when the close is under). Returns the entries read this round."""
-    minutes = minutes or minutes_of
-    recs = L.read(root, book.name)
-    done = {r["coid"] for r in recs if r["kind"] == "entryday"}
-    last = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
-    if not last:
-        return 0
-    by = {od["coid"]: od for od in last["orders"]}
-    n = 0
-    for r in recs:
-        if r["kind"] != "fill" or r["t"] != t or r["side"] != "BUY" or r.get("coid") not in by or r["coid"] in done or r.get("why") == "follow":
-            continue
-        od = by[r["coid"]]
-        if not od.get("children") or od.get("level") is None:
-            continue
-        rows = minutes(r["ticker"], t)
-        if not rows:
-            continue                                              # today's open not known yet: the children stay live meanwhile
-        o = float(rows[0]["o"]); at_open = o >= float(od["level"])
-        if not at_open:
-            broker.cancel_orders([x["coid"] for x in B.ibkr_rows(od) if x["parent"]])
-        L.append(root, book.name, {"t": t, "kind": "entryday", "coid": r["coid"], "ticker": r["ticker"], "open": o, "level": od["level"], "at_open": at_open})
-        log("[%s %s] %s bought %s" % (book.name, t, r["ticker"], ("at the open (%.2f through %.2f): its stop stays live today" % (o, od["level"])) if at_open else ("at its level (the open %.2f under %.2f): no stop today, the close judges" % (o, od["level"]))))
-        done.add(r["coid"]); n += 1
-    return n
 
 
 def replaceable(intent, names, filled, held, judged=(), fills=None):
@@ -804,7 +770,7 @@ def _selftest():
             op = (by_date[f["t"]], f["price"], f["qty"])
         else:
             trades.append((op[0], by_date[f["t"]], round(op[1], 6), round(f["price"], 6))); op = None
-    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in _rd.family("swturnwigtrailwigre", [2, 0.5], tape)["rects"] if x["why"] != "open" and x["a"] > 41]
+    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in _rd.family("swturnwigtrailwigre", [2, 0.5], tape, entry_day=_rd.EXECUTABLE)["rects"] if x["why"] != "open" and x["a"] > 41]
     chk("the trader's cycle, day by day through the ledger and the sim broker, gives the family's boxes exactly (%d trades)" % len(want), trades == want and len(want) >= 5,
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d" % len(trades))
     root3 = tempfile.mkdtemp(prefix="orchard-trader3-")
@@ -1156,28 +1122,6 @@ def _selftest():
     qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "capital", "value": 50000, "at": "x"}, {"cmd": "pause", "at": "x"}, {"cmd": "explode", "at": "x"})), encoding="utf-8")   # the first three stand for the ones acted on (the count), the fourth is new
     a3 = act_commands([bcm], {}, rootC, "2026-09-29", log=saidC.append, bars_of=lambda tk, t: [])
     chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")), str(saidC[-1:]))
-    # THE ENTRY DAY READ AS THE STUDY READS IT (2026-09-29)
-    rootJ = tempfile.mkdtemp(prefix="orchard-trader-")
-    bj = B.validate({"name": "jd", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["A", "B"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    kidsA = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]
-    L.append(rootJ, "jd", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [
-        B.to_dict(B.Order(ticker="A", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="jd_A_20260925_turn", children=kidsA)),
-        B.to_dict(B.Order(ticker="B", side="BUY", type="STP", level=50.0, qty=20, why="turn", coid="jd_B_20260925_turn", children=[dict(kidsA[0], qty=20)]))]})
-    L.append(rootJ, "jd", {"t": "2026-09-25", "kind": "done"})
-    L.append(rootJ, "jd", {"t": "2026-09-28", "kind": "fill", "ticker": "A", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "jd_A_20260925_turn", "at": "20260928-10:12:00"})
-    L.append(rootJ, "jd", {"t": "2026-09-28", "kind": "fill", "ticker": "B", "side": "BUY", "price": 50.8, "qty": 20, "why": "turn", "coid": "jd_B_20260925_turn", "at": "20260928-09:30:01"})
-
-    class _Cx:
-        def __init__(self): self.cancelled = []
-        def cancel_orders(self, coids): self.cancelled += list(coids)
-    cx = _Cx(); saidJ = []
-    mins = {"A": [{"at": "20260928-09:30:00", "o": 99.0, "h": 101.0, "l": 98.5, "c": 100.5}], "B": [{"at": "20260928-09:30:00", "o": 50.8, "h": 51.0, "l": 50.2, "c": 50.9}]}
-    nJ = judge_entries(bj, cx, rootJ, "2026-09-28", log=saidJ.append, minutes=lambda tk, t: mins.get(tk, []))
-    recJ = [r for r in L.read(rootJ, "jd") if r["kind"] == "entryday"]
-    chk("two entries read from their fills and today's open: A filled at its level (the open 99 under 100) - its child cancelled for the day, judged; B filled at the open (50.8 through 50) - its child stays live; both recorded once",
-        nJ == 2 and cx.cancelled == ["jd_A_20260925_turn_c0_trail"] and [(r["ticker"], r["at_open"]) for r in recJ] == [("A", False), ("B", True)], str((nJ, cx.cancelled, recJ)))
-    chk("the next round reads nothing again", judge_entries(bj, cx, rootJ, "2026-09-28", log=saidJ.append, minutes=lambda tk, t: mins.get(tk, [])) == 0 and len(cx.cancelled) == 1)
-    chk("an entry whose open is not known yet waits (its children stay live meanwhile)", judge_entries(bj, cx, rootJ, "2026-09-28", log=saidJ.append, minutes=lambda tk, t: []) == 0)
     # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model out at the close while the book holds -> sold at the next open
     rootF = tempfile.mkdtemp(prefix="orchard-trader-")
     bf = B.validate({"name": "fl", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
