@@ -221,7 +221,7 @@ def _books_view():
                 from datetime import datetime as _dtm
                 from zoneinfo import ZoneInfo as _ZI
                 today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
-                vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny]) if "error" not in bv else None
+                vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged={r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}) if "error" not in bv else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd}
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
             elif bk.mode == "sim" and _books_remote() is None and (HERE.parent / ".local" / "ibkr" / "paper.json").exists():

@@ -208,7 +208,21 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
         if held is not None and tk not in st.names:
             orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
             continue
-        for od in _rd.orders_after(rname, rps, bars):
+        mstate = []
+        model = _rd.orders_after(rname, rps, bars, state=mstate)
+        model_in = bool(mstate and mstate[0].get("inpos"))
+        if held is not None and held.qty > 0 and not model_in and st.status != "removed":   # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model is out at this close (its entry day judged by the close, or a stop it reached that the broker did not) - out at the next open; the model's next buy rests from the following close
+            orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="follow", coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
+            log("[%s %s] %s: the model is out at this close, the book still holds %d - sold at the next open (follow)" % (book.name, t, tk, held.qty))
+            continue
+        if held is None and model_in and st.status == "running":  # the model holds, the book does not (a buy it filled that the broker did not): in at the next open with the model's exits attached, when a slot and the cash allow
+            qty = B.allocation(book, st, tk, marks[tk], marks)
+            if qty > 0:
+                ch = [{"side": "SELL", "type": "STP", "level": od["level"], "pct": None, "floor": None, "why": od["why"], "qty": qty} for od in model if od["side"] == "SELL" and od.get("level") is not None]
+                orders.append(B.Order(ticker=tk, side="BUY", type="MOO", level=None, qty=qty, why="follow", children=ch, coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
+                log("[%s %s] %s: the model holds since before this close, the book does not - bought at the next open with the model's exits (follow)" % (book.name, t, tk))
+            continue
+        for od in model:
             if od["side"] == "SELL":
                 if held is None:
                     continue                                      # the reader is in on price alone; the book never bought (no slot) - nothing to sell
@@ -351,6 +365,8 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
             if n:
                 L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
             out[book.name] = n
+            if hasattr(broker_of(book), "cancel_orders"):
+                judge_entries(book, broker_of(book), root, t, log)  # THE ENTRY DAY READ AS THE STUDY READS IT (2026-09-29), before the reconcile expects anything
             if hasattr(broker_of(book), "resting"):                # THE RECONCILE ROUND (2026-09-29): after the fills, the orders and the positions against the broker
                 try:
                     word = reconcile_book(book, broker_of(book), root, t, others_holdings(books_, root, book), log)
@@ -438,6 +454,38 @@ def others_holdings(books_, root, book):
 _MISMATCH = {}                                                    # book -> rounds in a row its positions disagreed with the broker's
 
 
+def judge_entries(book, broker, root, t, log=say, minutes=None):
+    """THE ENTRY DAY, AS THE STUDY READS IT (2026-09-29): a buy that filled AT THE OPEN (the day gapped through its level) keeps its stop
+    live for the rest of the day - the whole day came after the fill; a buy that filled AT ITS LEVEL during the day has no stop live that
+    day - the close judges it (readers.fill_orders). The children rest at IBKR from the fill, so once today's open is known (the first
+    minute, 15 minutes late) a level entry's children are cancelled for the day and the reading recorded (kind entryday: the reconcile
+    stops expecting them; the cycle's follow rule sells at the next open when the close is under). Returns the entries read this round."""
+    minutes = minutes or minutes_of
+    recs = L.read(root, book.name)
+    done = {r["coid"] for r in recs if r["kind"] == "entryday"}
+    last = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
+    if not last:
+        return 0
+    by = {od["coid"]: od for od in last["orders"]}
+    n = 0
+    for r in recs:
+        if r["kind"] != "fill" or r["t"] != t or r["side"] != "BUY" or r.get("coid") not in by or r["coid"] in done or r.get("why") == "follow":
+            continue
+        od = by[r["coid"]]
+        if not od.get("children") or od.get("level") is None:
+            continue
+        rows = minutes(r["ticker"], t)
+        if not rows:
+            continue                                              # today's open not known yet: the children stay live meanwhile
+        o = float(rows[0]["o"]); at_open = o >= float(od["level"])
+        if not at_open:
+            broker.cancel_orders([x["coid"] for x in B.ibkr_rows(od) if x["parent"]])
+        L.append(root, book.name, {"t": t, "kind": "entryday", "coid": r["coid"], "ticker": r["ticker"], "open": o, "level": od["level"], "at_open": at_open})
+        log("[%s %s] %s bought %s" % (book.name, t, r["ticker"], ("at the open (%.2f through %.2f): its stop stays live today" % (o, od["level"])) if at_open else ("at its level (the open %.2f under %.2f): no stop today, the close judges" % (o, od["level"]))))
+        done.add(r["coid"]); n += 1
+    return n
+
+
 def reconcile_book(book, broker, root, t, others, log=say):
     """THE RECONCILE ROUND (2026-09-29: Orchard in full sync with the broker), for one running IBKR book after its fills
     are settled: the resting orders at the broker against the intent (the last orders record) - extras cancelled, a name's whole set
@@ -467,7 +515,8 @@ def reconcile_book(book, broker, root, t, others, log=say):
         if r["kind"] == "fill" and r.get("coid"):
             filled[r["coid"]] = filled.get(r["coid"], 0) + int(r["qty"])
     live = broker.resting()
-    d = R.orders_diff(R.expected(intent), live, filled, held)
+    judged = {r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}   # a level entry's children are off for the day (judge_entries): not expected at the broker
+    d = R.orders_diff(R.expected(intent, judged=judged), live, filled, held)
     deed = {}
     if d["extra"]:
         broker.cancel_orders(d["extra"]); deed["cancelled"] = d["extra"]
@@ -956,12 +1005,12 @@ def _selftest():
         o1 == {mm.name: 1} and [(r["side"], r["price"], r["at"]) for r in recsM if r["kind"] == "fill"] == [("BUY", 100.0, "20260928-09:31:00")] and (Path(rootM) / mm.name / "state.json").exists() and not L.read(rootM, bpm.name), str((o1, saidM[-2:])))
     cutM[0] = 5
     o2 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
-    chk("two minutes later: the trail's exit enters, once; nothing fills twice", o2 == {mm.name: 1} and [(r["side"], r["price"], r["why"]) for r in L.read(rootM, mm.name) if r["kind"] == "fill"] == [("BUY", 100.0, "turn"), ("SELL", 98.0, "trail")], str(o2))
+    chk("two minutes later: the dip under the trail's level enters nothing - the buy was at its level, not the open, so the close judges it (the study's rule); the ledger holds the buy alone", o2 == {mm.name: 0} and [(r["side"], r["price"], r["why"]) for r in L.read(rootM, mm.name) if r["kind"] == "fill"] == [("BUY", 100.0, "turn")], str(o2))
     o3 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
     chk("the same minutes again: nothing new", o3 == {mm.name: 0})
     brokersM.clear()                                                   # a restart mid-session: the sim rebuilt from the ledger resumes after the last fill recorded today
     o4 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
-    chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 2)
+    chk("after a restart the mirror's sim is rebuilt from its ledger and resumes after the last fill of the day: nothing fills twice", o4 == {mm.name: 0} and sum(1 for r in L.read(rootM, mm.name) if r["kind"] == "fill") == 1)
     chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
     # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29)
     rootC = tempfile.mkdtemp(prefix="orchard-trader-")
@@ -979,6 +1028,68 @@ def _selftest():
     qC.write_text("".join(json.dumps(x) + "\n" for x in ({"cmd": "resume", "at": "x"}, {"cmd": "explode", "at": "x"})), encoding="utf-8")   # the first line stands for the one already acted on (the count), the second is new
     a3 = act_commands([bcm], rootC, "2026-09-29", log=saidC.append)
     chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")), str(saidC[-1:]))
+    # THE ENTRY DAY READ AS THE STUDY READS IT (2026-09-29)
+    rootJ = tempfile.mkdtemp(prefix="orchard-trader-")
+    bj = B.validate({"name": "jd", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["A", "B"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    kidsA = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]
+    L.append(rootJ, "jd", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [
+        B.to_dict(B.Order(ticker="A", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="jd_A_20260925_turn", children=kidsA)),
+        B.to_dict(B.Order(ticker="B", side="BUY", type="STP", level=50.0, qty=20, why="turn", coid="jd_B_20260925_turn", children=[dict(kidsA[0], qty=20)]))]})
+    L.append(rootJ, "jd", {"t": "2026-09-25", "kind": "done"})
+    L.append(rootJ, "jd", {"t": "2026-09-28", "kind": "fill", "ticker": "A", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "jd_A_20260925_turn", "at": "20260928-10:12:00"})
+    L.append(rootJ, "jd", {"t": "2026-09-28", "kind": "fill", "ticker": "B", "side": "BUY", "price": 50.8, "qty": 20, "why": "turn", "coid": "jd_B_20260925_turn", "at": "20260928-09:30:01"})
+
+    class _Cx:
+        def __init__(self): self.cancelled = []
+        def cancel_orders(self, coids): self.cancelled += list(coids)
+    cx = _Cx(); saidJ = []
+    mins = {"A": [{"at": "20260928-09:30:00", "o": 99.0, "h": 101.0, "l": 98.5, "c": 100.5}], "B": [{"at": "20260928-09:30:00", "o": 50.8, "h": 51.0, "l": 50.2, "c": 50.9}]}
+    nJ = judge_entries(bj, cx, rootJ, "2026-09-28", log=saidJ.append, minutes=lambda tk, t: mins.get(tk, []))
+    recJ = [r for r in L.read(rootJ, "jd") if r["kind"] == "entryday"]
+    chk("two entries read from their fills and today's open: A filled at its level (the open 99 under 100) - its child cancelled for the day, judged; B filled at the open (50.8 through 50) - its child stays live; both recorded once",
+        nJ == 2 and cx.cancelled == ["jd_A_20260925_turn_c0_trail"] and [(r["ticker"], r["at_open"]) for r in recJ] == [("A", False), ("B", True)], str((nJ, cx.cancelled, recJ)))
+    chk("the next round reads nothing again", judge_entries(bj, cx, rootJ, "2026-09-28", log=saidJ.append, minutes=lambda tk, t: mins.get(tk, [])) == 0 and len(cx.cancelled) == 1)
+    chk("an entry whose open is not known yet waits (its children stay live meanwhile)", judge_entries(bj, cx, rootJ, "2026-09-28", log=saidJ.append, minutes=lambda tk, t: []) == 0)
+    # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model out at the close while the book holds -> sold at the next open
+    rootF = tempfile.mkdtemp(prefix="orchard-trader-")
+    bf = B.validate({"name": "fl", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootF, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF, "fl", {"t": "2026-09-25", "kind": "done"})
+    L.append(rootF, "fl", {"t": "2026-09-28", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "fl_T_20260925_turn"})
+    barsF = [{"date": "2026-09-%02d" % d, "o": 100.0, "h": 101.0, "l": 99.0, "c": 100.0} for d in range(1, 29)]
+
+    class _Bk:
+        def __init__(self, pos): self.placed = []; self.pos = pos
+        def settle(self, t, bar_of): return []
+        def positions(self): return dict(self.pos)
+        def place(self, t, orders): self.placed.append([(o.side, o.type, o.qty, o.why, o.coid, [(c["type"], c["level"], c["why"]) for c in (o.children or [])]) for o in orders])
+        def cancel(self, tickers): pass
+    _oa = _rd.orders_after
+
+    def model_out(name, ps, cands, state=None):
+        if state is not None:
+            state.append({"inpos": False, "re_pos": False})
+        return [{"side": "BUY", "type": "STP", "level": 103.0, "pct": None, "floor": None, "why": "re-entry", "children": []}]
+
+    def model_in(name, ps, cands, state=None):
+        if state is not None:
+            state.append({"inpos": True, "re_pos": False})
+        return [{"side": "SELL", "type": "TRAIL", "level": 98.5, "pct": 0.01, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit"}]
+    saidF = []
+    try:
+        _rd.orders_after = model_out
+        bk1 = _Bk({"T": (10, 100.0)})
+        w1 = cycle(bf, "2026-09-28", bk1, lambda tk, t: [b for b in barsF if b["date"] <= t], rootF, log=saidF.append)
+        rootF2 = tempfile.mkdtemp(prefix="orchard-trader-")
+        L.append(rootF2, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF2, "fl", {"t": "2026-09-25", "kind": "done"})
+        _rd.orders_after = model_in
+        bk2 = _Bk({})
+        w2 = cycle(bf, "2026-09-28", bk2, lambda tk, t: [b for b in barsF if b["date"] <= t], rootF2, log=saidF.append)
+    finally:
+        _rd.orders_after = _oa
+    chk("the model is out at the close while the book holds 10: the book sells at the next open, marked follow; the model's next buy is not placed that night",
+        w1 == "ok" and bk1.placed and bk1.placed[-1] == [("SELL", "MOO", 10, "follow", "fl_T_20260928_follow", [])], str((w1, bk1.placed[-1:])))
+    chk("the model holds while the book is flat with a free slot: the book buys at the next open, marked follow, with the model's exits attached as stops at their levels",
+        w2 == "ok" and bk2.placed and bk2.placed[-1][0][:4] == ("BUY", "MOO", 1000, "follow") and bk2.placed[-1][0][5] == [("STP", 98.5, "trail"), ("STP", 95.0, "turn-exit")], str((w2, bk2.placed[-1:])))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

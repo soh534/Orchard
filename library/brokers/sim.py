@@ -35,7 +35,8 @@ class Sim(Broker):
         self.minutes_of = minutes_of                              # (ticker, date) -> that date's RTH minute rows, each {at, o, h, l, c} with `at` the exchange-time stamp (YYYYMMDD-HH:MM:SS); None = the daily bar only
         self.done_t = None                                        # the date the cursors below belong to
         self.done_at = {}                                         # ticker -> the stamp of the last minute walked on done_t
-        self.guard = {}                                           # ticker -> the entry's children (dicts) guarding a position entered on done_t, until its close
+        self.guard = {}                                           # ticker -> the entry's children (dicts) guarding a position entered AT THE OPEN of done_t (the day gapped through the level: the whole day came after the fill)
+        self.judge = {}                                           # ticker -> the entry's children of a position entered AT ITS LEVEL during done_t: no stop that day, the day's close judges them at the day's settle
 
     @classmethod
     def from_ledger(cls, state, last_orders, costs=None, minutes_of=None, fills_today=None, t=None):
@@ -56,7 +57,7 @@ class Sim(Broker):
             if f.get("side") == "BUY" and tk in b.held:
                 od = next((o for o in b.rest.get(tk, []) if o.side == "BUY" and o.coid and o.coid == f.get("coid")), None)
                 if od is not None:
-                    b.guard[tk] = [dict(c) for c in (od.children or [])]
+                    (b.guard if at.endswith("-09:30:00") else b.judge)[tk] = [dict(c) for c in (od.children or [])]   # at the day's first minute = at the open: guarded; later = at the level: judged at the close
         return b
 
     def place(self, t, orders):
@@ -66,7 +67,7 @@ class Sim(Broker):
         for tk in set(by) | set(self.rest):
             self.rest[tk] = by.get(tk, [])
         self.rest = {tk: v for tk, v in self.rest.items() if v}
-        self.done_t = None; self.done_at = {}; self.guard = {}   # a new set for a new bar: the cursors belong to the day that ended
+        self.done_t = None; self.done_at = {}; self.guard = {}; self.judge = {}   # a new set for a new bar: the cursors belong to the day that ended
 
     # ---- the fills ---------------------------------------------------------------------------------------------------------
     def _priced(self, side, px, qty):
@@ -84,7 +85,7 @@ class Sim(Broker):
         to the daily bar), and the set is consumed."""
         import readers as _rd
         if self.done_t != t:
-            self.done_t = t; self.done_at = {}; self.guard = {}
+            self.done_t = t; self.done_at = {}; self.guard = {}; self.judge = {}
         out = []
         for tk in sorted(set(self.rest) | set(self.held)):
             rows = self.minutes_of(tk, t) if self.minutes_of else None
@@ -206,16 +207,19 @@ class Sim(Broker):
                     q = od.qty; px, fee = self._priced("BUY", pe, q); self.seq += 1
                     out.append(Fill(t=t, ticker=tk, side="BUY", price=px, qty=q, why=od.why, coid=od.coid or ("sim-%d" % self.seq), fee=fee, at=r["at"]))
                     held = {"entry": px, "qty": q}
-                    self.guard[tk] = [dict(ch) for ch in (od.children or [])]
-                    ec = []
-                    for ex in self._exits(tk, [], held):          # inside the entry minute: the children judged by the low when the fill was the open, by the close when it was the level
-                        if ex.get("level") is not None and ((l <= ex["level"]) if at_open else (c <= ex["level"])):
-                            ec.append((ex["level"], ex["why"]))
-                    if ec:
-                        px2 = max(x[0] for x in ec); why2 = next(x[1] for x in ec if x[0] == px2)
-                        px2, fee2 = self._priced("SELL", px2, q); self.seq += 1
-                        out.append(Fill(t=t, ticker=tk, side="SELL", price=px2, qty=q, why=why2, coid="sim-%d" % self.seq, fee=fee2, at=r["at"]))
-                        held = None; self.guard.pop(tk, None)
+                    if at_open and at_open_of_day:                   # THE STUDY'S ENTRY DAY (2026-09-29): bought at the open - the whole day came after the fill, the children guard it from now (the entry minute judged by its low)
+                        self.guard[tk] = [dict(ch) for ch in (od.children or [])]
+                        ec = []
+                        for ex in self._exits(tk, [], held):
+                            if ex.get("level") is not None and l <= ex["level"]:
+                                ec.append((ex["level"], ex["why"]))
+                        if ec:
+                            px2 = max(x[0] for x in ec); why2 = next(x[1] for x in ec if x[0] == px2)
+                            px2, fee2 = self._priced("SELL", px2, q); self.seq += 1
+                            out.append(Fill(t=t, ticker=tk, side="SELL", price=px2, qty=q, why=why2, coid="sim-%d" % self.seq, fee=fee2, at=r["at"]))
+                            held = None; self.guard.pop(tk, None)
+                    else:                                             # bought at its level during the day - no stop that day; the day's close judges the children at the day's settle
+                        self.judge[tk] = [dict(ch) for ch in (od.children or [])]
                     ords = []
                     break
                 if held is None and not ords:
@@ -224,12 +228,29 @@ class Sim(Broker):
             cur = r["at"]
         if new:
             self.done_at[tk] = cur
+        if final and held is not None and tk in self.judge and rows:   # THE CLOSE JUDGES a position bought at its level today (the study's reading of the one bar): under a child's level at the close = out at that level
+            c_day = float(rows[-1]["c"]); ec = []
+            for ch in self.judge[tk]:
+                lvl = None
+                if ch.get("type") in ("TRAIL", "STP") and ch.get("pct") is not None:
+                    lvl = held["entry"] * (1 - float(ch["pct"]))
+                    if ch.get("floor") is not None:
+                        lvl = max(lvl, float(ch["floor"]))
+                elif ch.get("type") == "STP" and ch.get("level") is not None:
+                    lvl = float(ch["level"])
+                if lvl is not None and c_day <= lvl:
+                    ec.append((lvl, ch.get("why", "trail")))
+            if ec:
+                px2 = max(x[0] for x in ec); why2 = next(x[1] for x in ec if x[0] == px2)
+                q = held["qty"]; px2, fee2 = self._priced("SELL", px2, q); self.seq += 1
+                out.append(Fill(t=t, ticker=tk, side="SELL", price=px2, qty=q, why=why2, coid="sim-%d" % self.seq, fee=fee2, at=rows[-1]["at"]))
+                held = None
         if held is None:
             self.held.pop(tk, None)
         else:
             self.held[tk] = held
         if final:
-            self.rest.pop(tk, None); self.guard.pop(tk, None)     # a day's set is consumed; the trader places the next
+            self.rest.pop(tk, None); self.guard.pop(tk, None); self.judge.pop(tk, None)   # a day's set is consumed; the trader places the next
         else:
             self.rest[tk] = ords if held is None else [x for x in self.rest.get(tk, []) if x.side == "SELL" or x.coid in {f.coid for f in out}]
             if not self.rest.get(tk):
@@ -327,20 +348,25 @@ def _selftest():
         [(x.side, x.price, x.qty, x.why, x.at) for x in f1] == [("BUY", 100.0, 10, "turn", "20260928-09:31:00")] and s1.positions() == {"T": (10, 100.0)} and s1.resting() != [], str([(x.side, x.price, x.at) for x in f1]))
     s1.minutes_of = lambda tk, t: have.get(tk, [])[:5]
     f2 = s1.settle(D, lambda tk: None, final=False)
-    chk("the next round, two minutes later: the trail's level from the entry (98.00) is reached on 09:33 - sold at the level; the entry is not filled again",
-        [(x.side, x.price, x.qty, x.why, x.at) for x in f2] == [("SELL", 98.0, 10, "trail", "20260928-09:33:00")] and s1.positions() == {}, str([(x.side, x.price, x.at) for x in f2]))
+    chk("two minutes later: 09:33 dips under the trail's level from the entry (98.00) but the buy was at its level, not the open - no stop is live that day (the study's rule): still held, nothing fills",
+        f2 == [] and s1.positions() == {"T": (10, 100.0)}, str([(x.side, x.price, x.at) for x in f2]))
     s1.minutes_of = lambda tk, t: have.get(tk, [])
     f3 = s1.settle(D, lambda tk: {"date": D, "o": 99.0, "h": 100.6, "l": 97.5, "c": 98.6})
-    chk("the day's settle after the intraday rounds: nothing fills twice, the set is consumed, the day's fills are the two", f3 == [] and s1.resting() == [] and [(x.side, x.price) for x in s1.fills(D)] == [("BUY", 100.0), ("SELL", 98.0)], str(f3))
+    chk("the day's settle: the close (98.6) judges the children - above the trail's 98, so held; the set consumed; the day's one fill is the buy", f3 == [] and s1.resting() == [] and s1.positions() == {"T": (10, 100.0)} and [(x.side, x.price) for x in s1.fills(D)] == [("BUY", 100.0)], str(f3))
+    lowday = have["T"][:5] + [m("%02d:%02d" % (10 + k // 60, k % 60), 98.5, 98.9, 97.2, 97.4) for k in range(0, 355)]   # the same entry, a day that closes under the trail
+    s1b = Sim(minutes_of=lambda tk, t: lowday); s1b.place("2026-09-25", [entry])
+    s1b.settle(D, lambda tk: None, final=False)
+    f3b = s1b.settle(D, lambda tk: {"date": D, "o": 99.0, "h": 100.6, "l": 97.2, "c": 97.4})
+    chk("a day that closes under the trail's level: the close judges - out at the level, stamped at the day's last minute (the study's same-day exit)", [(x.side, x.price, x.why, x.at) for x in f3b] == [("SELL", 98.0, "trail", lowday[-1]["at"])] and s1b.positions() == {}, str([(x.side, x.price, x.at) for x in f3b]))
     st = type("S", (), {"positions": {"T": type("P", (), {"entry": 100.0, "qty": 10})()}})()
     s2 = Sim.from_ledger(st, [{"ticker": "T", "side": "BUY", "type": "STP", "level": 100.0, "qty": 10, "why": "turn", "pct": None, "floor": None, "coid": "b_T_20260925_turn", "children": entry.children}],
                          minutes_of=lambda tk, t: have.get(tk, []), fills_today=[{"ticker": "T", "side": "BUY", "coid": "b_T_20260925_turn", "at": "20260928-09:31:00"}], t=D)
     f4 = s2.settle(D, lambda tk: None, final=False)
-    chk("a restart mid-session: rebuilt from the ledger (held 10 @ 100, bought today under the resting buy) the walk resumes after 09:31 and the entry's children guard the position - the trail sells on 09:33, once",
-        [(x.side, x.price, x.why, x.at) for x in f4] == [("SELL", 98.0, "trail", "20260928-09:33:00")], str([(x.side, x.price, x.at) for x in f4]))
+    chk("a restart mid-session: rebuilt from the ledger (held 10 @ 100, bought today at its level under the resting buy) the walk resumes after 09:31 with no stop live - the close will judge; nothing fills",
+        f4 == [] and s2.positions() == {"T": (10, 100.0)} and "T" in s2.judge, str([(x.side, x.price, x.at) for x in f4]))
     s3 = Sim(minutes_of=lambda tk, t: [m("09:30", 101.0, 101.5, 96.0, 101.2)]); s3.place("2026-09-25", [entry])
     f5 = s3.settle(D, lambda tk: None, final=False)
-    chk("a minute that opens through the level fills at its open; inside the entry minute the children are judged by its low when the fill was the open - the trail (98.98) sold on the same minute",
+    chk("the day opens through the level: bought at the open, the whole day came after it - the children guard from the first minute, judged by its low: the trail (98.98) sold on the same minute (the study's same-day exit at the open)",
         [(x.side, round(x.price, 2), x.why) for x in f5] == [("BUY", 101.0, "turn"), ("SELL", 98.98, "trail")], str([(x.side, x.price, x.why) for x in f5]))
     s4 = Sim(minutes_of=lambda tk, t: [m("09:30", 99.0, 99.8, 94.0, 94.5)]); s4.held["T"] = {"entry": 100.0, "qty": 10}
     s4.place("2026-09-25", [Order("T", "SELL", "TRAIL", 98.0, 10, "trail", pct=0.02), Order("T", "SELL", "STP", 95.0, 10, "turn-exit")])
@@ -358,7 +384,7 @@ def _selftest():
     chk("no minutes yet (pre-market): the intraday round fills nothing and keeps the set", f9 == [] and s7.resting() != [])
     sc = Sim(costs={"per_share": 0.005, "min": 1.0, "slip": 0.0}, minutes_of=lambda tk, t: day[:5]); sc.place("2026-09-25", [entry])
     fc = sc.settle(D, lambda tk: None, final=False)
-    chk("the book's costs ride on minute fills too: the commission on each", [round(x.fee, 2) for x in fc] == [1.0, 1.0], str([x.fee for x in fc]))
+    chk("the book's costs ride on minute fills too: the commission on the buy (the exit waits for the close under the study's entry-day rule)", [round(x.fee, 2) for x in fc] == [1.0], str([x.fee for x in fc]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

@@ -275,12 +275,41 @@ def to_dict(x):
     return asdict(x)
 
 
+def ibkr_rows(od):
+    """THE ROWS IBKR GETS FOR ONE ORDER (2026-09-29, one definition for the adapter, the reconcile and the pane's verdict). The parent as
+    the studied rule states it: a stop at a fixed price - a trail included, at the level the reader set at the close (IBKR's own trailing
+    order moved inside the day, which the study never did: 151.69 by the rule against 150.11 at IBKR on 09-28); a market-on-open as MKT
+    OPG; a market order as MKT DAY. Then its children, stops by parentId: a trail child at the parent's level less its distance, never
+    below its floor; a STP child at its level; a STP child with only a distance at its floor (none without one). `od` is an order dict
+    as the ledger's orders record holds it (to_dict). A row: coid, side, type (STP | MKT), level, qty, tif, parent, why."""
+    rows = []
+    typ = od.get("type"); lvl = od.get("level")
+    if typ in ("MOO", "MKT"):
+        rows.append({"coid": od["coid"], "side": od["side"], "type": "MKT", "level": None, "qty": int(od["qty"]), "tif": "OPG" if typ == "MOO" else "DAY", "parent": None, "why": od.get("why", "")})
+    else:
+        rows.append({"coid": od["coid"], "side": od["side"], "type": "STP", "level": round(float(lvl), 2), "qty": int(od["qty"]), "tif": "GTC", "parent": None, "why": od.get("why", "")})
+    for k, ch in enumerate(od.get("children") or []):
+        cl = None
+        if ch.get("type") == "TRAIL" and lvl is not None and ch.get("pct") is not None:
+            cl = float(lvl) * (1 - float(ch["pct"]))
+            if ch.get("floor") is not None:
+                cl = max(cl, float(ch["floor"]))
+        elif ch.get("type") == "STP" and ch.get("level") is not None:
+            cl = float(ch["level"])
+        elif ch.get("type") == "STP" and ch.get("pct") is not None and ch.get("floor") is not None:
+            cl = float(ch["floor"])
+        if cl is None:
+            continue
+        rows.append({"coid": "%s_c%d_%s" % (od["coid"], k, str(ch.get("why", "")).replace("-", "")), "side": "SELL", "type": "STP", "level": round(cl, 2), "qty": int(ch.get("qty", od["qty"])), "tif": "GTC", "parent": od["coid"], "why": str(ch.get("why", ""))})
+    return rows
+
+
 def _view_qty(view, ticker):
     p = (view.get("positions") or {}).get(ticker)
     return int(p.get("qty", 0)) if isinstance(p, dict) else int(p or 0)
 
 
-def broker_verdict(resting, held, view, cash=None, recorded=None):
+def broker_verdict(resting, held, view, cash=None, recorded=None, judged=()):
     """WHAT THE BOOK EXPECTS AGAINST WHAT THE BROKER SAYS (2026-09-26): for every order the ledger placed for the next bar (the
     parents and their children, by client id), the broker's word - resting with its status, filled (the quantity and average
     price on IBKR's order row, the time from its execution when listed), or MISSING; for every position at the broker, whether
@@ -309,11 +338,15 @@ def broker_verdict(resting, held, view, cash=None, recorded=None):
     lines = []
     for o in resting:
         coid = o.get("coid", "")
-        rows = [(coid, o)] + [("%s_c%d_%s" % (coid, k, str(c.get("why", "")).replace("-", "")), c) for k, c in enumerate(o.get("children") or [])]
+        rows = [(r["coid"], r) for r in ibkr_rows(o)]              # the rows IBKR holds for it (one definition, 2026-09-29)
         for cid, rec in rows:
             n0 = len(lines)
+            if rec["parent"] is not None and rec["parent"] in judged:   # THE ENTRY DAY READ (2026-09-29): the buy filled at its level, not the open - its children are off for the day, the close judges
+                lines.append({"coid": cid, "expected": "SELL %d STP @ %.2f (%s)" % (rec["qty"], rec["level"], rec["why"]), "ibkr": "off today - the buy filled at its level, the close judges (the study's rule)", "state": "judged",
+                              "ticker": o.get("ticker", ""), "side": "SELL", "why": rec["why"]})
+                continue
             level = rec.get("level")
-            expected = "%s %s %s%s%s" % (rec.get("side", ""), rec.get("qty", ""), rec.get("type", ""), (" @ %.2f" % level) if level is not None else (" %.2f%%" % (100 * rec["pct"]) if rec.get("pct") is not None else ""), (" (%s)" % rec.get("why", "")) if rec.get("why") else "")
+            expected = "%s %s %s%s%s" % (rec["side"], rec["qty"], rec["type"] + (" OPG" if rec.get("tif") == "OPG" else ""), (" @ %.2f" % level) if level is not None else "", (" (%s)" % rec["why"]) if rec.get("why") else "")
             at = by_coid.get(cid)
             f = [x for x in fills if x.get("coid") == cid and x.get("qty")]
             when = (" at " + f[-1].get("at", "")) if f else ""
@@ -355,7 +388,7 @@ def broker_verdict(resting, held, view, cash=None, recorded=None):
         if tk not in (view.get("positions") or {}):
             sold = traded.get((tk, "SELL"), 0)
             plines.append({"ticker": tk, "qty": q, "ibkr": ("sold today - the book records it at its cycle" if sold == q else "MISSING at IBKR"), "state": "filled" if sold == q else "missing"})
-    ok = all(l["state"] in ("filled", "resting", "spent") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
+    ok = all(l["state"] in ("filled", "resting", "spent", "judged") for l in lines) and all(l["state"] in ("held", "filled") for l in plines)
     equity_now = None
     if cash is not None:
         seen = {}                                                 # (ticker, side) -> dollars the ledger already holds for today
@@ -481,6 +514,16 @@ def _selftest():
     chk("a book that names costs hands them to its mirror; a sim book has no mirror; with_mirrors puts each mirror right after its book",
         mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
         and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
+    # THE ROWS IBKR GETS (2026-09-29)
+    rws = ibkr_rows({"coid": "p_SPHB_20260925_trail", "ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.2355, "pct": 0.0094, "qty": 657, "why": "trail", "children": []})
+    chk("a trail goes to IBKR as a STOP at the level the reader set at the close (2 dp), GTC - never a trailing order", rws == [{"coid": "p_SPHB_20260925_trail", "side": "SELL", "type": "STP", "level": 152.24, "qty": 657, "tif": "GTC", "parent": None, "why": "trail"}], str(rws))
+    rws = ibkr_rows(rest[0])
+    chk("a buy stop with its children: the parent, the trail child at the parent's level less its distance (150.72), the swing-end at its level - stops by parentId",
+        [(r["coid"], r["side"], r["type"], r["level"], r["parent"]) for r in rws] == [("p_SPHB_20260924_reentry", "BUY", "STP", 152.15, None), ("p_SPHB_20260924_reentry_c0_trail", "SELL", "STP", 150.72, "p_SPHB_20260924_reentry"), ("p_SPHB_20260924_reentry_c1_swingend", "SELL", "STP", 147.82, "p_SPHB_20260924_reentry")], str(rws))
+    rws = ibkr_rows({"coid": "p_T_20260928_follow", "ticker": "T", "side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "follow", "children": [{"side": "SELL", "type": "STP", "level": 98.5, "pct": None, "floor": None, "why": "trail", "qty": 10}]})
+    chk("a market-on-open follow buy is MKT OPG with its exits attached as stops at their levels", [(r["type"], r["tif"], r["level"], r["parent"]) for r in rws] == [("MKT", "OPG", None, None), ("STP", "GTC", 98.5, "p_T_20260928_follow")], str(rws))
+    vj = broker_verdict(rest, {}, {"orders": [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "status": "Filled", "filled": 657, "avg": 152.52}], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.52}}}, judged={"p_SPHB_20260924_reentry"})
+    chk("an entry judged (filled at its level, not the open): its children are OFF for the day, said so, and the book is fine without them at IBKR", [l["state"] for l in vj["orders"]] == ["filled", "judged", "judged"] and vj["ok"] and "the close judges" in vj["orders"][1]["ibkr"], str([(l["state"], l["ibkr"][:30]) for l in vj["orders"]]))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

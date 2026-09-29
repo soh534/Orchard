@@ -13,7 +13,8 @@ The account is the one the session sees (a paper account's number starts with DU
 What goes to IBKR each evening, per name (books.Order -> ibind.OrderRequest):
   a BUY STP at the level, GTC, with its children attached by parentId: a TRAIL (trailingType "%", the wiggle distance), a STP
   (the swing's own exit, or a floor), all SELL, all GTC - the children wake on the parent's fill and cancel each other
-  a held position's SELL TRAIL / STP, beside each other in one OCA group (isSingleGroup) - the first to fill cancels the other
+  a held position's exits - the trail as a STOP at the level the reader set at the close (2026-09-29: never IBKR's trailing order,
+  which moved inside the day) and the swing's own exit - beside each other in one OCA group (isSingleGroup) - the first to fill cancels the other
   a SELL MKT with tif OPG - the market-on-open exit
 Every order carries a client id (cOID) that names the book, the name, the date and the why (fields joined by "_", so a why with
 a hyphen survives: sphb_SPHB_20260923_reentry); the broker's own order ids are kept
@@ -38,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brokers.base import Broker
 from brokers import session as S
 from books import Fill, Order
+import books as B
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 import paths
@@ -182,33 +184,17 @@ class Ibkr(Broker):
             pass
 
     def _requests(self, od):
-        """One books.Order (with its children) -> [OrderRequest], the children after the parent with parentId = its cOID."""
+        """One books.Order -> [OrderRequest], from the one definition of the rows IBKR gets (books.ibkr_rows): the parent - a STOP at the
+        fixed price the reader set at the close (a trail included: IBKR's own trailing order moved inside the day, which the studied
+        rule never did), a market-on-open as MKT OPG, a market order as MKT DAY - then its children as stops by parentId."""
         from ibind import OrderRequest
         cid = self.conid(od.ticker); acct = self.account
         reqs = []
-        if od.type == "MOO":
-            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="MKT", acct_id=acct, tif="OPG", coid=od.coid))
-            return reqs
-        if od.type == "MKT":                                     # at market, now (the account layer's flatten, 2026-09-28): a day order, no children
-            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="MKT", acct_id=acct, tif="DAY", coid=od.coid))
-            return reqs
-        if od.type == "TRAIL":                                   # a held position's trail: IBKR's own trailing stop, starting at our level (auxPrice) and trailing the high by the percent from there
-            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="TRAIL", acct_id=acct, aux_price=round(od.level, 2), trailing_amt=round(100 * od.pct, 4), trailing_type="%", tif="GTC", coid=od.coid))
-        else:
-            reqs.append(OrderRequest(conid=cid, side=od.side, quantity=od.qty, order_type="STP", acct_id=acct, price=round(od.level, 2), tif="GTC", coid=od.coid))
-        for k, ch in enumerate(od.children or []):
-            ccoid = "%s_c%d_%s" % (od.coid, k, ch["why"].replace("-", ""))
-            if ch["type"] == "TRAIL":                            # IBKR: "Trailing stop orders can be attached to limit or stop-limit orders only" (paper account, 2026-09-25) - the entry day's protection is a STOP at the level less the trail distance (the model's fill x (1 - d) measured from the level: identical when the fill is the level, looser by the gap on a gap day); the next close replaces it with the native trail from the reader's level
-                lvl = od.level * (1 - ch["pct"])
-                if ch.get("floor") is not None:
-                    lvl = max(lvl, ch["floor"])
-                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(lvl, 2), tif="GTC", coid=ccoid, parent_id=od.coid))
-                continue
-            elif ch["type"] == "STP" and ch.get("level") is not None:
-                reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["level"], 2), tif="GTC", coid=ccoid, parent_id=od.coid))
-            elif ch["type"] == "STP" and ch.get("pct") is not None:                     # a fixed stop from the fill: IBKR has no "percent below my fill" order - it is placed at the fill by the next cycle; the floor, when given, rests now
-                if ch.get("floor") is not None:
-                    reqs.append(OrderRequest(conid=cid, side="SELL", quantity=ch.get("qty", od.qty), order_type="STP", acct_id=acct, price=round(ch["floor"], 2), tif="GTC", coid=ccoid, parent_id=od.coid))
+        for r in B.ibkr_rows(B.to_dict(od)):
+            if r["type"] == "MKT":
+                reqs.append(OrderRequest(conid=cid, side=r["side"], quantity=r["qty"], order_type="MKT", acct_id=acct, tif=r["tif"], coid=r["coid"], parent_id=r["parent"]))
+            else:
+                reqs.append(OrderRequest(conid=cid, side=r["side"], quantity=r["qty"], order_type="STP", acct_id=acct, price=r["level"], tif=r["tif"], coid=r["coid"], parent_id=r["parent"]))
         return reqs
 
     def place(self, t, orders):
@@ -512,7 +498,7 @@ def _selftest():
     n_before = len(fake.cancelled); fake.placed = []
     b.place("2026-09-24", held)
     chk("placing the next set first cancels the name's resting set (the three orders of the night before), then places the held position's two exits in one OCA group - the trail starting at its level",
-        len(fake.cancelled) - n_before == 3 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "TRAIL" and fake.placed[0].aux_price == 151.0 and fake.placed[1].price == 149.5,
+        len(fake.cancelled) - n_before == 3 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "STP" and fake.placed[0].price == 151.0 and fake.placed[1].price == 149.5,
         "cancelled %d, placed %d, single group %s" % (len(fake.cancelled) - n_before, len(fake.placed), [r.is_single_group for r in fake.placed]))
     moo = Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=657, why="swing-end", coid="sphb_SPHB_20260925_swingend")
     fake.placed = []; b.place("2026-09-25", [moo])
