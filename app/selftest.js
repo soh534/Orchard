@@ -37,6 +37,7 @@
   const rankStamp = a => { const b = $("rankBody"); return b ? b.getAttribute("data-" + a) : null; };   // List frame stamp: metric · asof · rows
   const visible = el => el && el.offsetParent != null;
   const range = () => $("stockRange").textContent;
+  const liveEdgeDate = () => (_shownBv && _shownBv.n && _shownBv.t === _shownStock && _shownBv.dateIndexOf(_shownBv.n - 1) == null) ? _shownBv.candles[_shownBv.n - 1].date : dates[liveEdge()];   // THE LIVE EDGE AS THE HEADER PRINTS IT (2026-09-29): today's forming bar when the shown series ends in one (the session open, its minutes landed), else the newest settled session
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
   const orderIs = () => $("cluOrder").value, setOrder = v => { $("cluOrder").value = v; $("cluOrder").dispatchEvent(new Event("input", { bubbles: true })); };   // cluster order: "tree" (the clustering's own order) | "alpha" (2026-09-05; replaced sort groups)
   const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
@@ -183,7 +184,7 @@
     click($("stepBack")); paint();
     const moved = range() !== before;
     click($("stepNow")); paint();
-    log(moved && range().includes(dates[dates.length - 1].slice(5)), "step ‹ then now", range());
+    log(moved && range().includes("→ " + liveEdgeDate()), "step ‹ then now", range());
   });
 
   // 6b — start jumps to the FIRST BAR OF DATA at the window's RIGHT edge (dataset-edge names, floor 0,
@@ -193,7 +194,7 @@
     const first = chartFloor(selectedTicker);   // the stock's FIRST BAR per the app's own law: the candle store's first candle (never INSTR's membership-masked series)
     const atStart = range().includes("→ " + dates[first]);   // the FIRST candle at the VERY RIGHT — no exceptions (dataset-edge names show pre-data emptiness to the left)
     key("End"); paint();
-    log(atStart && range().includes(dates[dates.length - 1].slice(5)), "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + dates[first] + ")");
+    log(atStart && range().includes("→ " + liveEdgeDate()), "start then End key", atStart ? range() : "start gave " + range().split(" ·")[0] + " (first bar " + dates[first] + ")");
   });
 
   // 6c — start must be a WALL: neither ◀ nor a real drag may scrub past the first bar of data
