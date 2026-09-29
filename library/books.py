@@ -233,7 +233,7 @@ class Halt(Exception):
     """The risk stage's refusal: the book stops, with the reason; its resting orders at the broker stay, nothing new goes out."""
 
 
-def risk(book, state, orders, marks):
+def risk(book, state, orders, marks, filled=()):
     """The veto layer over the whole book's orders for the next bar: long only (a sell must have its position, a buy must not);
     never more than `slots` positions; every buy paid from cash (no leverage); the quantities whole and positive. Returns the
     orders it lets through; raises Halt on a contradiction that means the state and the orders disagree."""
@@ -245,6 +245,8 @@ def risk(book, state, orders, marks):
     for od in orders:
         if od.qty <= 0 and od.type != "MOO":
             continue
+        if od.coid and od.coid in filled:                          # ALREADY FILLED (2026-09-29): the intent keeps a filled entry's row - its children hang on it - a fact, not a new order
+            out.append(od); continue
         if od.side == "SELL":
             if od.ticker not in held:
                 raise Halt("a sell for %s with no position" % od.ticker)
@@ -440,6 +442,12 @@ def _selftest():
         and allocation(beta, BookState(name="x", cash=100.0, positions={"A": Position("A", 100, 200.0, "d")}), "B", 40.0, marks) == 2)
     buy = Order("B", "BUY", "STP", 40.0, 93, "turn"); sell = Order("A", "SELL", "TRAIL", 240.0, 100, "trail")
     chk("risk lets a buy paid from cash and a sell of the whole position through", risk(beta, st, [buy, sell], marks) == [buy, sell])
+    stH = BookState(name="x", cash=1000.0, positions={"A": Position("A", 10, 50.0, "t")}); odH = Order("A", "BUY", "STP", 50.0, 10, "turn", coid="x_A_1_turn")
+    chk("a buy already filled (its id among the fills) passes through as a fact while the name is held - the intent keeps it for its children", risk(beta, stH, [odH], {"A": 50.0}, filled={"x_A_1_turn"}) == [odH])
+    try:
+        risk(beta, stH, [odH], {"A": 50.0}); chk("the same buy not among the fills is a buy while held: a halt", False)
+    except Halt as ex:
+        chk("the same buy not among the fills is a buy while held: a halt", "while it is held" in str(ex))
     halts = 0
     for bad_o in ([Order("Z", "SELL", "STP", 1.0, 5, "trail")], [Order("A", "BUY", "STP", 1.0, 5, "turn")], [Order("A", "SELL", "STP", 1.0, 50, "trail")], [Order("B", "BUY", "STP", 40.0, 5000, "turn")], [Order("B", "SHORT", "STP", 40.0, 5, "x")]):
         try:
