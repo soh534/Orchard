@@ -179,6 +179,7 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
     sgn = 1 if side > 0 else -1
     beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
     inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
+    out_next_open = False                                          # THE TRADABLE ENTRY DAY (2026-09-30, entry_day next-open): the level fill closed under its stop - sold at the next bar's open
     dist_at = (lambda i: (dist[i - 1] if i >= 1 else None)) if isinstance(dist, list) else (lambda i: dist)   # THE UNIT PLACED AT THE PREVIOUS CLOSE (2026-09-24, the Books foundation): the stop's distance on bar i is the unit as of bar i - 1 - what an order resting from that close can carry; the swing's threshold already reads it so (_sw.pivots)
     leg = [0] * N                                                  # THE LEG as known at the previous close: +1 from the bar after a low was confirmed, -1 after a high, 0 before the first pivot
     endl = [None] * N                                              # THE SWING'S END: the confirmation level of the pivot against the side, on the bar that confirmed it
@@ -244,6 +245,8 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 memo_lvl = base * (1 + sgn * sum(memo_legs) / len(memo_legs))
         if inpos:
             cands = []
+            if out_next_open:
+                cands.append((so, "stop")); out_next_open = False   # the sale deferred from the level-fill entry bar: at this bar's open, whatever else the bar does
             if kind == "time":
                 if bars and i - entry_i >= bars:
                     cands.append((p, "time"))                      # time: leaves at the close
@@ -358,7 +361,12 @@ def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fi
                 hit = entry_day(i, pe, lvl)
             ec = []                                                # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
             if lvl is not None and (hit if hit is not None else (beyond(x, lvl) if judge_low else beyond(p, lvl))):
-                ec.append((lvl, "stop"))
+                if not at_open and entry_day == "next-open":       # THE TRADABLE READINGS (2026-09-30): the close judged it - sold at the NEXT open (paper today) ...
+                    out_next_open = True
+                elif not at_open and entry_day == "close-price":   # ... or AT THE CLOSE (a market-on-close): the close's own price, not the stop's level the study booked
+                    ec.append((p, "stop"))
+                else:
+                    ec.append((lvl, "stop"))
             if re_pos and endl[i] is not None and (beyond(x, endl[i]) if judge_low else beyond(p, endl[i])):
                 ec.append((endl[i], "turn"))                       # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level
             if (memo_in or brk_in) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if judge_low else beyond(p, rule_fills[i])):
@@ -1516,6 +1524,13 @@ def _selftest():
     flU = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_unknown)[2]
     chk("the exact entry day through an oracle over the minutes: asked once for the level fill (bar 2, fill 100, stop 97); 'the dip came before the fill' holds, 'after' sells at the stop, unknown falls to the close (held)",
         askedO == [(2, 100.0, 97.0)] and [f[1] for f in flN] == ["in"] and [(f[1], round(f[2], 2)) for f in flY] == [("in", 100.0), ("out", 97.0)] and [f[1] for f in flU] == ["in"], str((askedO, flN, flY, flU)))
+    # THE TRADABLE READINGS (2026-09-30): the level fill's bar closes under the stop (96.5 < 97)
+    cl2 = [99.0, 99.0, 96.5, 96.0, 96.0, 96.0]; op2 = [99.0, 99.0, 98.0, 95.0, 96.0, 96.0]; hi2 = [99.5, 99.5, 102.0, 96.5, 96.5, 96.5]; lo2 = [98.5, 98.5, 96.0, 94.5, 95.5, 95.5]
+    fS = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2)[2]
+    fC = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2, entry_day="close-price")[2]
+    fO = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2, entry_day="next-open")[2]
+    chk("the same level fill on a bar that closes under the stop: the study books the sale at the stop's level 97 that bar; at-the-close books the close 96.5; next-open books the next bar's open 95.0 on the next bar",
+        [(f[0], f[1], round(f[2], 2)) for f in fS] == [(2, "in", 100.0), (2, "out", 97.0)] and [(f[0], f[1], round(f[2], 2)) for f in fC] == [(2, "in", 100.0), (2, "out", 96.5)] and [(f[0], f[1], round(f[2], 2)) for f in fO] == [(2, "in", 100.0), (3, "out", 95.0)], str((fS, fC, fO)))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
