@@ -198,7 +198,7 @@ def _books_view():
             peak = 0.0; dd = 0.0
             for _t, e in curve:
                 peak = max(peak, e); dd = max(dd, 1 - e / peak) if peak else dd
-            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
+            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk.rule), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2),
                         "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk)} for tk, p in st.positions.items()],
                         "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "pending": L.pending_commands(str(_books_root()), bk.name, recs),
@@ -233,7 +233,7 @@ def _books_view():
                         out[-1]["equity_now"] = round(st.cash + sum(p.qty * q[tk] for tk, p in st.positions.items()), 2)
                         out[-1]["marks_now"] = {tk: q[tk] for tk in st.positions}
         except Exception as ex:                          # ONE BOOK'S LEDGER, ONE BOOK'S TROUBLE (2026-09-28): a ledger that cannot be replayed is served as such, the other books as themselves - it blacked out the whole pane
-            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
+            out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk.rule), "list": bk.list, "slots": bk.slots, "capital": bk.capital, "repick": bk.repick, "costs": getattr(bk, "costs", None),
                         "status": "unreplayable", "reason": "the ledger cannot be replayed - %s: %s" % (type(ex).__name__, str(ex)[:300]), "positions": [], "fills": 0, "cash": None, "equity": None, "curve": [], "resting": [], "last_t": None})
             if bk.mode in ("ibkr-paper", "ibkr-live"):                # THE BROKER'S WORD STANDS WHATEVER THE LEDGER'S STATE: the account's positions, orders and fills for this book are facts the broker holds - the one thing to look at when the ledger cannot be replayed
                 try:
@@ -590,6 +590,12 @@ def _atomic_write(path, text):
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
+
+
+def _ec_words(rule):
+    """A book's rule in words (library/engine_chart.describe): what the Books pane says."""
+    import engine_chart
+    return engine_chart.describe(rule)
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def _no_dataset(self, e):
