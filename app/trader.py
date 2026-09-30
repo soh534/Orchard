@@ -777,7 +777,7 @@ def _selftest():
             op = (by_date[f["t"]], f["price"], f["qty"])
         else:
             trades.append((op[0], by_date[f["t"]], round(op[1], 6), round(f["price"], 6))); op = None
-    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in _rd.family("swturnwigtrailwigre", [2, 0.5], tape, entry_day=_rd.EXECUTABLE)["rects"] if x["why"] != "open" and x["a"] > 41]
+    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in _rd.family("swturnwigtrailwigre", [2, 0.5], tape)["rects"] if x["why"] != "open" and x["a"] > 41]
     chk("the trader's cycle, day by day through the ledger and the sim broker, gives the family's boxes exactly (%d trades)" % len(want), trades == want and len(want) >= 5,
         "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d" % len(trades))
     root3 = tempfile.mkdtemp(prefix="orchard-trader3-")
@@ -1084,7 +1084,7 @@ def _selftest():
     rootM = tempfile.mkdtemp(prefix="orchard-trader-")
     bpm = B.validate({"name": "mp", "rule": "swturnwigtrailwigre:2,0.5b", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     mm = B.mirror_of(bpm)
-    entryM = B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="mp.mirror_T_20260925_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}])
+    entryM = B.Order(ticker="T", side="BUY", type="MOO", level=None, qty=10, why="turn", coid="mp.mirror_T_20260925_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}])
     L.append(rootM, mm.name, {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(entryM)]})
     L.append(rootM, mm.name, {"t": "2026-09-25", "kind": "done"})
     DM = "2026-09-28"
@@ -1101,11 +1101,11 @@ def _selftest():
     saidM = []
     o1 = intraday([bpm, mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append, gw=False)
     recsM = L.read(rootM, mm.name)
-    chk("the mirror settles in the intraday round without a session (the paper book waits): the buy that the minutes reached enters its ledger, stamped with the minute, the snapshot written; the paper book untouched",
-        o1 == {mm.name: 1} and [(r["side"], r["price"], r["at"]) for r in recsM if r["kind"] == "fill"] == [("BUY", 100.0, "20260928-09:31:00")] and (Path(rootM) / mm.name / "state.json").exists() and not L.read(rootM, bpm.name), str((o1, saidM[-2:])))
+    chk("the mirror settles in the intraday round without a session (the paper book waits): the market-on-open fills on the first minute, enters its ledger stamped with the minute, the snapshot written; the paper book untouched",
+        o1 == {mm.name: 1} and [(r["side"], r["price"], r["at"]) for r in recsM if r["kind"] == "fill"] == [("BUY", 99.0, "20260928-09:30:00")] and (Path(rootM) / mm.name / "state.json").exists() and not L.read(rootM, bpm.name), str((o1, saidM[-2:])))
     cutM[0] = 5
     o2 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
-    chk("two minutes later: the dip under the trail's level enters nothing - the buy was at its level, not the open, so the close judges it (the study's rule); the ledger holds the buy alone", o2 == {mm.name: 0} and [(r["side"], r["price"], r["why"]) for r in L.read(rootM, mm.name) if r["kind"] == "fill"] == [("BUY", 100.0, "turn")], str(o2))
+    chk("two minutes later: 09:33's dip to 97.5 stays above the guard from the fill (99 x 0.98 = 97.02) - nothing enters; the ledger holds the buy alone", o2 == {mm.name: 0} and [(r["side"], r["price"], r["why"]) for r in L.read(rootM, mm.name) if r["kind"] == "fill"] == [("BUY", 99.0, "turn")], str(o2))
     o3 = intraday([mm], {}, rootM, t=DM, broker_of=boM, log=saidM.append)
     chk("the same minutes again: nothing new", o3 == {mm.name: 0})
     brokersM.clear()                                                   # a restart mid-session: the sim rebuilt from the ledger resumes after the last fill recorded today

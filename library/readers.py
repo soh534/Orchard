@@ -13,6 +13,7 @@ Decision layer, pure: (bars, a name, its params) -> positions, fills, orders. No
 import math
 
 import swings as _sw
+import position as _pos
 
 
 ENTRIES = ("swbreak", "swturn")                    # the readers of the swings
@@ -144,290 +145,6 @@ def trail_state(highs, los, closes, thr):
     return {"sig": out, "stop": stopA}
 
 
-def apply_stop(raw, closes, kind, dist, sw, bars, opens=None, lows=None, rule_fills=None, side=1, highs=None, gated=None, reenter=False, small_leg=None, after_loss=False, events_break=False, refused=None, real=None, memo=False, memo_ref=None, tail=None, entry_day="close"):
-    """A STOP over an entry rule's state, as a RESTING ORDER, for ONE SIDE of the book (side +1 = the long
-    taken while the state is +1, side -1 = the short while it is -1; the bidirectional reader). The stop is LIVE FROM
-    THE FILL (the bracket goes in with the entry): placed from the entry fill - trailing = the running HIGH
-    since the fill (the running low for a short) less / plus the distance, as IBKR's trailing stop trails (
-    on the entry bar only the close is surely after a level fill, the bar's extreme after an open fill), fixed = the fill less / plus the distance,
-    swing = the last confirmed swing low (long) / high (short) - and judged on the ENTRY BAR itself as far as a daily bar can
-    order it: an entry at the open leaves the whole bar after it, so the bar's low (high) decides; an entry at a level inside
-    the bar is judged by the CLOSE, the last print; a low beyond the stop with the close back above it is left to the next bar.
-    From the next bar on: the level in force during a bar is set by the bars before it; it fills at the level when the low
-    (high) touches it, at the open when the bar opens through it. The rule's own exit is a resting order too (rule_fills); when
-    both would fill on one bar the one reached FIRST fills - the higher for a long (the way down), the lower for a short (the
-    way up); at one price the rule's own exit is the one named. The time stop leaves at the close of its bar. Having left early,
-    the position stays flat until the rule's next fill on this side. Returns (the POSITION per bar: side while in at the close,
-    0 otherwise; the level per bar; the FILLS in time order: [(bar, "in" | "out", price, why)], why = "entry" | "re-entry" (an
-    "in": what opened it) | "signal" (the rule's own exit) | "stop" | "time" | "turn"; the resting RE-ENTRY level per bar while one waits). RE-ENTRY (
-    `reenter`): a stop-out leaves a resting entry at the stop-out price, in force from the next bar - the price coming back
-    through it fills it (at the level, at the open through it), the stop restarts from that fill; the rule's next fill cancels
-    it and the reader waits for a turn entry again. THE LEG RULE: the re-entry lives only while the swing's leg, as known at the previous close (the last
-    pivot confirmed before the bar: a low = up, a high = down), runs with the side - against it the resting entry is cancelled
-    and none is placed. THE RE-ENTERED POSITION LEAVES WITH ITS SWING: a position a
-    re-entry opened rests a sell at the confirmation level of the running high (a buy at the running low's, for a short) beside
-    its stop; the bar that confirms the swing's end fills it there (at the open through it), the one reached first of the two
-    fills; a position still held after the leg turned leaves at the next open. Its fill is why = "turn". AFTER A LOSS, ENTER
-    ONLY ON A BREAK (`after_loss`): once a trade on this side has not paid (break-even counts), the side's
-    next entry must be a BREAK - through the last confirmed swing high (low, for a short) as known at the previous close. A rule
-    entry whose fill already sits beyond that level passes; otherwise it is refused (recorded in `refused`) and an order rests at
-    the level, re-placed as it moves, until the rule's next fill; a losing stop-out rests that break order instead of a
-    re-entry at the stop-out price. A winning trade returns the side to normal. `events_break`: the rule's entries are breaks
-    already (the break reader), so only the re-entry changes. A break entry's fill is why = "break"."""
-    N = len(closes); pos = [0] * N; stopA = [None] * N; fl = []; restA = [None] * N; rest = None
-    rule_fills = rule_fills or {}; gated = gated or set()
-    sgn = 1 if side > 0 else -1
-    beyond = (lambda v, L: v <= L) if sgn > 0 else (lambda v, L: v >= L)
-    inpos, entry_i, best, lvl, fixed_lvl = False, None, None, None, None
-    in_next_open_done = None                                       # the bar a deferred entry landed on (under -all it is not deferred again)
-    in_next_open = None                                            # ENTRY-NEXT-OPEN (2026-09-30): a level fill deferred to the next bar's open - holds the entry's name until then
-    out_next_open = None                                           # THE TRADABLE ENTRY DAY (2026-09-30, entry_day next-open): the level fill's bar closed beyond an exit - sold at the next bar's open; holds the exit's name until then
-    dist_at = (lambda i: (dist[i - 1] if i >= 1 else None)) if isinstance(dist, list) else (lambda i: dist)   # THE UNIT PLACED AT THE PREVIOUS CLOSE (2026-09-24, the Books foundation): the stop's distance on bar i is the unit as of bar i - 1 - what an order resting from that close can carry; the swing's threshold already reads it so (_sw.pivots)
-    leg = [0] * N                                                  # THE LEG as known at the previous close: +1 from the bar after a low was confirmed, -1 after a high, 0 before the first pivot
-    endl = [None] * N                                              # THE SWING'S END: the confirmation level of the pivot against the side, on the bar that confirmed it
-    for v in (sw["piv"] if sw else []):
-        for j in range(v["conf"] + 1, N):
-            leg[j] = -1 if v["hi"] else 1
-        if (v["hi"] and sgn > 0) or (not v["hi"] and sgn < 0):
-            endl[v["conf"]] = v["lvl"]
-    re_pos = False                                                 # the open position was opened by a re-entry
-    floor = None; prev_buy = None
-    fl_ = lambda v: v if (floor is None or v is None) else (max(v, floor) if sgn > 0 else min(v, floor))
-    entry_px = None; lost = False; armed = False                   # AFTER A LOSS: the last trade's result on this side; a break order pending
-    memo_on = False; memo_legs = []; memo_lvl = None
-    leg_end = {}                                                   # bar -> (the length of the leg WITH the side that a pivot confirmed on that bar - a high's up-leg for a long, from the low pivot before it - as a fraction of its start; whether a PLAIN TURN would have paid on it: in at the low's confirmation fill, out at the high's)
-    run = (sw.get("run") if sw else None) or []
-    if sw and memo:
-        pv = sorted(sw["piv"], key=lambda v: v["conf"])
-        for k_, v in enumerate(pv):
-            if (v["hi"] and sgn > 0) or (not v["hi"] and sgn < 0):
-                prev_ = next((u for u in reversed(pv[:k_]) if u["hi"] != v["hi"]), None)
-                if prev_ is not None and prev_["px"]:
-                    fin, fout = rule_fills.get(prev_["conf"]), rule_fills.get(v["conf"])
-                    paid = (fin is not None and fout is not None and (fout - fin) * sgn > 0)
-                    leg_end[v["conf"]] = (abs(v["px"] / prev_["px"] - 1), paid)
-    def blevel(i):                                                 # the break level in force on bar i: the last confirmed swing high (low) as known at the previous close
-        return ((sw["ph"][i - 1] if sgn > 0 else sw["pl"][i - 1]) if (sw and i >= 1) else None)
-    def turn_exit(i, o):                                           # the re-entered position's exit on bar i: (price, "turn") or None
-        if not re_pos:
-            return None
-        if leg[i] != sgn:
-            return (o, "turn")                                     # the swing ended before this bar - out at the open
-        if endl[i] is not None:
-            return ((o if beyond(o, endl[i]) else endl[i]), "turn")   # the confirming bar: at the level, at the open through it
-        return None
-    for i in range(N):
-        if i & 2047 == 0:
-            _sw.tick(i, N)
-        p = closes[i]; r = raw[i]
-        if rest is not None and leg[i] != sgn:
-            rest = None                                            # THE LEG RULE: the swing runs against the side - the resting re-entry is cancelled
-        if in_next_open == "re-entry" and leg[i] != sgn:
-            in_next_open = None                                    # THE LEG RULE reaches a re-entry deferred to this open too (2026-09-30): the bar that reached its level turned the swing - no re-entry
-        if rest is not None and small_leg is not None and small_leg[i] != sgn:
-            rest = None
-        if p is None:
-            pos[i] = side if inpos else 0
-            continue
-        o = opens[i] if opens is not None and opens[i] is not None else p
-        x = (lows[i] if lows is not None and lows[i] is not None else p) if sgn > 0 else (highs[i] if highs is not None and highs[i] is not None else p)   # the adverse extreme of the bar
-        fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)   # the favourable extreme of the bar
-        so, sx, sfav = o, x, fav
-        if real is not None:
-            ro, rh, rl = real[0][i], real[1][i], real[2][i]
-            so = ro if ro is not None else o
-            sx = ((rl if rl is not None else x) if sgn > 0 else (rh if rh is not None else x))
-            sfav = ((rh if rh is not None else fav) if sgn > 0 else (rl if rl is not None else fav))
-        rest_live, armed_live = rest, armed                        # THE ORDERS ON THE BOOK DURING THIS BAR: placed by the previous close; a turn this bar's close confirms cancels them AFTER the bar (an order the bar reached has filled), and the reader waits for a turn entry again
-        if i in rule_fills:
-            rest = None                                            # the re-entry: the rule's fill cancels it (the leg rule has, from the next bar, anyway); THE BREAK ORDER IS NOT CANCELLED BY A TURN - it rests from the loss until an entry
-        memo_judged = False                                        # the leg's verdict is given once per bar, after the bar's fills (a resting order fills at the open before anything the close reveals)
-        memo_lvl = None
-        if memo_on and memo_legs and i >= 1 and i - 1 < len(run):  # the memo level on this bar: the running low (high, for a short) as of the previous close, plus the losing legs' average - it moves down with every lower low, and stays from a confirmed low until the leg turns
-            base = run[i - 1][2] if sgn > 0 else run[i - 1][1]
-            if base is not None:
-                memo_lvl = base * (1 + sgn * sum(memo_legs) / len(memo_legs))
-        if inpos:
-            cands = []
-            deferred, out_next_open = out_next_open, None
-            if deferred:
-                cands.append((so, deferred))                       # the sale deferred from the level-fill entry bar: at this bar's open, whatever else the bar does
-            if kind == "time":
-                if bars and i - entry_i >= bars:
-                    cands.append((p, "time"))                      # time: leaves at the close
-            elif lvl is not None:
-                stopA[i] = lvl                                     # the level in force during this bar
-                if beyond(so, lvl):
-                    cands.append((so, "stop"))                     # opened through the stop: filled at the open
-                elif beyond(sx, lvl):
-                    cands.append((lvl, "stop"))                    # traded at the stop: filled at the level
-            if r != side:
-                cands.append((rule_fills.get(i, p), "signal"))     # the rule's own exit, at its resting level (or the close for a rule without one)
-            te = turn_exit(i, o)
-            if te is not None:
-                cands.append(te)                                   # THE SWING'S END: the re-entered position leaves with its swing
-            if cands:
-                px = max(cd[0] for cd in cands) if sgn > 0 else min(cd[0] for cd in cands)   # the level reached first: the higher on the way down, the lower on the way up
-                why = "signal" if (px, "signal") in cands else next(cd[1] for cd in cands if cd[0] == px)
-                if real is not None and any(cd[1] == "stop" for cd in cands):   # in the closes view every other exit is decided AT THE CLOSE; a stop that triggers during the day came first
-                    px, why = next(cd for cd in cands if cd[1] == "stop")
-                if deferred:
-                    px, why = so, deferred                         # THE DEFERRED SALE IS THE OPEN'S (2026-09-30): decided at yesterday's close, it is the first print of the bar - a level above the open was never reached before it
-                inpos = False; fl.append((i, "out", px, why)); pos[i] = 0
-                lost = (px - entry_px) * sgn <= 0                  # the trade's result: a trade that did not pay counts as a loss
-                if memo:
-                    memo_judged = True
-                    if i in leg_end:                               # the trade's leg completed with its exit (a turn exit): a losing LEG joins the memo and keeps it on, a paying leg closes it - whatever this trade's own result (a memo entry can lose on a paying leg by entering late: not evidence)
-                        if leg_end[i][1]:
-                            memo_on, memo_legs = False, []
-                        else:
-                            memo_on = True; memo_legs.append(leg_end[i][0])
-                    elif lost:                                     # a stop-out before the leg ended: the memo opens (or stays), and the leg is judged when its end confirms
-                        memo_on = True
-                    else:
-                        memo_on, memo_legs = False, []
-                if after_loss and lost:
-                    armed = True                                   # AFTER A LOSS (any exit): the break order rests at the last confirmed high from the next bar until an entry; no re-entry at the stop-out price - only a break gets back in
-                if reenter and why == "stop" and not (memo and lost) and not (after_loss and lost):   # under the memo a losing stop-out rests nothing: the memo level is the only way back in
-                    prev_buy = entry_px if lost else None
-                    rest = (max(px, entry_px) if sgn > 0 else min(px, entry_px))
-                if not (why != "time" and opens is not None and opens[i] is not None and abs(px - opens[i]) < 1e-12):
-                    continue                                       # an exit inside the bar or at its close: nothing else fills today
-                inpos = False                                      # AN EXIT AT THE OPEN LEAVES THE WHOLE BAR TO THE RESTING ORDERS (found on AAPL 2018-10-24 once re-entries could fill on a turn's bar: the re-entered position left at the open the up-turn's own buy filled at - the same price, the same moment - and the buy was skipped): fall through to the entry section, whose orders are the ones placed by the previous close
-            if inpos:                                           # the position held through the bar (an exit at the open fell through, and reaches the entry section below)
-                ext = sfav if real is not None else ((highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p))
-                if (ext > best) if sgn > 0 else (ext < best):
-                    best = ext
-                if kind == "trail":
-                    d = dist_at(i); lvl = best * (1 - sgn * d) if d is not None else lvl
-                elif kind == "fixed":
-                    lvl = fixed_lvl
-                elif kind == "swing":
-                    lvl = sw["pl"][i] if sgn > 0 else sw["ph"][i]
-                lvl = fl_(lvl)
-                pos[i] = side
-                continue
-        pe = None; re_pos = False; brk_in = False; memo_in = False
-        if in_next_open is not None and not inpos:                 # ENTRY-NEXT-OPEN: the buy deferred from a level fill - at this bar's open, an open fill (the stop live from it)
-            pe = o; re_pos = in_next_open == "re-entry"; brk_in = in_next_open == "break"; memo_in = in_next_open == "memo"
-            if re_pos:
-                rest = None
-            in_next_open = None; in_next_open_done = i
-        elif memo_on and memo_lvl is not None:                     # THE MEMO LEVEL rests from the previous close: filled at it, or at the open through it
-            restA[i] = memo_lvl
-            if (o >= memo_lvl) if sgn > 0 else (o <= memo_lvl):
-                pe = o
-            elif (fav >= memo_lvl) if sgn > 0 else (fav <= memo_lvl):
-                pe = memo_lvl
-            if pe is not None:
-                memo_in = True
-        if memo_on and i in rule_fills and r == side and pe is None:   # under the memo a turn is not bought: the entry waits at the level (hollow mark, stem to it)
-            if memo_ref is not None:
-                memo_ref.append((i, memo_lvl, side))
-        elif pe is None and i in rule_fills and r == side and i not in gated:       # the rule's fill on this side: a fresh entry at it (unless a gate refused it); the stop is placed from it and is LIVE FROM THE FILL
-            bl = blevel(i)
-            if after_loss and lost and not events_break and not (bl is not None and ((rule_fills[i] >= bl) if sgn > 0 else (rule_fills[i] <= bl))):
-                armed = True                                       # AFTER A LOSS: a turn is not enough - the entry waits for the break
-                if refused is not None:
-                    refused.append((i, bl, side))
-                if armed_live and bl is not None:
-                    restA[i] = bl                                  # the break order was on the book during this bar
-                    if (fav >= bl) if sgn > 0 else (fav <= bl):
-                        pe = bl; armed = False; brk_in = True      # the refused turn's own bar ran on to the break level: the order resting there filled, on this bar
-            elif armed_live and bl is not None:
-                restA[i] = bl; pe = o if ((o >= bl) if sgn > 0 else (o <= bl)) else bl; armed = False; brk_in = True   # the turn's fill passes the break level, so the break order - resting below it - was reached first (at the open when the open is through both)
-            else:
-                pe = rule_fills[i]
-        elif pe is None and armed_live:                            # THE BREAK ORDER: at the last confirmed high (low) known at the previous close, filled when the bar goes through it - whatever the close then confirms
-            bl = blevel(i)
-            if bl is not None:
-                restA[i] = bl
-                if (o >= bl) if sgn > 0 else (o <= bl):
-                    pe = o
-                elif (fav >= bl) if sgn > 0 else (fav <= bl):
-                    pe = bl
-                if pe is not None:
-                    armed = False; brk_in = True
-        elif pe is None and rest_live is not None:                 # RE-ENTRY: the resting entry at the stop-out price, filled when the bar comes back through it - whatever the close then confirms
-            restA[i] = rest_live
-            if (o >= rest_live) if sgn > 0 else (o <= rest_live):
-                pe = o                                             # opened through it: filled at the open
-            elif (fav >= rest_live) if sgn > 0 else (fav <= rest_live):
-                pe = rest_live                                     # reached inside the bar: filled at the level
-            if pe is not None:
-                rest = None; re_pos = True
-        if pe is not None and ((abs(pe - o) >= 1e-12 and entry_day in ("open-only", "entry-next-open")) or (entry_day == "entry-next-open-all" and in_next_open_done != i)):   # A LEVEL FILL under the open readings (2026-09-30): not taken, or taken at the next open; under -all a gap-open fill is deferred too (every entry a market-on-open the morning after the level was reached)
-            if entry_day in ("entry-next-open", "entry-next-open-all"):
-                in_next_open = "re-entry" if re_pos else "break" if brk_in else "memo" if memo_in else "entry"
-            pe = None; re_pos = False; brk_in = False; memo_in = False
-        if pe is not None:
-            floor = prev_buy if re_pos else None                   # only a re-entry after a LOSS carries the floor; a fresh entry has none
-            armed = False                                          # an entry of any kind consumes the pending break order
-            inpos, entry_i, best, entry_px = True, i, pe, pe
-            fl.append((i, "in", pe, "re-entry" if re_pos else "break" if brk_in else "memo" if memo_in else "entry"))   # the fill says what opened it: the rule, the resting re-entry, the break after a loss, or the memo level
-            d0 = dist_at(i) if kind in ("trail", "fixed") else None
-            lvl = (pe * (1 - sgn * d0) if d0 is not None else None) if kind in ("trail", "fixed") else (sw["pl"][i] if sgn > 0 else sw["ph"][i]) if kind == "swing" else None
-            lvl = fl_(lvl)
-            fixed_lvl = lvl if kind == "fixed" else None
-            stopA[i] = lvl
-            at_open = abs(pe - o) < 1e-12
-            judge_low = at_open or entry_day == "low"              # WITHOUT THE BEND (2026-09-30): entry_day "low" judges a level fill by the bar's low too - the pessimistic bound of the stop live from the fill; "close" is the study's convention
-            hit = None                                             # THE EXACT ENTRY DAY: a callable entry_day is an oracle over the day's minutes - was the stop touched after the fill? True / False / None (unknown: the close judges)
-            if not at_open and callable(entry_day) and lvl is not None:
-                hit = entry_day(i, pe, lvl)
-            ec = []                                                # THE ENTRY BAR: an open fill leaves the whole bar after it (the extreme decides); a level fill is judged by the close, the last print
-            if lvl is not None and (hit if hit is not None else (beyond(x, lvl) if judge_low else beyond(p, lvl))):
-                ec.append(((so if (at_open and beyond(so, lvl)) else lvl), "stop"))   # the level - or the open when the bar opened through it (a re-entry's floor above a gap-down landing, 2026-09-30)
-            if re_pos and endl[i] is not None and (beyond(x, endl[i]) if judge_low else beyond(p, endl[i])):
-                ec.append(((so if (at_open and beyond(so, endl[i])) else endl[i]), "turn"))   # the re-entry filled on the very bar that ended its swing (CVNA 2023-12-26): out at the confirmation level - or at the open when the bar opened through it (2026-09-30)
-            if (memo_in or brk_in or in_next_open_done == i) and r != side and i in rule_fills and (beyond(x, rule_fills[i]) if judge_low else beyond(p, rule_fills[i])):   # ... or a deferred entry landing on the very bar that confirmed the turn against it (2026-09-30)
-                ec.append((rule_fills[i], "signal"))               # the memo level or the break order filled on the very bar that confirmed the turn against the side (AAPL 2020-03-03): the turn's resting sell takes it out the same day
-            if ec and not at_open and entry_day in ("next-open", "close-price"):   # THE TRADABLE READINGS (2026-09-30): the CLOSE judged a level fill, so the sale is priced where a price still existed - EVERY exit of that bar (the stop, the swing's end, the signal), not the stop alone: their levels were passed before the close said so
-                why_ = (max(ec) if sgn > 0 else min(ec))[1]        # the exit the bar names: the one reached first
-                if entry_day == "close-price":
-                    ec = [(p, why_)]                               # at the close's own price (a market-on-close)
-                else:
-                    ec = []; out_next_open = why_                  # at the next bar's open (paper today)
-            if ec:
-                px, why = max(ec) if sgn > 0 else min(ec)          # the one reached first: the higher for a long
-                inpos = False; fl.append((i, "out", px, why))
-                lost = (px - entry_px) * sgn <= 0
-                if memo:
-                    memo_judged = True
-                    if i in leg_end:
-                        if leg_end[i][1]:
-                            memo_on, memo_legs = False, []
-                        else:
-                            memo_on = True; memo_legs.append(leg_end[i][0])
-                    elif lost:
-                        memo_on = True
-                    else:
-                        memo_on, memo_legs = False, []
-                if after_loss and lost:
-                    armed = True
-                if reenter and why == "stop" and not (memo and lost) and not (after_loss and lost):
-                    prev_buy = pe if lost else None
-                    rest = (max(lvl, pe) if sgn > 0 else min(lvl, pe))   # a same-day stop-out rests its re-entry too, at the stricter of the fill and the stop
-            if inpos and kind == "trail":                          # the trail after the entry bar: from the bar's extreme when the fill was the open (the whole bar after it), else from the close (the one print surely after the fill)
-                fav = (highs[i] if (highs is not None and highs[i] is not None) else p) if sgn > 0 else (lows[i] if (lows is not None and lows[i] is not None) else p)
-                ext = (fav if at_open else p) if lvl is not None else p
-                if (ext > best) if sgn > 0 else (ext < best):
-                    best = ext
-                d0 = dist_at(i)
-                lvl = fl_(best * (1 - sgn * d0) if d0 is not None else lvl)
-        if memo and memo_on and not inpos and i in leg_end and not memo_judged:
-            if leg_end[i][1]:
-                memo_on, memo_legs = False, []
-            else:
-                memo_legs.append(leg_end[i][0])
-        pos[i] = side if inpos else 0
-    if tail is not None:                                           # THE STATE AT THE LAST CLOSE (the Books foundation, 2026-09-24): what orders_after reads to place the next bar's orders
-        piv_ = sw["piv"] if sw else []
-        tail.append({"inpos": inpos, "entry_px": entry_px, "best": best, "lvl": lvl, "stop": kind or "", "dist": dist_at(N), "rest": rest, "re_pos": re_pos, "floor": floor,
-                     "prev_buy": prev_buy, "armed": armed, "leg_next": ((-1 if piv_[-1]["hi"] else 1) if piv_ else 0), "in_next_open": in_next_open})
-    return pos, stopA, fl, restA
-
-
 def sit_out(results):
     """SIT OUT AFTER A LOSS: over a reader's trades in time order (each one's result, > 0 = it paid),
     which are TAKEN. After a taken trade that did not pay the reader watches; a watched trade is not taken; the first watched
@@ -438,25 +155,6 @@ def sit_out(results):
         out.append(not watching)
         watching = not (r is not None and r > 0)                 # after a taken loss: watch; after a watched loss: keep watching; after any winner: back in
     return out
-
-
-def position(raw, rfills, side, gated=None):
-    """The POSITION a reader holds from its state and its fills, with no stop: side +1 = long while the state is +1, -1 = short
-    while it is -1, 0 = both (the state itself, a stop-and-reverse at every fill). Flat until the first fill. A bar in `gated`
-    (an entry a gate refused) leaves the position flat: the rule's exit still happens there, no entry does. Returns
-    (pos, the fills in time order [(bar, "in" | "out", price, why)])."""
-    N = len(raw); pos = [0] * N; fl = []; cur = 0; gated = gated or set()
-    for i in range(N):
-        if i in rfills:
-            want = raw[i] if (side == 0 or raw[i] == side) else 0
-            new = (cur if want == cur else 0) if i in gated else want   # a refused event in the direction ALREADY HELD changes nothing (the break reader emits successive same-direction events); a refused event the other way still closes the position, it only opens none
-            if cur != 0 and new != cur:
-                fl.append((i, "out", rfills[i], "signal"))
-            if new != 0 and new != cur:
-                fl.append((i, "in", rfills[i], "entry"))
-            cur = new
-        pos[i] = cur
-    return pos, fl
 
 
 def trend_gate(raw, rfills, sw, sides):
@@ -734,16 +432,14 @@ def rects_metrics(cl, fills, sideOf=None):
     return rects
 
 
-def orders_after(name, ps, cands, state=None, entry_day=None):
-    """THE ALPHA'S ORDERS (2026-09-24, the Books foundation; the field's word for the stage): the resting orders for the bar AFTER the
-    last one given, from the reader's state at that close - what the trader places overnight, what the chart draws as its resting
-    levels, what the sim fills. v1 speaks the flagship family only: swing turn, long, a unit, an optional trailing or fixed stop,
-    re-entry; every other token is refused (no silent fallback). An order: {"side": BUY | SELL, "type": STP | TRAIL | MOO, "level":
-    the price (STP: the stop price; TRAIL: the level in force from this close; a child's None = from its parent's fill), "pct": the
+def orders_after(name, ps, cands, state=None):
+    """THE ALPHA'S ORDERS (2026-09-24, the Books foundation): the rows resting on the book during the candle AFTER the last one given -
+    position.orders on the reader's state at that close, the same function the chart's fold placed every candle from, so what the
+    trader places, what the chart draws and what the sim fills are one thing by construction. v1 speaks the flagship family only:
+    swing turn, long, a unit, an optional trailing or fixed stop, re-entry; every other token is refused (no silent fallback). A row:
+    {"side": BUY | SELL, "type": STP | TRAIL | MOO | MOC, "level": the price (a child's None = from its parent's fill), "pct": the
     distance as a fraction of price (TRAIL / a fixed child), "floor": a price the stop never sits below (a re-entry after a loss),
-    "why": turn | re-entry | trail | fixed | turn-exit | swing-end, "children": the orders attached to a BUY, live from its fill}.
-    A held position carries its stop and the swing's own exit (the running high's confirmation level) - one cancels the other; a
-    re-entered position whose swing turned down at this close leaves at the open (MOO) and the next turn's buy rests beside it."""
+    "why": turn | re-entry | trail | fixed | turn-exit | swing-end, "children": the orders attached to a BUY, live from its fill}."""
     q = parse(name)
     if q["entry"] != "swturn" or q["side"] not in ("", "long") or q["basis"] == "cl" or q["late"] or q["stop"] not in ("", "trail", "fixed") or any(q[t] for t in ("alb", "sit", "memo", "rng", "bb", "trend", "sme", "smr")):
         raise ValueError("orders_after: v1 speaks the flagship family only (swing turn, long, a unit, a trailing or fixed stop, re-entry): %r" % name)
@@ -752,140 +448,26 @@ def orders_after(name, ps, cands, state=None, entry_day=None):
     if not cands:
         return []
     tail = []
-    reading = EXECUTABLE if entry_day is None else entry_day        # THE ONE READING (2026-09-30): the model the book follows is the chart's; a study may name another
-    fam = family(name, ps, cands, tail=tail, entry_day=reading)
-    T = tail[0]; run = (T.get("sw") or {}).get("run") or []
+    family(name, ps, cands, tail=tail)
+    T = tail[0]
     if state is not None:                                                    # THE MODEL'S POSITION AT THIS CLOSE (2026-09-29): what the paper book must hold too - it follows at the next open where reality parted
-        state.append({"inpos": bool(T.get("inpos")), "re_pos": bool(T.get("re_pos"))})
-    if not run:
-        return []
-    d, hiP, loP = run[-1]
-    t = fam["meta"].get("thrLast")
-    if t is None:
-        t = float(ps[0]) / 100.0
-    dist = T["dist"]; stop = T["stop"]
-    def children(floor):
-        ch = []
-        if stop == "trail" and dist is not None:
-            ch.append({"side": "SELL", "type": "TRAIL", "level": None, "pct": dist, "floor": floor, "why": "trail"})
-        elif stop == "fixed" and dist is not None:
-            ch.append({"side": "SELL", "type": "STP", "level": None, "pct": dist, "floor": floor, "why": "fixed"})
-        return ch
-    out = []
-    leaving = T["inpos"] and T["re_pos"] and T["leg_next"] == -1     # the re-entered position held past its swing's end: out at the open
-    if T["inpos"]:
-        if stop in ("trail", "fixed") and T["lvl"] is not None:
-            out.append({"side": "SELL", "type": "TRAIL" if stop == "trail" else "STP", "level": T["lvl"], "pct": dist if stop == "trail" else None, "floor": T["floor"], "why": stop})
-        if leaving:
-            out.append({"side": "SELL", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "swing-end"})
-        elif d >= 0 and hiP is not None:
-            out.append({"side": "SELL", "type": "STP", "level": hiP * (1 - t), "pct": None, "floor": None, "why": "turn-exit"})
-    if reading == "entry-next-open-all" and stop in ("trail", "fixed"):
-        kind = T.get("in_next_open")
-        if kind == "re-entry" and T["leg_next"] != 1:
-            kind = None                                            # THE LEG RULE: the swing turned on the bar that reached the re-entry's level - no market-on-open for it
-        if kind and not T["inpos"]:
-            re_ = kind == "re-entry"
-            ch = children(T["prev_buy"] if re_ else None)
-            if d >= 0 and hiP is not None:
-                ch.append({"side": "SELL", "type": "STP", "level": hiP * (1 - t), "pct": None, "floor": None, "why": "swing-end" if re_ else "turn-exit"})   # the reader's own exit beside the stop: the running high's confirmation level - the landing day may be the day the swing turns
-            out.append({"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "re-entry" if re_ else "turn", "children": ch})
-        return out
-    if not T["inpos"] or leaving:
-        if not T["inpos"] and T["rest"] is not None and T["leg_next"] == 1:
-            ch = children(T["prev_buy"])
-            if d >= 0 and hiP is not None:
-                ch.append({"side": "SELL", "type": "STP", "level": hiP * (1 - t), "pct": None, "floor": None, "why": "swing-end"})   # the re-entered position leaves with its swing: the running high's confirmation level, live from the fill
-            out.append({"side": "BUY", "type": "STP", "level": T["rest"], "pct": None, "floor": None, "why": "re-entry", "children": ch})
-        elif d <= 0 and loP is not None:
-            out.append({"side": "BUY", "type": "STP", "level": loP * (1 + t), "pct": None, "floor": None, "why": "turn", "children": children(None)})
-    return out
+        state.append({"inpos": bool(T.get("inpos")), "re_pos": bool(T.get("re_pos")), "in_next_open": T.get("in_next_open")})
+    return _pos.orders(T)
 
 
 def fill_orders(orders, bar, held):
-    """THE MODEL'S FILLS of one bar's resting orders - apply_stop's fill rule stated over orders, so the sim broker and the backtest
-    are one machine (rigged equal below). `held` = None when flat, else {"entry": the fill price}. Returns (fills, held_after) with
-    fills = [(side, price, why)] in the bar's own order. The rule: an exit at the open (MOO, or a stop the open is through) leaves
-    the bar to the buy orders; of several exits the one reached first fills (the higher, on the way down; the swing's own exit at a
-    tie); a buy fills at the open through its level, else at the level; on the entry bar the children are judged by the bar's low
-    when the fill was the open (the whole bar came after it), by the close when the fill was the level (the one print surely after
-    it); nothing else fills the same bar."""
-    o_raw, h, l, c = bar.get("o"), bar.get("h"), bar.get("l"), bar.get("c")
-    if c is None:
-        return [], held
-    o = c if o_raw is None else o_raw; h = c if h is None else h; l = c if l is None else l   # a bar without an open: the position layer reads the close as the open (as apply_stop does); the reader's own fills (a turn, its exit) fill at the level (_sw.fill_up / _sw.fill_down) - real bars carry an open and never see the difference
-    fills = []
-    if held is not None:
-        cands = []
-        for od in orders:
-            if od["side"] != "SELL":
-                continue
-            if od["type"] == "MOO":
-                cands.append((o, od["why"], True))
-            elif od["level"] is not None:
-                if od["why"] == "turn-exit" and o_raw is None:        # the reader's own exit on a bar without an open: judged by the low, filled at the level
-                    if l <= od["level"]:
-                        cands.append((od["level"], od["why"], False))
-                elif o <= od["level"]:
-                    cands.append((o, od["why"], True))
-                elif l <= od["level"]:
-                    cands.append((od["level"], od["why"], False))
-        if cands:
-            moo = [x for x in cands if x[1] == "swing-end" and x[2]]
-            if moo:
-                px, why, at_open = moo[0]
-            else:
-                px = max(x[0] for x in cands)
-                why = next((x[1] for x in cands if x[0] == px and x[1] == "turn-exit"), next(x[1] for x in cands if x[0] == px))
-                at_open = abs(px - o) < 1e-12
-            fills.append(("SELL", px, why)); held = None
-            if not at_open:
-                return fills, held
-    if held is None:
-        for od in orders:
-            if od["side"] != "BUY" or od["type"] not in ("STP", "MOO") or (od["type"] == "STP" and od["level"] is None):
-                continue
-            if od["type"] == "MOO":
-                pe = o                                                # ENTRY AT THE OPEN (2026-09-30): a market-on-open buys the first print; the children live from it
-            elif od["why"] == "turn" and o_raw is None:               # the reader's own entry on a bar without an open: judged by the high, filled at the level
-                pe = od["level"] if h >= od["level"] else None
-            else:
-                pe = o if o >= od["level"] else (od["level"] if h >= od["level"] else None)
-            if pe is None:
-                continue
-            fills.append(("BUY", pe, od["why"])); held = {"entry": pe}
-            at_open = abs(pe - o) < 1e-12
-            ec = []
-            for ch in od.get("children") or []:
-                if ch["type"] in ("TRAIL", "STP") and ch.get("pct") is not None:
-                    lvl = pe * (1 - ch["pct"])
-                    if ch.get("floor") is not None:
-                        lvl = max(lvl, ch["floor"])
-                    if (l <= lvl) if at_open else (c <= lvl):
-                        ec.append((min(lvl, o) if at_open else lvl, ch["why"]))   # the level, or the open when the bar opened through it (an open fill under a level already passed: the sale is the open, 2026-09-30)
-                elif ch["type"] == "STP" and ch.get("level") is not None:
-                    if (l <= ch["level"]) if at_open else (c <= ch["level"]):
-                        ec.append((min(ch["level"], o) if at_open else ch["level"], ch["why"]))
-            if ec:
-                px = max(x[0] for x in ec); why = next(x[1] for x in ec if x[0] == px)
-                fills.append(("SELL", px, why)); held = None
-            break
-    return fills, held
-
-
-EXECUTABLE = "entry-next-open-all"
+    """THE ONE PRICE LAW over one candle's rows (position.execute): the sim broker's daily fill rule and the chart's fold are one
+    function. `held` = None when flat, else {"entry": the fill price}. Returns (fills [(side, price, why)] in the candle's own order,
+    held_after)."""
+    return _pos.execute(orders, bar, held)
 
 
 def chart(name, ps, cands):
-    """THE READER AS THE CHART SHOWS IT (2026-09-30): family under the executable entry-day reading, and the meta says which. The
-    boxes, their percents and the curve drawn from them are what an order could have earned. `family`'s own default stays the
-    study's reading because orders_after and the simulator still stand on it (the trader's and the mirror's turn, not the chart's)."""
-    r = family(name, ps, cands, entry_day=EXECUTABLE)
-    r["meta"]["entryDay"] = EXECUTABLE
-    return r
+    """THE READER AS THE CHART SHOWS IT: the family - one engine, one reading (position.py), nothing priced after the fact."""
+    return family(name, ps, cands)
 
 
-def family(name, ps, cands, tail=None, entry_day="close"):
+def family(name, ps, cands, tail=None):
     """A READER of the swings (swbreak | swturn, + a side, the swing's unit, + a stop and its unit, + the options): the position per
     bar, the flips, the trade rectangles with their numbers, the stop's level, the resting entry's level while one waits. Params:
     k[, the stop's k or bars[, the gates' numbers in the grammar's order]]. Bar-space indices. `tail`, a list, receives the reader's
@@ -967,50 +549,39 @@ def family(name, ps, cands, tail=None, entry_day="close"):
                 if v is not None:
                     wait[j] = v
     alb_ref = []; memo_ref = []
-    if q["stop"] or q["alb"] or q["memo"]:                                    # AFTER A LOSS lives in the position layer (the one place that knows a trade's result): with no stop the positions go through it too, the rule's own exit the only one
-        st = q["stop"] or None
-        k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
-        su = _sw.yardstick(q["stunit"], Hr, Lr, cl) if q["stunit"] in ("atr", "wig") else None
-        dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
-        stopA = [None] * len(cl)
-        for sd in sides:                                          # the stop applies per side; the sides never hold at once
-            p_, sa, fl, ra = apply_stop(raw, cl, st, dist, sw, int(k2) if st == "time" else None, entry_day=entry_day, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"], real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref, tail=tail)
-            for i in range(len(cl)):
-                if p_[i]:
-                    pos[i] = p_[i]
-                if sa[i] is not None:
-                    stopA[i] = sa[i]
-                if ra[i] is not None:                                  # RE-ENTRY: the resting level joins the wait column (the dotted stair)
-                    if wait is None:
-                        wait = [None] * len(cl)
-                    wait[i] = ra[i]
-            reN += sum(1 for f in fl if f[1] == "in" and f[3] == "re-entry")
-            lists.append([(f, sd) for f in fl])
-        if not st:
-            stopA = None
-        if q["alb"]:
-            meta["alb"] = True; meta["albSkipped"] = len(alb_ref); meta["albBreaks"] = sum(1 for L_ in lists for f, _ in L_ if f[1] == "in" and f[3] == "break")
-        if q["memo"]:
-            meta["memo"] = True; meta["memoWaited"] = len(memo_ref); meta["memoEntries"] = sum(1 for L_ in lists for f, _ in L_ if f[1] == "in" and f[3] == "memo")
-        if st:
-          meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _sw.last_value(dist) if isinstance(dist, list) else dist})
-        if q["re"]:
-            meta["re"] = True; meta["reentries"] = reN
-    else:
-        for sd in sides:
-            p_, fl = position(raw, rfills, sd if side != "both" else 0, gated)
-            for i in range(len(cl)):
-                if p_[i]:
-                    pos[i] = p_[i]
-            lists.append([(f, (f[2] and (raw[f[0]] if side == "both" else sd))) for f in fl])
-            if side == "both":
-                break
+    st = q["stop"] or None
+    k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
+    su = _sw.yardstick(q["stunit"], Hr, Lr, cl) if q["stunit"] in ("atr", "wig") else None
+    dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
+    stopA = [None] * len(cl) if st in ("trail", "fixed", "swing") else None
+    for sd in sides:
+        p_, sa, fl, ra = _pos.walk(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"],
+                                   real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref, thr=thr, tail=tail)
+        for i in range(len(cl)):
+            if p_[i]:
+                pos[i] = p_[i]
+            if stopA is not None and sa[i] is not None:
+                stopA[i] = sa[i]
+            if ra[i] is not None:                                  # the trigger level in force while an entry waits (a re-entry, a break, the memo): the wait column, the dotted stair
+                if wait is None:
+                    wait = [None] * len(cl)
+                wait[i] = ra[i]
+        reN += sum(1 for f in fl if f[1] == "in" and f[3] == "re-entry")
+        lists.append([(f, sd) for f in fl])
+    if q["alb"]:
+        meta["alb"] = True; meta["albSkipped"] = len(alb_ref); meta["albBreaks"] = sum(1 for L_ in lists for f, _ in L_ if f[1] == "in" and f[3] == "break")
+    if q["memo"]:
+        meta["memo"] = True; meta["memoWaited"] = len(memo_ref); meta["memoEntries"] = sum(1 for L_ in lists for f, _ in L_ if f[1] == "in" and f[3] == "memo")
+    if st:
+        meta.update({"stop": st, "stopUnit": q["stunit"], "stopK": k2, "stopLast": _sw.last_value(dist) if isinstance(dist, list) else dist})
+    if q["re"]:
+        meta["re"] = True; meta["reentries"] = reN
     tagged = merge_fills([[f for f, _ in L] for L in lists])
     sideAt = {}
     for L in lists:                                              # the side of each "in", by identity of the fill
         for f, sd in L:
             if f[1] == "in":
-                sideAt[(f[0], f[2])] = (raw[f[0]] if side == "both" else sd)
+                sideAt[(f[0], f[2])] = sd
     fills = tagged
     for k, f in enumerate(fills):
         if f[1] == "in":
@@ -1124,113 +695,110 @@ def _selftest():
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]   # wicks rise 100->110->121, fall to 108 (confirms the 121 high on bar 3), rise to 130 (confirms the 107 low on bar 5)
     sig = break_state(hs, ls, cs_, 0.10)
     chk("swing break: +1 once the CLOSE exceeds the latest confirmed swing high (bar 5: 130 > 121)", sig[4] == -1 and sig[5] == 1, str(sig))
-    r = family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
-    chk("swbreak family: one ▲ mark at bar 5, one OPEN trade rect from bar 5", [(m["t"], m["dir"]) for m in r["marks"]] == [(5, "up")] and len(r["rects"]) == 1 and r["rects"][0]["a"] == 5 and r["rects"][0]["why"] == "open")
+    T1 = [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)]                # a tape without opens: the engine reads the close as the open (a market-on-open lands on the close)
+    tl_ = []; r = family("swbreak", [10], T1, tail=tl_)
+    chk("THE LAW: the break touched on the tape's last candle (bar 5 reaches the 121 high confirmed at bar 3) is a trigger, not a fill - nothing is drawn, the entry is pending for the next candle's open",
+        r["marks"] == [] and r["rects"] == [] and r["cols"]["sig"] == [0] * 6 and tl_[0]["in_next_open"] == "entry", str((r["marks"], r["rects"], tl_[0].get("in_next_open"))))
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
-        parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False}
-        and parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and _sw.parse("swingswig")["entry"] == "swings" and parse("swturnbothwigtrailatr")["side"] == "both" and parse("swbreakshort") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and in_family("swturnbothclwigtrailwigretrendlatedaybbrng") and in_family("swingsclwig") and not in_family("swingswigtrailwig") and not in_family("swturnwigtrail") and not in_family("swbreakwigrngbb") and not in_family("swturntimere") and not in_family("swturnwiglegroom") and not in_family("swturnleg") and parse("swturnwigfixedpctre")["re"] is True and not in_family("swturntimere") and not in_family("swturnre") and not in_family("swturnroom") and not in_family("swturnwigroombrk") and not in_family("swtrail") and not in_family("swtrailatr"))
-    rt = family("swturn", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
+        parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaktrail") and not in_family("swturnwigtrail")
+        and parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and _sw.parse("swingswig")["entry"] == "swings" and parse("swturnbothwigtrailatr")["side"] == "both" and parse("swbreakshort") == parse("swbreak") | {"side": "short"})
+    rt = family("swturn", [10], T1)
     R = lambda x: round(x, 4)
-    chk("swing turn as resting orders: in at bar 1 at the low's level 108.9 (99 x 1.1), out at bar 3 at the high's level 108.9 (121 x 0.9), in again at bar 5 at 117.7 (107 x 1.1); marks at the fills",
-        rt["cols"]["sig"] == [0, 1, 1, 0, 0, 1] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in rt["rects"]] == [(1, 3, 108.9, 108.9, "signal"), (5, 5, 117.7, 130, "open")] and [(m["t"], m["dir"], R(m["v"])) for m in rt["marks"]] == [(1, "up", 108.9), (3, "down", 108.9), (5, "up", 117.7)], str(rt["cols"]["sig"]) + str(rt["rects"]))
+    chk("swing turn under the law: the low confirmed at bar 1 (108.9 reached) buys at bar 2's open [= its close 121 on a tape without opens]; the high confirmed at bar 3 rests the exit at 108.9 and bar 3 opens [closes] at 108 through it - out at 108; the turn at bar 5 is pending",
+        rt["cols"]["sig"] == [0, 0, 1, 0, 0, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in rt["rects"]] == [(2, 3, 121, 108, "signal")] and [(m["t"], m["dir"], R(m["v"])) for m in rt["marks"]] == [(2, "up", 121), (3, "down", 108)], str(rt["cols"]["sig"]) + str(rt["rects"]))
     gap = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 112, "h": 114, "l": 111, "c": 113}, {"o": 113, "h": 121, "l": 112, "c": 121}]   # bar 1 opens at 112, above the 110 level: a gap up
     rg = family("swturn", [10], gap)
-    chk("a buy that gaps through its level fills at the open: 112, not 110", rg["cols"]["sig"][1] == 1 and R(rg["rects"][0]["p0"]) == 112, str(rg["rects"]))
-    rb = family("swbreak", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
-    chk("swing break on the touch: the 121 high confirmed at bar 3 is the level; bar 5 touches it (130) and fills AT 121, not at the 130 close",
-        rb["cols"]["sig"] == [0, 0, 0, 0, 0, 1] and [(x["a"], R(x["p0"]), x["why"]) for x in rb["rects"]] == [(5, 121, "open")], str(rb["rects"]))
-    wide = [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)] + [{"o": 131, "h": 140, "l": 90, "c": 100}]   # bar 6 touches the 121 high (long since bar 5) AND the 107 low: the low sells
+    chk("a candle that opens through the turn's level is the trigger, not the fill: bought at the NEXT candle's open 113 - never at the level 110, never at bar 1's open 112", rg["cols"]["sig"] == [0, 0, 1] and [(x["a"], R(x["p0"])) for x in rg["rects"]] == [(2, 113)], str(rg["rects"]))
+    wide = T1 + [{"o": 131, "h": 140, "l": 90, "c": 100}]   # bar 6: the break of bar 5 buys at its open 131; its low 90 touches the last confirmed low 107 (the break's own exit)
     rw_ = family("swbreak", [10], wide)
-    chk("the break's exit on the touch of the last confirmed low: bar 6 low 90 <= 107 -> out at 107 (opened above it)", rw_["cols"]["sig"][6] == 0 and R(rw_["rects"][0]["p1"]) == 107, str(rw_["rects"]))
+    chk("the break's exit is its own event: the break touched at bar 5 buys at bar 6's open 131; bar 6's low 90 touches the last confirmed low 107 - out at 107 (opened above it), the swing's confirmation level 117 is not this reader's exit",
+        rw_["cols"]["sig"] == [0] * 7 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in rw_["rects"]] == [(6, 6, 131, 107, "signal")], str(rw_["rects"]))
     dip = [100, 111, 121, 113, 125, 112]                 # the low@0 confirms at bar 1 (111 >= 110); 121 is never confirmed (113 > 108.9); the high@4 (125) confirms at bar 5 (112 <= 112.5): turn = [-1, 1, 1, 1, 1, -1]
     dc = [{"h": v, "l": v, "c": v} for v in dip]
     r_tr = family("swturntrailpct", [10, 5], dc)
-    chk("trailing stop 5 %: the entry fills at the 110 level (100 x 1.1), the stop is placed from it at 104.5 and the entry bar's 111 close lifts it to 105.45 for bar 2; the 121 high lifts it to 114.95 for bar 3; bar 3 opens at 113 through it - filled at the open; no re-entry while the rule stays +1",
-        r_tr["cols"]["sig"] == [0, 1, 1, 0, 0, 0] and abs(r_tr["cols"]["stop"][1] - 104.5) < 1e-9 and abs(r_tr["cols"]["stop"][2] - 105.45) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"], R(x["p0"]), x["p1"]) for x in r_tr["rects"]] == [(1, 3, 110, 113)] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]) + str(r_tr["rects"]))
+    chk("trailing stop 5 %: the turn confirmed at bar 1 buys at bar 2 [121]; the stop from the fill, 114.95, holds that candle and stays 114.95 for bar 3 (the peak is the fill); bar 3 opens [closes] at 113 through it - out at the open; nothing after (no re-entry)",
+        r_tr["cols"]["sig"] == [0, 0, 1, 0, 0, 0] and abs(r_tr["cols"]["stop"][2] - 114.95) < 1e-9 and abs(r_tr["cols"]["stop"][3] - 114.95) < 1e-9 and r_tr["cols"]["stop"][4] is None and [(x["a"], x["b"], R(x["p0"]), x["p1"], x["why"]) for x in r_tr["rects"]] == [(2, 3, 121, 113, "stop")] and r_tr["meta"]["stop"] == "trail" and abs(r_tr["meta"]["stopLast"] - 0.05) < 1e-12, str(r_tr["cols"]) + str(r_tr["rects"]))
     wk = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 105, "h": 111, "l": 105, "c": 111}, {"o": 115, "h": 121, "l": 118, "c": 121}, {"o": 120, "h": 122, "l": 112, "c": 119}, {"o": 118, "h": 119, "l": 116, "c": 117}]
     r_wk = family("swturntrailpct", [10, 5], wk)
-    chk("a resting stop: in at the 110 level (bar 1 opened at 105, below it); 114.95 in force at bar 3 (peak close 121 x 0.95); the low 112 touches it while the close 119 sits above - filled AT THE LEVEL, the rect runs 110 -> 114.95, the marks sit at the fills",
-        r_wk["cols"]["sig"] == [0, 1, 1, 0, 0] and abs(r_wk["cols"]["stop"][3] - 114.95) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), round(x["p1"], 2), round(x["pct"], 2)) for x in r_wk["rects"]] == [(1, 3, 110, 114.95, 4.5)] and [(m["t"], m["dir"], round(m["v"], 2)) for m in r_wk["marks"]] == [(1, "up", 110), (3, "down", 114.95)], str(r_wk["rects"]) + str(r_wk["marks"]))
+    chk("a resting stop: the turn of bar 1 buys at bar 2's open 115; the candle's high 121 sets the trail at 114.95 for bar 3; bar 3's low 112 touches it while the close 119 sits above - filled AT THE LEVEL, the rect runs 115 -> 114.95, the marks sit at the fills",
+        r_wk["cols"]["sig"] == [0, 0, 1, 0, 0] and abs(r_wk["cols"]["stop"][3] - 114.95) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), round(x["p1"], 2), round(x["pct"], 2)) for x in r_wk["rects"]] == [(2, 3, 115, 114.95, -0.04)] and [(m["t"], m["dir"], round(m["v"], 2)) for m in r_wk["marks"]] == [(2, "up", 115), (3, "down", 114.95)], str(r_wk["rects"]) + str(r_wk["marks"]))
     wk2 = [dict(b) for b in wk]; wk2[3] = {"o": 110, "h": 122, "l": 108, "c": 119}
     r_wk2 = family("swturntrailpct", [10, 5], wk2)
-    chk("a gap through the stop: bar 3 opens at 110 below 114.95 - filled at the open, not at the level", [(x["b"], x["p1"]) for x in r_wk2["rects"]] == [(3, 110), (4, 117)], str(r_wk2["rects"]))
-    chk("a rect says why it ended: the SLV trade ended by its trailing stop, the gap case by its stop at the open (110 above the rule's 108.9), the re-entry still open",
-        r_wk["rects"][0]["why"] == "stop" and [x["why"] for x in r_wk2["rects"]] == ["stop", "open"], str(r_wk["rects"]) + str(r_wk2["rects"]))
+    chk("a gap through the stop: bar 3 opens at 110 below 114.95 - filled at the open, not at the level; flat after (no re-entry)", [(x["b"], x["p1"], x["why"]) for x in r_wk2["rects"]] == [(3, 110, "stop")], str(r_wk2["rects"]))
+    chk("a rect says why it ended: the SLV trade by its trailing stop at the level, the gap case by its stop at the open", r_wk["rects"][0]["why"] == "stop" and [x["why"] for x in r_wk2["rects"]] == ["stop"], str(r_wk["rects"]) + str(r_wk2["rects"]))
     wkh = [dict(b) for b in wk]; wkh[2] = {"o": 115, "h": 125, "l": 118, "c": 121}   # bar 2 prints 125 and closes 121: the trail follows the HIGH, 118.75 for bar 3, and bar 3's low 112 fills it there
     r_wkh = family("swturntrailpct", [10, 5], wkh)
     chk("the trail follows the high, not the close: 125 x 0.95 = 118.75 in force at bar 3, filled there", abs(r_wkh["cols"]["stop"][3] - 118.75) < 1e-9 and [(x["b"], round(x["p1"], 2), x["why"]) for x in r_wkh["rects"]][:1] == [(3, 118.75, "stop")], str(r_wkh["cols"]["stop"]) + str(r_wkh["rects"]))
-    wk3 = [dict(b) for b in wk]; wk3[3] = {"o": 105, "h": 122, "l": 104, "c": 119}   # bar 3 opens at 105, through the stop (114.95) AND the rule's level (108.9): both fill at the open
+    wk3 = [dict(b) for b in wk]; wk3[3] = {"o": 105, "h": 122, "l": 104, "c": 119}   # bar 3 opens at 105, through the stop (114.95) AND the swing's exit level (108.9): both fill at the open
     r_wk3 = family("swturntrailpct", [10, 5], wk3)
-    chk("a gap through the stop and the rule's level at once: one price, the open 105, named the rule's own exit", [(x["b"], x["p1"], x["why"]) for x in r_wk3["rects"]][:1] == [(3, 105, "signal")], str(r_wk3["rects"]))
+    chk("a gap through the stop and the swing's exit level at once: one price, the open 105, named the rule's own exit", [(x["b"], x["p1"], x["why"]) for x in r_wk3["rects"]][:1] == [(3, 105, "signal")], str(r_wk3["rects"]))
     r_fx = family("swturnfixedpct", [10, 5], dc)
-    chk("fixed stop 5 %: 104.5 from the 110 entry fill, never hit - the rule's own resting exit at bar 5 fills at the high's level 112.5 (125 x 0.9)", r_fx["cols"]["sig"] == [0, 1, 1, 1, 1, 0] and abs(r_fx["cols"]["stop"][4] - 104.5) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_fx["rects"]] == [(1, 5, 110, 112.5)], str(r_fx["cols"]) + str(r_fx["rects"]))
-    chk("the fixed stop never hit: the rect ended by the rule's own exit, why signal", r_fx["rects"][0]["why"] == "signal", str(r_fx["rects"]))
-    nv = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 92, "h": 93, "l": 90, "c": 91}, {"o": 105, "h": 106, "l": 95, "c": 96}, {"o": 97, "h": 98, "l": 96, "c": 97}]   # the 90 low confirms at bar 2 (o 105 > 99): a gap up, bought at the OPEN 105; the day then falls to 95, through a 2.5 % stop at 102.375
-    r_nv = family("swturnfixedpct", [10, 2.5], nv)
-    chk("the NVDA shape: bought at the open (a gap through the level), the whole bar is after the fill - the stop fills AT 102.375 that same bar, a one-bar trade of -2.5 %, not the -9.5 % of waiting a day",
-        r_nv["cols"]["sig"] == [0, 0, 0, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], round(x["pct"], 2)) for x in r_nv["rects"]] == [(2, 2, 105, 102.375, "stop", -2.5)] and [(m["t"], m["dir"]) for m in r_nv["marks"]] == [(2, "up"), (2, "down")], str(r_nv["cols"]["sig"]) + str(r_nv["rects"]))
-    lv = [dict(b) for b in nv]; lv[2] = {"o": 98, "h": 106, "l": 95, "c": 96}   # bought at the 99 LEVEL inside the bar; the low 95 is beyond the 96.525 stop but the close 96 is too: the close, the last print, says stopped
-    r_lv = family("swturnfixedpct", [10, 2.5], lv)
-    chk("a level entry judged by the close: bought at 99, the bar closes at 96 below the 96.525 stop - stopped that bar at the level", [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_lv["rects"]] == [(2, 2, 99, 96.525, "stop")], str(r_lv["rects"]))
-    lv2 = [dict(b) for b in nv]; lv2[2] = {"o": 98, "h": 106, "l": 95, "c": 100}   # the low 95 beyond the stop, the close 100 back above it: the bar cannot order it - left to the next bar; bar 3 (l 96 <= 96.525) then fills it
-    r_lv2 = family("swturnfixedpct", [10, 2.5], lv2)
-    chk("a level entry with the low beyond the stop but the close above it is left to the next bar, which fills it at the level", [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_lv2["rects"]] == [(2, 3, 99, 96.525, "stop")], str(r_lv2["rects"]))
-    fb = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 111, "h": 112, "l": 110, "c": 111}, {"o": 99, "h": 106, "l": 98, "c": 105}]   # long from 110 (bar 1, opened through); bar 2 gaps to 99 through the 100.8 turn level (the 112 high x 0.9): the long leaves at 99, the short opens at 99, its 5 % stop at 103.95 is reached by the 106 high the same bar
+    chk("fixed stop 5 %: 114.95 from the 121 fill (bar 2's open); bar 3 opens [closes] at 113 through it - out at the open, why stop", r_fx["cols"]["sig"] == [0, 0, 1, 0, 0, 0] and abs(r_fx["cols"]["stop"][3] - 114.95) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_fx["rects"]] == [(2, 3, 121, 113, "stop")], str(r_fx["cols"]) + str(r_fx["rects"]))
+    r_fx2 = family("swturnfixedpct", [10, 10], dc)
+    chk("fixed stop 10 %: 108.9 from the 121 fill, never hit - the swing's exit rests at 112.5 (the 125 high x 0.9) from bar 4's close and bar 5 opens [closes] at 112 through it: out at 112, why signal",
+        r_fx2["cols"]["sig"] == [0, 0, 1, 1, 1, 0] and abs(r_fx2["cols"]["stop"][4] - 108.9) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_fx2["rects"]] == [(2, 5, 121, 112, "signal")], str(r_fx2["cols"]) + str(r_fx2["rects"]))
+    nv = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 92, "h": 93, "l": 90, "c": 91}, {"o": 105, "h": 106, "l": 95, "c": 96}, {"o": 97, "h": 98, "l": 96, "c": 97}]   # the 90 low confirms at bar 2 (o 105 > 99): the gap-open candle is the TRIGGER; the buy is bar 3's open 97
+    lv = [dict(b) for b in nv]; lv[2] = {"o": 98, "h": 106, "l": 95, "c": 96}   # the level 99 reached inside bar 2 instead: the same trigger
+    r_nv = family("swturnfixedpct", [10, 2.5], nv); r_lv = family("swturnfixedpct", [10, 2.5], lv)
+    chk("the NVDA shape under the law: the candle that gaps through the level (or reaches it inside) is the trigger, never the fill - bought at the NEXT candle's open 97, the 2.5 % stop 94.575 live from it, bar 3's low 96 holds; nothing is booked on the trigger candle",
+        r_nv["cols"]["sig"] == [0, 0, 0, 1] and [(x["a"], x["b"], R(x["p0"]), x["why"]) for x in r_nv["rects"]] == [(3, 3, 97, "open")] and abs(r_nv["cols"]["stop"][3] - 94.575) < 1e-9 and [(x["a"], R(x["p0"])) for x in r_lv["rects"]] == [(3, 97)] and [(m["t"], m["dir"]) for m in r_nv["marks"]] == [(3, "up")], str(r_nv["cols"]) + str(r_nv["rects"]) + str(r_lv["rects"]))
+    nv2 = nv[:3] + [{"o": 97, "h": 98, "l": 94, "c": 95}]   # bar 3's low 94 is under the 94.575 stop: stopped the same candle, at the level
+    r_nv2 = family("swturnfixedpct", [10, 1], nv2)
+    chk("the stop live from the open fill: a 1 % stop 96.03 above the swing's exit level 95.4 - the low 94 reaches both, the higher fills first: sold at 96.03 that candle, a one-candle trade of -1 %", [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], round(x["pct"], 2)) for x in r_nv2["rects"]] == [(3, 3, 97, 96.03, "stop", -1.0)], str(r_nv2["rects"]))
+    r_nv3 = family("swturnfixedpct", [10, 2.5], nv2)
+    chk("the same candle with the 2.5 % stop 94.575 under the swing's exit level 95.4: the swing's exit is reached first on the way down - out at 95.4, why signal", [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_nv3["rects"]] == [(3, 3, 97, 95.4, "signal")], str(r_nv3["rects"]))
+    fb = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 111, "h": 112, "l": 110, "c": 111}, {"o": 99, "h": 106, "l": 98, "c": 105}]   # the low 100 confirms at bar 1; the long buys at bar 2's open 99, which is through the swing's exit level 100.8 (112 x 0.9) - out at the open at once; the high 112 confirms at bar 2: the short is pending
     r_fb = family("swturnbothtrailpct", [10, 5], fb)
-    chk("a flip and a same-bar stop-out: the long leaves at the open 99, the short opens there and is stopped at 103.95 by the bar's high - three fills on one bar, two rects, flat at the close",
-        r_fb["cols"]["sig"] == [0, 1, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_fb["rects"]] == [(1, 2, 111, 99, "long", "signal"), (2, 2, 99, 103.95, "short", "stop")], str(r_fb["cols"]["sig"]) + str(r_fb["rects"]))
+    chk("both sides: the long buys at bar 2's open 99 with the swing's exit level 100.8 already passed - out at the open at once, a zero trade; the down-turn bar 2 confirms makes the short pending for the next candle: one rect, flat at the close",
+        r_fb["cols"]["sig"] == [0, 0, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_fb["rects"]] == [(2, 2, 99, 99, "long", "signal")], str(r_fb["cols"]["sig"]) + str(r_fb["rects"]))
     r_sw = family("swturnswing", [10], dc)
-    chk("last-swing-low stop: the level is the confirmed low (100), never hit here", r_sw["cols"]["sig"] == [0, 1, 1, 1, 1, 0] and r_sw["cols"]["stop"][2] == 100 and r_sw["meta"]["stop"] == "swing", str(r_sw["cols"]))
+    chk("last-swing-low stop: the level is the confirmed low (100) from the fill on; out at 112 when bar 5 opens through the swing's exit level 112.5", r_sw["cols"]["sig"] == [0, 0, 1, 1, 1, 0] and r_sw["cols"]["stop"][2] == 100 and r_sw["cols"]["stop"][4] == 100 and r_sw["meta"]["stop"] == "swing" and [(x["a"], x["b"], x["p1"], x["why"]) for x in r_sw["rects"]] == [(2, 5, 112, "signal")], str(r_sw["cols"]) + str(r_sw["rects"]))
     r_tm = family("swturntime", [10, 2], dc)
-    chk("time stop 2 bars: in at bar 1, out at bar 3, why time", r_tm["cols"]["sig"] == [0, 1, 1, 0, 0, 0] and [(x["a"], x["b"], x["why"]) for x in r_tm["rects"]] == [(1, 3, "time")], str(r_tm["cols"]["sig"]) + str(r_tm["rects"]))
-    r_bt = family("swbreaktrailpct", [10, 5], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)])
-    chk("swing break with a trailing stop: the touch of 121 enters at bar 5 at 121, the stop is placed from the fill at 114.95 = 121 x 0.95", r_bt["cols"]["sig"][5] == 1 and abs(r_bt["cols"]["stop"][5] - 114.95) < 1e-9 and R(r_bt["rects"][0]["p0"]) == 121 and r_bt["meta"]["stopUnit"] == "pct", str(r_bt["cols"]["stop"]) + str(r_bt["rects"]))
+    chk("time stop 2 candles: in at bar 2 (the turn of bar 1), out at bar 4's close (a market-on-close placed at bar 3's close), why time", r_tm["cols"]["sig"] == [0, 0, 1, 1, 0, 0] and [(x["a"], x["b"], x["p1"], x["why"]) for x in r_tm["rects"]] == [(2, 4, 125, "time")], str(r_tm["cols"]["sig"]) + str(r_tm["rects"]))
+    tb_ = []; r_bt = family("swbreaktrailpct", [10, 5], T1, tail=tb_)
+    chk("swing break with a trailing stop: the touch of 121 at bar 5 is the trigger; the entry (and its stop) belong to the next candle - nothing drawn, the stop column empty, the trail's unit says pct", r_bt["rects"] == [] and all(v is None for v in r_bt["cols"]["stop"]) and tb_[0]["in_next_open"] == "entry" and r_bt["meta"]["stopUnit"] == "pct", str(r_bt["cols"]["stop"]) + str(r_bt["rects"]))
     co = [{"c": v} for v in [100, 111, 121, 113, 125, 112]]   # a CLOSES-ONLY series (a group average): no o/h/l at all
     r_co = family("swturn", [10], co)
-    chk("a closes-only series fills at the close, not at the level: in at 111 (the bar that crossed 110), out at 112 (the bar that crossed 112.5)",
-        [(x["a"], x["b"], x["p0"], x["p1"], x["why"]) for x in r_co["rects"]] == [(1, 5, 111, 112, "signal")], str(r_co["rects"]))
-    fd = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 95]]   # the low 108 (bar 3) is confirmed at bar 4; bar 5's 106 takes it out
+    chk("a closes-only series fills at the close: the turn confirmed by the 111 close buys at the next close 121; the swing's exit level 112.5 is crossed by the 112 close - out at 112",
+        [(x["a"], x["b"], x["p0"], x["p1"], x["why"]) for x in r_co["rects"]] == [(2, 5, 121, 112, "signal")], str(r_co["rects"]))
+    fd = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 95]]   # the low 108 (bar 3) is confirmed at bar 4; bar 5's 106 takes it out: the short is pending, bar 6 opens it
     r_fd = family("swbreakboth", [10], fd); r_fl = family("swbreak", [10], fd)
-    chk("swing break, bidirectional, on a tape that falls first: the short opens at bar 5 at the taken-out low 108 with no long before it; long-only takes nothing",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_fd["rects"]] == [(5, 6, 108, 95, "short", "open")] and r_fd["cols"]["sig"] == [0, 0, 0, 0, 0, -1, -1] and r_fd["rects"] is not None and r_fl["rects"] == [] and r_fl["cols"]["sig"] == [0] * 7, str(r_fd["rects"]) + str(r_fd["cols"]["sig"]) + str(r_fl["rects"]))
+    chk("swing break, bidirectional, on a tape that falls first: the down-break at bar 5 (the confirmed low 108 taken out) opens the short at bar 6's open [95] with no long before it; long-only takes nothing",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_fd["rects"]] == [(6, 6, 95, 95, "short", "open")] and r_fd["cols"]["sig"] == [0, 0, 0, 0, 0, 0, -1] and r_fl["rects"] == [] and r_fl["cols"]["sig"] == [0] * 7, str(r_fd["rects"]) + str(r_fd["cols"]["sig"]) + str(r_fl["rects"]))
     bb = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 118, "h": 122, "l": 107, "c": 110}]
-    r_bb = family("swbreakboth", [10], bb)
-    chk("a flat book touching both levels on one bar: the open 118 is nearer the high 121 than the low 108 - the long fills at 121, nothing else that bar",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"]) for x in r_bb["rects"]] == [(5, 5, 121, 110, "long")] and r_bb["cols"]["sig"][5] == 1, str(r_bb["rects"]) + str(r_bb["cols"]["sig"]))
-    rt_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121]] + [{"o": 112, "h": 113, "l": 109.2, "c": 110.5}, {"o": 109, "h": 112, "l": 108.95, "c": 111}, {"o": 111, "h": 115, "l": 110, "c": 114}]
+    tbb = []; r_bb = family("swbreakboth", [10], bb, tail=tbb)
+    chk("a flat book touching both levels on one candle: the open 118 is nearer the high 121 than the low 108 - the up-break is the event, and the long is pending for the next candle; nothing drawn on this one",
+        r_bb["rects"] == [] and r_bb["cols"]["sig"][5] == 0 and tbb[0]["in_next_open"] == "entry" and tbb[1]["in_next_open"] is None, str(r_bb["rects"]) + str([t_.get("in_next_open") for t_ in tbb]))
+    rt_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121]] + [{"o": 112, "h": 113, "l": 109.2, "c": 110.5}, {"o": 118, "h": 122, "l": 117, "c": 121}, {"o": 121.5, "h": 123, "l": 120.8, "c": 122}]
     r_re = family("swturnfixedpctre", [10, 0.5], rt_); r_no = family("swturnfixedpct", [10, 0.5], rt_)
-    chk("re-entry at the stricter price: bought 110, stopped 109.45 on bar 3 - a loss, so the buy rests at the BUY price 110, not the cheaper stop-out; bar 4 (opened 109, reached 112) fills it at 110; its stop may not sit below the losing buy price, so it sits AT 110 (not 109.45) and bar 5's low of 110 takes it out there - a scratch; without the option the reader stays flat until the next turn",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_re["rects"]] == [(1, 3, 110, 109.45, "stop"), (4, 5, 110, 110, "stop")] and abs(r_re["cols"]["wait"][4] - 110) < 1e-9 and r_re["cols"]["wait"][3] is None and r_re["cols"]["wait"][5] is None
-        and abs(r_re["cols"]["stop"][4] - 110) < 1e-9 and r_re["meta"]["reentries"] == 1 and [x.get("re") for x in r_re["rects"]] == [None, True] and [(x["a"], x["b"]) for x in r_no["rects"]] == [(1, 3)] and r_no["cols"]["sig"] == [0, 1, 1, 0, 0, 0], str(r_re["rects"]) + str(r_re["cols"]["wait"]) + str(r_no["rects"]))
-    # the buy rests at the stop-out 118.58 (the higher); bar 4 reaches 120 - in at 118.58, its trail 117.6 from the bar's close 120; bar 5 (low 116) stops it at 117.6, a LOSS: the buy rests at 118.58, the BUY price, not the cheaper 117.6; bar 6 tops at 118 - NO second attempt
-    sq_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121]] + [{"o": 120, "h": 120.5, "l": 117, "c": 119}, {"o": 118, "h": 120, "l": 117.8, "c": 120}, {"o": 119, "h": 119.5, "l": 116, "c": 117}, {"o": 117, "h": 118, "l": 116.5, "c": 117.5}]
-    r_sq = family("swturntrailpctre", [10, 2], sq_)
-    chk("the stricter of the buy price and the stop-out price: a winner stopped above its entry rests its buy at the stop-out; the re-entry stopped at a loss rests its next buy at its own buy price - the price must reclaim it, a lower bounce does not get in",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_sq["rects"]] == [(1, 3, 110, 118.58, "stop", None), (4, 5, 118.58, 117.6, "stop", True)] and abs(r_sq["cols"]["wait"][4] - 118.58) < 1e-9 and abs(r_sq["cols"]["wait"][6] - 118.58) < 1e-9 and r_sq["meta"]["reentries"] == 1,
-        str(r_sq["rects"]) + str(r_sq["cols"].get("wait")))
-    # through the resting 110 - re-entered at 110.4; its ordinary 0.5 % stop would be 109.848, BELOW the 110 it was bought at before: the stop is 110. Bar 5's low 109.9 takes it out AT 110 (-0.36 %, not -0.50 %)
-    fq_ = rt_[:4] + [{"o": 110.4, "h": 113, "l": 110.1, "c": 112}, {"o": 111, "h": 111.5, "l": 109.9, "c": 110.5}]
+    chk("re-entry at the stricter price, the floor: bought 121 (bar 2), bar 3 opens at 112 through the 0.5 % stop 120.395 - stopped at the open, a loss, so the re-entry level is the BUY price 121; bar 4 reaches it (122) with the leg still up - the entry is bar 5's open 121.5; its stop may not sit below the losing buy: 121 (not 120.89) and bar 5's low 120.8 takes it out there; without the option the reader stays flat",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_re["rects"]] == [(2, 3, 121, 112, "stop", None), (5, 5, 121.5, 121, "stop", True)] and abs(r_re["cols"]["wait"][4] - 121) < 1e-9 and r_re["cols"]["wait"][3] is None and r_re["cols"]["wait"][5] is None
+        and abs(r_re["cols"]["stop"][5] - 121) < 1e-9 and r_re["meta"]["reentries"] == 1 and [(x["a"], x["b"]) for x in r_no["rects"]] == [(2, 3)] and r_no["cols"]["sig"] == [0, 0, 1, 0, 0, 0], str(r_re["rects"]) + str(r_re["cols"]["wait"]) + str(r_re["cols"]["stop"]) + str(r_no["rects"]))
+    fq_ = rt_[:5] + [{"o": 120, "h": 123, "l": 119.5, "c": 122}]   # the re-entry lands on an open BELOW its floor
     r_fq = family("swturnfixedpctre", [10, 0.5], fq_)
-    chk("the floor: a re-entry after a loss never risks more than back down to the losing buy price - its stop sits at that price when the ordinary stop would be lower; a re-entry after a win has no floor (the case above)",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_fq["rects"]] == [(1, 3, 110, 109.45, "stop", None), (4, 5, 110.4, 110, "stop", True)] and abs(r_fq["cols"]["stop"][4] - 110) < 1e-9 and abs(r_fq["cols"]["stop"][5] - 110) < 1e-9,
-        str(r_fq["rects"]) + str(r_fq["cols"]["stop"]))
-    # during the day (the closes-only stop had held); a bar that OPENS at 103 fills at the open; a wicks reader on the same tape is the twin that always did this
-    ib = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 105, "h": 111.5, "l": 104.9, "c": 111}, {"o": 112, "h": 122, "l": 104, "c": 121}, {"o": 121, "h": 122, "l": 119, "c": 120}]
-    ig = ib[:2] + [{"o": 103, "h": 122, "l": 102, "c": 121}, ib[3]]
+    chk("THE FLOOR ABOVE THE OPEN (the case that inflated the study): the re-entry's open 120 is already under its floor 121 - the stop is through at the first print: out at the open, 120, a zero trade; never booked at the floor",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_fq["rects"]][1:] == [(5, 5, 120, 120, "stop", True)], str(r_fq["rects"]))
+    sq_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 112]] + [{"o": 113, "h": 121, "l": 112.5, "c": 120}, {"o": 120, "h": 120.5, "l": 117, "c": 119}, {"o": 118, "h": 120, "l": 117.8, "c": 120}, {"o": 119, "h": 119.5, "l": 116, "c": 117}, {"o": 117, "h": 118, "l": 116.5, "c": 117.5}]
+    r_sq = family("swturntrailpctre", [10, 2], sq_)
+    chk("the stricter of the buy price and the stop-out price: in at 112 (bar 2), the high 121 sets the trail at 118.58, bar 4 stops it there - a WIN, so the buy rests at the stop-out 118.58 (the higher); bar 5 reaches it, the re-entry is bar 6's open 119 and its trail 116.62 is hit that candle - a LOSS, so the next level is the buy price 119, not the cheaper stop-out; bar 7 tops at 118 - no second attempt",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_sq["rects"]] == [(2, 4, 112, 118.58, "stop", None), (6, 6, 119, 116.62, "stop", True)] and abs(r_sq["cols"]["wait"][5] - 118.58) < 1e-9 and abs(r_sq["cols"]["wait"][7] - 119) < 1e-9 and r_sq["meta"]["reentries"] == 1,
+        str(r_sq["rects"]) + str(r_sq["cols"].get("wait")))
+    ib = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 105, "h": 111.5, "l": 104.9, "c": 111}, {"o": 112, "h": 113, "l": 111, "c": 112}, {"o": 113, "h": 115, "l": 105, "c": 114}]
+    ig = ib[:3] + [{"o": 104, "h": 115, "l": 103, "c": 114}]
     r_ib = family("swturnclfixedpct", [10, 5], ib); r_ig = family("swturnclfixedpct", [10, 5], ig)
-    chk("stops the IBKR way in the closes view: the turn is read on closes and filled at the close (111), the stop is a resting order on the real bar - filled at 105.45 when the low reaches it though the close is 121, at the open 103 when the bar opens through it",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ib["rects"]] == [(1, 2, 111, 105.45, "stop")] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ig["rects"]] == [(1, 2, 111, 103, "stop")], str(r_ib["rects"]) + str(r_ig["rects"]))
-    it = ib[:2] + [{"o": 112, "h": 130, "l": 111, "c": 112}, {"o": 113, "h": 114, "l": 112.5, "c": 113}]
+    chk("stops the IBKR way in the closes view: the turn confirmed by the 111 close buys at the next close 112 (the view has no open); the 5 % stop 106.4 rests on the real bar - filled at 106.4 when bar 3's real low 105 reaches it though the close 114 is up, at the open 104 when the bar opens through it",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ib["rects"]] == [(2, 3, 112, 106.4, "stop")] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ig["rects"]] == [(2, 3, 112, 104, "stop")], str(r_ib["rects"]) + str(r_ig["rects"]))
+    it = ib[:2] + [{"o": 112, "h": 130, "l": 111, "c": 112}, {"o": 113, "h": 114, "l": 112.5, "c": 113}, {"o": 114, "h": 131, "l": 113.5, "c": 115}, {"o": 116, "h": 117, "l": 110, "c": 116}]
     r_it = family("swturncltrailpct", [10, 5], it)
-    chk("the trail follows the REAL high in the closes view, as IBKR's does: bar 2 runs to 130 and closes 112 - the trail stands at 123.5, and bar 3, opening at 113, is filled at its open",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_it["rects"]] == [(1, 3, 111, 113, "stop")] and abs(r_it["cols"]["stop"][3] - 123.5) < 1e-9, str(r_it["rects"]) + str(r_it["cols"]["stop"]))
+    chk("the trail follows the REAL high in the closes view, as IBKR's does, from the fill on: the entry candle's 130 came before its close fill (the trail starts at 112 x 0.95 = 106.4); bar 4 runs to 131 - the trail stands at 124.45 for bar 5, which opens at 116 through it: filled at its open",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_it["rects"]] == [(2, 5, 112, 116, "stop")] and abs(r_it["cols"]["stop"][3] - 106.4) < 1e-9 and abs(r_it["cols"]["stop"][5] - 124.45) < 1e-9, str(r_it["rects"]) + str(r_it["cols"]["stop"]))
     iy = ib[:2] + [{"o": 120, "h": 121, "l": 119, "c": 121}, {"o": 120, "h": 120.5, "l": 104, "c": 108}]
     r_iy = family("swturnclfixedpct", [10, 5], iy)
-    chk("a stop that triggers during the day comes before anything decided at that day's close: bar 3 dips to 104 (the stop 105.45) and its close 108 confirms the down-turn - out at the stop, not at the close",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_iy["rects"]] == [(1, 3, 111, 105.45, "stop")], str(r_iy["rects"]))
-    co2 = [{"c": v} for v in [100, 111, 112, 104.5, 105]]   # the high 112 needs 100.8 to confirm, so the 104.5 close breaks only the stop (105.45). (My first tape fell to 104 from 121: that close also confirmed the down-turn, and at one price the rule's own exit is the one named - the expectation was wrong, the code stood)
-    chk("a series with no real bars (a group average) keeps its closes-only stop: nothing to rest an order on - out at the close that broke it",
-        [(x["a"], x["b"], x["p1"], x["why"]) for x in family("swturnfixedpct", [10, 5], co2)["rects"]][:1] == [(1, 3, 104.5, "stop")], str(family("swturnfixedpct", [10, 5], co2)["rects"]))
+    chk("a stop that triggers during the day comes before anything decided at that day's close: in at the 121 close; bar 3 dips to 104 (the stop 114.95) and its close 108 confirms the down-turn - out at the stop, not at the close",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_iy["rects"]] == [(2, 3, 121, 114.95, "stop")], str(r_iy["rects"]))
+    co2 = [{"c": v} for v in [100, 111, 112, 104.5, 105]]   # the high 112 needs 100.8 to confirm, so the 104.5 close breaks only the stop
+    chk("a series with no real bars (a group average) keeps its closes-only stop: in at the 112 close, the 5 % stop 106.4; out at the close that broke it, 104.5",
+        [(x["a"], x["b"], x["p0"], x["p1"], x["why"]) for x in family("swturnfixedpct", [10, 5], co2)["rects"]][:1] == [(2, 3, 112, 104.5, "stop")], str(family("swturnfixedpct", [10, 5], co2)["rects"]))
     # loss, loss, win, win, loss, win. With sit: the first loss is real; the second trade is WATCHED (a loss - still watching); the third is watched and would have paid - back in; the fourth is real
     # (a win); the fifth real (a loss); the sixth watched. Real = 1st, 4th, 5th; watched = 2nd, 3rd, 6th; nothing about the trades themselves changes
     def zz_(lengths, down=1.5, thr=0.10, step=0.01):
@@ -1283,8 +851,8 @@ def _selftest():
     cl_m = [b["c"] for b in mt_]; a3 = r_m["rects"][1]["a"]
     chk("the memo after a loss: the plain reader takes all four turns; with the memo trade 1 loses; the turn of leg 2 is not bought (hollow, waiting at low x 1.15 - never reached, leg 2 tops at +12 %); the turn of leg 3 is not bought either (hollow, waiting at low x 1.135 - the average of the 15 % lost leg and the 12 % watched one) and leg 3 is entered when a close goes through that level (why memo; a closes-only series fills at the close); after that win leg 4 is a plain turn again",
         len(r_m0["rects"]) == 4 and len(r_m["rects"]) == 3 and [x.get("memo") for x in r_m["rects"]] == [None, True, None] and [x["pct"] > 0 for x in r_m["rects"]] == [False, True, False]
-        and len(hol_) == 2 and abs(hol_[0][1] - mz_([1.5])[-1]["c"] * 1.15) < 1e-6 and abs(hol_[1][1] - lo3 * 1.135) < 1e-6 and hol_[1][0] == lows_[2]["t"]
-        and cl_m[a3] >= lo3 * 1.135 > cl_m[a3 - 1] and abs(r_m["rects"][1]["p0"] - cl_m[a3]) < 1e-9 and r_m["meta"]["memoWaited"] == 2 and r_m["meta"]["memoEntries"] == 1,
+        and len(hol_) == 2 and abs(hol_[0][1] - mz_([1.5])[-1]["c"] * 1.15) < 1e-6 and abs(hol_[1][1] - lo3 * 1.135) < 1e-6 and hol_[1][0] == lows_[2]["t"] - 1
+        and cl_m[a3 - 1] >= lo3 * 1.135 > cl_m[a3 - 2] and abs(r_m["rects"][1]["p0"] - cl_m[a3]) < 1e-9 and r_m["meta"]["memoWaited"] == 2 and r_m["meta"]["memoEntries"] == 1,
         str(mk_) + " " + str([(t_, R(l_)) for t_, l_ in hol_]) + " p0=%.4f level %.4f" % (r_m["rects"][1]["p0"], lo3 * 1.135))
     # close comes through a memo ENTRY on that leg - won or lost. Legs 1.9 (plain, lost -> memo), 1.7 (watched, lost -> joins: level low x 1.18), 2.6 (the level is reached, the entry LOSES
     # late, but a plain turn would have paid -> the memo CLOSES), 1.5 (a plain turn again, lost -> memo), 4 (a memo entry, wins)
@@ -1294,7 +862,7 @@ def _selftest():
         [(x.get("memo"), x["pct"] > 0) for x in r_m2["rects"]] == [(None, False), (True, False), (None, False), (True, True)] and len(r_m20["rects"]) == 5
         and abs(hol2[1][1] - mz_([1.9, 1.7])[-1]["c"] * 1.18) < 1e-6 and r_m2["meta"]["memoEntries"] == 2,
         str([(x["a"], x["why"], x.get("memo"), round(x["pct"], 2)) for x in r_m2["rects"]]) + " " + str([(t_, R(l_)) for t_, l_ in hol2]))
-    # THE ALPHA'S ORDERS FILLED BAR BY BAR ARE THE BACKTEST (the Books foundation, 2026-09-24): a 360-bar constructed tape with gaps and real ranges; from bar 40 on, the orders placed at each close and filled against the next bar by the model's fill rule must give the family's trade boxes exactly - the same bars, the same prices - for the flagship, for the plain turn with no stop, and for a fixed stop with re-entry
+    # THE ALPHA'S ORDERS FILLED BAR BY BAR ARE THE BACKTEST (the Books foundation, 2026-09-24; one engine, 2026-09-30): a 360-bar constructed tape with gaps and real ranges; from bar 40 on, the orders placed at each close and filled against the next bar by the engine's fill rule must give the family's boxes exactly
     import random as _rnd
     rg_ = _rnd.Random(7); px_ = 100.0; ot_ = []
     for i_ in range(360):
@@ -1302,10 +870,10 @@ def _selftest():
         o_ = px_ * (1 + rg_.gauss(0, 0.006)); c_ = o_ * (1 + drift + rg_.gauss(0, 0.012))
         h_ = max(o_, c_) * (1 + abs(rg_.gauss(0, 0.006))); l_ = min(o_, c_) * (1 - abs(rg_.gauss(0, 0.006)))
         ot_.append({"o": o_, "h": h_, "l": l_, "c": c_}); px_ = c_
-    def replay_(name_, ps_, ed_=None):
+    def replay_(name_, ps_):
         held_ = None; trades_ = []; open_ = None
         for i_ in range(40, len(ot_) - 1):
-            ords_ = orders_after(name_, ps_, ot_[:i_ + 1], entry_day=ed_)
+            ords_ = orders_after(name_, ps_, ot_[:i_ + 1])
             fills_, held_ = fill_orders(ords_, ot_[i_ + 1], held_)
             for side_, p_, why_ in fills_:
                 if side_ == "BUY":
@@ -1313,118 +881,124 @@ def _selftest():
                 else:
                     trades_.append((open_[0], i_ + 1, R(open_[1]), R(p_))); open_ = None
         return trades_, open_
-    for name_, ps_, ed_ in (("swturnwigtrailwigre", [2, 0.5], "close"), ("swturnwig", [2], "close"), ("swturnfixedpctre", [2, 1.5], "close"), ("swturnwigtrailwigre", [2, 0.5], EXECUTABLE), ("swturnfixedpctre", [2, 1.5], EXECUTABLE)):   # a reader without a stop has no entry-day reading (family reads it without apply_stop)
-        fam_ = family(name_, ps_, ot_, entry_day=ed_)
+    for name_, ps_ in (("swturnwigtrailwigre", [2, 0.5]), ("swturnwig", [2]), ("swturnfixedpctre", [2, 1.5]), ("swturnwigtrailwig", [2, 1])):
+        fam_ = family(name_, ps_, ot_)
         want_ = [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in fam_["rects"] if x["why"] != "open" and x["a"] > 40]
-        got_, open_ = replay_(name_, ps_, ed_)
+        got_, open_ = replay_(name_, ps_)
         wopen_ = [(x["a"], R(x["p0"])) for x in fam_["rects"] if x["why"] == "open"]
-        chk("the alpha's orders, filled bar by bar by the model's rule, reproduce the backtest's boxes exactly under the " + ed_ + " reading: " + name_ + " (" + str(len(want_)) + " trades on the constructed tape)",
+        chk("the alpha's orders, filled bar by bar by the engine's rule, reproduce the family's boxes exactly: " + name_ + " (" + str(len(want_)) + " trades on the constructed tape)",
             got_ == want_ and (open_ is None or [(open_[0], R(open_[1]))] == wopen_) and len(want_) >= 5,
             "first difference: " + str(next(((a_, b_) for a_, b_ in zip(got_, want_) if a_ != b_), None)) + " got %d vs want %d" % (len(got_), len(want_)) + " open " + str(open_) + " vs " + str(wopen_))
-    # CASE 2 IN ORDERS (the swing-end at the open, then the turn's buy the same bar - AAPL 2018-10-24's shape): on the exit-at-open tape (10 %, 0.5 % fixed, re-enter) the orders placed at bar 4's close are a MOO sell and a buy stop at 97.9; bar 5 opens 98.5: sold at the open, bought at the open
+    # CASE 2 IN ORDERS under the law (the exit-at-open tape: 10 %, 0.5 % fixed, re-enter): the low of bar 1 confirms at bar 2 -> in at bar 3's open 98; bar 4 opens at 97 through the 97.51 stop - out at the open, a loss, the re-entry level 98 - and bar 4's close confirms the high (the leg turns): the level is cancelled; at bar 4's close NOTHING rests; bar 5 confirms the low 89 -> a market-on-open with the fixed child and the swing's exit; bar 6 buys at 105
     xo2 = [{"h": 100, "l": 100, "c": 100}, {"h": 90, "l": 90, "c": 90}, {"h": 99.5, "l": 99.5, "c": 99.5}, {"h": 98, "l": 98, "c": 98}, {"o": 97, "h": 99.8, "l": 89, "c": 99.7}, {"o": 98.5, "h": 101, "l": 98.2, "c": 100.5}, {"h": 105, "l": 105, "c": 105}]
-    o4 = orders_after("swturnfixedpctre", [10, 0.5], xo2[:5], entry_day="close")
-    kinds4 = sorted((od["side"], od["type"], od["why"]) for od in o4)
+    o4 = orders_after("swturnfixedpctre", [10, 0.5], xo2[:5]); o5 = orders_after("swturnfixedpctre", [10, 0.5], xo2[:6])
     held_ = None; seq_ = []
     for i_ in range(1, len(xo2) - 1):
-        f_, held_ = fill_orders(orders_after("swturnfixedpctre", [10, 0.5], xo2[:i_ + 1], entry_day="close"), xo2[i_ + 1], held_)
+        f_, held_ = fill_orders(orders_after("swturnfixedpctre", [10, 0.5], xo2[:i_ + 1]), xo2[i_ + 1], held_)
         seq_ += [(i_ + 1, sd_, R(p_), w_) for sd_, p_, w_ in f_]
-    chk("case 2 as orders: at bar 4's close a re-entered position whose swing turned down carries a MOO sell, its stop, and the next turn's buy stop at 97.9; bar 5 sells at the open 98.5 and buys at that same open; the whole tape's fills are the family's",
-        kinds4 == [("BUY", "STP", "turn"), ("SELL", "MOO", "swing-end"), ("SELL", "STP", "fixed")] and abs(next(od["level"] for od in o4 if od["side"] == "BUY") - 97.9) < 1e-9
-        and seq_ == [(2, "BUY", 99, "turn"), (3, "SELL", 98, "fixed"), (4, "BUY", 99, "re-entry"), (5, "SELL", 98.5, "swing-end"), (5, "BUY", 98.5, "turn")] and held_ is not None,
-        str(kinds4) + " " + str(seq_))
-    # at the next open 22 % above its level). Real bars, a 10 % turn. Bar 3 confirms the low 85 (a plain entry at 94); bar 5 confirms the high 96 (out at 86: a loss; the leg 85 -> 96 -> memo
-    # [12.9 %]); bar 7 makes the low 78: from bar 8 the plain turn's buy rests at 85.8 and the memo's at 78 x 1.129 = 88.09; bar 8 goes to 99 - BOTH fill on it, the memo at 88.09; bar 9 confirms
-    # the high 99 (level 89.1): out at 89.1, a win, and the leg paid a plain turn too: the memo CLOSES, bar 12's up-turn is bought plain at 77.5
+    chk("case 2 as orders under the law: at bar 4's close nothing rests (the loss's re-entry level cancelled by the leg turning that close); at bar 5's close one market-on-open with the fixed child and the swing's exit at 90.9; the tape's fills: in 98 (bar 3), out 97 at bar 4's open, in 105 at bar 6",
+        o4 == [] and [(od["side"], od["type"], od["why"], [c_["why"] for c_ in od.get("children") or []]) for od in o5] == [("BUY", "MOO", "turn", ["fixed", "turn-exit"])] and abs(o5[0]["children"][1]["level"] - 90.9) < 1e-9
+        and seq_ == [(3, "BUY", 98, "turn"), (4, "SELL", 97, "fixed"), (6, "BUY", 105, "turn")] and held_ is not None,
+        str(o4) + " " + str(o5) + " " + str(seq_))
+    # THE MEMO LEVEL RESTS FROM THE RUNNING LOW, LIKE THE TURN'S OWN CONFIRMATION (PLTR 2026-08-04; under the law it is a TRIGGER: reached on a candle, the entry is the next open). Real bars, a 10 % turn.
+    # Bar 3 confirms the low 85 -> in at bar 4's open 96; bar 5 confirms the high 96 (level 86.4, opened through at 86): out at 86, a loss; the leg 85 -> 96 lost a plain turn too -> memo [12.9 %]; bar 7 makes the low 78:
+    # the memo level for bar 8 is 78 x 1.129 = 88.09 and bar 8 runs to 99 through it (the plain turn at 85.8 is not bought under the memo: hollow) -> the memo entry is bar 9's open 90; bar 9 confirms the high 99 (level 89.1):
+    # out at 89.1 - the trade lost, but the LEG (86 -> 89.1 level to level) paid: the memo CLOSES; bar 12's up-turn is bought plain at bar 13's open 80
     fb_ = lambda v: {"o": v, "h": v, "l": v, "c": v}
     ms_ = [fb_(100), fb_(90), fb_(85), fb_(94), fb_(96), fb_(86), fb_(80), fb_(78), {"o": 86, "h": 99, "l": 84, "c": 86}, {"o": 90, "h": 91, "l": 84, "c": 85}, fb_(75), fb_(70), fb_(77.5), fb_(80)]
     r_ms = family("swturnmemo", [10], ms_)
     got_ms = [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("memo")) for x in r_ms["rects"]]
-    chk("the memo level rests from the running low like the turn's confirmation: the bar that confirms the low and runs on through the memo level fills the memo AT ITS LEVEL on that bar (not at the next open); the leg paid, so the memo closes and the next turn is bought plain",
-        got_ms == [(3, 5, 94, 86, "signal", None), (8, 9, R(78 * 96 / 85), 89.1, "signal", True), (12, 13, 77.5, 80, "open", None)] and abs(r_ms["cols"]["wait"][8] - 78 * 96 / 85) < 1e-6 and r_ms["cols"]["wait"][9] is None, str(got_ms) + " wait8=" + str(r_ms["cols"]["wait"][8]))
-    # AND IT IS A RESTING ORDER (AAPL 2020-03-03): bar 9 confirms the low 78 at 86 (plain fill) with the running high 87 - the memo level 88.09 is not reached; bar 10 OPENS at 90 through it - filled
-    # at the open - and falls to 78.3, confirming the high 87 (level 78.3): the down-turn's resting sell takes the memo entry out the same day at 78.3 (a loss); the leg 78 -> 87 lost a plain turn
-    # too (in 86, out 78.3): it JOINS the memo (average 12.2 %); the low 70 of bar 12 confirms at bar 13 (plain 77.5; the memo waits at 70 x 1.122 = 78.57, hollow); bar 14 opens at 80 through it
-    ms2 = ms_[:8] + [{"o": 80, "h": 82, "l": 79, "c": 81}, {"o": 86, "h": 87, "l": 85, "c": 86}, {"o": 90, "h": 91, "l": 78.3, "c": 78.4}, fb_(75), fb_(70), fb_(77.5), fb_(80)]
+    chk("the memo level is a trigger from the running low: reached on bar 8 (h 99 over 88.09), the memo entry is bar 9's open 90, out at the high's level 89.1 - the trade lost, the leg paid, the memo closes and bar 12's turn is bought plain at bar 13's open",
+        got_ms == [(4, 5, 96, 86, "signal", None), (9, 9, 90, 89.1, "signal", True), (13, 13, 80, 80, "open", None)] and abs(r_ms["cols"]["wait"][8] - 78 * 96 / 85) < 1e-6 and r_ms["cols"]["wait"][9] is None and r_ms["meta"]["memoWaited"] == 0, str(got_ms) + " wait8=" + str(r_ms["cols"]["wait"][8]))
+    # A LOSING MEMO LEG JOINS THE MEMO: bar 9 confirms the low 78 (the plain turn refused under the memo: hollow) with the running high 87 - the memo level 88.09 is not reached; bar 10 opens at 90 through it and does not turn the swing (low 89.5)
+    # -> the memo entry is bar 11's open 91 with the swing's exit at 91 x 0.9 = 81.9 (the running high 91 as of bar 10's close); bar 11 falls to 78.3 - out at 81.9, and that leg (78 -> 91) lost a plain turn (in 86, out 81.9): it JOINS the memo
+    # (average of 12.9 % and 16.7 %); the low 70 of bar 13 confirms at bar 14 (plain 77.5 refused: hollow; the memo waits at 70 x 1.148 = 80.36); bar 15 tops at 80 - not reached
+    ms2 = ms_[:8] + [{"o": 80, "h": 82, "l": 79, "c": 81}, {"o": 86, "h": 87, "l": 85, "c": 86}, {"o": 90, "h": 91, "l": 89.5, "c": 90.5}, {"o": 91, "h": 92, "l": 78.3, "c": 78.4}, fb_(75), fb_(70), fb_(77.5), fb_(80)]
     r_ms2 = family("swturnmemo", [10], ms2)
     got_ms2 = [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("memo")) for x in r_ms2["rects"]]
-    avg2 = ((96 / 85 - 1) + (87 / 78 - 1)) / 2
-    chk("the memo level is a resting order: a bar that opens through it fills the buy at the open even though its close confirms the leg's high - the down-turn's resting sell takes it out the same day; that leg lost a plain turn too, so it joins the memo and the next turn waits at the new low plus the average",
-        got_ms2 == [(3, 5, 94, 86, "signal", None), (10, 10, 90, 78.3, "signal", True), (14, 14, 80, 80, "open", True)] and abs(r_ms2["cols"]["wait"][13] - 70 * (1 + avg2)) < 1e-6 and r_ms2["meta"]["memoWaited"] == 2,
-        str(got_ms2) + " wait13=" + str(r_ms2["cols"]["wait"][13]) + " waited=" + str(r_ms2["meta"]["memoWaited"]))
+    avg2 = ((96 / 85 - 1) + (91 / 78 - 1)) / 2
+    chk("a memo entry whose leg lost a plain turn too keeps the memo on and the leg joins it: in at bar 11's open 91 (the level 88.09 reached on bar 10), out at the swing's exit 81.9 on bar 11; the next turn waits at the new low plus the average of the two lost legs",
+        got_ms2 == [(4, 5, 96, 86, "signal", None), (11, 11, 91, 81.9, "signal", True)] and abs(r_ms2["cols"]["wait"][10] - 78 * 96 / 85) < 1e-6 and abs(r_ms2["cols"]["wait"][15] - 70 * (1 + avg2)) < 1e-6 and r_ms2["meta"]["memoWaited"] == 2,
+        str(got_ms2) + " wait10=" + str(r_ms2["cols"]["wait"][10]) + " wait15=" + str(r_ms2["cols"]["wait"][15]) + " waited=" + str(r_ms2["meta"]["memoWaited"]))
     wcol = r_m["cols"].get("wait") or []
     chk("the memo level is served as the resting-entry column while the memo waits, and gone while a position is held", any(v is not None for v in wcol) and all(v is None for v in wcol[r_m["rects"][1]["a"] + 1:r_m["rects"][1]["b"]]) and wcol[r_m["rects"][0]["b"]] is None, str([R(v) if v is not None else None for v in wcol]))
     chk("the memo parses on the turn reader only; the plain reader's trades are untouched by the option's existence", parse("swturnwigtrailwigrememo")["memo"] is True and not in_family("swbreakmemo") and not in_family("swingsmemo")
         and [(x["a"], x["b"]) for x in r_m0["rects"]] == [(x["a"], x["b"]) for x in family("swturn", [10], mt_)["rects"]])
     rc_ = rt_[:4] + [{"o": 108, "h": 108.5, "l": 105, "c": 106}, {"o": 107, "h": 120, "l": 106, "c": 119}]
     r_rc = family("swturnfixedpctre", [10, 0.5], rc_)
-    chk("re-entry cancelled by a turn: the resting entry at 110 is on the book through bar 4 (the wait level shows there; the bar's high 108.5 does not reach it) and bar 4's down-turn (105 <= 108.9) cancels it after the bar - no re-entry; bar 5's up-turn enters afresh at 115.5",
-        [(x["a"], x["b"], R(x["p0"]), x["why"]) for x in r_rc["rects"]] == [(1, 3, 110, "stop"), (5, 5, 115.5, "open")] and [R(v) if v is not None else None for v in r_rc["cols"]["wait"]] == [None, None, None, None, 110, None] and r_rc["meta"]["reentries"] == 0, str(r_rc["rects"]) + str(r_rc["cols"].get("wait")))
-    # at 99 (the stricter). Bar 4 OPENS at 100 through it - re-entered at 100, the stop 99.5 (floored at the losing buy 99) - and falls to 88: the stop at 99.5 is reached first on the way down (the bar-2 high 99.5 is confirmed at 89.55
-    # by the same close). One same-day trade, where the old reader cancelled the order at the start of the bar and had none
+    chk("re-entry cancelled by a turn: stopped at bar 3's open 112 (a loss: the level is the buy price 121); the level is on the book through bar 4 (the wait column shows it; the high 108.5 does not reach it) and bar 4's down-turn (105 <= 108.9) cancels it at the close - no re-entry; bar 5's up-turn is pending for the next candle",
+        [(x["a"], x["b"], R(x["p0"]), x["why"]) for x in r_rc["rects"]] == [(2, 3, 121, "stop")] and [R(v) if v is not None else None for v in r_rc["cols"]["wait"]] == [None, None, None, None, 121, None] and r_rc["meta"]["reentries"] == 0, str(r_rc["rects"]) + str(r_rc["cols"].get("wait")))
+    # THE RE-ENTRY LEVEL DIES WITH THE SAME CANDLE'S DOWN-TURN (10 % turn, a 0.5 % fixed stop, re-enter): in at bar 3's open 98 (the low 90 confirmed at bar 2); bar 4 (o 100, l 88) reaches the stop 97.51 - out at the level, a loss, the level would be 98 -
+    # but bar 4's close confirms the high 99.5 (89.55 reached): the leg turns, the level is cancelled at that close; bar 5 (85) takes nothing
     ro_ = [{"h": 100, "l": 100, "c": 100}, {"h": 90, "l": 90, "c": 90}, {"h": 99.5, "l": 99.5, "c": 99.5}, {"h": 98, "l": 98, "c": 98}, {"o": 100, "h": 101, "l": 88, "c": 89}, {"h": 85, "l": 85, "c": 85}]
     r_ro = family("swturnfixedpctre", [10, 0.5], ro_)
-    chk("a resting re-entry the bar opens through fills at the open even though that bar's close confirms the down-turn: re-entered at 100 on bar 4, stopped at 99.5 the same day (reached before the turn's 89.55); one re-entry",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_ro["rects"]] == [(2, 3, 99, 98, "stop", None), (4, 4, 100, 99.5, "stop", True)] and r_ro["meta"]["reentries"] == 1 and abs(r_ro["cols"]["wait"][4] - 99) < 1e-9, str(r_ro["rects"]) + str(r_ro["cols"].get("wait")))
-    # AN EXIT AT THE OPEN LEAVES THE BAR TO THE RESTING ORDERS (AAPL 2018-10-24): the re-entry at 99 fills inside bar 4 (o 97, h 99.8) whose low 89 confirms the bar-2 high 99.5 with the close 99.7 back above the level -
-    # the position is held into bar 5 with the leg turned down; bar 5 opens at 98.5 through the low's confirmation level 97.9: the re-entered position leaves at that open (why turn) AND the up-turn's own buy fills at it - the
-    # same price, the same moment - so the reader is long from 98.5; a hold-path bug made the exit skip the bar's entries (three of AAPL's 164 turns were lost that way)
+    chk("a stop-out on the candle that also confirms the down-turn: out at the stop 97.51 (reached before the turn's 89.55 on the way down), the re-entry level cancelled by the turn at that close - no re-entry, the wait column empty",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_ro["rects"]] == [(3, 4, 98, 97.51, "stop", None)] and r_ro["meta"]["reentries"] == 0 and all(v is None for v in (r_ro["cols"].get("wait") or [None])), str(r_ro["rects"]) + str(r_ro["cols"].get("wait")))
+    # AN EXIT AT THE OPEN AND THE TURN'S ENTRY (AAPL 2018-10-24's shape under the law): in at bar 3's open 98; bar 4 opens at 97 through the 97.51 stop - out at the open, a loss - and its close confirms the high 99.5: the re-entry level is cancelled;
+    # bar 5's high 101 confirms the low 89 (97.9): the turn's entry is bar 6's open 105 - the same for the reader without re-entry
     xo_ = [{"h": 100, "l": 100, "c": 100}, {"h": 90, "l": 90, "c": 90}, {"h": 99.5, "l": 99.5, "c": 99.5}, {"h": 98, "l": 98, "c": 98}, {"o": 97, "h": 99.8, "l": 89, "c": 99.7}, {"o": 98.5, "h": 101, "l": 98.2, "c": 100.5}, {"h": 105, "l": 105, "c": 105}]
     r_xo = family("swturnfixedpctre", [10, 0.5], xo_); r_xo0 = family("swturnfixedpct", [10, 0.5], xo_)
-    chk("an exit at the open leaves the bar to the resting orders: the re-entered position leaves at bar 5's open 98.5 and the up-turn's own buy fills at that same open - the reader is long from 98.5 like the plain reader; the re-entry from bar 4 is the one trade between",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x.get("re")) for x in r_xo["rects"]] == [(2, 3, 99, 98, None), (4, 5, 99, 98.5, True), (5, 6, 98.5, 105, None)] and [(x["a"], x["b"], R(x["p0"])) for x in r_xo0["rects"]] == [(2, 3, 99), (5, 6, 98.5)],
+    chk("an exit at the open, the level cancelled by the turn at that close, the next turn's entry the candle after its confirmation: both readers read [(3, 4, 98, 97), (6, 6, 105, 105)]",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x.get("re")) for x in r_xo["rects"]] == [(3, 4, 98, 97, None), (6, 6, 105, 105, None)] and [(x["a"], x["b"], R(x["p0"])) for x in r_xo0["rects"]] == [(3, 4, 98), (6, 6, 105)],
         str([(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_xo["rects"]]) + " | plain " + str([(x["a"], x["b"], R(x["p0"])) for x in r_xo0["rects"]]))
-    # THE BREAK ORDER TOO (after a loss, enter only on a break; 10 %, no stop): in at 99 on bar 2, out at 89.55 on bar 4 (the high 99.5 confirmed) - a loss: the break order rests at 99.5. Bar 6 confirms the low 89 at 97.9 - refused (under
-    # 99.5), its high 99 short of the level. Bar 7 OPENS at 101 through 99.5 - the break fills at 101 - and falls to 88.5, confirming the bar-6 high 99 (level 89.1): out at 89.1 the same day, why signal. Then, on a second tape, the
-    # refused turn's OWN bar runs on to the level: bar 6 (o 96, h 100.5, c 100) confirms the low at 97.9 - refused - and reaches 99.5: the break fills at 99.5 on that bar, not the next
+    # THE BREAK ORDER UNDER THE LAW (after a loss, enter only on a break; 10 %, no stop): in at bar 3's open 95 (the low 90 confirmed at bar 2), out at 89 on bar 4 (the high 99.5's level 89.55 opened through) - a loss: the break order
+    # rests at the last confirmed high 99.5 (confirmed by the same candle's low) from bar 5. Bar 6 confirms the low 89 at 97.9 - refused (under 99.5), its high 99 short of the level. Bar 7 opens at 101 through 99.5 - the break is
+    # reached - but the same candle falls to 88 and confirms the high 99 (level 89.1): the leg turns at that close, so no order goes in for the next open (THE LEG RULE); the break order stays, now at 99. On the second tape the refused
+    # turn's own candle (bar 6: o 96, h 100.5, c 100) reaches 99.5 with the leg still up: the break entry is bar 7's open 104
     bo_ = [{"h": v, "l": v, "c": v} for v in [100, 90, 99.5, 95, 89, 92, 99]] + [{"o": 101, "h": 102, "l": 88, "c": 88.5}, {"h": 86, "l": 86, "c": 86}]
     r_bo = family("swturnalb", [10], bo_)
     bo2 = [{"h": v, "l": v, "c": v} for v in [100, 90, 99.5, 95, 89, 92]] + [{"o": 96, "h": 100.5, "l": 95, "c": 100}, {"h": 104, "l": 104, "c": 104}]
     r_bo2 = family("swturnalb", [10], bo2)
-    chk("a pending break order the bar opens through fills at the open even though that bar's close confirms the down-turn: the break at 101 on bar 7, out at the turn's 89.1 the same day; and a refused turn whose own bar runs on to the break level fills the break there, on that bar (99.5 on bar 6)",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_bo["rects"]] == [(2, 4, 99, 89.55, "signal", None), (7, 7, 101, 89.1, "signal", True)] and r_bo["meta"]["albBreaks"] == 1
-        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_bo2["rects"]] == [(2, 4, 99, 89.55, "signal", None), (6, 7, 99.5, 104, "open", True)] and r_bo2["meta"]["albSkipped"] == 1,
-        str(r_bo["rects"]) + " | " + str(r_bo2["rects"]))
+    chk("the break reached on a candle that turns the swing at its close places nothing (the leg rule), the order stays at the new high; a refused turn whose own candle reaches the break level with the leg up enters at the next open",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_bo["rects"]] == [(3, 4, 95, 89, "signal", None)] and r_bo["meta"]["albBreaks"] == 0 and [R(v) if v is not None else None for v in r_bo["cols"]["wait"]][5:] == [99.5, 99.5, 99.5, 99]
+        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_bo2["rects"]] == [(3, 4, 95, 89, "signal", None), (7, 7, 104, 104, "open", True)] and r_bo2["meta"]["albSkipped"] == 1 and r_bo2["meta"]["albBreaks"] == 1,
+        str(r_bo["rects"]) + str(r_bo["cols"].get("wait")) + " | " + str(r_bo2["rects"]))
+    # (low 112 <= 112.5): the level lived through bar 7 (the wait column shows it) and is cancelled at that close; bar 8 reaches 123 > 122 and does NOT re-enter
     rl_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 120, "c": 121}, {"o": 119, "h": 119.5, "l": 112, "c": 112.5}, {"o": 118, "h": 123, "l": 117, "c": 122}]
     r_rl = family("swbreakfixedpctre", [10, 0.5], rl_)
-    chk("the leg rule on the re-entry: stopped on bar 6, the high confirmed on bar 7 - the resting entry lives through bar 7 and is cancelled from bar 8; bar 8 comes back through the resting buy (121, the buy price - the stricter of the two) and does not re-enter",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rl["rects"]] == [(5, 6, 121, 120.395, "stop")] and abs(r_rl["cols"]["wait"][7] - 121) < 1e-9 and r_rl["cols"]["wait"][8] is None and r_rl["meta"]["reentries"] == 0 and r_rl["cols"]["sig"][8] == 0, str(r_rl["rects"]) + str(r_rl["cols"].get("wait")))
-    # rests at the BUY price 121 and the re-entry's stop may not sit below it (2026-09-21); bar 7 opens 116 and runs to 140 - re-entered AT 121, stop 121 (floored from 114.95), the running high now 140 (its confirmation level 126);
-    # bar 8 (low 125) confirms the high at 126 - the position leaves THERE (the stop 121 is below it), why "turn"
-    rx_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 116, "h": 140, "l": 115.5, "c": 138}, {"o": 137, "h": 137.5, "l": 125, "c": 125.5}]
+    chk("the leg rule on the re-entry: stopped on bar 6 (the entry candle), the high confirmed on bar 7 - the level lives through bar 7 and is cancelled from bar 8; bar 8 comes back through the level (122, the buy price) and does not re-enter",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_rl["rects"]] == [(6, 6, 122, 121.39, "stop")] and abs(r_rl["cols"]["wait"][7] - 122) < 1e-9 and r_rl["cols"]["wait"][8] is None and r_rl["meta"]["reentries"] == 0 and r_rl["cols"]["sig"][8] == 0, str(r_rl["rects"]) + str(r_rl["cols"].get("wait")))
+    # is the buy price 122 and the re-entry's stop may not sit below it (2026-09-21); bar 7 opens 116 and runs to 140 through 122 with the leg up - the re-entry is bar 8's open 131, its stop 124.45 (5 % under 131, above the floor), the running high 140
+    # (its confirmation level 126); bar 8 (low 125) reaches 126 first - the position leaves THERE, why "turn"
+    rx_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 116, "h": 140, "l": 115.5, "c": 138}, {"o": 131, "h": 132, "l": 125, "c": 125.5}]
     r_rx = family("swbreakfixedpctre", [10, 5], rx_); r_rx0 = family("swbreakfixedpct", [10, 5], rx_)
-    chk("the re-entered position leaves with its swing: re-entered at the buy price 121 on bar 7, out at the high's confirmation level 126 on bar 8 (why turn), the stop - floored at 121 - unreached; the plain reader has only the first trade",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_rx["rects"]] == [(5, 6, 121, 114.95, "stop", None), (7, 8, 121, 126, "turn", True)] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 121) < 1e-9
-        and [(x["a"], x["b"], x["why"]) for x in r_rx0["rects"]] == [(5, 6, "stop")], str(r_rx["rects"]) + str(r_rx0["rects"]))
+    chk("the re-entered position leaves with its swing: re-entered at bar 8's open 131 (the level 122 reached on bar 7), out at the high's confirmation level 126 on bar 8 (why turn) - above the stop 124.45; the plain reader has only the first trade",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_rx["rects"]] == [(6, 6, 122, 115.9, "stop", None), (8, 8, 131, 126, "turn", True)] and r_rx["meta"]["reentries"] == 1 and abs(r_rx["cols"]["stop"][8] - 124.45) < 1e-9
+        and [(x["a"], x["b"], x["why"]) for x in r_rx0["rects"]] == [(6, 6, "stop")], str(r_rx["rects"]) + str(r_rx["cols"]["stop"]) + str(r_rx0["rects"]))
+    # flat reader has an entry pending for the next candle; the old machine, still +1, sat it out. With no stop the reader is long from bar 6 throughout (the last confirmed low 108 is never touched): one rect, one mark
     ev_ = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119]] + [{"o": 120, "h": 125, "l": 119.5, "c": 122}, {"o": 122, "h": 123, "l": 114.5, "c": 116}, {"o": 115, "h": 116, "l": 112, "c": 113}, {"o": 114, "h": 118, "l": 113, "c": 117}, {"o": 120, "h": 127, "l": 119, "c": 126}]
-    r_ev = family("swbreakfixedpct", [10, 5], ev_); r_ev0 = family("swbreak", [10], ev_)
-    chk("the break is an event: stopped out on bar 6, the reader enters again on bar 9 at the break of the newly confirmed high 125 (the old state machine sat it out); without a stop one position from bar 5, one mark",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ev["rects"]] == [(5, 6, 121, 114.95, "stop"), (9, 9, 125, 126, "open")] and abs(r_ev["cols"]["stop"][9] - 125 * 0.95) < 1e-9
-        and [(x["a"], x["b"], x["why"]) for x in r_ev0["rects"]] == [(5, 9, "open")] and [(m["t"], m["dir"]) for m in r_ev0["marks"]] == [(5, "up")], str(r_ev["rects"]) + str(r_ev0["rects"]) + str(r_ev0["marks"]))
+    te_ = []; r_ev = family("swbreakfixedpct", [10, 5], ev_, tail=te_); r_ev0 = family("swbreak", [10], ev_)
+    chk("the break is an event: stopped out on bar 6, the reader's next entry is the break of the newly confirmed high 125 on bar 9 - pending at the tape's end; without a stop one position from bar 6, one mark",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_ev["rects"]] == [(6, 6, 122, 115.9, "stop")] and te_[0]["in_next_open"] == "entry" and r_ev["cols"]["stop"][9] is None
+        and [(x["a"], x["b"], x["why"]) for x in r_ev0["rects"]] == [(6, 9, "open")] and [(m["t"], m["dir"]) for m in r_ev0["marks"]] == [(6, "up")], str(r_ev["rects"]) + str(te_[0].get("in_next_open")) + str(r_ev0["rects"]) + str(r_ev0["marks"]))
+    # 88), the bar-6 down-turn cancels it, the bar-7 up-turn buys at bar 8's open 99. With the rule: no re-entry, the break order rests at the last confirmed high - 100 during bar 6, 99.5 from bar 7 (the high 99.5 confirmed at bar 6); the bar-7 turn (96.8 under 99.5) is
+    # refused; bar 9 (102) reaches 99.5 with the leg up: in at bar 10's open 106, a break entry. With no stop the same (the bar-6 exit at 88 through 89.55 is the loss)
     al_ = [{"h": v, "l": v, "c": v} for v in [100, 95, 90, 99.5, 96, 92, 88, 97, 99, 102, 106]]
     r_al = family("swturnfixedpctrealb", [10, 2], al_); r_al0 = family("swturnfixedpctre", [10, 2], al_); r_an = family("swturnalb", [10], al_); r_an0 = family("swturn", [10], al_)
-    chk("after a loss, enter only on a break: the plain reader buys the bar-7 turn at 96.8; with the rule the losing stop-out rests no re-entry, the break order rests at 100 then 99.5, the bar-7 turn is refused (hollow, stem to 99.5) and bar 9 enters at 102 as a break; with no stop the same (the bar-6 exit at 89.55 is the loss); the first entry, before any loss, is the plain turn",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_al0["rects"]] == [(3, 4, 99, 96, "stop"), (7, 10, 96.8, 106, "open")]
-        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_al["rects"]] == [(3, 4, 99, 96, "stop", None), (9, 10, 102, 106, "open", True)]
+    chk("after a loss, enter only on a break: the plain reader buys the bar-7 turn at bar 8's open 99; with the rule the losing stop-out rests no re-entry, the break order rests at 100 then 99.5, the bar-7 turn is refused (hollow, stem to 99.5) and bar 9's reach of 99.5 enters at bar 10's open 106 as a break; with no stop the same",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_al0["rects"]] == [(4, 5, 96, 92, "stop"), (8, 10, 99, 106, "open")]
+        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_al["rects"]] == [(4, 5, 96, 92, "stop", None), (10, 10, 106, 106, "open", True)]
         and [(m["t"], m["note"], R(m["lvl"])) for m in r_al["marks"] if m.get("hollow")] == [(7, "skipped: after a loss, waiting for a break", 99.5)]
-        and [R(v) if v is not None else None for v in r_al["cols"]["wait"]] == [None, None, None, None, None, 100, 100, 99.5, 99.5, 99.5, None] and r_al["meta"]["albSkipped"] == 1 and r_al["meta"]["albBreaks"] == 1
-        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_an0["rects"]] == [(3, 6, 99, 89.55, "signal"), (7, 10, 96.8, 106, "open")]
-        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_an["rects"]] == [(3, 6, 99, 89.55, "signal", None), (9, 10, 102, 106, "open", True)] and "stop" not in r_an["cols"]
+        and [R(v) if v is not None else None for v in r_al["cols"]["wait"]] == [None, None, None, None, None, None, 100, 99.5, 99.5, 99.5, None] and r_al["meta"]["albSkipped"] == 1 and r_al["meta"]["albBreaks"] == 1
+        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_an0["rects"]] == [(4, 6, 96, 88, "signal"), (8, 10, 99, 106, "open")]
+        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("brk")) for x in r_an["rects"]] == [(4, 6, 96, 88, "signal", None), (10, 10, 106, 106, "open", True)] and "stop" not in r_an["cols"]
         and parse("swbreakwigtrailwigresmesmralb")["alb"] is True and not in_family("swingsalb"),
         str(r_al0["rects"]) + str(r_al["rects"]) + str(r_al["cols"].get("wait")) + str(r_an["rects"]) + str(r_an0["rects"]))
+    # confirmed on bar 6 (97 <= 97.97); from bar 7 the order rests at the running low x 1.03: 99.91 on bar 7 (not reached), 98.88 on bar 8 - bar 8 (99.5) reaches it: the entry is bar 9's open 104
     se_ = [{"h": v, "l": v, "c": v} for v in [100, 95, 90, 94, 99.5, 101, 97, 96, 99.5, 104, 108]]
     r_se = family("swturnsme", [10, 3], se_); r_se0 = family("swturn", [10], se_)
-    chk("the small swing times the entry: the plain reader buys the big turn at 99 on bar 4; with the rule the event waits (hollow), no order rests while the small swing runs up (bars 5-6), the order rests at 99.91 then 98.88 once it runs down, and bar 8 fills it at 99.5",
-        [(x["a"], R(x["p0"])) for x in r_se0["rects"]] == [(4, 99)] and [(x["a"], R(x["p0"])) for x in r_se["rects"]] == [(8, 99.5)] and [(m["t"], m["note"]) for m in r_se["marks"] if m.get("hollow")] == [(4, "waiting for the small turn")]
+    chk("the small swing times the entry: the plain reader buys the big turn at bar 5's open 101; with the rule the event waits (hollow), no order rests while the small swing runs up (bars 5-6), the order rests at 99.91 then 98.88 once it runs down, bar 8 reaches it and the entry is bar 9's open 104",
+        [(x["a"], R(x["p0"])) for x in r_se0["rects"]] == [(5, 101)] and [(x["a"], R(x["p0"])) for x in r_se["rects"]] == [(9, 104)] and [(m["t"], m["note"]) for m in r_se["marks"] if m.get("hollow")] == [(4, "waiting for the small turn")]
         and r_se["cols"]["wait"][5] is None and r_se["cols"]["wait"][6] is None and abs(r_se["cols"]["wait"][7] - 97 * 1.03) < 1e-9 and abs(r_se["cols"]["wait"][8] - 96 * 1.03) < 1e-9
         and r_se["meta"]["small"] == 3.0 and r_se["meta"]["smallWaited"] == 1 and r_se["meta"]["smallArmed"] == 1,
         str(r_se0["rects"]) + str(r_se["rects"]) + str(r_se["cols"].get("wait")) + str([(m["t"], m.get("note")) for m in r_se["marks"]]))
-    # THE SMALL SWING GUARDS THE RE-ENTRY (big 10 %, small 3 %, a 2 % fixed stop): in at 99 on bar 4, stop 97.02; the small high 104 is confirmed on bar 6 (100.5 <= 100.88) - the small leg is DOWN from bar 7; bar 7 (96.5) is through the stop: out at 96.5, a re-entry rests there; the buy rests at the BUY price 99 (2026-09-21: the stricter of the two) - bar 8 (98) does not reach it, bar 9 (103) opens through it: the plain re-enter buys 103, the guarded one does not (the small leg known at bar 7's close is down and cancels the resting buy; the big leg is still up)
-    sr_ = [{"h": v, "l": v, "c": v} for v in [100, 95, 90, 94, 99.5, 104, 100.5, 96.5, 98, 103, 106]]
-    r_sr = family("swturnfixedpctresmr", [10, 2, 3], sr_); r_sr0 = family("swturnfixedpctre", [10, 2], sr_)
-    chk("the small swing guards the re-entry: stopped at 96.5 on bar 7 with the small swing already turned down (its high confirmed on bar 6) - the plain re-enter buys bar 9 at the open 103, once the price has reclaimed the 99 it was bought at; the guarded one takes nothing more; smr without re-enter is not a name",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_sr0["rects"]] == [(4, 7, 99, 96.5, "stop", None), (9, 10, 103, 106, "open", True)]
-        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_sr["rects"]] == [(4, 7, 99, 96.5, "stop")] and r_sr["meta"]["small"] == 3.0 and r_sr["meta"]["reentries"] == 0
+    # THE SMALL SWING GUARDS THE RE-ENTRY (big 10 %, small 5 %, a 2 % fixed stop): in at bar 5's open 100 (the low 90 confirmed at bar 4), the stop 98; bar 6 runs to 105, bar 7 (99.5) confirms the small high 105 (99.75 reached) - the small leg is DOWN;
+    # bar 8 (97.9) is through the stop: out at the open, a loss, the level is the buy price 100; bar 10 (h 100.2) reaches it with the small low 97.9 unconfirmed (it needs 102.8): the plain re-enter buys at bar 11's open 103, the guarded one does not; smr without re-enter is not a name
+    sr_ = [{"h": v, "l": v, "c": v} for v in [100, 95, 90, 94, 99.5, 100, 105, 99.5, 97.9, 99]] + [{"o": 99.5, "h": 100.2, "l": 99, "c": 100}, {"h": 103, "l": 103, "c": 103}]
+    r_sr = family("swturnfixedpctresmr", [10, 2, 5], sr_); r_sr0 = family("swturnfixedpctre", [10, 2], sr_)
+    chk("the small swing guards the re-entry: the level reached on bar 10 with the small swing still down (its low unconfirmed) - the plain re-enter buys at bar 11's open 103, the guarded one takes nothing; smr without re-enter is not a name",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"], x.get("re")) for x in r_sr0["rects"]] == [(5, 8, 100, 97.9, "stop", None), (11, 11, 103, 103, "open", True)]
+        and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_sr["rects"]] == [(5, 8, 100, 97.9, "stop")] and r_sr["meta"]["small"] == 5.0 and r_sr["meta"]["reentries"] == 0
         and parse("swturnwigtrailwigresmesmr")["sme"] is True and parse("swturnwigtrailwigresmesmr")["smr"] is True and not in_family("swturnsmr") and not in_family("swingssme") and in_family("swbreakwigsme"),
         str(r_sr0["rects"]) + str(r_sr["rects"]))
     vb_ = [{"o": c, "h": h, "l": c, "c": c} for c, h in zip([100, 105, 106, 104, 105, 94], [100, 105, 120, 104, 105, 94])]
@@ -1434,20 +1008,21 @@ def _selftest():
         [(m["t"], m["v"], m["dir"]) for m in r_vw["marks"]] == [(2, 100, "up"), (3, 120, "down")] and [(m["t"], m["v"], m["dir"]) for m in r_vc["marks"]] == [(5, 106, "down")] and r_vc["meta"].get("closes") is True and "closes" not in r_vw["meta"]
         and _sw.chip("swingsclwig", [2], long_)["meta"]["thrLast"] == _sw.chip("swingswig", [2], long_)["meta"]["thrLast"] and parse("swturnbothclwigtrailwigre")["basis"] == "cl" and parse("swturnbothclwigtrailwigre")["side"] == "both",
         str(r_vw["marks"]) + str(r_vc["marks"]))
+    # where the last confirmed low 150 is touched at once - a zero trade. With the gate the bar-11 break is refused (leg 13.1 % against waves 13.0 %, under the 1.5 x margin), a buy is armed at 99 x 1.195 = 118.305, bar 12 reaches it: in at bar 13's open 140, out at 150 on bar 18; the bar-19 break is refused against the long leg's 71.7 %
     rq_ = [{"h": v, "l": v, "c": v} for v in [100, 115, 100, 114, 100, 113, 100.5, 112, 99, 105, 111, 118, 126, 140, 155, 170, 150, 171, 150, 172, 150, 160]]
     r_q = family("swbreakrng", [10, 1.5, 4], rq_); r_q0 = family("swbreak", [10], rq_)
-    chk("skip ranges: the plain reader buys the break of 112 (bar 11) and the upper range's break of 171 (bar 19); with the gate the bar-11 break is refused (leg 13.1 % against waves 13.0 %, under the 1.5 x margin), the armed buy at 118.305 fills on bar 12 at 126, the position leaves at the 150 low on bar 18, and the bar-19 break is refused against the long leg's 71.7 %",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_q0["rects"]] == [(11, 18, 112, 150), (19, 20, 171, 150)] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_q["rects"]] == [(12, 18, 126, 150)]
+    chk("skip ranges: the plain reader buys the break of 112 at bar 12's open and the break of 171 at bar 20's open (a zero trade at the touched low); with the gate the bar-11 break is refused, the armed buy at 118.305 is reached on bar 12 and enters at bar 13's open 140, out at 150 on bar 18; the bar-19 break is refused",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_q0["rects"]] == [(12, 18, 126, 150), (20, 20, 150, 150)] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"])) for x in r_q["rects"]] == [(13, 18, 140, 150)]
         and [(m["t"], m["note"], R(m["lvl"])) for m in r_q["marks"] if m.get("hollow")] == [(11, "skipped: leg 13.1%, waves 13.0%", R(99 * 1.195)), (19, "skipped: leg 14.0%, waves 71.7%", R(150 * (1 + 1.5 * 71 / 99)))]
         and abs(r_q["cols"]["wait"][12] - 99 * 1.195) < 1e-9 and r_q["meta"]["rng"] == [1.5, 4] and r_q["meta"]["rngSkipped"] == 2 and r_q["meta"]["rngArmed"] == 1
         and parse("swturnwigtrailwigrebbrng")["rng"] is True and not in_family("swingsrng"),
         str(r_q0["rects"]) + str(r_q["rects"]) + str([(m["t"], m["note"], m.get("lvl")) for m in r_q["marks"] if m.get("hollow")]) + str(r_q["meta"]))
     tt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 104, 115, 103, 114, 106, 117]]
     r_tt = family("swturntrend", [10], tt); r_tt0 = family("swturn", [10], tt); r_ts = family("swturnshorttrend", [10], tt)
-    chk("the higher-turn gate: the first low (no last low) and the lower lows 104 and 103 are refused, hollow with a stem to the last low; only the higher low 108 enters (bar 4); the plain reader enters on all four; the short mirror refuses the first high and takes the lower highs 119 and 115",
-        [x["a"] for x in r_tt["rects"]] == [4] and [x["a"] for x in r_tt0["rects"]] == [1, 4, 6, 8] and r_tt["meta"]["trendSkipped"] == 3
+    chk("the higher-turn gate: the first low (no last low) and the lower lows 104 and 103 are refused, hollow with a stem to the last low; only the higher low 108 enters (its turn on bar 4, the entry bar 5's open); the plain reader enters after all four; the short mirror refuses the first high and takes the lower highs 119 and 115 (entries at bars 6 and 8)",
+        [x["a"] for x in r_tt["rects"]] == [5] and [x["a"] for x in r_tt0["rects"]] == [2, 5, 7, 9] and r_tt["meta"]["trendSkipped"] == 3
         and [(m["t"], m["note"], m.get("lvl")) for m in r_tt["marks"] if m.get("hollow")] == [(1, "skipped: no last low", 100), (6, "skipped: low not above the last low", 108), (8, "skipped: low not above the last low", 104)]
-        and [x["a"] for x in r_ts["rects"]] == [5, 7] and r_ts["meta"]["trendSkipped"] == 1 and [(m["t"], m["note"]) for m in r_ts["marks"] if m.get("hollow")] == [(3, "skipped: no last high")]
+        and [x["a"] for x in r_ts["rects"]] == [6, 8] and r_ts["meta"]["trendSkipped"] == 1 and [(m["t"], m["note"]) for m in r_ts["marks"] if m.get("hollow")] == [(3, "skipped: no last high")]
         and parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaktrend") and not in_family("swturntrendleg"),
         str(r_tt["rects"]) + str(r_tt0["rects"]) + str([m for m in r_tt["marks"] if m.get("hollow")]) + str(r_ts["rects"]) + str([m for m in r_ts["marks"] if m.get("hollow")]))
     # the 10 % tape of the gates' rigs: turns at bars 1 (up), 3 (down), 4 (up), 5 (down), 6 (up)
@@ -1455,16 +1030,17 @@ def _selftest():
     # session index bars 6-9 sit in sessions 5, 5, 5, 6 so the same confirmation is one session late
     lt2 = [{"h": v, "l": v, "c": v, "di": di} for v, di in zip([100, 111, 121, 108, 119, 106, 107, 108, 110, 125], [0, 1, 2, 3, 4, 5, 5, 5, 5, 6])]
     r_t2 = family("swturnlate", [10, 2], lt2); r_t4 = family("swturnlate", [10, 4], lt2); r_td = family("swturnlateday", [10, 2], lt2)
-    chk("max delay 2 bars: the bar-1 and bar-4 turns (confirmed one bar after their lows) are taken, the bar-9 turn (four bars after) is refused, hollow with the delay; at 4 bars it is taken; in DAYS the same turn is one session late and taken at 2",
-        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_t2["rects"]] == [(1, 3, 110, 108.9, "signal"), (4, 5, 118.8, 107.1, "signal")] and r_t2["meta"]["late"] == 2 and r_t2["meta"]["lateUnit"] == "b" and r_t2["meta"]["lateSkipped"] == 1
+    chk("max delay 2 bars: the bar-1 and bar-4 turns (confirmed one bar after their lows) are taken (entries at bars 2 and 5, the second out at once through the swing's exit level 107.1), the bar-9 turn (four bars after) is refused, hollow with the delay; at 4 bars it is taken and pends at the tape's end; in DAYS the same turn is one session late and taken at 2",
+        [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["why"]) for x in r_t2["rects"]] == [(2, 3, 121, 108, "signal"), (5, 5, 106, 106, "signal")] and r_t2["meta"]["late"] == 2 and r_t2["meta"]["lateUnit"] == "b" and r_t2["meta"]["lateSkipped"] == 1
         and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_t2["marks"])
-        and [(x["a"], x["b"]) for x in r_t4["rects"]] == [(1, 3), (4, 5), (9, 9)] and r_t4["meta"]["lateSkipped"] == 0
-        and [(x["a"], x["b"]) for x in r_td["rects"]] == [(1, 3), (4, 5), (9, 9)] and r_td["meta"]["lateUnit"] == "d" and r_td["meta"]["lateSkipped"] == 0, str(r_t2["rects"]) + str(r_t2["marks"]) + str(r_t4["rects"]) + str(r_td["rects"]))
+        and [(x["a"], x["b"]) for x in r_t4["rects"]] == [(2, 3), (5, 5)] and r_t4["meta"]["lateSkipped"] == 0
+        and [(x["a"], x["b"]) for x in r_td["rects"]] == [(2, 3), (5, 5)] and r_td["meta"]["lateUnit"] == "d" and r_td["meta"]["lateSkipped"] == 0, str(r_t2["rects"]) + str(r_t2["marks"]) + str(r_t4["rects"]) + str(r_td["rects"]))
     lb = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 117, 115, 116, 125]]
-    r_b2 = family("swbreaklate", [10, 3], lb); r_b3 = family("swbreaklate", [10, 4], lb); r_b0 = family("swbreak", [10], lb)
-    chk("the break's max delay: the bar-9 up-break came four bars after the turn itself (the low on bar 5) - refused at 3 (hollow, stem to the low), taken at 4, taken with no gate",
+    tb3 = []; tb0 = []
+    r_b2 = family("swbreaklate", [10, 3], lb); r_b3 = family("swbreaklate", [10, 4], lb, tail=tb3); r_b0 = family("swbreak", [10], lb, tail=tb0)
+    chk("the break's max delay: the bar-9 up-break came four bars after the turn itself (the low on bar 5) - refused at 3 (hollow, stem to the low), taken at 4 and with no gate (the entry pending for the next candle: nothing drawn)",
         r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_b2["marks"])
-        and r_b3["meta"]["lateSkipped"] == 0 and [(x["a"], R(x["p0"])) for x in r_b3["rects"]] == [(9, 119)] and [(x["a"], R(x["p0"])) for x in r_b0["rects"]] == [(9, 119)] and parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaklateroom"),
+        and r_b3["meta"]["lateSkipped"] == 0 and r_b3["rects"] == [] and tb3[0]["in_next_open"] == "entry" and r_b0["rects"] == [] and tb0[0]["in_next_open"] == "entry" and parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaklateroom"),
         str(r_b2["rects"]) + str(r_b2["marks"]) + str(r_b3["rects"]) + str(r_b0["rects"]))
     r_tl = family("swturnfixedpctlate", [10, 5, 2], lt)
     chk("params order with a stop and the max delay: fixed 5 %, late 2 parse as (10, 5, 2); the leg gate and room are gone from the grammar",
@@ -1483,8 +1059,10 @@ def _selftest():
     chk("the band arms, the price triggers: the refused short rests a sell at the band's lower edge as known at the previous close and fills there on the bar that reaches it; the reader's next event cancels it; an event another gate refused is not armed",
         ag == {4} and ai[4][1] == "lower" and list(ax) == [5] and abs(ax[5] - lo5) < 1e-9 and aw[4] is None and abs(aw[5] - lo5) < 1e-9 and aw[6] is None
         and ag2 == {4} and ax2 == {} and all(v is None for v in aw2) and boll_gate([0, 0, 0, 0, -1, -1, -1], {4: 10.2}, ac, 3, 2.0, (1, -1), opens=ao, highs=ac, lows=al, skip={4})[0] == set(), str(ax) + str(aw) + str(ax2))
-    chk("a refused event in the direction already held leaves the position alone; one the other way closes it and opens none",
-        position([0, 1, 1, 1], {1: 10, 3: 12}, 1, {3}) == ([0, 1, 1, 1], [(1, "in", 10, "entry")]) and position([0, 1, 1, -1], {1: 10, 3: 9}, 0, {3}) == ([0, 1, 1, 0], [(1, "in", 10, "entry"), (3, "out", 9, "signal")]), str(position([0, 1, 1, 1], {1: 10, 3: 12}, 1, {3})))
+    pg1 = _pos.walk([0, 1, 1, 1], [10, 10, 11, 12], None, None, None, None, rule_fills={1: 10, 3: 12}, side=1, gated={3})
+    pg2 = _pos.walk([0, 1, 1, -1], [10, 10, 11, 9], None, None, None, None, rule_fills={1: 10, 3: 9}, side=1, gated={3})
+    chk("a refused event in the direction already held leaves the position alone; the rule's exit event is never a gate's to refuse - it closes the position and opens none",
+        (pg1[0], pg1[2]) == ([0, 0, 1, 1], [(2, "in", 11, "entry")]) and (pg2[0], pg2[2]) == ([0, 0, 1, 0], [(2, "in", 11, "entry"), (3, "out", 9, "signal")]), str((pg1[0], pg1[2], pg2[0], pg2[2])))
     r_bq = family("swbreakfixedpctlatebb", [10, 5, 2, 3, 1.5], lt); r_tq = family("swturntrendbb", [10, 3, 1], lt)
     chk("params order with the band: fixed 5 %, late 2, band 3 / 1.5 sigma parse as (10, 5, 2, 3, 1.5); on the turn with the higher-turn gate band 3 / 1 sigma as (10, 3, 1)",
         r_bq["meta"]["stopK"] == 5.0 and r_bq["meta"]["late"] == 2 and r_bq["meta"]["bb"] == [3, 1.5] and r_tq["meta"]["bb"] == [3, 1.0] and r_tq["meta"]["trend"] is True and parse("swbreakbb")["bb"] is True and not in_family("swingsbb"), str(r_bq["meta"]) + str(r_tq["meta"]))
@@ -1523,27 +1101,27 @@ def _selftest():
     chk("swing rects: a null tail walks the open edge back to the last REAL close", trade_rects([10, 12, 13, None, None], [(1, "in", 12, "entry")]) == [{"a": 1, "b": 2, "p0": 12, "p1": 13, "side": "long", "why": "open"}])
     chk("swing rects: a short rect from its fills, in at 12.5 on bar 1 and out at 11.2 on bar 3", trade_rects([10, 12, 13, 11, 11], [(1, "in", 12.5, "entry"), (3, "out", 11.2, "signal")], {0: -1}) == [{"a": 1, "b": 3, "p0": 12.5, "p1": 11.2, "side": "short", "why": "signal"}])
     chk("swing rects: a same-bar round trip is a one-bar rect", trade_rects([10, 12, 13], [(1, "in", 12.5, "entry"), (1, "out", 12.0, "stop"), (2, "in", 13, "entry")]) == [{"a": 1, "b": 1, "p0": 12.5, "p1": 12.0, "side": "long", "why": "stop"}, {"a": 2, "b": 2, "p0": 13, "p1": 13, "side": "long", "why": "open"}])
-    r_bo = family("swturnboth", [10], dc)
-    chk("bidirectional turn on the dip tape: long from the 110 level at bar 1, reversed to short at 112.5 on bar 5 (the high's level), the short open; one mark per flip; the short's gain is the fall",
-        r_bo["cols"]["sig"] == [0, 1, 1, 1, 1, -1] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_bo["rects"]] == [(1, 5, 110, 112.5, "long", "signal"), (5, 5, 112.5, 112, "short", "open")]
-        and [(m["t"], m["dir"], R(m["v"])) for m in r_bo["marks"]] == [(1, "up", 110), (5, "down", 112.5)] and abs(r_bo["rects"][1]["pct"] - (1 - 112 / 112.5) * 100) < 1e-9 and r_bo["meta"]["side"] == "both", str(r_bo["cols"]["sig"]) + str(r_bo["rects"]) + str(r_bo["marks"]))
-    r_sh = family("swturnshort", [10], dc)
-    chk("short-only turn: flat through the up-leg, short from 112.5 at bar 5", r_sh["cols"]["sig"] == [0, 0, 0, 0, 0, -1] and [(x["a"], R(x["p0"]), x["side"], x["why"]) for x in r_sh["rects"]] == [(5, 112.5, "short", "open")], str(r_sh["rects"]))
+    tbo = []; r_bo = family("swturnboth", [10], dc, tail=tbo)
+    chk("bidirectional turn on the dip tape: long from bar 2 (the turn of bar 1), out at 112 when bar 5 opens through the high's level 112.5; the down-turn bar 5 confirms makes the short pending for the next candle - no flip on one candle any more, the short's own open is tomorrow's",
+        r_bo["cols"]["sig"] == [0, 0, 1, 1, 1, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_bo["rects"]] == [(2, 5, 121, 112, "long", "signal")]
+        and [(m["t"], m["dir"], R(m["v"])) for m in r_bo["marks"]] == [(2, "up", 121), (5, "down", 112)] and tbo[1]["in_next_open"] == "entry" and tbo[0]["in_next_open"] is None and r_bo["meta"]["side"] == "both", str(r_bo["cols"]["sig"]) + str(r_bo["rects"]) + str(r_bo["marks"]) + str([t_.get("in_next_open") for t_ in tbo]))
+    tsh = []; r_sh = family("swturnshort", [10], dc, tail=tsh)
+    chk("short-only turn: flat through the up-leg; the down-turn bar 5 confirms makes the short pending for the next candle - nothing drawn on this tape", r_sh["cols"]["sig"] == [0] * 6 and r_sh["rects"] == [] and tsh[0]["in_next_open"] == "entry" and tsh[0]["sgn"] == -1, str(r_sh["rects"]) + str(tsh[0].get("in_next_open")))
     r_bt2 = family("swturnbothtrailpct", [10, 5], dc)
-    chk("bidirectional with a trailing stop: the long stopped at bar 3 (113 at the open, through 114.95), flat until the down-turn, then short from 112.5 with its stop ABOVE at 118.125",
-        r_bt2["cols"]["sig"] == [0, 1, 1, 0, 0, -1] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_bt2["rects"]] == [(1, 3, 110, 113, "long", "stop"), (5, 5, 112.5, 112, "short", "open")] and abs(r_bt2["cols"]["stop"][5] - 118.125) < 1e-9, str(r_bt2["cols"]) + str(r_bt2["rects"]))
+    chk("bidirectional with a trailing stop: the long from bar 2 (121) stopped at bar 3's open 113 (through 114.95), flat until the down-turn, whose short is pending at the tape's end",
+        r_bt2["cols"]["sig"] == [0, 0, 1, 0, 0, 0] and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"]) for x in r_bt2["rects"]] == [(2, 3, 121, 113, "long", "stop")] and r_bt2["cols"]["stop"][5] is None, str(r_bt2["cols"]) + str(r_bt2["rects"]))
     dn = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 95, "h": 95, "l": 89, "c": 89}, {"o": 85, "h": 88, "l": 82, "c": 82}, {"o": 84, "h": 90, "l": 83, "c": 86}, {"o": 86, "h": 87, "l": 85, "c": 86}]   # the 100 high confirms at bar 1 (89 <= 90): short at the 90 level; the trough close 82 sets a 5 % trail at 86.1 for bar 3; bar 3's high 90 touches it
     r_st = family("swturnshorttrailpct", [10, 5], dn)
-    chk("a short's trailing stop is above and trails the running low: 94.5 from the 90 entry, 93.45 after the entry bar's 89 close, 86.1 after the 82 low, filled AT 86.1 when bar 3's high reaches it; the short gained 4.33 %",
-        r_st["cols"]["sig"] == [0, -1, -1, 0, 0] and abs(r_st["cols"]["stop"][1] - 94.5) < 1e-9 and abs(r_st["cols"]["stop"][2] - 93.45) < 1e-9 and abs(r_st["cols"]["stop"][3] - 86.1) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"], round(x["pct"], 2)) for x in r_st["rects"]] == [(1, 3, 90, 86.1, "short", "stop", 4.33)], str(r_st["cols"]) + str(r_st["rects"]))
+    chk("a short's trailing stop is above and trails the running low: the high confirmed at bar 1 sells short at bar 2's open 85, the stop 89.25 from the fill; the 82 low sets it at 86.1 for bar 3, filled AT 86.1 when bar 3's high reaches it; the short lost 1.29 %",
+        r_st["cols"]["sig"] == [0, 0, -1, 0, 0] and abs(r_st["cols"]["stop"][2] - 89.25) < 1e-9 and abs(r_st["cols"]["stop"][3] - 86.1) < 1e-9 and [(x["a"], x["b"], R(x["p0"]), R(x["p1"]), x["side"], x["why"], round(x["pct"], 2)) for x in r_st["rects"]] == [(2, 3, 85, 86.1, "short", "stop", -1.29)], str(r_st["cols"]) + str(r_st["rects"]))
     dn2 = [dict(b) for b in dn]; dn2[3] = {"o": 84, "h": 91, "l": 83, "c": 86}   # bar 3 also reaches the up-turn's level 90.2 (the 82 low x 1.1): the LOWER level fills first on the way up
     r_s8 = family("swturnshorttrailpct", [10, 8], dn2); r_s12 = family("swturnshorttrailpct", [10, 12], dn2)
     chk("a short's stop against the rule's own exit on one bar - the lower fills first on the way up: trail 8 % (88.56) beats the 90.2 turn level; trail 12 % (91.84) loses to it, why signal",
         [(x["b"], R(x["p1"]), x["why"]) for x in r_s8["rects"]] == [(3, 88.56, "stop")] and [(x["b"], R(x["p1"]), x["why"]) for x in r_s12["rects"]] == [(3, 90.2, "signal")], str(r_s8["rects"]) + str(r_s12["rects"]))
-    own = [10, 12, 11.5, 13, 14, 15, 13, 13.2, 12, 11]                # swbreak(5%, wicks ±0.5): HI@12.5 confirms at bar 2 -> close 13 buys at 3; LO@12.5 confirms at 7 -> close 12 sells at 8
+    own = [10, 12, 11.5, 13, 14, 15, 13, 13.2, 12, 11]                # swbreak(5%, wicks +-0.5): the high 12.5 confirms at bar 2 and bar 3 touches it -> the entry is bar 4's open [= its close 14]; the low 12.5 confirms at 7 and bar 8 (l 11.5) touches it, opening [closing] at 12 through it -> out at 12
     r2 = family("swbreak", [5], [{"h": o + 0.5, "l": o - 0.5, "c": o} for o in own])
-    chk("swbreak 5%: the rig's one trade is bars 3 -> 8", [(x["a"], x["b"]) for x in r2["rects"]] == [(3, 8)], str(r2["rects"]))
-    chk("rect metrics from the fills: in on the touch of 12.5, out on the touch of 12.5 -> pct 0; dd = peak close 15 -> the 12.5 exit fill = 16.67 %; cl = entry fill -> worst = 0", abs(r2["rects"][0]["pct"]) < 1e-9 and abs(r2["rects"][0]["dd"] - (1 - 12.5 / 15) * 100) < 1e-9 and abs(r2["rects"][0]["cl"]) < 1e-9, str(r2["rects"]))
+    chk("swbreak 5%: the rig's one trade is bars 4 -> 8, in at 14 and out at 12", [(x["a"], x["b"], x["p0"], x["p1"]) for x in r2["rects"]] == [(4, 8, 14, 12)], str(r2["rects"]))
+    chk("rect metrics from the fills: 14 -> 12 = -14.29 %; dd = the peak close 15 -> the 12 exit = 20 %; cl = the entry 14 -> the worst 12 = 14.29 %", abs(r2["rects"][0]["pct"] - (12 / 14 - 1) * 100) < 1e-9 and abs(r2["rects"][0]["dd"] - (1 - 12 / 15) * 100) < 1e-9 and abs(r2["rects"][0]["cl"] - (1 - 12 / 14) * 100) < 1e-9, str(r2["rects"]))
     # the browser selftest's swing property rigs (15c ratchet / 15i identity+causality), moved here with the client swing functions
     ownR = [100, 111, 101, 96, 113, 126, 141, 161, 181, 201, 186, 176, 161, 151]; losR = [99, 109, 95, 94, 105, 124, 139, 159, 179, 199, 183, 173, 158, 148]
     pxR = [100, 110, 100, 95, 112, 125, 140, 160, 180, 200, 185, 175, 160, 150]
@@ -1552,68 +1130,15 @@ def _selftest():
     chk("swing break+trail: same entry on the 111 break, the trail exits at 175 < 180 while the break rides to 150, the ratchet is monotone and sits at 200x0.9 at the peak",
         sbR[4] == 1 and trR["sig"][4] == 1 and sbR[13] == 1 and trR["sig"][10] == 1 and trR["sig"][11] == -1 and ratchet and abs(trR["stop"][9] - 180) < 1e-9)
     chk("break vs trail identical on the crash path (both the floor and the trail break on the same bar)", break_state(highs, los, px, 0.10) == trail_state(highs, los, px, 0.10)["sig"])
-    # THE ENTRY DAY WITHOUT THE BEND (2026-09-30): a level fill judged by the low (the pessimistic bound of the stop live from the fill) vs the close (the study's convention)
-    rawE = [0, 0, 1, 1, 1, 1]; clE = [99.0, 99.0, 101.0, 101.0, 101.0, 101.0]; opE = [99.0, 99.0, 98.0, 101.0, 101.0, 101.0]; hiE = [99.5, 99.5, 102.0, 101.5, 101.5, 101.5]; loE = [98.5, 98.5, 96.0, 100.0, 100.0, 100.0]
-    _pE, _sE, flC, _rE = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE)
-    _pE, _sE, flL, _rE = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day="low")
-    chk("the study's convention: bought at the level 100 inside a bar whose low 96 went under the stop 97 but which closed 101 - held (the close judges)", [(f[1], f[2], f[3]) for f in flC] == [("in", 100.0, "entry")], str(flC))
-    chk("without the bend, the pessimistic bound: the same bar judged by its low - out at the stop 97 the same day", [(f[1], round(f[2], 2), f[3]) for f in flL] == [("in", 100.0, "entry"), ("out", 97.0, "stop")], str(flL))
-    askedO = []
-    def oracle_no(i, pe, lvl): askedO.append((i, pe, round(lvl, 2))); return False
-    def oracle_yes(i, pe, lvl): return True
-    def oracle_unknown(i, pe, lvl): return None
-    flN = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_no)[2]
-    flY = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_yes)[2]
-    flU = apply_stop(rawE, clE, "trail", 0.03, None, None, opens=opE, lows=loE, rule_fills={2: 100.0}, side=1, highs=hiE, entry_day=oracle_unknown)[2]
-    chk("the exact entry day through an oracle over the minutes: asked once for the level fill (bar 2, fill 100, stop 97); 'the dip came before the fill' holds, 'after' sells at the stop, unknown falls to the close (held)",
-        askedO == [(2, 100.0, 97.0)] and [f[1] for f in flN] == ["in"] and [(f[1], round(f[2], 2)) for f in flY] == [("in", 100.0), ("out", 97.0)] and [f[1] for f in flU] == ["in"], str((askedO, flN, flY, flU)))
-    # THE TRADABLE READINGS (2026-09-30): the level fill's bar closes under the stop (96.5 < 97)
-    cl2 = [99.0, 99.0, 96.5, 96.0, 96.0, 96.0]; op2 = [99.0, 99.0, 98.0, 95.0, 96.0, 96.0]; hi2 = [99.5, 99.5, 102.0, 96.5, 96.5, 96.5]; lo2 = [98.5, 98.5, 96.0, 94.5, 95.5, 95.5]
-    fS = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2)[2]
-    fC = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2, entry_day="close-price")[2]
-    fO = apply_stop(rawE, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0}, side=1, highs=hi2, entry_day="next-open")[2]
-    chk("the same level fill on a bar that closes under the stop: the study books the sale at the stop's level 97 that bar; at-the-close books the close 96.5; next-open books the next bar's open 95.0 on the next bar",
-        [(f[0], f[1], round(f[2], 2)) for f in fS] == [(2, "in", 100.0), (2, "out", 97.0)] and [(f[0], f[1], round(f[2], 2)) for f in fC] == [(2, "in", 100.0), (2, "out", 96.5)] and [(f[0], f[1], round(f[2], 2)) for f in fO] == [(2, "in", 100.0), (3, "out", 95.0)], str((fS, fC, fO)))
-    # THE OPEN READINGS OF THE ENTRY (2026-09-30): a level fill is skipped, or taken at the next open
-    opL = [99.0, 99.0, 98.0, 101.5, 102.0, 102.0]; hiL = [99.5, 99.5, 102.0, 103.0, 102.5, 102.5]; loL = [98.5, 98.5, 97.5, 101.0, 101.5, 101.5]; clL = [99.0, 99.0, 101.0, 102.5, 102.0, 102.0]
-    fOO = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL, entry_day="open-only")[2]
-    fEN = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL, entry_day="entry-next-open")[2]
-    fST = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL)[2]
-    chk("the level 100 reached inside bar 2 (open 98): the study buys at 100 that bar; open-only takes nothing; entry-next-open buys at bar 3's open 101.5 as an open fill",
-        [(f[0], f[1], f[2]) for f in fST] == [(2, "in", 100.0)] and fOO == [] and [(f[0], f[1], round(f[2], 2), f[3]) for f in fEN] == [(3, "in", 101.5, "entry")], str((fST, fOO, fEN)))
-    opG = [99.0, 99.0, 100.5, 101.5, 102.0, 102.0]
-    fOG = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opG, lows=loL, rule_fills={2: 100.5}, side=1, highs=hiL, entry_day="open-only")[2]
-    chk("a bar that opens through the level (100.5 over 100): open-only buys at the open like every reading", [(f[0], f[1], round(f[2], 2)) for f in fOG] == [(2, "in", 100.5)], str(fOG))
-    fGA = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opG, lows=loL, rule_fills={2: 100.5}, side=1, highs=hiL, entry_day="entry-next-open-all")[2]
-    fLA = apply_stop(rawE, clL, "trail", 0.03, None, None, opens=opL, lows=loL, rule_fills={2: 100.0}, side=1, highs=hiL, entry_day="entry-next-open-all")[2]
-    chk("entry-next-open-all: the gap-open day and the level day alike buy at the NEXT bar's open (101.5) - every entry a market-on-open, none deferred twice", [(f[0], f[1], round(f[2], 2)) for f in fGA] == [(3, "in", 101.5)] and [(f[0], f[1], round(f[2], 2)) for f in fLA] == [(3, "in", 101.5)], str((fGA, fLA)))
-    tailA = []
-    apply_stop([0, 0, 1], [99.0, 99.0, 101.0], "trail", 0.03, None, None, opens=[99.0, 99.0, 98.0], lows=[98.5, 98.5, 97.5], rule_fills={2: 100.0}, side=1, highs=[99.5, 99.5, 102.0], entry_day="entry-next-open-all", tail=tailA)
-    chk("the level reached on the last bar: the entry is pending in the tail (in_next_open = entry) - what orders_after turns into a market-on-open", tailA and tailA[0].get("in_next_open") == "entry" and not tailA[0]["inpos"], str(tailA))
-    # THE DEFERRED SALE IS THE OPEN'S: the rule's own exit rests at 97.5 on the bar after, the bar opens at 95 and never trades above 96.5 - the sale is the open, not a level the bar never reached
-    raw3 = [0, 0, 1, 0, 0, 0]
-    fD = apply_stop(raw3, cl2, "trail", 0.03, None, None, opens=op2, lows=lo2, rule_fills={2: 100.0, 3: 97.5}, side=1, highs=hi2, entry_day="next-open")[2]
-    chk("next-open: the sale deferred from the entry bar fills at the next bar's open (95.0) even when another exit's level (97.5) sits above that open", [(f[0], f[1], round(f[2], 2), f[3]) for f in fD] == [(2, "in", 100.0, "entry"), (3, "out", 95.0, "stop")], str(fD))
-    # EVERY EXIT OF A LEVEL-FILL ENTRY BAR FOLLOWS THE READING, not the stop alone: a re-entry fills at 106.7 inside bar 6, the bar that confirms its swing's end at 105.0, and closes at 104.5 - above its stop (103.5), under the swing's end
-    opT = [99.0, 99.0, 99.0, 101.0, 109.0, 106.0, 106.0, 104.0, 104.0]; hiT = [99.5, 99.5, 101.0, 110.0, 109.5, 106.5, 107.0, 104.5, 104.5]
-    loT = [98.5, 98.5, 98.8, 100.5, 105.0, 105.5, 104.2, 103.8, 103.8]; clT = [99.0, 99.0, 100.5, 109.0, 106.0, 106.0, 104.5, 104.0, 104.0]
-    rawT = [0, 0, 1, 1, 1, 1, 1, 1, 1]
-    swT = {"piv": [{"conf": 1, "hi": False, "lvl": 99.0, "px": 98.5}, {"conf": 6, "hi": True, "lvl": 105.0, "px": 110.0}], "ph": [None] * 9, "pl": [None] * 9}
-    runT = lambda mode: [(f[0], f[1], round(f[2], 2), f[3]) for f in apply_stop(rawT, clT, "trail", 0.03, swT, None, opens=opT, lows=loT, rule_fills={2: 100.0}, side=1, highs=hiT, reenter=True, entry_day=mode)[2]][-2:]
-    chk("the swing's end on a re-entry's own entry bar: the study books its level 105.0 that bar (a price passed before the close decided); at-the-close books the close 104.5; next-open books the next bar's open 104.0 - named the turn in all three",
-        runT("close") == [(6, "in", 106.7, "re-entry"), (6, "out", 105.0, "turn")] and runT("close-price") == [(6, "in", 106.7, "re-entry"), (6, "out", 104.5, "turn")] and runT("next-open") == [(6, "in", 106.7, "re-entry"), (7, "out", 104.0, "turn")],
-        str((runT("close"), runT("close-price"), runT("next-open"))))
-    # THE CHART'S READER: family under the executable reading, said in the meta
     import random as _rnd
     g_ = _rnd.Random(7); tapeC = []; px_ = 100.0
     for j_ in range(400):
         o_ = px_ * (1 + g_.uniform(-0.01, 0.01)); c_ = o_ * (1 + g_.uniform(-0.03, 0.03))
         tapeC.append({"date": "d%03d" % j_, "o": o_, "h": max(o_, c_) * (1 + g_.uniform(0, 0.015)), "l": min(o_, c_) * (1 - g_.uniform(0, 0.015)), "c": c_}); px_ = c_
     key_ = lambda rs: [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6), x["why"]) for x in rs]
-    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC, entry_day="entry-next-open-all"); rs_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
-    chk("the chart's reader is the family under the executable reading (entry-next-open-all), its meta says so, and it differs from the study's reading on this tape (%d boxes against %d)" % (len(rc_["rects"]), len(rs_["rects"])),
-        EXECUTABLE == "entry-next-open-all" and key_(rc_["rects"]) == key_(rn_["rects"]) and rc_["meta"].get("entryDay") == "entry-next-open-all" and "entryDay" not in rs_["meta"] and key_(rc_["rects"]) != key_(rs_["rects"]))
-    # THE MODEL'S ORDERS UNDER THE ONE READING (2026-09-30): no buy ever rests; a day that reached its level -> a market-on-open with the stop attached
+    rc_ = chart("swturnwigtrailwigre", [2, 0.5], tapeC); rn_ = family("swturnwigtrailwigre", [2, 0.5], tapeC)
+    chk("the chart's reader is the family itself - one engine, no reading to choose (%d boxes)" % len(rc_["rects"]), key_(rc_["rects"]) == key_(rn_["rects"]) and len(rc_["rects"]) > 10)
+    chk("every entry the family books is its candle's open (a market-on-open the candle after the trigger)", all(abs(x["p0"] - tapeC[x["a"]]["o"]) < 1e-9 for x in rc_["rects"]))
     kinds = set(); moo = None
     for k_ in range(80, len(tapeC), 3):
         for o_ in orders_after("swturnwigtrailwigre", [2, 0.5], tapeC[:k_]):
@@ -1621,11 +1146,11 @@ def _selftest():
                 kinds.add(o_["type"])
                 if moo is None and o_["why"] == "turn":
                     moo = o_
-    chk("orders_after under entry-next-open-all: every buy it ever places on this tape is a market-on-open (no resting stop), and a turn's buy carries the trail child",
-        kinds == {"MOO"} and moo is not None and [c["why"] for c in moo["children"]][:1] == ["trail"] and moo["children"][0]["pct"] is not None, str((kinds, moo)))
+    chk("orders_after: every buy it ever places on this tape is a market-on-open (no resting stop), and a turn's buy carries the trail child and the swing's exit",
+        kinds == {"MOO"} and moo is not None and [c["why"] for c in moo["children"]] == ["trail", "turn-exit"] and moo["children"][0]["pct"] is not None, str((kinds, moo)))
     fm, hm = fill_orders([{"side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "turn", "coid": "m", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]}], {"o": 101.0, "h": 103.0, "l": 100.0, "c": 102.0}, None)
     fm2, hm2 = fill_orders([{"side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "turn", "coid": "m", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]}], {"o": 101.0, "h": 103.0, "l": 98.0, "c": 102.0}, None)
-    chk("the daily fill rule buys a market-on-open at the open (101) with the stop live from it: a low of 100 holds, a low of 98 (under 98.98) sells at the stop the same day",
+    chk("the daily fill rule buys a market-on-open at the open (101) with the stop live from it: a low of 100 holds, a low of 98 (under 98.98) sells at 98.98 the same candle",
         [(f[0], f[1]) for f in fm] == [("BUY", 101.0)] and hm == {"entry": 101.0} and [(f[0], round(f[1], 2), f[2]) for f in fm2] == [("BUY", 101.0, "turn"), ("SELL", 98.98, "trail")] and hm2 is None, str((fm, fm2)))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
