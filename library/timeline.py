@@ -158,7 +158,9 @@ class TapeSource(Source):
 
 class StoreSource(Source):
     """The app's stores: the day store's settled daily candles and the minute store's regular-session minutes (a month fetched and
-    cached on its first ask). A session with no minutes is None - absent data, never an empty day."""
+    cached on its first ask), read under the ticker the security carried on each day (candles.label_stretches: an ended security
+    under a reused ticker, T~YEAR, and a renamed one are fetched by the label they traded under). A session with no minutes is None -
+    absent data, never an empty day."""
 
     def __init__(self):
         self._d = {}
@@ -175,9 +177,12 @@ class StoreSource(Source):
         key = (name, date[:7])
         if key not in self._m:
             import calendar as _cal
+            import candles as _c
             import polygon_minute as _pm
             y, m = int(date[:4]), int(date[5:7])
-            rows = _pm.bars_range(name, "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1]), rth=True)
+            rows = []
+            for lab, a_, b_ in _c.label_stretches(name, "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1])):
+                rows += _pm.bars_range(lab, a_, b_, rth=True)       # by the ticker the security carried on each day (the identity ledger)
             by = {}
             for r in rows:
                 t = int(r["t"] // 60000)
