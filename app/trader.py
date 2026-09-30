@@ -196,6 +196,13 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
         mstate = []
         model = _rd.orders_after(rname, rps, bars, state=mstate)
         model_in = bool(mstate and mstate[0].get("inpos"))
+        entering = next((od for od in model if od["side"] == "BUY" and od["type"] == "MOO"), None)   # the model enters at the next open (the one reading, 2026-09-30)
+        if held is not None and held.qty > 0 and not model_in and entering is not None and st.status != "removed":   # THE BOOK ALREADY HOLDS WHAT THE MODEL BUYS AT THE NEXT OPEN (2026-09-30): from that open on the two are the same position - the book keeps it and carries the entry's exits on the held quantity; a stop from the fill is set from this close's mark, the nearest known price to that open (the model's is from the open itself; the next close re-sets it from the model's peak), a level exit at its level
+            for c in entering.get("children") or []:
+                lvl = c["level"] if c.get("level") is not None else max(marks[tk] * (1 - c["pct"]), c.get("floor") or 0.0)
+                orders.append(B.Order(ticker=tk, side="SELL", type=c["type"], level=lvl, qty=cover[tk], why=c["why"], pct=c.get("pct"), floor=c.get("floor"), coid="%s_%s_%s_%s" % (book.name, tk, tkey, c["why"].replace("-", ""))))
+            log("[%s %s] %s: the model buys at the next open, the book already holds %d - kept, the entry's exits on it" % (book.name, t, tk, held.qty))
+            continue
         if held is not None and held.qty > 0 and not model_in and st.status != "removed":   # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model is out at this close (its entry day judged by the close, or a stop it reached that the broker did not) - out at the next open; the model's next buy rests from the following close
             orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="follow", coid="%s_%s_%s_follow" % (book.name, tk, tkey)))
             resize.pop(tk, None)
@@ -1170,6 +1177,19 @@ def _selftest():
         _rd.orders_after = _oa
     chk("the model is out at the close while the book holds 10: the book sells at the next open, marked follow; the model's next buy is not placed that night",
         w1 == "ok" and bk1.placed and bk1.placed[-1] == [("SELL", "MOO", 10, "follow", "fl_T_20260928_follow", [])], str((w1, bk1.placed[-1:])))
+
+    def model_entering(name, ps, cands, state=None):                # THE ONE READING'S PENDING ENTRY: out at this close, a market-on-open for the morning with its exits
+        if state is not None:
+            state.append({"inpos": False, "re_pos": False, "in_next_open": "turn"})
+        return [{"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.01, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit"}]}]
+    try:
+        _rd.orders_after = model_entering
+        stE = L.replay("fl", 100000.0, L.read(rootF, "fl"))           # rootF's ledger: T bought 10 @ 100 on 09-28
+        oE, _mE, _kE = derive_orders(bf, stE, "2026-09-28", lambda tk, t: [b for b in barsF if b["date"] <= t], L.read(rootF, "fl"), log=saidF.append)
+    finally:
+        _rd.orders_after = _oa
+    chk("the model buys at the next open while the book already holds 10: no follow sale, no second buy - the held 10 carry the entry's exits, the trail from the mark (100 x 0.99) and the turn-exit at its level",
+        [(o.side, o.type, o.qty, o.why, round(o.level, 4)) for o in oE] == [("SELL", "TRAIL", 10, "trail", 99.0), ("SELL", "STP", 10, "turn-exit", 95.0)], str([(o.side, o.type, o.qty, o.why, o.level) for o in oE]))
     chk("the model holds while the book is flat with a free slot: the book buys at the next open, marked follow, with the model's exits attached as stops at their levels",
         w2 == "ok" and bk2.placed and bk2.placed[-1][0][:4] == ("BUY", "MOO", 1000, "follow") and bk2.placed[-1][0][5] == [("STP", 98.5, "trail"), ("STP", 95.0, "turn-exit")], str((w2, bk2.placed[-1:])))
     # THE NAME FROM THE ROW; A SET PLACED AGAIN WITHOUT ITS FILLED PARENT; A PAUSED BOOK RECONCILED (2026-09-29)
