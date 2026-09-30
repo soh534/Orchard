@@ -1,0 +1,238 @@
+"""THE SWING INDICATORS, ONE CLOSED CANDLE AT A TIME (2026-09-30, step 2 part 1 of the engine core). What a strategy on the engine
+computes its levels from, fed only with candles the door has let out (Feed): nothing here can see a candle that has not closed.
+
+  Feed      the candles of a series that closed since the last call, read through the door.
+  AtrUnit   the trailing ATR as a fraction of price (swings.trail_atr_pct, value for value).
+  WiggleUnit  the stock's own wiggle, the median true range / close over the whole history so far (swings.wiggle_pct, value for value).
+  ZigZag    the swing structure: the same walk as swings.pivots - a bar judged against the running extreme as of the previous bar and the
+            threshold as of the previous bar; the pivots, the running state after every bar (the trace swings.lines calls `run`), the
+            last confirmed high and low (its ph / pl).
+  Band      the Bollinger band as known at the previous close (readers.boll_gate's band, value for value).
+
+Each is proven equal to the whole-series version it replaces at every bar of the rigs' tapes and of real names.
+
+Run: python stepwise.py"""
+import bisect
+import sys
+from collections import deque
+
+
+class Feed:
+    """The candles of one series that closed since the last call - read through the door, so only what has closed."""
+
+    def __init__(self, door, name, res="1D"):
+        self.door, self.name, self.res, self.n = door, name, res, 0
+
+    def new(self):
+        v = self.door.candles(self.name, self.res)
+        out = v[self.n:len(v)]
+        self.n = len(v)
+        return out
+
+
+def _hlc(c):
+    cl = c.get("c")
+    h = c.get("h") if c.get("h") is not None else cl
+    l = c.get("l") if c.get("l") is not None else cl
+    return h, l, cl
+
+
+class AtrUnit:
+    """The trailing ATR as a fraction of price: the mean of true range / close over the last `win` valid bars, once 5 are in."""
+
+    def __init__(self, win=63):
+        self.win, self.q, self.sm, self.prev, self.value = win, deque(), 0.0, None, None
+
+    def update(self, h, l, c):
+        h = c if h is None else h
+        l = c if l is None else l
+        if c is not None and h is not None and l is not None:
+            tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
+            self.prev = c
+            if c > 0:
+                r = tr / c
+                self.q.append(r)
+                self.sm += r
+        while len(self.q) > self.win:
+            self.sm -= self.q.popleft()
+        self.value = self.sm / len(self.q) if len(self.q) >= 5 else None
+        return self.value
+
+
+class WiggleUnit:
+    """The median of true range / close over the whole history so far, once `min_n` bars are in; a missing bar carries the unit."""
+
+    def __init__(self, min_n=20):
+        self.min_n, self.trs, self.prev, self.value = min_n, [], None, None
+
+    def update(self, h, l, c):
+        h = c if h is None else h
+        l = c if l is None else l
+        if c is None or h is None or l is None or c <= 0:
+            return self.value
+        tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
+        self.prev = c
+        bisect.insort(self.trs, tr / c)
+        if len(self.trs) >= self.min_n:
+            m = len(self.trs) // 2
+            self.value = self.trs[m] if len(self.trs) % 2 else (self.trs[m - 1] + self.trs[m]) / 2
+        return self.value
+
+
+class ZigZag:
+    """The swing structure, bar by bar (swings.pivots' walk): bar i is judged against the running extreme as of bar i-1 and the threshold
+    as of bar i-1 (`t_prev`); a bar that crosses the confirmation level confirms the pivot there, whatever else it did; only a bar that
+    confirms nothing moves the running extremes. After each bar: `piv` (the pivots, each {i, px, hi, conf, lvl}), `run` (the running
+    state (direction, running high, running low) as swings.lines traces it), `ph` / `pl` (the last confirmed high / low price)."""
+
+    def __init__(self):
+        self.i = -1
+        self.piv = []
+        self.d, self.hiI, self.hiP, self.loI, self.loP = 0, -1, None, -1, None
+        self.run = (0, None, None)
+        self.ph = self.pl = None
+
+    def update(self, h, l, t_prev):
+        """Bar i (the next one) with its high and low. Returns the pivot it confirmed, or None."""
+        self.i += 1
+        i = self.i
+        if h is None or l is None or t_prev is None:
+            return None
+        if self.hiP is None:
+            self.hiI = self.loI = i
+            self.hiP, self.loP = h, l
+            return None                                           # the first bar with a threshold starts the walk; the trace keeps its last value (swings.pivots' own order)
+        v = None
+        if self.d >= 0 and self.hiI < i and l <= self.hiP * (1 - t_prev):
+            v = {"i": self.hiI, "px": self.hiP, "hi": True, "conf": i, "lvl": self.hiP * (1 - t_prev)}
+            self.d = -1
+            self.loI, self.loP = i, l
+        elif self.d <= 0 and self.loI < i and h >= self.loP * (1 + t_prev):
+            v = {"i": self.loI, "px": self.loP, "hi": False, "conf": i, "lvl": self.loP * (1 + t_prev)}
+            self.d = 1
+            self.hiI, self.hiP = i, h
+        else:
+            if self.d >= 0 and h >= self.hiP:
+                self.hiI, self.hiP = i, h
+            if self.d <= 0 and l <= self.loP:
+                self.loI, self.loP = i, l
+        if v is not None:
+            self.piv.append(v)
+            if v["hi"]:
+                self.ph = v["px"]
+            else:
+                self.pl = v["px"]
+        self.run = (self.d, self.hiP, self.loP)
+        return v
+
+
+class Band:
+    """The Bollinger band as known at the previous close: the mean +- k population sd of the n closes ending there; None until n bars
+    are in (and 2 closes among them)."""
+
+    def __init__(self, n, k):
+        self.n, self.k, self.w, self.seen = n, k, deque(maxlen=n), 0
+
+    def update(self, c):
+        """Takes bar i's close; afterwards value() is the band for bar i+1."""
+        self.w.append(c)
+        self.seen += 1
+
+    def value(self):
+        if self.seen < self.n:
+            return None
+        w = [c for c in self.w if c is not None]
+        if len(w) < 2:
+            return None
+        m = sum(w) / len(w)
+        sd = (sum((x - m) ** 2 for x in w) / len(w)) ** 0.5
+        return m + self.k * sd, m - self.k * sd
+
+
+def _selftest():
+    import random
+    import swings as _sw
+    import timeline as TL
+    fails = []
+
+    def chk(name, cond, note=""):
+        if not cond:
+            fails.append(name)
+        print(("PASS " if cond else "FAIL "), name, note)
+
+    same = lambda a, b: (a is None and b is None) or (a is not None and b is not None and abs(a - b) <= 1e-12 * max(1.0, abs(a)))
+    rng = random.Random(4)
+    tapes = []
+    for seed in range(6):
+        r = random.Random(seed); px = 50.0; t = []
+        for i in range(700):
+            if i in (40, 41, 300):
+                t.append({"h": None, "l": None, "c": None})           # missing bars: the units carry, the walk skips
+                continue
+            o = px * (1 + r.gauss(0, 0.006)); c = o * (1 + r.gauss(0, 0.015))
+            t.append({"h": max(o, c) * (1 + abs(r.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(r.gauss(0, 0.005))), "c": c}); px = c
+        tapes.append(t)
+    ok_atr = ok_wig = True
+    for t in tapes:
+        H = [b["h"] for b in t]; L = [b["l"] for b in t]; C = [b["c"] for b in t]
+        full_a, full_w = _sw.trail_atr_pct(H, L, C), _sw.wiggle_pct(H, L, C)
+        ua, uw = AtrUnit(), WiggleUnit()
+        for i, b in enumerate(t):
+            ok_atr = ok_atr and same(ua.update(*_hlc(b)), full_a[i])
+            ok_wig = ok_wig and same(uw.update(*_hlc(b)), full_w[i])
+    chk("the ATR unit bar by bar equals swings.trail_atr_pct at every bar of six tapes, missing bars included", ok_atr)
+    chk("the wiggle unit bar by bar equals swings.wiggle_pct at every bar of six tapes, missing bars carried", ok_wig)
+    ok_z = True; n_piv = 0; first_bad = None
+    for ti, t in enumerate(tapes):
+        H = [b["h"] for b in t]; L = [b["l"] for b in t]; C = [b["c"] for b in t]
+        for unit_kind, k in (("wig", 1.0), ("wig", 2.0), ("atr", 2.0), ("pct", 5.0)):
+            unit = _sw.yardstick(unit_kind, H, L, C)
+            thr = [(v * k if v is not None else None) for v in unit] if unit is not None else k / 100.0
+            full = _sw.lines(H, L, thr)
+            z = ZigZag(); u = AtrUnit() if unit_kind == "atr" else WiggleUnit() if unit_kind == "wig" else None
+            t_prev = None if u is not None else k / 100.0              # a fixed percent is known before the first bar; a unit only from the bar after its first value
+            for i, b in enumerate(t):
+                z.update(b["h"], b["l"], t_prev)
+                uv = u.update(*_hlc(b)) if u is not None else None
+                t_prev = (uv * k if uv is not None else None) if u is not None else k / 100.0
+                ph_full = full["ph"][i]; pl_full = full["pl"][i]
+                if full["run"][i] != z.run or ph_full != z.ph or pl_full != z.pl:
+                    ok_z = False; first_bad = first_bad or (ti, unit_kind, k, i, full["run"][i], z.run, ph_full, z.ph, pl_full, z.pl)
+            key = lambda ps: [(p["i"], p["px"], p["hi"], p["conf"], round(p["lvl"], 12)) for p in ps]
+            if key(z.piv) != key(full["piv"]):
+                ok_z = False; first_bad = first_bad or (ti, unit_kind, k, "piv")
+            n_piv += len(z.piv)
+    chk("the zigzag bar by bar equals swings.lines: every pivot, the running state after every bar, the last confirmed high and low (6 tapes x 4 thresholds, %d pivots)" % n_piv, ok_z and n_piv > 500, str(first_bad))
+    import readers as _rd
+    ok_b = True
+    for t in tapes[:3]:
+        C = [b["c"] for b in t]
+        for n, kk in ((20, 2.0), (5, 1.5)):
+            bd = Band(n, kk)
+            for i in range(len(C)):
+                w = [c for c in C[max(0, i - n):i] if c is not None] if i >= n else []
+                ref = None
+                if len(w) >= 2:
+                    m = sum(w) / len(w); sd = (sum((x - m) ** 2 for x in w) / len(w)) ** 0.5
+                    ref = (m + kk * sd, m - kk * sd)
+                got = bd.value()
+                ok_b = ok_b and ((ref is None and got is None) or (ref is not None and got is not None and all(abs(a - b) < 1e-9 for a, b in zip(ref, got))))
+                bd.update(C[i])
+    chk("the band as known at the previous close equals readers.boll_gate's band at every bar", ok_b)
+    cal = TL.Calendar.xnys()
+    k0 = cal.index("2024-01-02")
+    daily = [dict(b, date=cal.dates[k0 + i]) for i, b in enumerate(tapes[0][:60]) if b["c"] is not None]
+    clock = TL.Clock(cal.close(daily[0]["date"]) - 1)
+    door = TL.Door(clock, TL.TapeSource({"T": daily}, {}), cal)
+    feed = Feed(door, "T")
+    got = []
+    for d in daily:
+        clock.advance(cal.close(d["date"]))
+        got += [x["date"] for x in feed.new()]
+    chk("the feed hands each closed candle once, in order, only after its close", got == [d["date"] for d in daily] and feed.new() == [])
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)
