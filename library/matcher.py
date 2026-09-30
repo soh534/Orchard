@@ -442,11 +442,24 @@ def advance(book, name, t0, t1, src, cal, days, mode="auto", unclear="stopped", 
 
 
 def _session(b, name, date, op, cl, t0, t1, src, day, mode, unclear, stats=None):
-    if day is None:                                               # the name did not trade this session: nothing fills; its session orders go at the close
-        b = b.clone()
+    if day is None:
+        mins = src.minutes(name, date)
+        if mins is None:                                          # the name did not trade this session: nothing fills; its session orders go at the close
+            b = b.clone()
+            if cl <= t1:
+                b.orders = [od for od in b.orders if od.session != date]
+            return b, []
+        if cl <= t1:                                              # minutes without a daily candle: the session is walked, but its closing price is not known
+            if any(od.kind == "MOC" and od.session == date for od in b.orders):
+                raise Halt("%s %s: no closing price for a market-on-close" % (name, date))
+        lo, hi = max(op, t0), min(cl, t1)
+        rows = [r for r in mins if lo <= r["t"] and r["t"] + 1 <= hi]
+        bb, assumed = _minutes_walk(b.clone(), name, rows, mins[0]["t"], date, "ticks" if mode == "ticks" else "minutes", unclear)
         if cl <= t1:
-            b.orders = [od for od in b.orders if od.session != date]
-        return b, []
+            bb.orders = [od for od in bb.orders if od.session != date]
+        if stats is not None:
+            stats["by_minutes"] = stats.get("by_minutes", 0) + 1
+        return bb, assumed
     whole = t0 < op and cl <= t1
     if whole and mode == "auto":
         ctx = {"t": op, "t_end": cl, "t_open": op, "session": date, "res": "1D", "first_of_session": True}

@@ -92,6 +92,18 @@ class ZigZag:
         self.run = (0, None, None)
         self.ph = self.pl = None
 
+    def peek(self, h, l, t_prev):
+        """What the NEXT bar would confirm if it ended with this high and low (a candle so far), without stepping: +1 a low (the swing
+        turns up), -1 a high (it turns down), 0 nothing - the same test update applies, in the same order."""
+        i = self.i + 1
+        if h is None or l is None or t_prev is None or self.hiP is None:
+            return 0
+        if self.d >= 0 and self.hiI < i and l <= self.hiP * (1 - t_prev):
+            return -1
+        if self.d <= 0 and self.loI < i and h >= self.loP * (1 + t_prev):
+            return 1
+        return 0
+
     def update(self, h, l, t_prev):
         """Bar i (the next one) with its high and low. Returns the pivot it confirmed, or None."""
         self.i += 1
@@ -192,7 +204,10 @@ def _selftest():
             z = ZigZag(); u = AtrUnit() if unit_kind == "atr" else WiggleUnit() if unit_kind == "wig" else None
             t_prev = None if u is not None else k / 100.0              # a fixed percent is known before the first bar; a unit only from the bar after its first value
             for i, b in enumerate(t):
-                z.update(b["h"], b["l"], t_prev)
+                pk = z.peek(b["h"], b["l"], t_prev)
+                vv = z.update(b["h"], b["l"], t_prev)
+                if pk != (0 if vv is None else (-1 if vv["hi"] else 1)):
+                    ok_z = False; first_bad = first_bad or ("peek", ti, unit_kind, k, i, pk, vv)
                 uv = u.update(*_hlc(b)) if u is not None else None
                 t_prev = (uv * k if uv is not None else None) if u is not None else k / 100.0
                 ph_full = full["ph"][i]; pl_full = full["pl"][i]

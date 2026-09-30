@@ -1382,8 +1382,37 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                     arr = _diff(arr)
                 cols[spec_in + k[len(spec):]] = arr
             continue
+        import engine_chart as _ec
+        try:
+            pspec, execution_ = _ec.split_execution(pspec)      # a ~x suffix (2026-10-01): the strategy's entry / exits / stop / unclear minute - part of what it is
+        except ValueError as ex_:
+            meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
+            continue
         name, ps, unit = parse_spec(pspec)
-        if name in SERIES_FN:                                    # whole-series indicators (the swing family): several columns + marks/vlines/rects, bar unit
+        if _rd.is_name(name):                                    # A SWING STRATEGY IS THE ENGINE'S RUN (library/engine_chart.py, step 3): one run per chart, cut at the visible end
+            import matcher as _mt
+            import timeline as _tl
+            try:
+                if group is not None or own:
+                    raise ValueError("a strategy trades a security: a group average or an own-moves lens has no orders an engine can fill")
+                if execution_ is None:
+                    raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
+                r = _ec.chart(ticker, name, ps, execution_, cands, res, i1)
+            except (ValueError, _tl.NoData, _mt.Halt) as ex_:
+                meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
+                continue
+            except Exception as ex_:                            # anything else (a minute fetch that failed): said on this chip, the chart's other chips unharmed
+                meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": "%s: %s" % (type(ex_).__name__, ex_)}, [], [], []
+                continue
+            for k, v in r["cols"].items():
+                cols[spec + ":" + k] = v
+            rr = r["rects"]
+            if cost_model is not None:
+                import costs as _costs
+                rr = _costs.net_rects(rr, cost_model)
+            marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
+            continue
+        if name in SERIES_FN:                                    # whole-series indicators (the swing structure): several columns + marks/vlines/rects, bar unit
             r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v

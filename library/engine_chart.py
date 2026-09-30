@@ -1,0 +1,280 @@
+"""THE CHART'S STRATEGIES FROM THE ENGINE (2026-10-01, step 3): what a swing strategy chip draws on the price chart is the engine's run of
+that strategy - its entry, exits, stop and unclear minute stated in its spec (`~x<entry>/<exit>/<stop>/<unclear>`, execution.py), the orders
+filled by the matcher on real minutes, the swings read only through the door. The chart shows the run AS OF THE VISIBLE END (the 2026-09-12
+law): the engine is causal (proven: the full and the cut run agree up to the cut), so the run as of any bar IS the full run's beginning -
+one run per chart, cut at the visible bar, never a second computation.
+
+  split_execution(spec)   'swturnwig:2b~xresting/resting/trailing/hit' -> ('swturnwig:2b', Execution); no suffix -> (spec, None)
+  text(execution)         the suffix
+  chart(ticker, name, ps, execution, cands, res, i1)  -> {cols, marks, vlines, rects, meta} in the chart's bar space, like every chip
+
+Run: python engine_chart.py"""
+import sys
+from collections import OrderedDict
+
+import execution as E
+import position as _pos
+import readers as _rd
+import swing_strategy as SS
+import timeline as TL
+
+SUFFIX = "~x"
+_CACHE = OrderedDict()                                        # one engine run per chart: (ticker, spec, execution, res, since, last bar, data end) -> runs
+_CACHE_MAX = 32
+
+
+def split_execution(spec):
+    if SUFFIX not in spec:
+        return spec, None
+    base, _, tail = spec.rpartition(SUFFIX)
+    parts = tail.split("/")
+    if len(parts) != 4:
+        raise ValueError("a strategy's execution is entry/exit/stop/unclear, got %r" % tail)
+    return base, E.Execution(*parts).check()
+
+
+def text(ex):
+    return "%s%s/%s/%s/%s" % (SUFFIX, ex.entry, ex.exit, ex.stop, ex.unclear)
+
+
+UNIT_WORDS = {"atr": "\u00d7ATR", "wig": "\u00d7wiggle", "": "%", "pct": "%"}
+
+
+def describe(spec):
+    """A strategy's spec in words, as the chart's label says it: 'swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7
+    buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision \u00b7 unclear minute: stop assumed hit'."""
+    import indicators as I
+    base, ex = split_execution(spec)
+    name, ps, _u = I.parse_spec(base)
+    q = _rd.parse(name)
+    k = ps[0] if ps else (2.0 if q["sunit"] else 3.0)
+    parts = ["%s %g%s" % ("swing turn" if q["entry"] == "swturn" else "swing break", k, UNIT_WORDS[q["sunit"]])]
+    if q["side"] == "both":
+        parts.append("bidirectional")
+    elif q["side"] == "short":
+        parts.append("short")
+    if q["basis"] == "cl":
+        parts.append("on closes")
+    st = q["stop"]
+    if st in ("trail", "fixed"):
+        k2 = ps[1] if len(ps) > 1 else (5.0 if q["stunit"] == "pct" else 2.0)
+        parts.append("%s %g%s%s" % ("trailing" if st == "trail" else "fixed", k2, UNIT_WORDS[q["stunit"]], " \u2192 re-enter" if q["re"] else ""))
+    elif st == "swing":
+        parts.append("last swing low" + (" \u2192 re-enter" if q["re"] else ""))
+    elif st == "time":
+        parts.append("time %d bars" % int(ps[1] if len(ps) > 1 else 10))
+    if ex is None:
+        parts.append("no execution stated")
+    else:
+        parts += [E.WORDS[("entry", ex.entry)], E.WORDS[("exit", ex.exit)]] + ([E.WORDS[("stop", ex.stop)]] if st == "trail" else []) + [E.WORDS[("unclear", ex.unclear)]]
+    return " \u00b7 ".join(parts)
+
+
+def _engine_res(res):
+    if res in SS.PERIODS or SS.res_minutes(res):
+        return res
+    if isinstance(res, str) and res.endswith("h") and res[:-1].isdigit():
+        return "%dm" % (60 * int(res[:-1]))
+    raise ValueError("a strategy's candles are 1D, 1W, 1M or minutes: %r" % res)
+
+
+def _key_of_bar(c, res, nmin):
+    if nmin:
+        return int(c["t"] // 60000)
+    if res in ("1W", "1M"):
+        return TL._period(c.get("dateStart") or c["date"], res)
+    return c["date"]
+
+
+def _key_of_date(date, res):
+    return TL._period(date, res) if res in ("1W", "1M") else date
+
+
+def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
+    """The strategy's run on the chart's candles, as of the visible end i1 (see the module head)."""
+    cal = cal or TL.Calendar.xnys()
+    eres = _engine_res(res)
+    nmin = SS.res_minutes(eres)
+    q = _rd.parse(name)
+    N = len(cands)
+    settled = [k for k in range(N) if not cands[k].get("forming")]
+    if not settled:
+        return {"cols": {}, "marks": [], "vlines": [], "rects": [], "meta": {"engine": True}}
+    hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
+    hi = min(hi, settled[-1])
+    first = cands[0]
+    since = TL.wall(int(first["t"] // 60000))[:10] if nmin else (first.get("dateStart") or first["date"])
+    last_key = _key_of_bar(cands[settled[-1]], eres, nmin)
+    src = source or TL.StoreSource()
+    ck = (ticker, name, tuple(ps), text(ex), eres, since, last_key, id(source) if source is not None else None)
+    runs = _CACHE.get(ck)
+    if runs is None:
+        last = cands[settled[-1]]
+        if nmin:
+            t_end = int(last["t"] // 60000) + nmin
+            d_last = TL.wall(int(last["t"] // 60000))[:10]
+            cut = min(t_end, cal.close(d_last))
+            end = d_last
+        else:
+            end = last["date"]
+            cut = cal.close(end)
+        runs = SS.run_swing(ticker, name, ps, TL.Truncated(src, cal, cut), cal, execution=ex, res=eres, start=since, end=end, since=since)
+        _CACHE[ck] = runs
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
+    else:
+        _CACHE.move_to_end(ck)
+    bar_of = {}
+    for k in range(hi + 1):
+        bar_of[_key_of_bar(cands[k], eres, nmin)] = k
+    pos, stopA, wait = [None] * N, [None] * N, [None] * N
+    for k in range(hi + 1):
+        pos[k] = 0
+    per_side = []                                             # each side's fills in the engine's own order: (instant, order, bar, in | out, price, why, side, assumed)
+    for r in runs:
+        tagged = []
+        sd = r["side"]
+        cols = r["cols"]
+        for j, d in enumerate(cols["date"]):
+            key = cols["t"][j] if nmin else _key_of_date(d, eres)
+            k = bar_of.get(key)
+            if k is None:
+                continue
+            if cols["pos"][j]:
+                pos[k] = cols["pos"][j]
+            if cols["stop"][j] is not None:
+                stopA[k] = cols["stop"][j]
+            if cols["wait"][j] is not None:
+                wait[k] = cols["wait"][j]
+        for f in r["result"].fills:
+            if nmin:
+                op = cal.open(f["session"])
+                key = min(op + ((f["t"] - op) // nmin) * nmin, cal.close(f["session"]) - 1)
+                key = op + ((key - op) // nmin) * nmin
+            else:
+                key = _key_of_date(f["session"], eres)
+            k = bar_of.get(key)
+            if k is None:
+                continue
+            entering = (f["side"] == "BUY") == (sd > 0)
+            tagged.append((f["t"], f["order"], k, "in" if entering else "out", f["price"], _pos.FILL_WHY.get(f["why"], f["why"]), sd, f.get("assumed")))
+        per_side.append(tagged)
+    tagged = []                                               # the sides merged as the chart always has: at a bar, the side closing goes first (readers.merge_fills)
+    for k in sorted({x[2] for L in per_side for x in L}):
+        groups = [[x for x in L if x[2] == k] for L in per_side]
+        groups = [g for g in groups if g]
+        groups.sort(key=lambda g: 0 if g[0][3] == "out" else 1)
+        for g in groups:
+            tagged += g
+    fills = [(x[2], x[3], x[4], x[5]) for x in tagged]
+    sideOf = {j: x[6] for j, x in enumerate(tagged) if x[3] == "in"}
+    cl = [c.get("c") for c in cands[:hi + 1]]
+    rects = _rd.rects_metrics(cl, fills, sideOf)
+    marks = []
+    j = 0
+    while j < len(tagged):
+        t, _o, k, act, px, why, sd, asm = tagged[j]
+        if act == "out" and j + 1 < len(tagged) and tagged[j + 1][3] == "in" and tagged[j + 1][2] == k and abs(tagged[j + 1][4] - px) < 1e-12:
+            nx = tagged[j + 1]
+            m = {"t": k, "v": px, "dir": "up" if nx[6] > 0 else "down"}
+            if asm or nx[7]:
+                m["note"] = "an unclear minute: %s" % E.WORDS[("unclear", ex.unclear)].split(": ")[1]
+            marks.append(m)
+            j += 2
+            continue
+        m = {"t": k, "v": px, "dir": ("up" if sd > 0 else "down") if act == "in" else ("down" if sd > 0 else "up")}
+        if asm:
+            m["note"] = "an unclear minute: %s" % E.WORDS[("unclear", ex.unclear)].split(": ")[1]
+        marks.append(m)
+        j += 1
+    stg = runs[-1]["strategy"]
+    halted = [r["result"].halted for r in runs if r["result"].halted]
+    st_k = stg.k2 if stg.stop else None
+    meta = {"engine": True, "k": stg.k, "thrLast": stg._t_prev if q["sunit"] else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "side": q["side"],
+            "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
+            "halted": [{"at": TL.wall(h["at"]), "why": h["why"]} for h in halted]}
+    if q["basis"] == "cl":
+        meta["closes"] = True
+    if stg.stop:
+        dist_last = None
+        for u, x in stg._units.items():
+            if u == q["stunit"] and x.value is not None:
+                dist_last = x.value * stg.k2
+        if q["stunit"] == "pct":
+            dist_last = stg.k2 / 100.0
+        meta.update({"stop": stg.stop, "stopUnit": q["stunit"], "stopK": st_k, "stopLast": dist_last})
+    if q["re"]:
+        meta["re"] = True
+        meta["reentries"] = sum(1 for x in tagged if x[3] == "in" and x[5] == "re-entry")
+    out_cols = {"sig": pos, "stop": stopA if stg.stop in SS.STOPS else None, "wait": wait if any(v is not None for v in wait) else None}   # no waiting entry, no column (the chart's own convention)
+    return {"cols": {k: v for k, v in out_cols.items() if v is not None}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+
+
+def _selftest():
+    import random
+    import simulate as S
+    fails = []
+
+    def chk(name, cond, note=""):
+        if not cond:
+            fails.append(name)
+        print(("PASS " if cond else "FAIL "), name, note)
+
+    cal = TL.Calendar.xnys()
+    b, ex = split_execution("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced/hit")
+    chk("the spec carries its execution: split and written back", b == "swturnwigtrailwigre:2,0.5b" and (ex.entry, ex.exit, ex.stop, ex.unclear) == ("next_open", "resting", "replaced", "hit")
+        and text(ex) == "~xnext_open/resting/replaced/hit" and split_execution("swturnwig:2b") == ("swturnwig:2b", None))
+    bad = []
+    for sfx in ("~xnext_open/at_close/replaced/hit", "~xresting/next_open/trailing/hit", "~xresting/resting/replaced"):
+        try:
+            split_execution("swturnwig:2b" + sfx)
+            bad.append(False)
+        except ValueError:
+            bad.append(True)
+    chk("an execution that cannot be is refused in the spec", all(bad))
+    chk("a strategy's spec in words, as a book's row says it",
+        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced/hit") == "swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7 buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision \u00b7 unclear minute: stop assumed hit",
+        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced/hit"))
+    rng = random.Random(7)
+    k0 = cal.index("2019-01-02")
+    px, cands = 50.0, []
+    for d in cal.dates[k0:k0 + 500]:
+        o = px * (1 + rng.gauss(0, 0.008)); c = o * (1 + rng.gauss(0, 0.02))
+        cands.append({"date": d, "o": o, "h": max(o, c) * (1 + abs(rng.gauss(0, 0.008))), "l": min(o, c) * (1 - abs(rng.gauss(0, 0.008))), "c": c, "v": 1})
+        px = c
+    src = TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1}] for c in cands})
+    same = 0
+    specs = (("swturnwigtrailwigre", [2, 0.5]), ("swturnbothatrfixedatrre", [2, 1.5]), ("swbreakwigswing", [2]))
+    CHART = E.Execution("next_open", "resting", "replaced", "hit")
+    for name, ps in specs:
+        eng = chart("T", name, ps, CHART, cands, "1D", None, source=src, cal=cal)
+        old = _rd.family(name, ps, cands)
+        k_ = lambda r: ([(x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9), x["why"], x["side"]) for x in r["rects"]], r["cols"]["sig"],
+                        [None if v is None else round(v, 9) for v in r["cols"].get("stop", [])], [None if v is None else round(v, 9) for v in r["cols"].get("wait", [])],
+                        [(m["t"], round(m["v"], 9), m["dir"]) for m in r["marks"]])
+        same += k_(eng) == k_(old)
+    chk("THE CHART'S READING FROM THE ENGINE draws what the old fold drew on the same candles (a day read as one minute): the trades, the position, the stop, the waiting entry and the markers of %d strategies" % len(specs), same == len(specs), str(same))
+    ex2 = E.Execution("resting", "resting", "trailing", "hit")
+    full = chart("T", "swturnwigtrailwigre", [2, 0.5], ex2, cands, "1D", None, source=src, cal=cal)
+    i1 = 300
+    part = chart("T", "swturnwigtrailwigre", [2, 0.5], ex2, cands, "1D", i1, source=src, cal=cal)
+    _CACHE.clear()
+    fresh = S.run(SS.Swing("T", "swturnwigtrailwigre", [2, 0.5], 1, ex2, "1D", since=cands[0]["date"]), "T", TL.Truncated(src, cal, cal.close(cands[i1]["date"])), cal, start=cands[0]["date"], unclear="stopped")
+    closed = [(x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9)) for x in part["rects"] if x["why"] != "open"]
+    fresh_tr = []
+    ent = None
+    for f in fresh.fills:
+        k = next(j for j, c in enumerate(cands) if c["date"] == f["session"])
+        if f["side"] == "BUY":
+            ent = (k, f["price"])
+        elif ent is not None:
+            fresh_tr.append((ent[0], k, round(ent[1], 9), round(f["price"], 9)))
+            ent = None
+    chk("AS OF THE VISIBLE END: the chart cut at bar 300 of the one run shows exactly the trades a run on the data cut at bar 300 closes (%d trades), the open one marked at bar 300; nothing past it" % len(closed),
+        closed == fresh_tr and len(closed) > 5 and all(x["b"] <= i1 for x in part["rects"]) and part["cols"]["sig"][i1 + 1:] == [None] * (len(cands) - i1 - 1) and len(full["rects"]) >= len(part["rects"]), str((closed[-2:], fresh_tr[-2:])))
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)

@@ -141,6 +141,14 @@ class Source:
     def minutes(self, name, date):
         raise NotImplementedError
 
+    def sessions(self, name):
+        """The sessions the name trades in - the run loop's schedule. The full data: every session with a daily candle."""
+        return [r["date"] for r in self.daily(name)]
+
+    def horizon(self):
+        """The last instant the data reaches (None: all of it)."""
+        return None
+
 
 class TapeSource(Source):
     """Hand-built data: daily = {name: [candle, ...]}, minutes = {(name, date): [minute, ...]} (a minute's t = its first instant)."""
@@ -201,6 +209,14 @@ class Truncated(Source):
 
     def daily(self, name):
         return [r for r in self._s.daily(name) if self._cal.close(r["date"]) <= self._cut]
+
+    def sessions(self, name):
+        """The sessions the name has traded in by the cut: the one under way at the cut included - its minutes so far are known, its
+        daily candle is not."""
+        return [r["date"] for r in self._s.daily(name) if self._cal.open(r["date"]) < self._cut]
+
+    def horizon(self):
+        return self._cut
 
     def minutes(self, name, date):
         if self._cal.open(date) >= self._cut:

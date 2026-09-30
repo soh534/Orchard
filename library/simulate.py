@@ -88,10 +88,10 @@ def _place(book, od, T, cal):
 def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped"):
     """The strategy over one name, decision instant by decision instant (see the module head). Returns a Result."""
     cal = cal or TL.Calendar.xnys()
-    daily = source.daily(name)
-    days = {r["date"]: r for r in daily}
-    rows = [r for r in daily if (start is None or r["date"] >= start) and (end is None or r["date"] <= end)]
-    instants = sorted({t for r in rows for t in strategy.times(cal, r["date"])})
+    days = {r["date"]: r for r in source.daily(name)}
+    sessions = [d for d in source.sessions(name) if (start is None or d >= start) and (end is None or d <= end)]
+    hz = source.horizon()
+    instants = sorted({t for d in sessions for t in strategy.times(cal, d) if hz is None or t <= hz})   # the schedule: the sessions the name trades in, never past the data
     res = Result(name)
     book = M.Book()
     state = _copy.deepcopy(strategy.initial_state())
