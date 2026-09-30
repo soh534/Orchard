@@ -612,7 +612,7 @@ class _SeriesNames:
         if _sw.is_name(name):
             return _sw.chip
         if _rd.is_name(name):
-            return _rd.chart                         # THE CHART SHOWS WHAT AN ORDER COULD HAVE EARNED (2026-09-30): the reader under the executable entry-day reading (readers.EXECUTABLE), never the study's booked price
+            return _rd.chart                         # THE CHART SHOWS WHAT AN ORDER COULD HAVE EARNED (2026-09-30): the reader family on the position engine (library/position.py) - one law, one reading, nothing priced after the fact; the study's booked price
         raise KeyError(name)
 
 

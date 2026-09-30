@@ -214,14 +214,20 @@ def run(rule, cands):
                 return px, "state"
         return None
 
-    pos = [0] * N; fills = []; cur = 0; entry = None
+    pos = [0] * N; fills = []; cur = 0; entry = None; pend = False
     for i in range(N):
         if cl[i] is not None:
+            if pend and not cur:                                  # THE LAW (2026-09-30): the buy event's candle was the trigger - the entry is this candle's open (the view's close when it has no open)
+                px = opens[i] if opens[i] is not None else cl[i]
+                fills.append((i, "in", px, "entry")); cur = 1; entry = px
+            pend = False
             hit = fire(rule["sell"] if cur else rule["buy"], i, buying=not cur)
             if hit is not None:
-                px, _why = hit
+                px, why_ = hit
                 if cur:
                     fills.append((i, "out", px, "signal")); last["res"] = (px / entry - 1) if entry else None; cur = 0; entry = None
+                elif why_ == "event":
+                    pend = True                                    # a buy event: reached this candle, filled at the next open
                 else:
                     fills.append((i, "in", px, "entry")); cur = 1; entry = px
         pos[i] = cur
@@ -273,12 +279,12 @@ def _selftest():
     # BY HAND: closes 100, 111 (the low 100 confirmed at 110: in at the OPEN-THROUGH or the level), 121, 108 (the high 121 confirmed at 108.9: out), 119
     h1 = [{"c": v} for v in (100, 111, 121, 108, 119)]
     r = run(turn, h1)
-    chk("by hand, closes only: in on bar 1 at its close 111 (an average fills at the close), out on bar 3 at 108, and in again on bar 4 at 119 - the low 108 is confirmed at 118.8",
-        [(f[0], f[1], f[2]) for f in r["fills"]] == [(1, "in", 111), (3, "out", 108), (4, "in", 119)] and r["pos"] == [0, 1, 1, 0, 1], r["fills"])
+    chk("by hand, closes only: the low 100 confirmed by the 111 close (bar 1) is the trigger - in at the next close 121 (an average has no open); the high 121 confirmed at 108.9 - out at bar 3's close 108 (through the level); the low 108 confirmed by 119 (bar 4) leaves the entry pending",
+        [(f[0], f[1], f[2]) for f in r["fills"]] == [(2, "in", 121), (3, "out", 108)] and r["pos"] == [0, 0, 1, 0, 0], r["fills"])
     h2 = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 104, "h": 112, "l": 103, "c": 111}, {"o": 115, "h": 121, "l": 114, "c": 120}, {"o": 105, "h": 106, "l": 104, "c": 105}]
     r = run(turn, h2)
-    chk("by hand, real bars - resting orders the IBKR way: the low 100 is confirmed at 110, bar 1 trades through it -> in AT 110; the high 121 confirms at 108.9, bar 3 OPENS at 105 through it -> out at the open 105",
-        [(f[0], f[1], R(f[2])) for f in r["fills"]] == [(1, "in", 110.0), (3, "out", 105)], r["fills"])
+    chk("by hand, real bars: the low 100 is confirmed at 110 on bar 1 (the trigger) -> in at bar 2's open 115; the high 121 confirms at 108.9 - a resting sell - and bar 3 OPENS at 105 through it -> out at the open 105",
+        [(f[0], f[1], R(f[2])) for f in r["fills"]] == [(2, "in", 115.0), (3, "out", 105)], r["fills"])
 
     # THE CHIPS ARE SENTENCES: up-turn / down-turn IS the swing turn chip, break-up / break-down IS the swing break chip - trade for trade
     def zz(lengths, down=1.5, thr=0.10, step=0.01, jag=0.0):
@@ -310,25 +316,25 @@ def _selftest():
     both = run({"buy": [up, bu], "sell": [dn]}, tape)
     t_in = [f[0] for f in run(turn, tape)["fills"] if f[1] == "in"]; b_in = [f[0] for f in run({"buy": [bu], "sell": [dn]}, tape)["fills"] if f[1] == "in"]
     o_in = [f[0] for f in both["fills"] if f[1] == "in"]
-    chk("OR: with 'up-turn OR break-up' the first entry is the earlier of the two rules' first entries, and every entry is an up-turn or a break-up bar",
-        o_in[0] == min(t_in[0], b_in[0]) and all(i in _swing_words(SW, tape)["events"]["upturn"] or i in _swing_words(SW, tape)["events"]["breakup"] for i in o_in), (o_in[:4], t_in[:4], b_in[:4]))
+    chk("OR: with 'up-turn OR break-up' the first entry is the earlier of the two rules' first entries, and every entry is the candle after an up-turn or a break-up",
+        o_in[0] == min(t_in[0], b_in[0]) and all((i - 1) in _swing_words(SW, tape)["events"]["upturn"] or (i - 1) in _swing_words(SW, tape)["events"]["breakup"] for i in o_in), (o_in[:4], t_in[:4], b_in[:4]))
 
     # AND with a VALUE, by hand, and THE TIMING LAW: the value is read at the PREVIOUS close
     sma = {"l": {"price": "close"}, "op": ">", "r": {"src": "sma:3b"}}
     h3 = [{"c": v} for v in (100, 100, 100, 111, 121, 108, 96, 107, 118, 105)]
     r0 = run(turn, h3); r1 = run({"buy": [dict(up, **{"if": [sma]})], "sell": [dn]}, h3)
-    chk("AND with a value, by hand: up-turns on bars 3 and 7. At bar 3 the previous close 100 is not above its SMA(3) 100 -> refused; at bar 7 the previous close 96 is below its SMA 108.3 -> refused: no trades; the plain rule takes both",
-        [f[0] for f in r0["fills"] if f[1] == "in"] == [3, 7] and r1["fills"] == [], (r0["fills"], r1["fills"]))
+    chk("AND with a value, by hand: up-turns on bars 3 and 7 (the plain rule enters at bars 4 and 8). At bar 3 the previous close 100 is not above its SMA(3) 100 -> refused; at bar 7 the previous close 96 is below its SMA 108.3 -> refused: no trades",
+        [f[0] for f in r0["fills"] if f[1] == "in"] == [4, 8] and r1["fills"] == [], (r0["fills"], r1["fills"]))
     below = dict(sma, op="<")
     r2 = run({"buy": [dict(up, **{"if": [below]})], "sell": [dn]}, h3)
-    chk("the mirror: 'previous close BELOW its SMA(3)' takes bar 7 (96 < 108.3) and refuses bar 3 (100 is not below 100)", [f[0] for f in r2["fills"] if f[1] == "in"] == [7], r2["fills"])
+    chk("the mirror: 'previous close BELOW its SMA(3)' takes the bar-7 turn (96 < 108.3; the entry at bar 8) and refuses bar 3 (100 is not below 100)", [f[0] for f in r2["fills"] if f[1] == "in"] == [8], r2["fills"])
     h3b = [dict(c) for c in h3]; h3b[7] = {"c": 140}
     r2b = run({"buy": [dict(up, **{"if": [below]})], "sell": [dn]}, h3b)
-    chk("NO LOOK-AHEAD: the entry bar's own close does not reach the decision - bar 7 closing at 140 instead of 107 changes the fill (an average fills at its close), not the decision to enter",
-        [(f[0], f[1]) for f in r2b["fills"]][:1] == [(7, "in")], r2b["fills"])
+    chk("NO LOOK-AHEAD: the event candle's own close does not reach the decision - bar 7 closing at 140 instead of 107 leaves the decision to enter (at bar 8) unchanged",
+        [(f[0], f[1]) for f in r2b["fills"]][:1] == [(8, "in")], r2b["fills"])
     r3 = run({"buy": [dict(up, **{"if": [dict(sma, **{"not": True})]})], "sell": [dn]}, h3)
     chk("NOT: 'not (previous close above its SMA)' takes both bars 3 and 7; and a value that is not known yet satisfies nothing, negated or not",
-        [f[0] for f in r3["fills"] if f[1] == "in"] == [3, 7] and run({"buy": [dict(up, **{"if": [dict({"l": {"price": "close"}, "op": ">", "r": {"src": "sma:9b"}}, **{"not": True})]})], "sell": [dn]}, h3)["fills"] == [], r3["fills"])
+        [f[0] for f in r3["fills"] if f[1] == "in"] == [4, 8] and run({"buy": [dict(up, **{"if": [dict({"l": {"price": "close"}, "op": ">", "r": {"src": "sma:9b"}}, **{"not": True})]})], "sell": [dn]}, h3)["fills"] == [], r3["fills"])
 
     lost = {"fact": "lost"}
     alb = {"buy": [dict(up, **{"if": [dict(lost, **{"not": True})]}), dict(bu, **{"if": [lost]})], "sell": [dn]}
@@ -337,8 +343,8 @@ def _selftest():
     res = lambda rr: [x["p1"] > x["p0"] for x in rr["rects"]]
     wv = _swing_words(SW, seq)["events"]
     ia = [f[0] for f in ra["fills"] if f[1] == "in"]; before = [None] + [x["p1"] > x["p0"] for x in ra["rects"]]
-    chk("trade facts, 'after a loss, only a break' as two lines (on up-turn if not lost | on break-up if lost): the first entry is an up-turn (nothing lost yet), every entry after a losing trade is a break-up bar, every entry after a paying one an up-turn bar, and both kinds occur",
-        len(ia) >= 3 and ia[0] in wv["upturn"] and all((i in wv["breakup"]) if won is False else (i in wv["upturn"]) for i, won in zip(ia, before)) and any(w is False for w in before[:len(ia)]) and any(w for w in before[1:len(ia)]),
+    chk("trade facts, 'after a loss, only a break' as two lines (on up-turn if not lost | on break-up if lost): the first entry follows an up-turn (nothing lost yet), every entry after a losing trade follows a break-up, every entry after a paying one an up-turn, and both kinds occur",
+        len(ia) >= 3 and (ia[0] - 1) in wv["upturn"] and all(((i - 1) in wv["breakup"]) if won is False else ((i - 1) in wv["upturn"]) for i, won in zip(ia, before)) and any(w is False for w in before[:len(ia)]) and any(w for w in before[1:len(ia)]),
         (ia, before, res(rp)))
     chk("a break-even counts as a loss, and before the first trade nothing was lost and nothing paid: 'lost' and 'paid' are both false then, 'not lost' is true",
         run({"buy": [dict(up, **{"if": [lost]})], "sell": [dn]}, seq)["fills"] == [] and run({"buy": [dict(up, **{"if": [{"fact": "paid"}]})], "sell": [dn]}, seq)["fills"] == [] and len(run({"buy": [dict(up, **{"if": [dict(lost, **{"not": True})]})], "sell": [dn]}, seq)["fills"]) >= 2)
@@ -358,7 +364,7 @@ def _selftest():
     cut = dl[len(dl) // 2]
     rd = run({"buy": [dict(up, **{"if": [{"evfact": "delay", "op": "<=", "r": cut}]})], "sell": [dn]}, tape)
     chk("an event's own fact: 'up-turn with delay <= %d bars' enters only on such turns, and there are turns it refuses (delays on this tape: %s)" % (cut, dl),
-        all(d_[f[0]][1]["delay"] <= cut for f in rd["fills"] if f[1] == "in") and len(dl) > 1 and len(rd["fills"]) > 0, rd["fills"][:4])
+        all(d_[f[0] - 1][1]["delay"] <= cut for f in rd["fills"] if f[1] == "in") and len(dl) > 1 and len(rd["fills"]) > 0, rd["fills"][:4])
 
     # CAUSALITY: what happened up to bar t does not depend on the tape after t
     full = run({"buy": [dict(up, **{"if": [below]}), bu], "sell": [dn, {"if": [dict(above, op="<")]}]}, tape); T = len(tape) * 2 // 3
@@ -370,8 +376,8 @@ def _selftest():
     hot = {"l": {"src": "rangepct:21b~/~wiggle:b"}, "op": ">=", "r": {"num": 1.0}}
     rq = run({"buy": [dict(up, **{"if": [hot]})], "sell": [dn]}, tape)
     chk("a ratio chip is a value like any other: rangepct 21 / wiggle equals the two chips divided bar by bar, and 'on up-turn if the ratio >= 1' enters only where the ratio AT THE PREVIOUS CLOSE was >= 1",
-        all((r is None) == (a is None or w is None) and (r is None or abs(r - a / w) < 1e-12) for r, a, w in zip(rr_, a_, w_)) and len(rq["fills"]) >= 2 and all(rr_[f[0] - 1] is not None and rr_[f[0] - 1] >= 1.0 for f in rq["fills"] if f[1] == "in"),
-        [(f[0], rr_[f[0] - 1]) for f in rq["fills"] if f[1] == "in"][:4])
+        all((r is None) == (a is None or w is None) and (r is None or abs(r - a / w) < 1e-12) for r, a, w in zip(rr_, a_, w_)) and len(rq["fills"]) >= 2 and all(rr_[f[0] - 2] is not None and rr_[f[0] - 2] >= 1.0 for f in rq["fills"] if f[1] == "in"),
+        [(f[0], rr_[f[0] - 2]) for f in rq["fills"] if f[1] == "in"][:4])
 
     # SERVED TO THE CHART: the spec round-trips, and the served trades carry the swing chips' own numbers
     sp_ = encode(turn)

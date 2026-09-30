@@ -120,7 +120,7 @@ def run(port=8795, keep=False, timeout=1500, log=print):
                     elif is_known(x["name"], known):
                         log("KNOWN " + x["name"] + (" - " + x.get("note", "")[:140] if x.get("note") else ""))
                     else:
-                        log("FAIL " + x["name"] + (" - " + x.get("note", "")[:200] if x.get("note") else ""))
+                        log("FAIL " + x["name"] + (" - " + x.get("note", "") if x.get("note") else ""))   # the note in full: a failure's evidence is never cut
                         fails.append(x["name"])
                 seen = len(rec["log"])
                 if rec["res"]:
