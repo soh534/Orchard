@@ -65,19 +65,15 @@ class Swing(S.Strategy):
     def __init__(self, name, spec, ps, side=1, execution=None, res="1D", since=None):
         q = _rd.parse(spec)
         if execution is None:
-            raise ValueError("a swing strategy states its entry, exits, stop and unclear minute (execution.Execution): %r" % spec)
-        ex = execution.check()
+            raise ValueError("a swing strategy states its entry and exits, and where they apply its trailing stop's form and its unclear minute (execution.Execution): %r" % spec)
+        st = q["stop"] or None
+        ex = execution.check(trail=st == "trail", closes=q["basis"] == "cl")
         bad = [t for t in OPTIONS if q[t]]
         if bad:
             raise ValueError("not yet written as step-by-step strategy logic: %s in %r" % (", ".join(bad), spec))
         k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
         if k == 0:
             raise ValueError("auto k is not yet written as step-by-step strategy logic: %r" % spec)
-        st = q["stop"] or None
-        if q["basis"] == "cl" and (ex.entry != "next_open" or ex.exit != "next_open"):
-            raise ValueError("swings on the closes act only at the next open - the close is their signal, known only after it: %r" % spec)
-        if ex.stop == "trailing" and st != "trail":
-            raise ValueError("IBKR's trailing stop is the trailing stop's own form; %r has %s" % (spec, "no stop" if st is None else "a %s stop" % st))
         if res not in PERIODS and res_minutes(res) is None:
             raise ValueError("a candle size is 1D, 1W, 1M or <n>m: %r" % res)
         self.name, self.q, self.k, self.ex, self.res, self.since = name, q, k, ex, res, since
@@ -576,8 +572,9 @@ def _selftest():
 
     cal = TL.Calendar.xnys()
     r9 = lambda x: None if x is None else round(x, 9)
-    X = lambda e, x, s="replaced", u="hit": E.Execution(e, x, s, u)
-    CHART = X("next_open", "resting")                            # the chart's reading today: next-open buy, exits resting, the stop replaced at each close
+    trails = lambda spec: _rd.parse(spec)["stop"] == "trail"
+    X = lambda spec, e, x, s="replaced", u="hit": E.Execution(e, x, s if trails(spec) else None, u if E.unclear_possible(e, x, s if trails(spec) else None) else None)
+    CHART = lambda spec: X(spec, "next_open", "resting")         # the chart's reading today: next-open buy, exits resting, the stop replaced at each close
 
     def one_minute_source(cands):
         return TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1}] for c in cands})
@@ -613,7 +610,7 @@ def _selftest():
     for spec, ps in SPECS:
         for seed in range(4):
             cands = tape(seed)
-            for e in run_swing("T", spec, ps, one_minute_source(cands), cal, execution=CHART):
+            for e in run_swing("T", spec, ps, one_minute_source(cands), cal, execution=CHART(spec)):
                 pos, stopA, fl, restA = fold(spec, ps, cands, e["side"])
                 a = [(b, d, r9(p), w) for b, d, p, w in fl]
                 b_ = [(b, d, r9(p), w) for b, d, p, w in e["fills"]]
@@ -642,7 +639,7 @@ def _selftest():
     o5 = cal.open(D[5])
     mins[("T", D[5])] = [{"t": o5, "o": 101, "h": 102, "l": 100.5, "c": 101.5, "v": 1}, {"t": o5 + 1, "o": 104.6, "h": 105, "l": 104.55, "c": 104.9, "v": 1},
                          {"t": o5 + 2, "o": 104.9, "h": 106, "l": 104.8, "c": 105.5, "v": 1}]
-    rl = run_swing("T", "swturnfixedpctre", [10, 5], TL.TapeSource({"T": days}, mins), cal, execution=X("resting", "resting"))[0]
+    rl = run_swing("T", "swturnfixedpctre", [10, 5], TL.TapeSource({"T": days}, mins), cal, execution=X("swturnfixedpctre", "resting", "resting"))[0]
     got = [(b, d, r9(p), w) for b, d, p, w in rl["fills"]]
     want = [(2, "in", 104.5, "entry"), (4, "out", 99.275, "stop"), (5, "in", 104.6, "re-entry"), (6, "out", 104.5, "stop")]
     chk("RESTING BUYS BY HAND: the turn bought at its confirmation level 104.5; the fixed stop 99.275 sold before the swing end 99.0; the re-entry rests at 104.5 and fills at 104.6, the open of the minute that jumped past it; its stop floored at the lost buy sells at 104.5",
@@ -657,8 +654,8 @@ def _selftest():
                        {"t": o2 + 2, "o": 104.7, "h": 106, "l": 104.6, "c": 105, "v": 1}]
     m3[("T", D[3])] = [{"t": o3, "o": 105, "h": 110, "l": 105, "c": 109.5, "v": 1}, {"t": o3 + 1, "o": 109.5, "h": 109.6, "l": 104, "c": 104.2, "v": 1}]
     src3 = TL.TapeSource({"T": days3}, m3)
-    ti = run_swing("T", "swturntrailpct", [10, 5], src3, cal, execution=X("resting", "resting", "trailing"))[0]
-    tc = run_swing("T", "swturntrailpct", [10, 5], src3, cal, execution=X("resting", "resting", "replaced"))[0]
+    ti = run_swing("T", "swturntrailpct", [10, 5], src3, cal, execution=X("swturntrailpct", "resting", "resting", "trailing"))[0]
+    tc = run_swing("T", "swturntrailpct", [10, 5], src3, cal, execution=X("swturntrailpct", "resting", "resting", "replaced"))[0]
     fi = [(b, d, r9(p), w) for b, d, p, w in ti["fills"]]
     fc = [(b, d, r9(p), w) for b, d, p, w in tc["fills"]]
     sale_t = [TL.wall(f["t"])[-5:] for f in ti["result"].fills if f["side"] == "SELL"]
@@ -668,7 +665,7 @@ def _selftest():
         fc == [(2, "in", 104.5, "entry"), (4, "out", 104.3, "stop")] and [r9(x) for x in tc["cols"]["stop"]] == [None, None, 99.275, 99.75, 104.5], str((fc, tc["cols"]["stop"])))
 
     # 4. EXITS JUDGED AT THE CLOSE, SOLD AT THE NEXT OPEN (swturnfixedpct 10 5, resting buy): the fixed stop 99.275 touched on D4 (low 99.1) - sold at D5's open 101
-    ro = run_swing("T", "swturnfixedpct", [10, 5], TL.TapeSource({"T": days}, mins), cal, execution=X("resting", "next_open"))[0]
+    ro = run_swing("T", "swturnfixedpct", [10, 5], TL.TapeSource({"T": days}, mins), cal, execution=X("swturnfixedpct", "resting", "next_open"))[0]
     go = [(b, d, r9(p), w) for b, d, p, w in ro["fills"]]
     chk("EXITS AT THE NEXT OPEN BY HAND: bought 104.5 at its level; the buy minute's close 105 after the fill stays above the stop; D4's low 99.1 reaches the stop 99.275 - judged at D4's close, sold at D5's open 101; nothing rests but the buy",
         go == [(2, "in", 104.5, "entry"), (5, "out", 101.0, "stop")], str(go))
@@ -680,7 +677,7 @@ def _selftest():
         days5.append(C(d, o_, max(o_, p1548, c_), min(o_, p1548, c_), c_))
         op_ = cal.open(d)
         mins5[("T", d)] = [{"t": op_, "o": o_, "h": o_, "l": o_, "c": o_, "v": 1}, {"t": op_ + 378, "o": p1548, "h": p1548, "l": p1548, "c": p1548, "v": 1}]
-    rc = run_swing("T", "swturnfixedpct", [10, 5], TL.TapeSource({"T": days5}, mins5), cal, execution=X("at_close", "at_close"))[0]
+    rc = run_swing("T", "swturnfixedpct", [10, 5], TL.TapeSource({"T": days5}, mins5), cal, execution=X("swturnfixedpct", "at_close", "at_close"))[0]
     gc = [(b, d, r9(p), w) for b, d, p, w in rc["fills"]]
     fk = [(f["session"], f["side"], f["res"], TL.wall(f["t"])[-5:]) for f in rc["result"].fills]
     chk("15:49 BY HAND (the highs and lows so far): D2's high 104.4 is short of the turn level 104.5; D3's high by 15:48, 105, turns it - bought at D3's closing auction 105.2; the fixed stop from that fill 99.94; D5's 15:48 price 99.5 is under it - sold at D5's close 99.2; both orders sent at 15:49, both filled at 16:00",
@@ -689,7 +686,7 @@ def _selftest():
     # 6. ANY CANDLE SIZE: the swings on 60-minute candles and on weekly candles are the whole-series zigzag over the same candles
     dly, mns = S._tape(cal, "2024-01-02", 6, 11, gaps=True)
     src6 = TL.TapeSource({"T": dly}, mns)
-    stg = Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("resting", "resting"), "60m", since=dly[0]["date"])
+    stg = Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m", since=dly[0]["date"])
     r60 = S.run(stg, "T", src6, cal)
     H60, L60 = [], []
     for d_ in dly:
@@ -706,11 +703,11 @@ def _selftest():
     ends = stg.times(cal, dly[1]["date"])
     chk("60-MINUTE CANDLES: the strategy decides at each candle's end (7 a session, the last at the close); its swings over 6 sessions equal the whole-series zigzag on the same candles (%d pivots); %d fills, none halted" % (len(got60), len(r60.fills)),
         len(ends) == 7 and TL.wall(ends[0])[-5:] == "10:30" and TL.wall(ends[-1])[-5:] == "16:00" and got60 == want60 and len(got60) > 5 and r60.halted is None and len(H60) == len(stg.cols["pos"]), str((got60[:4], want60[:4])))
-    n6, c6 = S.causal_run(Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("resting", "resting"), "60m", since=dly[0]["date"]), "T", src6, cal.open(dly[3]["date"]) + 180, cal)
+    n6, c6 = S.causal_run(Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m", since=dly[0]["date"]), "T", src6, cal.open(dly[3]["date"]) + 180, cal)
     chk("60-MINUTE CANDLES, CAUSAL: the run on the full data and on the data cut at 12:30 of the fourth session agree up to the cut (%d fills)" % n6, c6 is None and n6 > 0, str(c6))
     dlyw, mnsw = S._tape(cal, "2024-01-02", 70, 12, gaps=True)
     srcw = TL.TapeSource({"T": dlyw}, mnsw)
-    stw = Swing("T", "swturnfixedpct", [4, 3], 1, X("next_open", "resting"), "1W")
+    stw = Swing("T", "swturnfixedpct", [4, 3], 1, X("swturnfixedpct", "next_open", "resting"), "1W")
     rw = S.run(stw, "T", srcw, cal)
     weeks = []
     for d_ in dlyw:
@@ -729,7 +726,7 @@ def _selftest():
     # 7. THE CLOSE LINE WITH RESTING BUYS: its swings are the zigzag on the closes
     dlyc, mnsc = S._tape(cal, "2024-01-02", 120, 13, gaps=True)
     srcc = TL.TapeSource({"T": dlyc}, mnsc)
-    stc = Swing("T", "swturnclfixedpct", [3, 2], 1, X("next_open", "next_open"))
+    stc = Swing("T", "swturnclfixedpct", [3, 2], 1, X("swturnclfixedpct", "next_open", "next_open"))
     rcl = S.run(stc, "T", srcc, cal)
     clc = [d_["c"] for d_ in dlyc]
     wantc = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(clc, clc, 0.03)["piv"]]
@@ -746,9 +743,9 @@ def _selftest():
     for seed in (3, 4, 5):
         dly8, mns8 = S._tape(cal, "2024-01-02", 140, seed, gaps=True)
         src8 = TL.TapeSource({"T": dly8}, mns8)
-        for spec, ps, ex in (("swturnwigtrailwigre", [1.5, 1.5], X("resting", "resting", "trailing")), ("swturnwigtrailwigre", [1.5, 1.5], CHART),
-                             ("swbreakbothwigfixedwigre", [1.5, 1.5], X("resting", "resting")), ("swturnwigtrailwigre", [1.5, 1.5], X("at_close", "at_close")),
-                             ("swturnclwigfixedwig", [1.5, 1.5], X("next_open", "next_open")), ("swturnwigtrailwigre", [1.5, 1.5], X("resting", "at_close", "replaced", "missed"))):
+        for spec, ps, ex in (("swturnwigtrailwigre", [1.5, 1.5], X("swturnwigtrailwigre", "resting", "resting", "trailing")), ("swturnwigtrailwigre", [1.5, 1.5], CHART("swturnwigtrailwigre")),
+                             ("swbreakbothwigfixedwigre", [1.5, 1.5], X("swbreakbothwigfixedwigre", "resting", "resting")), ("swturnwigtrailwigre", [1.5, 1.5], X("swturnwigtrailwigre", "at_close", "at_close")),
+                             ("swturnclwigfixedwig", [1.5, 1.5], X("swturnclwigfixedwig", "next_open", "next_open")), ("swturnwigtrailwigre", [1.5, 1.5], X("swturnwigtrailwigre", "resting", "at_close", "replaced", "missed"))):
             a_ = run_swing("T", spec, ps, src8, cal, execution=ex)
             m_ = run_swing("T", spec, ps, src8, cal, execution=ex, mode="minutes")
             k_ = lambda r: [([(f["t"], f["side"], r9(f["price"]), f["why"], f.get("assumed")) for f in x["result"].fills], x["result"].halted) for x in r]
@@ -764,21 +761,50 @@ def _selftest():
 
     # 9. WHAT CANNOT BE IS REFUSED BY NAME
     refused = []
-    for spec, ps, ex in (("swturnwigtrailwigmemo", [2, 2], CHART), ("swturnwigtrailwigalb", [2, 2], CHART), ("swturnwigtrailwig", [0, 2], CHART),
-                         ("swturnwigfixedwig", [2, 2], X("resting", "resting", "trailing")), ("swturnwigtrailwig", [2, 2], None),
-                         ("swturnclwigfixedwig", [2, 2], X("resting", "resting")), ("swturnclwigfixedwig", [2, 2], X("at_close", "at_close")),
-                         ("swturnclwigfixedwig", [2, 2], CHART)):
+    XE = E.Execution
+    for spec, ps, ex in (("swturnwigtrailwigmemo", [2, 2], CHART("swturnwigtrailwigmemo")), ("swturnwigtrailwigalb", [2, 2], CHART("swturnwigtrailwigalb")), ("swturnwigtrailwig", [0, 2], CHART("swturnwigtrailwig")),
+                         ("swturnwigfixedwig", [2, 2], XE("resting", "resting", "trailing", "hit")), ("swturnwigtrailwig", [2, 2], None),
+                         ("swturnclwigfixedwig", [2, 2], XE("resting", "resting", None, "hit")), ("swturnclwigfixedwig", [2, 2], XE("at_close", "at_close")),
+                         ("swturnclwigfixedwig", [2, 2], XE("next_open", "resting")),
+                         ("swturnwigtrailwig", [2, 2], XE("next_open", "resting", "replaced", "hit")), ("swturnwigfixedwig", [2, 2], XE("resting", "resting")),
+                         ("swturnwigtrailwig", [2, 2], XE("next_open", "resting")), ("swturnwigfixedwig", [2, 2], XE("next_open", "resting", "replaced"))):
         try:
             Swing("T", spec, ps, 1, ex)
             refused.append(False)
         except ValueError:
             refused.append(True)
     try:
-        X("next_open", "at_close").check()
+        XE("next_open", "at_close").check(trail=False)
         refused.append(False)
     except ValueError:
         refused.append(True)
-    chk("refused by name: the memo, after a loss, auto k, IBKR's trailing stop on a fixed stop, a strategy without its execution, swings on the closes with a resting buy, at the close, or with exits resting; a next-open buy with exits at the close", all(refused), str(refused))
+    chk("refused by name: the memo, after a loss, auto k, IBKR's trailing stop on a fixed stop, a strategy without its execution, swings on the closes with a resting buy, at the close, or with exits resting; an unclear minute stated where none can happen, missing where one can; a trailing stop without its form, a fixed stop with one; a next-open buy with exits at the close", all(refused), str(refused))
+
+    # 10. AN UNCLEAR MINUTE ONLY WHERE THE CHOICES ALLOW ONE: every valid execution of three strategies on tapes whose minutes jump - where
+    # the strategy states no unclear minute it runs with the matcher's 'halt', so one unclear minute would stop the run; where it states one,
+    # the tapes meet them (the rule is not empty), under a resting buy and under IBKR's trail after a buy at the open
+    n10, bad10, met = 0, [], {"resting buy": 0, "IBKR trail after an auction buy": 0}
+    for seed in (21, 22, 23):
+        d10, m10 = S._tape(cal, "2024-01-02", 140, seed, gaps=True)
+        s10 = TL.TapeSource({"T": d10}, m10)
+        for spec, ps in (("swturnwigtrailwigre", [1.5, 1.0]), ("swturntrailpct", [3, 0.1]), ("swbreakwigfixedwigre", [1.5, 1.0]), ("swturnwigswing", [1.5])):
+            for e in E.ENTRIES:
+                for x in E.EXITS:
+                    for f in (E.STOPS if trails(spec) else (None,)):
+                        ex = XE(e, x, f, "hit" if E.unclear_possible(e, x, f) else None)
+                        try:
+                            ex.check(trails(spec))
+                        except ValueError:
+                            continue
+                        n10 += 1
+                        for r_ in run_swing("T", spec, ps, s10, cal, execution=ex):
+                            res_ = r_["result"]
+                            if ex.unclear is None and (res_.halted is not None or res_.assumed):
+                                bad10.append((seed, spec, ex.text(), res_.halted))
+                            elif ex.unclear is not None:
+                                met["resting buy" if e == "resting" else "IBKR trail after an auction buy"] += len(res_.assumed)
+    chk("AN UNCLEAR MINUTE ONLY WHERE THE CHOICES ALLOW ONE: %d runs of every valid execution of two trailing stops (one at 0.1 %%), a fixed and a swing stop on jumping minutes - none stating no unclear minute met one; those stating one met %s" % (n10, met),
+        not bad10 and n10 == 3 * (10 + 10 + 7 + 7) and all(v > 0 for v in met.values()), str(bad10[:3]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
