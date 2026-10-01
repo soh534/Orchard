@@ -246,7 +246,7 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     trouble(root, book.name, None)                                # the ledger replays: whatever trouble was said is over
     if st.last_t is not None and t <= st.last_t:
         return "done already"
-    if st.status == "removed":
+    if st.status == "removed" and not st.positions:              # REMOVED IS THE TRADER'S UNTIL FLAT (2026-10-02): its sells at the next open are placed and settled; gone once it holds nothing
         return "removed"
     # 2. settle: what filled on t
     def bar_on(tk):
@@ -267,7 +267,7 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     if st.status == "halted":
         return "halted"
     # 3. pick
-    if B.is_pick_date(book, t, st.picked_on):
+    if st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
         names = B.universe(book, t, names_of or picks.names_of)   # a rule list's names as of t, walk-forward (library/picks.py)
         was = set(st.names)
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
@@ -369,8 +369,8 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
         if B.is_mirror(book):
             try:
                 st = L.replay(book.name, book.capital, L.read(root, book.name))
-                if st.status == "removed" or (st.last_t is not None and t <= st.last_t):
-                    continue                                          # the day is settled already (the cycle ran), or the book is gone
+                if (st.status == "removed" and not st.positions) or (st.last_t is not None and t <= st.last_t):
+                    continue                                          # the day is settled already (the cycle ran), or the book is gone (removed and flat)
                 n = 0; whys = []
                 for f in broker_of(book).settle(t, lambda tk: None, final=False):
                     L.append(root, book.name, {"t": f.t, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee, "at": f.at})
@@ -387,7 +387,7 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
             continue
         try:
             st = L.replay(book.name, book.capital, L.read(root, book.name))
-            if st.status == "removed":
+            if st.status == "removed" and not st.positions:      # removed and flat: gone; removed and holding: its sells are settled and reconciled like any book's (2026-10-02)
                 continue                                          # FILLS ARE FACTS (2026-09-28): a paused or halted book still settles what the broker did under its ids (the flatten that ends a halt arrives this way); only a removed book is done
             n = 0; whys = []
             for f in broker_of(book).settle(t, lambda tk: None):
@@ -821,6 +821,25 @@ def _selftest():
         cycle(book, t, make_broker(book, brokers2, root2), bars_of, root2, log=quiet)
     st2 = L.load_state(root2, "t1", 100000)
     chk("remove: the book is removed, holds nothing, and its last sell (if it held) was at the open, why removed", st2.status == "removed" and st2.positions == {} and all(r["why"] == "removed" for r in L.read(root2, "t1") if r["kind"] == "fill" and r["t"] >= tape[231]["date"] and r["side"] == "SELL"))
+    # REMOVED WHILE HOLDING (2026-10-02: both paper books removed holding, their sells never placed - the cycle returned at once for a removed book)
+    rootH = tempfile.mkdtemp(prefix="orchard-trader-rm-"); brokersH = {}
+    kH = None
+    for i in range(40, len(tape) - 3):
+        cycle(book, tape[i]["date"], make_broker(book, brokersH, rootH), bars_of, rootH, log=quiet)
+        if i >= 60 and L.load_state(rootH, "t1", 100000).positions:
+            kH = i + 1
+            break
+    heldH = dict((tk, p.qty) for tk, p in L.load_state(rootH, "t1", 100000).positions.items())
+    (Path(rootH) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "remove"}) + "\n", encoding="utf-8")
+    act_commands([book], brokersH, rootH, tape[kH]["date"], log=quiet, bars_of=bars_of)
+    wH = [cycle(book, tape[kH + j]["date"], make_broker(book, brokersH, rootH), bars_of, rootH, log=quiet) for j in range(3)]
+    stH = L.load_state(rootH, "t1", 100000)
+    soldH = [r for r in L.read(rootH, "t1") if r["kind"] == "fill" and r["side"] == "SELL" and r["t"] >= tape[kH]["date"]]
+    chk("REMOVED WHILE HOLDING: the book holding %s is removed; the next cycle sells everything at that session's open (why removed) and settles it; then the book is gone (removed, flat, the cycle says removed)" % heldH,
+        kH is not None and heldH and wH[0] == "ok" and wH[2] == "removed" and stH.status == "removed" and stH.positions == {}
+        and [(r["ticker"], r["qty"], r["why"], r["t"]) for r in soldH] == [(tk, q, "removed", tape[kH]["date"]) for tk, q in sorted(heldH.items())]
+        and all(abs(r["price"] - tape[kH]["o"]) < 1e-9 for r in soldH), str((kH, heldH, wH, [(r["ticker"], r["qty"], r["why"], r["t"], r["price"]) for r in soldH])))
+    shutil.rmtree(rootH, ignore_errors=True)
     # a broker failure halts the book (the first night): a sim whose place raises -> a halt record with the reason, "halted", the loop would live
     td = next(r["from"] for r in recs if r["kind"] == "orders" and r["orders"] and by_date[r["from"]] >= 120)   # a date the plain run rested at least one order on
     root4 = tempfile.mkdtemp(prefix="orchard-trader4-"); brokers4 = {}
@@ -1032,6 +1051,25 @@ def _selftest():
     st5 = L.replay("rc", 100000, L.read(rootR, "rc"))
     chk("positions that disagree: said the first round (the executions feed lags), halted the second with both sides named",
         rr4.get("rc:sync") == "positions differ" and st4.status == "running" and rr5.get("rc:sync") == "halted" and st5.status == "halted" and "KLAC" in st5.reason and "(5" not in st5.reason.replace("(0, 5)", "") , str(rr4) + str(rr5) + st5.reason)
+    # A PAPER BOOK REMOVED WHILE HOLDING (2026-10-02): the intraday round settles it and its reconcile places the removal's sale; once the sale
+    # is filled the book is flat and skipped
+    rootX = Path(tempfile.mkdtemp(prefix="orchard-removed-"))
+    bxr = B.validate({"name": "rm", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    L.append(rootX, "rm", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 100, "why": "turn", "coid": "rm_SPHB_20260924_turn", "fee": 1.0})
+    L.append(rootX, "rm", {"t": "2026-09-25", "kind": "done"})
+    L.append(rootX, "rm", {"t": "2026-09-28", "kind": "cmd", "cmd": "remove"})
+    L.append(rootX, "rm", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=100, why="removed", coid="rm_SPHB_20260925a2_removed"))]})
+    fx = _FakeBroker(); fx.pos = {"SPHB": 100}; saidX = []
+    x1 = intraday([bxr], {}, rootX, t="2026-09-28", broker_of=lambda bk: fx, log=saidX.append)
+    placedX = fx.placed[-1][1] if fx.placed else None
+    fx.fills = [B.Fill(t="2026-09-29", ticker="SPHB", side="SELL", price=151.0, qty=100, why="removed", coid="rm_SPHB_20260925a2_removed", fee=1.0, at="20260929-13:30:00")]
+    fx.pos = {}; fx.live = []
+    x2 = intraday([bxr], {}, rootX, t="2026-09-29", broker_of=lambda bk: fx, log=saidX.append)
+    stX = L.replay("rm", 100000, L.read(rootX, "rm")); nX = len(fx.placed)
+    x3 = intraday([bxr], {}, rootX, t="2026-09-29", broker_of=lambda bk: fx, log=saidX.append)
+    chk("A PAPER BOOK REMOVED WHILE HOLDING: the intraday round places the removal's sale at IBKR (the reconcile), records its fill, and once flat the book is skipped (nothing settled, nothing placed)",
+        placedX == ["rm_SPHB_20260925a2_removed"] and x1.get("rm:sync") == "synced" and x2.get("rm") == 1 and stX.status == "removed" and stX.positions == {} and x3 == {} and len(fx.placed) == nX,
+        str((placedX, x1, x2, x3, stX.status, stX.positions, saidX[-4:])))
     # a short: halted at once, its flatten queued for the account layer (once)
     rootS = Path(tempfile.mkdtemp(prefix="orchard-short-"))
     bs = B.validate({"name": "sh", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
