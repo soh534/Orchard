@@ -3,7 +3,8 @@
 small functions, each pure, each rigged on its own:
 
   universe   (the book, a date, a names-provider)     -> the names the rule runs on today (a constant list, or a rule as of the date)
-  alpha      (the rule, one name's bars)               -> its resting orders for the next bar   (readers.orders_after - the flagship as itself)
+  alpha      (the book, one name's daily bars)         -> its resting orders for the next session and whether it holds   (the
+                                                          engine: the book's strategy run over the bars at its candle size)
   allocation (the book, its state, a buy at a level)   -> whole shares for the slot
   risk       (the book, its state, the orders)         -> the orders, or a halt
   execution                                            -> library/brokers: sim | ibkr-paper | ibkr-live (the mode)
@@ -18,7 +19,8 @@ from dataclasses import dataclass, field, asdict
 
 MODES = ("sim", "ibkr-paper", "ibkr-live")
 REPICK = ("never", "monthly", "quarterly", "yearly")
-BOOK_KEYS = {"name", "rule", "list", "slots", "capital", "mode", "repick", "costs"}
+BOOK_KEYS = {"name", "rule", "res", "list", "slots", "capital", "mode", "repick", "costs"}
+RES = ("1D", "1W", "1M")                                      # a book's candle size: the trader decides at a session's close (a day, a week's last session, a month's)
 COST_KEYS = {"per_share", "min", "slip"}                      # THE COSTS a sim book pays (2026-09-26): the commission per share, the least per order, slippage in dollars per share per side
 LIST_KEYS_NAMES = {"names"}
 LIST_KEYS_RULE = {"rule", "universe", "top", "window"}
@@ -26,12 +28,14 @@ LIST_KEYS_RULE = {"rule", "universe", "top", "window"}
 
 @dataclass
 class Book:
-    """A book's definition - the git side. `rule`: the reader's spec (swturnwigtrailwigre:2,0.5b); `list`: {"names": [...]} or
+    """A book's definition - the git side. `rule`: the strategy with its execution (swturnclwig20:4b~xnext_open/next_open); `res`: its
+    candle size (1D | 1W | 1M); `list`: {"names": [...]} or
     {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}; `slots`: the most positions held at once, each a slice;
     `capital`: the paper (or live) capital the slices are cut from; `mode`: sim | ibkr-paper | ibkr-live; `repick`: when a rule
     list is re-picked."""
     name: str
     rule: str
+    res: str
     list: dict
     slots: int
     capital: float
@@ -101,10 +105,10 @@ def validate(d):
     extra = set(d) - BOOK_KEYS
     if extra:
         raise ValueError("book %r: unknown keys %s" % (d.get("name"), sorted(extra)))
-    missing = {"name", "rule", "list", "slots", "capital"} - set(d)
+    missing = {"name", "rule", "res", "list", "slots", "capital"} - set(d)
     if missing:
         raise ValueError("book %r: missing %s" % (d.get("name"), sorted(missing)))
-    b = Book(name=str(d["name"]), rule=str(d["rule"]), list=dict(d["list"]), slots=int(d["slots"]), capital=float(d["capital"]), mode=str(d.get("mode", "sim")), repick=str(d.get("repick", "never")),
+    b = Book(name=str(d["name"]), rule=str(d["rule"]), res=str(d["res"]), list=dict(d["list"]), slots=int(d["slots"]), capital=float(d["capital"]), mode=str(d.get("mode", "sim")), repick=str(d.get("repick", "never")),
              costs=(dict(d["costs"]) if d.get("costs") is not None else None))
     if b.costs is not None:
         bad = set(b.costs) - COST_KEYS
@@ -112,6 +116,8 @@ def validate(d):
             raise ValueError("book %s: costs is {per_share, min, slip}, numbers >= 0, got %s" % (b.name, b.costs))
     if not b.name or "/" in b.name or "\\" in b.name or b.name.startswith("."):
         raise ValueError("book name %r: a plain word (it names a folder)" % b.name)
+    if b.res not in RES:
+        raise ValueError("book %s: res %r (one of %s: the trader decides at a session's close)" % (b.name, b.res, RES))
     if b.mode not in MODES:
         raise ValueError("book %s: mode %r (one of %s)" % (b.name, b.mode, MODES))
     if b.repick not in REPICK:
@@ -133,27 +139,72 @@ def validate(d):
             raise ValueError("book %s: a rule list needs a repick cadence" % b.name)
     else:
         raise ValueError("book %s: list is {names: [...]} or {rule, universe, top, window}, got %s" % (b.name, sorted(keys)))
-    import readers as _rd
-    name, ps, ex = rule_parts(b.rule)                         # the alpha must speak it: parse, then orders_after's own refusal on a token v1 does not trade
-    _rd.orders_after(name, ps, [])
+    model(b)                                                  # the engine must run it and the trader place its orders
     return b
 
 
-TRADED = ("next_open", "resting", "replaced")                 # the execution the trader's model trades until step 4 puts the book on the engine
+PLACED = ("next_open", "next_open")                           # (entry, exit) the trader places on the engine so far: market-on-open orders only - a resting order, a market-on-close and IBKR's trailing order wait until their rows at IBKR are proven against the engine's
 
 
 def rule_parts(rule):
     """A book's rule -> (name, params, execution). Every rule states its execution (part of what the strategy is,
-    the same for the chart, the engine and the paper book); the trader trades only the one its model speaks today."""
+    the same for the chart, the engine and the paper book)."""
     import engine_chart as _ec
     import indicators as I
     base, ex = _ec.split_execution(rule)
     if ex is None:
         raise ValueError("rule %r states no execution (~x<entry>/<exit>[/<trailing stop form>][/<unclear minute>])" % rule)
-    if (ex.entry, ex.exit, ex.stop) != TRADED:
-        raise ValueError("rule %r: the trader trades a buy at the next open, exits resting, the stop replaced at each close - the book is not on the engine yet" % rule)
     name, ps, _unit = I.parse_spec(base)
     return name, ps, ex
+
+
+def model(book, ticker="-"):
+    """THE BOOK'S STRATEGY ON THE ENGINE (2026-10-02): the swing strategy (library/swing_strategy.py) the rule names, long, at the book's
+    candle size - refused loudly when the engine refuses it, when it is not long only, or when its orders are not ones the trader
+    places yet (PLACED)."""
+    import readers as _rd
+    import swing_strategy as SS
+    name, ps, ex = rule_parts(book.rule)
+    if _rd.parse(name)["side"] != "":
+        raise ValueError("book %s: rule %r - a book is long only" % (book.name, book.rule))
+    if (ex.entry, ex.exit) != PLACED:
+        raise ValueError("book %s: rule %r - the trader places entries and exits at the next open only, so far" % (book.name, book.rule))
+    return SS.Swing(ticker, name, ps, 1, ex, book.res)
+
+
+_CAL = []
+
+
+def _calendar():
+    if not _CAL:
+        import timeline as TL
+        _CAL.append(TL.Calendar.xnys())
+    return _CAL[0]
+
+
+def alpha(book, ticker, bars, cal=None):
+    """THE MODEL OF ONE NAME AT A CLOSE (2026-10-02, the book on the engine): the book's strategy run by the engine (simulate.run) over the
+    name's settled daily bars through the last one, at the book's candle size, its book carried to that close by the matcher (a weekly
+    strategy's Wednesday: its Monday open filled, nothing decided since). Returns (rows, held): the orders resting at that close - what
+    rests at the broker during the next session - in the trader's shape (side, type, level, pct, floor, why, children), quantities left
+    to the book; and whether the model holds at that close. A run that stops (no data for what it must read) is an error, never a guess."""
+    import simulate as S
+    import timeline as TL
+    if not bars:
+        return [], False
+    cal = cal or _calendar()
+    t = bars[-1]["date"]
+    stg = model(book, ticker)
+    res = S.run(stg, ticker, TL.TapeSource(daily={ticker: bars}), cal, unclear=stg.ex.matcher_unclear, until=cal.close(t))
+    if res.halted is not None:
+        raise RuntimeError("book %s: %s: the model stopped at %s: %s" % (book.name, ticker, TL.wall(res.halted["at"]), res.halted["why"]))
+    nxt = cal.dates[cal.index(t) + 1]
+    rows = []
+    for od in res.book.orders:
+        if od.kind != "MOO" or od.children or od.session != nxt:
+            raise RuntimeError("book %s: %s: the model rests a %s %s for %s at %s's close - the trader places market-on-open orders for the next session only, so far" % (book.name, ticker, od.side, od.kind, od.session, t))
+        rows.append({"side": od.side, "type": "MOO", "level": None, "pct": None, "floor": None, "why": od.why, "children": []})
+    return rows, res.book.pos > 1e-12
 
 
 MIRROR = ".mirror"                                            # a paper book's mirror is named <book>.mirror: a folder of its own beside the book's, never a file under books/
@@ -170,7 +221,7 @@ def mirror_of(book):
     None for a sim book: a mirror has no mirror."""
     if book.mode not in ("ibkr-paper", "ibkr-live"):
         return None
-    return Book(name=book.name + MIRROR, rule=book.rule, list=dict(book.list), slots=book.slots, capital=book.capital, mode="sim", repick=book.repick,
+    return Book(name=book.name + MIRROR, rule=book.rule, res=book.res, list=dict(book.list), slots=book.slots, capital=book.capital, mode="sim", repick=book.repick,
                 costs=dict(book.costs) if book.costs else dict(MIRROR_COSTS))
 
 
@@ -429,10 +480,12 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note)
-    good = {"name": "sphb", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
+    good = {"name": "sphb", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
     b = validate(good)
-    chk("a valid book: the flagship on SPHB, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1)
-    bad = [dict(good, extra=1), dict(good, mode="live"), dict(good, rule="swbreakwigtrailwig:2,0.5b~xnext_open/resting/replaced"), dict(good, rule="swturnwigtrailwigmemo:2,0.5b~xnext_open/resting/replaced"), dict(good, list={"names": []}),
+    chk("a valid book: the swing turn on SPHB at a day's candle, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1 and b.res == "1D")
+    chk("a weekly book on the closes with a wiggle over the last 20 candles: valid", validate(dict(good, rule="swturnclwig20:4b~xnext_open/next_open", res="1W")).res == "1W")
+    bad = [dict(good, extra=1), dict(good, mode="live"), dict(good, rule="swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced"), dict(good, rule="swturnwigmemo:2b~xnext_open/next_open"),
+           dict(good, rule="swturnwigshort:2b~xnext_open/next_open"), dict(good, rule="swturnwig:2b"), dict(good, res="15m"), {k: v for k, v in good.items() if k != "res"}, dict(good, list={"names": []}),
            dict(good, list={"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}), dict(good, name="../x"), {k: v for k, v in good.items() if k != "capital"}]
     refused = 0
     for d in bad:
@@ -440,8 +493,35 @@ def _selftest():
             validate(d); print("FAIL accepted", d)
         except ValueError:
             refused += 1
-    chk("refused loudly: an unknown key, a bad mode, a break reader, a memo token, an empty list, a rule list with no cadence, a path as a name, a missing capital", refused == len(bad), "%d of %d" % (refused, len(bad)))
-    beta = validate({"name": "beta20", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
+    chk("refused loudly: an unknown key, a bad mode, exits resting (not placed on the engine yet), a memo token (not on the engine), a short side, no execution, an intraday candle, no candle size, an empty list, a rule list with no cadence, a path as a name, a missing capital",
+        refused == len(bad), "%d of %d" % (refused, len(bad)))
+    # THE MODEL AT A CLOSE IS THE ENGINE'S RUN AT THAT CLOSE (2026-10-02, step 4): a weekly book on the closes, at every third close of
+    # a 700-session tape - what alpha says rests and whether it holds = what the full run held at that close and filled at the next open
+    import math, random
+    import simulate as _S, timeline as _TL
+    cal_ = _calendar()
+    rg_ = random.Random(5); px_ = 80.0; daily_ = []; k0_ = cal_.index("2023-01-03")
+    for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
+        o = px_ * (1 + rg_.gauss(0, 0.007)); c = o * (1 + 0.02 * math.sin(i / 11.0) + rg_.gauss(0, 0.012))
+        daily_.append({"date": cal_.dates[k0_ + i], "o": o, "h": max(o, c) * (1 + abs(rg_.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg_.gauss(0, 0.005))), "c": c}); px_ = c
+    for wk_rule, wk_res, every in (("swturnclwig20:2b~xnext_open/next_open", "1W", 1), ("swturnwig:2b~xnext_open/next_open", "1D", 3)):
+        bw = validate({"name": "w", "rule": wk_rule, "res": wk_res, "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+        stg_ = model(bw, "T")
+        full_ = _S.run(stg_, "T", _TL.TapeSource(daily={"T": daily_}), cal_, unclear=stg_.ex.matcher_unclear)
+        bad_, n_rows, n_held = [], 0, 0
+        for k in range(60, len(daily_) - 1, every):
+            t_ = daily_[k]["date"]; nx = daily_[k + 1]["date"]
+            rows_, held_ = alpha(bw, "T", daily_[:k + 1], cal_)
+            pos_ = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full_.fills if f["t_end"] <= cal_.close(t_))
+            want_ = [(f["side"], f["why"]) for f in full_.fills if f["session"] == nx and f["t"] == cal_.open(nx)]
+            got_ = [(r["side"], r["why"]) for r in rows_]
+            n_rows += len(rows_); n_held += held_
+            if got_ != want_ or held_ != (pos_ > 1e-12):
+                bad_.append((t_, got_, want_, held_, pos_))
+        chk("THE MODEL AT A CLOSE IS THE ENGINE'S RUN AT THAT CLOSE (%s, %s): at %d closes alpha's resting orders are the full run's fills at the next open and its holding the run's position then (%d orders, held at %d closes, %d trades in the run)"
+            % (wk_res, wk_rule.split("~")[0], len(range(60, len(daily_) - 1, every)), n_rows, n_held, sum(1 for f in full_.fills if f["side"] == "SELL")),
+            not bad_ and n_rows >= 5 and n_held >= 5, str(bad_[:2]))
+    beta = validate({"name": "beta20", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
     chk("universe: a constant list is itself; a rule list asks the provider as of the date and refuses more names than top", universe(b, "2026-09-24") == ["SPHB"] and universe(beta, "2026-09-24", lambda L, t: ["A", "B"]) == ["A", "B"])
     try:
         universe(beta, "2026-09-24", lambda L, t: ["X"] * 21); chk("too many names refused", False)
@@ -524,10 +604,10 @@ def _selftest():
     v6 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.5267, "mark": None}}}, cash=-206.76)
     chk("no mark at IBKR = no equity now (never a guess)", v6["equity_now"] is None and v6["positions"][0]["state"] == "held")
     chk("without the ledger's cash there is no equity now", "equity_now" in v4 and v4["equity_now"] is None)
-    bc = validate({"name": "c", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
+    bc = validate({"name": "c", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
     chk("a book may carry its cost model", bc.costs == {"per_share": 0.005, "min": 1.0, "slip": 0.0})
     try:
-        validate({"name": "c", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
+        validate({"name": "c", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
     except ValueError:
         chk("a cost model with an unknown key is refused", True)
     bm = validate(dict(asdict(beta), repick="monthly"))
@@ -542,14 +622,14 @@ def _selftest():
     rz = risk(beta, stA, [Order("A", "BUY", "MOO", None, 50, "resize"), Order("A", "SELL", "MOO", None, 40, "resize")], {"A": 250.0})
     chk("risk lets a resize buy add to a held name and a resize sell take part of it", len(rz) == 2)
     # THE MIRROR (2026-09-29)
-    bp_ = validate({"name": "px", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
+    bp_ = validate({"name": "px", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
     mm = mirror_of(bp_)
     chk("a paper book's mirror: <name>.mirror, mode sim, the same rule / list / slots / capital / repick, IBKR's fixed pricing as its costs when the book names none",
         mm and mm.name == "px.mirror" and mm.mode == "sim" and (mm.rule, mm.list, mm.slots, mm.capital, mm.repick) == (bp_.rule, bp_.list, bp_.slots, bp_.capital, bp_.repick) and mm.costs == MIRROR_COSTS and is_mirror(mm) and not is_mirror(bp_))
-    bc_ = validate({"name": "pc", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
+    bc_ = validate({"name": "pc", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
     chk("a book that names costs hands them to its mirror; a sim book has no mirror; with_mirrors puts each mirror right after its book",
-        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
-        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
+        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
+        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
     # THE ROWS IBKR GETS (2026-09-29)
     odF = {"coid": "p_AMAT_20260928_reentry", "ticker": "AMAT", "side": "BUY", "type": "STP", "level": 479.98, "qty": 4, "why": "re-entry", "children": [{"type": "TRAIL", "pct": 0.0158, "floor": None, "why": "trail"}, {"type": "STP", "level": 456.88, "why": "swing-end"}]}
     rwf = ibkr_rows(odF, fill=506.32); rwl = ibkr_rows(odF)

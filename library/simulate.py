@@ -14,6 +14,8 @@
     'halt' setting): the run STOPS there and says why - nothing after that instant is reported.
 
   causal_run  the run on the full data and on the data cut at an instant must agree on everything up to that instant.
+  until       the book carried past the last decision to an instant (the matcher alone, no decision): a weekly strategy's book as it
+              stands at a Wednesday's close - its Monday open filled, nothing placed since. The paper book's model reads it (books.alpha).
 
 Run: python simulate.py"""
 import copy as _copy
@@ -85,8 +87,9 @@ def _place(book, od, T, cal):
     book.orders.append(od)
 
 
-def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped"):
-    """The strategy over one name, decision instant by decision instant (see the module head). Returns a Result."""
+def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", until=None):
+    """The strategy over one name, decision instant by decision instant (see the module head); with `until`, the book carried from the
+    last decision to that instant by the matcher alone (no decision in between - the data must reach it). Returns a Result."""
     cal = cal or TL.Calendar.xnys()
     days = {r["date"]: r for r in source.daily(name)}
     sessions = [d for d in source.sessions(name) if (start is None or d >= start) and (end is None or d <= end)]
@@ -123,6 +126,12 @@ def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unc
             state = d.state
             res.decisions += 1
             prev = T
+        if until is not None and res.halted is None and until > prev:
+            try:
+                book, assumed = M.advance(book, name, prev, until, source, cal, days, mode, unclear, stats=res.settled)
+                res.assumed += assumed
+            except M.Halt as ex:
+                res.halted = {"at": prev, "why": str(ex)}
     res.book = book
     res.fills = book.fills
     return res
@@ -317,6 +326,31 @@ def _selftest():
     chk("THE SETTING 'held' in a run: the same minute taken as held - sold at the next close 101 instead; the choice recorded",
         fk(rh) == [(D[1], "BUY", 100.0, "entry", None), (D[2], "SELL", 101.0, "out", None), (D[4], "BUY", 101.0, "again", None), (D[5], "SELL", 102.0, "done", None)] and len(rh.assumed) == 1, str(fk(rh)))
     chk("THE SETTING 'halt' in a run: the run stops at that minute, names it, and reports nothing after", rx.halted is not None and "09:31" in rx.halted["why"] and all(f["session"] < D[1] for f in rx.fills), str(rx.halted))
+    # UNTIL (2026-10-02, the paper book's model): a weekly strategy's book carried to a mid-week close by the matcher alone
+    class _Weekly(Strategy):
+        def times(self, cal_, date):
+            return [cal_.close(date)] if cal_.period_last(date, "1W") == date else []
+
+        def decide(self, door, book, state):
+            if book.pos == 0:
+                return Decision(place=(M.Order("BUY", "MOO", why="in"),), cancel=True)
+            return Decision(place=(M.Order("SELL", "MOO", qty=book.pos, why="out"),), cancel=True)
+
+    wk = [d for d in dates if cal.period_last(d, "1W") == d]
+    mids = [d for d in dates[dates.index(wk[2]) + 1:] if cal.period_last(d, "1W") != d][:12]
+    full = run(_Weekly(), "T", src, cal)
+    ok_u = []
+    for d in mids:
+        X = cal.close(d)
+        ru = run(_Weekly(), "T", TL.Truncated(src, cal, X), cal, until=X)
+        rn = run(_Weekly(), "T", TL.Truncated(src, cal, X), cal)
+        mine = [(f["session"], f["side"], f["price"], f["why"]) for f in ru.fills]
+        truth = [(f["session"], f["side"], f["price"], f["why"]) for f in full.fills if f["t_end"] <= X]
+        pos = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in full.fills if f["t_end"] <= X)
+        ok_u.append(mine == truth and abs(ru.book.pos - pos) < 1e-9 and not ru.book.orders and ru.halted is None
+                    and len(rn.fills) < len(ru.fills) and len(rn.book.orders) == 1 and rn.book.orders[0].kind == "MOO")
+    chk("UNTIL: a weekly strategy's book carried to %d mid-week closes holds what the full run held then (its fills to that close, the same prices), nothing resting; without until the Monday market-on-open still rests unfilled" % len(mids),
+        len(mids) == 12 and all(ok_u), str(ok_u))
     cuts = [cal.close(d) for d in (dates[12], dates[25], dates[40], dates[55])]
     bad = [causal_run(_Breakout("T"), "T", src, c, cal) for c in cuts]
     chk("CAUSAL: the run on the full data and on the data as it stood at four closes agree on every fill up to each close (%s fills compared)" % [n for n, _b in bad],
