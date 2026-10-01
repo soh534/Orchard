@@ -498,6 +498,7 @@
     <span id="indChips"></span>
     <span class="addind">
       <span class="glbl">indicator</span><select id="indType"><option value="dvol">$ volume</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></select><span class="glbl" style="margin-left:6px">strategy</span><select id="stratType" title="THE STRATEGIES: the things that trade - a swing reader with its stop, re-entry and side, or the buy / sell rules. An indicator is a function of bars to values; a strategy is indicators plus entry and exit logic, and costs belong to it, never to an indicator"><option value="">—</option><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule">buy / sell rules</option></select>
+      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, or the closes only - part of what the swings chip or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
       <select id="indExit" style="font-size:11px;display:none" title="HOW IT SELLS - every exit, its own and its stop. Resting: each exit rests at its level. Next open: the candle that reached an exit level is judged at its close and sold at the next open. At the close: judged a minute before the close and sold at the closing auction. A strategy decides at one moment, so the next open and the close cannot be mixed."><option value="">exits: choose</option><option value="resting">exits resting at their levels</option><option value="next_open">exits at the next open</option><option value="at_close">exits at the close, decided a minute before</option></select>
       <select id="indUnclear" style="font-size:11px;display:none" title="THE UNCLEAR MINUTE (part of what the strategy is): a minute bar cannot say whether a resting exit was touched after the buy when both happened inside it. Assumed hit: the stop fired. Assumed missed: it did not."><option value="">unclear minute: choose</option><option value="hit">unclear minute: stop assumed hit</option><option value="missed">unclear minute: stop assumed missed</option></select>
@@ -1649,7 +1650,7 @@ function indSpec(d, a, b) {
     const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null;
     if (!src || (d.gnd != null && !gnd)) { return null; }
     const un = c2 => c2.unit === "atr" ? "atr" : c2.unit === "wig" ? "wig" : "";
-    return "sweff" + swBasis() + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "") + "b";
+    return "sweff" + swBasis(src) + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "") + "b";
   }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
   if (d.key === "rule") { const sr = ruleServer(d, a, b); return sr ? "rule:" + b64url(JSON.stringify(sr)) + "b" + costSuffix(d) : null; }
   if (d.key === "wiggle") { return "wiggle:b"; }   // the lifetime median day's range: no parameter, no window
@@ -1660,6 +1661,7 @@ function indSpec(d, a, b) {
   }
   if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2) + u; }   // Bollinger bands: the window, then the width in sigmas
   if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
+  if ((d.key === "swings" || d.key === "swbreak" || d.key === "swturn") && (!d.input || (d.key !== "swings" && !d.exec))) { return null; }   // made before the swings input and the execution: nothing to ask for (the chip's label says so)
   if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.bb ? "," + d.bb.n + "," + d.bb.k : "") + (d.rng ? "," + d.rng.m + "," + d.rng.n : "") + (d.small ? "," + d.small.k : "") + "b" + execSuffix(d) + costSuffix(d); }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
   if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0) + "b"; }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
   if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0) + "b"; }   // return from the previous close in gapless painting, else from the open
@@ -1681,7 +1683,7 @@ function indRequests(a, b) {                          // the visible chips the s
       for (const h of RSPEC_HS) { out.push({ d, spec: bench + ":" + h + u, kind: "heat", windowed: false, h, u }); }
       continue;
     }
-    if ((d.key === "sweff" || d.key === "ratio" || d.key === "rule") && !indSpec(d, a, b)) { continue; }   // its swings chip was removed: nothing to ask for (the chip's label says so)
+    if ((d.key === "sweff" || d.key === "ratio" || d.key === "rule" || d.key === "swings" || d.key === "swbreak" || d.key === "swturn") && !indSpec(d, a, b)) { continue; }   // its swings chip was removed: nothing to ask for (the chip's label says so)
     out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
   }
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
@@ -2601,8 +2603,8 @@ function swStopLbl(d) {
   return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) : st.kind === "swing" ? "last swing low" : "time " + st.bars + "b") + (d.reenter ? " \u2192 re-enter" : "");
 }
 function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
-function swBasis() { return $("viewMode").value === "line" ? "cl" : ""; }
-function swSpecName(d) { return d.key + (d.side || "") + swBasis() + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : "") + (d.sit ? "sit" : "") + (d.memo ? "memo" : ""); }
+function swBasis(d) { return d && d.input === "cl" ? "cl" : ""; }
+function swSpecName(d) { return d.key + (d.side || "") + swBasis(d) + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : "") + (d.sit ? "sit" : "") + (d.memo ? "memo" : ""); }
 function swTrendLbl(d) { return d.trend ? (d.side === "short" ? " \u00b7 lower high" : d.side === "both" ? " \u00b7 higher low, lower high" : " \u00b7 higher low") : ""; }
 function swMemoLbl(d) { return d.memo ? " \u00b7 memo after a loss" : ""; }
 function swSitLbl(d) { return d.sit ? " \u00b7 sits out after a loss" : ""; }
@@ -2634,9 +2636,9 @@ function indLabel(d) {                            // chip + pane label
     return (d.key === "fmacd" ? "fMACD " : d.key === "frate" ? "fRATE " : "MACD ") + f + "/" + sl + "/" + sg + (d.auto ? " · strategy" : (d.mode === "strat" ? " · scaled" : ""));
   }
   if (d.key === "streak") { return "streak " + d.period + (d.tol ? " (skip " + d.tol + ")" : " strict"); }   // "streak 2 (skip 1)" = 2 same-colour candles flip the state, one opposite candle ignored
-  if (d.key === "swings") { return "swings " + swThrLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
-  if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + costLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
-  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
+  if (d.key === "swings") { return "swings " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d); }   // the period box holds k (xATR mode) or the reversal % (legacy)
+  if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + costLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
+  if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
   if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d); }
   if (d.key === "rangepct") { return "range % " + d.period + (d.unit === "d" ? "d" : ""); }
@@ -3387,6 +3389,7 @@ $("indSwSrc").addEventListener("change", swSrcCtl);
 $("indAdd").addEventListener("click", () => {
   if (addType() === "sweff" && !$("indSwSrc").value) { return; }   // no swings chip chosen: nothing to measure
   if (addType() === "ratio" && (!$("indRatA").value || !$("indRatB").value)) { return; }   // a ratio needs both sides
+  if ((addType() === "swings" || addType() === "swbreak" || addType() === "swturn") && !$("indInput").value) { $("indDecides").style.display = ""; $("indDecides").textContent = "choose what the swings read first"; $("indDecides").style.color = "#ff4dd2"; return; }
   const key = addType(), d = { key, id: _indSeq++, color: pickIndColor() };
   if (key === "sweff") { const n = Math.round(+$("indEffBack").value) || 2; d.src = +$("indSwSrc").value; d.back = Math.max(2, n + (n % 2)); if ($("indSwGnd").value) { d.gnd = +$("indSwGnd").value; } }
   if (key === "macd" || key === "fmacd" || key === "frate") { d.mode = $("indPreset").value; }
@@ -3397,7 +3400,7 @@ $("indAdd").addEventListener("click", () => {
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); }
   else if (key === "wiggle") { /* the lifetime median takes no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
-  else if (key === "swings" || key === "swbreak" || key === "swturn") { const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
+  else if (key === "swings" || key === "swbreak" || key === "swturn") { d.input = $("indInput").value; const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { d.period = Math.max(key === "vwap" ? 1 : 2, +$("indPeriod").value || 20); }   // VWAP 1 = each day's own average traded price; others degenerate below 2
   if (["ema", "spectrum", "align", "sma", "boll", "kama", "vwema", "rsi", "atr", "chop", "rangepct", "dvol", "beta", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
   if (key === "boll") { const sg = +$("indSigma").value; d.sigma = sg > 0 ? Math.round(sg * 100) / 100 : 2; }   // Bollinger's width in sigmas
@@ -3429,8 +3432,8 @@ $("indAdd").addEventListener("click", () => {
     if (key === "swturn" && $("indMemo").checked) { d.memo = true; }
     if ($("indAlb").checked) { d.alb = true; }
     if ($("indSm").checked && !d.autoK) { const sk = +$("indSmK").value, se = $("indSmE").checked, sr = $("indSmR").checked && !!d.reenter; if (se || sr) { d.small = { k: sk > 0 ? Math.round(sk * 100) / 100 : 1, e: se, r: sr }; } }   // THE SMALL SWING: its size and which of its two rules are on; a small swing with no rule changes no trade and is not recorded   // RE-ENTRY: after a stop-out, a resting entry at the stop-out price until the next turn
-    if (!activeInds.some(x => x.key === "swings" && (x.unit || "pct") === (d.unit || "pct") && x.period === d.period)) { const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period }; if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } activeInds.push(sd); }
-    if (d.small && !activeInds.some(x => x.key === "swings" && (x.unit || "pct") === (d.unit || "pct") && x.period === d.small.k)) { const ss = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.small.k }; if (d.unit) { ss.unit = d.unit; } activeInds.push(ss); }   // the reader brings the small swings chip too: both zigzags on the chart
+    if (!activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && x.period === d.period)) { const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period, input: d.input }; if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } activeInds.push(sd); }
+    if (d.small && !activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && x.period === d.small.k)) { const ss = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.small.k, input: d.input }; if (d.unit) { ss.unit = d.unit; } activeInds.push(ss); }   // the reader brings the small swings chip too: both zigzags on the chart
   }
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if (key === "rule") { ruleEdRender(); }
@@ -3467,20 +3470,25 @@ function costsCtl() {                              // CONJURING: the costs check
 $("indCosts").addEventListener("change", costsCtl);
 function execSuffix(d) { return (d.key === "swturn" || d.key === "swbreak") && d.exec ? "~x" + d.exec.entry + "/" + d.exec.exit + "/" + d.exec.stop + "/" + d.exec.unclear : ""; }
 const EXEC_WORDS = { entry: { resting: "resting buy", next_open: "buy at the next open", at_close: "buy at the close" }, exit: { resting: "exits resting", next_open: "exits at the next open", at_close: "exits at the close" }, stop: { trailing: "IBKR trailing stop", replaced: "stop replaced at each decision" }, unclear: { hit: "unclear minute: stop hit", missed: "unclear minute: stop missed" } };
+function swInputLbl(d) { return d.input === "cl" ? " on closes" : d.input === "hl" ? " on highs and lows" : ""; }
+function swStaleLbl(d) { return (!d.input || ((d.key === "swturn" || d.key === "swbreak") && !d.exec)) ? " \u00b7 not drawn: made before the swings input - remove it and add it again" : ""; }
 function swExecLbl(d) { const x = d.exec; if (!x) { return " \u00b7 no execution stated"; } return " \u00b7 " + EXEC_WORDS.entry[x.entry] + " \u00b7 " + EXEC_WORDS.exit[x.exit] + ((d.stop && d.stop.kind === "trail") ? " \u00b7 " + EXEC_WORDS.stop[x.stop] : "") + " \u00b7 " + EXEC_WORDS.unclear[x.unclear]; }
 function execCtl() {
   const v = addType(), reader = v === "swbreak" || v === "swturn";
   for (const id of ["indEntry", "indExit", "indUnclear", "indDecides"]) { $(id).style.display = reader ? "" : "none"; }
+  $("indInput").style.display = (reader || v === "swings") ? "" : "none";
+  const closes = $("indInput").value === "cl";
+  for (const id of ["indEntry", "indExit"]) { if (closes && $(id).value && $(id).value !== "next_open") { $(id).value = ""; } }
   const en = $("indEntry").value, ex = $("indExit").value;
-  for (const o of $("indExit").options) { o.disabled = (en === "next_open" && o.value === "at_close") || (en === "at_close" && o.value === "next_open"); }
-  for (const o of $("indEntry").options) { o.disabled = (ex === "next_open" && o.value === "at_close") || (ex === "at_close" && o.value === "next_open"); }
+  for (const o of $("indExit").options) { o.disabled = (closes && o.value && o.value !== "next_open") || (en === "next_open" && o.value === "at_close") || (en === "at_close" && o.value === "next_open"); }
+  for (const o of $("indEntry").options) { o.disabled = (closes && o.value && o.value !== "next_open") || (ex === "next_open" && o.value === "at_close") || (ex === "at_close" && o.value === "next_open"); }
   const trail = reader && $("indStop").value === "trail";
   $("indStopForm").style.display = trail ? "" : "none";
   for (const o of $("indStopForm").options) { o.disabled = o.value === "trailing" && ex !== "" && ex !== "resting"; }
   if ($("indStopForm").value === "trailing" && ex !== "" && ex !== "resting") { $("indStopForm").value = ""; }
   $("indDecides").textContent = !(en && ex) ? "" : (en === "at_close" || ex === "at_close") ? "decides a minute before each candle's close, on the candle so far" : "decides at each candle's close, on the whole candle";
 }
-for (const id of ["indEntry", "indExit", "indStop"]) { $(id).addEventListener("change", execCtl); }
+for (const id of ["indInput", "indEntry", "indExit", "indStop"]) { $(id).addEventListener("change", execCtl); }
 function costSuffix(d) { return d.costs ? "~c" + d.costs.ps + "/" + d.costs.min + "/" + d.costs.sh + "/" + d.costs.slip : ""; }   // the spec's cost suffix: the server nets the rectangles (library/costs.py)
 function costLbl(d) { return d.costs ? " \u00b7 costs $" + d.costs.ps + "/sh" + (d.costs.slip ? " slip " + Math.round(d.costs.slip * 100) + "\u00a2" : "") : ""; }
 function swingStopCtl() {
@@ -4110,7 +4118,7 @@ $("chartLog").addEventListener("change", render);
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "stratType", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
+  "indType", "stratType", "indInput", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW
@@ -4163,8 +4171,7 @@ function loadView() {
     if (delta > 0 && $("fixPeriod").checked) { $("bktStart").value = Math.max(0, (+$("bktStart").value) + delta); }   // fixed-width window: slide the START forward too so the width is preserved
   }
   if (Array.isArray(v.activeInds)) {
-    activeInds = (v.activeInds || []).map(d => d.key === "swtrail" ? { ...d, key: "swbreak", stop: { kind: "trail", unit: d.unit || "pct", k: d.period } } : d)
-      .map(d => (d.key === "swturn" || d.key === "swbreak") && !d.exec ? { ...d, exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" } } : d);   // EVERY STRATEGY STATES ITS EXECUTION (2026-10-01): a chip saved before carries what it drew then - bought at the next open, exits resting, the stop replaced after each close   // the break+trail chip became swing break with a trailing stop at the swing's own distance (2026-09-13): rewritten on load, nothing else kept
+    activeInds = (v.activeInds || []).map(d => d.key === "swtrail" ? { ...d, key: "swbreak", stop: { kind: "trail", unit: d.unit || "pct", k: d.period } } : d);   // the break+trail chip became swing break with a trailing stop at the swing's own distance (2026-09-13): rewritten on load, nothing else kept
     for (const d of activeInds) { delete d.leg; delete d.room; delete d.roomBrk; }
     _indColorI = activeInds.length; _indSeq = activeInds.reduce((m, d) => Math.max(m, (d.id | 0) + 1), _indSeq);   // continue color + id sequence past restored indicators (so new ids don't collide with a saved signalIndId)
     const seen = new Set();                        // HEAL restored collisions: saved layouts carry colors assigned by the old blind cycle, so pickIndColor

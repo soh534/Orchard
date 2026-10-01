@@ -10,8 +10,10 @@ The matcher fills them; nothing here prices a fill.
   against the state before it); then the swings are stepped on a COPY with the candle so far as if it had closed (what the strategy knows
   at that minute), the entry judged and the orders placed, and the copy dropped - the real candle steps the structure at the next decision.
   WHAT IS JUDGED. next_open: the candle that closed reached a level (after the entry, when the entry was inside it: the minutes after the
-  fill) - bought or sold at the next open. at_close: the candle so far reached it - bought or sold at this close. The swings on the
-  closes only judge on closes (the unit still measures the real ranges).
+  fill) - bought or sold at the next open. at_close: the candle so far reached it - bought or sold at this close. THE SWINGS ON THE
+  CLOSES act only at the next open, entry and exits: the close is their signal, known only after it - a resting
+  order would trade prices the close line never shows, and a decision before the close would trade a close not yet printed (the unit
+  still measures the real ranges).
   A deferred entry (a re-entry) is not taken when the candle that reached its level turned the swing against the side (
   "if it's determined that it's a downturn, why would you buy it?").
 
@@ -72,6 +74,8 @@ class Swing(S.Strategy):
         if k == 0:
             raise ValueError("auto k is not yet written as step-by-step strategy logic: %r" % spec)
         st = q["stop"] or None
+        if q["basis"] == "cl" and (ex.entry != "next_open" or ex.exit != "next_open"):
+            raise ValueError("swings on the closes act only at the next open - the close is their signal, known only after it: %r" % spec)
         if ex.stop == "trailing" and st != "trail":
             raise ValueError("IBKR's trailing stop is the trailing stop's own form; %r has %s" % (spec, "no stop" if st is None else "a %s stop" % st))
         if res not in PERIODS and res_minutes(res) is None:
@@ -676,10 +680,10 @@ def _selftest():
         days5.append(C(d, o_, max(o_, p1548, c_), min(o_, p1548, c_), c_))
         op_ = cal.open(d)
         mins5[("T", d)] = [{"t": op_, "o": o_, "h": o_, "l": o_, "c": o_, "v": 1}, {"t": op_ + 378, "o": p1548, "h": p1548, "l": p1548, "c": p1548, "v": 1}]
-    rc = run_swing("T", "swturnclfixedpct", [10, 5], TL.TapeSource({"T": days5}, mins5), cal, execution=X("at_close", "at_close"))[0]
+    rc = run_swing("T", "swturnfixedpct", [10, 5], TL.TapeSource({"T": days5}, mins5), cal, execution=X("at_close", "at_close"))[0]
     gc = [(b, d, r9(p), w) for b, d, p, w in rc["fills"]]
     fk = [(f["session"], f["side"], f["res"], TL.wall(f["t"])[-5:]) for f in rc["result"].fills]
-    chk("THE CLOSE LINE AT 15:49 BY HAND: D2's 104.4 is short of the turn level 104.5; D3's 15:48 price 105 turns it - bought at D3's closing auction 105.2; the fixed stop from that fill 99.94; D5's 15:48 price 99.5 is under it - sold at D5's close 99.2; both orders sent at 15:49, both filled at 16:00",
+    chk("15:49 BY HAND (the highs and lows so far): D2's high 104.4 is short of the turn level 104.5; D3's high by 15:48, 105, turns it - bought at D3's closing auction 105.2; the fixed stop from that fill 99.94; D5's 15:48 price 99.5 is under it - sold at D5's close 99.2; both orders sent at 15:49, both filled at 16:00",
         gc == [(3, "in", 105.2, "entry"), (5, "out", 99.2, "stop")] and fk == [(D[3], "BUY", "close", "16:00"), (D[5], "SELL", "close", "16:00")], str((gc, fk)))
 
     # 6. ANY CANDLE SIZE: the swings on 60-minute candles and on weekly candles are the whole-series zigzag over the same candles
@@ -725,15 +729,16 @@ def _selftest():
     # 7. THE CLOSE LINE WITH RESTING BUYS: its swings are the zigzag on the closes
     dlyc, mnsc = S._tape(cal, "2024-01-02", 120, 13, gaps=True)
     srcc = TL.TapeSource({"T": dlyc}, mnsc)
-    stc = Swing("T", "swturnclfixedpct", [3, 2], 1, X("resting", "resting"))
+    stc = Swing("T", "swturnclfixedpct", [3, 2], 1, X("next_open", "next_open"))
     rcl = S.run(stc, "T", srcc, cal)
     clc = [d_["c"] for d_ in dlyc]
     wantc = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(clc, clc, 0.03)["piv"]]
     gotc = [(p["i"], p["conf"], r9(p["px"])) for p in stc._zz.piv]
     by_ = {d_["date"]: d_ for d_ in dlyc}
     inside = all(by_[f["session"]]["l"] - 1e-9 <= f["price"] <= by_[f["session"]]["h"] + 1e-9 for f in rcl.fills)
-    chk("THE CLOSE LINE WITH RESTING BUYS: the swings are the zigzag on the closes (%d pivots); the buys rest at close-line levels and fill where the real price touches them - every fill inside its day's range (%d fills)" % (len(gotc), len(rcl.fills)),
-        gotc == wantc and len(gotc) > 5 and inside and len(rcl.fills) > 4 and rcl.halted is None, str((gotc[:3], wantc[:3])))
+    at_open = all(f["res"] in ("1D", "1m") and f["at_open"] and abs(f["price"] - by_[f["session"]]["o"]) < 1e-9 for f in rcl.fills)
+    chk("THE CLOSE LINE AT THE NEXT OPEN: the swings are the zigzag on the closes (%d pivots); every buy and every sale is a market-on-open at that day's open, after the close that decided it (%d fills)" % (len(gotc), len(rcl.fills)),
+        gotc == wantc and len(gotc) > 5 and inside and at_open and len(rcl.fills) > 4 and rcl.halted is None, str((gotc[:3], wantc[:3], [(f["session"], f["price"], f["at_open"]) for f in rcl.fills[:3]])))
 
     # 8. THE DAY WHERE IT PROVES, THE MINUTES ELSEWHERE, and CAUSAL, across the executions
     agree = n4 = nf4 = 0
@@ -760,7 +765,9 @@ def _selftest():
     # 9. WHAT CANNOT BE IS REFUSED BY NAME
     refused = []
     for spec, ps, ex in (("swturnwigtrailwigmemo", [2, 2], CHART), ("swturnwigtrailwigalb", [2, 2], CHART), ("swturnwigtrailwig", [0, 2], CHART),
-                         ("swturnwigfixedwig", [2, 2], X("resting", "resting", "trailing")), ("swturnwigtrailwig", [2, 2], None)):
+                         ("swturnwigfixedwig", [2, 2], X("resting", "resting", "trailing")), ("swturnwigtrailwig", [2, 2], None),
+                         ("swturnclwigfixedwig", [2, 2], X("resting", "resting")), ("swturnclwigfixedwig", [2, 2], X("at_close", "at_close")),
+                         ("swturnclwigfixedwig", [2, 2], CHART)):
         try:
             Swing("T", spec, ps, 1, ex)
             refused.append(False)
@@ -771,7 +778,7 @@ def _selftest():
         refused.append(False)
     except ValueError:
         refused.append(True)
-    chk("refused by name: the memo, after a loss, auto k, IBKR's trailing stop on a fixed stop, a strategy without its execution, a next-open buy with exits at the close", all(refused), str(refused))
+    chk("refused by name: the memo, after a loss, auto k, IBKR's trailing stop on a fixed stop, a strategy without its execution, swings on the closes with a resting buy, at the close, or with exits resting; a next-open buy with exits at the close", all(refused), str(refused))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

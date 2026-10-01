@@ -27,7 +27,7 @@
     console.log((ok ? "PASS " : "FAIL ") + name + (note ? " — " + note : ""));
     show();
   };
-  const stExec = () => { $("indEntry").value = "next_open"; $("indExit").value = "resting"; $("indUnclear").value = "hit"; $("indStopForm").value = "replaced"; $("indEntry").dispatchEvent(new Event("change")); };   // EVERY STRATEGY STATES ITS EXECUTION (2026-10-01): the steps below test what the chart drew before - bought at the next open, exits resting, the stop replaced after each close
+  const stExec = () => { $("indInput").value = "hl"; $("indInput").dispatchEvent(new Event("change")); $("indEntry").value = "next_open"; $("indExit").value = "resting"; $("indUnclear").value = "hit"; $("indStopForm").value = "replaced"; $("indEntry").dispatchEvent(new Event("change")); };   // EVERY STRATEGY STATES ITS EXECUTION (2026-10-01): the steps below test what the chart drew before - bought at the next open, exits resting, the stop replaced after each close
   const click = el => { if (!el) { throw new Error("element missing"); } el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); };
   const key = (k, alt) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true }));
   const paint = () => { _stockKey = ""; render(); };   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
@@ -1853,7 +1853,7 @@
     const unitTxt = () => { const u = $("indUnit"); return u.options[u.selectedIndex] ? u.options[u.selectedIndex].textContent : ""; };   // what the unit dropdown shows for the chosen unit
     let ok = false, note = "";
     try {
-      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); $("indInput").value = "hl"; $("indInput").dispatchEvent(new Event("change"));
       $("indUnit").value = "atr"; $("indUnit").dispatchEvent(new Event("change"));
       const lblAtr = $("indPeriodLbl").textContent;
       $("indPeriod").value = "1"; $("indAdd").click();
@@ -1883,7 +1883,7 @@
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
     let ok = false, note = "";
     try {
-      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); $("indInput").value = "hl"; $("indInput").dispatchEvent(new Event("change"));
       const stopHiddenUnderSwings = $("indStop").style.display === "none";
       $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change")); stExec();
       const stopShown = $("indStop").style.display !== "none", boxesHiddenUnderNone = $("indStopK").style.display === "none" && $("indStopBars").style.display === "none";
@@ -1902,7 +1902,7 @@
       const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const cols = r && r.cols ? Object.keys(r.cols) : [];
       const answered = cols.includes(spec + ":sig") && cols.includes(spec + ":stop") && !!(r.meta && r.meta[spec] && r.meta[spec].stop === "trail");
-      ok = stopHiddenUnderSwings && stopShown && boxesHiddenUnderNone && distShown && barsShown && !!d && spec === "swturnwigtrailatr:2,1.5b~xnext_open/resting/replaced/hit" && /swing turn 2\u00d7wiggle \u00b7 trailing 1\.5\u00d7ATR/.test(indLabel(d)) && brought && answered;
+      ok = stopHiddenUnderSwings && stopShown && boxesHiddenUnderNone && distShown && barsShown && !!d && spec === "swturnwigtrailatr:2,1.5b~xnext_open/resting/replaced/hit" && /swing turn 2\u00d7wiggle on highs and lows \u00b7 trailing 1\.5\u00d7ATR/.test(indLabel(d)) && brought && answered;
       note = "stop conjured under a reader=" + stopShown + " (hidden under swings=" + stopHiddenUnderSwings + ") \u00b7 boxes: none->" + boxesHiddenUnderNone + " trailing->" + distShown + " time->" + barsShown + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 swings chip brought=" + brought + " \u00b7 server answered=" + answered + " (" + cols.length + " cols)";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indStop").value = ""; $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
@@ -1912,11 +1912,15 @@
   // is; only consistent choices can be made; the decision time is derived and said; the chart draws the engine's run (library/engine_chart.py).
   await step("the execution: a strategy is not added until every choice is made; conflicting choices are not offered; the decision time is said; the spec and the label carry it; the chart draws the engine's run with IBKR's trailing stop", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
-    const was = ["indEntry", "indExit", "indUnclear", "indStopForm", "indStop", "indStopUnit", "indStopK"].map(id => [id, $(id).value]), reWas = $("indReenter").checked;
+    const was = ["indInput", "indEntry", "indExit", "indUnclear", "indStopForm", "indStop", "indStopUnit", "indStopK"].map(id => [id, $(id).value]), reWas = $("indReenter").checked;
     let ok = false, note = "";
     try {
       $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change"));
-      const shown = ["indEntry", "indExit", "indUnclear"].every(id => $(id).style.display !== "none");
+      const inputShown = $("indInput").style.display !== "none";
+      $("indInput").value = "cl"; $("indInput").dispatchEvent(new Event("change"));
+      const closesOnlyNextOpen = ["indEntry", "indExit"].every(id => [...$(id).options].filter(o => o.value && !o.disabled).map(o => o.value).join() === "next_open");
+      $("indInput").value = "hl"; $("indInput").dispatchEvent(new Event("change"));
+      const shown = inputShown && closesOnlyNextOpen && ["indEntry", "indExit", "indUnclear"].every(id => $(id).style.display !== "none");
       for (const id of ["indEntry", "indExit", "indUnclear", "indStopForm"]) { $(id).value = ""; }
       $("indReenter").checked = false;
       $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change"));
@@ -1951,7 +1955,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
-      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); $("indInput").value = "hl"; $("indInput").dispatchEvent(new Event("change"));
       const sideHiddenUnderSwings = $("indSide").style.display === "none";
       $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change")); stExec();
       const sideShown = $("indSide").style.display !== "none";
@@ -1966,7 +1970,7 @@
       const alternate = rects.every((x, i2) => i2 === 0 || x.side !== rects[i2 - 1].side) && rects.every((x, i2) => i2 === 0 || x.a === rects[i2 - 1].b + 1);   // bidirectional under the law (2026-09-30): the sides alternate and every rect opens at the open of the candle after the last one's exit (the turn that ended one side is the other side's trigger; its entry is the next open)
       _stockKey = ""; paint();
       const hatched = await until(() => document.querySelector("#priceChart rect[fill^='url(#hatch-']"), 60000);
-      ok = sideHiddenUnderSwings && sideShown && !!d && d.side === "both" && spec === "swturnbothwig:2b~xnext_open/resting/replaced/hit" && /swing turn 2\u00d7wiggle \u00b7 bidirectional/.test(indLabel(d)) && vals.has(1) && vals.has(-1) && sides.has("long") && sides.has("short") && gainOk && alternate && hatched;
+      ok = sideHiddenUnderSwings && sideShown && !!d && d.side === "both" && spec === "swturnbothwig:2b~xnext_open/resting/replaced/hit" && /swing turn 2\u00d7wiggle on highs and lows \u00b7 bidirectional/.test(indLabel(d)) && vals.has(1) && vals.has(-1) && sides.has("long") && sides.has("short") && gainOk && alternate && hatched;
       note = "side conjured under a reader=" + sideShown + " (hidden under swings=" + sideHiddenUnderSwings + ") \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 position values " + [...vals].join(",") + " \u00b7 " + rects.length + " rects, sides " + [...sides].join(",") + ", gains right=" + gainOk + ", alternating and contiguous=" + alternate + " \u00b7 short boxes hatched=" + hatched;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("indSide").value = sideWas; $("indStop").value = ""; $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
@@ -2176,26 +2180,29 @@
     log(ok, "skip ranges: the checkbox conjures for both readers and brings up its margin and legs; checked, the two numbers compose into the spec after the band's and the chip says them; the server refuses the entries whose leg has not outgrown the waves, hollow with the leg and the waves, arms them, and every armed fill sits at or beyond its resting level", note);
   });
 
-  await step("the swings follow the view: the option reads closes; in it a swings chip's spec carries the closes token and the legend says on closes, every pivot sits on a closing price, and the turn size is the same as on the wicks; back in candles the spec is the wick one again", async () => {
+  await step("the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, the turn size is the same as on the highs and lows; a chip made before the input asks for nothing and says so", async () => {
     const n0 = activeInds.length, viewWas = $("viewMode").value;
     let ok = false, note = "";
     try {
-      const label = [...$("viewMode").options].find(o => o.value === "line").textContent;
-      const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
-      activeInds.push(sd);
-      $("viewMode").value = "candles"; const specW = indSpec(sd, 0, 10);
-      $("viewMode").value = "line"; const specC = indSpec(sd, 0, 10);
+      const sdW = { key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, sdC = { key: "swings", input: "cl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const old = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      activeInds.push(sdW, sdC, old);
+      $("viewMode").value = "candles"; const w1 = indSpec(sdW, 0, 10), c1 = indSpec(sdC, 0, 10);
+      $("viewMode").value = "line"; const w2 = indSpec(sdW, 0, 10), c2 = indSpec(sdC, 0, 10);
+      const viewFree = w1 === "swingswig:2b" && w2 === w1 && c1 === "swingsclwig:2b" && c2 === c1;
+      const oldSays = indSpec(old, 0, 10) === null && /not drawn: made before the swings input/.test(indLabel(old)) && !indRequests(0, 10).some(r => r.d === old);
+      const specC = c1, specW = w1;
       const [rc, rw, cd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(specC)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(specW)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
       const bars = cd.candles || cd, mc = rc.meta && rc.meta[specC], mw = rw.meta && rw.meta[specW];
       const pc = (rc.marks || {})[specC] || [], pw = (rw.marks || {})[specW] || [];
       const zc = (rc.cols || {})[specC + ":zig"] || [];
-      let onClose = 0, spikes = 0;                   // a pivot's price: the zigzag's value on a bar where it turns = that bar's close, in the closes basis
+      let onClose = 0, spikes = 0;
       for (let t = 1; t + 1 < zc.length; t++) { if (zc[t] != null && zc[t - 1] != null && zc[t + 1] != null && (zc[t] - zc[t - 1]) * (zc[t + 1] - zc[t]) < 0) { spikes++; if (Math.abs(zc[t] - bars[t].c) < 1e-6) { onClose++; } } }
-      ok = label === "closes" && specW === "swingswig:2b" && specC === "swingsclwig:2b" && !!mc && mc.closes === true && !!mw && mw.closes !== true && mc.thrLast === mw.thrLast && spikes > 20 && onClose === spikes && pc.length > 0 && JSON.stringify(pc.map(x => x.t)) !== JSON.stringify(pw.map(x => x.t));
-      note = "option '" + label + "' \u00b7 specs " + specW + " / " + specC + " \u00b7 turn size " + (mw && mw.thrLast) + " = " + (mc && mc.thrLast) + " \u00b7 " + spikes + " pivots on closes, " + onClose + " of them at the bar's close \u00b7 turns " + pw.length + " on the wicks, " + pc.length + " on closes";
+      ok = viewFree && oldSays && /on closes/.test(indLabel(sdC)) && /on highs and lows/.test(indLabel(sdW)) && !!mc && mc.closes === true && !!mw && mw.closes !== true && mc.thrLast === mw.thrLast && spikes > 20 && onClose === spikes && pc.length > 0 && JSON.stringify(pc.map(x => x.t)) !== JSON.stringify(pw.map(x => x.t));
+      note = "specs in candles " + w1 + " / " + c1 + ", on the line " + w2 + " / " + c2 + " \u00b7 a chip from before: spec " + indSpec(old, 0, 10) + ", label '" + indLabel(old) + "' \u00b7 turn size " + (mw && mw.thrLast) + " = " + (mc && mc.thrLast) + " \u00b7 " + spikes + " pivots on closes, " + onClose + " of them at the bar's close \u00b7 turns " + pw.length + " on highs and lows, " + pc.length + " on closes";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); $("viewMode").value = viewWas; renderChips(); _stockKey = ""; render(); }
-    log(ok, "the swings follow the view: the option reads closes; in it a swings chip's spec carries the closes token and the legend says on closes, every pivot sits on a closing price, and the turn size is the same as on the wicks; back in candles the spec is the wick one again", note);
+    log(ok, "the view changes no swings: a swings chip reads its own input - highs and lows or closes - and the candles / close line choice changes neither spec; the closes chip's legend says on closes, every pivot sits on a closing price, the turn size is the same as on the highs and lows; a chip made before the input asks for nothing and says so", note);
   });
 
   await step("S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", async () => {
@@ -2458,7 +2465,7 @@
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let ok = false, note = "";
     try {
-      const sw = { key: "swings", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig" }, r21 = { key: "rangepct", id: _indSeq++, color: "#4cc9f0", period: 21 }, wg = { key: "wiggle", id: _indSeq++, color: "#b07cff" };
+      const sw = { key: "swings", input: "hl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig" }, r21 = { key: "rangepct", id: _indSeq++, color: "#4cc9f0", period: 21 }, wg = { key: "wiggle", id: _indSeq++, color: "#b07cff" };
       activeInds.push(sw, r21, wg); const q = { key: "ratio", id: _indSeq++, color: "#ff8fab", a: r21.id, b: wg.id }; activeInds.push(q); renderChips();
       $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
@@ -2628,7 +2635,7 @@
     const n0 = activeInds.length, typeWas = $("indType").value;
     let ok = false, note = "";
     try {
-      const sw = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }; activeInds.push(sw); renderChips();
+      const sw = { key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }; activeInds.push(sw); renderChips();
       $("indType").value = "sweff"; $("indType").dispatchEvent(new Event("change"));
       const asks = $("indSwSrc").style.display !== "none" && $("indPeriod").style.display === "none" && $("indUnit").style.display === "none" && [...$("indSwSrc").options].some(o => o.value === String(sw.id));
       const boxHidden = $("indEffBack").style.display === "none";
@@ -2667,7 +2674,7 @@
     let ok = false, note = "";
     try {
       const rs = { key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }; activeInds.push(rs);
-      const rdA = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: "#b07cff", period: 2, unit: "wig", sit: true }, rdB = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: "#13c08a", period: 2, unit: "wig" }; activeInds.push(rdA, rdB); renderChips();   // TWO WINDOW-DEPENDENT READERS (2026-09-21): every window move puts their request in flight - the RSI alone never did, so this step never saw the hold it names
+      const rdA = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: "#b07cff", period: 2, unit: "wig", sit: true }, rdB = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: "#13c08a", period: 2, unit: "wig" }; activeInds.push(rdA, rdB); renderChips();   // TWO WINDOW-DEPENDENT READERS (2026-09-21): every window move puts their request in flight - the RSI alone never did, so this step never saw the hold it names
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; paint();
       const pane = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + rs.id);
       await until(() => pane() && pane().querySelector("path"), 20000);
@@ -2699,7 +2706,7 @@
     const n0 = activeInds.length, typeWas = $("indType").value;
     let ok = false, note = "";
     try {
-      const big = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 3, unit: "wig" }, sml = { key: "swings", id: _indSeq++, color: pickIndColor(), period: 0.5, unit: "wig" }; activeInds.push(big, sml); renderChips();
+      const big = { key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 3, unit: "wig" }, sml = { key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 0.5, unit: "wig" }; activeInds.push(big, sml); renderChips();
       $("indType").value = "sweff"; $("indType").dispatchEvent(new Event("change"));
       const waits = $("indSwGnd").style.display === "none";
       $("indSwSrc").value = String(big.id); $("indSwSrc").dispatchEvent(new Event("change"));
@@ -2742,7 +2749,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();   // the chart on AAPL: the test's stock is what the chart shows when the test starts (its own state, 89bc253) - a request exists for a STARTED test only
-      const rd = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", stop: { kind: "trail", unit: "wig", k: 2 } };
+      const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", stop: { kind: "trail", unit: "wig", k: 2 } };
       const md = { key: "macd", id: _indSeq++, color: pickIndColor(), mode: "classic" };
       activeInds.push(rd, md); renderChips();
       signalIndId = rd.id; $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the select starts the test: its stock is the chart's, its request the reader's
@@ -2769,13 +2776,13 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
-      const rd = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd); renderChips();
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = rd.id; sigExecShow(); paint();
       const idx = activeInds.indexOf(rd);
       click(document.querySelector("#indChips .cx[data-idx=\"" + idx + "\"]"));   // the real x on the tested chip
       const a1 = selectedTicker === "AAPL" && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null && !activeInds.includes(rd);
-      const rd2 = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const rd2 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd2); renderChips();
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = rd2.id; populateSigPick(); paint();
       $("sigPick").value = ""; $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker set to none
@@ -2792,7 +2799,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; panelOpen = true;
-      const r1 = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const r1 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(r1, r2); renderChips(); populateSigPick();
       $("sigPick").value = String(r1.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));
       const a1 = r1.hide === true && r2.hide !== true && $("strategy").value === "signal" && signalIndId === r1.id && activeInds.some(x => x.key === "trades" && x.auto && !x.hide);
@@ -2819,14 +2826,14 @@
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
       $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
-      const rd = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd); renderChips(); populateSigPick();
       $("sigPick").value = String(rd.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker enters the Signal test
       const a1 = $("strategy").value === "signal" && signalIndId === rd.id && tradesChip();
       const idx = activeInds.indexOf(rd);
       click(document.querySelector("#indChips .cx[data-idx=\"" + idx + "\"]"));   // the real x on the tested chip ends the test
       const a2 = $("strategy").value === "none" && signalIndId === null && !tradesChip() && selectedTicker === "AAPL";
-      const rd2 = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const rd2 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd2); renderChips(); populateSigPick();
       $("sigPick").value = String(rd2.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // a new pick brings the trades chip back
       const a3 = $("strategy").value === "signal" && signalIndId === rd2.id && tradesChip();
@@ -2843,7 +2850,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();
-      const rd = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd); renderChips(); signalIndId = rd.id;
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the SELECT starts the test: its stock is the chart's
       const a1 = _sigStock === "AAPL" && signalCfg() && signalCfg().tk === "AAPL" && /AAPL/.test($("sideHead").textContent);
@@ -2909,7 +2916,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
-      const r1 = { key: "swturn", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const r1 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced", unclear: "hit" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(r1, r2); renderChips();
       if (!panelOpen) { click($("dockStrat")); }
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = r1.id; sigExecShow(); _dockFocusPanel = "strategy"; _dockKey = ""; paint();
