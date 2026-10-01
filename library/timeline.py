@@ -204,7 +204,7 @@ class StoreSource(Source):
     def daily(self, name):
         if name not in self._d:
             import candles as _c
-            self._d[name] = [{"date": b["date"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"], "v": b.get("v")}
+            self._d[name] = [{"date": b["date"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"], "v": b.get("v"), "vw": b.get("vw")}
                              for b in _c.candles(name, "1D") if not b.get("forming") and b.get("c") is not None and b.get("o") is not None]
         return self._d[name]
 
@@ -364,16 +364,14 @@ class Door:
             return CandleView(rows, bisect.bisect_right(known, now), "%s 1D" % name, self._known_date)
         if res in ("1W", "1M"):
             if (name, res) not in self._periods:
+                import polygon_minute as _pm
                 rows, _ = self._daily_of(name)
-                out = []
+                span = {}
                 for r in rows:
                     p = _period(r["date"], res)
-                    if out and out[-1]["_p"] == p:
-                        c = out[-1]
-                        c["h"] = max(c["h"], r["h"]); c["l"] = min(c["l"], r["l"]); c["c"] = r["c"]
-                        c["v"] = (c["v"] or 0) + (r.get("v") or 0); c["last"] = r["date"]
-                    else:
-                        out.append({"_p": p, "date": r["date"], "last": r["date"], "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": r.get("v")})
+                    span.setdefault(p, [r["date"], r["date"]])[1] = r["date"]
+                out = [{"_p": c["key"], "date": span[c["key"]][0], "last": span[c["key"]][1], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
+                       for c in _pm.bucket_ohlc(rows, lambda r: _period(r["date"], res))]   # THE ONE REDUCER - the chart's weeks and months (candles._resample)
                 known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]
                 self._periods[(name, res)] = (out, known)
             out, known = self._periods[(name, res)]
@@ -436,7 +434,8 @@ def _synth_day(cal, date, start, rng, step=0.0015, gaps=False):
         h = max(o, c) * (1 + abs(rng.gauss(0, step / 2))); l = min(o, c) * (1 - abs(rng.gauss(0, step / 2)))
         mins.append({"t": t, "o": o, "h": h, "l": l, "c": c, "v": 100, "vw": (h + l + c) / 3})   # a hand-made minute's VWAP: inside its range
         px = c
-    day = {"date": date, "o": mins[0]["o"], "h": max(m["h"] for m in mins), "l": min(m["l"] for m in mins), "c": mins[-1]["c"], "v": 100 * len(mins)}
+    day = {"date": date, "o": mins[0]["o"], "h": max(m["h"] for m in mins), "l": min(m["l"] for m in mins), "c": mins[-1]["c"], "v": 100 * len(mins),
+           "vw": sum(m["vw"] * m["v"] for m in mins) / sum(m["v"] for m in mins)}
     return day, mins
 
 

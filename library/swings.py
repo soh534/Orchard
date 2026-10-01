@@ -421,12 +421,7 @@ def inputs(q, ps, cands):
     if q["basis"] == "cl":                                       # THE CLOSES: pivots from closes, events judged on the close (the closes-only path a group average already takes)
         hasHL = False; H = cl; L = cl
     elif q["basis"] == "vw":
-        if any("svw" not in c for c in cands):
-            raise ValueError("the VWAP input reads each candle's regular-session minutes - a security's own candles only")
-        gone = next((c for c in cands if c["svw"] is None), None)
-        if gone is not None:
-            raise ValueError("no regular-session VWAP for the candle of %s: its minutes do not exist" % (gone.get("label") or gone.get("date")))
-        hasHL = False; cl = [c["svw"] for c in cands]; H = cl; L = cl
+        hasHL = False; cl = [c.get("vw") for c in cands]; H = cl; L = cl   # a candle with no trades has none: the walk passes over it (nothing happened)
     opens = [c.get("o") for c in cands] if hasHL else list(cl)
     return k, unit, H, L, cl, opens, hasHL, real_hl, ropens, Hr, Lr
 
@@ -630,29 +625,22 @@ def _selftest():
     chk("trailing swings are causal: no truncation changes an already-confirmed pivot", causal)
     atr = trail_atr_pct(hs, ls, cs_)
     chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
-    # turn size still measures the real ranges; a candle without its VWAP is refused by name, never read as its close
+    # with no trades (no VWAP) is passed over by the walk - nothing happened - never read as its close
     import random as _r
     rg = _r.Random(5)
     px, cv = 100.0, []
     for t in range(200):
         o = px; c = o * (1 + rg.gauss(0, 0.02)); h = max(o, c) * (1 + abs(rg.gauss(0, 0.006))); l = min(o, c) * (1 - abs(rg.gauss(0, 0.006)))
-        cv.append({"date": "d%03d" % t, "o": o, "h": h, "l": l, "c": c, "svw": (o + h + l + c) / 4 * (1 + rg.gauss(0, 0.002))})
+        cv.append({"date": "d%03d" % t, "o": o, "h": h, "l": l, "c": c, "vw": None if t in (40, 41, 120) else (o + h + l + c) / 4 * (1 + rg.gauss(0, 0.002))})
         px = c
     rv = chip("swingsvwwig", [2], cv)
     rh = chip("swingswig", [2], cv)
-    svw = [c["svw"] for c in cv]
+    vws = [c["vw"] for c in cv]
     unit = yardstick("wig", [c["h"] for c in cv], [c["l"] for c in cv], [c["c"] for c in cv])
-    want = lines(svw, svw, [(u * 2 if u is not None else None) for u in unit])
-    refused = []
-    for bad in ([dict(c) for c in cv[:-1]] + [{k: v for k, v in cv[-1].items() if k != "svw"}], [dict(c) for c in cv[:-1]] + [dict(cv[-1], svw=None, label="the last")]):
-        try:
-            chip("swingsvwwig", [2], bad)
-            refused.append(None)
-        except ValueError as ex:
-            refused.append(str(ex))
-    chk("THE VWAP INPUT: the zigzag on each candle's session VWAP, its turn size from the real ranges (= the highs-and-lows chip's); a candle without its VWAP refused by name",
+    want = lines(vws, vws, [(u * 2 if u is not None else None) for u in unit])
+    chk("THE VWAP INPUT: the zigzag on each candle's VWAP, three no-trade candles passed over, its turn size from the real ranges (= the highs-and-lows chip's)",
         parse("swingsvwwig") == {"entry": "swings", "basis": "vw", "sunit": "wig", "gunit": None} and rv["meta"].get("vwap") is True and rv["meta"]["thrLast"] == rh["meta"]["thrLast"]
-        and rv["cols"]["zig"] == want["zig"] and rv["cols"]["zig"] != rh["cols"]["zig"] and refused[0] is not None and "the last" in (refused[1] or ""), str(refused))
+        and rv["cols"]["zig"] == want["zig"] and rv["cols"]["zig"] != rh["cols"]["zig"] and len(want["piv"]) > 5)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
