@@ -1124,7 +1124,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                        "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None,
                        "own": g1("own") or None}                                                        # the Signal test's chip is computed over the chart's series: raw, or its own-moves lens
-                _eng.ensure_registry()
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
                 cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw slider values clamp HERE, and the cache key is the effective window

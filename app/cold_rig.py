@@ -124,7 +124,7 @@ def main():
           "MARKET CAP IS NULL WITHOUT A SHARE COUNT - never 0.0", f"{len(caps)} names, {len(zeros)} zeros")
     U = E.universe("full", 0.0)
     U["_notes"] = []
-    bt = E.backtest(U, E.normalize({"strategy": "topcap", "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True}))
+    bt = E.backtest(U, E.normalize({"strategy": "netflow", "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True}))
     held = {h for h in bt["held"] if isinstance(h, str)}
     check(bool(U["_notes"]) and any("share count" in n for n in U["_notes"]),
           "the top-cap strategy REPORTS that it excluded every name", f"notes={U['_notes']}")
@@ -159,7 +159,7 @@ def main():
     check(len(live) >= 4 and all(v > 0 for v in live.values()), "market cap is a real number once shares exist", f"{len(live)} priced")
     U = E.universe("full", 0.0)
     U["_notes"] = []
-    bt = E.backtest(U, E.normalize({"strategy": "topcap", "W": 5, "a": 0, "b": len(ds["dates"]) - 1, "momN": 20, "momVol": True}))
+    bt = E.backtest(U, E.normalize({"strategy": "netflow", "W": 5, "a": 0, "b": len(ds["dates"]) - 1, "momN": 20, "momVol": True}))
     held = {h for h in bt["held"] if isinstance(h, str) and h != E.CASH}
     check(bool(held), "the top-cap strategy holds a real name once share counts exist", f"held={sorted(held)}")
     wt = comove.world_tree(U, 0, len(ds["dates"]) - 1)
