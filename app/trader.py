@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """THE TRADER (the Books foundation, 2026-09-24): the one always-on process that owns the books. Orchestration only - every
-number comes from the library: universe / alpha (readers.orders_after) / allocation / risk (books.py), the ledger (ledger.py),
+number comes from the library: universe / alpha (books.alpha: the engine) / allocation / risk (books.py), the ledger (ledger.py),
 the broker (brokers/). It runs on the DESKTOP, separately from serve.py, so a file save never restarts it; the app reads its
 state files and appends commands to `commands.jsonl` beside the ledger - the only things that cross the process line.
 
@@ -38,7 +38,6 @@ sys.path.insert(0, str(ROOT / "library"))
 import books as B
 import ledger as L
 import indicators as I
-import readers as _rd
 import account as A
 import reconcile as R
 from brokers.sim import Sim
@@ -148,8 +147,10 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
     sized from the new allocation, settles it; owed until then, derivation after derivation); every exit sized to what the book will
     surely hold after the next open (the held quantity less a resize sale: the sale and a stop can both fill at the open and leave
     the book flat, never short; a resize buy is not counted on until it fills, when the exits follow); a removed book's positions
-    sold at the next open. Returns (orders, marks, tkey), tkey the client ids' submission key - unique per derivation from one close."""
-    rname, rps, _ex = B.rule_parts(book.rule)
+    sold at the next open. THE MODEL IS THE ENGINE (2026-10-02, step 4): each name's book strategy run over its bars through the close
+    at the book's candle size (books.alpha) - what rests at that close and whether it holds; the book follows the model's position at
+    the next open (a model selling at that open is not bought into). Returns (orders, marks, tkey), tkey the client ids' submission
+    key - unique per derivation from one close."""
     attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a further derivation from the same close carries a2, a3 ...
     tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
     last = next((r for r in reversed(ledger) if r["kind"] == "orders"), None)
@@ -194,10 +195,9 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
             orders.append(B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=held.qty, why="dropped", coid="%s_%s_%s_dropped" % (book.name, tk, tkey)))
             resize.pop(tk, None)
             continue
-        mstate = []
-        model = _rd.orders_after(rname, rps, bars, state=mstate)
-        model_in = bool(mstate and mstate[0].get("inpos"))
+        model, model_in = B.alpha(book, tk, bars)                 # THE ENGINE (2026-10-02): what rests at this close, whether the model holds at it
         entering = next((od for od in model if od["side"] == "BUY" and od["type"] == "MOO"), None)   # the model enters at the next open (the one reading, 2026-09-30)
+        leaving = any(od["side"] == "SELL" and od["type"] == "MOO" for od in model)   # the model sells at the next open
         if held is not None and held.qty > 0 and not model_in and entering is not None and st.status != "removed":   # THE BOOK ALREADY HOLDS WHAT THE MODEL BUYS AT THE NEXT OPEN (2026-09-30): from that open on the two are the same position - the book keeps it and carries the entry's exits on the held quantity; a stop from the fill is set from this close's mark, the nearest known price to that open (the model's is from the open itself; the next close re-sets it from the model's peak), a level exit at its level
             for c in entering.get("children") or []:
                 lvl = c["level"] if c.get("level") is not None else max(marks[tk] * (1 - c["pct"]), c.get("floor") or 0.0)
@@ -209,7 +209,7 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
             resize.pop(tk, None)
             log("[%s %s] %s: the model is out at this close, the book still holds %d - sold at the next open (follow)" % (book.name, t, tk, held.qty))
             continue
-        if held is None and model_in and st.status == "running":  # the model holds, the book does not (a buy it filled that the broker did not): in at the next open with the model's exits attached, when a slot and the cash allow
+        if held is None and model_in and not leaving and st.status == "running":  # the model holds past the next open, the book does not (a buy it filled that the broker did not): in at the next open with the model's exits attached, when a slot and the cash allow
             qty = B.allocation(book, st, tk, marks[tk], marks)
             if qty > 0:
                 ch = [{"side": "SELL", "type": "STP", "level": od["level"], "pct": None, "floor": None, "why": od["why"], "qty": qty} for od in model if od["side"] == "SELL" and od.get("level") is not None]
@@ -769,13 +769,14 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
     rg = random.Random(3); px = 80.0; tape = []
+    sess = B._calendar().dates; k0 = sess.index("2025-01-02")
     for i in range(320):
         o = px * (1 + rg.gauss(0, 0.007)); c = o * (1 + 0.011 * math.sin(i / 8.0) + rg.gauss(0, 0.012))
-        tape.append({"date": "2025-%02d-%02d" % (1 + i // 28, 1 + i % 28), "o": o, "h": max(o, c) * (1 + abs(rg.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg.gauss(0, 0.005))), "c": c}); px = c
+        tape.append({"date": sess[k0 + i], "o": o, "h": max(o, c) * (1 + abs(rg.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg.gauss(0, 0.005))), "c": c}); px = c
     by_date = {b["date"]: i for i, b in enumerate(tape)}
     bars_of = lambda tk, t: tape[:by_date[t] + 1] if tk == "T" else []
     root = tempfile.mkdtemp(prefix="orchard-trader-")
-    book = B.validate({"name": "t1", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    book = B.validate({"name": "t1", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     brokers = {}; quiet = lambda *a: None
     for t in [b["date"] for b in tape[40:]]:
         cycle(book, t, make_broker(book, brokers, root), bars_of, root, log=quiet)
@@ -786,9 +787,52 @@ def _selftest():
             op = (by_date[f["t"]], f["price"], f["qty"])
         else:
             trades.append((op[0], by_date[f["t"]], round(op[1], 6), round(f["price"], 6))); op = None
-    want = [(x["a"], x["b"], round(x["p0"], 6), round(x["p1"], 6)) for x in _rd.family("swturnwigtrailwigre", [2, 0.5], tape)["rects"] if x["why"] != "open" and x["a"] > 41]
-    chk("the trader's cycle, day by day through the ledger and the sim broker, gives the family's boxes exactly (%d trades)" % len(want), trades == want and len(want) >= 5,
-        "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d" % len(trades))
+    import simulate as _S, timeline as _TL
+    stg = B.model(book, "T")
+    eng = _S.run(stg, "T", _TL.TapeSource(daily={"T": tape}), B._calendar(), unclear=stg.ex.matcher_unclear)
+    etr = []; op = None
+    for f in eng.fills:
+        if f["side"] == "BUY":
+            op = (by_date[f["session"]], f["price"])
+        else:
+            etr.append((op[0], by_date[f["session"]], round(op[1], 6), round(f["price"], 6))); op = None
+    held40 = [x for x in etr if x[0] <= 40 < x[1]]                # the model holds at the book's first close: the book buys at the next open (follow)
+    want = [(41, x[1], round(tape[41]["o"], 6), x[3]) for x in held40] + [x for x in etr if x[0] >= 41]
+    chk("THE BOOK ON THE ENGINE: the trader's cycle, day by day through the ledger and the sim broker, makes the engine's own trades exactly - entry and exit sessions and prices (%d trades%s)" % (len(want), ", the first a follow of the position the model held at the book's first close" if held40 else ""),
+        trades == want and len(want) >= 5, "first difference " + str(next(((a, b) for a, b in zip(trades, want) if a != b), None)) + " got %d want %d" % (len(trades), len(want)))
+    # model decides at each week's last close; the trades are the engine's own, the first a follow of what the model held at the start
+    bookW = B.validate({"name": "tw", "rule": "swturnclwig20:2b~xnext_open/next_open", "res": "1W", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    rootW1 = tempfile.mkdtemp(prefix="orchard-traderW-"); brokersW = {}
+    tapeW = []; pxW = 80.0; rgW = random.Random(5); kW = sess.index("2023-01-03")
+    for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
+        o = pxW * (1 + rgW.gauss(0, 0.007)); c = o * (1 + 0.02 * math.sin(i / 11.0) + rgW.gauss(0, 0.012))
+        tapeW.append({"date": sess[kW + i], "o": o, "h": max(o, c) * (1 + abs(rgW.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rgW.gauss(0, 0.005))), "c": c}); pxW = c
+    byW = {b["date"]: i for i, b in enumerate(tapeW)}
+    barsW = lambda tk, t: tapeW[:byW[t] + 1] if tk == "T" else []
+    startW = 300
+    for t in [b["date"] for b in tapeW[startW:]]:
+        cycle(bookW, t, make_broker(bookW, brokersW, rootW1), barsW, rootW1, log=quiet)
+    trW = []; op = None
+    for f in [r for r in L.read(rootW1, "tw") if r["kind"] == "fill"]:
+        if f["side"] == "BUY":
+            op = (byW[f["t"]], f["price"])
+        else:
+            trW.append((op[0], byW[f["t"]], round(op[1], 6), round(f["price"], 6))); op = None
+    stgW = B.model(bookW, "T")
+    engW = _S.run(stgW, "T", _TL.TapeSource(daily={"T": tapeW}), B._calendar(), unclear=stgW.ex.matcher_unclear)
+    eW = []; op = None
+    for f in engW.fills:
+        if f["side"] == "BUY":
+            op = (byW[f["session"]], f["price"])
+        else:
+            eW.append((op[0], byW[f["session"]], round(op[1], 6), round(f["price"], 6))); op = None
+    heldW = [x for x in eW if x[0] <= startW < x[1]]
+    wantW = [(startW + 1, x[1], round(tapeW[startW + 1]["o"], 6), x[3]) for x in heldW] + [x for x in eW if x[0] > startW]
+    weekly = all(B._calendar().period_last(tapeW[x[0] - 1]["date"], "1W") == tapeW[x[0] - 1]["date"] for x in eW)   # every engine entry follows a week's last close
+    chk("A WEEKLY BOOK ON THE ENGINE: cycled every session from session %d, it makes the engine's trades exactly - every entry and exit at the open after a week's last close (%d trades%s)"
+        % (startW, len(wantW), ", the first a follow of the position the model held at the book's first close" if heldW else ""),
+        trW == wantW and len(wantW) >= 4 and weekly, "first difference " + str(next(((a, b) for a, b in zip(trW, wantW) if a != b), None)) + " got %d want %d" % (len(trW), len(wantW)))
+    shutil.rmtree(rootW1, ignore_errors=True)
     root3 = tempfile.mkdtemp(prefix="orchard-trader3-")
     for t in [b["date"] for b in tape[40:]]:
         cycle(book, t, make_broker(book, {}, root3), bars_of, root3, log=quiet)         # a FRESH process every day: the sim broker rebuilt from the ledger alone
@@ -799,8 +843,18 @@ def _selftest():
     orders_recs = [r for r in recs if r["kind"] == "orders"]
     chk("every day's orders were written before its fills: each orders record is dated at the close it came from, and the fill that follows is on the next date",
         all(recs[i]["kind"] != "fill" or any(r["kind"] == "orders" and r["t"] < recs[i]["t"] for r in recs[:i]) for i in range(len(recs))) and len(orders_recs) == len(tape) - 40)
-    qtys = {f["qty"] for f in fills}
-    chk("the quantity is whole shares of the slice at the level, and cash never went negative", all(q > 0 for q in qtys) and st.cash >= -1e-6 and all(f["qty"] == fills[i - 1]["qty"] for i, f in enumerate(fills) if f["side"] == "SELL" and i > 0))
+    cashC = 100000.0; sized = []; dips = []
+    for f in fills:
+        if f["side"] == "BUY":
+            px0 = tape[by_date[f["t"]] - 1]["c"]                   # the close the order was sized at (one slot, flat before every buy: the slice is the cash)
+            sized.append(f["qty"] == int(cashC // px0) and f["qty"] > 0)
+            cashC -= f["qty"] * f["price"] + (f.get("fee") or 0.0)
+            if cashC < -1e-6:
+                dips.append(f["price"] > px0)
+        else:
+            cashC += f["qty"] * f["price"] - (f.get("fee") or 0.0)
+    chk("a buy is the whole shares the cash bought at the close it was decided on (%d buys); the cash went below zero %d times, each only because the open was above that close; a sale sells the whole position" % (len(sized), len(dips)),
+        sized and all(sized) and all(dips) and abs(cashC - st.cash) < 1e-6 and all(f["qty"] == fills[i - 1]["qty"] for i, f in enumerate(fills) if f["side"] == "SELL" and i > 0), str((sized, dips, cashC, st.cash)))
     n0 = len(recs); cycle(book, tape[-1]["date"], make_broker(book, brokers, root), bars_of, root, log=quiet)
     chk("a date already done is a no-op", len(L.read(root, "t1")) == n0)
     # commands: pause drops the buys, resume brings them back, remove sells at the next open
@@ -884,7 +938,7 @@ def _selftest():
         chk("a snapshot that disagrees with the ledger stops the cycle", True)
     # A BOOK'S FAILURE HALTS THE BOOK, NOT THE ROUND (2026-09-28): the disagreeing book is halted with the reason in its ledger and its
     # snapshot rebuilt; the book after it runs its cycle in the same round; the halted one stays halted next round (no re-trade)
-    book2 = B.validate({"name": "t2", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    book2 = B.validate({"name": "t2", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     said = []
     r_iso = run_once([book, book2], brokers, root, t=tape[-1]["date"], bars_of=bars_of, log=said.append)
     halts = [r for r in L.read(root, "t1") if r["kind"] == "halt"]
@@ -901,7 +955,7 @@ def _selftest():
             self.given = True
             return [B.Fill(t=t, ticker="SPHB", side="BUY", price=152.42, qty=100, why="reentry", coid="ip_SPHB_20260925_reentry"), B.Fill(t=t, ticker="SPHB", side="BUY", price=152.54, qty=557, why="reentry", coid="ip_SPHB_20260925_reentry")]
     root5 = Path(tempfile.mkdtemp(prefix="orchard-intraday-"))
-    bp = B.validate({"name": "ip", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bp = B.validate({"name": "ip", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(root5, "ip", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
     stub = _Stub()
     r1 = intraday([bp], {}, root5, t="2026-09-25", broker_of=lambda bk: stub, log=lambda m: None)
@@ -925,15 +979,15 @@ def _selftest():
         r3 == {"ip": 2} and sum(1 for r in L.read(root5, "ip") if r["kind"] == "fee") == 2 and abs(st6.cash - (100000 - 100 * 152.42 - 557 * 152.54 - 3.285)) < 1e-6 and r4 == {"ip": 0}, (r3, r4, st6.cash))
     # the drop rule and the others' holdings, on a sim book with a constant list that shrinks
     root6 = Path(tempfile.mkdtemp(prefix="orchard-drop-"))
-    bd = B.validate({"name": "dr", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["X", "Y"]}, "slots": 2, "capital": 100000, "mode": "sim"})
+    bd = B.validate({"name": "dr", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["X", "Y"]}, "slots": 2, "capital": 100000, "mode": "sim"})
     L.append(root6, "dr", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
     L.append(root6, "dr", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "dr_Y_20260925_turn"})
     L.append(root6, "dr", {"t": "2026-09-25", "kind": "pick", "names": ["X"]})       # Y left the list at this pick
     L.append(root6, "dr", {"t": "2026-09-25", "kind": "done"})
     simd = Sim.from_ledger(L.replay("dr", 100000, L.read(root6, "dr")), [])
     def bars6(tk, t):
-        return [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0, "v": 1.0} for d in ("2026-09-24", "2026-09-25", "2026-09-26")]
-    cycle(bd, "2026-09-26", simd, bars6, root6, log=lambda m: None)
+        return [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0, "v": 1.0} for d in ("2026-09-24", "2026-09-25", "2026-09-28")]
+    cycle(bd, "2026-09-28", simd, bars6, root6, log=lambda m: None)
     last6 = next(r for r in reversed(L.read(root6, "dr")) if r["kind"] == "orders")
     chk("the drop rule: a held name that left the list is sold at the next open (MOO, why dropped); the entrant gets the rule's own entry only",
         any(o["ticker"] == "Y" and o["side"] == "SELL" and o["type"] == "MOO" and o["why"] == "dropped" for o in last6["orders"]) and not any(o["ticker"] == "Y" and o["side"] == "BUY" for o in last6["orders"]), str(last6["orders"])[:300])
@@ -947,35 +1001,32 @@ def _selftest():
     L.append(root7, "dr", {"t": "2026-09-24", "kind": "orders", "orders": [], "from": "2026-09-24"})
     L.append(root7, "dr", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "dr_Y_20260925_turn"})
     L.append(root7, "dr", {"t": "2026-09-25", "kind": "done"})
-    r7 = cycle(bd, "2026-09-26", _Acct(), bars6, root7, log=lambda m: None, others={"Y": 300})
+    r7 = cycle(bd, "2026-09-28", _Acct(), bars6, root7, log=lambda m: None, others={"Y": 300})
     root8 = Path(tempfile.mkdtemp(prefix="orchard-others2-"))                 # the same ledger again, fresh: the first cycle marked the date done
     for rec in L.read(root7, "dr"):
         if rec["kind"] in ("orders", "fill") and rec["t"] <= "2026-09-25":
             L.append(root8, "dr", rec)
     L.append(root8, "dr", {"t": "2026-09-25", "kind": "done"})
-    r7b = cycle(bd, "2026-09-26", _Acct(), bars6, root8, log=lambda m: None, others={})
+    r7b = cycle(bd, "2026-09-28", _Acct(), bars6, root8, log=lambda m: None, others={})
     chk("the reconcile subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees and halts", r7 != "halted" and r7b == "halted", (r7, r7b))
     # THE CAPITAL COMMAND ACTS THE ROUND IT ARRIVES (2026-09-29): the record, the resting entry re-sized, the held name's resize owed at the next open, the exits at the cover
     root9 = Path(tempfile.mkdtemp(prefix="orchard-capital-"))
-    bc = B.validate({"name": "cp", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["Y", "Z"]}, "slots": 2, "capital": 10000, "mode": "sim"})
+    bc = B.validate({"name": "cp", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["Y", "Z"]}, "slots": 2, "capital": 10000, "mode": "sim"})
     barsYZ = lambda tk, t: [{"date": d, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.0, "tk": tk} for d in ("2026-09-23", "2026-09-24", "2026-09-25", "2026-09-26") if d <= t]
 
-    def model_yz(name, ps, cands, state=None):
-        tk = cands[-1]["tk"]
-        if state is not None:
-            state.append({"inpos": tk == "Y", "re_pos": False})
+    def model_yz(book_, tk, bars):                                # a model injected at the engine's seat (books.alpha): rows and whether it holds
         if tk == "Y":
-            return [{"side": "SELL", "type": "STP", "level": 47.0, "pct": None, "floor": None, "why": "turn-exit"}]
-        return [{"side": "BUY", "type": "STP", "level": 52.0, "pct": None, "floor": None, "why": "turn", "children": [{"side": "SELL", "type": "STP", "level": 49.0, "pct": None, "floor": None, "why": "swing-end"}]}]
+            return [{"side": "SELL", "type": "STP", "level": 47.0, "pct": None, "floor": None, "why": "turn-exit"}], True
+        return [{"side": "BUY", "type": "STP", "level": 52.0, "pct": None, "floor": None, "why": "turn", "children": [{"side": "SELL", "type": "STP", "level": 49.0, "pct": None, "floor": None, "why": "swing-end"}]}], False
     L.append(root9, "cp", {"t": "2026-09-24", "kind": "pick", "names": ["Y", "Z"]})
     L.append(root9, "cp", {"t": "2026-09-25", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "cp_Y_20260924_turn"})
     L.append(root9, "cp", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="Y", side="SELL", type="STP", level=47.0, qty=100, why="turn-exit", coid="cp_Y_20260925_turnexit")), B.to_dict(B.Order(ticker="Z", side="BUY", type="STP", level=52.0, qty=96, why="turn", coid="cp_Z_20260925_turn"))]})
     L.append(root9, "cp", {"t": "2026-09-25", "kind": "done"})
     q9 = Path(root9) / "cp" / "commands.jsonl"
     q9.write_text(json.dumps({"cmd": "capital", "value": 20000, "at": "x"}) + "\n", encoding="utf-8")
-    brokers9 = {}; _oa2 = _rd.orders_after
+    brokers9 = {}; _oa2 = B.alpha
     try:
-        _rd.orders_after = model_yz
+        B.alpha = model_yz
         a9 = act_commands([bc], brokers9, root9, "2026-09-26", log=lambda m: None, bars_of=barsYZ)
         recs9 = L.read(root9, "cp"); st9 = L.replay("cp", 10000, recs9); last9 = next(r for r in reversed(recs9) if r["kind"] == "orders")
         by9 = {(o["ticker"], o["why"]): o for o in last9["orders"]}
@@ -998,7 +1049,7 @@ def _selftest():
         chk("the resize filled (Y 60 now): nothing owed - the next derivation (a resume on a running book) carries no new resize; Y, filled since 09-25's close, keeps its rows as placed, its exit at the 60 held",
             not any(o["why"] == "resize" and o["coid"].endswith("a4_resize") for o in last9c["orders"]) and any(o["ticker"] == "Y" and o["why"] == "turn-exit" and o["qty"] == 60 and o["coid"] == "cp_Y_20260925a3_turnexit" for o in last9c["orders"]), str(last9c["orders"]))
     finally:
-        _rd.orders_after = _oa2
+        B.alpha = _oa2
     # THE RECONCILE ROUND (2026-09-29): a fake broker that says what rests and what is held, and remembers what it was told to do
     class _FakeBroker:
         def __init__(self): self.live = []; self.pos = {}; self.cancelled = []; self.placed = []; self.fills = []; self.exs = []
@@ -1011,7 +1062,7 @@ def _selftest():
         def settle(self, t, bar_of): out, self.fills = self.fills, []; return out
         def executions(self, days=3): return list(self.exs)
     rootR = Path(tempfile.mkdtemp(prefix="orchard-reconcile-"))
-    br = B.validate({"name": "rc", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB", "HOOD"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    br = B.validate({"name": "rc", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB", "HOOD"]}, "slots": 2, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootR, "rc", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 152.52, "qty": 657, "why": "reentry", "coid": "rc_SPHB_20260924a6_reentry", "fee": 3.29})
     intentR = [{"ticker": "HOOD", "side": "BUY", "type": "STP", "level": 123.0, "qty": 16, "why": "reentry", "pct": None, "floor": None, "coid": "rc_HOOD_20260925_reentry", "children": [{"type": "TRAIL", "pct": 0.02, "floor": 123.0, "why": "trail", "qty": 16}, {"type": "STP", "level": 113.63, "why": "swing-end", "qty": 16}]},
                {"ticker": "SPHB", "side": "SELL", "type": "TRAIL", "level": 152.24, "qty": 657, "why": "trail", "pct": 0.0094, "floor": None, "coid": "rc_SPHB_20260925_trail", "children": []},
@@ -1054,7 +1105,7 @@ def _selftest():
     # A PAPER BOOK REMOVED WHILE HOLDING (2026-10-02): the intraday round settles it and its reconcile places the removal's sale; once the sale
     # is filled the book is flat and skipped
     rootX = Path(tempfile.mkdtemp(prefix="orchard-removed-"))
-    bxr = B.validate({"name": "rm", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bxr = B.validate({"name": "rm", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootX, "rm", {"t": "2026-09-25", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 100, "why": "turn", "coid": "rm_SPHB_20260924_turn", "fee": 1.0})
     L.append(rootX, "rm", {"t": "2026-09-25", "kind": "done"})
     L.append(rootX, "rm", {"t": "2026-09-28", "kind": "cmd", "cmd": "remove"})
@@ -1072,7 +1123,7 @@ def _selftest():
         str((placedX, x1, x2, x3, stX.status, stX.positions, saidX[-4:])))
     # a short: halted at once, its flatten queued for the account layer (once)
     rootS = Path(tempfile.mkdtemp(prefix="orchard-short-"))
-    bs = B.validate({"name": "sh", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bs = B.validate({"name": "sh", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootS, "sh", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "SELL", "price": 150.11, "qty": 657, "why": "trail", "coid": "sh_SPHB_20260925_trail", "fee": 5.0})
     fs = _FakeBroker(); fs.pos = {"SPHB": -657}
     rs1 = intraday([bs], {}, rootS, t="2026-09-28", broker_of=lambda bk: fs, log=saidR.append)
@@ -1083,15 +1134,15 @@ def _selftest():
         rs1.get("sh:sync") == "halted" and cmds == [{"cmd": "flatten", "book": "sh", "ticker": "SPHB"}] and L.replay("sh", 100000, L.read(rootS, "sh")).status == "halted" and cmds2 == cmds and "sh:sync" not in rs2, str(rs1) + str(cmds))
     # an account-mate that cannot be replayed: this book waits, said, no halt
     rootW = Path(tempfile.mkdtemp(prefix="orchard-wait-"))
-    bw = B.validate({"name": "wa", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    bm = B.validate({"name": "wb", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bw = B.validate({"name": "wa", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bm = B.validate({"name": "wb", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootW, "wb", {"t": "2026-09-28", "kind": "fill", "ticker": "SPHB", "side": "X", "price": 1.0, "qty": 1, "why": "?", "coid": "wb_SPHB_x"})   # a side that is neither: a corrupt ledger
     fw = _FakeBroker(); saidW = []
     rw = intraday([bw, bm], {}, rootW, t="2026-09-28", broker_of=lambda bk: fw, log=saidW.append)
     chk("an account-mate whose ledger cannot be replayed: the book waits, said each round, no halt record; the corrupt mate itself is said in trouble", rw.get("wa:sync") == "waiting" and any("waits: wb" in m for m in saidW) and not any(r["kind"] == "halt" for r in L.read(rootW, "wa")) and (rootW / "wb" / "trouble.json").exists(), str(rw) + str(saidW[-2:]))
     # a fee beyond the broker's reach: recorded once as unknown, the round quiet after
     rootF = Path(tempfile.mkdtemp(prefix="orchard-fee-"))
-    bf = B.validate({"name": "fe", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bf = B.validate({"name": "fe", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootF, "fe", {"t": "2026-09-15", "kind": "fill", "ticker": "SPHB", "side": "BUY", "price": 150.0, "qty": 10, "why": "turn", "coid": "fe_SPHB_20260914_turn"})
     ff = _FakeBroker(); saidF = []
     n1 = fees_learned(rootF, bf, ff, log=saidF.append); n2 = fees_learned(rootF, bf, ff, log=saidF.append)
@@ -1099,7 +1150,7 @@ def _selftest():
     chk("a fill beyond the broker's three-day reach gets one fee record of unknown, said once; the next round asks nothing more", n1 == 1 and n2 == 0 and len(fees) == 1 and fees[0]["fee"] is None and "reach" in fees[0]["note"] and len(saidF) == 1, str(fees) + str(saidF))
     # TROUBLE ENDS WHEN THE ROUND GOES THROUGH (2026-09-29): a book whose intraday failed (the session dropped) is in trouble until a round succeeds - not until tomorrow's cycle
     rootT = Path(tempfile.mkdtemp(prefix="orchard-trouble-"))
-    bt = B.validate({"name": "tr", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bt = B.validate({"name": "tr", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootT, "tr", {"t": "2026-09-25", "kind": "done"})
     class _Dead:
         def settle(self, t, bar_of): raise RuntimeError("the Client Portal Gateway on port 5000 has nobody logged in")
@@ -1111,8 +1162,8 @@ def _selftest():
     # ONE ROUND WITH THE GATEWAY NOT READY (2026-09-29): the account round and the IBKR books' intraday wait, said by the marker, no 401; the sim books cycle
     import paths as _paths
     rootG = Path(tempfile.mkdtemp(prefix="orchard-round-"))
-    bg = B.validate({"name": "gs", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
-    bi = B.validate({"name": "gi", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bg = B.validate({"name": "gs", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "sim", "repick": "never"})
+    bi = B.validate({"name": "gi", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootG, "gs", {"t": "2026-09-25", "kind": "done"}); L.append(rootG, "gi", {"t": "2026-09-25", "kind": "done"})
     calls = {"account": 0, "intraday": 0}
     _ar, _id, _ld, _st = account_round, intraday, latest_date, _paths.STATE
@@ -1154,7 +1205,7 @@ def _selftest():
     chk("a session problem inside the round: said as the session's, no trouble file, nothing appended", out6 == {} and not (Path(root6) / ibk.name / "trouble.json").exists() and len(said) == 1 and "broker session" in said[0], said)
     # THE MIRROR IN THE ROUND (2026-09-29)
     rootM = tempfile.mkdtemp(prefix="orchard-trader-")
-    bpm = B.validate({"name": "mp", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bpm = B.validate({"name": "mp", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     mm = B.mirror_of(bpm)
     entryM = B.Order(ticker="T", side="BUY", type="MOO", level=None, qty=10, why="turn", coid="mp.mirror_T_20260925_turn", children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}])
     L.append(rootM, mm.name, {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(entryM)]})
@@ -1186,7 +1237,7 @@ def _selftest():
     chk("the trader runs every IBKR book with its mirror", [b.name for b in B.with_mirrors([bpm])] == ["mp", "mp.mirror"])
     # A COMMAND IS ACTED ON THE ROUND IT ARRIVES (2026-09-29): every kind, the capital included
     rootC = tempfile.mkdtemp(prefix="orchard-trader-")
-    bcm = B.validate({"name": "cm", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
+    bcm = B.validate({"name": "cm", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
     L.append(rootC, "cm", {"t": "2026-09-28", "kind": "done"}); L.append(rootC, "cm", {"t": "2026-09-28", "kind": "halt", "reason": "a check that tripped"})
     L.snapshot(rootC, "cm", L.replay("cm", 100000.0, L.read(rootC, "cm")))
     qC = Path(rootC) / "cm" / "commands.jsonl"
@@ -1203,7 +1254,7 @@ def _selftest():
     chk("an unknown command is said and left, nothing enters the ledger", a3 == {} and any("not one of" in m for m in saidC) and not any(r["kind"] == "cmd" and r["cmd"] == "explode" for r in L.read(rootC, "cm")), str(saidC[-1:]))
     # THE BOOK FOLLOWS THE MODEL (2026-09-29): the model out at the close while the book holds -> sold at the next open
     rootF = tempfile.mkdtemp(prefix="orchard-trader-")
-    bf = B.validate({"name": "fl", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bf = B.validate({"name": "fl", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootF, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF, "fl", {"t": "2026-09-25", "kind": "done"})
     L.append(rootF, "fl", {"t": "2026-09-28", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "fl_T_20260925_turn"})
     barsF = [{"date": "2026-09-%02d" % d, "o": 100.0, "h": 101.0, "l": 99.0, "c": 100.0} for d in range(1, 29)]
@@ -1214,59 +1265,64 @@ def _selftest():
         def positions(self): return dict(self.pos)
         def place(self, t, orders): self.placed.append([(o.side, o.type, o.qty, o.why, o.coid, [(c["type"], c["level"], c["why"]) for c in (o.children or [])]) for o in orders])
         def cancel(self, tickers): pass
-    _oa = _rd.orders_after
+    _oa = B.alpha
 
-    def model_out(name, ps, cands, state=None):
-        if state is not None:
-            state.append({"inpos": False, "re_pos": False})
-        return [{"side": "BUY", "type": "STP", "level": 103.0, "pct": None, "floor": None, "why": "re-entry", "children": []}]
+    def model_out(book_, tk, bars):
+        return [{"side": "BUY", "type": "STP", "level": 103.0, "pct": None, "floor": None, "why": "re-entry", "children": []}], False
 
-    def model_in(name, ps, cands, state=None):
-        if state is not None:
-            state.append({"inpos": True, "re_pos": False})
-        return [{"side": "SELL", "type": "TRAIL", "level": 98.5, "pct": 0.01, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit"}]
+    def model_in(book_, tk, bars):
+        return [{"side": "SELL", "type": "TRAIL", "level": 98.5, "pct": 0.01, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit"}], True
+
+    def model_leaving(book_, tk, bars):                           # the model holds at the close and sells at the next open
+        return [{"side": "SELL", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn-exit", "children": []}], True
     saidF = []
     try:
-        _rd.orders_after = model_out
+        B.alpha = model_out
         bk1 = _Bk({"T": (10, 100.0)})
         w1 = cycle(bf, "2026-09-28", bk1, lambda tk, t: [b for b in barsF if b["date"] <= t], rootF, log=saidF.append)
         rootF2 = tempfile.mkdtemp(prefix="orchard-trader-")
         L.append(rootF2, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF2, "fl", {"t": "2026-09-25", "kind": "done"})
-        _rd.orders_after = model_in
+        B.alpha = model_in
         bk2 = _Bk({})
         w2 = cycle(bf, "2026-09-28", bk2, lambda tk, t: [b for b in barsF if b["date"] <= t], rootF2, log=saidF.append)
+        rootF4 = tempfile.mkdtemp(prefix="orchard-trader-")
+        L.append(rootF4, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]}); L.append(rootF4, "fl", {"t": "2026-09-25", "kind": "done"})
+        B.alpha = model_leaving
+        bk4 = _Bk({})
+        w4 = cycle(bf, "2026-09-28", bk4, lambda tk, t: [b for b in barsF if b["date"] <= t], rootF4, log=saidF.append)
+        shutil.rmtree(rootF4, ignore_errors=True)
         rootF3 = tempfile.mkdtemp(prefix="orchard-trader-")
         L.append(rootF3, "fl", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
         L.append(rootF3, "fl", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="fl_T_20260928_turn", children=[{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}]))]})
         L.append(rootF3, "fl", {"t": "2026-09-28", "kind": "done"})
         L.append(rootF3, "fl", {"t": "2026-09-29", "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "fl_T_20260928_turn", "at": "20260929-10:00:00"})
-        _rd.orders_after = model_out
+        B.alpha = model_out
         stF3 = L.replay("fl", 100000.0, L.read(rootF3, "fl"))
         o3, _m3, k3 = derive_orders(bf, stF3, "2026-09-28", lambda tk, t: [b for b in barsF if b["date"] <= t], L.read(rootF3, "fl"), log=saidF.append)
         chk("a derivation between cycles: T filled this morning, after 09-28's close - the model, out at that close, has not seen it: no follow sale; the name's rows stand as placed under the same id; the next key is a2",
             [(o.side, o.coid, [c["qty"] for c in o.children]) for o in o3] == [("BUY", "fl_T_20260928_turn", [10])] and k3 == "20260928a2", str([(o.side, o.why, o.coid) for o in o3]) + " " + k3)
     finally:
-        _rd.orders_after = _oa
+        B.alpha = _oa
+    chk("the model holds at the close but sells at the next open while the book is flat: nothing bought (the book follows the model's position at the next open)",
+        w4 == "ok" and (not bk4.placed or bk4.placed[-1] == []), str((w4, bk4.placed[-1:])))
     chk("the model is out at the close while the book holds 10: the book sells at the next open, marked follow; the model's next buy is not placed that night",
         w1 == "ok" and bk1.placed and bk1.placed[-1] == [("SELL", "MOO", 10, "follow", "fl_T_20260928_follow", [])], str((w1, bk1.placed[-1:])))
 
-    def model_entering(name, ps, cands, state=None):                # THE ONE READING'S PENDING ENTRY: out at this close, a market-on-open for the morning with its exits
-        if state is not None:
-            state.append({"inpos": False, "re_pos": False, "in_next_open": "turn"})
-        return [{"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.01, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit"}]}]
+    def model_entering(book_, tk, bars):                           # THE ONE READING'S PENDING ENTRY: out at this close, a market-on-open for the morning with its exits
+        return [{"side": "BUY", "type": "MOO", "level": None, "pct": None, "floor": None, "why": "turn", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.01, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "turn-exit"}]}], False
     try:
-        _rd.orders_after = model_entering
+        B.alpha = model_entering
         stE = L.replay("fl", 100000.0, L.read(rootF, "fl"))           # rootF's ledger: T bought 10 @ 100 on 09-28
         oE, _mE, _kE = derive_orders(bf, stE, "2026-09-28", lambda tk, t: [b for b in barsF if b["date"] <= t], L.read(rootF, "fl"), log=saidF.append)
     finally:
-        _rd.orders_after = _oa
+        B.alpha = _oa
     chk("the model buys at the next open while the book already holds 10: no follow sale, no second buy - the held 10 carry the entry's exits, the trail from the mark (100 x 0.99) and the turn-exit at its level",
         [(o.side, o.type, o.qty, o.why, round(o.level, 4)) for o in oE] == [("SELL", "TRAIL", 10, "trail", 99.0), ("SELL", "STP", 10, "turn-exit", 95.0)], str([(o.side, o.type, o.qty, o.why, o.level) for o in oE]))
     chk("the model holds while the book is flat with a free slot: the book buys at the next open, marked follow, with the model's exits attached as stops at their levels",
         w2 == "ok" and bk2.placed and bk2.placed[-1][0][:4] == ("BUY", "MOO", 1000, "follow") and bk2.placed[-1][0][5] == [("STP", 98.5, "trail"), ("STP", 95.0, "turn-exit")], str((w2, bk2.placed[-1:])))
     # THE NAME FROM THE ROW; A SET PLACED AGAIN WITHOUT ITS FILLED PARENT; A PAUSED BOOK RECONCILED (2026-09-29)
     rootU = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
-    bu = B.validate({"name": "u_book", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bu = B.validate({"name": "u_book", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     kidsU = [{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}, {"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]
     L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "pick", "names": ["HOOD"]})
     L.append(rootU, "u_book", {"t": "2026-09-25", "kind": "orders", "from": "2026-09-25", "orders": [B.to_dict(B.Order(ticker="HOOD", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="u_book_HOOD_20260925_turn", children=kidsU))]})
@@ -1279,7 +1335,7 @@ def _selftest():
     chk("a book named with an underscore, a child missing under a filled parent: the name comes from the row (HOOD, not 'book'); the set is placed again as the two exits alone, under the children's ids - the filled parent is never placed again",
         wu == "synced" and syncU and syncU[-1].get("replaced") == ["HOOD"] and fu.placed and fu.placed[-1][1] == ["u_book_HOOD_20260925_turn_c0_swingend", "u_book_HOOD_20260925_turn_c1_trail"], str((wu, syncU[-1:], fu.placed[-1:])))
     rootP = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
-    bpz = B.validate({"name": "pz", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bpz = B.validate({"name": "pz", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["HOOD"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootP, "pz", {"t": "2026-09-25", "kind": "done"}); L.append(rootP, "pz", {"t": "2026-09-26", "kind": "cmd", "cmd": "pause"})
     L.append(rootP, "pz", {"t": "2026-09-26", "kind": "orders", "from": "2026-09-25", "orders": []})
     fpz = _FakeBroker(); fpz.live = [B.Order(ticker="HOOD", side="BUY", type="Stop", level=100.0, qty=10, why="", coid="pz_HOOD_20260925_turn")]
@@ -1287,7 +1343,7 @@ def _selftest():
     chk("a paused book is reconciled too: the entry still resting at the broker is not in the intent (no entries while paused) - cancelled", wp == "synced" and fpz.cancelled == ["pz_HOOD_20260925_turn"] and fpz.live == [], str((wp, fpz.cancelled)))
     # THE ENTRY DAY'S TRAIL UNDER THE FILL, PLACED AGAIN; A LAGGING POSITIONS VIEW IS NOT A DISAGREEMENT (2026-09-29)
     rootV = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
-    bv = B.validate({"name": "v_book", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["AMAT"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bv = B.validate({"name": "v_book", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["AMAT"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     kidsV = [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0158, "floor": None, "why": "trail", "qty": 4}, {"side": "SELL", "type": "STP", "level": 456.88, "pct": None, "floor": None, "why": "swing-end", "qty": 4}]
     L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "pick", "names": ["AMAT"]})
     L.append(rootV, "v_book", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="AMAT", side="BUY", type="STP", level=479.98, qty=4, why="re-entry", coid="v_book_AMAT_20260928_reentry", children=kidsV))]})
@@ -1303,7 +1359,7 @@ def _selftest():
     chk("the positions view missing a name bought today, two rounds running: said as the view lagging, the book never halted", wv1 == "positions lag" and wv2 == "positions lag" and L.replay("v_book", 100000.0, L.read(rootV, "v_book")).status == "running", str((wv1, wv2)))
     # A RESUME WITH A NAME BOUGHT TODAY: the filled entry's row is a fact, not a new buy (2026-09-29, the halt "a buy for AMAT while it is held")
     rootW2 = tempfile.mkdtemp(prefix="orchard-trader-")
-    bw2 = B.validate({"name": "w2", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    bw2 = B.validate({"name": "w2", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["T"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootW2, "w2", {"t": "2026-09-25", "kind": "pick", "names": ["T"]})
     L.append(rootW2, "w2", {"t": "2026-09-28", "kind": "orders", "from": "2026-09-28", "orders": [B.to_dict(B.Order(ticker="T", side="BUY", type="STP", level=100.0, qty=10, why="turn", coid="w2_T_20260928_turn", children=[{"side": "SELL", "type": "STP", "level": 95.0, "pct": None, "floor": None, "why": "swing-end", "qty": 10}]))]})
     L.append(rootW2, "w2", {"t": "2026-09-28", "kind": "done"})
@@ -1316,8 +1372,8 @@ def _selftest():
         aw2 == {"w2": ["resume"]} and stW2.status == "running" and [o["coid"] for o in lastW2["orders"]] == ["w2_T_20260928_turn"] and lastW2["t"] == "2026-09-29", str((aw2, stW2.status, stW2.reason, [o["coid"] for o in lastW2["orders"]])))
     # A MATE'S SALE STILL SHOWING IN THE VIEW LANDS ON THIS BOOK: the lag rule is the account's (2026-09-30)
     rootX = Path(tempfile.mkdtemp(prefix="orchard-trader-"))
-    bx = B.validate({"name": "x_flat", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
-    by = B.validate({"name": "y_mate", "rule": "swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced", "list": {"names": ["TER"]}, "slots": 1, "capital": 30000, "mode": "ibkr-paper", "repick": "never"})
+    bx = B.validate({"name": "x_flat", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "repick": "never"})
+    by = B.validate({"name": "y_mate", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["TER"]}, "slots": 1, "capital": 30000, "mode": "ibkr-paper", "repick": "never"})
     L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "done"}); L.append(rootX, "x_flat", {"t": "2026-09-29", "kind": "orders", "from": "2026-09-29", "orders": []})
     L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "BUY", "price": 411.99, "qty": 5, "why": "reentry", "coid": "y_mate_TER_20260928_reentry", "at": "20260929-13:30:10"})
     L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "SELL", "price": 405.0, "qty": 5, "why": "trail", "coid": "y_mate_TER_20260928_reentry_c0_trail", "at": "20260929-15:10:51"})
