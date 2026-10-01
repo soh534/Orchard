@@ -30,6 +30,7 @@ import sys
 
 import execution as E
 import matcher as M
+import polygon_minute as _pm
 import position as _pos
 import readers as _rd
 import simulate as S
@@ -67,7 +68,7 @@ class Swing(S.Strategy):
         if execution is None:
             raise ValueError("a swing strategy states its entry and exits, and where they apply its trailing stop's form and its unclear minute (execution.Execution): %r" % spec)
         st = q["stop"] or None
-        ex = execution.check(trail=st == "trail", closes=q["basis"] == "cl")
+        ex = execution.check(trail=st == "trail", end_input=q["basis"] in ("cl", "vw"))
         bad = [t for t in OPTIONS if q[t]]
         if bad:
             raise ValueError("not yet written as step-by-step strategy logic: %s in %r" % (", ".join(bad), spec))
@@ -81,7 +82,8 @@ class Swing(S.Strategy):
         self.stop = st
         self.k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
         self.bars = int(self.k2) if st == "time" else None
-        self.re, self.brk, self.closes = q["re"], q["entry"] == "swbreak", q["basis"] == "cl"
+        self.re, self.brk, self.basis = q["re"], q["entry"] == "swbreak", q["basis"]
+        self.closes = self.basis in ("cl", "vw")                  # the swings read one price per candle, known when it ends: its close, or its VWAP
         self.nmin = res_minutes(res)
 
     # ---- when it decides
@@ -130,9 +132,11 @@ class Swing(S.Strategy):
         self._i += 1
         i = self._i
         o, h, l, cl = c["o"], c["h"], c["l"], c["c"]
-        rh, rl = h, l                                             # the unit measures the real ranges in either view
+        rh, rl, rc = h, l, cl                                     # the unit measures the real ranges - the real high, low and close - whatever the swings read
+        if self.basis == "vw":
+            cl = c["vw"]
         if self.closes:
-            o = h = l = cl                                        # the swings read the closes only
+            o = h = l = cl                                        # one price per candle: the close, or the VWAP
         ev = None
         piv = self._zz.piv
         if self.brk and i > 0:                                    # a break: the first touch of a confirmed level not yet broken, as known at the previous close
@@ -160,7 +164,7 @@ class Swing(S.Strategy):
                 self._klo = len(piv) - 1
             if not self.brk:
                 ev = (-1, _fill_down(o, v["lvl"])) if v["hi"] else (1, _fill_up(o, v["lvl"]))
-        uv = {u: x.update(rh, rl, cl) for u, x in self._units.items()}
+        uv = {u: x.update(rh, rl, rc) for u, x in self._units.items()}
         su, tu = self.q["sunit"], self.q["stunit"]
         thr = (uv[su] * self.k if uv[su] is not None else None) if su else self.k / 100.0
         self._t_prev = thr
@@ -175,10 +179,26 @@ class Swing(S.Strategy):
     def _today(self, now):
         return self._cal.dates[bisect.bisect_left(self._cal.opens, now) - 1]    # the last session whose open is before now
 
+    def _vwap(self, door, c):
+        """A daily, weekly or monthly candle's VWAP: its regular-session minutes, by the one reducer (polygon_minute.bucket_ohlc) - read
+        through the door once the candle has closed; its minutes missing = no data, the run stops naming the day."""
+        days = self._cal.dates[self._cal.index(c["date"]):self._cal.index(c.get("last", c["date"])) + 1]
+        rows = []
+        for d in days:
+            rows += list(door.candles(self.name, "1m", day=d))
+        got = _pm.bucket_ohlc(rows, lambda r: 0)
+        if not got or got[0]["vw"] is None:
+            raise TL.NoData("%s %s: no regular-session VWAP - no minute with a VWAP and volume" % (self.name, c["date"]))
+        return got[0]["vw"]
+
     def _new_candles(self, door):
         if not self.nmin:
-            return [dict(c, t=self._cal.open(c["date"]), t_end=self._cal.close(c.get("last", c["date"]))) for c in self._feed.new()
-                    if self.since is None or c["date"] >= self.since]
+            out = [dict(c, t=self._cal.open(c["date"]), t_end=self._cal.close(c.get("last", c["date"]))) for c in self._feed.new()
+                   if self.since is None or c["date"] >= self.since]
+            if self.basis == "vw":
+                for c in out:
+                    c["vw"] = self._vwap(door, c)
+            return out
         now, out = door.now(), []
         today = self._today(now)
         if self._iday is None:
@@ -191,6 +211,10 @@ class Swing(S.Strategy):
             start = self._icount if d == self._iday else 0
             out += [dict(b, date=d) for b in v[start:len(v)]]
             self._iday, self._icount = d, len(v)
+        if self.basis == "vw":
+            gone = next((b for b in out if b.get("vw") is None), None)
+            if gone is not None:
+                raise TL.NoData("%s %s: no regular-session VWAP for the candle at %s" % (self.name, gone["date"], TL.wall(gone["t"])))
         return out
 
     def _minutes(self, door, date, t0, t1):
@@ -203,6 +227,9 @@ class Swing(S.Strategy):
         seq = self._minutes(door, st["entry_date"], st["entry_t"], t_end)
         if not seq:
             raise TL.NoData("%s %s: no minutes after the fill to judge the exits" % (self.name, st["entry_date"]))
+        if self.basis == "vw":
+            v = _pm.bucket_ohlc(seq, lambda r: 0)[0]["vw"]       # the VWAP of the part after the fill (a buy at the open: the whole candle's)
+            return v, v, v
         if self.closes:
             return seq[-1]["c"], seq[-1]["c"], seq[-1]["c"]
         hs = [seq[0]["c"]] + [r["h"] for r in seq[1:]]
@@ -805,6 +832,51 @@ def _selftest():
                                 met["resting buy" if e == "resting" else "IBKR trail after an auction buy"] += len(res_.assumed)
     chk("AN UNCLEAR MINUTE ONLY WHERE THE CHOICES ALLOW ONE: %d runs of every valid execution of two trailing stops (one at 0.1 %%), a fixed and a swing stop on jumping minutes - none stating no unclear minute met one; those stating one met %s" % (n10, met),
         not bad10 and n10 == 3 * (10 + 10 + 7 + 7) and all(v > 0 for v in met.values()), str(bad10[:3]))
+    vwap = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
+    dlyv, mnsv = S._tape(cal, "2024-01-02", 120, 31, gaps=True)
+    srcv = TL.TapeSource({"T": dlyv}, mnsv)
+    stv = Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open"))
+    rv = S.run(stv, "T", srcv, cal)
+    vwd = [vwap(mnsv[("T", d_["date"])]) for d_ in dlyv]
+    wantv = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwd, vwd, 0.03)["piv"]]
+    gotv = [(p["i"], p["conf"], r9(p["px"])) for p in stv._zz.piv]
+    byv = {d_["date"]: d_ for d_ in dlyv}
+    at_openv = all(f["at_open"] and abs(f["price"] - byv[f["session"]]["o"]) < 1e-9 for f in rv.fills)
+    chk("THE VWAP, DAILY: the swings are the zigzag on each day's VWAP (its minutes, volume-weighted - %d pivots); every buy and sale a market-on-open after the close that decided it (%d fills)" % (len(gotv), len(rv.fills)),
+        gotv == wantv and len(gotv) > 5 and at_openv and len(rv.fills) > 4 and rv.halted is None and gotv != [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines([d_["c"] for d_ in dlyv], [d_["c"] for d_ in dlyv], 0.03)["piv"]],
+        str((gotv[:3], wantv[:3])))
+    dly6, mns6 = S._tape(cal, "2024-01-02", 10, 32, gaps=True)
+    st6 = Swing("T", "swturnvwfixedpct", [0.5, 0.5], 1, X("swturnvwfixedpct", "next_open", "next_open"), "60m", since=dly6[0]["date"])
+    r6 = S.run(st6, "T", TL.TapeSource({"T": dly6}, mns6), cal)
+    vw60 = []
+    for d_ in dly6:
+        blocks = {}
+        for r_ in mns6[("T", d_["date"])]:
+            blocks.setdefault(TL.cut(cal, r_["t"], 60)[0], []).append(r_)
+        vw60 += [vwap(blocks[k_]) for k_ in sorted(blocks)]
+    want6 = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vw60, vw60, 0.005)["piv"]]
+    got6 = [(p["i"], p["conf"], r9(p["px"])) for p in st6._zz.piv]
+    chk("THE VWAP, HOURLY: on 60-minute candles cut from the open, the swings are the zigzag on each hour's VWAP (%d pivots, %d fills, none halted)" % (len(got6), len(r6.fills)),
+        got6 == want6 and len(got6) > 5 and r6.halted is None, str((got6[:3], want6[:3])))
+    stw2 = Swing("T", "swturnvwwig", [2], 1, X("swturnvwwig", "next_open", "next_open"))
+    S.run(stw2, "T", srcv, cal)
+    wig = _sw.yardstick("wig", [d_["h"] for d_ in dlyv], [d_["l"] for d_ in dlyv], [d_["c"] for d_ in dlyv])
+    vw2 = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwd, vwd, [(u * 2 if u is not None else None) for u in wig])["piv"]]
+    chk("THE VWAP'S TURN SIZE IS THE REAL RANGES': on a 2x wiggle turn the unit is the real highs, lows and closes' wiggle (= the highs-and-lows chip's), the zigzag the VWAP's",
+        r9(stw2._t_prev) == r9(wig[-1] * 2) and [(p["i"], p["conf"], r9(p["px"])) for p in stw2._zz.piv] == vw2, str((stw2._t_prev, wig[-1] * 2)))
+    gap_day = dlyv[40]["date"]
+    srcg = TL.TapeSource({"T": dlyv}, {k_: v_ for k_, v_ in mnsv.items() if k_[1] != gap_day})
+    rg = S.run(Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open")), "T", srcg, cal)
+    chk("THE VWAP WITHOUT ITS MINUTES: a day whose minutes do not exist stops the run there, naming it - no VWAP stands in (%s)" % (rg.halted and rg.halted["why"]),
+        rg.halted is not None and gap_day in rg.halted["why"] and all(f["session"] < gap_day or f["session"] == gap_day for f in rg.fills) and [f["t"] for f in rg.fills] == [f["t"] for f in rv.fills if f["session"] <= gap_day][:len(rg.fills)])
+    refusedv = []
+    for ex_ in (XE("resting", "next_open"), XE("at_close", "at_close"), XE("next_open", "resting")):
+        try:
+            Swing("T", "swturnvwfixedpct", [3, 2], 1, ex_)
+            refusedv.append(False)
+        except ValueError:
+            refusedv.append(True)
+    chk("THE VWAP IS KNOWN WHEN THE CANDLE ENDS: a resting buy, the close, resting exits - refused like the closes", all(refusedv), str(refusedv))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

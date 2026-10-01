@@ -222,7 +222,8 @@ def today_rows(ticker, key=None):
 def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     """Minute bars (Polygon agg dicts: t, o, h, l, c, v, ...) for [start, end] inclusive,
     assembled from the per-month cache (fetching only months not yet cached). rth=True keeps
-    only the regular session (09:30-16:00 ET) — the standard basis for a volume profile.
+    only the regular session - the exchange calendar's open to its close, early closes included
+    (library/timeline.py) - the standard basis for a volume profile and a candle's VWAP.
     `progress(done, total)` (optional) fires as each month lands so a cold multi-month fetch (the
     off-exchange-volume wait) can fill a REAL bar (months-completed / total), not a fake sweep.
     A window reaching today also gets today's not-yet-settled minutes (today_rows) — no flag, no
@@ -261,14 +262,16 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
                 n -= 1
             out = out[:n] + tr                                      # today's rows pass through the same session filter below as cached ones
     res = []
+    cal = None
+    if rth:
+        import timeline as _tl
+        cal = _tl.Calendar.xnys()
     for r in out:
         et = _et(r.get("t", 0))
         if not (s <= et.date() <= e):
             continue
-        if rth:
-            mins = et.hour * 60 + et.minute
-            if mins < 570 or mins >= 960:            # 09:30 = 570, 16:00 = 960
-                continue
+        if rth and cal.session_at(int(r.get("t", 0) // 60000)) is None:   # outside the exchange's session (an early close ends it at 13:00)
+            continue
         res.append(r)
     return res
 
@@ -306,7 +309,10 @@ def session_flow(ticker, start, end, key=None, rth=True, progress=None):
 def bucket_ohlc(bars, key_fn):
     """THE OHLC bucketer: fold chronological raw bars (agg dicts with o/h/l/c/v/vw) into candles keyed by
     key_fn(bar) -> sortable key. Each candle = first open, max high, min low, last close, Σvol, and the
-    volume-weighted vw (Σ(vw·vol)/Σvol, close fallback when a bucket has no volume). Output is ordered by
+    volume-weighted vw (Σ(vw·vol)/Σvol over its bars with a VWAP and volume; None when it has none -
+    a VWAP is its trades' or nothing, never the close standing in). The VWAP the swings read is this
+    sum over a candle's regular-session minutes at every size (candles.session_vwaps; the 2026-10-01
+    call); the daily candle's own vw field stays the day store's. Output is ordered by
     FIRST APPEARANCE — which is chronological, because the input bars are chronological and a bucket's
     bars are contiguous. (NOT key-sorted: intraday keys like "2026-07-15#78" would misorder under string
     sort — "#100" < "#78" — and PRE/POST pool keys don't sort either. First-appearance is correct for
@@ -341,7 +347,7 @@ def bucket_ohlc(bars, key_fn):
     for k in order:                                       # first-appearance order = chronological (see docstring)
         a = acc[k]
         out.append({"key": k, "o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"],
-                    "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else a["c"])})
+                    "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else None)})
     return out
 
 

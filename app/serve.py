@@ -1092,7 +1092,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             g = lambda k: (q.get(k) or [""])[0]
             try:
-                self._reply(json.dumps(_exe.panel(g("closes") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))).encode(), code=200)
+                self._reply(json.dumps(_exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))).encode(), code=200)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return

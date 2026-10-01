@@ -1413,7 +1413,18 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
             continue
         if name in SERIES_FN:                                    # whole-series indicators (the swing structure): several columns + marks/vlines/rects, bar unit
-            r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
+            cands_ = cands
+            if _sw.is_name(name) and _sw.parse(name)["basis"] == "vw":
+                try:
+                    if group is not None or own:
+                        raise ValueError("the VWAP input reads a security's minutes: a group average or an own-moves lens has none")
+                    cands_ = [dict(c, svw=v) for c, v in zip(cands, _c.session_vwaps(ticker, cands, res))]
+                    r = _series_asof(SERIES_FN[name], name, ps, cands_, i1)
+                except ValueError as ex_:
+                    meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
+                    continue
+            else:
+                r = _series_asof(SERIES_FN[name], name, ps, cands_, i1)
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
             rr = r["rects"]

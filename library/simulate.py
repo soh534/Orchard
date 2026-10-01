@@ -108,7 +108,11 @@ def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unc
                     break
                 res.assumed += assumed
             clock.advance(T)
-            d = strategy.decide(door, book.clone(), _copy.deepcopy(state))
+            try:
+                d = strategy.decide(door, book.clone(), _copy.deepcopy(state))
+            except TL.NoData as ex:
+                res.halted = {"at": T, "why": str(ex)}
+                break
             if d.cancel is True:
                 book.orders = []
             elif d.cancel:
