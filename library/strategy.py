@@ -102,14 +102,6 @@ def _universe_build(ds, key, kind, floor):
 
 
 # ---------------------------------------------------------------- series helpers ----------------------
-def hist_rolled_over(h, i):
-    return i >= 2 and h[i] is not None and h[i - 1] is not None and h[i - 2] is not None and h[i] < h[i - 1] and h[i - 1] < h[i - 2]
-
-
-def hist_rising(h, i):
-    return i >= 1 and h[i] is not None and h[i - 1] is not None and h[i] >= 0 and h[i] > h[i - 1]
-
-
 def ema_series(arr, period):
     """EMA seeded with the SMA of the first `period` values, None during warm-up; a None carries the last value."""
     k = 2 / (period + 1); out = [None] * len(arr)
@@ -667,10 +659,6 @@ def _top_flow(stocks, pre, i, W):
     return g, gi, G, R
 
 
-def prep_sp500bh(cfg, U):
-    return Decide(lambda i: "SPY" if U["spy"] is not None else CASH)
-
-
 def prep_netflow(cfg, U):
     W = cfg["W"]; stocks = U["stocks"]; pre = [_flow_prefix(s) for s in stocks]
     def decide(i):
@@ -679,243 +667,6 @@ def prep_netflow(cfg, U):
         g, gi, G, R = _top_flow(stocks, pre, i, W)
         return g if (g is not None and G > abs(R)) else CASH
     return Decide(decide)
-
-
-def prep_netflow_macd(cfg, U):
-    W = cfg["W"]; stocks = U["stocks"]; pre = [_flow_prefix(s) for s in stocks]
-    macds = [macd_series(s["px"]) for s in stocks]
-    def decide(i):
-        if i < W - 1:
-            return CASH
-        g, gi, G, R = _top_flow(stocks, pre, i, W)
-        if g is None or G <= abs(R):
-            return CASH
-        m = macds[gi]
-        if m["line"][i] is None or m["sig"][i] is None or m["line"][i] < m["sig"][i]:
-            return CASH
-        return g
-    return Decide(decide)
-
-
-def _flow_osc_prep(cfg, U, daily):
-    W = cfg["W"]; stocks = U["stocks"]
-    slow = max(2, _jsround(W / 3)); fast = max(1, _jsround(W / 8)); sigN = max(1, _jsround(W / 10))
-    pre = []; hist = []
-    for s in stocks:
-        n = len(s["px"]); P = [0.0] * (n + 1); f = [0.0] * n
-        for k in range(n):
-            m, v, p = s["mfm"][k], s["vol"][k], s["px"][k]
-            flow = m * v * p if (m is not None and v is not None and p is not None) else 0.0
-            f[k] = flow; P[k + 1] = P[k] + flow
-        pre.append(P)
-        line = f if daily else P[1:]
-        fe = ema_series(line, fast); se = ema_series(line, slow)
-        macd = [(fe[t] - se[t]) if (fe[t] is not None and se[t] is not None) else None for t in range(n)]
-        sig = ema_series(macd, sigN)
-        hist.append([(macd[t] - sig[t]) if (macd[t] is not None and sig[t] is not None) else None for t in range(n)])
-    st = {"cur": CASH, "ci": -1}
-    def decide(i):
-        if i < W - 1:
-            return CASH
-        g, gi, G, R = _top_flow(stocks, pre, i, W)
-        if st["cur"] == CASH:
-            if g is not None and G > abs(R) and hist_rising(hist[gi], i):
-                st["cur"] = g; st["ci"] = gi
-        elif hist_rolled_over(hist[st["ci"]], i):
-            st["cur"] = CASH; st["ci"] = -1
-        return st["cur"]
-    return Decide(decide)
-
-
-def prep_netflow_osc(cfg, U):
-    return _flow_osc_prep(cfg, U, daily=False)
-
-
-def prep_flow_macd_rate(cfg, U):
-    return _flow_osc_prep(cfg, U, daily=True)
-
-
-def prep_topcap(cfg, U):
-    stocks = U["stocks"]
-    known = [s for s in stocks if s.get("shares") is not None]     # ranked by COMPANY cap: a name without a share count is EXCLUDED and said so; a sibling class of a multi-class issuer is not a second company — its primary carries the cap on the days the primary trades
-    sib = sum(1 for s in stocks if s.get("issuer_primary") and s["issuer_primary"] != s["t"])
-    noshares = len(stocks) - len(known)
-    U["_notes"] = U.get("_notes", []) + ([f"largest market cap: {noshares} of {len(stocks)} names have no share count and are excluded"] if noshares else []) + ([f"{sib} sibling share class(es) ranked through their primary listing"] if sib else [])
-    by_t = U["INSTR"]
-    def decide(i):
-        g = None; G = -math.inf
-        for s in known:
-            if s["px"][i] is None:
-                continue
-            ip = s.get("issuer_primary")
-            if ip and ip != s["t"] and ip in by_t and by_t[ip]["px"][i] is not None:
-                continue                                           # the primary trades today: it carries the company's cap
-            mc = s["shares"] * s["px"][i]
-            if mc > G:
-                G = mc; g = s["t"]
-        return CASH if g is None else g
-    return Decide(decide)
-
-
-def prep_topret(cfg, U):
-    W = cfg["W"]; stocks = U["stocks"]
-    def decide(i):
-        g = None; G = -math.inf
-        for s in stocks:
-            px = s["px"]
-            if i - W < 0 or px[i] is None or px[i - W] is None or px[i - W] <= 0:
-                continue
-            r = px[i] / px[i - W] - 1
-            if r > G:
-                G = r; g = s["t"]
-        return CASH if g is None else g
-    return Decide(decide)
-
-
-def _rolling_vol_fn(px, VOLW):
-    """Prefix sums of daily returns -> O(1) trailing VOLW-day realized daily vol (needs 40 valid returns)."""
-    n = len(px); P1 = [0.0] * (n + 1); P2 = [0.0] * (n + 1); CNT = [0] * (n + 1)
-    for k in range(n):
-        a = px[k - 1] if k > 0 else None; b2 = px[k]
-        r = (b2 / a - 1) if (a is not None and b2 is not None and a > 0) else None
-        P1[k + 1] = P1[k] + (r if r is not None else 0.0); P2[k + 1] = P2[k] + (r * r if r is not None else 0.0); CNT[k + 1] = CNT[k] + (1 if r is not None else 0)
-    def vol(i):
-        k0 = max(0, i - VOLW + 1); cnt = CNT[i + 1] - CNT[k0]
-        if cnt < 40:
-            return None
-        m = (P1[i + 1] - P1[k0]) / cnt; v2 = (P2[i + 1] - P2[k0]) / cnt - m * m
-        return math.sqrt(v2) if v2 > 0 else None
-    return vol
-
-
-def _vol_target(U, wts, N):
-    """Portfolio-level 12% vol target, long-only cap at 1x (de-risk only), over the schedule's own returns."""
-    INSTR = U["INSTR"]
-    ret = [0.0] * N
-    for i in range(1, N):
-        ret[i] = hold_ret(INSTR, wts[i - 1], i, "px")
-    scaled = [None] * N
-    for i in range(N):
-        w = wts[i]
-        if w is None:
-            continue
-        sc = 1.0
-        if i >= MOM_VOLWIN:
-            m = 0.0
-            for k in range(i - MOM_VOLWIN + 1, i + 1):
-                m += ret[k]
-            m /= MOM_VOLWIN
-            v = 0.0
-            for k in range(i - MOM_VOLWIN + 1, i + 1):
-                d = ret[k] - m; v += d * d
-            v /= (MOM_VOLWIN - 1)
-            rv = math.sqrt(v * 252)
-            if rv > 0:
-                sc = min(1.0, MOM_TVOL / rv)
-        scaled[i] = {t: x * sc for t, x in w.items()}
-    return scaled
-
-
-def _week_ids(dates):
-    epoch = dt.date(1970, 1, 1)
-    return [int(math.floor(((dt.date.fromisoformat(d) - epoch).days + 3) / 7)) for d in dates]
-
-
-def prep_ema_trend(cfg, U):
-    W = cfg["W"]; dates, stocks = U["dates"], U["stocks"]; N = len(dates); sz = cfg["momN"]; vt = cfg["momVol"]
-    fastN = max(3, _jsround(W / 3)); slopeN = max(5, _jsround(W / 5))
-    THR = 0.005 * (slopeN / 10); DEVMAX = 3; VOLW = 60
-    wk = _week_ids(dates)
-    S = [{"s": s, "slow": ema_series(s["px"], W), "fast": ema_series(s["px"], fastN), "vol": _rolling_vol_fn(s["px"], VOLW)} for s in stocks]
-    wts = [None] * N; cur = None
-    for i in range(N):
-        weekEnd = (i == N - 1) or (wk[i + 1] != wk[i])
-        if i >= W + VOLW and weekEnd:
-            cand = []
-            for X in S:
-                px = X["s"]["px"][i]
-                if px is None:
-                    continue
-                sl = X["slow"][i]; sl0 = X["slow"][i - slopeN]; f = X["fast"][i]; v = X["vol"](i)
-                if sl is None or sl0 is None or sl0 <= 0 or f is None or v is None or v <= 0:
-                    continue
-                slope = sl / sl0 - 1
-                if slope <= THR:
-                    continue
-                if f <= sl:
-                    continue
-                stretched = (px - sl) / (v * sl) > DEVMAX
-                if stretched and not (cur is not None and cur.get(X["s"]["t"]) is not None):
-                    continue
-                cand.append((slope, X["s"]["t"], v))
-            cand.sort(key=lambda c: c[0], reverse=True)
-            k = min(sz, len(cand))
-            if k == 0:
-                cur = None
-            else:
-                top = cand[:k]; sInv = 0.0
-                for c in top:
-                    sInv += 1 / c[2]
-                cur = {}
-                for c in top:
-                    cur[c[1]] = (1 / c[2]) / sInv
-        wts[i] = cur
-    if not vt:
-        return Decide(lambda i: wts[i] if wts[i] is not None else CASH)
-    scaled = _vol_target(U, wts, N)
-    return Decide(lambda i: scaled[i] if scaled[i] is not None else CASH)
-
-
-def prep_xover(cfg, U):
-    W = cfg["W"]; dates, stocks = U["dates"], U["stocks"]; N = len(dates); K = cfg["momN"]; vt = cfg["momVol"]
-    fastN = max(3, _jsround(W / 3)); THRUST = 0.15; TLOOK = 5
-    S = []
-    for s in stocks:
-        fast = ema_series(s["px"], fastN); slow = ema_series(s["px"], W); n = len(s["px"])
-        spread = [None] * n
-        for k in range(n):
-            if fast[k] is not None and slow[k] is not None and slow[k] > 0:
-                spread[k] = (fast[k] - slow[k]) / slow[k]
-        S.append({"s": s, "fast": fast, "slow": slow, "spread": spread, "sm": ema_series(spread, 3), "vol": _rolling_vol_fn(s["px"], 60)})
-    wts = [None] * N; active = {}; count = 0
-    for i in range(N):
-        if i >= W + 60:
-            for X in S:
-                tk = X["s"]["t"]
-                if not active.get(tk):
-                    continue
-                gone = X["s"]["px"][i] is None
-                crossDown = X["fast"][i] is not None and X["slow"][i] is not None and X["fast"][i] <= X["slow"][i]
-                if gone or crossDown or hist_rolled_over(X["sm"], i):
-                    del active[tk]; count -= 1
-            cands = []
-            for X in S:
-                tk = X["s"]["t"]
-                if active.get(tk) or X["s"]["px"][i] is None:
-                    continue
-                f0, s0, f1, s1 = X["fast"][i - 1], X["slow"][i - 1], X["fast"][i], X["slow"][i]
-                if f0 is None or s0 is None or f1 is None or s1 is None or not (f0 <= s0 and f1 > s1):
-                    continue
-                sp1 = X["spread"][i]; sp0 = X["spread"][i - TLOOK]; v = X["vol"](i)
-                if sp1 is None or sp0 is None or v is None or v <= 0:
-                    continue
-                thrust = (sp1 - sp0) / TLOOK / v
-                if thrust < THRUST:
-                    continue
-                if X["slow"][i] < X["slow"][i - TLOOK]:
-                    continue
-                cands.append((thrust, tk))
-            cands.sort(key=lambda c: c[0], reverse=True)
-            for c in cands:
-                if count >= K:
-                    break
-                active[c[1]] = True; count += 1
-        if count:
-            wts[i] = {tk: 1 / K for tk in active}
-    if not vt:
-        return Decide(lambda i: wts[i] if wts[i] is not None else CASH)
-    scaled = _vol_target(U, wts, N)
-    return Decide(lambda i: scaled[i] if scaled[i] is not None else CASH)
 
 
 def _reader_spec(spec):
@@ -984,15 +735,7 @@ def prep_signal(cfg, U):
 
 STRATEGIES = {
     "signal": {"label": "Signal test", "prep": prep_signal},
-    "sp500bh": {"label": "S&P 500 buy & hold", "prep": prep_sp500bh},
     "netflow": {"usesW": True, "label": "Net-flow follow", "prep": prep_netflow, "warmup": lambda W: W},
-    "netflowMacd": {"usesW": True, "label": "Net-flow + price-MACD", "prep": prep_netflow_macd, "warmup": lambda W: max(W, 35)},
-    "netflowOsc": {"usesW": True, "label": "Net-flow + flow-MACD", "prep": prep_netflow_osc, "warmup": lambda W: W},
-    "flowMacdRate": {"usesW": True, "label": "Net-flow + flow-MACD (rate)", "prep": prep_flow_macd_rate, "warmup": lambda W: W},
-    "topcap": {"label": "Largest market cap", "prep": prep_topcap},
-    "topret": {"usesW": True, "label": "Highest return (window)", "prep": prep_topret, "warmup": lambda W: W},
-    "emaTrend": {"usesW": True, "label": "EMA trend basket", "basket": True, "knobN": True, "reb": "weekly", "prep": prep_ema_trend, "warmup": lambda W: W + 60},
-    "xover": {"usesW": True, "label": "Aggressive EMA crossover", "basket": True, "reb": "event-driven", "prep": prep_xover, "warmup": lambda W: W + 60},
 }
 for _k, _v in STRATEGIES.items():
     _v["key"] = _k
@@ -1159,11 +902,7 @@ def _strat_hist(desc, stock, W):
     return macd_series(line, f, s_, sg)["hist"] if desc["key"] in ("fmacd", "frate") else None
 
 
-CHECK_IND = {                                                   # strategies with a self-audit: (the signal they decide on, holdOk(hist, k))
-    "netflowMacd": ({"key": "macd", "mode": "classic"}, lambda h, k: h[k] is not None and h[k] >= 0),
-    "netflowOsc": ({"key": "fmacd", "mode": "strat"}, lambda h, k: not hist_rolled_over(h, k)),
-    "flowMacdRate": ({"key": "frate", "mode": "strat"}, lambda h, k: not hist_rolled_over(h, k)),
-}
+CHECK_IND = {}                                                  # strategies with a self-audit (their decision signal, holdOk(hist, k)): none since 2026-10-02 - the MACD net-flow variants went; this module itself leaves when the Signal test and Net-flow follow move onto the engine
 
 
 def check_strategy(U, strat, cfg, held):
@@ -1194,17 +933,6 @@ def check_strategy(U, strat, cfg, held):
     return {"has": has, "heldDays": heldDays, "viol": viol, "trades": trades, "oneDay": oneDay, "desc": desc, "lens": _strat_lens(desc, W) if has else None}
 
 
-def ensure_registry():
-    """The wild composites / leaderPair / swtrailAll live in strategy_wild.py, which imports THIS module — so
-    they are pulled in lazily (once), never at import time; after this the registry is whole."""
-    if "wildLeader" not in STRATEGIES:
-        import strategy_wild  # noqa: F401 — registers its seven keys on import
-    if "governed" not in STRATEGIES:
-        import strategy_sleeves  # noqa: F401 — the two report strategies (daily weight books; one holds shorts)
-    if "belowctl" not in STRATEGIES:
-        import strategy_belowctl  # noqa: F401 — the below-control weekly flagship (weekly basket, stop fills in the Decide channel)
-
-
 def warmup_of(strat, W):
     """The earliest day a strategy can trade (its warm-up in sessions) — 0 when it declares none."""
     f = strat.get("warmup")
@@ -1215,7 +943,6 @@ def metadata():
     """The registry's static facts for the browser's panel: labels, flags, whether the lookback W is consumed
     (prep arity in the browser: usesW), the basket-size knob, rebalance cadence — the browser keeps NO
     strategy definitions of its own."""
-    ensure_registry()
     out = {}
     for k, st in STRATEGIES.items():
         out[k] = {"label": st.get("label"), "basket": bool(st.get("basket")), "noReb": bool(st.get("noReb")), "fillClose": bool(st.get("fillClose")),
@@ -1228,7 +955,6 @@ def metadata():
 def normalize(cfg):
     """The browser's window rule: a = max(warmup, bktStart), b = max(warmup, bktEnd), swapped if inverted, both
     within the calendar — the SERVER owns the warm-up, so the request carries the raw slider values."""
-    ensure_registry()
     strat = STRATEGIES[cfg["strategy"]]
     N = len(dq._load()["dates"])
     wu = warmup_of(strat, int(cfg["W"]))

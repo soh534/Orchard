@@ -490,7 +490,7 @@
   // synchronous ~100ms render per tick — it coalesces to ONE deferred render (the shipped jank:
   // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
   await step("strategy slider: drag coalesces renders", async () => {
-    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     await until(() => $("bktStart").min !== "0" || +$("bktStart").min > 0 || visible($("chart")), 10000);   // first strategy render (warm-up) must land before timing the burst — dockStrat is never disabled now, so wait on the warmup clamp instead
     const s = $("bktStart");
     if (_bktT) { clearTimeout(_bktT); _bktT = null; }     // clear the warmup's pending render so the count starts clean
@@ -532,7 +532,7 @@
   await step("strategy panel: a window change keeps the result, marked stale", async () => {
     const wasSk = $("strategy").value, s = $("bktStart"), wasV = s.value, wasOpen = panelOpen;
     if (!panelOpen) { click($("dockStrat")); paint(); }
-    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const settled = () => $("chart").childElementCount > 0 && !/backtesting /.test($("sideHead").textContent);
     const ok0 = await until(settled, 90000);                      // the first run of this config may be a real server compute
     const chart0 = $("chart").childElementCount, trades0 = $("tradesList").childElementCount;
@@ -565,7 +565,7 @@
     sl.value = Math.floor(dates.length * 0.55); sl.dispatchEvent(new Event("input", { bubbles: true })); paint();
     const ownRange = () => { const r2 = cursorRange("map"); return +sl.min === r2.lo && +sl.max === r2.hi; };   // THE MAP'S RANGE IS ITS OWN WINDOWS' (cursorRange, 2026-09-04) - never the strategy's window; before the range law it was the whole calendar
     const parked = sl.value, fullRange = ownRange();
-    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const afterPick = sl.value, rangeAfterPick = ownRange();
     bs.value = Math.min(+bs.max - 300, +bs.value + 300); bs.dispatchEvent(new Event("input", { bubbles: true })); bs.dispatchEvent(new Event("change", { bubbles: true })); paint();
     const afterStart = sl.value;
@@ -652,17 +652,21 @@
     const same = (p, q) => p.every((v, k) => Math.abs(v - q[k]) <= 1);             // within a pixel: the flex split of the two lists rounds a fraction either way (the jolt this pins was 40-100px)
     const fmt = p => p.map(v => Math.round(v)).join("/");
     const settled = () => $("chart").childElementCount > 0 && !$("side").classList.contains("recomputing") && !/backtesting /.test($("sideHead").textContent);
-    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
+    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const ok0 = await until(settled, 90000);
     const p0 = pos(), nodes0 = $("chart").childElementCount;
-    $("strategy").value = "topcap"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    const md = { key: "macd", id: _indSeq++, color: pickIndColor() };                // the panel's other strategy: a Signal test of MACD against zero on the charted stock (the two the panel keeps, 2026-10-02)
+    activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = "AAPL"; }
+    $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const busy = $("sideBusy").textContent, kept = $("chart").childElementCount === nodes0 && !/backtesting /.test($("sideHead").textContent);
     const inflight = $("side").classList.contains("recomputing");
-    const named = /computing .*Largest market cap.*still .*EMA trend/.test(busy);            // names what is computing AND whose numbers still show
+    const named = /computing .*still .*Net-flow follow/.test(busy);                           // names what is computing AND whose numbers still show
     const p1 = pos();
     const ok1 = await until(settled, 90000);
     const p2 = pos();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+    activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas;
     if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; }
     paint();
     const still = same(p0, p1) && same(p1, p2);
@@ -676,7 +680,7 @@
   await step("a dock rebuild keeps every panel's scroll", async () => {
     const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight; let before = 0, after = 0, rebuilt = false, rows = 0;
     if (!panelOpen) { click($("dockStrat")); }
-    $("strategy").value = "emaTrend"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
+    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
     _panelList = "ledger"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
     await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
     rows = document.querySelectorAll("#tradesList .trow").length;
@@ -699,7 +703,7 @@
     exitSectors(); selectedTicker = stocks.length ? stocks[0].t : "SPY"; _dockOpen.chart = true; paint();
     const pinned = selectedTicker;
     if (!panelOpen) { click($("dockStrat")); paint(); }
-    $("strategy").value = "topcap"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
+    $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const kept = selectedTicker === pinned;
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     selectedTicker = wasTk; _stockKey = ""; paint();
