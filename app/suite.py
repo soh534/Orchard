@@ -5,8 +5,13 @@ no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/s
 own record is read back: one line per step, the exit code the verdict.
 
   python app/suite.py                      the laptop's check before a push (state under .local/verify, the machine's price data)
-  python app/suite.py --port 8795          the gate's run on the trader machine (the supervisor sets ORCHARD_LOCAL to the live data and
-                                           ORCHARD_STATE to the worktree's own; the minute store locks its writes across processes)
+  python app/suite.py --port 8805          the gate's run on the trader machine, on the gate's own port (the supervisor sets ORCHARD_LOCAL
+                                           to the live data and ORCHARD_STATE to the worktree's own; the minute store locks its writes across
+                                           processes)
+THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): it refuses to run when its port (or the compute children's,
+N+1 and N+2) already answers - a server already there would answer the readiness check in its place and then be killed by the new
+one's start (serve._free_port), the page landing in the gap; worse, a page served by it would test other code. Run: python app/suite.py
+--selftest
 Before the browser, the runner WARMS the minute months of the names the suite's chart is likely to pick (the largest full-history
 names and SPY, the last seven months): a cold multi-month fetch inside a 30-second step was a red gate on a fresh machine.
   options: --port N (default 8795; the server's compute children take N+1 and N+2)  --keep (leave the server up afterwards)
@@ -38,6 +43,22 @@ def known_prefixes():
 
 def is_known(name, prefixes):
     return any(name.startswith(p) for p in prefixes)
+
+
+def port_taken(port):
+    """Whether anything answers on the port (127.0.0.1)."""
+    import socket
+    s = socket.socket()
+    s.settimeout(1.0)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
+def busy_ports(port):
+    """The suite's ports already in use: the server's and its compute children's (N+1, N+2)."""
+    return [p for p in (port, port + 1, port + 2) if port_taken(p)]
 
 
 def wait_up(port, secs=180):
@@ -84,6 +105,10 @@ def polygon_key_from_live(log=print):
 
 
 def run(port=8795, keep=False, timeout=1500, log=print):
+    busy = busy_ports(port)
+    if busy:
+        log("FAIL port %s already answers - the suite tests only the server it starts: stop what holds it or give another --port" % ", ".join(map(str, busy)))
+        return False
     polygon_key_from_live(log)
     env = dict(os.environ)
     warm(log)
@@ -145,8 +170,30 @@ def run(port=8795, keep=False, timeout=1500, log=print):
         slog.close()
 
 
+def _selftest():
+    """A port held by another listener: the suite refuses before starting anything (no warm-up, no server); a free port is free."""
+    import socket
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    held.listen(16)                                       # room for every probe (a backlog of one is filled by the first)
+    p = held.getsockname()[1]
+    lines = []
+    try:
+        refused = run(port=p, log=lines.append) is False and len(lines) == 1 and lines[0].startswith("FAIL port %d" % p)
+        taken = port_taken(p)
+    finally:
+        held.close()
+    free = not port_taken(p)
+    ok = refused and taken and free
+    print(("PASS " if ok else "FAIL ") + "a port another listener holds: the suite refuses before starting anything, naming the port; once released it is free", lines)
+    print("RESULT:", "ALL PASS" if ok else "1 FAIL")
+    return ok
+
+
 if __name__ == "__main__":
     a = sys.argv
+    if "--selftest" in a:
+        sys.exit(0 if _selftest() else 1)
     port = int(a[a.index("--port") + 1]) if "--port" in a else 8795
     tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else 1500
     sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo) else 1)
