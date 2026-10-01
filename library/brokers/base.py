@@ -15,6 +15,12 @@ Verify, don't assume (the Garden rule): the trader reconciles its ledger against
 a disagreement."""
 
 
+class NotAcceptedYet(Exception):
+    """The broker does not take this order at this moment but will shortly - IBKR answers next-open orders sent in the minutes just
+    after the close with "Exchange is closed" and takes the same orders a few minutes later (2026-09-28..30: refused at 16:03-16:04
+    ET, taken at 16:06-16:08). Not a failure: the orders stand in the book's ledger and the reconcile places them again next round."""
+
+
 class Broker:
     mode = "base"
 

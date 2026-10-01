@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from brokers.base import Broker
+from brokers.base import Broker, NotAcceptedYet
 from brokers import session as S
 from books import Fill, Order
 import books as B
@@ -208,6 +208,12 @@ class Ibkr(Broker):
         c = self.client()
         tickers = sorted({od.ticker for od in orders})
         self.cancel(tickers)                                     # the set placed last is gone; the new set is the whole truth
+        try:
+            self._place_each(c, t, tickers, orders)
+        finally:
+            self._save()                                         # what IBKR took before a refusal is remembered
+
+    def _place_each(self, c, t, tickers, orders):
         for tk in tickers:
             reqs = [r for od in orders if od.ticker == tk for r in self._requests(od)]
             tops = [r for r in reqs if r.parent_id is None and r.side == "SELL" and r.order_type == "STP"]   # A HELD POSITION'S EXITS, one cancelling the other; a resize at the open is not of the group (2026-09-29: its fill must not cancel the exits)
@@ -218,7 +224,6 @@ class Ibkr(Broker):
                 oid = row.get("order_id") or row.get("orderId"); lo = row.get("local_order_id") or row.get("localOrderId")
                 if oid:
                     self.mem["orders"][str(lo or oid)] = {"id": str(oid), "ticker": tk, "t": t}
-        self._save()
 
     def _submit(self, c, reqs):
         """POST the orders, answer IBKR's questions one by one - a known question yes, an unknown one raises - and return the
@@ -226,11 +231,14 @@ class Ibkr(Broker):
         question instantly ("reply id not found", seen 2026-09-25 on the paper account); half a second between them and it takes it."""
         from ibind.client.ibkr_utils import parse_order_request, find_answer
         if hasattr(c, "place_order") and not hasattr(c, "post"):                  # the rig's fake client speaks place_order only
-            return c.place_order(reqs, _answers(), self.account).data or []
+            res = c.place_order(reqs, _answers(), self.account).data
+            if isinstance(res, dict) and "error" in res:
+                raise refusal(res["error"], reqs)
+            return res or []
         res = c.post("iserver/account/%s/orders" % self.account, params={"orders": [parse_order_request(r) for r in reqs]}).data
         for _ in range(8):
             if isinstance(res, dict) and "error" in res:
-                raise RuntimeError("IBKR refused the order: %s" % res["error"])
+                raise refusal(res["error"], reqs)
             if not (isinstance(res, list) and res and "message" in res[0]):
                 return res if isinstance(res, list) else [res]
             q = " ".join(res[0]["message"]).strip().replace(chr(10), " ")
@@ -458,6 +466,15 @@ class Ibkr(Broker):
         return out
 
 
+def refusal(err, reqs):
+    """IBKR's refusal of a batch, as the trader must read it: "Exchange is closed" on a batch holding a next-open order (MKT OPG) is
+    NOT ACCEPTED YET - IBKR takes the same order a few minutes after the close (base.NotAcceptedYet); any other refusal, that answer
+    to a same-day market order included, is a refusal."""
+    if "exchange is closed" in str(err).lower() and any(getattr(r, "tif", None) == "OPG" for r in reqs):
+        return NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): %s" % str(err).strip())
+    return RuntimeError("IBKR refused the order: %s" % err)
+
+
 class _FakeClient:
     """A recorded IBKR for the rig: answers with the shapes the Web API gives, remembers what was placed."""
     def __init__(self):
@@ -601,6 +618,21 @@ def _selftest():
     fake.orders_rows = [{"orderId": 9, "order_ref": "b_AMAT_20260928_reentry_c0_trail", "ticker": "AMAT", "side": "SELL", "orderType": "Stop", "price": "", "stop_price": "472.40", "totalSize": "4", "remainingQuantity": "4", "filledQuantity": "0", "status": "PreSubmitted", "parentId": 8}]
     rs = b.resting()
     chk("a child stop after its parent filled: the Web API leaves price empty and puts the trigger in stop_price - resting() reads it there (the reconcile saw no level and could not move AMAT's stop from 472.40 to 498.33)", len(rs) == 1 and rs[0].level == 472.4 and rs[0].coid == "b_AMAT_20260928_reentry_c0_trail", str([(o.coid, o.level) for o in rs]))
+    # NOT ACCEPTED YET (2026-10-02, the 2026-09-30 halt): IBKR answers next-open orders sent just after the close with "Exchange is closed"
+    class _Closed(_FakeClient):
+        def place_order(self, reqs, answers, account_id=None): return self._R({"error": "SELL 4 TER NASDAQ.NMS\nExchange is closed."})
+    bc = Ibkr(config="paper.json", client=_Closed(), store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json")
+    bc.client()
+    got = []
+    for od in (Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=191, why="follow", coid="x_SPHB_20260930_follow"),
+               Order(ticker="SPHB", side="SELL", type="MKT", level=None, qty=191, why="flatten", coid="x_SPHB_20260930_flatten")):
+        try:
+            bc.place("2026-09-30", [od])
+            got.append(None)
+        except Exception as ex:
+            got.append((type(ex).__name__, str(ex)[:60]))
+    chk("\"Exchange is closed\" on a next-open order (MKT OPG) is NOT ACCEPTED YET - the reconcile places it again; on a same-day market order it is a refusal (the book halts)",
+        got[0] is not None and got[0][0] == "NotAcceptedYet" and got[1] is not None and got[1][0] == "RuntimeError" and got[1][1].startswith("IBKR refused the order"), str(got))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

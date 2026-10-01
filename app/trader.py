@@ -42,6 +42,7 @@ import readers as _rd
 import account as A
 import reconcile as R
 from brokers.sim import Sim
+from brokers.base import NotAcceptedYet
 from brokers import session as SESSION
 import picks
 
@@ -288,13 +289,16 @@ def cycle(book, t, broker, bars_of, root, names_of=None, log=say, others=None):
     L.append(root, book.name, {"t": t, "kind": "orders", "from": t, "orders": [B.to_dict(o) for o in orders]})
     try:
         broker.place(t, orders)
+    except NotAcceptedYet as ex:                                  # NOT YET, NOT A FAILURE (2026-10-02, the 2026-09-30 halt): the orders stand in the ledger; the reconcile places them again next round
+        log("[%s %s] %s - the orders stand in the ledger; the reconcile places them again next round" % (book.name, t, ex))
     except Exception as ex:                                       # A BROKER FAILURE HALTS THE BOOK, NOT THE TRADER (the first night: the exception killed the process; the book shows the reason, resumes from the pane)
         L.append(root, book.name, {"t": t, "kind": "halt", "reason": "broker: %s" % str(ex)[:400]})
         L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
         log("[%s %s] HALT: broker: %s" % (book.name, t, ex))
         return "halted"
-    for o in orders:
-        log("[%s %s] rests %s %s %d %s @ %s%s" % (book.name, t, o.why, o.side, o.qty, o.ticker, ("%.4f" % o.level) if o.level is not None else "open", (" trail %.3f%%" % (100 * o.pct)) if o.pct else ""))
+    else:
+        for o in orders:
+            log("[%s %s] rests %s %s %d %s @ %s%s" % (book.name, t, o.why, o.side, o.qty, o.ticker, ("%.4f" % o.level) if o.level is not None else "open", (" trail %.3f%%" % (100 * o.pct)) if o.pct else ""))
     # 7. done
     L.append(root, book.name, {"t": t, "kind": "done"})
     L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
@@ -558,8 +562,13 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset()):
     name_of = {r["coid"]: r["ticker"] for r in rows}
     redo = sorted({name_of[c] for c in d["missing"] + d["drifted"]})   # THE NAME FROM THE ROW (2026-09-29): a parse of the client id read a book name's second word (sphb_paper -> "paper"), so no set was ever placed again for a book named with an underscore
     if redo:
-        broker.place(t, replaceable(intent, redo, filled, held, judged, fills=fill_px))   # the name's whole set again: the set placed last is the whole truth
-        deed["replaced"] = redo; deed["missing"] = d["missing"]; deed["drifted"] = d["drifted"]
+        try:
+            broker.place(t, replaceable(intent, redo, filled, held, judged, fills=fill_px))   # the name's whole set again: the set placed last is the whole truth
+            deed["replaced"] = redo
+        except NotAcceptedYet as ex:                              # still the minutes after the close: the next round places them
+            log("[%s %s] %s - %s placed again next round" % (book.name, t, ex, ", ".join(redo)))
+            deed["waiting"] = redo
+        deed["missing"] = d["missing"]; deed["drifted"] = d["drifted"]
     if deed:
         L.append(root, book.name, {"t": t, "kind": "sync", **deed})
         log("[%s %s] sync: %s" % (book.name, t, json.dumps(deed)))
@@ -825,6 +834,20 @@ def _selftest():
     recs4 = L.read(root4, "t1"); halt4 = [r for r in recs4 if r["kind"] == "halt"]
     chk("a broker failure halts the book, not the trader: the cycle returns halted, a halt record carries the broker's reason after the orders record, and the state reads halted",
         r4 == "halted" and len(halt4) == 1 and halt4[0]["reason"].startswith("broker: IBKR refused") and recs4[-1]["kind"] == "halt" and recs4[-2]["kind"] == "orders" and L.load_state(root4, "t1", 100000).status == "halted", str(recs4[-3:]))
+    root5 = tempfile.mkdtemp(prefix="orchard-trader5-"); brokers5 = {}
+    for t in [b["date"] for b in tape[40:by_date[td]]]:
+        cycle(book, t, make_broker(book, brokers5, root5), bars_of, root5, log=quiet)
+    class _NotYet:
+        def __init__(self, inner): self.inner = inner
+        def __getattr__(self, k): return getattr(self.inner, k)
+        def place(self, t, orders): raise NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): Exchange is closed.")
+    said5 = []
+    r5 = cycle(book, td, _NotYet(brokers5[book.name]), bars_of, root5, log=said5.append)
+    recs5_ = L.read(root5, "t1")
+    chk("NOT ACCEPTED YET is not a failure (the 2026-09-30 halt): the cycle completes, no halt record, the orders stand in the ledger for the reconcile, and it is said",
+        r5 != "halted" and not [r for r in recs5_ if r["kind"] == "halt"] and recs5_[-1]["kind"] == "done" and any(r["kind"] == "orders" and r["from"] == td for r in recs5_)
+        and L.load_state(root5, "t1", 100000).status == "running" and any("places them again next round" in m for m in said5), str((r5, [r["kind"] for r in recs5_[-3:]])))
+    shutil.rmtree(root5, ignore_errors=True)
     # one client id per submission: the book resumed and the same date retried with the working broker - the second attempt's ids carry a2 in the date field, the first attempt's the plain date
     (Path(root4) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "resume"}) + "\n", encoding="utf-8")
     act_commands([book], brokers4, root4, td, log=quiet, bars_of=bars_of)
@@ -991,6 +1014,17 @@ def _selftest():
     rr3 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
     chk("a buy that vanished without a fill: the name's whole set is placed again (the parent with its children), the deed recorded, and the next round finds it resting",
         fb.placed and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and any(o.coid == "rc_HOOD_20260925_reentry_c1_swingend" for o in fb.live) and rr3.get("rc:sync") == "synced" and "rc:sync" not in intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append), str(fb.placed) + str(rr3))
+    fb.live = [o for o in fb.live if not o.coid.startswith("rc_HOOD")]
+    real_place = fb.place
+    fb.place = lambda t, orders: (_ for _ in ()).throw(NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): Exchange is closed."))
+    rr3w = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    st3w = L.replay("rc", 100000, L.read(rootR, "rc"))
+    waits = [r for r in L.read(rootR, "rc") if r["kind"] == "sync" and r.get("waiting")]
+    fb.place = real_place
+    rr3p = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
+    chk("the reconcile's set placed again but NOT ACCEPTED YET: the book keeps running, the deed says waiting; the next round places it",
+        st3w.status == "running" and waits and waits[-1]["waiting"] == ["HOOD"] and fb.placed[-1][1] == ["rc_HOOD_20260925_reentry"] and rr3p.get("rc:sync") == "synced"
+        and any(o.coid == "rc_HOOD_20260925_reentry" for o in fb.live), str((rr3w, rr3p, waits[-1:] if waits else None)))
     fb.pos = {"SPHB": 657, "KLAC": 5}
     rr4 = intraday([br], {}, rootR, t="2026-09-28", broker_of=lambda bk: fb, log=saidR.append)
     st4 = L.replay("rc", 100000, L.read(rootR, "rc"))
