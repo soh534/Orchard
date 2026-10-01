@@ -60,10 +60,12 @@ class AtrUnit:
 
 
 class WiggleUnit:
-    """The median of true range / close over the whole history so far, once `min_n` bars are in; a missing bar carries the unit."""
+    """The median of true range / close over the whole history so far, once `min_n` bars are in - or, with a `window` N, over the last N
+    candles, none until N are in; a missing bar carries the unit. swings.wiggle_pct, one candle at a time."""
 
-    def __init__(self, min_n=20):
-        self.min_n, self.trs, self.prev, self.value = min_n, [], None, None
+    def __init__(self, min_n=20, window=None):
+        from collections import deque
+        self.min_n, self.window, self.trs, self.last, self.prev, self.value = min_n, window, [], deque(), None, None
 
     def update(self, h, l, c):
         h = c if h is None else h
@@ -72,8 +74,13 @@ class WiggleUnit:
             return self.value
         tr = (max(h, self.prev) - min(l, self.prev)) if self.prev is not None else h - l
         self.prev = c
-        bisect.insort(self.trs, tr / c)
-        if len(self.trs) >= self.min_n:
+        x = tr / c
+        bisect.insort(self.trs, x)
+        if self.window:
+            self.last.append(x)
+            if len(self.last) > self.window:
+                del self.trs[bisect.bisect_left(self.trs, self.last.popleft())]
+        if (len(self.trs) >= self.window) if self.window else (len(self.trs) >= self.min_n):
             m = len(self.trs) // 2
             self.value = self.trs[m] if len(self.trs) % 2 else (self.trs[m - 1] + self.trs[m]) / 2
         return self.value
@@ -194,6 +201,14 @@ def _selftest():
             ok_wig = ok_wig and same(uw.update(*_hlc(b)), full_w[i])
     chk("the ATR unit bar by bar equals swings.trail_atr_pct at every bar of six tapes, missing bars included", ok_atr)
     chk("the wiggle unit bar by bar equals swings.wiggle_pct at every bar of six tapes, missing bars carried", ok_wig)
+    ok_ww = True
+    for t in tapes:
+        H = [b["h"] for b in t]; L = [b["l"] for b in t]; C = [b["c"] for b in t]
+        for w in (5, 63, 252):
+            full_ww = _sw.wiggle_pct(H, L, C, window=w)
+            uww = WiggleUnit(window=w)
+            ok_ww = ok_ww and all(same(uww.update(*_hlc(b)), full_ww[i]) for i, b in enumerate(t)) and full_ww[w - 2] is None and full_ww[w + 5] is not None
+    chk("THE WINDOWED WIGGLE bar by bar equals swings.wiggle_pct(window) at every bar of six tapes for windows 5, 63, 252 - none before N candles", ok_ww)
     ok_z = True; n_piv = 0; first_bad = None
     for ti, t in enumerate(tapes):
         H = [b["h"] for b in t]; L = [b["l"] for b in t]; C = [b["c"] for b in t]

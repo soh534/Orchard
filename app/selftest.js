@@ -1947,7 +1947,7 @@
       $("indAdd").click();
       const ds = activeInds.slice(n0).filter(x => x.key === "swturn"), d = ds[0], d2 = ds[1];
       const spec = d ? indSpec(d, 0, 10) : "", spec2 = d2 ? indSpec(d2, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, rects = (r.rects || {})[spec] || [], m2 = (r.meta || {})[spec2] || {};
       ok = inputShown && closesFixed && freed && waits && refused && noCloseExit && noIbkr && flagshipClear && asks && refused2
         && spec === "swturnwigtrailwig:2,0.5b~xresting/resting/trailing/hit" && /resting buy \u00b7 exits resting \u00b7 IBKR trailing stop \u00b7 unclear minute: stop hit/.test(indLabel(d))
@@ -1983,7 +1983,7 @@
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
       const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {}, f = followsTurns((r.rects || {})[spec] || [], (r.marks || {})[specW] || []);
       ok = offered && fixed && spec === "swturnvwwig:2b~xnext_open/next_open" && specW === "swingsvwwig:2b" && /on VWAP/.test(indLabel(d)) && /on VWAP/.test(indLabel(sw))
         && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok;
@@ -2014,6 +2014,45 @@
     log(ok, VIEW_STEP, note);
   });
 
+  const WIN_STEP = "the wiggle's window: the window box exists only with a wiggle unit (the turn size's and the stop's, each its own), its number only while checked; a strategy with a 63-candle turn size and a 20-candle trailing stop composes wig63 / trailwig20, says 2x wiggle(63) and trailing 0.5x wiggle(20), brings swings at the same window; the server draws both with the same turn size";
+  await step(WIN_STEP, async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    const was = ["indInput", "indEntry", "indExit", "indUnclear", "indStopForm", "indStop", "indStopUnit", "indStopK", "indWin", "indStopWin"].map(id => [id, $(id).value]), reWas = $("indReenter").checked, wOn = $("indWinOn").checked, swOn = $("indStopWinOn").checked;
+    const vis = id => $(id).style.display !== "none";
+    let ok = false, note = "";
+    try {
+      $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change"));
+      $("indReenter").checked = false; $("indWinOn").checked = false; $("indStopWinOn").checked = false;
+      $("indUnit").value = "atr"; $("indUnit").dispatchEvent(new Event("change"));
+      const hiddenAtr = !vis("indWinLbl");
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change"));
+      const shownWig = vis("indWinLbl") && !vis("indWin");
+      $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change"));
+      const numShown = vis("indWin");
+      $("indWin").value = "63"; $("indPeriod").value = "2";
+      $("indStop").value = "trail"; $("indStop").dispatchEvent(new Event("change"));
+      $("indStopUnit").value = "atr"; $("indStopUnit").dispatchEvent(new Event("change"));
+      const stopHiddenAtr = !vis("indStopWinLbl");
+      $("indStopUnit").value = "wig"; $("indStopUnit").dispatchEvent(new Event("change"));
+      $("indStopWinOn").checked = true; $("indStopWinOn").dispatchEvent(new Event("change"));
+      const stopShown = vis("indStopWinLbl") && vis("indStopWin");
+      $("indStopWin").value = "20"; $("indStopK").value = "0.5";
+      await stExec();
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
+      const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2024-06-03&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {};
+      ok = hiddenAtr && shownWig && numShown && stopHiddenAtr && stopShown && spec === "swturnwig63trailwig20:2,0.5b~xnext_open/resting/replaced" && specW === "swingswig63:2b"
+        && /2\u00d7wiggle\(63\)/.test(indLabel(d)) && /trailing 0\.5\u00d7wiggle\(20\)/.test(indLabel(d)) && /2\u00d7wiggle\(63\)/.test(indLabel(sw))
+        && m.engine === true && !m.error && !mw.error && m.thrLast != null && m.thrLast === mw.thrLast;
+      note = "hidden under ATR=" + hiddenAtr + " shown under wiggle=" + shownWig + " number when checked=" + numShown + " stop: hidden under ATR=" + stopHiddenAtr + " shown=" + stopShown
+        + " · specs " + spec + " / " + specW + " · labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' · turn size " + m.thrLast + " = " + mw.thrLast + " errors " + m.error + "/" + mw.error;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).value = v; }); $("indReenter").checked = reWas; $("indWinOn").checked = wOn; $("indStopWinOn").checked = swOn; $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, WIN_STEP, note);
+  });
+
   const CUT_STEP = "one candle definition: the chart's hour candles are cut from the open (09:30-10:30 ... 15:30-16:00, each carrying its start and end); on them a strategy's trades sit one bar after the turns of the swings it reads - on the closes and on the VWAP - with the same turn size";
   await step(CUT_STEP, async () => {
     let ok = false, note = "";
@@ -2024,7 +2063,7 @@
       const cut = cs.length === 14 && wallHM(cs[0].t) === "09:30" && wallHM(cs[0].tEnd) === "10:30" && wallHM(cs[6].t) === "15:30" && wallHM(cs[6].tEnd) === "16:00";
       const res = [];
       for (const [S, W] of [["swturnclwig:2b~xnext_open/next_open", "swingsclwig:2b"], ["swturnvwwig:2b~xnext_open/next_open", "swingsvwwig:2b"]]) {
-        const r = await fetch("/indicators?ticker=NVDA&res=1h&start=2026-08-03&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
+        const r = await fetch("/indicators?ticker=NVDA&res=1h&start=2026-08-03&end=2026-09-30&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
         const m = (r.meta || {})[S] || {}, mw = (r.meta || {})[W] || {}, f = followsTurns((r.rects || {})[S] || [], (r.marks || {})[W] || []);
         res.push({ S, ok: !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok, n: f.n, thr: [m.thrLast, mw.thrLast], err: m.error || mw.error });
       }

@@ -992,7 +992,7 @@ REGISTRY = {
     "streak": (lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0), "bar", None),   # streak:n,tol,net
     "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
 }
-_SPEC = re.compile(r"^([a-z]+):([0-9.,]*)([bd])$")   # params may be empty (vwap:b) or decimal (swingsatr:2.5b)
+_SPEC = re.compile(r"^([a-z][a-z0-9]*):([0-9.,]*)([bd])$")   # params may be empty (rvwap:b) or decimal (swingsatr:2.5b); a name may carry digits after its first letter (a wiggle window: swingswig63:2b)
 
 
 RATIO_SEP = "~/~"

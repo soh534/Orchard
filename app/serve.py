@@ -927,7 +927,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import re as _re
             import derivations
             q = parse_qs(urlparse(self.path).query)
-            specs = [s for s in _re.split(r",(?=[a-z]+:)", (q.get("ind") or [""])[0]) if s.strip()]   # macd:12,26,9b holds commas — split only on commas that start a new name:params token
+            specs = [s for s in _re.split(r",(?=[a-z][a-z0-9]*:)", (q.get("ind") or [""])[0]) if s.strip()]   # a name may carry digits after its first letter (indicators._SPEC: swingswig63:2b); macd:12,26,9b holds commas — split only on commas that start a new name:params token
             tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
             res = (q.get("res") or ["1D"])[0]
             a = (q.get("start") or [None])[0]

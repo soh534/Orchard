@@ -107,7 +107,8 @@ class Swing(S.Strategy):
         self._cal = None
         self._iday = None
         self._icount = 0
-        self._units = {u: (SW.AtrUnit() if u == "atr" else SW.WiggleUnit()) for u in {self.q["sunit"], self.q["stunit"]} if u in ("atr", "wig")}
+        self._units = {(u, w): (SW.AtrUnit() if u == "atr" else SW.WiggleUnit(window=w)) for u, w in {(self.q["sunit"], self.q["swin"]), (self.q["stunit"], self.q["stwin"])}
+                       if u in ("atr", "wig")}
         self._zz = SW.ZigZag()
         self._t_prev = None if self.q["sunit"] else self.k / 100.0
         self._khi = self._klo = None                              # the last confirmed high / low: its index in the zigzag's pivots
@@ -164,12 +165,12 @@ class Swing(S.Strategy):
             if not self.brk:
                 ev = (-1, _fill_down(o, v["lvl"])) if v["hi"] else (1, _fill_up(o, v["lvl"]))
         uv = {u: x.update(rh, rl, rc) for u, x in self._units.items()}
-        su, tu = self.q["sunit"], self.q["stunit"]
-        thr = (uv[su] * self.k if uv[su] is not None else None) if su else self.k / 100.0
+        su, tu = (self.q["sunit"], self.q["swin"]), (self.q["stunit"], self.q["stwin"])
+        thr = (uv[su] * self.k if uv[su] is not None else None) if su[0] else self.k / 100.0
         self._t_prev = thr
         dist = None
         if self.stop in ("trail", "fixed"):
-            dist = (uv[tu] * self.k2 if uv[tu] is not None else None) if tu in ("atr", "wig") else self.k2 / 100.0
+            dist = (uv[tu] * self.k2 if uv[tu] is not None else None) if tu[0] in ("atr", "wig") else self.k2 / 100.0
         leg = 0 if not piv else (-1 if piv[-1]["hi"] else 1)
         return {"i": i, "date": c.get("date"), "t": c.get("t"), "t_end": c.get("t_end"), "t_close": c.get("t_close", c.get("t_end")), "o": o, "h": h,
                 "l": l, "c": cl, "ev": ev, "thr": thr, "dist": dist, "run": self._zz.run, "leg": leg, "ph": self._zz.ph, "pl": self._zz.pl}
@@ -591,7 +592,7 @@ def _selftest():
         raw, rfills = _sw.break_events(sw, cl, opens, H, L) if brk else _sw.turn_events(sw, cl, opens)
         st = q["stop"] or None
         k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
-        su = _sw.yardstick(q["stunit"], Hr, Lr, cl) if q["stunit"] in ("atr", "wig") else None
+        su = _sw.yardstick(q["stunit"], Hr, Lr, cl, q["stwin"]) if q["stunit"] in ("atr", "wig") else None
         dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
         return _pos.walk(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L, rule_fills=rfills, side=sd, highs=H, gated=set(),
                          reenter=q["re"], real=None, small_leg=None, after_loss=False, events_break=brk, refused=[], memo=False, memo_ref=[], thr=thr)
@@ -608,7 +609,8 @@ def _selftest():
 
     # 1. THE CHART'S FOLD, REPRODUCED: the chart's reading, each day one minute equal to its daily candle
     SPECS = [("swturnwigtrailwigre", [2, 2]), ("swturnatrfixedatrre", [2, 1.5]), ("swturnswingre", [8]), ("swturntime", [6, 8]),
-             ("swbreakwigtrailwigre", [2, 2]), ("swturnbothwigtrailwig", [2, 2]), ("swturnshortatrfixedatr", [2, 2]), ("swbreakshortwigswing", [2])]
+             ("swbreakwigtrailwigre", [2, 2]), ("swturnbothwigtrailwig", [2, 2]), ("swturnshortatrfixedatr", [2, 2]), ("swbreakshortwigswing", [2]),
+             ("swturnwig30trailwig10re", [2, 1.5])]
     n_eq = n_runs = n_fills = n_time = 0
     other = []
     for spec, ps in SPECS:
@@ -630,7 +632,7 @@ def _selftest():
                     n_eq += 1
                 else:
                     other.append((spec, seed, e["side"]))
-    chk("THE CHART'S FOLD REPRODUCED (next-open buy, exits resting, the stop replaced at each close; a day read as one minute): 8 variants x 4 tapes, fills, position, stop and waiting entry per session - equal in %d of %d runs (%d fills); every other difference is the fold's time-stop fault (%d exits)" % (n_eq, n_runs, n_fills, n_time),
+    chk("THE CHART'S FOLD REPRODUCED (next-open buy, exits resting, the stop replaced at each close; a day read as one minute): 9 variants x 4 tapes (one with windowed wiggles), fills, position, stop and waiting entry per session - equal in %d of %d runs (%d fills); every other difference is the fold's time-stop fault (%d exits)" % (n_eq, n_runs, n_fills, n_time),
         n_eq == n_runs and not other and n_fills > 2000, str(other[:3]))
 
     # 2. RESTING BUYS BY HAND: a 10 % swing turn, a fixed 5 % stop, re-entry (swturnfixedpctre 10 5)
