@@ -1,10 +1,12 @@
 """THE CHART'S STRATEGIES FROM THE ENGINE (2026-10-01, step 3): what a swing strategy chip draws on the price chart is the engine's run of
-that strategy - its entry, exits, stop and unclear minute stated in its spec (`~x<entry>/<exit>/<stop>/<unclear>`, execution.py), the orders
+that strategy - its entry, exits, and where they apply the trailing stop's form and the unclear minute, stated in its spec
+(`~x<entry>/<exit>[/<form>][/<unclear>]`, execution.py: a strategy states only the choices that apply to it), the orders
 filled by the matcher on real minutes, the swings read only through the door. The chart shows the run AS OF THE VISIBLE END (the 2026-09-12
 law): the engine is causal (proven: the full and the cut run agree up to the cut), so the run as of any bar IS the full run's beginning -
 one run per chart, cut at the visible bar, never a second computation.
 
-  split_execution(spec)   'swturnwig:2b~xresting/resting/trailing/hit' -> ('swturnwig:2b', Execution); no suffix -> (spec, None)
+  split_execution(spec)   'swturnwigtrailwig:2,1b~xresting/resting/trailing/hit' -> ('swturnwigtrailwig:2,1b', Execution checked against the
+                          strategy's own facts: its stop trails, its swings read the closes); no suffix -> (spec, None)
   text(execution)         the suffix
   chart(ticker, name, ps, execution, cands, res, i1)  -> {cols, marks, vlines, rects, meta} in the chart's bar space, like every chip
 
@@ -26,15 +28,14 @@ _CACHE_MAX = 32
 def split_execution(spec):
     if SUFFIX not in spec:
         return spec, None
+    import indicators as I
     base, _, tail = spec.rpartition(SUFFIX)
-    parts = tail.split("/")
-    if len(parts) != 4:
-        raise ValueError("a strategy's execution is entry/exit/stop/unclear, got %r" % tail)
-    return base, E.Execution(*parts).check()
+    q = _rd.parse(I.parse_spec(base)[0])
+    return base, E.parse(tail).check(trail=q["stop"] == "trail", closes=q["basis"] == "cl")
 
 
 def text(ex):
-    return "%s%s/%s/%s/%s" % (SUFFIX, ex.entry, ex.exit, ex.stop, ex.unclear)
+    return SUFFIX + ex.text()
 
 
 UNIT_WORDS = {"atr": "\u00d7ATR", "wig": "\u00d7wiggle", "": "%", "pct": "%"}
@@ -42,7 +43,7 @@ UNIT_WORDS = {"atr": "\u00d7ATR", "wig": "\u00d7wiggle", "": "%", "pct": "%"}
 
 def describe(spec):
     """A strategy's spec in words, as the chart's label says it: 'swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7
-    buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision \u00b7 unclear minute: stop assumed hit'."""
+    buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision' - the execution's words only where stated."""
     import indicators as I
     base, ex = split_execution(spec)
     name, ps, _u = I.parse_spec(base)
@@ -66,7 +67,7 @@ def describe(spec):
     if ex is None:
         parts.append("no execution stated")
     else:
-        parts += [E.WORDS[("entry", ex.entry)], E.WORDS[("exit", ex.exit)]] + ([E.WORDS[("stop", ex.stop)]] if st == "trail" else []) + [E.WORDS[("unclear", ex.unclear)]]
+        parts += ex.words()
     return " \u00b7 ".join(parts)
 
 
@@ -221,20 +222,24 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
 
     cal = TL.Calendar.xnys()
-    b, ex = split_execution("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced/hit")
-    chk("the spec carries its execution: split and written back", b == "swturnwigtrailwigre:2,0.5b" and (ex.entry, ex.exit, ex.stop, ex.unclear) == ("next_open", "resting", "replaced", "hit")
-        and text(ex) == "~xnext_open/resting/replaced/hit" and split_execution("swturnwig:2b") == ("swturnwig:2b", None))
+    b, ex = split_execution("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced")
+    b2, ex2_ = split_execution("swturnwigfixedwig:2,1b~xresting/resting/hit")
+    chk("the spec carries its execution, only what applies: split and written back (the books' flagship: no unclear minute; a fixed stop: no form)",
+        b == "swturnwigtrailwigre:2,0.5b" and (ex.entry, ex.exit, ex.stop, ex.unclear) == ("next_open", "resting", "replaced", None) and text(ex) == "~xnext_open/resting/replaced"
+        and (ex2_.stop, ex2_.unclear) == (None, "hit") and text(ex2_) == "~xresting/resting/hit" and split_execution("swturnwig:2b") == ("swturnwig:2b", None))
     bad = []
-    for sfx in ("~xnext_open/at_close/replaced/hit", "~xresting/next_open/trailing/hit", "~xresting/resting/replaced"):
+    for spec_ in ("swturnwig:2b~xnext_open/at_close", "swturnwigtrailwig:2,1b~xresting/next_open/trailing", "swturnwig:2b~xresting/resting",
+                  "swturnwigtrailwig:2,1b~xnext_open/resting/replaced/hit", "swturnwig:2b~xnext_open/resting/replaced", "swturnwigtrailwig:2,1b~xnext_open/resting",
+                  "swturnclwig:2b~xnext_open/resting"):
         try:
-            split_execution("swturnwig:2b" + sfx)
+            split_execution(spec_)
             bad.append(False)
         except ValueError:
             bad.append(True)
-    chk("an execution that cannot be is refused in the spec", all(bad))
+    chk("an execution that cannot be is refused in the spec: two moments, IBKR's trail not resting, a missing or a needless unclear minute, a form on a stop that does not trail or none on one that does, the closes not at the next open", all(bad), str(bad))
     chk("a strategy's spec in words, as a book's row says it",
-        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced/hit") == "swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7 buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision \u00b7 unclear minute: stop assumed hit",
-        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced/hit"))
+        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced") == "swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7 buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision",
+        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced"))
     rng = random.Random(7)
     k0 = cal.index("2019-01-02")
     px, cands = 50.0, []
@@ -245,9 +250,8 @@ def _selftest():
     src = TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1}] for c in cands})
     same = 0
     specs = (("swturnwigtrailwigre", [2, 0.5]), ("swturnbothatrfixedatrre", [2, 1.5]), ("swbreakwigswing", [2]))
-    CHART = E.Execution("next_open", "resting", "replaced", "hit")
     for name, ps in specs:
-        eng = chart("T", name, ps, CHART, cands, "1D", None, source=src, cal=cal)
+        eng = chart("T", name, ps, E.Execution("next_open", "resting", "replaced" if _rd.parse(name)["stop"] == "trail" else None), cands, "1D", None, source=src, cal=cal)
         old = _rd.family(name, ps, cands)
         k_ = lambda r: ([(x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9), x["why"], x["side"]) for x in r["rects"]], r["cols"]["sig"],
                         [None if v is None else round(v, 9) for v in r["cols"].get("stop", [])], [None if v is None else round(v, 9) for v in r["cols"].get("wait", [])],

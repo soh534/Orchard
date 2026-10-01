@@ -1086,6 +1086,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
+        if self.path.startswith("/execution"):              # THE ADD ROW'S EXECUTION CHOICES (2026-10-01): the panel asks the one rule (library/execution.panel) which options a select offers, which are fixed, whether the trailing stop's form and the unclear minute exist - the browser keeps no copy
+            from urllib.parse import urlparse, parse_qs
+            import execution as _exe
+            q = parse_qs(urlparse(self.path).query)
+            g = lambda k: (q.get(k) or [""])[0]
+            try:
+                self._reply(json.dumps(_exe.panel(g("closes") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
         if self.path.startswith("/strategies"):
             import strategy as _eng
