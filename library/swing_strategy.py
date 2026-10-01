@@ -30,7 +30,6 @@ import sys
 
 import execution as E
 import matcher as M
-import polygon_minute as _pm
 import position as _pos
 import readers as _rd
 import simulate as S
@@ -134,12 +133,12 @@ class Swing(S.Strategy):
         o, h, l, cl = c["o"], c["h"], c["l"], c["c"]
         rh, rl, rc = h, l, cl                                     # the unit measures the real ranges - the real high, low and close - whatever the swings read
         if self.basis == "vw":
-            cl = c["vw"]
+            cl = c.get("vw")
         if self.closes:
             o = h = l = cl                                        # one price per candle: the close, or the VWAP
         ev = None
         piv = self._zz.piv
-        if self.brk and i > 0:                                    # a break: the first touch of a confirmed level not yet broken, as known at the previous close
+        if self.brk and i > 0 and h is not None:                  # a break: the first touch of a confirmed level not yet broken, as known at the previous close
             ku, kd = self._khi, self._klo
             up = piv[ku]["px"] if ku is not None else None
             dn = piv[kd]["px"] if kd is not None else None
@@ -179,26 +178,10 @@ class Swing(S.Strategy):
     def _today(self, now):
         return self._cal.dates[bisect.bisect_left(self._cal.opens, now) - 1]    # the last session whose open is before now
 
-    def _vwap(self, door, c):
-        """A daily, weekly or monthly candle's VWAP: its regular-session minutes, by the one reducer (polygon_minute.bucket_ohlc) - read
-        through the door once the candle has closed; its minutes missing = no data, the run stops naming the day."""
-        days = self._cal.dates[self._cal.index(c["date"]):self._cal.index(c.get("last", c["date"])) + 1]
-        rows = []
-        for d in days:
-            rows += list(door.candles(self.name, "1m", day=d))
-        got = _pm.bucket_ohlc(rows, lambda r: 0)
-        if not got or got[0]["vw"] is None:
-            raise TL.NoData("%s %s: no regular-session VWAP - no minute with a VWAP and volume" % (self.name, c["date"]))
-        return got[0]["vw"]
-
     def _new_candles(self, door):
         if not self.nmin:
-            out = [dict(c, t=self._cal.open(c["date"]), t_end=self._cal.close(c.get("last", c["date"]))) for c in self._feed.new()
-                   if self.since is None or c["date"] >= self.since]
-            if self.basis == "vw":
-                for c in out:
-                    c["vw"] = self._vwap(door, c)
-            return out
+            return [dict(c, t=self._cal.open(c["date"]), t_end=self._cal.close(c.get("last", c["date"]))) for c in self._feed.new()
+                    if self.since is None or c["date"] >= self.since]
         now, out = door.now(), []
         today = self._today(now)
         if self._iday is None:
@@ -211,10 +194,6 @@ class Swing(S.Strategy):
             start = self._icount if d == self._iday else 0
             out += [dict(b, date=d) for b in v[start:len(v)]]
             self._iday, self._icount = d, len(v)
-        if self.basis == "vw":
-            gone = next((b for b in out if b.get("vw") is None), None)
-            if gone is not None:
-                raise TL.NoData("%s %s: no regular-session VWAP for the candle at %s" % (self.name, gone["date"], TL.wall(gone["t"])))
         return out
 
     def _minutes(self, door, date, t0, t1):
@@ -227,9 +206,6 @@ class Swing(S.Strategy):
         seq = self._minutes(door, st["entry_date"], st["entry_t"], t_end)
         if not seq:
             raise TL.NoData("%s %s: no minutes after the fill to judge the exits" % (self.name, st["entry_date"]))
-        if self.basis == "vw":
-            v = _pm.bucket_ohlc(seq, lambda r: 0)[0]["vw"]       # the VWAP of the part after the fill (a buy at the open: the whole candle's)
-            return v, v, v
         if self.closes:
             return seq[-1]["c"], seq[-1]["c"], seq[-1]["c"]
         hs = [seq[0]["c"]] + [r["h"] for r in seq[1:]]
@@ -369,7 +345,8 @@ class Swing(S.Strategy):
         stop_col = el[1] if (el and el[0] == i) else st["start_lvl"]
         wait_col = st["wait_next"]
         h, l, c = bar["h"], bar["l"], bar["c"]
-        if st["inpos"]:
+        quiet = c is None                                         # NOTHING HAPPENED: a candle with no price to read (a VWAP candle with no trades) - no best, no entry, no exit judged
+        if st["inpos"] and not quiet:
             ext = h if sgn > 0 else l
             if st["entry_i"] == i and st["entry_how"] == "level":
                 ext = c                                           # a fill at a level: of its candle only the close is known to come after it
@@ -386,7 +363,7 @@ class Swing(S.Strategy):
         if st["rest"] is not None and (bar["leg"] != sgn or own):
             st["rest"] = None                                     # THE SWING'S DIRECTION: a re-entry rests only while the swing runs with the side; the side's own event takes over
         st["pending"] = None
-        if self.ex.entry == "next_open" and not st["inpos"] and st["entered_i"] != i:
+        if self.ex.entry == "next_open" and not st["inpos"] and st["entered_i"] != i and not quiet:
             pend = "entry" if own else None
             r0 = st["start_rest"]
             if pend is None and r0 is not None and ((bar["o"] >= r0 or h >= r0) if sgn > 0 else (bar["o"] <= r0 or l <= r0)):
@@ -398,7 +375,7 @@ class Swing(S.Strategy):
                 if pend != "re-entry":
                     st["rest"] = None
         if self.ex.exit == "next_open" and st["inpos"]:
-            why = self._reached(st, self._post_entry(st, bar, door, bar["t_end"]))
+            why = None if quiet else self._reached(st, self._post_entry(st, bar, door, bar["t_end"]))
             if why is None and self.stop == "time" and self.bars and (i + 1) - st["entry_i"] >= self.bars:
                 why = "time"
             st["exit_pending"] = why
@@ -837,12 +814,12 @@ def _selftest():
     srcv = TL.TapeSource({"T": dlyv}, mnsv)
     stv = Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open"))
     rv = S.run(stv, "T", srcv, cal)
-    vwd = [vwap(mnsv[("T", d_["date"])]) for d_ in dlyv]
+    vwd = [d_["vw"] for d_ in dlyv]
     wantv = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwd, vwd, 0.03)["piv"]]
     gotv = [(p["i"], p["conf"], r9(p["px"])) for p in stv._zz.piv]
     byv = {d_["date"]: d_ for d_ in dlyv}
     at_openv = all(f["at_open"] and abs(f["price"] - byv[f["session"]]["o"]) < 1e-9 for f in rv.fills)
-    chk("THE VWAP, DAILY: the swings are the zigzag on each day's VWAP (its minutes, volume-weighted - %d pivots); every buy and sale a market-on-open after the close that decided it (%d fills)" % (len(gotv), len(rv.fills)),
+    chk("THE VWAP, DAILY: the swings are the zigzag on each day's own VWAP (the day row's - %d pivots); every buy and sale a market-on-open after the close that decided it (%d fills)" % (len(gotv), len(rv.fills)),
         gotv == wantv and len(gotv) > 5 and at_openv and len(rv.fills) > 4 and rv.halted is None and gotv != [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines([d_["c"] for d_ in dlyv], [d_["c"] for d_ in dlyv], 0.03)["piv"]],
         str((gotv[:3], wantv[:3])))
     dly6, mns6 = S._tape(cal, "2024-01-02", 10, 32, gaps=True)
@@ -864,11 +841,15 @@ def _selftest():
     vw2 = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwd, vwd, [(u * 2 if u is not None else None) for u in wig])["piv"]]
     chk("THE VWAP'S TURN SIZE IS THE REAL RANGES': on a 2x wiggle turn the unit is the real highs, lows and closes' wiggle (= the highs-and-lows chip's), the zigzag the VWAP's",
         r9(stw2._t_prev) == r9(wig[-1] * 2) and [(p["i"], p["conf"], r9(p["px"])) for p in stw2._zz.piv] == vw2, str((stw2._t_prev, wig[-1] * 2)))
-    gap_day = dlyv[40]["date"]
-    srcg = TL.TapeSource({"T": dlyv}, {k_: v_ for k_, v_ in mnsv.items() if k_[1] != gap_day})
-    rg = S.run(Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open")), "T", srcg, cal)
-    chk("THE VWAP WITHOUT ITS MINUTES: a day whose minutes do not exist stops the run there, naming it - no VWAP stands in (%s)" % (rg.halted and rg.halted["why"]),
-        rg.halted is not None and gap_day in rg.halted["why"] and all(f["session"] < gap_day or f["session"] == gap_day for f in rg.fills) and [f["t"] for f in rg.fills] == [f["t"] for f in rv.fills if f["session"] <= gap_day][:len(rg.fills)])
+    quiet_days = {dlyv[40]["date"], dlyv[41]["date"], dlyv[77]["date"]}
+    dlyq = [dict(d_, vw=None) if d_["date"] in quiet_days else d_ for d_ in dlyv]
+    stq = Swing("T", "swturnvwfixedpct", [3, 2], 1, X("swturnvwfixedpct", "next_open", "next_open"))
+    rq = S.run(stq, "T", TL.TapeSource({"T": dlyq}, mnsv), cal)
+    vwq = [d_["vw"] for d_ in dlyq]
+    wantq = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vwq, vwq, 0.03)["piv"]]
+    tq = [f for f in rq.fills if f["session"] in quiet_days]
+    chk("A DAY WITH NO TRADES (no VWAP) IS PASSED OVER: three such days - the zigzag skips them like the chart's (%d pivots), the run goes on, no order acts on them" % len(wantq),
+        [(p["i"], p["conf"], r9(p["px"])) for p in stq._zz.piv] == wantq and rq.halted is None and len(stq.cols["pos"]) == len(dlyq), str(tq))
     refusedv = []
     for ex_ in (XE("resting", "next_open"), XE("at_close", "at_close"), XE("next_open", "resting")):
         try:

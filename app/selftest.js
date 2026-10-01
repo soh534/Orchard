@@ -1994,6 +1994,26 @@
     log(ok, VW_STEP, note);
   });
 
+  const VIEW_STEP = "the VWAP view: the view dropdown offers VWAP beside the closes; it draws the price as one line of each candle's own VWAP - the served candles' vw, the number the swings read - and the closes view the closes; the indicator list has no bar VWAP any more";
+  await step(VIEW_STEP, async () => {
+    const was = $("viewMode").value;
+    let ok = false, note = "";
+    try {
+      const offered = [...$("viewMode").options].some(o => o.value === "vwap" && o.textContent === "VWAP");
+      const gone = ![...$("indType").options].some(o => o.value === "vwap");
+      const shown = await until(() => _shownBv && _shownBv.n > 10, 20000);
+      $("viewMode").value = "vwap"; $("viewMode").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const asV = $("priceChart").getAttribute("data-price"), bodies = $("priceChart").querySelectorAll("rect").length;
+      const bv = _shownBv, vwOk = !!bv && bv.vw.length === bv.n && bv.vw.some(v => v != null) && bv.vw.some((v, k) => v != null && Math.abs(v - bv.c[k]) > 1e-9);
+      $("viewMode").value = "line"; $("viewMode").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      const asC = $("priceChart").getAttribute("data-price");
+      ok = offered && gone && shown && asV === "vwap" && asC === "closes" && vwOk;
+      note = "offered=" + offered + " indicator gone=" + gone + " chart=" + (bv && bv.t) + " " + (bv && bv.res) + " · VWAP view drew '" + asV + "' (" + bodies + " rects), closes view drew '" + asC + "' · the candles carry their own VWAP, not the close=" + vwOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("viewMode").value = was; $("viewMode").dispatchEvent(new Event("change", { bubbles: true })); paint(); }
+    log(ok, VIEW_STEP, note);
+  });
+
   const CUT_STEP = "one candle definition: the chart's hour candles are cut from the open (09:30-10:30 ... 15:30-16:00, each carrying its start and end); on them a strategy's trades sit one bar after the turns of the swings it reads - on the closes and on the VWAP - with the same turn size";
   await step(CUT_STEP, async () => {
     let ok = false, note = "";

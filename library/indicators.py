@@ -323,25 +323,6 @@ class KAMA:
         return self.k
 
 
-class VWAP:
-    """Each candle's OWN volume-weighted average price: the server candle's vw; typical price (h+l+c)/3
-    where vw is missing (a benchmark shell, a gap); the close where h/l are unknown. Stateless."""
-    def __init__(self):
-        pass
-
-    def copy(self):
-        return VWAP()
-
-    def step(self, bar):
-        vw, c = bar.get("vw"), bar.get("c")
-        if vw is not None:
-            return vw
-        if c is None:
-            return None
-        h, l = bar.get("h"), bar.get("l")
-        return (h + l + c) / 3 if (h is not None and l is not None) else c
-
-
 class RVWAP:
     """Range VWAP: ONE number for the whole series fed — Σ(vw·v)/Σ(v) over every bar (per-bar VWAP,
     close fallback), i.e. the average cost basis of everything that traded in the requested window.
@@ -982,7 +963,6 @@ REGISTRY = {
     "rsi":   (lambda ps: RSI(int(ps[0])), "c", None),
     "atr":   (lambda ps: ATR(int(ps[0])), "bar", None),
     "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
-    "vwap":  (lambda ps: VWAP(), "bar", None),
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "chop":  (lambda ps: CHOP(int(ps[0])), "bar", None),
     "rangepct": (lambda ps: RANGEPCT(int(ps[0])), "bar", None),
@@ -1413,18 +1393,10 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
             continue
         if name in SERIES_FN:                                    # whole-series indicators (the swing structure): several columns + marks/vlines/rects, bar unit
-            cands_ = cands
-            if _sw.is_name(name) and _sw.parse(name)["basis"] == "vw":
-                try:
-                    if group is not None or own:
-                        raise ValueError("the VWAP input reads a security's minutes: a group average or an own-moves lens has none")
-                    cands_ = [dict(c, svw=v) for c, v in zip(cands, _c.session_vwaps(ticker, cands, res))]
-                    r = _series_asof(SERIES_FN[name], name, ps, cands_, i1)
-                except ValueError as ex_:
-                    meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
-                    continue
-            else:
-                r = _series_asof(SERIES_FN[name], name, ps, cands_, i1)
+            if _sw.is_name(name) and _sw.parse(name)["basis"] == "vw" and (group is not None or own):   # THE VWAP INPUT reads a security's own trades
+                meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": "the VWAP input reads a security's trades: a group average or an own-moves lens has none"}, [], [], []
+                continue
+            r = _series_asof(SERIES_FN[name], name, ps, cands, i1)
             for k, v in r["cols"].items():
                 cols[spec + ":" + k] = v
             rr = r["rects"]
@@ -1545,8 +1517,6 @@ def _selftest():
     v = _run("wma:3b", bars([1, 2, 3, 4]));               chk("WMA(3): 14/6 then 20/6", v[:2] == [None, None] and abs(v[2] - 14 / 6) < 1e-12 and abs(v[3] - 20 / 6) < 1e-12, str(v))
     v = _run("hull:4b", bars([5] * 10));                  chk("Hull of a constant = the constant once warm", v[-1] == 5 and v[0] is None)
     v = _run("kama:2b", bars([1, 2, 3, 4, 5]));           chk("KAMA seeds at the first bar with p priced bars behind it, then adapts (3, 3+4/9)", v[:2] == [None, None] and v[2] == 3 and abs(v[3] - (3 + 4 / 9)) < 1e-12, str(v))
-    v = _run("vwap:b", [{"c": 10, "h": 12, "l": 8, "vw": 10.5}, {"c": 10, "h": 12, "l": 8, "vw": None}, {"c": 10, "h": None, "l": None, "vw": None}])
-    chk("VWAP: server vw, else typical price, else close", v == [10.5, 10.0, 10.0], str(v))
     v = _run("rvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
     chk("range VWAP: running Σ(vw·v)/Σv; a zero-volume bar keeps the running value", v == [10.0, 17.5, 17.5], str(v))
     b1 = {"h": 12, "l": 8, "c": 11, "v": 2}; b2 = {"h": 12, "l": 8, "c": 9, "v": 2}; bad = {"h": 10, "l": 10, "c": 10, "v": 5}   # mfm ±0.5, v 2 -> m ±1; `bad` (h==l) never enters

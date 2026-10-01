@@ -310,9 +310,9 @@ def bucket_ohlc(bars, key_fn):
     """THE OHLC bucketer: fold chronological raw bars (agg dicts with o/h/l/c/v/vw) into candles keyed by
     key_fn(bar) -> sortable key. Each candle = first open, max high, min low, last close, Σvol, and the
     volume-weighted vw (Σ(vw·vol)/Σvol over its bars with a VWAP and volume; None when it has none -
-    a VWAP is its trades' or nothing, never the close standing in). The VWAP the swings read is this
-    sum over a candle's regular-session minutes at every size (candles.session_vwaps; the 2026-10-01
-    call); the daily candle's own vw field stays the day store's. Output is ordered by
+    a VWAP is its trades' or nothing, never the close standing in). An intraday candle's VWAP is this sum
+    over its minutes; a day's is the day store's (Polygon's day figure), a week's or a month's this sum over
+    its days (one VWAP per candle, the one the chart draws and the swings read). Output is ordered by
     FIRST APPEARANCE — which is chronological, because the input bars are chronological and a bucket's
     bars are contiguous. (NOT key-sorted: intraday keys like "2026-07-15#78" would misorder under string
     sort — "#100" < "#78" — and PRE/POST pool keys don't sort either. First-appearance is correct for
