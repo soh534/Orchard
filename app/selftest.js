@@ -2057,6 +2057,25 @@
     log(ok, WIN_STEP, note);
   });
 
+  const ROW_STEP = "the add row: a chosen dropdown's controls sit right after it - the swings indicator's input and period between the indicator dropdown and the strategy dropdown; a strategy's after the strategy dropdown, before + add";
+  await step(ROW_STEP, async () => {
+    const typeWas = $("indType").value, stratWas = $("stratType").value;
+    const before = (a, b) => !!($(a).compareDocumentPosition($(b)) & Node.DOCUMENT_POSITION_FOLLOWING);   // a comes before b in the row
+    let ok = false, note = "";
+    try {
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      const ind = before("indType", "indInput") && before("indInput", "stratType") && before("indPeriod", "stratType") && $("indInput").style.display !== "none";
+      $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change"));
+      const str = before("stratType", "indInput") && before("indInput", "indAdd") && before("stratType", "indEntry") && before("indStop", "indAdd") && $("indEntry").style.display !== "none";
+      $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change"));
+      const back = before("indInput", "stratType") && $("stratType").value === "";
+      ok = ind && str && back;
+      note = "indicator: controls between the dropdowns=" + ind + " · strategy: after the strategy dropdown=" + str + " · back to the indicator=" + back;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("stratType").value = stratWas; $("stratType").dispatchEvent(new Event("change")); }
+    log(ok, ROW_STEP, note);
+  });
+
   const CUT_STEP = "one candle definition: the chart's hour candles are cut from the open (09:30-10:30 ... 15:30-16:00, each carrying its start and end); on them a strategy's trades sit one bar after the turns of the swings it reads - on the closes and on the VWAP - with the same turn size";
   await step(CUT_STEP, async () => {
     let ok = false, note = "";
