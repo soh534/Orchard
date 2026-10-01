@@ -20,7 +20,7 @@ ENTRIES = ("swbreak", "swturn")                    # the readers of the swings
 SIDES = ("", "both", "short")
 STOP_KINDS = ("trail", "fixed", "swing", "time")
 STOP_UNITS = ("atr", "wig", "pct")
-GRAMMAR = "sw(break|turn)[both|short][cl][atr|wig][swing|time|(trail|fixed)(atr|wig|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb][sit][memo]"
+GRAMMAR = "sw(break|turn)[both|short][cl|vw][atr|wig[N]][swing|time|(trail|fixed)(atr|wig[N]|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb][sit][memo]"
 
 
 def parse(name):
@@ -32,8 +32,9 @@ def parse(name):
         if rest.startswith(sd):
             side, rest = sd, rest[len(sd):]
             break
-    basis, sunit, rest = _sw.basis_unit(rest)
+    basis, sunit, swin, rest = _sw.basis_unit(rest)
     stop = stunit = ""
+    stwin = None
     for st in STOP_KINDS:
         if rest.startswith(st):
             stop, rest = st, rest[len(st):]
@@ -43,6 +44,7 @@ def parse(name):
             if rest.startswith(u):
                 stunit, rest = u, rest[len(u):]
                 break
+        stwin, rest = _sw.unit_window(stunit, rest)
     re = False
     if stop in ("trail", "fixed", "swing") and rest.startswith("re"):
         re, rest = True, rest[2:]
@@ -76,7 +78,7 @@ def parse(name):
         memo, rest = True, rest[4:]
     if rest or (stop in ("trail", "fixed") and not stunit):
         raise ValueError(f"bad swing spec name {name!r}")
-    return {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb, "sit": sit, "memo": memo}
+    return {"entry": e, "side": side, "sunit": sunit, "stop": stop, "stunit": stunit, "re": re, "late": late, "trend": trend, "bb": bb, "rng": rng, "basis": basis, "sme": sme, "smr": smr, "alb": alb, "sit": sit, "memo": memo, "swin": swin, "stwin": stwin}
 
 
 def is_name(name):
@@ -551,7 +553,7 @@ def family(name, ps, cands, tail=None):
     alb_ref = []; memo_ref = []
     st = q["stop"] or None
     k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
-    su = _sw.yardstick(q["stunit"], Hr, Lr, cl) if q["stunit"] in ("atr", "wig") else None
+    su = _sw.yardstick(q["stunit"], Hr, Lr, cl, q["stwin"]) if q["stunit"] in ("atr", "wig") else None
     dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
     stopA = [None] * len(cl) if st in ("trail", "fixed", "swing") else None
     for sd in sides:
@@ -700,8 +702,10 @@ def _selftest():
     chk("THE LAW: the break touched on the tape's last candle (bar 5 reaches the 121 high confirmed at bar 3) is a trigger, not a fill - nothing is drawn, the entry is pending for the next candle's open",
         r["marks"] == [] and r["rects"] == [] and r["cols"]["sig"] == [0] * 6 and tl_[0]["in_next_open"] == "entry", str((r["marks"], r["rects"], tl_[0].get("in_next_open"))))
     chk("swing spec names: entry + the swing's unit + the stop + the stop's unit; the old break+trail name is no spec",
-        parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaktrail") and not in_family("swturnwigtrail")
-        and parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and _sw.parse("swingswig")["entry"] == "swings" and parse("swturnbothwigtrailatr")["side"] == "both" and parse("swbreakshort") == parse("swbreak") | {"side": "short"})
+        parse("swturnwig63trailwig20re")["swin"] == 63 and parse("swturnwig63trailwig20re")["stwin"] == 20 and parse("swturnwig63trailwig20re")["re"] is True
+        and parse("swturnwigtrailwig")["swin"] is None and parse("swturnwigtrailwig")["stwin"] is None and
+        parse("swturnwigtrailatr") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "atr", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None} and parse("swbreak") == {"entry": "swbreak", "side": "", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None} and not in_family("swbreaktrail") and not in_family("swturnwigtrail")
+        and parse("swturnatrswing") == {"entry": "swturn", "side": "", "sunit": "atr", "stop": "swing", "stunit": "", "re": False, "bb": False, "late": "", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None} and _sw.parse("swingswig")["entry"] == "swings" and parse("swturnbothwigtrailatr")["side"] == "both" and parse("swbreakshort") == parse("swbreak") | {"side": "short"})
     rt = family("swturn", [10], T1)
     R = lambda x: round(x, 4)
     chk("swing turn under the law: the low confirmed at bar 1 (108.9 reached) buys at bar 2's open [= its close 121 on a tape without opens]; the high confirmed at bar 3 rests the exit at 108.9 and bar 3 opens [closes] at 108 through it - out at 108; the turn at bar 5 is pending",
@@ -1023,7 +1027,7 @@ def _selftest():
         [x["a"] for x in r_tt["rects"]] == [5] and [x["a"] for x in r_tt0["rects"]] == [2, 5, 7, 9] and r_tt["meta"]["trendSkipped"] == 3
         and [(m["t"], m["note"], m.get("lvl")) for m in r_tt["marks"] if m.get("hollow")] == [(1, "skipped: no last low", 100), (6, "skipped: low not above the last low", 108), (8, "skipped: low not above the last low", 104)]
         and [x["a"] for x in r_ts["rects"]] == [6, 8] and r_ts["meta"]["trendSkipped"] == 1 and [(m["t"], m["note"]) for m in r_ts["marks"] if m.get("hollow")] == [(3, "skipped: no last high")]
-        and parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaktrend") and not in_family("swturntrendleg"),
+        and parse("swturnwigtrailwigretrendlateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "trail", "stunit": "wig", "re": True, "bb": False, "late": "lateday", "trend": True, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None} and not in_family("swbreaktrend") and not in_family("swturntrendleg"),
         str(r_tt["rects"]) + str(r_tt0["rects"]) + str([m for m in r_tt["marks"] if m.get("hollow")]) + str(r_ts["rects"]) + str([m for m in r_ts["marks"] if m.get("hollow")]))
     # the 10 % tape of the gates' rigs: turns at bars 1 (up), 3 (down), 4 (up), 5 (down), 6 (up)
     lt = [{"h": v, "l": v, "c": v} for v in [100, 111, 121, 108, 119, 106, 125]]
@@ -1040,11 +1044,11 @@ def _selftest():
     r_b2 = family("swbreaklate", [10, 3], lb); r_b3 = family("swbreaklate", [10, 4], lb, tail=tb3); r_b0 = family("swbreak", [10], lb, tail=tb0)
     chk("the break's max delay: the bar-9 up-break came four bars after the turn itself (the low on bar 5) - refused at 3 (hollow, stem to the low), taken at 4 and with no gate (the entry pending for the next candle: nothing drawn)",
         r_b2["meta"]["lateSkipped"] == 1 and [(x["a"], x["b"]) for x in r_b2["rects"]] == [] and any(m.get("hollow") and m["t"] == 9 and abs(m["lvl"] - 106) < 1e-9 and m["note"] == "skipped: late 4 bars" for m in r_b2["marks"])
-        and r_b3["meta"]["lateSkipped"] == 0 and r_b3["rects"] == [] and tb3[0]["in_next_open"] == "entry" and r_b0["rects"] == [] and tb0[0]["in_next_open"] == "entry" and parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swbreaklateroom"),
+        and r_b3["meta"]["lateSkipped"] == 0 and r_b3["rects"] == [] and tb3[0]["in_next_open"] == "entry" and r_b0["rects"] == [] and tb0[0]["in_next_open"] == "entry" and parse("swbreakshortlateday") == {"entry": "swbreak", "side": "short", "sunit": "", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None} and not in_family("swbreaklateroom"),
         str(r_b2["rects"]) + str(r_b2["marks"]) + str(r_b3["rects"]) + str(r_b0["rects"]))
     r_tl = family("swturnfixedpctlate", [10, 5, 2], lt)
     chk("params order with a stop and the max delay: fixed 5 %, late 2 parse as (10, 5, 2); the leg gate and room are gone from the grammar",
-        r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and "leg" not in r_tl["meta"] and "room" not in r_tl["meta"] and parse("swturnwiglateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False} and not in_family("swturnleg") and not in_family("swturnlateroom"), str(r_tl["meta"]))
+        r_tl["meta"]["stopK"] == 5.0 and r_tl["meta"]["late"] == 2 and "leg" not in r_tl["meta"] and "room" not in r_tl["meta"] and parse("swturnwiglateday") == {"entry": "swturn", "side": "", "sunit": "wig", "stop": "", "stunit": "", "re": False, "bb": False, "late": "lateday", "trend": False, "rng": False, "basis": "", "sme": False, "smr": False, "alb": False, "sit": False, "memo": False, "swin": None, "stwin": None} and not in_family("swturnleg") and not in_family("swturnlateroom"), str(r_tl["meta"]))
     # lower band is 10.667 - 2 x 0.9428 = 8.781: a short filled at 9.5 is inside it; an entry on bar 1 has no band yet
     bg_, bi_, _bx, _bw = boll_gate([0, 1, 0, 0, 1, -1], {1: 10.5, 4: 11.0, 5: 9.5}, [10, 10, 10, 10, 12, 9], 3, 2.0, (1, -1))
     chk("outside-band gate: a fill above the band known at the previous close is taken, a short fill inside it refused with the lower edge it failed to clear, no band yet refused; long-only ignores the short",

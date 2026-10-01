@@ -44,14 +44,17 @@ def trail_atr_pct(highs, los, closes, win=63):
 WIG_MIN = 20                                       # bars needed before the wiggle is defined (a fresh listing has no wiggle yet: no threshold, no pivot can confirm)
 
 
-def wiggle_pct(highs, los, closes, min_n=WIG_MIN):
+def wiggle_pct(highs, los, closes, min_n=WIG_MIN, window=None):
     """THE STOCK'S OWN WIGGLE, window-free (a swing unit with no time window): per
     bar, the median of the day's TRUE RANGE as a fraction of the close over the WHOLE history so far - the ATR's meaning (a typical
     day's range, gaps included) with no window: a property of the instrument, not of the last quarter; causal (bars <= t); defined
     once `min_n` bars are in. The first reading measured the smallest turn-to-turn leg instead - about two days of range on every
-    name - so k on the wiggle chip meant twice what it means on the ATR chip; retired the same day."""
+    name - so k on the wiggle chip meant twice what it means on the ATR chip; retired the same day.
+    WINDOWED: `window` = N - the median over the last N candles of the size in use (63 on 15-minute candles =
+    the last 63 fifteen-minute candles), none until N candles are in: before them there is no wiggle, so no swing and no result."""
     import bisect
-    N = len(closes); out = [None] * N; trs = []; prev = None
+    from collections import deque
+    N = len(closes); out = [None] * N; trs = []; prev = None; last = deque()
     for i in range(N):
         h = highs[i] if highs is not None and highs[i] is not None else closes[i]
         l = los[i] if los is not None and los[i] is not None else closes[i]
@@ -61,8 +64,13 @@ def wiggle_pct(highs, los, closes, min_n=WIG_MIN):
             continue
         tr = (max(h, prev) - min(l, prev)) if prev is not None else h - l
         prev = c
-        bisect.insort(trs, tr / c)
-        if len(trs) >= min_n:
+        x = tr / c
+        bisect.insort(trs, x)
+        if window:
+            last.append(x)
+            if len(last) > window:
+                del trs[bisect.bisect_left(trs, last.popleft())]
+        if (len(trs) >= window) if window else (len(trs) >= min_n):
             m = len(trs) // 2
             out[i] = trs[m] if len(trs) % 2 else (trs[m - 1] + trs[m]) / 2
     return out
@@ -221,9 +229,10 @@ def break_events(sw, closes, opens, highs, lows):
     return out, fills
 
 
-def yardstick(kind, H, L, cl):
-    """The yardstick per bar: a typical day's range (x ATR, windowed), the stock's own wiggle (window-free), or none (percent)."""
-    return trail_atr_pct(H, L, cl) if kind == "atr" else wiggle_pct(H, L, cl) if kind == "wig" else None
+def yardstick(kind, H, L, cl, window=None):
+    """The yardstick per bar: a typical candle's range (x ATR, its 63-candle mean), the stock's own wiggle (lifetime, or the median over
+    the last `window` candles), or none (percent)."""
+    return trail_atr_pct(H, L, cl) if kind == "atr" else wiggle_pct(H, L, cl, window=window) if kind == "wig" else None
 
 
 def last_value(vals):
@@ -355,7 +364,7 @@ def auto_scale(entry, H, L, cl, opens, unit):
 STRUCTURES = ("swings", "sweff")                   # the structure, and a measure of it
 BASES = ("", "cl", "vw")
 UNITS = ("", "atr", "wig")                         # the swing threshold's unit suffix: percent (none), x ATR, x wiggle
-GRAMMAR = "swings[cl|vw][atr|wig] | sweff[cl|vw][atr|wig][g(atr|wig|pct)]"
+GRAMMAR = "swings[cl|vw][atr|wig[N]] | sweff[cl|vw][atr|wig[N]][g(atr|wig[N]|pct)]"
 
 
 def entry_of(name, entries):
@@ -368,7 +377,8 @@ def entry_of(name, entries):
 
 def basis_unit(rest):
     """The tokens every swing-family name carries after its entry (and a reader's side): the basis (cl = the closes, vw = each candle's
-    regular-session VWAP; none = the highs and lows) and the swing's unit (atr | wig; none = percent). Returns (basis, sunit, the rest)."""
+    regular-session VWAP; none = the highs and lows) and the swing's unit (atr | wig; none = percent), a wiggle's window following
+    it as digits (wig63 = the last 63 candles; none = lifetime). Returns (basis, sunit, window, the rest)."""
     basis = ""
     for b in ("cl", "vw"):
         if rest.startswith(b):
@@ -379,23 +389,40 @@ def basis_unit(rest):
         if rest.startswith(u):
             sunit, rest = u, rest[len(u):]
             break
-    return basis, sunit, rest
+    win, rest = unit_window(sunit, rest)
+    return basis, sunit, win, rest
+
+
+def unit_window(unit, rest):
+    """A wiggle unit's window: the digits after 'wig' (the last N candles, N >= 2); none = lifetime. Returns (N or None, the rest)."""
+    k = 0
+    while k < len(rest) and rest[k].isdigit():
+        k += 1
+    if k == 0:
+        return None, rest
+    if unit != "wig":
+        raise ValueError("a window belongs to the wiggle: %r" % rest)
+    n = int(rest[:k])
+    if n < 2:
+        raise ValueError("a wiggle's window is at least 2 candles: %d" % n)
+    return n, rest[k:]
 
 
 def parse(name):
     """'swingsclwig' -> entry swings, basis cl, sunit wig; 'sweffwiggatr' -> entry sweff, sunit wig, gunit atr (the ground's unit). The
     structure has no side, no stop, no gate: those are a reader's words (readers.parse)."""
     e, rest = entry_of(name, STRUCTURES)
-    basis, sunit, rest = basis_unit(rest)
-    gunit = None
-    if e == "sweff" and rest.startswith("g"):                     # THE GROUND FROM ANOTHER ZIGZAG (2026-09-20): g + that zigzag's unit (atr | wig | pct)
+    basis, sunit, swin, rest = basis_unit(rest)
+    gunit = gwin = None
+    if e == "sweff" and rest.startswith("g"):                     # THE GROUND FROM ANOTHER ZIGZAG (2026-09-20): g + that zigzag's unit (atr | wig | pct), its window after a wiggle
         for u in ("atr", "wig", "pct"):
             if rest[1:].startswith(u):
                 gunit, rest = u, rest[1 + len(u):]
                 break
+        gwin, rest = unit_window(gunit, rest)
     if rest:
         raise ValueError(f"bad swing spec name {name!r}")
-    return {"entry": e, "basis": basis, "sunit": sunit, "gunit": gunit}
+    return {"entry": e, "basis": basis, "sunit": sunit, "gunit": gunit, "swin": swin, "gwin": gwin}
 
 
 def is_name(name):
@@ -415,7 +442,7 @@ def inputs(q, ps, cands):
     hasHL = any(h is not None for h in highs) and any(l is not None for l in los)
     H = highs if hasHL else cl; L = los if hasHL else cl
     k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
-    unit = yardstick(q["sunit"], H, L, cl)
+    unit = yardstick(q["sunit"], H, L, cl, q.get("swin"))
     real_hl = hasHL; ropens = [c.get("o") for c in cands]
     Hr, Lr = H, L
     if q["basis"] == "cl":                                       # THE CLOSES: pivots from closes, events judged on the close (the closes-only path a group average already takes)
@@ -470,7 +497,7 @@ def chip(name, ps, cands):
         back = max(2, back + (back % 2))                     # even, at least 2: an odd span holds an unmatched swing and reads one side of a range as a trend
         if len(ps) > 2:                                       # THE GROUND FROM A FINER ZIGZAG (2026-09-20): its size is the third number, its unit the g token (the chip's own unit without one); 0 on a unit = that zigzag under auto
             kg = float(ps[2]); gk = q["gunit"] if q["gunit"] is not None else (q["sunit"] or "pct")
-            ug = yardstick("" if gk == "pct" else gk, Hr, Lr, cl)
+            ug = yardstick("" if gk == "pct" else gk, Hr, Lr, cl, q["gwin"] if q["gunit"] is not None else q.get("swin"))
             if kg == 0 and ug is None:
                 raise ValueError("an auto ground needs a unit (gatr or gwig)")
             small = auto_scale("swings", H, L, cl, opens, ug)[5]["piv"] if kg == 0 else lines(H, L, [(v * kg if v is not None else None) for v in ug] if ug is not None else kg / 100.0)["piv"]
@@ -542,8 +569,8 @@ def _selftest():
         [(v["i"], v["px"]) for v in sw4["piv"]] == [(0, 99), (2, 121)] and sw4["tail"][2] == 121 and sw4["tail"][3] == 107 and sw4["tail"][4] is None and sw4["zig"][3] is None, str(sw4["tail"]))
     # the chip's grammar: the structure and its measure, a basis, a unit, the measure's ground; a side, a stop or a gate is a reader's word and no structure name
     chk("swings names: the structure's grammar reads the basis, the unit and the measure's ground; a reader's side, stop or gate is refused",
-        parse("swingswig") == {"entry": "swings", "basis": "", "sunit": "wig", "gunit": None} and parse("swingsclatr") == {"entry": "swings", "basis": "cl", "sunit": "atr", "gunit": None}
-        and parse("sweffwiggatr") == {"entry": "sweff", "basis": "", "sunit": "wig", "gunit": "atr"} and is_name("sweffcl") and not is_name("swingswigtrailwig") and not is_name("swturnwig")
+        parse("swingswig") == {"entry": "swings", "basis": "", "sunit": "wig", "gunit": None, "swin": None, "gwin": None} and parse("swingsclatr") == {"entry": "swings", "basis": "cl", "sunit": "atr", "gunit": None, "swin": None, "gwin": None}
+        and parse("sweffwiggatr") == {"entry": "sweff", "basis": "", "sunit": "wig", "gunit": "atr", "swin": None, "gwin": None} and is_name("sweffcl") and not is_name("swingswigtrailwig") and not is_name("swturnwig")
         and not is_name("swingsbb") and not is_name("swingssit") and not is_name("swturngwig") and not is_name("sweffbothwig") and not is_name("swefftrailpct") and not is_name("ema"))
     def _tape(n):
         out = []; x = 100.0; sd = 12345
@@ -625,6 +652,21 @@ def _selftest():
     chk("trailing swings are causal: no truncation changes an already-confirmed pivot", causal)
     atr = trail_atr_pct(hs, ls, cs_)
     chk("trailing ATR% needs 5 bars, then = mean(TR/close) — causal", atr[3] is None and atr[4] is not None and abs(atr[5] - sum([(max(hs[i], cs_[i-1]) - min(ls[i], cs_[i-1])) / cs_[i] for i in range(1, 6)] + [(hs[0]-ls[0])/cs_[0]]) / 6) < 1e-12)
+    hw = [101, 102, 101, 104, 101, 101]; lw = [99, 98, 99, 96, 99, 99]; cw = [100] * 6        # true range / close: 2 %, 4 %, 2 %, 8 %, 2 %, 2 %
+    ww = wiggle_pct(hw, lw, cw, window=3)
+    lw_ = wiggle_pct(hw, lw, cw, min_n=1)
+    chk("THE WINDOWED WIGGLE BY HAND (window 3): none before 3 candles; then the median of the last three - 2 % (2, 4, 2), 4 % (4, 2, 8), 2 % (2, 8, 2), 2 % (8, 2, 2); the lifetime median, by contrast, 3 % at the 4th (2, 4, 2, 8) and 2 % at the 6th",
+        ww[:2] == [None, None] and [round(x, 9) for x in ww[2:]] == [0.02, 0.04, 0.02, 0.02] and round(lw_[3], 9) == 0.03 and round(lw_[5], 9) == 0.02, str((ww, lw_)))
+    bad_w = []
+    for nm in ("swingsatr63", "swingswig1", "swingswig0"):
+        try:
+            parse(nm)
+            bad_w.append(None)
+        except ValueError as ex:
+            bad_w.append(str(ex))
+    chk("THE WINDOW IN THE NAME: swingswig63 = the wiggle over the last 63 candles, swingswig = lifetime; sweffwig63gwig20 carries both windows; a window on the ATR or under 2 candles refused",
+        parse("swingswig63")["swin"] == 63 and parse("swingswig")["swin"] is None and parse("sweffwig63gwig20")["swin"] == 63 and parse("sweffwig63gwig20")["gwin"] == 20
+        and all(bad_w), str(bad_w))
     # with no trades (no VWAP) is passed over by the walk - nothing happened - never read as its close
     import random as _r
     rg = _r.Random(5)
@@ -639,7 +681,7 @@ def _selftest():
     unit = yardstick("wig", [c["h"] for c in cv], [c["l"] for c in cv], [c["c"] for c in cv])
     want = lines(vws, vws, [(u * 2 if u is not None else None) for u in unit])
     chk("THE VWAP INPUT: the zigzag on each candle's VWAP, three no-trade candles passed over, its turn size from the real ranges (= the highs-and-lows chip's)",
-        parse("swingsvwwig") == {"entry": "swings", "basis": "vw", "sunit": "wig", "gunit": None} and rv["meta"].get("vwap") is True and rv["meta"]["thrLast"] == rh["meta"]["thrLast"]
+        parse("swingsvwwig") == {"entry": "swings", "basis": "vw", "sunit": "wig", "gunit": None, "swin": None, "gwin": None} and rv["meta"].get("vwap") is True and rv["meta"]["thrLast"] == rh["meta"]["thrLast"]
         and rv["cols"]["zig"] == want["zig"] and rv["cols"]["zig"] != rh["cols"]["zig"] and len(want["piv"]) > 5)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails

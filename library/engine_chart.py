@@ -49,7 +49,8 @@ def describe(spec):
     name, ps, _u = I.parse_spec(base)
     q = _rd.parse(name)
     k = ps[0] if ps else (2.0 if q["sunit"] else 3.0)
-    parts = ["%s %g%s" % ("swing turn" if q["entry"] == "swturn" else "swing break", k, UNIT_WORDS[q["sunit"]])]
+    uw = lambda u, w: UNIT_WORDS[u] + ("(%d)" % w if w else "")                      # a windowed wiggle says its window: 2x wiggle(63)
+    parts = ["%s %g%s" % ("swing turn" if q["entry"] == "swturn" else "swing break", k, uw(q["sunit"], q["swin"]))]
     if q["side"] == "both":
         parts.append("bidirectional")
     elif q["side"] == "short":
@@ -61,7 +62,7 @@ def describe(spec):
     st = q["stop"]
     if st in ("trail", "fixed"):
         k2 = ps[1] if len(ps) > 1 else (5.0 if q["stunit"] == "pct" else 2.0)
-        parts.append("%s %g%s%s" % ("trailing" if st == "trail" else "fixed", k2, UNIT_WORDS[q["stunit"]], " \u2192 re-enter" if q["re"] else ""))
+        parts.append("%s %g%s%s" % ("trailing" if st == "trail" else "fixed", k2, uw(q["stunit"], q["stwin"]), " \u2192 re-enter" if q["re"] else ""))
     elif st == "swing":
         parts.append("last swing low" + (" \u2192 re-enter" if q["re"] else ""))
     elif st == "time":
