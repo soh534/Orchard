@@ -441,7 +441,7 @@ def orders_after(name, ps, cands, state=None):
     distance as a fraction of price (TRAIL / a fixed child), "floor": a price the stop never sits below (a re-entry after a loss),
     "why": turn | re-entry | trail | fixed | turn-exit | swing-end, "children": the orders attached to a BUY, live from its fill}."""
     q = parse(name)
-    if q["entry"] != "swturn" or q["side"] not in ("", "long") or q["basis"] == "cl" or q["late"] or q["stop"] not in ("", "trail", "fixed") or any(q[t] for t in ("alb", "sit", "memo", "rng", "bb", "trend", "sme", "smr")):
+    if q["entry"] != "swturn" or q["side"] not in ("", "long") or q["basis"] in ("cl", "vw") or q["late"] or q["stop"] not in ("", "trail", "fixed") or any(q[t] for t in ("alb", "sit", "memo", "rng", "bb", "trend", "sme", "smr")):
         raise ValueError("orders_after: v1 speaks the flagship family only (swing turn, long, a unit, a trailing or fixed stop, re-entry): %r" % name)
     if not ps or float(ps[0]) == 0:
         raise ValueError("orders_after: auto k is not an order (the rung is chosen bar by bar)")
@@ -556,7 +556,7 @@ def family(name, ps, cands, tail=None):
     stopA = [None] * len(cl) if st in ("trail", "fixed", "swing") else None
     for sd in sides:
         p_, sa, fl, ra = _pos.walk(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L if hasHL else None, rule_fills=rfills, side=sd, highs=H if hasHL else None, gated=gated, reenter=q["re"],
-                                   real=((ropens, Hr, Lr) if (q["basis"] == "cl" and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref, thr=thr, tail=tail)
+                                   real=((ropens, Hr, Lr) if (q["basis"] in ("cl", "vw") and real_hl) else None), small_leg=small_leg, after_loss=q["alb"], events_break=q["entry"] == "swbreak", refused=alb_ref, memo=q["memo"], memo_ref=memo_ref, thr=thr, tail=tail)
         for i in range(len(cl)):
             if p_[i]:
                 pos[i] = p_[i]

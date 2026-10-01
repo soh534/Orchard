@@ -498,7 +498,7 @@
     <span id="indChips"></span>
     <span class="addind">
       <span class="glbl">indicator</span><select id="indType"><option value="dvol">$ volume</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="vwap">VWAP</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></select><span class="glbl" style="margin-left:6px">strategy</span><select id="stratType" title="THE STRATEGIES: the things that trade - a swing reader with its stop, re-entry and side, or the buy / sell rules. An indicator is a function of bars to values; a strategy is indicators plus entry and exit logic, and costs belong to it, never to an indicator"><option value="">—</option><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule">buy / sell rules</option></select>
-      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, or the closes only - part of what the swings chip or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option></select>
+      <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings chip or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option><option value="vw">swings read: VWAP</option></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
       <select id="indExit" style="font-size:11px;display:none" title="HOW IT SELLS - every exit, its own and its stop. Resting: each exit rests at its level. Next open: the candle that reached an exit level is judged at its close and sold at the next open. At the close: judged a minute before the close and sold at the closing auction. A strategy decides at one moment, so the next open and the close cannot be mixed."><option value="">exits: choose</option><option value="resting">exits resting at their levels</option><option value="next_open">exits at the next open</option><option value="at_close">exits at the close, decided a minute before</option></select>
       <select id="indUnclear" style="font-size:11px;display:none" title="THE UNCLEAR MINUTE (part of what the strategy is): a minute bar cannot say whether a resting exit was touched after the buy when both happened inside it. Assumed hit: the stop fired. Assumed missed: it did not. It exists only when the other choices allow such a minute - exits resting AND a resting buy or IBKR's trailing stop (library/execution.py); otherwise the select is greyed and says why."><option value="">unclear minute: choose</option><option value="hit">unclear minute: stop assumed hit</option><option value="missed">unclear minute: stop assumed missed</option><option value="-" disabled hidden></option></select>
@@ -1929,8 +1929,7 @@ function bvDayCol(bv, arr) { const out = new Array(bv.n); for (let k = 0; k < bv
 function pinSpanFor(bv) {                          // the pinned column mapped into THIS bv's bar space -> [a,b] (plotPane's shape) or null. Sub-daily candles carry their timestamp: a pin with an exact bucket highlights the bar CONTAINING it at this bar size (same key math as the server's bucketer); a day-pin maps through the date index.
   if (!_pin || !bv.n) { return null; }
   if (_pin.ts != null && bv.candles[0].t != null) {
-    const pk = _ibucket(_etParts(_pin.ts), INTRA_IM[bv.res] || 1);
-    for (let k = 0; k < bv.n; k++) { if (bv.candles[k].key === pk) { return [k, k]; } }
+    for (let k = 0; k < bv.n; k++) { const c = bv.candles[k]; if (c.t <= _pin.ts && _pin.ts < c.tEnd) { return [k, k]; } }   // the candle whose cut holds the pinned instant (the server's cut - library/timeline.cut)
     return null;
   }
   let a = barContaining(bv, _pin.d0), b = barContaining(bv, _pin.d1);
@@ -2603,7 +2602,7 @@ function swStopLbl(d) {
   return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) : st.kind === "swing" ? "last swing low" : "time " + st.bars + "b") + (d.reenter ? " \u2192 re-enter" : "");
 }
 function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
-function swBasis(d) { return d && d.input === "cl" ? "cl" : ""; }
+function swBasis(d) { return d && (d.input === "cl" || d.input === "vw") ? d.input : ""; }
 function swSpecName(d) { return d.key + (d.side || "") + swBasis(d) + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : "") + (d.sit ? "sit" : "") + (d.memo ? "memo" : ""); }
 function swTrendLbl(d) { return d.trend ? (d.side === "short" ? " \u00b7 lower high" : d.side === "both" ? " \u00b7 higher low, lower high" : " \u00b7 higher low") : ""; }
 function swMemoLbl(d) { return d.memo ? " \u00b7 memo after a loss" : ""; }
@@ -2813,22 +2812,6 @@ function _etParts(t) {                             // ET date + minute-of-day + 
   const p2 = n => (n < 10 ? "0" : "") + n;
   const mo = p2(d.getUTCMonth() + 1), dd = p2(d.getUTCDate()), hh = p2(d.getUTCHours()), mm = p2(d.getUTCMinutes());
   return { date: d.getUTCFullYear() + "-" + mo + "-" + dd, mins: d.getUTCHours() * 60 + d.getUTCMinutes(), label: mo + "-" + dd + " " + hh + ":" + mm };
-}
-function _ibucket(p, im) {                         // the ONE bucket-key definition (clock-aligned; ext 1-candle pools off-session minutes into PRE/POST) — aggIntraday and the SPY-pane alignment must agree exactly
-  const collapse = $("ethMode").value === "collapse";
-  return p.date + "#" + (collapse && p.mins < 570 ? "PRE" : collapse && p.mins >= 960 ? "POST" : Math.floor(p.mins / im));
-}
-function aggIntraday(bars, im) {                   // aggregate RTH minute bars into im-minute, session-aligned candles (mi = first minute index per bar, for slicing the profile)
-  const O = [], H = [], L = [], C = [], V = [], LB = [], MI = [], WV = []; let key = null;   // WV = sum(vwap*vol) per bar -> volume-weighted aggregate VWAP
-  for (let i = 0; i < bars.t.length; i++) {
-    const p = _etParts(bars.t[i]);
-    const k = _ibucket(p, im);
-    const vol = bars.v[i] || 0, vwi = (bars.vw && bars.vw[i] != null) ? bars.vw[i] : bars.c[i];
-    if (k !== key) { O.push(bars.o[i]); H.push(bars.h[i]); L.push(bars.l[i]); C.push(bars.c[i]); V.push(vol); WV.push(vwi * vol); LB.push(p.label); MI.push(i); key = k; }
-    else { const j = O.length - 1; if (bars.h[i] > H[j]) { H[j] = bars.h[i]; } if (bars.l[i] < L[j]) { L[j] = bars.l[i]; } C[j] = bars.c[i]; V[j] += vol; WV[j] += vwi * vol; }
-  }
-  const VW = V.map((v, j) => v > 0 ? WV[j] / v : C[j]);   // volume-weighted VWAP (close fallback for zero-volume bars)
-  return { o: O, h: H, l: L, c: C, v: V, vw: VW, label: LB, mi: MI, n: O.length };
 }
 let _intraExt = { key: null, extra: 0, pending: false };   // scroll-back extension: extra trading days fetched when the pan hits the left edge of the loaded bars
 function extendIntraday() {                        // pan pushed into the left edge -> widen the fetch window backward (per-month caches: only NEW months download)
@@ -3475,7 +3458,7 @@ function costsCtl() {                              // CONJURING: the costs check
 $("indCosts").addEventListener("change", costsCtl);
 function execSuffix(d) { return (d.key === "swturn" || d.key === "swbreak") && d.exec ? "~x" + [d.exec.entry, d.exec.exit, d.exec.stop, d.exec.unclear].filter(Boolean).join("/") : ""; }
 const EXEC_WORDS = { entry: { resting: "resting buy", next_open: "buy at the next open", at_close: "buy at the close" }, exit: { resting: "exits resting", next_open: "exits at the next open", at_close: "exits at the close" }, stop: { trailing: "IBKR trailing stop", replaced: "stop replaced at each decision" }, unclear: { hit: "unclear minute: stop hit", missed: "unclear minute: stop missed" } };
-function swInputLbl(d) { return d.input === "cl" ? " on closes" : d.input === "hl" ? " on highs and lows" : ""; }
+function swInputLbl(d) { return d.input === "cl" ? " on closes" : d.input === "vw" ? " on VWAP" : d.input === "hl" ? " on highs and lows" : ""; }
 function swStaleLbl(d) { return (!d.input || ((d.key === "swturn" || d.key === "swbreak") && !d.exec)) ? " \u00b7 not drawn: made before the swings input - remove it and add it again" : ""; }
 function swExecLbl(d) { const x = d.exec; if (!x) { return " \u00b7 no execution stated"; } return " \u00b7 " + EXEC_WORDS.entry[x.entry] + " \u00b7 " + EXEC_WORDS.exit[x.exit] + (x.stop ? " \u00b7 " + EXEC_WORDS.stop[x.stop] : "") + (x.unclear ? " \u00b7 " + EXEC_WORDS.unclear[x.unclear] : ""); }
 let _execPanel = null;                                // the rule's last answer for the add row: {key: the choices it answered, p: library/execution.panel}
@@ -3488,7 +3471,7 @@ async function execCtl() {
   $("indStopForm").style.display = trail ? "" : "none";   // the form belongs to a trailing stop: no trailing stop, no select
   if (!reader) { _execPanel = null; return null; }
   const key = execKey();
-  const q = "closes=" + ($("indInput").value === "cl" ? 1 : 0) + "&entry=" + $("indEntry").value + "&exit=" + $("indExit").value + "&trail=" + (trail ? 1 : 0) + "&form=" + (trail ? $("indStopForm").value : "");
+  const q = "end=" + (["cl", "vw"].includes($("indInput").value) ? 1 : 0) + "&entry=" + $("indEntry").value + "&exit=" + $("indExit").value + "&trail=" + (trail ? 1 : 0) + "&form=" + (trail ? $("indStopForm").value : "");
   const p = await fetch("/execution?" + q).then(r => r.json());
   if (key !== execKey()) { return _execPanel; }         // a newer choice is being asked: its answer applies
   for (const [id, k] of [["indEntry", "entry"], ["indExit", "exit"]]) {

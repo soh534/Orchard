@@ -19,8 +19,8 @@ states ONLY THE CHOICES THAT APPLY TO IT: a choice its other choices settle is n
             stops naming it (the matcher's 'halt').
             hit         a minute that cannot say whether a resting exit was touched after the buy counts it as touched
             missed      ... as not touched
-  CLOSES    swings on the closes act only at the next open, entry and exits: the close is their signal, known only
-            after it.
+  END INPUT swings on a price known only when the candle ends - the closes, or each candle's VWAP - act only at the next open, entry
+            and exits: the input is their signal, known only after the candle.
   DECISION  derived, never chosen: a minute before the candle's close when the entry or the exits act at the close (the prices through
             the minute before that - the 15:49 decision reads through the 15:48 minute), else the candle's close. A strategy decides at one
             moment, so at_close and next_open never mix.
@@ -77,15 +77,16 @@ class Execution:
     stop: str = None                                              # a trailing stop's form; None for any other stop, or none
     unclear: str = None                                           # None where no minute can be unclear
 
-    def check(self, trail, closes=False):
-        """Refuses a set of choices no strategy can be, given the strategy's own facts: `trail` - its stop trails; `closes` - its swings read
-        the closes. Every value from its list, one decision moment, IBKR's trail only resting, the closes only at the next open, the
-        stop's form exactly when the stop trails, the unclear minute exactly when one can happen."""
+    def check(self, trail, end_input=False):
+        """Refuses a set of choices no strategy can be, given the strategy's own facts: `trail` - its stop trails; `end_input` - its swings
+        read a price known only when the candle ends (the closes or the VWAP). Every value from its list, one decision moment, IBKR's
+        trail only resting, an end input only at the next open, the stop's form exactly when the stop trails, the unclear minute exactly
+        when one can happen."""
         for what, v, allowed in (("entry", self.entry, ENTRIES), ("exit", self.exit, EXITS)):
             if v not in allowed:
                 raise ValueError("the %s is one of %s, got %r" % (what, ", ".join(allowed), v))
-        if closes and (self.entry != "next_open" or self.exit != "next_open"):
-            raise ValueError("swings on the closes act only at the next open - the close is their signal, known only after it")
+        if end_input and (self.entry != "next_open" or self.exit != "next_open"):
+            raise ValueError("swings on the closes or the VWAP act only at the next open - their input is known only when the candle ends")
         if {self.entry, self.exit} >= {"next_open", "at_close"}:
             raise ValueError("a strategy decides at one moment: an entry or exit at the close is decided a minute before it, one at the next "
                              "open after it - they cannot be mixed")
@@ -148,12 +149,13 @@ def parse(tail):
     return Execution(parts[0], parts[1], stop, unclear)
 
 
-def panel(closes, entry, exit, trail, form):
+def panel(end_input, entry, exit, trail, form):
     """The add row's choices for a swing strategy, given what is chosen so far ("" = not yet): the SAME rule check() enforces, said for the
     panel. Returns {"values": what each select holds after the rule (a value the others rule out is cleared, a fixed one set), "entry" /
     "exit": {"fixed": the only value or None, "offered": {value: True | False (greyed)}}, "form": None (no trailing stop: no select) or
-    {"offered": ...}, "unclear": {"state": "choose" | "none" | "later", "text": the greyed select's words}, "decides": words or ""}."""
-    fixed = "next_open" if closes else None
+    {"offered": ...}, "unclear": {"state": "choose" | "none" | "later", "text": the greyed select's words}, "decides": words or ""}.
+    `end_input`: the swings read the closes or the VWAP."""
+    fixed = "next_open" if end_input else None
 
     def offered(other):
         return {v: (fixed is None or v == fixed) and not ({v, other} >= {"next_open", "at_close"}) for v in ENTRIES}
@@ -221,9 +223,9 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
-    def refused(ex, trail, closes=False):
+    def refused(ex, trail, end_input=False):
         try:
-            ex.check(trail, closes)
+            ex.check(trail, end_input)
             return None
         except ValueError as e:
             return str(e)
@@ -237,8 +239,8 @@ def _selftest():
     chk("a resting buy and resting exits with a fixed stop: the buy fills inside a minute - the unclear minute is stated, no form", X("resting", "resting", None, "hit").check(trail=False).text() == "resting/resting/hit")
     chk("a buy at the close with exits at the close: decided a minute before the close; nothing rests, nothing to state", X("at_close", "at_close", "replaced").check(trail=True).before_close is True)
     chk("a resting buy with exits at the close: decided a minute before the close (the exits dictate the moment)", X("resting", "at_close").check(trail=False).before_close is True)
-    chk("swings on the closes at the next open: valid", X("next_open", "next_open").check(trail=False, closes=True).text() == "next_open/next_open")
-    for why, ex, trail, closes, word in (
+    chk("swings on the closes at the next open: valid", X("next_open", "next_open").check(trail=False, end_input=True).text() == "next_open/next_open")
+    for why, ex, trail, end_input, word in (
             ("a buy at the next open with exits at the close - two decision moments", X("next_open", "at_close"), False, False, "one moment"),
             ("IBKR's trailing stop with exits at the next open - the trail rests at the broker", X("resting", "next_open", "trailing"), True, False, "rests"),
             ("an unknown value, named", X("open", "resting", None, "hit"), False, False, "entry is one of"),
@@ -249,7 +251,7 @@ def _selftest():
             ("no unclear minute where one can happen", X("resting", "resting"), False, False, "can meet an unclear minute"),
             ("the closes with a resting buy", X("resting", "next_open"), False, True, "only at the next open"),
             ("the closes with exits resting", X("next_open", "resting"), False, True, "only at the next open")):
-        r = refused(ex, trail, closes)
+        r = refused(ex, trail, end_input)
         chk("REFUSED: %s" % why, word in (r or ""), str(r))
     chk("THE SPEC ROUND TRIP: each word known by its own list, written back the same; the order is the form then the unclear minute",
         all(parse(t).text() == t for t in ("next_open/resting/replaced", "resting/resting/hit", "resting/resting/trailing/missed", "at_close/at_close"))
@@ -258,20 +260,20 @@ def _selftest():
     # THE PANEL SAYS THE RULE: every full set of choices it offers (the unclear minute as it says) is valid, and every one it greys is refused
     agree = total = 0
     bad = []
-    for closes in (False, True):
+    for end_input in (False, True):
         for trail in (False, True):
             for e in ENTRIES:
                 for x in EXITS:
                     for f in (STOPS if trail else ("",)):
-                        p = panel(closes, e, x, trail, f)
+                        p = panel(end_input, e, x, trail, f)
                         shown = p["values"] == {"entry": e, "exit": x, "form": f}
                         for u in (None,) + UNCLEARS:
                             total += 1
                             says = shown and (p["unclear"]["state"] == "choose") == (u is not None)
-                            valid = refused(X(e, x, f or None, u), trail, closes) is None
+                            valid = refused(X(e, x, f or None, u), trail, end_input) is None
                             agree += says == valid
                             if says != valid:
-                                bad.append((closes, trail, e, x, f, u, says, valid))
+                                bad.append((end_input, trail, e, x, f, u, says, valid))
     chk("THE PANEL AND THE CHECK ARE ONE RULE: over every set of choices (%d), the panel offers exactly the valid ones (%d agree)" % (total, agree),
         agree == total and total == 2 * (3 * 3 * 1 + 3 * 3 * 2) * 3, str(bad[:4]))
     p1 = panel(True, "", "", True, "")

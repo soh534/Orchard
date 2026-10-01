@@ -6,7 +6,7 @@ law): the engine is causal (proven: the full and the cut run agree up to the cut
 one run per chart, cut at the visible bar, never a second computation.
 
   split_execution(spec)   'swturnwigtrailwig:2,1b~xresting/resting/trailing/hit' -> ('swturnwigtrailwig:2,1b', Execution checked against the
-                          strategy's own facts: its stop trails, its swings read the closes); no suffix -> (spec, None)
+                          strategy's own facts: its stop trails, its swings read a price known at the candle's end); no suffix -> (spec, None)
   text(execution)         the suffix
   chart(ticker, name, ps, execution, cands, res, i1)  -> {cols, marks, vlines, rects, meta} in the chart's bar space, like every chip
 
@@ -31,7 +31,7 @@ def split_execution(spec):
     import indicators as I
     base, _, tail = spec.rpartition(SUFFIX)
     q = _rd.parse(I.parse_spec(base)[0])
-    return base, E.parse(tail).check(trail=q["stop"] == "trail", closes=q["basis"] == "cl")
+    return base, E.parse(tail).check(trail=q["stop"] == "trail", end_input=q["basis"] in ("cl", "vw"))
 
 
 def text(ex):
@@ -56,6 +56,8 @@ def describe(spec):
         parts.append("short")
     if q["basis"] == "cl":
         parts.append("on closes")
+    elif q["basis"] == "vw":
+        parts.append("on VWAP")
     st = q["stop"]
     if st in ("trail", "fixed"):
         k2 = ps[1] if len(ps) > 1 else (5.0 if q["stunit"] == "pct" else 2.0)
@@ -196,6 +198,8 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
             "halted": [{"at": TL.wall(h["at"]), "why": h["why"]} for h in halted]}
     if q["basis"] == "cl":
         meta["closes"] = True
+    if q["basis"] == "vw":
+        meta["vwap"] = True
     if stg.stop:
         dist_last = None
         for u, x in stg._units.items():

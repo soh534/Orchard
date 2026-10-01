@@ -1960,6 +1960,60 @@
     log(ok, EXEC_STEP, note);
   });
 
+  // ends, so a strategy on it acts at the next open. AND ONE CANDLE DEFINITION: the chart's candles are the engine's at every size (cut from
+  // the open), so a strategy's trades sit one bar after the turns of the swings it reads - the 2026-10-01 1h case drew 1 trade for 18 turns.
+  const followsTurns = (rects, marks) => {
+    const ups = new Set(marks.filter(x => x.dir === "up").map(x => x.t)), downs = new Set(marks.filter(x => x.dir === "down").map(x => x.t));
+    const closed = rects.filter(x => x.why !== "open");
+    return { n: closed.length, ok: closed.length > 2 && closed.every(x => ups.has(x.a - 1) && downs.has(x.b - 1)) };
+  };
+  const VW_STEP = "the VWAP input: the add row offers swings read: VWAP; on it the buy and the exits are fixed at the next open (greyed) and no unclear minute can happen; the spec carries vw, the labels say on VWAP; the chart draws the swings on each candle's VWAP and the strategy's engine run, every trade one bar after its swing's turn";
+  await step(VW_STEP, async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    const was = ["indInput", "indEntry", "indExit", "indUnclear", "indStopForm", "indStop", "indStopUnit", "indStopK"].map(id => [id, $(id).value]), reWas = $("indReenter").checked;
+    let ok = false, note = "";
+    try {
+      $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change"));
+      const offered = [...$("indInput").options].some(o => o.value === "vw" && /VWAP/.test(o.textContent));
+      $("indReenter").checked = false;
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indInput").value = "vw"; await execCtl();
+      const fixed = ["indEntry", "indExit"].every(id => $(id).disabled && $(id).value === "next_open") && $("indUnclear").disabled;
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
+      const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
+      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {}, f = followsTurns((r.rects || {})[spec] || [], (r.marks || {})[specW] || []);
+      ok = offered && fixed && spec === "swturnvwwig:2b~xnext_open/next_open" && specW === "swingsvwwig:2b" && /on VWAP/.test(indLabel(d)) && /on VWAP/.test(indLabel(sw))
+        && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok;
+      note = "offered=" + offered + " fixed=" + fixed + " specs " + spec + " / " + specW + " \u00b7 labels '" + (d ? indLabel(d) : "?") + "' / '" + (sw ? indLabel(sw) : "?") + "' \u00b7 engine=" + m.engine + " vwap=" + m.vwap + "/" + mw.vwap
+        + " errors=" + m.error + "/" + mw.error + " turn size " + m.thrLast + " = " + mw.thrLast + " \u00b7 " + f.n + " closed trades, each one bar after its turn=" + f.ok;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); was.forEach(([id, v]) => { $(id).value = v; }); $("indReenter").checked = reWas; $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, VW_STEP, note);
+  });
+
+  const CUT_STEP = "one candle definition: the chart's hour candles are cut from the open (09:30-10:30 ... 15:30-16:00, each carrying its start and end); on them a strategy's trades sit one bar after the turns of the swings it reads - on the closes and on the VWAP - with the same turn size";
+  await step(CUT_STEP, async () => {
+    let ok = false, note = "";
+    try {
+      const wallHM = ms => new Date(ms).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit" });
+      const cd = await fetch("/candles?ticker=NVDA&res=1h&start=2026-08-03&end=2026-08-04").then(x => x.json());
+      const cs = cd.candles || cd;
+      const cut = cs.length === 14 && wallHM(cs[0].t) === "09:30" && wallHM(cs[0].tEnd) === "10:30" && wallHM(cs[6].t) === "15:30" && wallHM(cs[6].tEnd) === "16:00";
+      const res = [];
+      for (const [S, W] of [["swturnclwig:2b~xnext_open/next_open", "swingsclwig:2b"], ["swturnvwwig:2b~xnext_open/next_open", "swingsvwwig:2b"]]) {
+        const r = await fetch("/indicators?ticker=NVDA&res=1h&start=2026-08-03&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
+        const m = (r.meta || {})[S] || {}, mw = (r.meta || {})[W] || {}, f = followsTurns((r.rects || {})[S] || [], (r.marks || {})[W] || []);
+        res.push({ S, ok: !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok, n: f.n, thr: [m.thrLast, mw.thrLast], err: m.error || mw.error });
+      }
+      ok = cut && res.every(x => x.ok);
+      note = "cut=" + cut + " (" + cs.slice(0, 7).map(c => wallHM(c.t) + "-" + wallHM(c.tEnd)).join(", ") + ") \u00b7 " + res.map(x => x.S + ": " + x.n + " closed trades, follows=" + x.ok + " turn " + x.thr.join(" = ") + (x.err ? " ERR " + x.err : "")).join(" \u00b7 ");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, CUT_STEP, note);
+  });
+
   // bidirectional = long after an up-turn, short after a down-turn; the served series is the POSITION (+1 / 0 / -1); the rects say
   // their side and carry the trade's gain (a short gains when the price falls); a short box is hatched.
   await step("swing readers: the side select conjures with a reader; bidirectional composes into the spec and the label; the server answers a position of both sides with long and short rects, a short's gain the fall; the short boxes are hatched on the chart", async () => {

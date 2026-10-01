@@ -24,6 +24,7 @@ import numpy as np
 import dataset_query as dq
 
 import polygon_minute as pm
+import timeline as TL
 
 _EPOCH = dt.date(1970, 1, 1)
 
@@ -103,19 +104,39 @@ def _resample(bars, key_fn):
     return candles
 
 
+def _cal():
+    return TL.Calendar.xnys()
+
+
 def _intra_key(t_ms, im, collapse):
-    """Session-clock bucket key for a minute at epoch-ms t — matches the browser's _ibucket EXACTLY so
-    intraday candles bucket bit-for-bit: ET date + '#' + (PRE if collapse & before 09:30, POST if
-    collapse & at/after 16:00, else floor(minute-of-day / im))."""
-    et = pm._et(t_ms)
-    mins = et.hour * 60 + et.minute
-    if collapse and mins < 570:                       # 09:30 = 570
-        b = "PRE"
-    elif collapse and mins >= 960:                    # 16:00 = 960
-        b = "POST"
-    else:
-        b = str(mins // im)
-    return f"{et.date().isoformat()}#{b}"
+    """THE ONE CUT's key for a minute at epoch-ms t (library/timeline.cut: an n-minute candle is counted from the
+    start of its part of the day - the session from its OPEN, the pre-market from 04:00, the after-hours from the close - and the part's
+    end cuts the last one short; the engine's candles are the same cut): ET date + '#' + the candle's first minute; with collapse, a
+    minute outside the session pools into PRE / POST. The browser keeps no copy: a candle carries t and tEnd."""
+    t = int(t_ms // 60000)
+    cal = _cal()
+    k = cal.session_at(t)
+    if k is not None:
+        return f"{cal.dates[k]}#{TL.cut(cal, t, im)[0]}"
+    date = TL.wall(t)[:10]
+    if collapse and cal.has(date):
+        return f"{date}#{'PRE' if t < cal.open(date) else 'POST'}"
+    c = TL.cut(cal, t, im)
+    return f"{date}#{c[0] if c else t}"
+
+
+def _intra_span(key, first_t_ms, im):
+    """A candle's start and end (epoch ms) from its key: the cut's bounds; a PRE / POST pool spans its whole part of the day."""
+    cal = _cal()
+    date, b = key.split("#")
+    if b in ("PRE", "POST"):
+        pre, op, cl, post = cal.parts(date)
+        a, e = (pre, op) if b == "PRE" else (cl, post)
+        return a * 60000, e * 60000
+    c = TL.cut(cal, int(first_t_ms // 60000), im)
+    if c is None:
+        return first_t_ms, first_t_ms + im * 60000
+    return c[0] * 60000, c[1] * 60000
 
 
 def _intra_label(t_ms):
@@ -149,7 +170,7 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
             f[1] += v
     out = pm.bucket_ohlc(rows, keyf)
     for c in out:
-        c["t"] = first[c["key"]]
+        c["t"], c["tEnd"] = _intra_span(c["key"], first[c["key"]], im)   # THE CANDLE IS ITS CUT: it starts where the cut starts, not at its first trade
         c["label"] = _intra_label(c["t"])
         c["v"] = c["v"] / 1e6                         # raw shares -> millions (after bucketing; vw weighting is scale-invariant)
         f = flow.get(c["key"])
@@ -354,6 +375,45 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
     raise ValueError(f"candles(): unknown res {res!r}")
 
 
+_SVW = {}                                                     # session VWAPs: (ticker, res, the candles' span and last state) -> list (a few charts' worth)
+
+
+def session_vwaps(ticker, cands, res):
+    """THE CANDLE'S VWAP AS THE SWINGS READ IT: the volume-weighted average price of the regular session's minutes
+    inside each candle, built from the minutes by the one reducer (polygon_minute.bucket_ohlc) at every size - an intraday candle's
+    minutes by the one cut, a day's by its session, a week's or a month's by its days. None where a candle holds no session minute (an
+    extended-hours candle; a day whose minutes do not exist) - what that means is the reader's to say."""
+    if not cands:
+        return []
+    last = cands[-1]
+    ck = (ticker, res, cands[0].get("t") if res in INTRA_RES else cands[0].get("dateStart") or cands[0]["date"], last.get("t") if res in INTRA_RES else last["date"],
+          len(cands), last.get("c"), last.get("v"))
+    if ck in _SVW:
+        return _SVW[ck]
+    cal = _cal()
+    if res in INTRA_RES:
+        im = INTRA_IM[res]
+        d0, d1 = TL.wall(int(cands[0]["t"] // 60000))[:10], TL.wall(int((last.get("tEnd") or last["t"]) // 60000) - 1)[:10]
+        rows = _bars_range(ticker, d0, d1, rth=True)
+        got = {c["key"]: c["vw"] for c in pm.bucket_ohlc(rows, lambda r: TL.cut(cal, int(r["t"] // 60000), im)[0])}
+        out = [got.get(int(c["t"] // 60000)) for c in cands]
+    else:
+        starts = [c.get("dateStart") or c["date"] for c in cands]
+        rows = _bars_range(ticker, starts[0], last["date"], rth=True)
+        import bisect as _b
+
+        def of(r):
+            d = cal.dates[cal.session_at(int(r["t"] // 60000))]   # a regular-session minute (bars_range rth) is inside its session
+            j = _b.bisect_right(starts, d) - 1
+            return j if j >= 0 and d <= cands[j]["date"] else -1
+        got = {c["key"]: c["vw"] for c in pm.bucket_ohlc(rows, of)}
+        out = [got.get(j) for j in range(len(cands))]
+    if len(_SVW) > 16:
+        _SVW.clear()
+    _SVW[ck] = out
+    return out
+
+
 def label_stretches(ticker, start, end, ds=None):
     """A dataset record + a date range -> [(the label Polygon knows it by, from, to)], in time order: the record's `labels`
     (build_dataset: the ticker the security carried, and when) clipped to the range. A LIVING record's last label runs on past
@@ -483,6 +543,49 @@ def _selftest():
         chk("forming: no RTH minute yet -> no bar (pre-market / closed)", _forming_day("RIG", settled, None) is None)
     finally:
         pm._et_now, pm.today_rows, dq._load = real_now, real_today, real_load
+    # Tue 2024-03-05), a minute's VWAP and volume varying; the chart's candles cut from the open; the swings' VWAP at 1h, 1D and 1W
+    cal = _cal()
+    rows_ = []
+    for d in ("2024-03-04", "2024-03-05"):
+        for j, t in enumerate(range(cal.open(d), cal.close(d))):
+            rows_.append({"t": t * 60000, "o": 50 + j * 0.01, "h": 50.4 + j * 0.01, "l": 49.6 + j * 0.01, "c": 50.1 + j * 0.01, "v": 10 + (j % 4) * 5, "vw": 50.05 + j * 0.01})
+    real_br = globals()["_bars_range"]
+    globals()["_bars_range"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= TL.wall(int(r["t"] // 60000))[:10] <= b]
+    _SVW.clear()
+    try:
+        h1 = intraday_candles("T", "1h", "2024-03-04", "2024-03-05")
+        w = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
+        day = lambda d: [r for r in rows_ if TL.wall(int(r["t"] // 60000))[:10] == d]
+        sv1 = session_vwaps("T", h1, "1h")
+        chk("THE CHART'S HOUR CANDLES ARE THE ONE CUT: 7 a session, 09:30-10:30 first (t its start, tEnd its end), 15:30-16:00 last; their keys are the cut's",
+            len(h1) == 14 and TL.wall(int(h1[0]["t"] // 60000))[11:] == "09:30" and TL.wall(int(h1[0]["tEnd"] // 60000))[11:] == "10:30"
+            and TL.wall(int(h1[6]["t"] // 60000))[11:] == "15:30" and TL.wall(int(h1[6]["tEnd"] // 60000))[11:] == "16:00"
+            and h1[0]["key"] == "2024-03-04#%d" % cal.open("2024-03-04") and _intra_key(h1[0]["t"] + 59 * 60000, 60, False) == h1[0]["key"])
+        chk("THE SESSION VWAP OF AN HOUR CANDLE = the volume-weighted VWAP of its 60 minutes (by hand), and the candle's own vw (the same reducer)",
+            abs(sv1[0] - w(day("2024-03-04")[:60])) < 1e-12 and all(abs(a - c["vw"]) < 1e-12 for a, c in zip(sv1, h1)))
+        dd = [{"date": "2024-03-04", "c": 1}, {"date": "2024-03-05", "c": 1}, {"date": "2024-03-06", "c": 1}]
+        sv2 = session_vwaps("T", dd, "1D")
+        ww = [{"dateStart": "2024-03-04", "date": "2024-03-06", "c": 1}]
+        sv3 = session_vwaps("T", ww, "1W")
+        chk("THE SESSION VWAP OF A DAY = its session's minutes; of a week = all its sessions' minutes together (not an average of days); a day with no minutes has none",
+            abs(sv2[0] - w(day("2024-03-04"))) < 1e-12 and abs(sv2[1] - w(day("2024-03-05"))) < 1e-12 and sv2[2] is None and abs(sv3[0] - w(rows_)) < 1e-12)
+    finally:
+        globals()["_bars_range"] = real_br
+        _SVW.clear()
+    # THE REGULAR SESSION IS THE EXCHANGE'S: on an early close (2025-11-28, 13:00) the minutes from 13:00 are after-hours, not session
+    real_mb = pm.month_bars
+    def fake_mb(ticker, y, m, key):
+        out = []
+        for d, hhmm in (("2025-11-26", "09:29"), ("2025-11-26", "09:30"), ("2025-11-26", "15:59"), ("2025-11-26", "16:00"), ("2025-11-28", "12:59"), ("2025-11-28", "13:00"), ("2025-11-28", "15:30")):
+            out.append({"t": TL.et(d, hhmm) * 60000, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1})
+        return out
+    pm.month_bars = fake_mb
+    try:
+        kept = [TL.wall(int(r["t"] // 60000)) for r in pm.bars_range("T", "2025-11-26", "2025-11-28", key="x", rth=True)]
+    finally:
+        pm.month_bars = real_mb
+    chk("THE REGULAR SESSION IS THE CALENDAR'S: 09:30 and 15:59 kept, 09:29 and 16:00 dropped; on the early close 12:59 kept, 13:00 and 15:30 (after-hours) dropped",
+        kept == ["2025-11-26 09:30", "2025-11-26 15:59", "2025-11-28 12:59"])
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
