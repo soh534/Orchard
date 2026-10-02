@@ -30,6 +30,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
+import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
 import exchange_time as XT                         # every exchange-time fact
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
@@ -1712,18 +1713,8 @@ def _free_port(port):
     fresh server running the current code. Stale instances can otherwise stack
     (SO_REUSEADDR) and silently serve old data. Windows; best-effort, never fatal."""
     import subprocess
-    try:
-        out = subprocess.check_output(["netstat", "-ano", "-p", "tcp"], text=True)
-    except Exception:
-        return
-    pids = set()
-    for ln in out.splitlines():
-        p = ln.split()
-        if len(p) >= 5 and p[0] == "TCP" and p[3] == "LISTENING" and p[1].endswith(f":{port}"):
-            pids.add(p[4])
-    for pid in pids:
-        if pid.isdigit() and pid != "0":
-            subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True)
+    for pid in procs.port_owners(port):
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
 
 
 def _open_browser(url):
@@ -1738,28 +1729,6 @@ def _open_browser(url):
 
 
 _RELOAD_EXIT = 3                                      # worker -> supervisor exit code meaning "code changed, respawn me on the new version"
-
-
-def _pid_alive(pid):
-    """Cross-platform 'is this process still running'. The worker uses it to notice a dead
-    supervisor: a hard TerminateProcess (taskkill /F, or the preview tool) runs no cleanup and
-    can't tell the worker to stop, so the worker checks for itself and exits rather than leak."""
-    if os.name == "nt":
-        import ctypes
-        SYNCHRONIZE = 0x00100000
-        h = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
-        if not h:
-            return False                             # can't open -> gone (or not ours)
-        r = ctypes.windll.kernel32.WaitForSingleObject(h, 0)   # 0 = signaled = ended; 0x102 (WAIT_TIMEOUT) = still running
-        ctypes.windll.kernel32.CloseHandle(h)
-        return r != 0
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True                                  # exists, just not ours to signal
 
 
 READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain before going ahead anyway
@@ -1846,7 +1815,7 @@ def _orphan_guard(sup_pid, server):
     runs no cleanup handlers — stop serving, so we can never linger as an orphan holding the port."""
     while True:
         time.sleep(1)
-        if not _pid_alive(sup_pid):
+        if not procs.pid_alive(sup_pid):
             print("supervisor gone - worker exiting so nothing is left listening.")
             os._exit(0)
 
