@@ -18,6 +18,7 @@ import execution as E
 import position as _pos
 import readers as _rd
 import swing_strategy as SS
+import exchange_time as XT
 import timeline as TL
 
 SUFFIX = "~x"
@@ -86,17 +87,17 @@ def _key_of_bar(c, res, nmin):
     if nmin:
         return int(c["t"] // 60000)
     if res in ("1W", "1M"):
-        return TL._period(c.get("dateStart") or c["date"], res)
+        return XT.period(c.get("dateStart") or c["date"], res)
     return c["date"]
 
 
 def _key_of_date(date, res):
-    return TL._period(date, res) if res in ("1W", "1M") else date
+    return XT.period(date, res) if res in ("1W", "1M") else date
 
 
 def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
     """The strategy's run on the chart's candles, as of the visible end i1 (see the module head)."""
-    cal = cal or TL.Calendar.xnys()
+    cal = cal or XT.Calendar.xnys()
     eres = _engine_res(res)
     nmin = SS.res_minutes(eres)
     q = _rd.parse(name)
@@ -107,7 +108,7 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
     hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
     hi = min(hi, settled[-1])
     first = cands[0]
-    since = TL.wall(int(first["t"] // 60000))[:10] if nmin else (first.get("dateStart") or first["date"])
+    since = XT.wall(int(first["t"] // 60000))[:10] if nmin else (first.get("dateStart") or first["date"])
     last_key = _key_of_bar(cands[settled[-1]], eres, nmin)
     src = source or TL.StoreSource()
     ck = (ticker, name, tuple(ps), text(ex), eres, since, last_key, id(source) if source is not None else None)
@@ -116,7 +117,7 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
         last = cands[settled[-1]]
         if nmin:
             t_end = int(last["t"] // 60000) + nmin
-            d_last = TL.wall(int(last["t"] // 60000))[:10]
+            d_last = XT.wall(int(last["t"] // 60000))[:10]
             cut = min(t_end, cal.close(d_last))
             end = d_last
         else:
@@ -196,7 +197,7 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
     st_k = stg.k2 if stg.stop else None
     meta = {"engine": True, "k": stg.k, "thrLast": stg._t_prev if q["sunit"] else None, "atr": q["sunit"] == "atr", "wig": q["sunit"] == "wig", "side": q["side"],
             "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
-            "halted": [{"at": TL.wall(h["at"]), "why": h["why"]} for h in halted]}
+            "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted]}
     if q["basis"] == "cl":
         meta["closes"] = True
     if q["basis"] == "vw":
@@ -226,7 +227,7 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
-    cal = TL.Calendar.xnys()
+    cal = XT.Calendar.xnys()
     b, ex = split_execution("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced")
     b2, ex2_ = split_execution("swturnwigfixedwig:2,1b~xresting/resting/hit")
     chk("the spec carries its execution, only what applies: split and written back (the books' flagship: no unclear minute; a fixed stop: no form)",

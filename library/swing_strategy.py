@@ -34,6 +34,7 @@ import position as _pos
 import readers as _rd
 import simulate as S
 import stepwise as SW
+import exchange_time as XT
 import timeline as TL
 
 OPTIONS = ("trend", "late", "bb", "rng", "sme", "smr", "alb", "sit", "memo")
@@ -228,10 +229,10 @@ class Swing(S.Strategy):
             t0 = self._cal.open(today)
             t_close = self._cal.close(today)
         if not rows:
-            raise TL.NoData("%s %s: no prices yet in the candle at its decision" % (self.name, TL.wall(now)))
+            raise TL.NoData("%s %s: no prices yet in the candle at its decision" % (self.name, XT.wall(now)))
         o, h, l, c = rows[0]["o"], max(r["h"] for r in rows), min(r["l"] for r in rows), rows[-1]["c"]
         if self.res in ("1W", "1M"):
-            prior = [d for d in door.candles(self.name, "1D") if TL._period(d["date"], self.res) == TL._period(today, self.res) and d["date"] < today]
+            prior = [d for d in door.candles(self.name, "1D") if XT.period(d["date"], self.res) == XT.period(today, self.res) and d["date"] < today]
             if prior:
                 o, h, l = prior[0]["o"], max([h] + [d["h"] for d in prior]), min([l] + [d["l"] for d in prior])
                 t0 = self._cal.open(prior[0]["date"])
@@ -261,7 +262,7 @@ class Swing(S.Strategy):
         if bar is None and not self.ex.before_close:
             return S.Decision(state=st)
         if st["inpos"] != (abs(book.pos) > 1e-12):
-            raise RuntimeError("%s %s: the strategy's position (%s) is not the book's (%s)" % (self.name, TL.wall(door.now()), st["inpos"], book.pos))
+            raise RuntimeError("%s %s: the strategy's position (%s) is not the book's (%s)" % (self.name, XT.wall(door.now()), st["inpos"], book.pos))
         if self.ex.before_close:
             pc = self._partial(door)
             st["exit_levels"] = self._levels(st) if st["inpos"] else []    # in force today: the structure as of the last close, the stop as last set
@@ -575,7 +576,7 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
-    cal = TL.Calendar.xnys()
+    cal = XT.Calendar.xnys()
     r9 = lambda x: None if x is None else round(x, 9)
     trails = lambda spec: _rd.parse(spec)["stop"] == "trail"
     X = lambda spec, e, x, s="replaced", u="hit": E.Execution(e, x, s if trails(spec) else None, u if E.unclear_possible(e, x, s if trails(spec) else None) else None)
@@ -664,7 +665,7 @@ def _selftest():
     tc = run_swing("T", "swturntrailpct", [10, 5], src3, cal, execution=X("swturntrailpct", "resting", "resting", "replaced"))[0]
     fi = [(b, d, r9(p), w) for b, d, p, w in ti["fills"]]
     fc = [(b, d, r9(p), w) for b, d, p, w in tc["fills"]]
-    sale_t = [TL.wall(f["t"])[-5:] for f in ti["result"].fills if f["side"] == "SELL"]
+    sale_t = [XT.wall(f["t"])[-5:] for f in ti["result"].fills if f["side"] == "SELL"]
     chk("IBKR TRAILING STOP: bought 104.5; the peak follows the minutes to 110, the line to 104.5; the next minute falls to 104 - sold at 104.5 at 09:31 the day after the buy",
         fi == [(2, "in", 104.5, "entry"), (3, "out", 104.5, "stop")] and sale_t == ["09:31"] and ti["result"].assumed == [], str((fi, sale_t)))
     chk("THE STOP REPLACED AT EACH CLOSE: the same buy; replaced at the close at 105 x 0.95 = 99.75 (the close after a fill at a level), it holds through that fall; replaced at 110 x 0.95 = 104.5 at the next close, the next day opens through it at 104.3 - sold at that open",
@@ -685,7 +686,7 @@ def _selftest():
         mins5[("T", d)] = [{"t": op_, "o": o_, "h": o_, "l": o_, "c": o_, "v": 1}, {"t": op_ + 378, "o": p1548, "h": p1548, "l": p1548, "c": p1548, "v": 1}]
     rc = run_swing("T", "swturnfixedpct", [10, 5], TL.TapeSource({"T": days5}, mins5), cal, execution=X("swturnfixedpct", "at_close", "at_close"))[0]
     gc = [(b, d, r9(p), w) for b, d, p, w in rc["fills"]]
-    fk = [(f["session"], f["side"], f["res"], TL.wall(f["t"])[-5:]) for f in rc["result"].fills]
+    fk = [(f["session"], f["side"], f["res"], XT.wall(f["t"])[-5:]) for f in rc["result"].fills]
     chk("15:49 BY HAND (the highs and lows so far): D2's high 104.4 is short of the turn level 104.5; D3's high by 15:48, 105, turns it - bought at D3's closing auction 105.2; the fixed stop from that fill 99.94; D5's 15:48 price 99.5 is under it - sold at D5's close 99.2; both orders sent at 15:49, both filled at 16:00",
         gc == [(3, "in", 105.2, "entry"), (5, "out", 99.2, "stop")] and fk == [(D[3], "BUY", "close", "16:00"), (D[5], "SELL", "close", "16:00")], str((gc, fk)))
 
@@ -708,7 +709,7 @@ def _selftest():
     got60 = [(p["i"], p["conf"], r9(p["px"])) for p in stg._zz.piv]
     ends = stg.times(cal, dly[1]["date"])
     chk("60-MINUTE CANDLES: the strategy decides at each candle's end (7 a session, the last at the close); its swings over 6 sessions equal the whole-series zigzag on the same candles (%d pivots); %d fills, none halted" % (len(got60), len(r60.fills)),
-        len(ends) == 7 and TL.wall(ends[0])[-5:] == "10:30" and TL.wall(ends[-1])[-5:] == "16:00" and got60 == want60 and len(got60) > 5 and r60.halted is None and len(H60) == len(stg.cols["pos"]), str((got60[:4], want60[:4])))
+        len(ends) == 7 and XT.wall(ends[0])[-5:] == "10:30" and XT.wall(ends[-1])[-5:] == "16:00" and got60 == want60 and len(got60) > 5 and r60.halted is None and len(H60) == len(stg.cols["pos"]), str((got60[:4], want60[:4])))
     n6, c6 = S.causal_run(Swing("T", "swturnfixedpct", [0.8, 0.5], 1, X("swturnfixedpct", "resting", "resting"), "60m", since=dly[0]["date"]), "T", src6, cal.open(dly[3]["date"]) + 180, cal)
     chk("60-MINUTE CANDLES, CAUSAL: the run on the full data and on the data cut at 12:30 of the fourth session agree up to the cut (%d fills)" % n6, c6 is None and n6 > 0, str(c6))
     dlyw, mnsw = S._tape(cal, "2024-01-02", 70, 12, gaps=True)
@@ -717,7 +718,7 @@ def _selftest():
     rw = S.run(stw, "T", srcw, cal)
     weeks = []
     for d_ in dlyw:
-        p_ = TL._period(d_["date"], "1W")
+        p_ = XT.period(d_["date"], "1W")
         if weeks and weeks[-1][0] == p_:
             weeks[-1][1] = max(weeks[-1][1], d_["h"]); weeks[-1][2] = min(weeks[-1][2], d_["l"])
         else:
@@ -831,7 +832,7 @@ def _selftest():
     for d_ in dly6:
         blocks = {}
         for r_ in mns6[("T", d_["date"])]:
-            blocks.setdefault(TL.cut(cal, r_["t"], 60)[0], []).append(r_)
+            blocks.setdefault(XT.cut(cal, r_["t"], 60)[0], []).append(r_)
         vw60 += [vwap(blocks[k_]) for k_ in sorted(blocks)]
     want6 = [(p["i"], p["conf"], r9(p["px"])) for p in _sw.lines(vw60, vw60, 0.005)["piv"]]
     got6 = [(p["i"], p["conf"], r9(p["px"])) for p in st6._zz.piv]

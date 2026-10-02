@@ -264,8 +264,8 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     res = []
     cal = None
     if rth:
-        import timeline as _tl
-        cal = _tl.Calendar.xnys()
+        import exchange_time as XT
+        cal = XT.Calendar.xnys()
     for r in out:
         et = _et(r.get("t", 0))
         if not (s <= et.date() <= e):

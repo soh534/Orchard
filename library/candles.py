@@ -24,7 +24,7 @@ import numpy as np
 import dataset_query as dq
 
 import polygon_minute as pm
-import timeline as TL
+import exchange_time as XT
 
 _EPOCH = dt.date(1970, 1, 1)
 
@@ -107,7 +107,7 @@ def _resample(bars, key_fn):
 
 
 def _cal():
-    return TL.Calendar.xnys()
+    return XT.Calendar.xnys()
 
 
 def _intra_key(t_ms, im, collapse):
@@ -119,11 +119,11 @@ def _intra_key(t_ms, im, collapse):
     cal = _cal()
     k = cal.session_at(t)
     if k is not None:
-        return f"{cal.dates[k]}#{TL.cut(cal, t, im)[0]}"
-    date = TL.wall(t)[:10]
+        return f"{cal.dates[k]}#{XT.cut(cal, t, im)[0]}"
+    date = XT.wall(t)[:10]
     if collapse and cal.has(date):
         return f"{date}#{'PRE' if t < cal.open(date) else 'POST'}"
-    c = TL.cut(cal, t, im)
+    c = XT.cut(cal, t, im)
     return f"{date}#{c[0] if c else t}"
 
 
@@ -135,7 +135,7 @@ def _intra_span(key, first_t_ms, im):
         pre, op, cl, post = cal.parts(date)
         a, e = (pre, op) if b == "PRE" else (cl, post)
         return a * 60000, e * 60000
-    c = TL.cut(cal, int(first_t_ms // 60000), im)
+    c = XT.cut(cal, int(first_t_ms // 60000), im)
     if c is None:
         return first_t_ms, first_t_ms + im * 60000
     return c[0] * 60000, c[1] * 60000
@@ -513,14 +513,14 @@ def _selftest():
         for j, t in enumerate(range(cal.open(d), cal.close(d))):
             rows_.append({"t": t * 60000, "o": 50 + j * 0.01, "h": 50.4 + j * 0.01, "l": 49.6 + j * 0.01, "c": 50.1 + j * 0.01, "v": 10 + (j % 4) * 5, "vw": 50.05 + j * 0.01})
     real_br = globals()["_bars_range"]
-    globals()["_bars_range"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= TL.wall(int(r["t"] // 60000))[:10] <= b]
+    globals()["_bars_range"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= XT.wall(int(r["t"] // 60000))[:10] <= b]
     try:
         h1 = intraday_candles("T", "1h", "2024-03-04", "2024-03-05")
         w = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
-        day = lambda d: [r for r in rows_ if TL.wall(int(r["t"] // 60000))[:10] == d]
+        day = lambda d: [r for r in rows_ if XT.wall(int(r["t"] // 60000))[:10] == d]
         chk("THE CHART'S HOUR CANDLES ARE THE ONE CUT: 7 a session, 09:30-10:30 first (t its start, tEnd its end), 15:30-16:00 last; their keys are the cut's",
-            len(h1) == 14 and TL.wall(int(h1[0]["t"] // 60000))[11:] == "09:30" and TL.wall(int(h1[0]["tEnd"] // 60000))[11:] == "10:30"
-            and TL.wall(int(h1[6]["t"] // 60000))[11:] == "15:30" and TL.wall(int(h1[6]["tEnd"] // 60000))[11:] == "16:00"
+            len(h1) == 14 and XT.wall(int(h1[0]["t"] // 60000))[11:] == "09:30" and XT.wall(int(h1[0]["tEnd"] // 60000))[11:] == "10:30"
+            and XT.wall(int(h1[6]["t"] // 60000))[11:] == "15:30" and XT.wall(int(h1[6]["tEnd"] // 60000))[11:] == "16:00"
             and h1[0]["key"] == "2024-03-04#%d" % cal.open("2024-03-04") and _intra_key(h1[0]["t"] + 59 * 60000, 60, False) == h1[0]["key"])
         chk("AN HOUR CANDLE'S VWAP = the volume-weighted VWAP of its 60 minutes (by hand)", abs(h1[0]["vw"] - w(day("2024-03-04")[:60])) < 1e-12)
     finally:
@@ -535,11 +535,11 @@ def _selftest():
     def fake_mb(ticker, y, m, key):
         out = []
         for d, hhmm in (("2025-11-26", "09:29"), ("2025-11-26", "09:30"), ("2025-11-26", "15:59"), ("2025-11-26", "16:00"), ("2025-11-28", "12:59"), ("2025-11-28", "13:00"), ("2025-11-28", "15:30")):
-            out.append({"t": TL.et(d, hhmm) * 60000, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1})
+            out.append({"t": XT.et(d, hhmm) * 60000, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1})
         return out
     pm.month_bars = fake_mb
     try:
-        kept = [TL.wall(int(r["t"] // 60000)) for r in pm.bars_range("T", "2025-11-26", "2025-11-28", key="x", rth=True)]
+        kept = [XT.wall(int(r["t"] // 60000)) for r in pm.bars_range("T", "2025-11-26", "2025-11-28", key="x", rth=True)]
     finally:
         pm.month_bars = real_mb
     chk("THE REGULAR SESSION IS THE CALENDAR'S: 09:30 and 15:59 kept, 09:29 and 16:00 dropped; on the early close 12:59 kept, 13:00 and 15:30 (after-hours) dropped",

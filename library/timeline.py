@@ -18,13 +18,8 @@ import bisect
 import datetime as dt
 import functools
 import sys
-from zoneinfo import ZoneInfo
 
-ET = ZoneInfo("America/New_York")
-EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
-MOC_CUTOFF = 10          # minutes before the close: NYSE's market-on-close cutoff (15:50, 12:50 on an early close); Nasdaq's is 15:55, so 15:50 is legal on both
-PRE_START, POST_END = "04:00", "20:00"                      # the extended-hours parts of a day (only an extended-hours chart shows them)
-
+import exchange_time as XT
 
 class LookAhead(Exception):
     """A read of information that is not known at the clock's now."""
@@ -36,127 +31,6 @@ class IllegalOrder(Exception):
 
 class NoData(Exception):
     """Data the engine or a strategy needs does not exist in the source."""
-
-
-def inst(t):
-    """A whole minute since the epoch (UTC), from an aware datetime or a tz-aware pandas Timestamp."""
-    if hasattr(t, "value") and hasattr(t, "tz_convert"):
-        return int(t.value // 60_000_000_000)
-    return int((t - EPOCH).total_seconds() // 60)
-
-
-def wall(i):
-    """An instant in exchange time, 'YYYY-MM-DD HH:MM'."""
-    return (EPOCH + dt.timedelta(minutes=i)).astimezone(ET).strftime("%Y-%m-%d %H:%M")
-
-
-def et(date, hhmm):
-    """The instant of an exchange-time wall clock on a date: et('2025-11-28', '12:50')."""
-    y, m, d = map(int, date.split("-"))
-    hh, mm = map(int, hhmm.split(":"))
-    return inst(dt.datetime(y, m, d, hh, mm, tzinfo=ET))
-
-
-class Calendar:
-    """The exchange's sessions: dates (ISO), open and close instants, in order."""
-
-    def __init__(self, rows):
-        rows = sorted(rows)
-        self.dates = [r[0] for r in rows]
-        self.opens = [r[1] for r in rows]
-        self.closes = [r[2] for r in rows]
-        self._ix = {d: k for k, d in enumerate(self.dates)}
-        self._period_last = {}
-        self._parts = {}
-
-    @staticmethod
-    @functools.lru_cache(maxsize=1)
-    def xnys():
-        """The New York Stock Exchange's sessions from 2000 (the exchange_calendars package: holidays and early closes)."""
-        import exchange_calendars as xc
-        cal = xc.get_calendar("XNYS", start="2000-01-01")
-        sch = cal.schedule
-        return Calendar([(s.strftime("%Y-%m-%d"), inst(r["open"]), inst(r["close"])) for s, r in sch.iterrows()])
-
-    def has(self, date):
-        return date in self._ix
-
-    def index(self, date):
-        k = self._ix.get(date)
-        if k is None:
-            raise KeyError("not a session: %s" % date)
-        return k
-
-    def open(self, date):
-        return self.opens[self.index(date)]
-
-    def close(self, date):
-        return self.closes[self.index(date)]
-
-    def moc_cutoff(self, date):
-        return self.close(date) - MOC_CUTOFF
-
-    def overlapping(self, t0, t1):
-        """The indices of the sessions with market events in (t0, t1]: those that have not closed by t0 and have opened by t1."""
-        k = bisect.bisect_right(self.closes, t0)
-        out = []
-        while k < len(self.dates) and self.opens[k] <= t1:
-            out.append(k)
-            k += 1
-        return out
-
-    def first_open_after(self, t):
-        """The index of the first session whose open is after t."""
-        return bisect.bisect_right(self.opens, t)
-
-    def first_cutoff_at_or_after(self, t):
-        """The index of the first session whose market-on-close cutoff is not yet past at t."""
-        return bisect.bisect_left(self.closes, t + MOC_CUTOFF)
-
-    def parts(self, date):
-        """A session day's parts as instants: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
-        if date not in self._parts:
-            self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(date, POST_END))
-        return self._parts[date]
-
-    def session_at(self, t):
-        """The index of the session in progress at t (open <= t < close), else None."""
-        k = bisect.bisect_right(self.opens, t) - 1
-        return k if k >= 0 and t < self.closes[k] else None
-
-    def period_last(self, date, res):
-        """The last session of the week ('1W', ISO week) or the month ('1M') holding date: its close is when that candle exists."""
-        key = (res, _period(date, res))
-        if key not in self._period_last:
-            for d in self.dates:
-                self._period_last[(res, _period(d, res))] = d
-        return self._period_last[key]
-
-
-def cut(cal, t, n):
-    """THE ONE CUT: the n-minute candle a minute belongs to, (start, end) in whole minutes since the epoch. A candle
-    is n minutes counted from the start of its part of the day - the session from its OPEN, the pre-market from 04:00, the after-hours
-    from the close (an early close included) - and the part's end cuts its last candle short; no candle spans two parts or two days. The
-    chart's intraday candles (library/candles.py) and the engine's (Door.candles) are this one cut. None for a minute on a day with no
-    session."""
-    k = cal.session_at(t)
-    if k is not None:
-        a, b = cal.opens[k], cal.closes[k]
-    else:
-        date = wall(t)[:10]
-        if not cal.has(date):
-            return None
-        pre, op, cl, post = cal.parts(date)
-        a, b = (cl, post) if t >= cl else (pre, op)
-    s = a + ((t - a) // n) * n
-    return s, min(s + n, b)
-
-
-def _period(date, res):
-    if res == "1W":
-        y, w, _ = dt.date.fromisoformat(date).isocalendar()
-        return (y, w)
-    return date[:7]
 
 
 class Source:
@@ -221,7 +95,7 @@ class StoreSource(Source):
             by = {}
             for r in rows:
                 t = int(r["t"] // 60000)
-                d = wall(t)[:10]
+                d = XT.wall(t)[:10]
                 by.setdefault(d, []).append({"t": t, "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": r.get("v"), "vw": r.get("vw")})
             self._m[key] = by
         rows = self._m[key].get(date)
@@ -263,7 +137,7 @@ class Clock:
 
     def advance(self, t):
         if t < self.now:
-            raise ValueError("the clock does not go back: %s -> %s" % (wall(self.now), wall(t)))
+            raise ValueError("the clock does not go back: %s -> %s" % (XT.wall(self.now), XT.wall(t)))
         self.now = t
 
 
@@ -368,10 +242,10 @@ class Door:
                 rows, _ = self._daily_of(name)
                 span = {}
                 for r in rows:
-                    p = _period(r["date"], res)
+                    p = XT.period(r["date"], res)
                     span.setdefault(p, [r["date"], r["date"]])[1] = r["date"]
                 out = [{"_p": c["key"], "date": span[c["key"]][0], "last": span[c["key"]][1], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
-                       for c in _pm.bucket_ohlc(rows, lambda r: _period(r["date"], res))]   # THE ONE REDUCER - the chart's weeks and months (candles._resample)
+                       for c in _pm.bucket_ohlc(rows, lambda r: XT.period(r["date"], res))]   # THE ONE REDUCER - the chart's weeks and months (candles._resample)
                 known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]
                 self._periods[(name, res)] = (out, known)
             out, known = self._periods[(name, res)]
@@ -381,7 +255,7 @@ class Door:
             raise ValueError("an intraday candle needs its session: candles(name, %r, day=...)" % res)
         op = self._cal.open(day)
         if op >= now:
-            raise LookAhead("%s %s: the session of %s has not begun at %s" % (name, res, day, wall(now)))
+            raise LookAhead("%s %s: the session of %s has not begun at %s" % (name, res, day, XT.wall(now)))
         key = (name, res, day)
         if key not in self._blocks:
             rows = self._src.minutes(name, day)
@@ -393,10 +267,10 @@ class Door:
                 import polygon_minute as _pm
                 ends = {}
                 for r in rows:
-                    a_, b_ = cut(self._cal, r["t"], n_min)
+                    a_, b_ = XT.cut(self._cal, r["t"], n_min)
                     ends[a_] = b_
                 blocks = [{"t": c["key"], "t_end": ends[c["key"]], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
-                          for c in _pm.bucket_ohlc(rows, lambda r: cut(self._cal, r["t"], n_min)[0])]   # THE ONE CUT and THE ONE REDUCER - the chart's
+                          for c in _pm.bucket_ohlc(rows, lambda r: XT.cut(self._cal, r["t"], n_min)[0])]   # THE ONE CUT and THE ONE REDUCER - the chart's
             self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
         blocks, known = self._blocks[key]
         return CandleView(blocks, bisect.bisect_right(known, now), "%s %s %s" % (name, res, day))
@@ -448,10 +322,7 @@ def _selftest():
             fails.append(name)
         print(("PASS " if cond else "FAIL "), name, note)
 
-    cal = Calendar.xnys()
-    chk("the calendar: 2018-05-09 opens 09:30 and closes 16:00 exchange time; 2025-11-28 closes early at 13:00 and its market-on-close cutoff is 12:50; 2025-12-25 is no session",
-        wall(cal.open("2018-05-09")) == "2018-05-09 09:30" and wall(cal.close("2018-05-09")) == "2018-05-09 16:00" and wall(cal.close("2025-11-28")) == "2025-11-28 13:00"
-        and wall(cal.moc_cutoff("2025-11-28")) == "2025-11-28 12:50" and not cal.has("2025-12-25"))
+    cal = XT.Calendar.xnys()
     rng = random.Random(3)
     dates = cal.dates[cal.index("2024-01-02"):cal.index("2024-01-02") + 8]       # Tue 2 .. Thu 11 January 2024
     daily = []; mins = {}; px = 100.0
@@ -459,7 +330,7 @@ def _selftest():
         dy, mm = _synth_day(cal, d, px, rng)
         daily.append(dy); mins[("T", d)] = mm; px = dy["c"]
     src = TapeSource({"T": daily}, mins)
-    clock = Clock(et("2024-01-04", "11:00")); door = Door(clock, src, cal)
+    clock = Clock(XT.et("2024-01-04", "11:00")); door = Door(clock, src, cal)
     v = door.candles("T", "1D")
 
     def raises(fn, exc=LookAhead):
@@ -474,10 +345,10 @@ def _selftest():
     chk("ILLEGAL: reading today's daily candle at 11:00 raises LookAhead - by date, by index and by a slice reaching it",
         raises(lambda: v.at("2024-01-04")) and raises(lambda: v[2]) and raises(lambda: v[0:3]) and raises(lambda: v[-1:5]))
     vm = door.candles("T", "1m", day="2024-01-04")
-    chk("at 11:00 today's minutes known are 09:30 .. 10:59 (90 of them)", len(vm) == 90 and wall(vm[-1]["t"]) == "2024-01-04 10:59")
+    chk("at 11:00 today's minutes known are 09:30 .. 10:59 (90 of them)", len(vm) == 90 and XT.wall(vm[-1]["t"]) == "2024-01-04 10:59")
     chk("ILLEGAL: reading the 11:00 minute or the 11:01 minute at 11:00 raises LookAhead", raises(lambda: vm[90]) and raises(lambda: vm[91]))
     v5 = door.candles("T", "5m", day="2024-01-04")
-    chk("five-minute candles aligned to the open: 18 have ended by 11:00, the last spans 10:55-11:00", len(v5) == 18 and wall(v5[-1]["t"]) == "2024-01-04 10:55" and wall(v5[-1]["t_end"]) == "2024-01-04 11:00")
+    chk("five-minute candles aligned to the open: 18 have ended by 11:00, the last spans 10:55-11:00", len(v5) == 18 and XT.wall(v5[-1]["t"]) == "2024-01-04 10:55" and XT.wall(v5[-1]["t_end"]) == "2024-01-04 11:00")
     clock.advance(cal.close("2024-01-04"))
     v = door.candles("T", "1D")
     chk("at the close (16:00) today's daily candle exists, equal to its minutes gathered", v.at("2024-01-04")["h"] == max(m["h"] for m in mins[("T", "2024-01-04")]) and len(v) == 3)
@@ -490,8 +361,8 @@ def _selftest():
     chk("the week of 2 .. 5 January is one candle, not known at Thursday's close, known at Friday's (its last session)",
         len(w) == 0 and len(w2) == 1 and w2[0]["o"] == daily[0]["o"] and w2[0]["c"] == daily[3]["c"] and w2[0]["h"] == max(r["h"] for r in daily[:4]))
     early = [{"date": "2025-11-28", "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0}]
-    ce = Clock(et("2025-11-28", "12:59")); de = Door(ce, TapeSource({"E": early}), cal)
-    n_before = len(de.candles("E", "1D")); ce.advance(et("2025-11-28", "13:00"))
+    ce = Clock(XT.et("2025-11-28", "12:59")); de = Door(ce, TapeSource({"E": early}), cal)
+    n_before = len(de.candles("E", "1D")); ce.advance(XT.et("2025-11-28", "13:00"))
     chk("an early close: the day after Thanksgiving's candle exists at 13:00, not at 12:59", n_before == 0 and len(de.candles("E", "1D")) == 1)
     tr = Truncated(src, cal, cal.close("2024-01-04"))
     chk("the data as it stood at the 4th's close: three daily candles; the 4th's minutes whole; the 5th's none",
@@ -504,16 +375,7 @@ def _selftest():
     chk("ILLEGAL: the causality check catches a centered 3-day average (it reads tomorrow's close)", len(bad) > 0, str(bad[:1]))
     d1 = "2024-03-04"
     op1, cl1 = cal.open(d1), cal.close(d1)
-    hm = lambda ab: (wall(ab[0])[11:], wall(ab[1])[11:])
-    c60 = [hm(x) for x in sorted({cut(cal, t, 60) for t in range(op1, cl1)})]
-    c120 = [hm(x) for x in sorted({cut(cal, t, 120) for t in range(op1, cl1)})]
-    ope, cle = cal.open("2025-11-28"), cal.close("2025-11-28")
-    e60 = [hm(x) for x in sorted({cut(cal, t, 60) for t in range(ope, cle)})]
-    chk("THE ONE CUT BY HAND: an hour candle is counted from the open - 09:30-10:30 ... 14:30-15:30, then 15:30-16:00 cut by the close; two hours 09:30-11:30 ... 15:30-16:00; an early close ends 12:30-13:00; the pre-market is cut from 04:00 (its last 09:00-09:30), the after-hours from the close; a day with no session has none",
-        c60 == [("09:30", "10:30"), ("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"), ("14:30", "15:30"), ("15:30", "16:00")]
-        and c120 == [("09:30", "11:30"), ("11:30", "13:30"), ("13:30", "15:30"), ("15:30", "16:00")] and e60[-1] == ("12:30", "13:00") and len(e60) == 4
-        and hm(cut(cal, op1 - 1, 60)) == ("09:00", "09:30") and hm(cut(cal, et(d1, "04:00"), 60)) == ("04:00", "05:00") and hm(cut(cal, cl1 + 5, 60)) == ("16:00", "17:00")
-        and hm(cut(cal, cle + 5, 60)) == ("13:00", "14:00") and cut(cal, et("2024-03-02", "10:00"), 60) is None, str((c60, c120, e60)))
+    hm = lambda ab: (XT.wall(ab[0])[11:], XT.wall(ab[1])[11:])
     mh = [{"t": t, "o": 100 + j * 0.01, "h": 100.5 + j * 0.01, "l": 99.5 + j * 0.01, "c": 100.2 + j * 0.01, "v": 100 + (j % 3) * 50, "vw": 100.1 + j * 0.01}
           for j, t in enumerate(range(op1, cl1))]
     dayH = {"date": d1, "o": mh[0]["o"], "h": max(r["h"] for r in mh), "l": min(r["l"] for r in mh), "c": mh[-1]["c"], "v": sum(r["v"] for r in mh)}
