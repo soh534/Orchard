@@ -1176,11 +1176,11 @@ def marketrows(i, w, tier=None):
 def _offexrows(ds, pool, i, w, job, lock):
     """OFF-EXCHANGE share over the window, each stock vs ITSELF: sum max(0, daily - lit) / sum daily over
     (a, i], daily = the dataset's consolidated session volume, lit = the session's 1-minute volume
-    (researchv2/polygon_minute.session_flow, RTH). A session without minutes counts in the denominator
+    (candles.session_flow, RTH: the security's minutes, its labels and splits). A session without minutes counts in the denominator
     only (the old browser loop's null handling). `lock(tk)` = serve.py's per-ticker minute lock (the
     minute cache is a shared write)."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    from candles import pm
+    import candles as _cndl
     a = max(0, i - w)
     dates = ds["dates"]
     da, db = dates[a], dates[i]
@@ -1194,7 +1194,7 @@ def _offexrows(ds, pool, i, w, job, lock):
 
     def flow_of(tk):
         with lock(tk):
-            rows = pm.session_flow(tk, da, db, rth=True)
+            rows = _cndl.session_flow(tk, da, db, rth=True)      # THE SECURITY's (the record id): its labels, its splits
         return {r["d"]: r["vol"] for r in rows}
 
     flows = {}

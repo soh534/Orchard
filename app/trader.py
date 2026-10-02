@@ -101,9 +101,9 @@ def minutes_of(tk, t):
     """THE FINEST BARS for a mirror (2026-09-29): exchange date t's RTH minutes from the minute source - the settled months, and
     today's not-yet-settled tail (Polygon's 15-minute-delayed feed) - each with its exchange-time stamp (YYYYMMDD-HH:MM:SS, the
     form IBKR stamps its executions with). A feed error is no minutes this round, said once per name and date."""
-    import polygon_minute as _pm
+    import candles as _cndl
     try:
-        rows = _pm.bars_range(tk, t, t, rth=True)
+        rows = _cndl.minutes(tk, t, t, rth=True)                 # THE SECURITY's minutes (labels, splits): the candle layer's one door
     except Exception as ex:
         if _MINUTES_SAID.get((tk, t)) != str(ex)[:80]:
             _MINUTES_SAID[(tk, t)] = str(ex)[:80]

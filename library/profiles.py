@@ -305,10 +305,10 @@ def _minutes_under(ticker, res, cands, i0, i1, eth, progress=None):
     rth = (eth == "0")
     if res in _c.DAILY_RES:
         start = cands[i0].get("dateStart") or cands[i0]["date"]; end = cands[i1]["date"]
-        return _cols(pm.bars_range(ticker, start, end, rth=rth, progress=progress))
+        return _cols(_c.minutes(ticker, start, end, rth=rth, progress=progress))
     im = _c.INTRA_IM[res]; collapse = (eth == "collapse")
     keys = {c["key"] for c in cands[i0:i1 + 1]}
-    rows = pm.bars_range(ticker, _day_of(cands[i0]), _day_of(cands[i1]), rth=rth, progress=progress)
+    rows = _c.minutes(ticker, _day_of(cands[i0]), _day_of(cands[i1]), rth=rth, progress=progress)
     return _cols([r for r in rows if _c._intra_key(r["t"], im, collapse) in keys])
 
 

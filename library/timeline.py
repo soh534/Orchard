@@ -87,11 +87,8 @@ class StoreSource(Source):
         if key not in self._m:
             import calendar as _cal
             import candles as _c
-            import polygon_minute as _pm
             y, m = int(date[:4]), int(date[5:7])
-            rows = []
-            for lab, a_, b_ in _c.label_stretches(name, "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1])):
-                rows += _pm.bars_range(lab, a_, b_, rth=True)       # by the ticker the security carried on each day (the identity ledger)
+            rows = _c.minutes(name, "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1]), rth=True)   # THE SECURITY's minutes - the candle layer's one door (identity, splits)
             by = {}
             for r in rows:
                 t = int(r["t"] // 60000)
@@ -238,14 +235,14 @@ class Door:
             return CandleView(rows, bisect.bisect_right(known, now), "%s 1D" % name, self._known_date)
         if res in ("1W", "1M"):
             if (name, res) not in self._periods:
-                import polygon_minute as _pm
+                import candles as _c
                 rows, _ = self._daily_of(name)
                 span = {}
                 for r in rows:
                     p = XT.period(r["date"], res)
                     span.setdefault(p, [r["date"], r["date"]])[1] = r["date"]
                 out = [{"_p": c["key"], "date": span[c["key"]][0], "last": span[c["key"]][1], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
-                       for c in _pm.bucket_ohlc(rows, lambda r: XT.period(r["date"], res))]   # THE ONE REDUCER - the chart's weeks and months (candles._resample)
+                       for c in _c.bucket_ohlc(rows, lambda r: XT.period(r["date"], res))]   # THE ONE REDUCER - the chart's weeks and months (candles._resample)
                 known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]
                 self._periods[(name, res)] = (out, known)
             out, known = self._periods[(name, res)]
@@ -264,13 +261,13 @@ class Door:
             if n_min == 1:
                 blocks = [dict(r, t_end=r["t"] + 1) for r in rows]
             else:
-                import polygon_minute as _pm
+                import candles as _c
                 ends = {}
                 for r in rows:
                     a_, b_ = XT.cut(self._cal, r["t"], n_min)
                     ends[a_] = b_
                 blocks = [{"t": c["key"], "t_end": ends[c["key"]], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
-                          for c in _pm.bucket_ohlc(rows, lambda r: XT.cut(self._cal, r["t"], n_min)[0])]   # THE ONE CUT and THE ONE REDUCER - the chart's
+                          for c in _c.bucket_ohlc(rows, lambda r: XT.cut(self._cal, r["t"], n_min)[0])]   # THE ONE CUT and THE ONE REDUCER - the chart's
             self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
         blocks, known = self._blocks[key]
         return CandleView(blocks, bisect.bisect_right(known, now), "%s %s %s" % (name, res, day))
