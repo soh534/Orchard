@@ -95,6 +95,7 @@ def head():
 
 
 _MINUTES_SAID = {}
+_LAST_DEED = {}                                                   # book -> the reconcile's last deed (a repeat is not recorded again)
 
 
 def minutes_of(tk, t):
@@ -561,13 +562,15 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset()):
         try:
             broker.place(t, replaceable(intent, redo, filled, held, judged, fills=fill_px), XT.stamp(XT.now()))   # the name's whole set again: the set placed last is the whole truth
             deed["replaced"] = redo
-        except NotAcceptedYet as ex:                              # still the minutes after the close: the next round places them
-            log("[%s %s] %s - %s placed again next round" % (book.name, t, ex, ", ".join(redo)))
+        except NotAcceptedYet as ex:                              # STAGED (IBKR's window for a next-open order is not open): the next rounds hand it over again
+            if (_LAST_DEED.get(book.name) or {}).get("waiting") != redo:
+                log("[%s %s] %s - %s handed over again each round until IBKR takes it" % (book.name, t, ex, ", ".join(redo)))
             deed["waiting"] = redo
         deed["missing"] = d["missing"]; deed["drifted"] = d["drifted"]
-    if deed:
+    if deed and _LAST_DEED.get(book.name) != deed:                # A STAGED SET WAITS FOR HOURS (2026-10-03): the same deed every minute is said and recorded once
         L.append(root, book.name, {"t": t, "kind": "sync", **deed})
         log("[%s %s] sync: %s" % (book.name, t, json.dumps(deed)))
+    _LAST_DEED[book.name] = deed
     theirs = {tk: q - (others or {}).get(tk, 0) for tk, (q, _px) in broker.positions().items()}
     pd = R.positions_diff(held, {tk: q for tk, q in theirs.items() if q})
     lag = {tk for tk in pd if tk in traded}                          # IBKR'S POSITIONS VIEW LAGS ITS OWN EXECUTIONS (2026-09-29: eight fills at the open, five still missing from the view three minutes later, a false halt): a name any book on the account traded today (traded_today - this one's fills are IBKR's executions, a mate's sale still showing lands on this side of the attribution, 2026-09-30) differs because the view has not caught up - said, never counted
@@ -1107,7 +1110,9 @@ def _selftest():
     fb.place = lambda t, orders, at: (_ for _ in ()).throw(NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): Exchange is closed."))
     rr3w = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     st3w = L.replay("rc", 100000, L.read(rootR, "rc"))
+    rr3w2 = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)   # a second round, still staged
     waits = [r for r in L.read(rootR, "rc") if r["kind"] == "sync" and r.get("waiting")]
+    chk("a staged set waiting round after round is recorded once (the same deed is not appended every minute)", len(waits) == 1, len(waits))
     fb.place = real_place
     rr3p = intraday([br], {}, rootR, t="2026-09-28", at=XT.stamp(XT.moment(XT.et("2026-09-28", "15:59"))), broker_of=lambda bk: fb, log=saidR.append)
     chk("the reconcile's set placed again but NOT ACCEPTED YET: the book keeps running, the deed says waiting; the next round places it",

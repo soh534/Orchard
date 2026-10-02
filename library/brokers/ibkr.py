@@ -90,7 +90,9 @@ def _answers():
 
 
 class Ibkr(Broker):
-    def __init__(self, config="paper.json", client=None, account=None, store=None, book=None, factory=None, session=None):
+    def __init__(self, config="paper.json", client=None, account=None, store=None, book=None, factory=None, session=None, clock=None):
+        self.clock = clock or (lambda: XT.inst(XT.now()))       # the instant (the rig injects it): when IBKR takes a next-open order
+        self.cal = XT.Calendar.xnys()
         self.cfg_path = IBKR_DIR / config
         self.mode = "ibkr-paper" if config.startswith("paper") else "ibkr-live"
         self._client = client                                    # injected for the rig; built lazily otherwise
@@ -206,6 +208,9 @@ class Ibkr(Broker):
         return reqs
 
     def place(self, t, orders, at):
+        if any(od.type == "MOO" for od in orders) and not opg_open(self.clock(), self.cal):
+            raise NotAcceptedYet("staged: IBKR takes a next-open order outside the session, from %d minutes after the close - the set goes "
+                                 "out then, nothing at IBKR is touched now" % OPG_AFTER_CLOSE)
         c = self.client()
         tickers = sorted({od.ticker for od in orders})
         self.cancel(tickers)                                     # the set placed last is gone; the new set is the whole truth
@@ -465,12 +470,28 @@ class Ibkr(Broker):
         return out
 
 
+OPG_AFTER_CLOSE = 5                                               # minutes: IBKR answered next-open orders with "Exchange is closed" at 16:03-16:04 and took them at 16:06-16:08 (2026-09-28..30)
+
+
+def opg_open(t, cal):
+    """STAGED NEXT-OPEN ORDERS (2026-10-03, for the industry's staged state): does IBKR take a market-on-open (MKT OPG) at
+    instant t? Not while a regular session is open ("At the open order can not be executed", 2026-10-02 09:50), nor in the minutes just
+    after its close ("Exchange is closed"); at any other time yes. The rule of the venue, in one place - a set holding such an order is
+    staged until then (place raises NotAcceptedYet; the ledger holds it and the reconcile hands it over again)."""
+    if cal.session_at(t) is not None:
+        return False
+    k = cal.last_closed(t)
+    return k is None or t >= cal.closes[k] + OPG_AFTER_CLOSE
+
+
 def refusal(err, reqs):
-    """IBKR's refusal of a batch, as the trader must read it: "Exchange is closed" on a batch holding a next-open order (MKT OPG) is
-    NOT ACCEPTED YET - IBKR takes the same order a few minutes after the close (base.NotAcceptedYet); any other refusal, that answer
-    to a same-day market order included, is a refusal."""
-    if "exchange is closed" in str(err).lower() and any(getattr(r, "tif", None) == "OPG" for r in reqs):
-        return NotAcceptedYet("IBKR does not take next-open orders yet (just after the close): %s" % str(err).strip())
+    """IBKR's refusal of a batch, as the trader must read it: on a batch holding a next-open order (MKT OPG), "Exchange is closed"
+    (just after the close) and "At the open order can not be executed" (in the session) are NOT ACCEPTED YET - IBKR takes the same
+    order outside the session (base.NotAcceptedYet; opg_open stages it before IBKR is asked - this is the backstop); any other
+    refusal, those answers to a same-day market order included, is a refusal."""
+    low = str(err).lower()
+    if ("exchange is closed" in low or "at the open order can not be executed" in low) and any(getattr(r, "tif", None) == "OPG" for r in reqs):
+        return NotAcceptedYet("IBKR does not take this next-open order now: %s" % str(err).strip())
     return RuntimeError("IBKR refused the order: %s" % err)
 
 
@@ -498,6 +519,9 @@ class _FakeClient:
     def start_tickler(self): self.tickled = True            # never called on the gateway path (the owner ticks for everyone)
 
 
+_SAT = lambda: XT.et("2026-10-03", "12:00")                          # the rigs' clock: a Saturday noon, IBKR takes next-open orders
+
+
 def _selftest():
     import tempfile
     ok = True
@@ -506,7 +530,7 @@ def _selftest():
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), nm, note)
     fake = _FakeClient(); store = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json"
-    b = Ibkr(config="paper.json", client=fake, store=store)
+    b = Ibkr(config="paper.json", clock=_SAT, client=fake, store=store)
     b.client()
     chk("the paper consumer's one DU account is chosen", b.account == "ABC000000" and b.mode == "ibkr-paper")
     buy = Order(ticker="SPHB", side="BUY", type="STP", level=152.1493, qty=657, why="re-entry", coid="sphb_SPHB_20260923_reentry",
@@ -558,7 +582,7 @@ def _selftest():
     chk("quote(): the last price per name from the snapshot (asked twice - the first primes; a C prefix is the closing price), None for a name IBKR does not know, the memory file untouched",
         q == {"SPHB": 153.5, "NOPE": None} and fake.snap_calls == 2 and store.read_text(encoding="utf-8") == mem_before, str(q))
     fake2 = _FakeClient(); st_a = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "a.json"; st_b = st_a.parent / "b.json"
-    ba = Ibkr(config="paper.json", client=fake2, store=st_a, book="alpha"); bb = Ibkr(config="paper.json", client=fake2, store=st_b, book="beta")
+    ba = Ibkr(config="paper.json", clock=_SAT, client=fake2, store=st_a, book="alpha"); bb = Ibkr(config="paper.json", clock=_SAT, client=fake2, store=st_b, book="beta")
     ba.client(); bb.client()
     ba.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="alpha_SPHB_20260928_turn")], "20260101-16:00:00")
     bb.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=151.0, qty=20, why="turn", coid="beta_SPHB_20260928_turn")], "20260101-16:00:00")
@@ -590,7 +614,7 @@ def _selftest():
 
     def factory(cfg):
         made.append(_FakeClient()); return made[-1]
-    bs = Ibkr(config="paper.json", store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
+    bs = Ibkr(config="paper.json", clock=_SAT, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "s.json", factory=factory, session=fact)
     c1 = bs.client(); c1b = bs.client()
     chk("a client is built from the session's generation and kept while it stands; the account is read; no keep-alive thread is started", len(made) == 1 and c1 is c1b and bs.account == "ABC000000" and not getattr(c1, "tickled", False))
     sess["g"] = 2; c2 = bs.client()
@@ -604,7 +628,7 @@ def _selftest():
     from ibind.support.errors import ExternalBrokerError
     chk("a 401 from IBKR is a lost session; any other error is not", session_lost(ExternalBrokerError("x", status_code=401)) and not session_lost(RuntimeError("x")) and session_problem(SessionNotReady("y")))
     # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
-    fake4 = _FakeClient(); bu = Ibkr(config="paper.json", client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
+    fake4 = _FakeClient(); bu = Ibkr(config="paper.json", clock=_SAT, client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
     bu.place("2026-09-24", [Order(ticker="SPHB", side="BUY", type="STP", level=152.15, qty=657, why="re-entry", coid="sphb_paper_SPHB_20260924_reentry",
                                   children=[{"side": "SELL", "type": "STP", "level": 150.72, "pct": None, "floor": None, "why": "trail", "qty": 657}])], "20260101-16:00:00")
     fake4.orders_rows = [{"orderId": 91, "order_ref": "sphb_paper_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "152.15", "totalSize": "657", "filledQuantity": "657", "status": "Filled"},
@@ -616,10 +640,42 @@ def _selftest():
     fake.orders_rows = [{"orderId": 9, "order_ref": "b_AMAT_20260928_reentry_c0_trail", "ticker": "AMAT", "side": "SELL", "orderType": "Stop", "price": "", "stop_price": "472.40", "totalSize": "4", "remainingQuantity": "4", "filledQuantity": "0", "status": "PreSubmitted", "parentId": 8}]
     rs = b.resting()
     chk("a child stop after its parent filled: the Web API leaves price empty and puts the trigger in stop_price - resting() reads it there (the reconcile saw no level and could not move AMAT's stop from 472.40 to 498.33)", len(rs) == 1 and rs[0].level == 472.4 and rs[0].coid == "b_AMAT_20260928_reentry_c0_trail", str([(o.coid, o.level) for o in rs]))
+    # STAGED NEXT-OPEN ORDERS (2026-10-03): in the session and in the minutes after the close a set holding a market-on-open is staged -
+    # nothing at IBKR touched; from 5 minutes after the close it goes out; IBKR's in-session refusal is read as not yet
+    cal_s = XT.Calendar.xnys()
+    chk("IBKR's window for a next-open order: yes at 09:29 Friday (before the open); not at 11:00, 15:59, 16:00, 16:04; yes at 16:05, Saturday noon, Sunday",
+        opg_open(XT.et("2026-10-02", "09:29"), cal_s) and not opg_open(XT.et("2026-10-02", "11:00"), cal_s) and not opg_open(XT.et("2026-10-02", "15:59"), cal_s)
+        and not opg_open(XT.et("2026-10-02", "16:00"), cal_s) and not opg_open(XT.et("2026-10-02", "16:04"), cal_s) and opg_open(XT.et("2026-10-02", "16:05"), cal_s)
+        and opg_open(XT.et("2026-10-03", "12:00"), cal_s) and opg_open(XT.et("2026-10-04", "20:00"), cal_s))
+    now_s = [XT.et("2026-10-02", "11:00")]
+    fake_s = _FakeClient()
+    bst = Ibkr(config="paper.json", client=fake_s, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "st.json", clock=lambda: now_s[0])
+    moo_s = Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=8, why="follow", coid="weekly_paper_SPHB_20261001_follow")
+    staged = []
+    for hhmm in ("11:00", "16:03"):
+        now_s[0] = XT.et("2026-10-02", hhmm)
+        try:
+            bst.place("2026-10-02", [moo_s], "20261002-%s:00" % hhmm); staged.append(False)
+        except NotAcceptedYet:
+            staged.append(True)
+    untouched = not fake_s.placed and not fake_s.cancelled
+    now_s[0] = XT.et("2026-10-02", "16:06")
+    bst.place("2026-10-02", [moo_s], "20261002-16:06:00")
+    chk("a set holding a market-on-open is STAGED at 11:00 and 16:03 (not accepted yet, nothing at IBKR cancelled or placed) and goes out at 16:06",
+        staged == [True, True] and untouched and len(fake_s.placed) == 1, str((staged, untouched, len(fake_s.placed))))
+    class _InSession(_FakeClient):
+        def place_order(self, reqs, answers, account_id=None): return self._R({"error": "BUY 8 SPHB NYSEARCA\nAt the open order can not be executed."})
+    bis = Ibkr(config="paper.json", client=_InSession(), store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "is.json", clock=_SAT)
+    bis.client()
+    try:
+        bis.place("2026-10-02", [moo_s], "20261003-12:00:00"); got_is = None
+    except Exception as ex:
+        got_is = type(ex).__name__
+    chk("the backstop: IBKR's \"At the open order can not be executed\" on a next-open order is not accepted yet, never a halt", got_is == "NotAcceptedYet", got_is)
     # NOT ACCEPTED YET (2026-10-02, the 2026-09-30 halt): IBKR answers next-open orders sent just after the close with "Exchange is closed"
     class _Closed(_FakeClient):
         def place_order(self, reqs, answers, account_id=None): return self._R({"error": "SELL 4 TER NASDAQ.NMS\nExchange is closed."})
-    bc = Ibkr(config="paper.json", client=_Closed(), store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json")
+    bc = Ibkr(config="paper.json", clock=_SAT, client=_Closed(), store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "mem.json")
     bc.client()
     got = []
     for od in (Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=191, why="follow", coid="x_SPHB_20260930_follow"),
