@@ -63,6 +63,32 @@ def read(root, name):
     return out
 
 
+def equity_curve(name, capital, records, mark):
+    """A BOOK'S EQUITY BY COMPLETED DATE (2026-10-03, from the Books pane, where an entry price stood in for a missing close): at each
+    done record the ledger's own replay to it (a short, a fee learned later, a capital move), every position marked by mark(ticker,
+    date) - the last close on or before that date (dataset_query.close_asof). A position with no price at all leaves that date's
+    equity unknown (None), never a guess. [[date, equity | None]]."""
+    out = []
+    for k, r in enumerate(records):
+        if r["kind"] == "done":
+            st = replay(name, capital, records[:k + 1])
+            vals = {tk: mark(tk, r["t"]) for tk in st.positions}
+            unknown = any(v is None for v in vals.values())
+            out.append([r["t"], None if unknown else round(st.cash + sum(p.qty * vals[tk] for tk, p in st.positions.items()), 2)])
+    return out
+
+
+def max_drawdown(curve):
+    """The deepest fall from a peak along an equity curve, in percent; an unknown date is passed over."""
+    peak = dd = 0.0
+    for _t, e in curve:
+        if e is None:
+            continue
+        peak = max(peak, e)
+        dd = max(dd, 1 - e / peak) if peak else dd
+    return round(100 * dd, 2)
+
+
 def queue_command(root, name, cmd):
     """THE ONE WRITER OF A BOOK'S COMMAND QUEUE (2026-10-03): one line appended to commands.jsonl beside the ledger, flushed to the
     disk - the pane's commands go through here and nothing else writes the file; pending_commands reads it."""
@@ -358,6 +384,16 @@ def _selftest():
     (Path(rootQ) / "q" / "commands.jsonl").write_text('{"cmd": "pause"}\n{"cmd": "capital", "value": 30000}\n\n{"cmd": "resume"}\n', encoding="utf-8")
     chk("three lines, none taken: all three pending, blank lines skipped", [c["cmd"] for c in pending_commands(rootQ, "q", [])] == ["pause", "capital", "resume"])
     chk("two cmd records in the ledger: the third line alone is pending", [c["cmd"] for c in pending_commands(rootQ, "q", [{"kind": "cmd"}, {"kind": "fill"}, {"kind": "cmd"}])] == ["resume"])
+    # A BOOK'S EQUITY BY COMPLETED DATE (2026-10-03): the replay at each done record, marked at the last close on or before it; no price = unknown
+    recE = [{"t": "2026-09-01", "kind": "fill", "ticker": "X", "side": "BUY", "price": 10.0, "qty": 100, "why": "turn", "coid": "e_X_1"}, {"t": "2026-09-01", "kind": "done"},
+            {"t": "2026-09-02", "kind": "done"}, {"t": "2026-09-03", "kind": "fill", "ticker": "Y", "side": "BUY", "price": 20.0, "qty": 10, "why": "turn", "coid": "e_Y_1"},
+            {"t": "2026-09-03", "kind": "done"}, {"t": "2026-09-04", "kind": "fill", "ticker": "Y", "side": "SELL", "price": 22.0, "qty": 10, "why": "trail", "coid": "e_Y_1_c0_trail"},
+            {"t": "2026-09-04", "kind": "done"}]
+    px = {("X", "2026-09-01"): 11.0, ("X", "2026-09-02"): 9.0, ("X", "2026-09-03"): 12.0, ("X", "2026-09-04"): 12.0}
+    curveE = equity_curve("e", 2000.0, recE, lambda tk, t: px.get((tk, t)))
+    chk("the equity by completed date: the replay at each done record, every position at its close - and a held name with no price makes that date unknown (Y on 09-03), never its entry standing in",
+        curveE == [["2026-09-01", 2100.0], ["2026-09-02", 1900.0], ["2026-09-03", None], ["2026-09-04", 2220.0]], curveE)
+    chk("the deepest drawdown passes an unknown date over: 2100 -> 1900 = 9.52 %", max_drawdown(curveE) == 9.52, max_drawdown(curveE))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

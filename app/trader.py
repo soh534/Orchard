@@ -410,10 +410,10 @@ def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True, *,
             out[book.name] = n
             if hasattr(broker_of(book), "resting"):                # THE RECONCILE ROUND (2026-09-29): after the fills, the orders and the positions against the broker
                 try:
-                    word = reconcile_book(book, broker_of(book), root, t, others_holdings(books_, root, book), log, traded=traded_today(books_, root, book, t), at=at)
+                    word = reconcile_book(book, broker_of(book), root, t, A.others_holdings(books_, root, book), log, traded=traded_today(books_, root, book, t), at=at)
                     if word and word != "in sync":
                         out[book.name + ":sync"] = word
-                except Waiting as w:
+                except A.Waiting as w:
                     log("[%s] waits: %s" % (book.name, w))
                     out[book.name + ":sync"] = "waiting"
             trouble(root, book.name, None)                         # THE ROUND WENT THROUGH (2026-09-29): whatever trouble an earlier round said of this book is over - said where the supervisor reads it
@@ -471,11 +471,6 @@ def fees_learned(root, book, broker, log=say):
 _FEES_SAID = {}
 
 
-class Waiting(Exception):
-    """A book that cannot act this round for a reason that is not its own (an account-mate's ledger cannot be replayed, so the account's
-    positions cannot be attributed): said each round, never a halt - there is nothing to resume."""
-
-
 def traded_today(books_, root, book, t):
     """THE ACCOUNT'S NAMES TRADED TODAY (2026-09-30): every name any IBKR book on this book's account filled on date t, this book's own
     included. IBKR's positions view lags its executions by minutes, and the attribution (the account less the mates' ledgers) lands a
@@ -488,24 +483,6 @@ def traded_today(books_, root, book, t):
             if r["kind"] == "fill" and r["t"] == t:
                 out.add(r["ticker"])
     return out
-
-
-def others_holdings(books_, root, book):
-    """What the OTHER IBKR books on the same account hold, {ticker: qty}, from their ledgers - the account's position less this is the
-    book's. A mate whose ledger cannot be replayed raises Waiting: this book waits, said, until the mate is whole (2026-09-29)."""
-    out = {}
-    for b in books_:
-        if b.name == book.name or b.mode != book.mode or b.mode not in ("ibkr-paper", "ibkr-live"):
-            continue
-        try:
-            st = L.replay(b.name, b.capital, L.read(root, b.name))
-        except Exception as ex:
-            raise Waiting("%s: its ledger cannot be replayed (%s: %s) - the account's positions cannot be attributed" % (b.name, type(ex).__name__, str(ex)[:160]))
-        for tk, p in st.positions.items():
-            out[tk] = out.get(tk, 0) + p.qty
-    return out
-
-
 
 
 def replaceable(intent, names, filled, held, judged=(), fills=None):
@@ -755,8 +732,8 @@ def run_once(books_, brokers, root, t=None, bars_of=real_bars_of, log=say, *, gw
         if tt is None:
             log("[%s] no bars at all" % book.name); continue
         try:
-            out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, XT.stamp(XT.now()), log=log, others=others_holdings(books_, root, book))
-        except Waiting as w:                                          # an account-mate's trouble: this book waits, said, no halt
+            out[book.name] = cycle(book, tt, make_broker(book, brokers, root), bars_of, root, XT.stamp(XT.now()), log=log, others=A.others_holdings(books_, root, book))
+        except A.Waiting as w:                                          # an account-mate's trouble: this book waits, said, no halt
             out[book.name] = "waiting"; log("[%s %s] waits: %s" % (book.name, tt, w)); continue
         except Exception as ex:                                       # this book's failure, this book's halt: the next book runs
             out[book.name] = halt_book(root, book, tt, "%s: %s" % (type(ex).__name__, str(ex)[:400]), log)
@@ -1426,8 +1403,8 @@ def _selftest():
     L.append(rootX, "y_mate", {"t": "2026-09-29", "kind": "fill", "ticker": "TER", "side": "SELL", "price": 405.0, "qty": 5, "why": "trail", "coid": "y_mate_TER_20260928_reentry_c0_trail", "at": "20260929-15:10:51"})
     fx = _FakeBroker(); fx.pos = {"TER": 5}                            # the account's view still holds the mate's TER
     chk("traded_today names the account's fills of the day, the mate's included", traded_today([bx, by], rootX, bx, "2026-09-29") == {"TER"} and traded_today([bx, by], rootX, bx, "2026-09-28") == set())
-    wx1 = reconcile_book(bx, fx, rootX, "2026-09-29", others_holdings([bx, by], rootX, bx), at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
-    wx2 = reconcile_book(bx, fx, rootX, "2026-09-29", others_holdings([bx, by], rootX, bx), at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
+    wx1 = reconcile_book(bx, fx, rootX, "2026-09-29", A.others_holdings([bx, by], rootX, bx), at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
+    wx2 = reconcile_book(bx, fx, rootX, "2026-09-29", A.others_holdings([bx, by], rootX, bx), at=XT.stamp(XT.moment(XT.et("2026-09-29", "15:59"))), log=lambda m: None, traded=traded_today([bx, by], rootX, bx, "2026-09-29"))
     chk("a flat book sees the mate's sold TER (0 held, 5 in the view) two rounds running: the view lagging on a name the account traded today - never a halt", wx1 == "positions lag" and wx2 == "positions lag" and L.replay("x_flat", 100000.0, L.read(rootX, "x_flat")).status == "running", str((wx1, wx2)))
     # PICKED UP FROM THE LEDGER ALONE (2026-10-03, the halt after a restart): TONIGHT'S CASE - a close decided and refused by the broker,
     # the book halted, resumed in the NEXT session (the command dated after the close), then a fresh process asks the close again

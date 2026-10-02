@@ -47,6 +47,27 @@ def append(root, rec):
         f.write(json.dumps(rec, sort_keys=True) + "\n"); f.flush(); os.fsync(f.fileno())
 
 
+class Waiting(Exception):
+    """A book that cannot act this round for a reason that is not its own (an account-mate's ledger cannot be replayed, so the account's
+    positions cannot be attributed): said each round, never a halt - there is nothing to resume."""
+
+
+def others_holdings(books_, root, book):
+    """What the OTHER IBKR books on the same account hold, {ticker: qty}, from their ledgers - the account's position less this is the
+    book's. A mate whose ledger cannot be replayed raises Waiting: this book waits, said, until the mate is whole (2026-09-29)."""
+    out = {}
+    for b in books_:
+        if b.name == book.name or b.mode != book.mode or b.mode not in ("ibkr-paper", "ibkr-live"):
+            continue
+        try:
+            st = L.replay(b.name, b.capital, L.read(root, b.name))
+        except Exception as ex:
+            raise Waiting("%s: its ledger cannot be replayed (%s: %s) - the account's positions cannot be attributed" % (b.name, type(ex).__name__, str(ex)[:160]))
+        for tk, p in st.positions.items():
+            out[tk] = out.get(tk, 0) + p.qty
+    return out
+
+
 def queue_command(root, cmd):
     """THE ONE WRITER OF THE ACCOUNT'S COMMAND QUEUE (2026-10-03): one line appended to its commands.jsonl, flushed to the disk - the
     pane's flatten / repair / assign and the trader's flatten of a short go through here; new_commands reads it."""

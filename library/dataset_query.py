@@ -330,17 +330,24 @@ def members_named(tickers):
     return json.dumps({"members": [_meta(m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
 
 
-def last_close(ticker):
-    """The dataset's last non-NULL close for a name (real $), None if unknown — the raw record, no
-    universe mask (a name that left an index still trades). The portfolio panel's mark when IBKR has none."""
+def close_asof(ticker, date):
+    """A name's last close on or before `date` (real $, the security's splits applied) - the mark a broker gives a position on a day it
+    did not trade; None when the name has no close by then (unknown, never a stand-in). The raw record, no universe mask."""
     ds = _load()
-    t = ticker.upper().replace(".", "-")
-    for m in ds["recs"]:
-        if m["t"] == t:
-            px = series(ds, m, "px")
-            px = px[~np.isnan(px)]
-            return float(px[-1]) if len(px) else None
-    return None
+    m = ds["by_t"].get(ticker.upper().replace(".", "-"))
+    if m is None:
+        return None
+    i = min(bisect.bisect_right(ds["dates"], date) - 1, m["last"])
+    if i < m["first"]:
+        return None
+    px = series(ds, m, "px")[:i - m["first"] + 1]
+    px = px[~np.isnan(px)]
+    return float(px[-1]) if len(px) else None
+
+
+def last_close(ticker):
+    """The dataset's last close for a name (real $), None if unknown - close_asof at the dataset's end."""
+    return close_asof(ticker, _load()["dates"][-1])
 
 
 def _selftest():
@@ -447,6 +454,14 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
             fails.append(f"last_close {t}: {last_close(t)} != {want}")
     if last_close("NOPE_X") is not None:
         fails.append("last_close of an unknown name is not None")
+    mA = ds["by_t"]["AAPL"]; pxA = series(ds, mA, "px"); kA = len(pxA) - 40
+    dA = ds["dates"][mA["first"] + kA]
+    if close_asof("AAPL", dA) != float(pxA[kA]) or close_asof("AAPL", "1900-01-01") is not None or close_asof("NOPE_X", dA) is not None:
+        fails.append("close_asof: the close on a session, None before the name's first, None for an unknown name")
+    sat = next(d for d in ("2026-09-26", "2025-09-27") if d not in ds["dates"])
+    prior = ds["dates"][__import__("bisect").bisect_right(ds["dates"], sat) - 1]
+    if close_asof("AAPL", sat) != close_asof("AAPL", prior):
+        fails.append("close_asof on a day with no session is the close of the session before")
     nm = json.loads(members_named(["spy", "AAPL", "NOPE_X"]))["members"]
     if sorted(x["t"] for x in nm) != ["AAPL", "SPY"]:
         fails.append(f"members_named: {[x['t'] for x in nm]}")
