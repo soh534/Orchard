@@ -5436,27 +5436,54 @@ function _cmwBlob(it, items, RUNIT, GAP, SWEEPS, GOLD) {   // A MASS'S BLOB: its
     for (const at of ats) { const rr = Math.hypot(at.bx, at.by); if (rr > inner && rr > 0) { at.bx *= inner / rr; at.by *= inner / rr; } }   // back inside the ring (a projection: continuous)
   }
 }
-function _cmwCloud(kids, aspect, FILL, SUBCELL, GAP, SWEEPS) {   // A MASS'S FAN AS A CLOUD: its child masses' BLOCKS placed by the level's coordinates (server: each child at the cohesion-weighted mean of its members' - additive; the frame centred and unit-RMS over the level's members), in a pane-shaped box whose area is a SMOOTH ALLOWANCE over FILL: each child's own row squared plus SUBCELL per member below that row (scaled by the child's openness). The allowance follows member counts, which move by ones; the children's real block areas jump whenever a subtree re-arranges and a box built from them rescaled whole clouds 7% a step (measured 2026-09-04; SUBCELL calibrated the same day: real block area minus own rows came to 20-28k units^2 per member at every depth). A box from the member count alone had been 2.4x too small at the root and the push, not the box, set the extent (17% a step). Hung from a fixed top line (y = 0, the row COL below the parent's blob), spread apart by a continuous push (along the line between centres, by the distance at which two blocks just touch: the min of two continuous functions, no axis choice to flip), blocks pushed above the top line projected back onto it. -> { x0, x1, y1, pos: id -> [x, y] of the child's block centre relative to the parent's breadth centre and the top line }
+function _sepSolve(t, cons, lb) {                  // THE SEPARATION SOLVE: the positions x closest to the targets t (least squares) with x[r] - x[l] >= g for every {l, r, g} and x[i] >= lb[i] - the projection onto those constraints, by Hildreth's dual coordinate ascent (each constraint's multiplier kept non-negative; exact in the limit, deterministic, stops when nothing moves by 1e-9 of a unit)
+  const n = t.length, x = t.slice(), lam = new Float64Array(cons.length), mu = new Float64Array(n);
+  for (let it = 0; it < 2000; it++) {
+    let moved = 0;
+    for (let k = 0; k < cons.length; k++) {
+      const c = cons[k], step = Math.max(-lam[k], (c.g - (x[c.r] - x[c.l])) / 2);
+      if (step !== 0) { lam[k] += step; x[c.r] += step; x[c.l] -= step; moved = Math.max(moved, Math.abs(step)); }
+    }
+    if (lb) {
+      for (let i = 0; i < n; i++) {
+        const step = Math.max(-mu[i], lb[i] - x[i]);
+        if (step !== 0) { mu[i] += step; x[i] += step; moved = Math.max(moved, Math.abs(step)); }
+      }
+    }
+    if (moved < 1e-9) { break; }
+  }
+  return x;
+}
+function _cmwCloud(kids, aspect, FILL, SUBCELL, GAP, SWEEPS) {   // A MASS'S FAN AS A CLOUD: its child masses' BLOCKS placed by the level's coordinates (server: each child at the cohesion-weighted mean of its members' - additive; the frame centred and unit-RMS over the level's members), in a pane-shaped box whose area is a SMOOTH ALLOWANCE over FILL: each child's own row squared plus SUBCELL per member below that row (scaled by the child's openness). The allowance follows member counts, which move by ones; the children's real block areas jump whenever a subtree re-arranges and a box built from them rescaled whole clouds 7% a step (measured 2026-09-04; SUBCELL calibrated the same day: real block area minus own rows came to 20-28k units^2 per member at every depth). A box from the member count alone had been 2.4x too small at the root and the push, not the box, set the extent (17% a step). Hung from a fixed top line (y = 0, the row COL below the parent's blob), spread apart by the minimal move (one separation solve per axis, _sepSolve: the blocks as close to their targets as non-overlap and the top line allow - 2026-10-02, replacing a chain of pairwise pushes that amplified a nudge). -> { x0, x1, y1, pos: id -> [x, y] of the child's block centre relative to the parent's breadth centre and the top line }
   const n = kids.length, pos = new Map();
   if (!n) { return { x0: 0, x1: 0, y1: 0, pos }; }
   const area = kids.reduce((s2, c2) => s2 + c2.own * c2.own + c2.a * SUBCELL * Math.max(0, c2.cnt - c2.atoms.length), 0);
   const boxW = Math.sqrt(area / FILL * aspect), boxH = boxW / aspect;
   const P = kids.map(c2 => ({ c2, x: c2.u * boxW / 4, y: c2.v * boxH / 4 + boxH / 2, x0: c2.u * boxW / 4, y0: c2.v * boxH / 4 + boxH / 2 }));   // two member-RMS span the box; the box's top on the top line; x0/y0 = the target before the push (kept for the study)
-  for (let s2 = 0; s2 < SWEEPS; s2++) {
-    for (let i2 = 0; i2 < n; i2++) {
-      for (let j2 = i2 + 1; j2 < n; j2++) {
-        const A2 = P[i2], B2 = P[j2];
-        let dx = B2.x - A2.x, dy = B2.y - A2.y, d = Math.hypot(dx, dy);
-        if (d < 1e-9) { dx = 0; dy = 1; d = 1; }  // coincident: the later child goes below the earlier one, always
-        const ux = dx / d, uy = dy / d, hx = (A2.c2.bw + B2.c2.bw) / 2 + GAP, hy = (A2.c2.bh + B2.c2.bh) / 2 + GAP;
-        const need = Math.min(Math.abs(ux) > 1e-12 ? hx / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-12 ? hy / Math.abs(uy) : Infinity);   // the centre distance along this line at which the two blocks just touch
-        if (d >= need) { continue; }
-        const m2 = (need - d) / 2;
-        A2.x -= ux * m2; A2.y -= uy * m2; B2.x += ux * m2; B2.y += uy * m2;
-      }
+  // blocks end as close to their targets as non-overlap allows, one solve per axis - never a chain of pairwise pushes, which handed a
+  // shift from block to block and amplified a 2% nudge 6.2x on the 2026-10-02 world. ACROSS: a pair overlapping at its targets whose
+  // overlap is shallower across than down, and a pair side by side in one band (it may not be pushed through its neighbour), kept a
+  // block-width apart in its targets' order; DOWN: every pair still overlapping across kept a block-height apart in its targets' order,
+  // nothing above the top line. For a fixed set of separations the result is the projection of the targets: it never moves the blocks,
+  // together, further than their targets moved.
+  const hx = (i2, j2) => (P[i2].c2.bw + P[j2].c2.bw) / 2 + GAP, hy = (i2, j2) => (P[i2].c2.bh + P[j2].c2.bh) / 2 + GAP;
+  const ord = (a2, b2, i2, j2) => (a2 < b2 || (a2 === b2 && i2 < j2)) ? [i2, j2] : [j2, i2];   // the targets' order; a tie in index order (coincident: the later child right of / below the earlier)
+  const sepX = [];
+  for (let i2 = 0; i2 < n; i2++) {
+    for (let j2 = i2 + 1; j2 < n; j2++) {
+      const ox = hx(i2, j2) - Math.abs(P[j2].x0 - P[i2].x0), oy = hy(i2, j2) - Math.abs(P[j2].y0 - P[i2].y0);
+      if (oy > 0 && ox <= oy) { const [l2, r2] = ord(P[i2].x0, P[j2].x0, i2, j2); sepX.push({ l: l2, r: r2, g: hx(i2, j2) }); }
     }
-    for (const q2 of P) { if (q2.y < q2.c2.bh / 2) { q2.y = q2.c2.bh / 2; } }   // nothing above the top line (a projection: continuous)
   }
+  const X = _sepSolve(P.map(q2 => q2.x0), sepX, null);
+  const sepY = [];
+  for (let i2 = 0; i2 < n; i2++) {
+    for (let j2 = i2 + 1; j2 < n; j2++) {
+      if (hx(i2, j2) - Math.abs(X[j2] - X[i2]) > 1e-6) { const [l2, r2] = ord(P[i2].y0, P[j2].y0, i2, j2); sepY.push({ l: l2, r: r2, g: hy(i2, j2) }); }
+    }
+  }
+  const Y = _sepSolve(P.map(q2 => q2.y0), sepY, P.map(q2 => q2.c2.bh / 2));
+  P.forEach((q2, k2) => { q2.x = X[k2]; q2.y = Y[k2]; });
   let x0 = Infinity, x1 = -Infinity, y1 = 0;
   for (const q2 of P) { x0 = Math.min(x0, q2.x - q2.c2.bw / 2); x1 = Math.max(x1, q2.x + q2.c2.bw / 2); y1 = Math.max(y1, q2.y + q2.c2.bh / 2); pos.set(q2.c2.id, [q2.x, q2.y]); q2.c2.tg = [q2.x0, q2.y0, q2.x - q2.x0, q2.y - q2.y0, boxW]; }   // tg: the child's target in its parent's cloud, the push it took, the box breadth (diagnostics for study.js)
   return { x0, x1, y1, pos };
