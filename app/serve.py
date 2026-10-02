@@ -1512,7 +1512,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import datetime as _dt
             import polygon_fetch as pf
             cf = HERE / ".events_cache.json"
-            today = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=4)).date().isoformat()
+            today = XT.today()                               # the exchange calendar's today (a fixed UTC-4 was an hour off half the year)
             try:
                 cached = json.loads(cf.read_text()) if cf.exists() else None
                 if not cached or cached.get("date") != today or "earnings" not in cached:
