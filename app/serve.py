@@ -615,6 +615,7 @@ class _ClientIO:
 
     def __init__(self, f):
         self._f = f
+        self.sent = 0                                # bytes written to the browser (the wire log's count)
 
     def _call(self, name, *a):
         try:
@@ -623,7 +624,9 @@ class _ClientIO:
             raise _ClientGone("%s: %s" % (type(ex).__name__, ex)) from ex
 
     def write(self, b):
-        return self._call("write", b)
+        n = self._call("write", b)
+        self.sent += len(b)
+        return n
 
     def flush(self):
         return self._call("flush")
@@ -638,8 +641,46 @@ class _ClientIO:
         return getattr(self._f, k)
 
 
+def _wire(msg):
+    """THE WIRE LOG (2026-10-02, the verify instance only - the gate's suite target): one line per request and per connection's end,
+    so an intermittent \"Failed to fetch\" in the suite names its mechanism - did the request arrive, how long did it take, who
+    closed the connection."""
+    sys.stderr.write("%s.%03d [wire] %s\n" % (time.strftime("%H:%M:%S"), int(time.time() * 1000) % 1000, msg))
+    sys.stderr.flush()
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"   # KEPT CONNECTIONS (2026-10-02): the browser reuses a few connections; under HTTP/1.0 it opened one per request (~2,350 a suite run) and Windows refuses some of Chrome's new connections (10055 / 10061) - the request on it was a "Failed to fetch"
+
+    def handle(self):
+        """One connection: its requests, then the wire log says how it ended (verify instance only)."""
+        if not _VERIFY:
+            return super().handle()
+        self._nreq = 0; self._eof = False; t0 = time.time()
+        try:
+            super().handle()
+        except _ClientGone as ex:
+            _wire("conn %s: the browser went away mid-request after %d requests (%s)" % (self.client_address[1], self._nreq, ex))
+            raise
+        _wire("conn %s ended after %d requests, %.1f s: %s" % (self.client_address[1], self._nreq, time.time() - t0,
+              "the browser closed it (end of file)" if self._eof else "closed after the last request - its line says why"))
+
+    def handle_one_request(self):
+        if not _VERIFY:
+            return super().handle_one_request()
+        self._code = None; self._why_close = None; t0 = time.perf_counter(); sent0 = self.wfile.sent
+        super().handle_one_request()
+        if not self.raw_requestline:
+            self._eof = True
+            return
+        self._nreq += 1
+        _wire("conn %s #%d %s %s -> %s %dB %.0fms%s" % (self.client_address[1], self._nreq, self.command, self.path[:140], self._code,
+              self.wfile.sent - sent0, (time.perf_counter() - t0) * 1000,
+              (" CLOSE (%s)" % (self._why_close or "asked by the request: Connection: %s" % (self.headers.get("Connection") if self.headers else "?"))) if self.close_connection else ""))
+
+    def send_response(self, code, message=None):
+        self._code = code
+        super().send_response(code, message)
 
     def setup(self):
         super().setup()
@@ -655,11 +696,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         sys.stderr.flush()
         if self._replied:
             self.close_connection = True
+            self._why_close = "a failure after the reply began: %s" % type(ex).__name__
             return
         try:
             self._reply(json.dumps({"error": "%s: %s" % (type(ex).__name__, str(ex)[:300])}).encode(), code=500)
-        except _ClientGone:
+        except _ClientGone as gone:
             self.close_connection = True
+            self._why_close = "the browser went away while the 500 was written: %s" % gone
 
     def _no_dataset(self, e):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
@@ -731,7 +774,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 return
             self._get()
-        except _ClientGone:
+        except _ClientGone as gone:
+            self._why_close = "the browser went away mid-request: %s" % gone
             # The browser hung up mid-request (a superseded fetch aborted, F5, tab closed) -
             # that ENDS the request, it is not a server error: nobody is left to reply to,
             # so no 500 and no traceback. Named at the browser's own connection (_ClientIO).
@@ -751,7 +795,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if n:
                 self.rfile.read(n)                       # a kept connection: the request's body is read before the reply, or it would be taken for the next request
             self._post()
-        except _ClientGone:
+        except _ClientGone as gone:
+            self._why_close = "the browser went away mid-request: %s" % gone
             self.close_connection = True   # the browser hung up - request over, not an error (see do_GET)
         except Exception as ex:
             self._failed(ex)

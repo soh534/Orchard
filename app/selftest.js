@@ -41,6 +41,31 @@
   const liveEdgeDate = () => (_shownBv && _shownBv.n && _shownBv.t === _shownStock && _shownBv.dateIndexOf(_shownBv.n - 1) == null) ? _shownBv.candles[_shownBv.n - 1].date : dates[liveEdge()];   // THE LIVE EDGE AS THE HEADER PRINTS IT (2026-09-29): today's forming bar when the shown series ends in one (the session open, its minutes landed), else the newest settled session
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
   const orderIs = () => $("cluOrder").value, setOrder = v => { $("cluOrder").value = v; $("cluOrder").dispatchEvent(new Event("input", { bubbles: true })); };   // cluster order: "tree" (the clustering's own order) | "alpha" (2026-09-05; replaced sort groups)
+  // THE WIRE LOG, the page's side (2026-10-02, the intermittent "Failed to fetch"): a fetch that fails at the network keeps its error, its
+  // message tagged with the URL, the time it took to fail, the clock and the browser's own resource timing for it (connected? request
+  // sent? a first byte?) - a step that catches it prints all that in its FAIL line - and every such failure is collected in
+  // window.__wireFails, which suite.py prints after the result (information, never a step).
+  window.__wireFails = window.__wireFails || [];
+  if (!window.__wireWrapped) {
+    window.__wireWrapped = true;
+    const fetch0 = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : (input && input.url) || String(input), t0 = performance.now(), at = new Date().toISOString().slice(11, 23);
+      try {
+        return await fetch0(input, init);
+      } catch (e) {
+        if (e && e.name === "TypeError") {
+          const ms = Math.round(performance.now() - t0);
+          const rt = performance.getEntriesByType("resource").filter(x => x.name.includes(url.slice(0, 80))).pop();
+          const tim = rt ? `connect ${Math.round(rt.connectEnd - rt.connectStart)} ms, request sent at +${Math.round(rt.requestStart - rt.startTime)} ms, first byte ${rt.responseStart ? "+" + Math.round(rt.responseStart - rt.startTime) + " ms" : "none"}, protocol ${rt.nextHopProtocol || "?"}` : "no resource timing (no connection?)";
+          const tag = `[${(init && init.method) || "GET"} ${url.slice(0, 160)} sent ${at}, failed after ${ms} ms; ${tim}]`;
+          window.__wireFails.push(e.message + " " + tag);
+          try { e.message = e.message + " " + tag; } catch (_) {}
+        }
+        throw e;
+      }
+    };
+  }
   const only = new URLSearchParams(location.search).get("only"), from = new URLSearchParams(location.search).get("from");   // /?selftest=1&only=<text>: run the steps whose name contains it - one step under the lens (the baseline below still runs; a step that stands on an earlier step's state says so by failing alone); &from=<text>: run from the first step whose name contains it to the end (a failure that needs the steps before it)
   const to = new URLSearchParams(location.search).get("to");   // &to=<text>: stop after the first step whose name contains it (with from=, a window of steps)
   let reached = !from, past = false;
