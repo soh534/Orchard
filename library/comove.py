@@ -584,14 +584,12 @@ def own_meta(tk, kind, U=None):
 
 # ================================================================ rigs (python viz/comove.py) ============
 def _rig_dates(N):
-    """N consecutive weekdays from 2020-01-06 (real ISO dates: the resampler keys weeks and months by them)."""
-    import datetime as dt
-    out, d = [], dt.date(2020, 1, 6)
-    while len(out) < N:
-        if d.weekday() < 5:
-            out.append(d.isoformat())
-        d += dt.timedelta(days=1)
-    return out
+    """N consecutive exchange sessions from 2020-01-06 (real sessions: the resampler keys weeks and months by them, and the calendar's
+    events - options expiration, month-ends - are the exchange's; weekdays would have counted holidays as sessions)."""
+    import exchange_time as XT
+    cal = XT.Calendar.xnys()
+    k0 = cal.index("2020-01-06")
+    return cal.dates[k0:k0 + N]
 
 
 def _rig_universe(names, PX, dates=None, sectors=None, shares=1e6, spy=None):

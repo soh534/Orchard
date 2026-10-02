@@ -8,6 +8,7 @@ current month is refreshed when the cache predates today. Key from ../.env, neve
   python polygon_minute.py NVDA 2026-01-01 2026-06-30   # ad-hoc pull/inspect
 """
 
+import bisect
 import datetime as dt
 import json
 import time
@@ -18,6 +19,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, Future
 from pathlib import Path
 
+import exchange_time as XT           # every exchange-time fact (2026-10-02): no converter of the store's own
 import minute_store as _mstore       # minutes.bin: the binary minute store (same encoding as dataset.bin)
 from paths import MINUTE as CACHE    # per-machine minute cache dir (holds minutes.bin + manifest)
 
@@ -78,23 +80,13 @@ def month_bars(ticker, y, m, key=None):
     month JSON cache is retired. Only the STORAGE changed; the complete-by-write-time freshness RULE
     is byte-for-byte the same (a segment is trusted only if it was WRITTEN after the last close it
     must contain), reading the segment's stored write-epoch instead of a file's st_mtime."""
-    et_now = _et_now()
-    off = _et_offset(dt.datetime.now(dt.timezone.utc).date())
-    current = (y == et_now.year and m == et_now.month)
     seg_mt = _mstore.segment_mtime(ticker, y, m)
     if seg_mt is not None:
-        # "Closed" for freshness = 20:30 ET, not 20:00: the feed trails ~15 min, so a segment written
-        # 20:05 was trusted forever while permanently missing the 19:45-20:00 tail. The write must
-        # postdate the close PLUS the delay for the tail to have been available to it.
-        if current:                                  # the latest 20:30 (close + feed delay) that has already happened
-            need_through = et_now.replace(hour=20, minute=30, second=0, microsecond=0)
-            if et_now < need_through:
-                need_through -= dt.timedelta(days=1)
-        else:                                        # a PAST month is complete only once its OWN final day closed (+ delay)
-            nxt = dt.datetime(y + (m == 12), 1 if m == 12 else m + 1, 1)
-            need_through = (nxt - dt.timedelta(days=1)).replace(hour=20, minute=30, second=0, microsecond=0)
-        mtime_et = (dt.datetime.fromtimestamp(seg_mt, dt.timezone.utc) + dt.timedelta(hours=off)).replace(tzinfo=None)
-        if mtime_et >= need_through:                 # written after everything it should hold (intra-session growth comes from /live)
+        # "Complete" = written after the after-hours end of the month's last session that has finished by now, PLUS the feed's delay
+        # (a segment written 20:05 was once trusted forever while missing the 19:45-20:00 tail). The calendar's sessions, early closes
+        # and holidays included (2026-10-02: the old rule used 20:30 on every calendar day, its own Eastern-time offset of today).
+        need = _settled_need(y, m)
+        if need is None or int(seg_mt // 60) >= need:  # nothing settled in the month yet, or written after all it should hold (intra-session growth comes from /live)
             return _mstore.read_month(ticker, y, m)
     return _fetch_shared(ticker, y, m, key or _key())
 
@@ -157,33 +149,35 @@ def _selftest():
         globals()["_fetch_month"], _mstore.write_month, _mstore.read_month, _mstore.segment_mtime = orig
 
 
-def _et_offset(d):
-    """US Eastern UTC offset in hours for date d (DST-aware, no tzdata dependency):
-    EDT (-4) from the 2nd Sunday of March to the 1st Sunday of November, else EST (-5)."""
-    mar = dt.date(d.year, 3, 1); start = mar + dt.timedelta(days=(6 - mar.weekday()) % 7 + 7)
-    nov = dt.date(d.year, 11, 1); end = nov + dt.timedelta(days=(6 - nov.weekday()) % 7)
-    return -4 if start <= d < end else -5
+FEED_DELAY = 30    # minutes: Polygon's minute feed trails the market (~15 min); a minute exists in the feed this long after it happened
 
 
-def _et(t_ms):
-    u = dt.datetime.fromtimestamp(t_ms / 1000, dt.timezone.utc)
-    return u + dt.timedelta(hours=_et_offset(u.date()))
+def _settled_need(y, m, now_i=None):
+    """The instant a (ticker, month) segment must have been written after to hold everything it should: the after-hours end of the
+    month's last session that has finished (with the feed's delay) by now, plus that delay. None while no session of the month has."""
+    cal = XT.Calendar.xnys()
+    now_i = XT.inst(XT.now()) if now_i is None else now_i
+    pre = "%04d-%02d" % (y, m)
+    need = None
+    for d in cal.dates[bisect.bisect_left(cal.dates, pre):]:
+        if not d.startswith(pre):
+            break
+        end = cal.parts(d)[3] + FEED_DELAY
+        if end > now_i:
+            break
+        need = end
+    return need
 
 
 _TODAY_CACHE = {}   # ticker -> (fetch_epoch, today_iso, rows): today's not-yet-settled minutes, briefly cached
 _TODAY_TTL = 30.0   # s — clients re-ask ~60s; a 30s server cache stays fresh yet caps API hits under concurrent /candles
 
 
-def _et_now():
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    return (now_utc + dt.timedelta(hours=_et_offset(now_utc.date()))).replace(tzinfo=None)
-
-
 def _fetch_today(ticker, key):
     """Today's (ET) 1-minute bars from Polygon (15-min delayed). Deliberately NOT written to
     minutes.bin — the immutable store holds only settled sessions; today's rows are re-fetched
     (briefly cached) until the month segment's write-time rule settles them."""
-    today = _et_now().date().isoformat()
+    today = XT.today()
     poly = ticker.replace("-", ".")
     url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{today}/{today}"
            f"?adjusted=true&sort=asc&limit=50000")
@@ -200,13 +194,13 @@ def today_rows(ticker, key=None):
     bars_range overlays these whenever the asked window reaches today, so every consumer (intraday
     candles, session flow, later the server-side intraday indicators) simply sees all the bars that
     exist. The only clock-awareness is fetch economy: outside the hours when new bars can arrive
-    (ET weekday 04:00 pre-market -> 20:30 = extended close + the feed's 15-min delay), nothing new
-    exists to ask for — return [] without an API call (the settled store covers everything else)."""
-    et = _et_now()
-    mins = et.hour * 60 + et.minute
-    if et.weekday() >= 5 or mins < 240 or mins >= 1230:
+    (a session day's pre-market start -> its after-hours end + the feed's delay, early closes and holidays
+    by the calendar), nothing new exists to ask for — return [] without an API call."""
+    cal = XT.Calendar.xnys()
+    today = XT.today()
+    now_i = XT.inst(XT.now())
+    if not cal.has(today) or not (cal.parts(today)[0] <= now_i < cal.parts(today)[3] + FEED_DELAY):
         return []
-    today = et.date().isoformat()
     ent = _TODAY_CACHE.get(ticker)
     now = time.time()
     if ent and ent[1] == today and (now - ent[0]) < _TODAY_TTL:
@@ -253,7 +247,7 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     ex.shutdown(wait=True)
     parts = [parts_by_ym[ym] for ym in months]                      # reassemble in chronological order
     out = [r for part in parts for r in part]
-    if e >= _et_now().date():                                       # window reaches today -> the not-yet-settled tail is part of "all the bars there are"
+    if e >= XT.now().date():                                       # window reaches today -> the not-yet-settled tail is part of "all the bars there are"
         tr = today_rows(ticker, key)
         if tr:
             t0 = tr[0]["t"]
@@ -264,10 +258,9 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     res = []
     cal = None
     if rth:
-        import exchange_time as XT
         cal = XT.Calendar.xnys()
     for r in out:
-        et = _et(r.get("t", 0))
+        et = XT.at_ms(r.get("t", 0))
         if not (s <= et.date() <= e):
             continue
         if rth and cal.session_at(int(r.get("t", 0) // 60000)) is None:   # outside the exchange's session (an early close ends it at 13:00)
@@ -295,7 +288,7 @@ def session_flow(ticker, start, end, key=None, rth=True, progress=None):
         h, l, c, v = r.get("h"), r.get("l"), r.get("c"), r.get("v")
         if h is None or l is None or c is None or v is None or v <= 0 or h <= l:
             continue
-        d = _et(r["t"]).date().isoformat()
+        d = XT.at_ms(r["t"]).date().isoformat()
         s = by.get(d)
         if s is None:
             s = by[d] = [0.0, 0.0]
@@ -369,7 +362,7 @@ def daily_volume(ticker, start, end, key=None):
     while url:
         d = _get(url, key or _key())
         for r in d.get("results", []):
-            out[_et(r["t"]).date().isoformat()] = r.get("v", 0)
+            out[XT.at_ms(r["t"]).date().isoformat()] = r.get("v", 0)
         url = d.get("next_url")
     _DAILY_CACHE[ck] = out
     return out
@@ -382,4 +375,4 @@ if __name__ == "__main__":
     r = bars_range(sys.argv[1], sys.argv[2], sys.argv[3])
     print(len(r), "bars (regular session)")
     if r:
-        print("first", _et(r[0]["t"]).isoformat(), "last", _et(r[-1]["t"]).isoformat())
+        print("first", XT.at_ms(r[0]["t"]).isoformat(), "last", XT.at_ms(r[-1]["t"]).isoformat())

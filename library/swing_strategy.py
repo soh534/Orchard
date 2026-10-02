@@ -178,7 +178,7 @@ class Swing(S.Strategy):
 
     # ---- reading through the door
     def _today(self, now):
-        return self._cal.dates[bisect.bisect_left(self._cal.opens, now) - 1]    # the last session whose open is before now
+        return self._cal.dates[self._cal.last_opened(now)]                    # the last session whose open is before now
 
     def _new_candles(self, door):
         if not self.nmin:
@@ -220,10 +220,8 @@ class Swing(S.Strategy):
         today = self._today(now)
         mins = list(door.candles(self.name, "1m", day=today))
         if self.nmin:
-            op = self._cal.open(today)
-            t0 = op + ((now - op) // self.nmin) * self.nmin
+            t0, t_close = XT.cut(self._cal, now, self.nmin)                 # THE ONE CUT: the block under way at the decision
             rows = [r for r in mins if r["t"] >= t0]
-            t_close = min(t0 + self.nmin, self._cal.close(today))
         else:
             rows = mins
             t0 = self._cal.open(today)

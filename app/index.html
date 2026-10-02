@@ -596,24 +596,23 @@ let D, stocks, dates, extras, _permWatch, INSTR, _dayIdx;
 // server meant no verdict and therefore no complaint. But the page holds dates[last] and knows what
 // day it is: that comparison needs no network and now runs FIRST. ("Exists" != "current" — the same
 // rule the announcement bus applies to every per-ticker store, finally applied to the chip itself.)
-function _expectedSession() {                        // newest weekday whose ~4pm ET close has passed
-  const et = new Date(Date.now() - 4 * 3600e3);      // ET ~= UTC-4, same approximation as polygon_fetch.latest_expected_session
-  const d = new Date(Date.UTC(et.getUTCFullYear(), et.getUTCMonth(), et.getUTCDate()));
-  if (et.getUTCHours() < 16) { d.setUTCDate(d.getUTCDate() - 1); }
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) { d.setUTCDate(d.getUTCDate() - 1); }
-  return d.toISOString().slice(0, 10);
+let _sched = null;                                   // THE EXCHANGE'S SESSIONS, as the server's calendar gives them (/datastatus "schedule": date, pre, open, close, post in ms) - the page keeps no calendar of its own (2026-10-02)
+function _expectedSession() {                        // the last session whose close has passed - holidays and early closes by the exchange's calendar; null before the server has said
+  if (!_sched) { return null; }
+  const now = Date.now(); let exp = null;
+  for (const s of _sched) { if (s.close <= now) { exp = s.date; } }
+  return exp;
 }
-function _sessionsBetween(a, b) {                    // weekdays strictly after `a`, through `b` (holiday-blind, like the server)
-  let n = 0;
-  const d = new Date(a + "T00:00:00Z"), e = new Date(b + "T00:00:00Z");
-  while (d < e && n < 99) { d.setUTCDate(d.getUTCDate() + 1); if (d.getUTCDay() % 6) { n++; } }
-  return n;
+function _sessionsBetween(a, b) {                    // the exchange's sessions strictly after `a`, through `b` ({n, more}: more = `a` is older than the schedule reaches)
+  const n = _sched.filter(s => s.date > a && s.date <= b).length;
+  return { n: n, more: _sched.length > 0 && a < _sched[0].date };
 }
 function _localFreshness(lastOverride) {             // lastOverride: rigged cases in the suite
   const last = lastOverride || ((typeof dates !== "undefined" && dates.length) ? dates[dates.length - 1] : null);
-  if (!last) { return null; }
   const exp = _expectedSession();
-  return { last: last, exp: exp, behind: last >= exp ? 0 : _sessionsBetween(last, exp) };
+  if (!last || !exp) { return null; }                // no verdict without the dataset's end and the exchange's sessions: unknown, never a guess
+  const b = last >= exp ? { n: 0, more: false } : _sessionsBetween(last, exp);
+  return { last: last, exp: exp, behind: b.n, more: b.more };
 }
 let _dsSeen = null;                                  // null = not asked yet · false = server did NOT answer · object = payload
 function renderDataStatus() {
@@ -629,8 +628,8 @@ function renderDataStatus() {
     const fixing = !d ? "" : d.state === "building" ? " · building the dataset now"
       : d.state === "syncing" ? " · syncing now — " + (spr && spr.total ? spr.done + " of " + spr.total + " " + (spr.phase || "sessions") : "checking the calendar")
       : "";
-    el.innerHTML = '<span style="color:#f0455a">●</span> data → ' + loc.last + " · " + loc.behind
-      + " session" + (loc.behind > 1 ? "s" : "") + " BEHIND · latest " + loc.exp + fixing + srv;
+    el.innerHTML = '<span style="color:#f0455a">●</span> data → ' + loc.last + " · " + (loc.more ? "over " : "") + loc.behind
+      + " session" + (loc.behind > 1 || loc.more ? "s" : "") + " BEHIND · latest " + loc.exp + fixing + srv;
     el.title = "the dataset ends " + loc.last + " but " + loc.exp + " has closed — " + loc.behind
       + " completed session(s) missing." + (_dsSeen === false
         ? (location.protocol === "file:"
@@ -692,7 +691,7 @@ for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListen
 let _dsFast = null;                                  // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   fetch("/datastatus").then(r => r.json()).then(d => {
-    _dsSeen = d; renderDataStatus();
+    _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } renderDataStatus();
     const busy = d.state === "syncing" || d.state === "building";
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
     if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
@@ -2748,11 +2747,12 @@ function ethOn() { return $("ethMode").value !== "off"; }   // extended-hours ca
 // --- new bars while the market trades: NOT a mode. The server's /candles already returns every bar
 // that exists (today's not-yet-settled ones included); the client just re-asks periodically while the
 // clock says new bars can be forming. One refresh rule for the chart and its SPY header companion. ---
-function _liveHours() {                            // can new bars exist right now? US session hours (9:45–16:35 ET — the feed trails 15 min), or the extended session when eth is on
-  const dow = new Date(Date.now() - 5 * 3600e3).getUTCDay();          // approx-ET weekday (offset error can't cross midnight at midday)
-  const mins = _etParts(Date.now()).mins;                             // exact ET minute-of-day (DST-correct)
-  if (ethOn()) { return dow >= 1 && dow <= 5 && mins >= 255 && mins <= 1235; }   // extended hours: pre-market 4:00 + 15m delay -> 20:00 close + delay tail
-  return dow >= 1 && dow <= 5 && mins >= 585 && mins <= 995;
+const FEED_LAG = 15 * 60e3, FEED_TAIL = 35 * 60e3;   // the minute feed trails the market ~15 min; its last bars of a part of the day arrive up to ~35 min after it ends
+function _liveHours() {                            // can new bars exist right now? today's session (or its extended hours when eth is on) by the exchange's calendar, plus the feed's lag
+  if (!_sched) { return false; }
+  const now = Date.now(), s = _sched.find(x => x.date === _etParts(now).date);
+  if (!s) { return false; }                        // no session today (a weekend, a holiday): nothing new can trade
+  return ethOn() ? (now >= s.pre + FEED_LAG && now <= s.post + FEED_TAIL) : (now >= s.open + FEED_LAG && now <= s.close + FEED_TAIL);
 }
 let _spyHdr = null;                                // memoized SPY key->index map for the header's window-gain readout (rebuilt only when SPY's candles change)
 function candleTick() {                            // re-ask /candles while new bars can exist: an intraday view whose window reaches the newest session, tab visible, market hours. Daily-family candles change once a session (the dataset refresh), so only sub-daily views tick. The view follows if pinned at the edge (intradayBars' refresh branch).
@@ -4501,7 +4501,7 @@ function renderEventsPanel() {
       .then(d => { _evBusy = false; _evData = d.error ? { ipos: [], divs: [], err: d.error } : d; renderEventsPanel(); })
       .catch(() => { _evBusy = false; _evData = { ipos: [], divs: [], err: "events feed unreachable (needs the server)" }; renderEventsPanel(); });
   }
-  const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);        // approx-ET calendar day
+  const today = _etParts(Date.now()).date;                                             // the exchange-time calendar day (the platform's zone rules)
   const past10 = new Date(Date.now() - 10 * 86400e3).toISOString().slice(0, 10);     // overdue estimates still shown (they sort to the top)
   const end = new Date(Date.now() + 45 * 86400e3).toISOString().slice(0, 10);
   const past7 = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);      // macro events linger a week after happening (dimmed) — "the minutes were YESTERDAY" must not silently vanish at midnight

@@ -142,7 +142,7 @@ def _intra_span(key, first_t_ms, im):
 
 
 def _intra_label(t_ms):
-    et = pm._et(t_ms)
+    et = XT.at_ms(t_ms)
     return f"{et.month:02d}-{et.day:02d} {et.hour:02d}:{et.minute:02d}"
 
 
@@ -300,16 +300,15 @@ def _forming_day(ticker, bars, end):
     None (no bar) when: the request's end excludes today, the settled store already HAS today (post-
     settle), or no RTH minute exists yet (pre-market / closed / weekend: official daily bars are RTH-
     based, so a forming bar exists only once the session has traded)."""
-    today = pm._et_now().date().isoformat()
+    today = XT.today()
     if end is not None and end < today:
         return None
     if bars and bars[-1]["date"] >= today:
         return None
     rows = []
+    cal = _cal()
     for r in _today_rows(ticker):
-        et = pm._et(r.get("t", 0))
-        mins = et.hour * 60 + et.minute
-        if 570 <= mins < 960 and r.get("c") is not None:      # RTH only: the settled daily bar's own basis
+        if r.get("c") is not None and cal.session_at(int(r.get("t", 0) // 60000)) is not None:   # the session only (an early close ends it): the settled daily bar's own basis
             rows.append(r)
     if not rows:
         return None
@@ -372,7 +371,7 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
             # market-open test anywhere. The default is today on the session's OWN clock (ET, never the
             # server's local date: from Japan the local date is already tomorrow mid-session). One default
             # HERE covers /candles, /indicators and /profile alike — they all compute over this function.
-            end = pm._et_now().date().isoformat()
+            end = XT.today()
         return intraday_candles(ticker, res, start, end, eth, progress)   # off-exchange is a per-day concept, not per intraday bar
     raise ValueError(f"candles(): unknown res {res!r}")
 
@@ -476,14 +475,14 @@ def _selftest():
         dq._ints, dq.umask = orig_ints, orig_umask
     # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last
     # settled session, minutes are faked, nothing is fetched or written). Answers by construction.
-    real_now, real_today, real_load = pm._et_now, pm.today_rows, dq._load
+    real_now, real_today, real_load = XT.now, pm.today_rows, dq._load
     try:
         dq._load = lambda: {"by_t": {}}                     # NO DATASET HERE (2026-09-29: the gate's worktree has none - this rig failed there and nowhere else): the forming bar's label lookup finds no record and asks the faked minutes by the ticker
         import datetime as _dt
         settled = [{"date": "2026-08-18", "di": 100, "o": 10.0, "h": 11.0, "l": 9.0, "c": 10.5, "v": 1.0, "vw": 10.4},
                    {"date": "2026-08-19", "di": 101, "o": 10.5, "h": 12.0, "l": 10.0, "c": 11.5, "v": 2.0, "vw": 11.2}]
         fake_day = _dt.date(2026, 8, 20)
-        pm._et_now = lambda: _dt.datetime(2026, 8, 20, 13, 0, 0)
+        XT.now = lambda: _dt.datetime(2026, 8, 20, 13, 0, 0, tzinfo=XT.ET)
         base = _dt.datetime(2026, 8, 20, 9, 35) + _dt.timedelta(hours=4)     # 09:35 ET expressed in UTC (EDT = -4)
         ms = lambda k: int((base + _dt.timedelta(minutes=5 * k)).replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
         pm.today_rows = lambda t, key=None: [
@@ -505,7 +504,7 @@ def _selftest():
         pm.today_rows = lambda t, key=None: []
         chk("forming: no RTH minute yet -> no bar (pre-market / closed)", _forming_day("RIG", settled, None) is None)
     finally:
-        pm._et_now, pm.today_rows, dq._load = real_now, real_today, real_load
+        XT.now, pm.today_rows, dq._load = real_now, real_today, real_load
     # Tue 2024-03-05), a minute's VWAP and volume varying; the chart's candles cut from the open; the swings' VWAP at 1h, 1D and 1W
     cal = _cal()
     rows_ = []

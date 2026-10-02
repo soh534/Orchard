@@ -40,6 +40,7 @@ AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 from paths import DATASET_BIN as DS_BIN            # noqa: E402
+import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
 _w = {"lock": threading.Lock(), "thread": None, "phase": None, "prog": None, "started": None,
@@ -181,6 +182,9 @@ def note_error(where, e):
     write_status()
 
 
+SCHEDULE_BACK, SCHEDULE_AHEAD = 60, 10                # the sessions the page is given: the last 60 closed (how far behind it can say exactly) and the next 10
+
+
 def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     """DERIVE the status from real state. `store`/`through`/`facts`/`edgar` are injectable for the rig; production reads them."""
     import ingest
@@ -208,7 +212,10 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
         ed = {"expected": 0, "earn_present": 0, "earn_missing": 0, "quarters_present": 0, "quarters_missing": 0}
         _w["error"] = {"where": "edgar", "msg": f"{type(e).__name__}: {str(e)[:200]}", "when": now.isoformat(timespec="seconds")}
     emissing = int(ed.get("earn_missing") or 0) + int(ed.get("quarters_missing") or 0)
+    cal = XT.Calendar.xnys()
+    k_now = cal.last_closed(XT.inst(XT.now()))
     d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
+         "schedule": cal.schedule(k_now - SCHEDULE_BACK + 1, k_now + SCHEDULE_AHEAD + 1),   # THE PAGE'S SESSIONS (2026-10-02): the exchange's own, early closes and holidays - the browser keeps no calendar
          "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
                    "through": st["through"], "calendar_through": st.get("calendar_through"), "adjusted_era": era, "splits_read": int(st.get("splits_read") or 0)},
          "facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},

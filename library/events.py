@@ -23,6 +23,7 @@ from pathlib import Path
 
 import candles as _c
 import dataset_query as dq
+import exchange_time as XT
 import fundq
 import polygon_minute as pm
 
@@ -32,7 +33,7 @@ MACRO_JSON = Path(__file__).resolve().parent / "data" / "macro.json"
 def _et_ms(d, hh, mm):
     """Epoch-ms of hh:mm ET on ISO date d (the minute store's own DST rule)."""
     day = dt.date.fromisoformat(d)
-    local = dt.datetime(day.year, day.month, day.day, hh, mm, tzinfo=dt.timezone(dt.timedelta(hours=pm._et_offset(day))))
+    local = dt.datetime(day.year, day.month, day.day, hh, mm, tzinfo=XT.ET)
     return int(local.timestamp() * 1000)
 
 
@@ -41,19 +42,6 @@ def _macro_data():
 
 
 # ---------------------------------------------------------------- the calendar events ------------------
-def _session_on_or_before(dates_set, y, m, day):
-    """That calendar day, or the prior trading day if it is a weekend / market holiday (up to 5 back)."""
-    for back in range(0, 6):
-        try:
-            d = dt.date(y, m, day) - dt.timedelta(days=back)
-        except ValueError:
-            return None
-        s = d.isoformat()
-        if s in dates_set:
-            return s
-    return None
-
-
 def macro_days(dates):
     """Every macro event as (date, kind, color, letter, label): kind mid|pre|day. dates = the trading calendar
     (chronological ISO). FOMC/CPI/jobs from macro.json (a weekend/holiday date maps to the next session, in
@@ -73,26 +61,25 @@ def macro_days(dates):
                 s = next_session(d)
                 if s is not None and s != dates[0]:
                     out.append((s, "pre", color, letter, label))   # weekend/holiday (FOMC 2020-03-15, a Sunday) -> the gap before the next session
+    cal = XT.Calendar.xnys()
+    inside = lambda s: s is not None and dates[0] <= s <= dates[-1]   # the calendar's events, kept within the data's span
     y0, y1 = int(dates[0][:4]), int(dates[-1][:4])
     for y in range(y0, y1 + 1):
         for m in range(1, 13):
-            wd1 = dt.date(y, m, 1).weekday()             # Monday=0 .. Friday=4
-            third_fri = 15 + ((4 - wd1) % 7)
-            s = _session_on_or_before(ds, y, m, third_fri)
-            if s is not None:
+            s = XT.monthly_expiration(y, m, cal)          # the third Friday, or the session before it on a holiday
+            if inside(s):
                 if m in (3, 6, 9, 12):
                     out.append((s, "day", "#c08cff", "W", "quad witching + S&P quarterly rebalance"))
                 else:
                     out.append((s, "day", "#8a93a0", "X", "monthly options expiration"))
-            last_day = (dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)).day
-            s = _session_on_or_before(ds, y, m, last_day)
-            if s is not None:
+            s = XT.session_on_or_before((dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)).isoformat(), cal)   # the month's last session
+            if inside(s):
                 lb = ("year-end rebalance" if m == 12 else "month-end + MSCI semi-annual rebalance" if m in (5, 11)
                       else "quarter-end rebalance" if m in (3, 6, 9) else "month-end + MSCI quarterly rebalance" if m in (2, 8) else "month-end rebalance")
                 out.append((s, "day", "#56b6c2", "M", lb))
         jun30 = dt.date(y, 6, 30).weekday()
-        s = _session_on_or_before(ds, y, 6, 30 - ((jun30 - 4) % 7))
-        if s is not None:
+        s = XT.session_on_or_before(dt.date(y, 6, 30 - ((jun30 - 4) % 7)).isoformat(), cal)
+        if inside(s):
             out.append((s, "day", "#22d3ee", "R", "Russell reconstitution"))
     return out
 
@@ -250,8 +237,7 @@ def macro_schedule(today, past7, end):
     t0 = dt.date.fromisoformat(today)
     for mo in range(0, 3):
         y, mth = t0.year + (t0.month - 1 + mo) // 12, (t0.month - 1 + mo) % 12 + 1
-        wd1 = dt.date(y, mth, 1).weekday()
-        ds = dt.date(y, mth, 1 + ((4 - wd1) % 7) + 14).isoformat()
+        ds = XT.monthly_expiration(y, mth)                # the third Friday, or the session before it on a holiday (exchange_time)
         if today <= ds <= end:
             ev.append({"date": ds, "badge": "OPEX", "color": "#8a93a0", "label": "monthly options expiration"})
     return ev

@@ -18,9 +18,19 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brokers.base import Broker
 from books import Fill, Order
+import exchange_time as XT
 
-SESSION_FIRST = "09:35:00"                                        # a day's minutes are complete when they begin by here and end past SESSION_LAST (ET)
-SESSION_LAST = "15:55:00"
+WHOLE_SLACK = 5                                                   # minutes: a day's minutes are whole when they begin within this of the session's open and end within it of its close (the calendar's, early closes included)
+
+
+def _whole_day(t, rows):
+    """Are a session's minutes whole: the first within WHOLE_SLACK of its open, the last within it of its close (the calendar's - an
+    early close's 13:00 included; 2026-10-02, it was 09:35 / 15:55 on every day, so no early close ever passed)?"""
+    cal = XT.Calendar.xnys()
+    if not cal.has(t):
+        return False
+    first = XT.et(t, rows[0]["at"][9:14]); last = XT.et(t, rows[-1]["at"][9:14])
+    return first <= cal.open(t) + WHOLE_SLACK and last >= cal.close(t) - WHOLE_SLACK
 
 
 class Sim(Broker):
@@ -105,7 +115,7 @@ class Sim(Broker):
                 out += self._walk(tk, t, rows, final=False)
                 continue
             if rows and final:
-                whole = rows[0]["at"][-8:] <= SESSION_FIRST and rows[-1]["at"][-8:] >= SESSION_LAST
+                whole = _whole_day(t, rows)
                 if whole or self.done_at.get(tk):
                     out += self._walk(tk, t, rows, final=True)
                     continue

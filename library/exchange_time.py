@@ -107,10 +107,24 @@ class Calendar:
             self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(date, POST_END))
         return self._parts[date]
 
+    def last_opened(self, t):
+        """The index of the last session whose open is before t (the session under way at t, or the last one if none is), else None."""
+        k = bisect.bisect_left(self.opens, t) - 1
+        return k if k >= 0 else None
+
     def last_closed(self, t):
         """The index of the last session whose close is at or before t, else None."""
         k = bisect.bisect_right(self.closes, t) - 1
         return k if k >= 0 else None
+
+    def schedule(self, k0, k1):
+        """Sessions k0 .. k1-1 as the page needs them (epoch milliseconds): date, the pre-market's start, the open, the close and the
+        after-hours' end - early closes included. The browser reads its sessions from this, never from a calendar of its own."""
+        out = []
+        for k in range(max(0, k0), min(len(self.dates), k1)):
+            pre, op, cl, post = self.parts(self.dates[k])
+            out.append({"date": self.dates[k], "pre": pre * 60000, "open": op * 60000, "close": cl * 60000, "post": post * 60000})
+        return out
 
     def session_at(self, t):
         """The index of the session in progress at t (open <= t < close), else None."""
@@ -151,6 +165,24 @@ def period(date, res):
         y, w, _ = dt.date.fromisoformat(date).isocalendar()
         return (y, w)
     return date[:7]
+
+def session_on_or_before(date, cal=None):
+    """The last session at or before a date (ISO), else None."""
+    cal = cal or Calendar.xnys()
+    k = bisect.bisect_right(cal.dates, date) - 1
+    return cal.dates[k] if k >= 0 else None
+
+
+def monthly_expiration(y, m, cal=None):
+    """The month's standard options expiration: its third Friday, or the session before it when that Friday is not a session (a
+    holiday - Good Friday). ISO date."""
+    cal = cal or Calendar.xnys()
+    d = dt.date(y, m, 1)
+    d = d + dt.timedelta(days=(4 - d.weekday()) % 7 + 14)
+    while not cal.has(d.isoformat()):
+        d -= dt.timedelta(days=1)
+    return d.isoformat()
+
 
 def at_ms(t_ms):
     """A Polygon timestamp (milliseconds since the epoch, UTC) as an exchange-time datetime - daylight saving by the zone's rules."""
@@ -198,6 +230,9 @@ def _selftest():
     chk("a Polygon timestamp in exchange time, daylight saving by the zone's rules: 10:00 EST before 2026-03-08, 10:00 EDT after it, 10:00 EST again after 2026-11-01",
         a1.strftime("%Y-%m-%d %H:%M") == "2026-03-06 10:00" and a2.strftime("%Y-%m-%d %H:%M") == "2026-03-09 10:00" and a3.strftime("%Y-%m-%d %H:%M") == "2026-11-02 10:00",
         str((a1, a2, a3)))
+    chk("the last session opened before an instant: at 11:00 on 2025-11-28 that day; at 09:30 sharp the day before (not yet opened); on Thanksgiving the 26th",
+        cal.dates[cal.last_opened(et("2025-11-28", "11:00"))] == "2025-11-28" and cal.dates[cal.last_opened(et("2025-11-28", "09:30"))] == "2025-11-26"
+        and cal.dates[cal.last_opened(et("2025-11-27", "12:00"))] == "2025-11-26")
     k = cal.last_closed(et("2025-11-28", "13:00"))
     k2 = cal.last_closed(et("2025-11-28", "12:59"))
     chk("the last session closed by an instant: at 13:00 on the day after Thanksgiving it is that day (an early close); a minute earlier, the day before Thanksgiving",
@@ -205,6 +240,15 @@ def _selftest():
     chk("a week's and a month's key: 2024-01-05 is ISO 2024 week 1, 2024-12-30 is ISO 2025 week 1; the month key is YYYY-MM",
         period("2024-01-05", "1W") == (2024, 1) and period("2024-12-30", "1W") == (2025, 1) and period("2024-12-30", "1M") == "2024-12")
     chk("today and now are exchange time", now().tzinfo is ET and today() == now().date().isoformat())
+    chk("the monthly options expiration: the third Friday (2026-01-16), or the session before it when the Friday is a holiday (2025-04-18 Good Friday -> 2025-04-17)",
+        monthly_expiration(2026, 1, cal) == "2026-01-16" and monthly_expiration(2025, 4, cal) == "2025-04-17" and monthly_expiration(2024, 3, cal) == "2024-03-15",
+        str((monthly_expiration(2026, 1, cal), monthly_expiration(2025, 4, cal), monthly_expiration(2024, 3, cal))))
+    chk("the session on or before: a Saturday is its Friday, Thanksgiving is the Wednesday before, a session is itself",
+        session_on_or_before("2025-11-29", cal) == "2025-11-28" and session_on_or_before("2025-11-27", cal) == "2025-11-26" and session_on_or_before("2025-11-26", cal) == "2025-11-26")
+    sch = cal.schedule(cal.index("2025-11-26"), cal.index("2025-11-26") + 3)
+    chk("the page's schedule: 2025-11-26, then 2025-11-28 closing early at 13:00 (Thanksgiving skipped), then 2025-12-01; instants in milliseconds",
+        [x["date"] for x in sch] == ["2025-11-26", "2025-11-28", "2025-12-01"] and wall(sch[1]["close"] // 60000) == "2025-11-28 13:00" and wall(sch[0]["pre"] // 60000) == "2025-11-26 04:00",
+        str([(x["date"], wall(x["close"] // 60000)) for x in sch]))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
