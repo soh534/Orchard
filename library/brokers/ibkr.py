@@ -205,7 +205,7 @@ class Ibkr(Broker):
                 reqs.append(OrderRequest(conid=cid, side=r["side"], quantity=r["qty"], order_type="STP", acct_id=acct, price=r["level"], tif=r["tif"], coid=r["coid"], parent_id=r["parent"]))
         return reqs
 
-    def place(self, t, orders):
+    def place(self, t, orders, at):
         c = self.client()
         tickers = sorted({od.ticker for od in orders})
         self.cancel(tickers)                                     # the set placed last is gone; the new set is the whole truth
@@ -330,7 +330,7 @@ class Ibkr(Broker):
                         "fields": sorted(r.keys())})                     # the row's own field names: when no commission shows up, the log says what IBKR did send
         return out
 
-    def settle(self, t, bar_of):
+    def settle(self, t, final=True):
         """The executions IBKR reports (the last few days), not yet seen, dated by their trade time -> the NEW Fill records for t,
         each execution reported to the caller once (fills(t) keeps every fill of t seen by this process; an execution dated another
         day is kept under its own date and returned when that date is asked)."""
@@ -511,7 +511,7 @@ def _selftest():
     chk("the paper consumer's one DU account is chosen", b.account == "ABC000000" and b.mode == "ibkr-paper")
     buy = Order(ticker="SPHB", side="BUY", type="STP", level=152.1493, qty=657, why="re-entry", coid="sphb_SPHB_20260923_reentry",
                 children=[{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.0094, "floor": 150.0, "why": "trail", "qty": 657}, {"side": "SELL", "type": "STP", "level": 147.817, "pct": None, "floor": None, "why": "swing-end", "qty": 657}])
-    b.place("2026-09-23", [buy])
+    b.place("2026-09-23", [buy], "20260101-16:00:00")
     p = fake.placed
     kinds = [(r.order_type, r.side, r.price, r.trailing_amt, r.trailing_type, r.parent_id, r.tif) for r in p]
     chk("a bracketed buy goes to IBKR as a BUY STP at the level (2 dp), GTC, with two STP children by parentId: the entry day's protection at max(level x (1 - 0.94 %), the floor 150) = 150.72, and the swing-end at 147.82 (IBKR attaches no trail to a stop-market parent)",
@@ -519,21 +519,21 @@ def _selftest():
     chk("the conid was asked once and kept; IBKR's order ids are kept by our client ids", b.mem["conids"] == {"SPHB": 273950} and set(b.mem["orders"]) >= {buy.coid} and store.exists())
     held = [Order(ticker="SPHB", side="SELL", type="TRAIL", level=151.0, qty=657, why="trail", pct=0.0094, coid="sphb_SPHB_20260924_trail"), Order(ticker="SPHB", side="SELL", type="STP", level=149.5, qty=657, why="turn-exit", coid="sphb_SPHB_20260924_turnexit")]
     n_before = len(fake.cancelled); fake.placed = []
-    b.place("2026-09-24", held)
+    b.place("2026-09-24", held, "20260101-16:00:00")
     chk("placing the next set first cancels the name's resting set (the three orders of the night before), then places the held position's two exits in one OCA group - the trail starting at its level",
         len(fake.cancelled) - n_before == 3 and len(fake.placed) == 2 and all(r.is_single_group for r in fake.placed) and fake.placed[0].order_type == "STP" and fake.placed[0].price == 151.0 and fake.placed[1].price == 149.5,
         "cancelled %d, placed %d, single group %s" % (len(fake.cancelled) - n_before, len(fake.placed), [r.is_single_group for r in fake.placed]))
     moo = Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=657, why="swing-end", coid="sphb_SPHB_20260925_swingend")
     fake.placed = []
     b.place("2026-09-25", [B.Order(ticker="SPHB", side="SELL", type="STP", level=151.0, qty=657, why="trail", coid="b_SPHB_20260926_trail"), B.Order(ticker="SPHB", side="SELL", type="STP", level=149.5, qty=657, why="turn-exit", coid="b_SPHB_20260926_turnexit"),
-                          B.Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=50, why="resize", coid="b_SPHB_20260926_resize")])
+                          B.Order(ticker="SPHB", side="BUY", type="MOO", level=None, qty=50, why="resize", coid="b_SPHB_20260926_resize")], "20260101-16:00:00")
     chk("a held position's two exits beside a resize at the open: the exits are the one-cancels-the-other group, the resize stands outside it (its fill at the open must not cancel the exits)",
         len(fake.placed) == 3 and [(r.order_type, bool(getattr(r, "is_single_group", False))) for r in fake.placed] == [("STP", True), ("STP", True), ("MKT", False)], str([(r.order_type, getattr(r, "is_single_group", None)) for r in fake.placed]))
-    fake.placed = []; b.place("2026-09-25", [moo])
+    fake.placed = []; b.place("2026-09-25", [moo], "20260101-16:00:00")
     chk("a market-on-open exit is a MKT with tif OPG", fake.placed[0].order_type == "MKT" and fake.placed[0].tif == "OPG")
     fake.trade_rows = [{"execution_id": "e1", "order_ref": buy.coid, "trade_time": "20260924-14:31:02", "side": "B", "symbol": "SPHB", "price": "152.20", "size": "657", "commission": "3.285"},
                        {"execution_id": "e2", "order_ref": buy.coid + "_c0_trail", "trade_time": "20260924-19:02:11", "side": "S", "symbol": "SPHB", "price": "153.90", "size": "657", "commission": "-3.29"}]
-    f1 = b.settle("2026-09-24", None); f2 = b.settle("2026-09-24", None)
+    f1 = b.settle("2026-09-24"); f2 = b.settle("2026-09-24")
     chk("executions become fills dated by their trade time, with the why from our client id; an execution already reported is not reported twice (a second settle of the date returns nothing new; fills(t) keeps them)",
         [(f.side, f.price, f.qty, f.why, f.t) for f in f1] == [("BUY", 152.2, 657, "reentry", "2026-09-24"), ("SELL", 153.9, 657, "trail", "2026-09-24")] and f2 == [] and b.fills("2026-09-24") == f1 and b.mem["seen"] == ["e1", "e2"] and [f.fee for f in f1] == [3.285, 3.29], str(f1))
     chk("the fee rides on the fill as IBKR reports it (a negative sign on their side is still a cost)", [f.fee for f in f1] == [3.285, 3.29])
@@ -560,20 +560,20 @@ def _selftest():
     fake2 = _FakeClient(); st_a = Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "a.json"; st_b = st_a.parent / "b.json"
     ba = Ibkr(config="paper.json", client=fake2, store=st_a, book="alpha"); bb = Ibkr(config="paper.json", client=fake2, store=st_b, book="beta")
     ba.client(); bb.client()
-    ba.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="alpha_SPHB_20260928_turn")])
-    bb.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=151.0, qty=20, why="turn", coid="beta_SPHB_20260928_turn")])
+    ba.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=150.0, qty=10, why="turn", coid="alpha_SPHB_20260928_turn")], "20260101-16:00:00")
+    bb.place("2026-09-28", [Order(ticker="SPHB", side="BUY", type="STP", level=151.0, qty=20, why="turn", coid="beta_SPHB_20260928_turn")], "20260101-16:00:00")
     fake2.trade_rows = [{"execution_id": "x1", "order_ref": "alpha_SPHB_20260928_turn", "trade_time": "20260928-14:00:00", "side": "B", "symbol": "SPHB", "price": "150.0", "size": "10", "commission": "1"},
                         {"execution_id": "x2", "order_ref": "beta_SPHB_20260928_turn", "trade_time": "20260928-14:00:01", "side": "B", "symbol": "SPHB", "price": "151.0", "size": "20", "commission": "1"}]
     chk("two books on one account: each sees only its own resting orders, executions and view rows (by the client id's book name)",
         [o.coid for o in ba.resting()] == ["alpha_SPHB_20260928_turn"] and [o.coid for o in bb.resting()] == ["beta_SPHB_20260928_turn"]
-        and [f.coid for f in ba.settle("2026-09-28", None)] == ["alpha_SPHB_20260928_turn"] and [f.coid for f in bb.settle("2026-09-28", None)] == ["beta_SPHB_20260928_turn"]
+        and [f.coid for f in ba.settle("2026-09-28")] == ["alpha_SPHB_20260928_turn"] and [f.coid for f in bb.settle("2026-09-28")] == ["beta_SPHB_20260928_turn"]
         and [e["id"] for e in ba.executions()] == ["x1"] and [o["coid"] for o in bb.view()["orders"]] == ["beta_SPHB_20260928_turn"])
     chk("each book's memory is its own file", st_a.exists() and st_b.exists() and ba.mem["seen"] == ["x1"] and bb.mem["seen"] == ["x2"])
     fake2.trade_rows = fake2.trade_rows + [                                                     # IBKR lists the sell first: the fills come out in the order they happened
         {"execution_id": "x3", "order_ref": "alpha_SPHB_20260928_turn_c0_trail", "trade_time": "20260928-14:00:09", "side": "S", "symbol": "SPHB", "price": "149.0", "size": "10", "commission": "1"},
         {"execution_id": "x4", "order_ref": "alpha_KLAC_20260928_turn", "trade_time": "20260928-14:00:03", "side": "B", "symbol": "KLAC", "price": "185.0", "size": "10", "commission": "1"},
         {"execution_id": "x5", "order_ref": "alpha_KLAC_20260928_turn_c0_trail", "trade_time": "20260928-14:00:07", "side": "S", "symbol": "KLAC", "price": "184.0", "size": "10", "commission": "1"}]
-    f3 = ba.settle("2026-09-28", None)
+    f3 = ba.settle("2026-09-28")
     fake2.orders_rows.append({"orderId": 777, "order_ref": "alpha_SPHB_20260924a6_reentry_c0_trail", "ticker": "SPHB", "side": "SELL", "orderType": "Stop", "price": 150.72, "remainingQuantity": 10, "status": "PreSubmitted"})
     ba.cancel_orders(["alpha_SPHB_20260924a6_reentry_c0_trail", "alpha_SPHB_never_there"])
     chk("cancel by client id: the named live order is cancelled, one that is not there is no error, the other orders stay", "777" in fake2.cancelled and not any(str(r["orderId"]) == "777" for r in fake2.orders_rows) and any(r["order_ref"] == "alpha_SPHB_20260928_turn" for r in fake2.orders_rows), str(fake2.cancelled))
@@ -606,11 +606,11 @@ def _selftest():
     # THE CANCEL FOR A BOOK WHOSE NAME CARRIES AN UNDERSCORE (2026-09-29, the double sell's cause)
     fake4 = _FakeClient(); bu = Ibkr(config="paper.json", client=fake4, store=Path(tempfile.mkdtemp(prefix="orchard-ibkr-")) / "u.json", book="sphb_paper"); bu.client()
     bu.place("2026-09-24", [Order(ticker="SPHB", side="BUY", type="STP", level=152.15, qty=657, why="re-entry", coid="sphb_paper_SPHB_20260924_reentry",
-                                  children=[{"side": "SELL", "type": "STP", "level": 150.72, "pct": None, "floor": None, "why": "trail", "qty": 657}])])
+                                  children=[{"side": "SELL", "type": "STP", "level": 150.72, "pct": None, "floor": None, "why": "trail", "qty": 657}])], "20260101-16:00:00")
     fake4.orders_rows = [{"orderId": 91, "order_ref": "sphb_paper_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "152.15", "totalSize": "657", "filledQuantity": "657", "status": "Filled"},
                          {"orderId": 92, "order_ref": "sphb_paper_SPHB_20260924_reentry_c0_trail", "parentId": 91, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
     n4 = len(fake4.cancelled); fake4.placed = []
-    bu.place("2026-09-25", [Order(ticker="SPHB", side="SELL", type="TRAIL", level=152.24, qty=657, why="trail", pct=0.0094, coid="sphb_paper_SPHB_20260925_trail")])
+    bu.place("2026-09-25", [Order(ticker="SPHB", side="SELL", type="TRAIL", level=152.24, qty=657, why="trail", pct=0.0094, coid="sphb_paper_SPHB_20260925_trail")], "20260101-16:00:00")
     chk("a book named with an underscore: placing the next set first cancels the name's resting exit at IBKR (matched by the row's ticker, not a parse of the client id) - the old child is gone before the new pair rests",
         "92" in {str(x) for x in fake4.cancelled} and len(fake4.cancelled) - n4 == 1 and len(fake4.placed) == 1, "cancelled %s placed %d" % (fake4.cancelled[n4:], len(fake4.placed)))
     fake.orders_rows = [{"orderId": 9, "order_ref": "b_AMAT_20260928_reentry_c0_trail", "ticker": "AMAT", "side": "SELL", "orderType": "Stop", "price": "", "stop_price": "472.40", "totalSize": "4", "remainingQuantity": "4", "filledQuantity": "0", "status": "PreSubmitted", "parentId": 8}]
@@ -625,7 +625,7 @@ def _selftest():
     for od in (Order(ticker="SPHB", side="SELL", type="MOO", level=None, qty=191, why="follow", coid="x_SPHB_20260930_follow"),
                Order(ticker="SPHB", side="SELL", type="MKT", level=None, qty=191, why="flatten", coid="x_SPHB_20260930_flatten")):
         try:
-            bc.place("2026-09-30", [od])
+            bc.place("2026-09-30", [od], "20260101-16:00:00")
             got.append(None)
         except Exception as ex:
             got.append((type(ex).__name__, str(ex)[:60]))
