@@ -43,7 +43,7 @@ import books as B
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 import paths
-IBKR_DIR = paths.STATE / "ibkr"                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
+IBKR_DIR = paths.IBKR                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
 
 
 class SessionNotReady(RuntimeError):
