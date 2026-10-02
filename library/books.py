@@ -193,6 +193,7 @@ def alpha(book, ticker, bars, cal=None):
     to the book; and whether the model holds at that close. A run that stops (no data for what it must read) is an error, never a guess."""
     import simulate as S
     import timeline as TL
+    import exchange_time as XT
     if not bars:
         return [], False
     cal = cal or _calendar()
