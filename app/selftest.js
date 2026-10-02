@@ -56,7 +56,7 @@
       } catch (e) {
         if (e && e.name === "TypeError") {
           const ms = Math.round(performance.now() - t0);
-          const rt = performance.getEntriesByType("resource").filter(x => x.name.includes(url.slice(0, 80))).pop();
+          const rt = performance.getEntriesByType("resource").filter(x => x.name.endsWith(url) && x.startTime >= t0 - 1).pop();   // THIS request's entry: its URL, begun at or after this fetch (an older request to the same path is not it)
           const tim = rt ? `connect ${Math.round(rt.connectEnd - rt.connectStart)} ms, request sent at +${Math.round(rt.requestStart - rt.startTime)} ms, first byte ${rt.responseStart ? "+" + Math.round(rt.responseStart - rt.startTime) + " ms" : "none"}, protocol ${rt.nextHopProtocol || "?"}` : "no resource timing (no connection?)";
           const tag = `[${(init && init.method) || "GET"} ${url.slice(0, 160)} sent ${at}, failed after ${ms} ms; ${tim}]`;
           window.__wireFails.push(e.message + " " + tag);

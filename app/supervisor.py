@@ -861,8 +861,10 @@ class Supervisor:
                 else:
                     self._send("not found", code=404)
 
-        self.http = ThreadingHTTPServer(("", self.port), H)
-        self.http.daemon_threads = True
+        class _Http(ThreadingHTTPServer):
+            request_queue_size = socket.SOMAXCONN          # the listen queue at the system's maximum (serve._Server's note, 2026-10-03)
+            daemon_threads = True
+        self.http = _Http(("", self.port), H)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.port = self.http.server_address[1]
         return self.port
