@@ -160,10 +160,11 @@ def cut(cal, t, n):
 
 
 def period(date, res):
-    """THE ONE KEY of a week ('1W': its ISO year and week - Monday to Friday) or a month ('1M': YYYY-MM) holding a date."""
+    """THE ONE KEY of a week ('1W': its ISO year and week, '2024-W01' - Monday to Friday) or a month ('1M': '2024-01') holding a date: a
+    scalar, so the browser can match two series' candles by it."""
     if res == "1W":
         y, w, _ = dt.date.fromisoformat(date).isocalendar()
-        return (y, w)
+        return "%04d-W%02d" % (y, w)
     return date[:7]
 
 def session_on_or_before(date, cal=None):
@@ -238,7 +239,7 @@ def _selftest():
     chk("the last session closed by an instant: at 13:00 on the day after Thanksgiving it is that day (an early close); a minute earlier, the day before Thanksgiving",
         cal.dates[k] == "2025-11-28" and cal.dates[k2] == "2025-11-26", str((cal.dates[k], cal.dates[k2])))
     chk("a week's and a month's key: 2024-01-05 is ISO 2024 week 1, 2024-12-30 is ISO 2025 week 1; the month key is YYYY-MM",
-        period("2024-01-05", "1W") == (2024, 1) and period("2024-12-30", "1W") == (2025, 1) and period("2024-12-30", "1M") == "2024-12")
+        period("2024-01-05", "1W") == "2024-W01" and period("2024-12-30", "1W") == "2025-W01" and period("2024-12-30", "1M") == "2024-12")
     chk("today and now are exchange time", now().tzinfo is ET and today() == now().date().isoformat())
     chk("the monthly options expiration: the third Friday (2026-01-16), or the session before it when the Friday is a holiday (2025-04-18 Good Friday -> 2025-04-17)",
         monthly_expiration(2026, 1, cal) == "2026-01-16" and monthly_expiration(2025, 4, cal) == "2025-04-17" and monthly_expiration(2024, 3, cal) == "2024-03-15",

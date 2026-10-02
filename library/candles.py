@@ -43,18 +43,6 @@ def _rec(ds, ticker):
     return None
 
 
-def _week_key(iso_date):
-    """Monday-anchored week key matching the browser's old aggDaily: floor((epochDay+3)/7).
-    1970-01-01 was a Thursday, so +3 pushes the bucket boundary to Monday. Same integer the JS
-    produced, so weekly candles bucket identically (parity requirement)."""
-    ed = (dt.date.fromisoformat(iso_date) - _EPOCH).days
-    return (ed + 3) // 7
-
-
-def _month_key(iso_date):
-    return iso_date[:7]                                  # "YYYY-MM" — matches aggDaily's month key
-
-
 def daily_bars(ds, m, start=None, end=None):
     """Raw DAILY candles for one record from dataset.bin, in real units, chronological, over
     [start,end] (inclusive ISO dates; None = the record's whole life). px is the close. A day whose
@@ -84,61 +72,8 @@ def daily_bars(ds, m, start=None, end=None):
     return out
 
 
-def _resample(bars, key_fn):
-    """Group daily bars into W/M candles via the ONE bucketer, tagging each candle with its date span
-    (first/last constituent date + global-date-index range) so the client needs no bucket bookkeeping."""
-    if not bars:
-        return []
-    # bucket_ohlc keys by key_fn(bar); attach date span from the bars that fell in each bucket.
-    spans = {}
-    for b in bars:
-        k = key_fn(b["date"])
-        s = spans.get(k)
-        if s is None:
-            spans[k] = [b["date"], b["date"], b["di"], b["di"]]
-        else:
-            s[1] = b["date"]                            # last date (bars are chronological)
-            s[3] = b["di"]
-    candles = bucket_ohlc(bars, lambda b: key_fn(b["date"]))
-    for c in candles:
-        s = spans[c["key"]]
-        c["date"], c["dateStart"], c["diStart"], c["di"] = s[1], s[0], s[2], s[3]
-    return candles
-
-
 def _cal():
     return XT.Calendar.xnys()
-
-
-def _intra_key(t_ms, im, collapse):
-    """THE ONE CUT's key for a minute at epoch-ms t (library/timeline.cut: an n-minute candle is counted from the
-    start of its part of the day - the session from its OPEN, the pre-market from 04:00, the after-hours from the close - and the part's
-    end cuts the last one short; the engine's candles are the same cut): ET date + '#' + the candle's first minute; with collapse, a
-    minute outside the session pools into PRE / POST. The browser keeps no copy: a candle carries t and tEnd."""
-    t = int(t_ms // 60000)
-    cal = _cal()
-    k = cal.session_at(t)
-    if k is not None:
-        return f"{cal.dates[k]}#{XT.cut(cal, t, im)[0]}"
-    date = XT.wall(t)[:10]
-    if collapse and cal.has(date):
-        return f"{date}#{'PRE' if t < cal.open(date) else 'POST'}"
-    c = XT.cut(cal, t, im)
-    return f"{date}#{c[0] if c else t}"
-
-
-def _intra_span(key, first_t_ms, im):
-    """A candle's start and end (epoch ms) from its key: the cut's bounds; a PRE / POST pool spans its whole part of the day."""
-    cal = _cal()
-    date, b = key.split("#")
-    if b in ("PRE", "POST"):
-        pre, op, cl, post = cal.parts(date)
-        a, e = (pre, op) if b == "PRE" else (cl, post)
-        return a * 60000, e * 60000
-    c = XT.cut(cal, int(first_t_ms // 60000), im)
-    if c is None:
-        return first_t_ms, first_t_ms + im * 60000
-    return c[0] * 60000, c[1] * 60000
 
 
 def _intra_label(t_ms):
@@ -159,20 +94,17 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     rth = (eth == "0")
     collapse = (eth == "collapse")
     rows = minutes(ticker, start, end, rth=rth, progress=progress)   # THE SECURITY's minutes: by the label it carried each day, its splits applied
-    keyf = lambda b: _intra_key(b["t"], im, collapse)
-    first, flow = {}, {}
+    flow = {}
     for b in rows:
-        k = keyf(b)
-        if k not in first:
-            first[k] = b["t"]                         # first minute in the bucket (chronological)
+        k = minute_key(int(b["t"] // 60000), im, collapse)
         h, l, c, v = b.get("h"), b.get("l"), b.get("c"), b.get("v")   # the bucket's MINUTE-attributed money flow (CMF fine): Σ mfm_min·vol_min and Σ vol_min — the same pass that buckets the candle
         if h is not None and l is not None and c is not None and v is not None and v > 0 and h > l:
             f = flow.setdefault(k, [0.0, 0.0])
             f[0] += ((c - l) - (h - c)) / (h - l) * v
             f[1] += v
-    out = bucket_ohlc(rows, keyf)
+    out = minute_candles(rows, im, collapse)          # THE ONE MINUTE ASSEMBLER (the engine's too)
     for c in out:
-        c["t"], c["tEnd"] = _intra_span(c["key"], first[c["key"]], im)   # THE CANDLE IS ITS CUT: it starts where the cut starts, not at its first trade
+        c["t"], c["tEnd"] = c["t"] * 60000, c.pop("t_end") * 60000   # THE CANDLE IS ITS CUT, in the browser's epoch-ms
         c["label"] = _intra_label(c["t"])
         c["v"] = c["v"] / 1e6                         # raw shares -> millions (after bucketing; vw weighting is scale-invariant)
         f = flow.get(c["key"])
@@ -239,7 +171,7 @@ def closes_candles(dates, levels, res, start=None, end=None, vols=None):
         if (start and d < start) or (end and d > end):
             continue
         bars.append({"date": d, "di": di, "o": lvl, "h": lvl, "l": lvl, "c": lvl, "v": None, "vw": lvl})   # o/h/l = level ONLY so the bucketer can group them (it skips null O/H/L/C); nulled below
-    out = bars if res == "1D" else _resample(bars, _week_key if res == "1W" else _month_key)
+    out = bars if res == "1D" else period_candles(bars, res)
     for c in out:
         c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
         if vols is not None:
@@ -312,15 +244,13 @@ def _forming_day(ticker, bars, end):
             rows.append(r)
     if not rows:
         return None
-    o = next((r["o"] for r in rows if r.get("o") is not None), rows[0]["c"])
-    h = max((r["h"] if r.get("h") is not None else r["c"]) for r in rows)
-    l = min((r["l"] if r.get("l") is not None else r["c"]) for r in rows)
-    c = rows[-1]["c"]
-    vs = sum(float(r.get("v") or 0.0) for r in rows)
-    wnum = sum(float(r["vw"]) * float(r["v"]) for r in rows if r.get("vw") is not None and r.get("v"))
-    wden = sum(float(r["v"]) for r in rows if r.get("vw") is not None and r.get("v"))
-    return {"date": today, "di": None, "o": o, "h": h, "l": l, "c": c,
-            "v": vs / 1e6, "vw": (wnum / wden) if wden > 0 else c, "forming": True}
+    run = Running()
+    for r in rows:
+        run.add(r)
+    day = run.candle()                                   # THE ONE REDUCER: its VWAP is its trades' or nothing (2026-10-02 - it fell back to the close)
+    if day is None:
+        return None
+    return dict(day, date=today, di=None, v=day["v"] / 1e6, forming=True)
 
 
 def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None, own=None):
@@ -339,7 +269,7 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
         if offex and out and res in DAILY_RES:                 # the off-exchange split is a fact of the SESSIONS the own path rides on — attached from the raw daily bars, same bucket keys
             ds = dq._load()
             m = _rec(ds, ticker)
-            keyf = (lambda d: d) if res == "1D" else (_week_key if res == "1W" else _month_key)
+            keyf = (lambda d: d) if res == "1D" else (lambda d: XT.period(d, res))
             _attach_flow(out, daily_bars(ds, m, start, end), keyf, ticker, start, end, progress)
         return out
     if res in DAILY_RES:
@@ -354,8 +284,8 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
         if res == "1D":
             out, keyf = bars, (lambda d: d)                    # each day is its own bucket
         else:
-            keyf = _week_key if res == "1W" else _month_key
-            out = _resample(bars, keyf)
+            keyf = lambda d: XT.period(d, res)
+            out = period_candles(bars, res)
         if fb is not None and out:
             out[-1]["forming"] = True                          # the last candle holds the forming day (1D: the day itself; 1W/1M: its bucket) — di is None either way, so no day-indexed consumer reads it
         if offex:
@@ -491,14 +421,33 @@ def bucket_ohlc(bars, key_fn):
     is skipped (a survivorship gap / missing session); a bucket whose every bar is null yields no candle."""
     acc, order = {}, []
     for b in bars:
-        o, h, l, c = b.get("o"), b.get("h"), b.get("l"), b.get("c")
-        if o is None or h is None or l is None or c is None:
+        if b.get("o") is None or b.get("h") is None or b.get("l") is None or b.get("c") is None:
             continue
         k = key_fn(b)
-        a = acc.get(k)
-        if a is None:
-            a = acc[k] = {"o": o, "h": h, "l": l, "c": c, "vol": 0.0, "vwv": 0.0, "vv": 0.0}
+        r = acc.get(k)
+        if r is None:
+            r = acc[k] = Running()
             order.append(k)
+        r.add(b)
+    return [dict(acc[k].candle(), key=k) for k in order]      # first-appearance order = chronological (see docstring)
+
+
+class Running:
+    """THE ONE REDUCER's rule, a bar at a time (bucket_ohlc folds with it; a partial session or candle so far is one): the first open,
+    the highest high, the lowest low, the last close, the volume summed, the VWAP volume-weighted over the bars that carry one and
+    volume (None when none does - a VWAP is its trades' or nothing, never the close). A bar with a null open, high, low or close is
+    passed over."""
+
+    def __init__(self):
+        self.a = None
+
+    def add(self, b):
+        o, h, l, c = b.get("o"), b.get("h"), b.get("l"), b.get("c")
+        if o is None or h is None or l is None or c is None:
+            return self
+        a = self.a
+        if a is None:
+            a = self.a = {"o": o, "h": h, "l": l, "c": c, "vol": 0.0, "vwv": 0.0, "vv": 0.0}
         else:
             if h > a["h"]:
                 a["h"] = h
@@ -511,15 +460,75 @@ def bucket_ohlc(bars, key_fn):
         if vw is not None and v > 0:
             a["vwv"] += vw * v
             a["vv"] += v
-    out = []
-    for k in order:                                       # first-appearance order = chronological (see docstring)
-        a = acc[k]
-        out.append({"key": k, "o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"],
-                    "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else None)})
+        return self
+
+    def candle(self):
+        a = self.a
+        if a is None:
+            return None
+        return {"o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"], "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else None)}
+
+
+def period_candles(bars, res):
+    """THE ONE PERIOD ASSEMBLER (2026-10-02 - the chart and the engine both): daily bars (chronological, each with its date and, from
+    the dataset, its index di) -> week or month candles keyed by exchange_time.period, each {key, dateStart, date (its LAST session),
+    diStart, di, o, h, l, c, v, vw} through THE ONE REDUCER."""
+    if not bars:
+        return []
+    spans = {}
+    for b in bars:
+        k = XT.period(b["date"], res)
+        sp = spans.get(k)
+        if sp is None:
+            spans[k] = [b["date"], b["date"], b.get("di"), b.get("di")]
+        else:
+            sp[1] = b["date"]; sp[3] = b.get("di")
+    out = bucket_ohlc(bars, lambda b: XT.period(b["date"], res))
+    for c in out:
+        sp = spans[c["key"]]
+        c["dateStart"], c["date"], c["diStart"], c["di"] = sp[0], sp[1], sp[2], sp[3]
     return out
 
 
-_DAILY_CACHE = {}   # (ticker, start, end) -> {date: consolidated_daily_shares}
+def minute_key(t, n, collapse=False):
+    """THE ONE CUT's key for a minute (whole minutes since the epoch, UTC): its session's date + '#' + the candle's first minute; outside
+    the session its day's pre-market or after-hours part, cut the same way - or, collapse (the chart's display mode), pooled into one
+    PRE and one POST per day."""
+    cal = _cal()
+    k = cal.session_at(t)
+    if k is not None:
+        return f"{cal.dates[k]}#{XT.cut(cal, t, n)[0]}"
+    date = XT.wall(t)[:10]
+    if collapse and cal.has(date):
+        return f"{date}#{'PRE' if t < cal.open(date) else 'POST'}"
+    c = XT.cut(cal, t, n)
+    return f"{date}#{c[0] if c else t}"
+
+
+def _minute_span(key, first, n):
+    """A minute candle's start and end (whole minutes) from its key: the cut's bounds; a PRE / POST pool spans its whole part of the day."""
+    cal = _cal()
+    date, b = key.split("#")
+    if b in ("PRE", "POST"):
+        pre, op, cl, post = cal.parts(date)
+        return (pre, op) if b == "PRE" else (cl, post)
+    c = XT.cut(cal, first, n)
+    return (first, first + n) if c is None else c
+
+
+def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000)):
+    """THE ONE MINUTE ASSEMBLER (2026-10-02 - the chart and the engine both): 1-minute bars (chronological; `minute_of` reads a bar's
+    whole minute - Polygon's epoch-ms by default, the engine passes its own) -> n-minute candles by THE ONE CUT and THE ONE REDUCER,
+    each {key, date (its day), t (its start), t_end (its end) - whole minutes -, o, h, l, c, v, vw}."""
+    keyf = lambda r: minute_key(minute_of(r), n, collapse)
+    first = {}
+    for r in rows:
+        first.setdefault(keyf(r), minute_of(r))
+    out = bucket_ohlc(rows, keyf)
+    for c in out:
+        c["t"], c["t_end"] = _minute_span(c["key"], first[c["key"]], n)
+        c["date"] = c["key"].split("#")[0]
+    return out
 
 
 def _selftest():
@@ -598,7 +607,7 @@ def _selftest():
         chk("forming: a bounded end excludes today", _forming_day("RIG", settled, "2026-08-19") is None)
         chk("forming: a store that already HAS today appends nothing",
             _forming_day("RIG", settled + [{"date": "2026-08-20", "di": 102, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1}], None) is None)
-        wk = _resample(settled + [fb], _week_key)
+        wk = period_candles(settled + [fb], "1W")
         wk[-1]["forming"] = True
         chk("forming: folds into ITS OWN week bucket (h=max, c=today's last, di=None)",
             len(wk) == 1 and wk[-1]["h"] == 12.5 and wk[-1]["c"] == 12.4 and wk[-1]["di"] is None
@@ -622,13 +631,13 @@ def _selftest():
         chk("THE CHART'S HOUR CANDLES ARE THE ONE CUT: 7 a session, 09:30-10:30 first (t its start, tEnd its end), 15:30-16:00 last; their keys are the cut's",
             len(h1) == 14 and XT.wall(int(h1[0]["t"] // 60000))[11:] == "09:30" and XT.wall(int(h1[0]["tEnd"] // 60000))[11:] == "10:30"
             and XT.wall(int(h1[6]["t"] // 60000))[11:] == "15:30" and XT.wall(int(h1[6]["tEnd"] // 60000))[11:] == "16:00"
-            and h1[0]["key"] == "2024-03-04#%d" % cal.open("2024-03-04") and _intra_key(h1[0]["t"] + 59 * 60000, 60, False) == h1[0]["key"])
+            and h1[0]["key"] == "2024-03-04#%d" % cal.open("2024-03-04") and minute_key(int(h1[0]["t"] // 60000) + 59, 60, False) == h1[0]["key"])
         chk("AN HOUR CANDLE'S VWAP = the volume-weighted VWAP of its 60 minutes (by hand)", abs(h1[0]["vw"] - w(day("2024-03-04")[:60])) < 1e-12)
     finally:
         globals()["minutes"] = real_br
     dly_ = [{"date": "2024-03-04", "di": 0, "o": 10, "h": 11, "l": 9, "c": 10, "v": 2.0, "vw": 10.2}, {"date": "2024-03-05", "di": 1, "o": 10, "h": 10, "l": 10, "c": 10, "v": 0.0, "vw": None},
             {"date": "2024-03-06", "di": 2, "o": 10, "h": 12, "l": 10, "c": 11, "v": 6.0, "vw": 11.4}]
-    wk_ = _resample(dly_, _week_key)
+    wk_ = period_candles(dly_, "1W")
     chk("A WEEK'S VWAP = its days' VWAPs weighted by their volume; a day with no trades (no VWAP, no volume) counts for nothing",
         len(wk_) == 1 and abs(wk_[0]["vw"] - (10.2 * 2 + 11.4 * 6) / 8) < 1e-12)
     # THE REGULAR SESSION IS THE EXCHANGE'S: on an early close (2025-11-28, 13:00) the minutes from 13:00 are after-hours, not session

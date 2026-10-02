@@ -1232,15 +1232,9 @@ def _day_based(spec, cands, res, sessions, intra_bench=None):
             while fed < len(dates) and dates[fed] < d:
                 _feed(m, kind, sessions[fed]); fed += 1
             snap = m                                              # state through the last completed session
-            run = {"o": c.get("o"), "h": c.get("h"), "l": c.get("l"), "c": c.get("c"), "v": c.get("v"), "vw": c.get("vw")}
-        else:                                                     # extend the day's partial session with this candle (running o/h/l/c, Σv, volume-weighted vw)
-            pv, pvw = run.get("v"), run.get("vw"); cv, cvw = c.get("v"), c.get("vw")
-            sv = (pv or 0.0) + (cv or 0.0)
-            svw = ((pvw or 0.0) * (pv or 0.0) + (cvw if cvw is not None else (c.get("c") or 0.0)) * (cv or 0.0)) / sv if sv > 0 else None
-            run = {"o": run["o"] if run["o"] is not None else c.get("o"),
-                   "h": c["h"] if run["h"] is None else (max(run["h"], c["h"]) if c.get("h") is not None else run["h"]),
-                   "l": c["l"] if run["l"] is None else (min(run["l"], c["l"]) if c.get("l") is not None else run["l"]),
-                   "c": c.get("c"), "v": sv if (pv is not None or cv is not None) else None, "vw": svw}
+            partial = _c.Running()                                # THE ONE REDUCER, a candle at a time: the day's partial session (2026-10-02 - its VWAP fell back to the close)
+        partial.add(c)
+        run = dict(partial.candle() or {"o": None, "h": None, "l": None, "c": None, "v": None, "vw": None})
         if intra_bench is not None:                               # the benchmark's own partial (SPY's candle at this bucket); a composite has none -> None -> carry
             bb = intra_bench.get(_key_of(c), (None, None))
             run["bench_c"], run["bench2_c"] = bb[0], bb[1]

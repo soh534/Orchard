@@ -118,7 +118,7 @@ def _land(cands, res, eth):
             return f - 0.5
         hh, mm = (14, 0) if kind == "mid" else (8, 30)
         t_ms = _et_ms(d, hh, mm)
-        k = by_key.get(_c._intra_key(t_ms, im, collapse))
+        k = by_key.get(_c.minute_key(int(t_ms // 60000), im, collapse))
         if k is not None:
             return float(k)
         if kind == "pre":

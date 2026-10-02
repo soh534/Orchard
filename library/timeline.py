@@ -237,13 +237,8 @@ class Door:
             if (name, res) not in self._periods:
                 import candles as _c
                 rows, _ = self._daily_of(name)
-                span = {}
-                for r in rows:
-                    p = XT.period(r["date"], res)
-                    span.setdefault(p, [r["date"], r["date"]])[1] = r["date"]
-                out = [{"_p": c["key"], "date": span[c["key"]][0], "last": span[c["key"]][1], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
-                       for c in _c.bucket_ohlc(rows, lambda r: XT.period(r["date"], res))]   # THE ONE REDUCER - the chart's weeks and months (candles._resample)
-                known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]
+                out = _c.period_candles(rows, res)            # THE ONE PERIOD ASSEMBLER - the chart's weeks and months (dateStart .. date)
+                known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]   # a week exists at the close of the calendar's last session of it, not of the name's last bar
                 self._periods[(name, res)] = (out, known)
             out, known = self._periods[(name, res)]
             return CandleView(out, bisect.bisect_right(known, now), "%s %s" % (name, res))
@@ -262,12 +257,7 @@ class Door:
                 blocks = [dict(r, t_end=r["t"] + 1) for r in rows]
             else:
                 import candles as _c
-                ends = {}
-                for r in rows:
-                    a_, b_ = XT.cut(self._cal, r["t"], n_min)
-                    ends[a_] = b_
-                blocks = [{"t": c["key"], "t_end": ends[c["key"]], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c["v"], "vw": c["vw"]}
-                          for c in _c.bucket_ohlc(rows, lambda r: XT.cut(self._cal, r["t"], n_min)[0])]   # THE ONE CUT and THE ONE REDUCER - the chart's
+                blocks = _c.minute_candles(rows, n_min, minute_of=lambda r: r["t"])   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
             self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
         blocks, known = self._blocks[key]
         return CandleView(blocks, bisect.bisect_right(known, now), "%s %s %s" % (name, res, day))
@@ -384,6 +374,29 @@ def _selftest():
         and abs(b0["c"] - (100.2 + 0.59)) < 1e-9 and b0["v"] == sum(r["v"] for r in mh[:60]) and abs(b0["vw"] - w0) < 1e-12 and hm((bl["t"], bl["t_end"])) == ("15:30", "16:00"),
         str((len(vH), hm((b0["t"], b0["t_end"])), b0["vw"], w0)))
 
+    # THE SEAM (2026-10-02, rigs at the seams): the chart's candles and the engine's are ONE assembly - weeks, months and hour candles on
+    # the same bars, field for field (candles.period_candles / minute_candles both sides; a fork on either side fails here)
+    import candles as _cndl
+    rng2 = random.Random(9)
+    dd = cal.dates[cal.index("2024-02-26"):cal.index("2024-02-26") + 12]          # across a week and a month boundary
+    daily2, mins2, px2 = [], {}, 100.0
+    for d in dd:
+        dy, mm = _synth_day(cal, d, px2, rng2)
+        daily2.append(dy); mins2[("T", d)] = mm; px2 = dy["c"]
+    door2 = Door(Clock(cal.close(dd[-1]) + 1), TapeSource({"T": daily2}, mins2), cal)
+    pick = lambda c, ks: tuple(round(c[k], 9) if isinstance(c.get(k), float) else c.get(k) for k in ks)
+    K = ("dateStart", "date", "o", "h", "l", "c", "v", "vw")
+    def seam_period(res):                                                       # the engine hands out only the candles CLOSED by now (the week of the 11th and March are not): those are the chart's, field for field
+        eng = [pick(a, K) for a in door2.candles("T", res)]
+        cht = [pick(b, K) for b in _cndl.period_candles(daily2, res)]
+        return len(eng) >= 1 and eng == cht[:len(eng)] and len(cht) == len(eng) + 1
+    seam_p = seam_period("1W") and seam_period("1M")
+    chart_h = _cndl.minute_candles([dict(r, t=r["t"] * 60000) for r in mins2[("T", dd[3])]], 60)            # the chart reads Polygon's epoch-ms
+    eng_h = list(door2.candles("T", "60m", day=dd[3]))
+    KH = ("t", "t_end", "o", "h", "l", "c", "v", "vw")
+    seam_m = [pick(a, KH) for a in eng_h] == [pick(b, KH) for b in chart_h] and len(eng_h) == 7
+    chk("THE SEAM: on the same bars every week, month and hour candle the engine hands out is the chart's, field for field (one assembly: candles.period_candles / minute_candles); the one still open is the chart's alone",
+        seam_p and seam_m, str((seam_p, seam_m, len(eng_h), len(chart_h))))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
