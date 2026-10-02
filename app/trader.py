@@ -75,12 +75,7 @@ def say(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + str(msg)
     print(line, flush=True)
     try:
-        d = paths.STATE / "state"; d.mkdir(parents=True, exist_ok=True)
-        f = d / "trader.log"
-        if f.exists() and f.stat().st_size > 5_000_000:
-            os.replace(f, d / "trader.log.1")
-        with open(f, "a", encoding="utf-8") as h:
-            h.write(line + "\n")
+        fileio.append_line(paths.STATE / "state" / "trader.log", line)
     except Exception:
         pass
 

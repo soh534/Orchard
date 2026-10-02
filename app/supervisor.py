@@ -147,7 +147,7 @@ def _publish(name, line):
 
 class Log:
     """A rolling log file under .local/logs/: every line stamped, rolled at 5 MB with one previous kept - and published (subscribe())."""
-    LIMIT = 5_000_000
+    LIMIT = fileio.ROLL_AT
 
     def __init__(self, name):
         self.name = name
@@ -160,13 +160,8 @@ class Log:
     def write(self, line):
         with self.lock:
             try:
-                p = self.path
-                p.parent.mkdir(parents=True, exist_ok=True)
-                if p.exists() and p.stat().st_size > self.LIMIT:
-                    os.replace(p, p.with_suffix(".log.1"))
                 stamped = now_s() + " " + str(line).rstrip("\r\n")
-                with open(p, "a", encoding="utf-8", errors="replace") as h:
-                    h.write(stamped + "\n")
+                fileio.append_line(self.path, stamped, self.LIMIT)
                 _publish(self.name, stamped)
             except Exception:
                 pass

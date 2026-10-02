@@ -52,6 +52,26 @@ def write_json(path, obj, **kw):
     write_text(path, json.dumps(obj, **kw))
 
 
+ROLL_AT = 5_000_000                                           # bytes: a rolling log keeps one previous file of about this size
+
+
+def roll(path, limit=ROLL_AT):
+    """A ROLLING LOG'S TURN (2026-10-03, one rule for every log - the supervisor's, the trader's, the gateway's Java output): past `limit`
+    bytes the file becomes <name>.1 (the previous one replaced) and the next line starts a new one."""
+    path = Path(path)
+    if path.exists() and path.stat().st_size > limit:
+        replace(path, path.with_suffix(path.suffix + ".1"))
+
+
+def append_line(path, line, limit=ROLL_AT):
+    """One line appended to a rolling log (its folder made, the log rolled first when it is full)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    roll(path, limit)
+    with open(path, "a", encoding="utf-8", errors="replace") as h:
+        h.write(str(line).rstrip("\r\n") + "\n")
+
+
 def _selftest():
     import tempfile
     fails = []
@@ -73,6 +93,11 @@ def _selftest():
     t.join()
     if p.read_text(encoding="utf-8") != "three":
         fails.append("the retried replace landed")
+    lg = d / "logs" / "x.log"
+    for k in range(30):
+        append_line(lg, "line %d" % k, limit=100)
+    if not (lg.with_suffix(".log.1").exists() and lg.stat().st_size <= 100 + 10 and lg.read_text(encoding="utf-8").splitlines()[-1] == "line 29"):
+        fails.append("a rolling log: past its limit it becomes .1 and the next line starts a new one")
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 
