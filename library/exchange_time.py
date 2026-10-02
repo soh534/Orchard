@@ -1,0 +1,213 @@
+"""THE EXCHANGE'S TIME (2026-10-02, split out of timeline.py: the bottom layer every other one reads - the candle layer, the engine, the
+stores, the trader, the server). ONE source for every exchange-time fact:
+
+  Calendar      the New York Stock Exchange's sessions from the exchange_calendars package (XNYS): each session's open and close,
+                early closes, holidays; the market-on-close cutoff; the parts of a day (pre-market, session, after-hours); the session
+                under way at an instant; the last session closed by an instant; the last session of a week or a month.
+  inst / wall / et   an instant (a whole minute since the epoch, UTC) from a datetime, shown in exchange time, from an exchange-time
+                wall clock.
+  at_ms / now / today   a Polygon timestamp (epoch milliseconds) in exchange time; now in exchange time; today's exchange-time date.
+  cut           THE ONE CUT: the n-minute candle a minute belongs to.
+  period        THE ONE KEY of a week or a month.
+
+Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month key (the 2026-10-02 rule:
+the layer that owns a fact is extended, never copied beside).
+
+Run: python exchange_time.py"""
+import bisect
+import datetime as dt
+import functools
+import sys
+from zoneinfo import ZoneInfo
+
+ET = ZoneInfo("America/New_York")
+EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+MOC_CUTOFF = 10          # minutes before the close: NYSE's market-on-close cutoff (15:50, 12:50 on an early close); Nasdaq's is 15:55, so 15:50 is legal on both
+PRE_START, POST_END = "04:00", "20:00"                      # the extended-hours parts of a day (only an extended-hours chart shows them)
+
+
+def inst(t):
+    """A whole minute since the epoch (UTC), from an aware datetime or a tz-aware pandas Timestamp."""
+    if hasattr(t, "value") and hasattr(t, "tz_convert"):
+        return int(t.value // 60_000_000_000)
+    return int((t - EPOCH).total_seconds() // 60)
+
+
+def wall(i):
+    """An instant in exchange time, 'YYYY-MM-DD HH:MM'."""
+    return (EPOCH + dt.timedelta(minutes=i)).astimezone(ET).strftime("%Y-%m-%d %H:%M")
+
+
+def et(date, hhmm):
+    """The instant of an exchange-time wall clock on a date: et('2025-11-28', '12:50')."""
+    y, m, d = map(int, date.split("-"))
+    hh, mm = map(int, hhmm.split(":"))
+    return inst(dt.datetime(y, m, d, hh, mm, tzinfo=ET))
+
+
+class Calendar:
+    """The exchange's sessions: dates (ISO), open and close instants, in order."""
+
+    def __init__(self, rows):
+        rows = sorted(rows)
+        self.dates = [r[0] for r in rows]
+        self.opens = [r[1] for r in rows]
+        self.closes = [r[2] for r in rows]
+        self._ix = {d: k for k, d in enumerate(self.dates)}
+        self._period_last = {}
+        self._parts = {}
+
+    @staticmethod
+    @functools.lru_cache(maxsize=1)
+    def xnys():
+        """The New York Stock Exchange's sessions from 2000 (the exchange_calendars package: holidays and early closes)."""
+        import exchange_calendars as xc
+        cal = xc.get_calendar("XNYS", start="2000-01-01")
+        sch = cal.schedule
+        return Calendar([(s.strftime("%Y-%m-%d"), inst(r["open"]), inst(r["close"])) for s, r in sch.iterrows()])
+
+    def has(self, date):
+        return date in self._ix
+
+    def index(self, date):
+        k = self._ix.get(date)
+        if k is None:
+            raise KeyError("not a session: %s" % date)
+        return k
+
+    def open(self, date):
+        return self.opens[self.index(date)]
+
+    def close(self, date):
+        return self.closes[self.index(date)]
+
+    def moc_cutoff(self, date):
+        return self.close(date) - MOC_CUTOFF
+
+    def overlapping(self, t0, t1):
+        """The indices of the sessions with market events in (t0, t1]: those that have not closed by t0 and have opened by t1."""
+        k = bisect.bisect_right(self.closes, t0)
+        out = []
+        while k < len(self.dates) and self.opens[k] <= t1:
+            out.append(k)
+            k += 1
+        return out
+
+    def first_open_after(self, t):
+        """The index of the first session whose open is after t."""
+        return bisect.bisect_right(self.opens, t)
+
+    def first_cutoff_at_or_after(self, t):
+        """The index of the first session whose market-on-close cutoff is not yet past at t."""
+        return bisect.bisect_left(self.closes, t + MOC_CUTOFF)
+
+    def parts(self, date):
+        """A session day's parts as instants: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
+        if date not in self._parts:
+            self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(date, POST_END))
+        return self._parts[date]
+
+    def last_closed(self, t):
+        """The index of the last session whose close is at or before t, else None."""
+        k = bisect.bisect_right(self.closes, t) - 1
+        return k if k >= 0 else None
+
+    def session_at(self, t):
+        """The index of the session in progress at t (open <= t < close), else None."""
+        k = bisect.bisect_right(self.opens, t) - 1
+        return k if k >= 0 and t < self.closes[k] else None
+
+    def period_last(self, date, res):
+        """The last session of the week ('1W', ISO week) or the month ('1M') holding date: its close is when that candle exists."""
+        key = (res, period(date, res))
+        if key not in self._period_last:
+            for d in self.dates:
+                self._period_last[(res, period(d, res))] = d
+        return self._period_last[key]
+
+
+def cut(cal, t, n):
+    """THE ONE CUT: the n-minute candle a minute belongs to, (start, end) in whole minutes since the epoch. A candle
+    is n minutes counted from the start of its part of the day - the session from its OPEN, the pre-market from 04:00, the after-hours
+    from the close (an early close included) - and the part's end cuts its last candle short; no candle spans two parts or two days. The
+    chart's intraday candles (library/candles.py) and the engine's (Door.candles) are this one cut. None for a minute on a day with no
+    session."""
+    k = cal.session_at(t)
+    if k is not None:
+        a, b = cal.opens[k], cal.closes[k]
+    else:
+        date = wall(t)[:10]
+        if not cal.has(date):
+            return None
+        pre, op, cl, post = cal.parts(date)
+        a, b = (cl, post) if t >= cl else (pre, op)
+    s = a + ((t - a) // n) * n
+    return s, min(s + n, b)
+
+
+def period(date, res):
+    """THE ONE KEY of a week ('1W': its ISO year and week - Monday to Friday) or a month ('1M': YYYY-MM) holding a date."""
+    if res == "1W":
+        y, w, _ = dt.date.fromisoformat(date).isocalendar()
+        return (y, w)
+    return date[:7]
+
+def at_ms(t_ms):
+    """A Polygon timestamp (milliseconds since the epoch, UTC) as an exchange-time datetime - daylight saving by the zone's rules."""
+    return dt.datetime.fromtimestamp(t_ms / 1000.0, tz=dt.timezone.utc).astimezone(ET)
+
+
+def now():
+    """Now, in exchange time."""
+    return dt.datetime.now(ET)
+
+
+def today():
+    """Today's date in exchange time (ISO) - a calendar date, not a session: on a holiday or a weekend it is that day."""
+    return now().date().isoformat()
+
+
+def _selftest():
+    fails = []
+
+    def chk(name, cond, note=""):
+        if not cond:
+            fails.append(name)
+        print(("PASS " if cond else "FAIL "), name, note)
+
+    cal = Calendar.xnys()
+    chk("the calendar: 2018-05-09 opens 09:30 and closes 16:00 exchange time; 2025-11-28 closes early at 13:00 and its market-on-close cutoff is 12:50; 2025-12-25 is no session",
+        wall(cal.open("2018-05-09")) == "2018-05-09 09:30" and wall(cal.close("2018-05-09")) == "2018-05-09 16:00" and wall(cal.close("2025-11-28")) == "2025-11-28 13:00"
+        and wall(cal.moc_cutoff("2025-11-28")) == "2025-11-28 12:50" and not cal.has("2025-12-25"))
+    d1 = "2024-03-04"
+    op1, cl1 = cal.open(d1), cal.close(d1)
+    hm = lambda ab: (wall(ab[0])[11:], wall(ab[1])[11:])
+    c60 = [hm(x) for x in sorted({cut(cal, t, 60) for t in range(op1, cl1)})]
+    c120 = [hm(x) for x in sorted({cut(cal, t, 120) for t in range(op1, cl1)})]
+    ope, cle = cal.open("2025-11-28"), cal.close("2025-11-28")
+    e60 = [hm(x) for x in sorted({cut(cal, t, 60) for t in range(ope, cle)})]
+    chk("THE ONE CUT BY HAND: an hour candle is counted from the open - 09:30-10:30 ... 14:30-15:30, then 15:30-16:00 cut by the close; two hours 09:30-11:30 ... 15:30-16:00; an early close ends 12:30-13:00; the pre-market is cut from 04:00 (its last 09:00-09:30), the after-hours from the close; a day with no session has none",
+        c60 == [("09:30", "10:30"), ("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"), ("14:30", "15:30"), ("15:30", "16:00")]
+        and c120 == [("09:30", "11:30"), ("11:30", "13:30"), ("13:30", "15:30"), ("15:30", "16:00")] and e60[-1] == ("12:30", "13:00") and len(e60) == 4
+        and hm(cut(cal, op1 - 1, 60)) == ("09:00", "09:30") and hm(cut(cal, et(d1, "04:00"), 60)) == ("04:00", "05:00") and hm(cut(cal, cl1 + 5, 60)) == ("16:00", "17:00")
+        and hm(cut(cal, cle + 5, 60)) == ("13:00", "14:00") and cut(cal, et("2024-03-02", "10:00"), 60) is None, str((c60, c120, e60)))
+    # THE TIMESTAMP IN EXCHANGE TIME, DAYLIGHT SAVING BY THE RULES: 2026-03-06 15:00 UTC is 10:00 EST; 2026-03-09 14:00 UTC is 10:00 EDT
+    a1 = at_ms(int(dt.datetime(2026, 3, 6, 15, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))
+    a2 = at_ms(int(dt.datetime(2026, 3, 9, 14, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))
+    a3 = at_ms(int(dt.datetime(2026, 11, 2, 15, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))
+    chk("a Polygon timestamp in exchange time, daylight saving by the zone's rules: 10:00 EST before 2026-03-08, 10:00 EDT after it, 10:00 EST again after 2026-11-01",
+        a1.strftime("%Y-%m-%d %H:%M") == "2026-03-06 10:00" and a2.strftime("%Y-%m-%d %H:%M") == "2026-03-09 10:00" and a3.strftime("%Y-%m-%d %H:%M") == "2026-11-02 10:00",
+        str((a1, a2, a3)))
+    k = cal.last_closed(et("2025-11-28", "13:00"))
+    k2 = cal.last_closed(et("2025-11-28", "12:59"))
+    chk("the last session closed by an instant: at 13:00 on the day after Thanksgiving it is that day (an early close); a minute earlier, the day before Thanksgiving",
+        cal.dates[k] == "2025-11-28" and cal.dates[k2] == "2025-11-26", str((cal.dates[k], cal.dates[k2])))
+    chk("a week's and a month's key: 2024-01-05 is ISO 2024 week 1, 2024-12-30 is ISO 2025 week 1; the month key is YYYY-MM",
+        period("2024-01-05", "1W") == (2024, 1) and period("2024-12-30", "1W") == (2025, 1) and period("2024-12-30", "1M") == "2024-12")
+    chk("today and now are exchange time", now().tzinfo is ET and today() == now().date().isoformat())
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)

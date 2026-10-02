@@ -23,6 +23,7 @@ import sys
 from dataclasses import dataclass, field
 
 import matcher as M
+import exchange_time as XT
 import timeline as TL
 
 
@@ -71,12 +72,12 @@ def _place(book, od, T, cal):
         if od.session is None:
             od.session = cal.dates[cal.first_open_after(T)]
         elif cal.open(od.session) <= T:
-            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (od.session, TL.wall(T)))
+            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (od.session, XT.wall(T)))
     elif od.kind == "MOC":
         if od.session is None:
             od.session = cal.dates[cal.first_cutoff_at_or_after(T)]
         elif cal.moc_cutoff(od.session) < T:
-            raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (od.session, TL.wall(T), TL.wall(cal.moc_cutoff(od.session))))
+            raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (od.session, XT.wall(T), XT.wall(cal.moc_cutoff(od.session))))
     elif od.tif == "DAY" and od.session is None:
         k = cal.session_at(T)
         od.session = cal.dates[k if k is not None else cal.first_open_after(T)]
@@ -90,7 +91,7 @@ def _place(book, od, T, cal):
 def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", until=None):
     """The strategy over one name, decision instant by decision instant (see the module head); with `until`, the book carried from the
     last decision to that instant by the matcher alone (no decision in between - the data must reach it). Returns a Result."""
-    cal = cal or TL.Calendar.xnys()
+    cal = cal or XT.Calendar.xnys()
     days = {r["date"]: r for r in source.daily(name)}
     sessions = [d for d in source.sessions(name) if (start is None or d >= start) and (end is None or d <= end)]
     hz = source.horizon()
@@ -140,7 +141,7 @@ def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unc
 def causal_run(strategy, name, source, cut, cal=None, **kw):
     """The run on the full data and on the data as it stood at `cut`: every fill that ended by `cut` must be the same in both (price,
     side, quantity, time, reason, whether assumed). Returns (the number of fills compared, the first disagreement or None)."""
-    cal = cal or TL.Calendar.xnys()
+    cal = cal or XT.Calendar.xnys()
     full = run(strategy, name, source, cal, **kw)
     part = run(strategy, name, TL.Truncated(source, cal, cut), cal, **kw)
     key = lambda r: [(f["t"], f["t_end"], f["side"], f["qty"], round(f["price"], 9), f["why"], f.get("assumed")) for f in r.fills if f["t_end"] <= cut]
@@ -205,27 +206,27 @@ def _selftest():
             return str(ex)
         return None
 
-    cal = TL.Calendar.xnys()
+    cal = XT.Calendar.xnys()
     daily, mins = _tape(cal, "2024-01-02", 60, 5)
     src = TL.TapeSource({"T": daily}, mins)
     dates = [r["date"] for r in daily]
 
     class LeakToday(Strategy):
         def times(self, cal, date):
-            return [TL.et(date, "11:00")]
+            return [XT.et(date, "11:00")]
 
         def decide(self, door, book, state):
-            door.candles("T", "1D").at(TL.wall(door.now())[:10])
+            door.candles("T", "1D").at(XT.wall(door.now())[:10])
             return Decision()
 
     class LeakMinute(LeakToday):
         def decide(self, door, book, state):
-            door.candles("T", "1m", day=TL.wall(door.now())[:10])[91]
+            door.candles("T", "1m", day=XT.wall(door.now())[:10])[91]
             return Decision()
 
     class LeakTomorrow(Strategy):
         def decide(self, door, book, state):
-            today = TL.wall(door.now())[:10]
+            today = XT.wall(door.now())[:10]
             door.candles("T", "1D").at(cal.dates[cal.index(today) + 1])
             return Decision()
 
@@ -235,7 +236,7 @@ def _selftest():
 
     class CloseToday(Strategy):
         def decide(self, door, book, state):
-            today = TL.wall(door.now())[:10]
+            today = XT.wall(door.now())[:10]
             return Decision(place=(M.Order("BUY", "MOC", session=today),))
 
     msg = raises(lambda: run(CloseToday(), "T", src, cal), TL.IllegalOrder)
@@ -243,12 +244,12 @@ def _selftest():
 
     class CloseAt1550(Strategy):
         def times(self, cal, date):
-            return [cal.close(date) - TL.MOC_CUTOFF, cal.close(date)]
+            return [cal.close(date) - XT.MOC_CUTOFF, cal.close(date)]
 
         def decide(self, door, book, state):
             now = door.now()
-            today = TL.wall(now)[:10]
-            if today == dates[3] and TL.wall(now)[-5:] == "15:50" and book.pos == 0:
+            today = XT.wall(now)[:10]
+            if today == dates[3] and XT.wall(now)[-5:] == "15:50" and book.pos == 0:
                 return Decision(place=(M.Order("BUY", "MOC", session=today, why="at the close"),), state=state)
             return Decision(state=state)
 

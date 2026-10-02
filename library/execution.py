@@ -296,13 +296,13 @@ def _selftest():
     o5 = act("at_close", "SELL", 5.0, "stop", reached=True, ends_session=False)
     chk("the orders: resting = a stop order at the level; next_open reached = a market-on-open; at_close reached = a market-on-close; not reached = nothing; inside a session = a market order",
         (o1.kind, o1.level) == ("STP", 104.5) and o2.kind == "MOO" and o3.kind == "MOC" and o3.qty == 5.0 and o4 is None and o5.kind == "MKT")
-    import timeline as TL
-    cal = TL.Calendar.xnys()
+    import exchange_time as XT
+    cal = XT.Calendar.xnys()
     cl = cal.close("2024-03-04")
     early = cal.close("2025-11-28")
     chk("the decision time: at the close; a minute before the market-on-close cutoff (15:49) when it acts at the close; 12:49 on an early close; a minute before an intraday candle's end",
-        decision_time(cal, "2024-03-04", cl, False) == cl and TL.wall(decision_time(cal, "2024-03-04", cl, True))[-5:] == "15:49"
-        and TL.wall(decision_time(cal, "2025-11-28", early, True))[-5:] == "12:49" and decision_time(cal, "2024-03-04", cl - 60, True) == cl - 61)
+        decision_time(cal, "2024-03-04", cl, False) == cl and XT.wall(decision_time(cal, "2024-03-04", cl, True))[-5:] == "15:49"
+        and XT.wall(decision_time(cal, "2025-11-28", early, True))[-5:] == "12:49" and decision_time(cal, "2024-03-04", cl - 60, True) == cl - 61)
     chk("the words the chart says: only the choices stated", X("next_open", "resting", "replaced").words() == ["buy at the next open", "exits resting at their levels", "stop replaced at each decision"]
         and X("resting", "resting", None, "hit").words() == ["resting buy at the level", "exits resting at their levels", "unclear minute: stop assumed hit"])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))

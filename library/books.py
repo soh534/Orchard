@@ -177,8 +177,9 @@ _CAL = []
 
 def _calendar():
     if not _CAL:
+        import exchange_time as XT
         import timeline as TL
-        _CAL.append(TL.Calendar.xnys())
+        _CAL.append(XT.Calendar.xnys())
     return _CAL[0]
 
 
@@ -197,7 +198,7 @@ def alpha(book, ticker, bars, cal=None):
     stg = model(book, ticker)
     res = S.run(stg, ticker, TL.TapeSource(daily={ticker: bars}), cal, unclear=stg.ex.matcher_unclear, until=cal.close(t))
     if res.halted is not None:
-        raise RuntimeError("book %s: %s: the model stopped at %s: %s" % (book.name, ticker, TL.wall(res.halted["at"]), res.halted["why"]))
+        raise RuntimeError("book %s: %s: the model stopped at %s: %s" % (book.name, ticker, XT.wall(res.halted["at"]), res.halted["why"]))
     nxt = cal.dates[cal.index(t) + 1]
     rows = []
     for od in res.book.orders:

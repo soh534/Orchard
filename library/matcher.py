@@ -37,6 +37,7 @@ import copy as _copy
 import sys
 from dataclasses import dataclass, field
 
+import exchange_time as XT
 import timeline as TL
 
 
@@ -408,9 +409,9 @@ def _minutes_walk(book, name, rows, first_row_t, date, mode, unclear):
             i += 1
             continue
         if out[1] is None:
-            raise Halt("%s %s: a minute whose orders the engine cannot order and whose outcomes it cannot list (an order shape two paths do not bound)" % (name, TL.wall(r["t"])))
+            raise Halt("%s %s: a minute whose orders the engine cannot order and whose outcomes it cannot list (an order shape two paths do not bound)" % (name, XT.wall(r["t"])))
         if unclear == "halt":
-            raise Halt("%s %s: the minute cannot say what came first (the setting for an unclear minute is 'halt')" % (name, TL.wall(r["t"])))
+            raise Halt("%s %s: the minute cannot say what came first (the setting for an unclear minute is 'halt')" % (name, XT.wall(r["t"])))
         (bc, ec), (bo_, eo) = _choose(out[1], r["c"], unclear)
         other = {(f["order"], round(f["price"], 9)) for f in eo}
         moved = _trail_moves(b, r["o"], r["h"], r["l"], ctx)
@@ -502,7 +503,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
 
     D = "2024-01-04"
-    cal = TL.Calendar.xnys()
+    cal = XT.Calendar.xnys()
     op, cl = cal.open(D), cal.close(D)
     ctx = {"t": op, "t_end": cl, "t_open": op, "session": D, "res": "1D", "first_of_session": True}
     ctxm = {"t": op, "t_end": op + 1, "t_open": op, "session": D, "res": "1m", "first_of_session": True}
@@ -564,7 +565,7 @@ def _selftest():
     ra, rb = via_minutes(mins_a), via_minutes(mins_b)
     chk("path A read from its minutes: the dip came before the buy - bought 100, held, nothing assumed", [(f["side"], f["price"]) for f in ra[0].fills] == [("BUY", 100)] and ra[0].pos == 1 and ra[1] == [])
     chk("path B read from its minutes: the dip came after the buy - bought 100, stopped 97 in the minute that crossed it",
-        [(f["side"], f["price"], TL.wall(f["t"])[-5:]) for f in rb[0].fills] == [("BUY", 100, "09:30"), ("SELL", 97, "09:32")] and rb[0].pos == 0 and rb[1] == [])
+        [(f["side"], f["price"], XT.wall(f["t"])[-5:]) for f in rb[0].fills] == [("BUY", 100, "09:30"), ("SELL", 97, "09:32")] and rb[0].pos == 0 and rb[1] == [])
     flo = one(Order("BUY", "MOO", children=(Child("SELL", "STP", pct=0.02, floor=101.0, why="floor"),)), C(99, 103, 98, 102))
     chk("THE FLOOR ABOVE THE OPEN (AAL 2018-05-09's shape): bought at the open 99 with a stop floored at 101 - beyond the price at once: sold at the open, a zero trade, never at 101",
         px(flo) == [("BUY", 99, ""), ("SELL", 99, "floor")])
@@ -645,7 +646,7 @@ def _selftest():
     seq = [(100, 101, 99.5, 101), (101, 103, 100.8, 102.9), (102.9, 103, 98, 98.5), (98.5, 98.6, 97, 97.2)]
     w1, w2 = trail_walk(mk(seq), tr()), trail_walk(mk(seq[:3] + [(97.5, 97.9, 97, 97.2)]), tr())
     chk("minutes by hand (peak 100, 5 %): 101 lifts the line to 95.95, 103 to 97.85; a minute under the peak dipping to 98 leaves it; the next minute's low 97 sells at the line 97.85 at 09:33, nothing assumed; the same minute opening at 97.5, under the line, sells at that open",
-        [(f["side"], round(f["price"], 6), TL.wall(f["t"])[-5:]) for f in w1[0].fills] == [("SELL", 97.85, "09:33")] and w1[0].pos == 0 and w1[1] == []
+        [(f["side"], round(f["price"], 6), XT.wall(f["t"])[-5:]) for f in w1[0].fills] == [("SELL", 97.85, "09:33")] and w1[0].pos == 0 and w1[1] == []
         and [(f["side"], round(f["price"], 6)) for f in w2[0].fills] == [("SELL", 97.5)] and w2[1] == [])
     bt = lambda: Order("BUY", "STP", 100, why="entry", children=(Child("SELL", "TRAIL", pct=0.02, why="trail"),))
     fm = [{"t": op, "o": 99, "h": 100.5, "l": 98, "c": 100.2}]
@@ -664,7 +665,7 @@ def _selftest():
     trb = lambda: Order("BUY", "TRAIL", line("BUY", 0.03, None, 100.0), 1, "trail", pct=0.03, peak=100.0)
     ws = trail_walk(mk([(100, 100.2, 98, 98.1), (98.1, 98.5, 97, 97.1), (97.1, 100, 97.05, 99.95)]), trb(), -1, 100)
     chk("THE SHORT SIDE mirrors it: a short from 100 with a 3 % trailing buy - a day down to 96 and back up to 101.5 is not settled by the day; minutes by hand (the line 103, 100.94, 99.91) cover at 99.91 in the minute that reaches it",
-        sh[0] == "unclear" and sh[1] is None and [(f["side"], round(f["price"], 6), TL.wall(f["t"])[-5:]) for f in ws[0].fills] == [("BUY", 99.91, "09:32")] and ws[0].pos == 0 and ws[1] == [])
+        sh[0] == "unclear" and sh[1] is None and [(f["side"], round(f["price"], 6), XT.wall(f["t"])[-5:]) for f in ws[0].fills] == [("BUY", 99.91, "09:32")] and ws[0].pos == 0 and ws[1] == [])
     # THE TICK TRUTH: paths finer than a minute (eight prints a minute, straight lines between them, a jump at a minute's open), the true
     # outcome of a buy stop with a trailing sale known by construction; the engine sees only the minutes built from them.
     def tick_session(rng, p0):

@@ -171,6 +171,7 @@ class Band:
 def _selftest():
     import random
     import swings as _sw
+    import exchange_time as XT
     import timeline as TL
     fails = []
 
@@ -249,7 +250,7 @@ def _selftest():
                 ok_b = ok_b and ((ref is None and got is None) or (ref is not None and got is not None and all(abs(a - b) < 1e-9 for a, b in zip(ref, got))))
                 bd.update(C[i])
     chk("the band as known at the previous close equals readers.boll_gate's band at every bar", ok_b)
-    cal = TL.Calendar.xnys()
+    cal = XT.Calendar.xnys()
     k0 = cal.index("2024-01-02")
     daily = [dict(b, date=cal.dates[k0 + i]) for i, b in enumerate(tapes[0][:60]) if b["c"] is not None]
     clock = TL.Clock(cal.close(daily[0]["date"]) - 1)
