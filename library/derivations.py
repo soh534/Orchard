@@ -16,6 +16,7 @@ import math
 
 import numpy as np
 
+import candles as _c
 import dataset_query as dq
 
 _cache = {}          # (name, kind, floor, i, w, mtime) -> {ticker: value|None}
@@ -661,7 +662,7 @@ def _rank_impact(px, o, vol, vw, a, i):
         v, c = vol[j], px[j]
         if np.isnan(v) or v <= 0 or np.isnan(c):
             continue
-        vwj = vw[j] if not np.isnan(vw[j]) else c
+        vwj = _c.vwap_of(vw[j], v, "illiquidity")
         oj = o[j]
         if (not np.isnan(oj)) and oj > 0 and vwj * v > 0:
             imps.append(abs(c / oj - 1.0) / (vwj * v))
@@ -680,7 +681,7 @@ def _rank_spike(px, vol, vw, a, i, w, dollar):
         v, c = vol[t], px[t]
         if np.isnan(v) or v <= 0 or np.isnan(c):
             continue
-        vwt = vw[t] if not np.isnan(vw[t]) else c
+        vwt = _c.vwap_of(vw[t], v, "dollar volume")
         dv += vwt * v
         sv += v
         nv += 1
@@ -696,7 +697,7 @@ def _rank_spike(px, vol, vw, a, i, w, dollar):
     for t in range(t0, a + 1):
         v, c = vol[t], px[t]
         good = (not np.isnan(v)) and v > 0 and (not np.isnan(c))
-        add = (((vw[t] if not np.isnan(vw[t]) else c) * v) if dollar else v) if good else 0.0
+        add = ((_c.vwap_of(vw[t], v, "dollar volume") * v) if dollar else v) if good else 0.0
         cs[t - t0 + 1] = cs[t - t0] + add
         ck[t - t0 + 1] = ck[t - t0] + (1 if good else 0)
     pool = []
@@ -833,7 +834,7 @@ def _rankrows(ds, kind, floor, i, w, names=None, job=None):
             v, c = vol[t], px[t]
             if np.isnan(v) or v <= 0 or np.isnan(c):
                 continue
-            vwt = vw[t] if not np.isnan(vw[t]) else c
+            vwt = _c.vwap_of(vw[t], v, "window sums")
             dv += vwt * v
             sv += v
             nv += 1
@@ -1215,7 +1216,7 @@ def _offexrows(ds, pool, i, w, job, lock):
             if np.isnan(v) or v <= 0 or np.isnan(px[t]):
                 continue
             dsh = v * 1e6
-            vwt = vw[t] if not np.isnan(vw[t]) else px[t]
+            vwt = _c.vwap_of(vw[t], v, "flow")
             tot += dsh
             dv += vwt * v
             nv += 1

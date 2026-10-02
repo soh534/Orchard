@@ -113,6 +113,17 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     return out
 
 
+def vwap_of(vw, v, where=""):
+    """A CANDLE'S VWAP IS ITS TRADES' OR NOTHING (one place, 2026-10-03): the value when the candle has one; None
+    for a candle with no trades (it is passed over); a candle that traded and has no VWAP breaks the data's own law - raised, never
+    filled in by its close (none in the dataset: 0 of 24,584 records, 2026-10-03). `where` names the reader in the message."""
+    if vw is not None and not (isinstance(vw, float) and math.isnan(vw)):
+        return vw
+    if v is not None and not (isinstance(v, float) and math.isnan(v)) and v > 0:
+        raise ValueError("a candle that traded (volume %s) has no VWAP%s - the data's own law is broken; its close never stands in" % (v, (" - " + where) if where else ""))
+    return None
+
+
 def group_index(ds, tickers, set_kind="sp500", floor=50e6):
     """The equal-weight, daily-rebalanced index of a GROUP of names (a treemap sector / co-move
     cluster header): base 100, over the dataset calendar. Each member's series is read through
