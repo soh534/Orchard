@@ -312,8 +312,9 @@ def assign_splits(recs, feed, fixes=None, px_ratio=None):
     of 2026-05 is filed under PARA, the label it took that August); if none comes after, to the LAST carrier before d (LGMK's
     1-for-750 after it left the exchange). Polygon lists a renamed company's old splits under both its labels: both copies
     resolve to one record and are deduped by (day, factor). A confirmed correction (library/data/corrections.json, action join)
-    is one more such fact. Sets piece["rebase"] = [(day, f)]: every bar dated before `day` is multiplied by f (volume divided) -
-    a 1-for-20 reverse split = 20, a 4-for-1 = 0.25."""
+    is one more such fact. Sets record["splits"] = [(day, f)], THE SECURITY'S SPLITS, each once: every bar dated before `day` is
+    multiplied by f (volume divided) - a 1-for-20 reverse split = 20, a 4-for-1 = 0.25; and piece["rebase"], the ones dated after the
+    piece begins (so a split after a rename is in more than one piece's list - the record's list is the one to read)."""
     fixes = fixes or {}
     carriers = {}                                                 # label -> [(from, to, record index)]
     for ri, r in enumerate(recs):
@@ -355,6 +356,7 @@ def assign_splits(recs, feed, fixes=None, px_ratio=None):
     assign_splits.rejected = rejected
     for ri, r in enumerate(recs):
         mine = sorted(owned.get(ri, ()))
+        r["splits"] = mine
         for pc in r["pieces"]:
             pc["rebase"] = [(day, f) for day, f in mine if day > pc["from"]]
             pc["factors"] = []
@@ -539,6 +541,8 @@ def _selftest():
     rb = lambda i, k: jr[i]["pieces"][k]["rebase"]
     chk("a renamed record owns the splits of both its labels, deduped: its first label is re-based by the 1-for-10 (dated inside it), the 1-for-20 and the 1-for-750 (filed under the later label - the last one after the record ended, nobody having taken the label); the second label by the two after its start",
         rb(0, 0) == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)] and rb(0, 1) == [("2023-04-24", 20.0), ("2025-10-28", 750.0)], (rb(0, 0), rb(0, 1)))
+    chk("the record's own split list holds each split once, though a split after the rename is in both pieces' lists",
+        jr[0]["splits"] == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)], jr[0]["splits"])
     chk("a REUSED label: the Ethereum fund's 1-for-10 belongs to the record that carried ETH on its day - Ethan Allen's bars are not touched by it",
         rb(1, 0) == [] and rb(1, 1) == [] and rb(2, 0) == [("2024-11-20", 10.0)], (rb(1, 0), rb(2, 0)))
     jr.append({"pieces": [{"ticker": "BT", "from": "2021-03-26", "to": "2022-10-14"}, {"ticker": "ER", "from": "2022-10-17", "to": "2026-09-21"}]})   # 5: BTX -> ERNA, a 1-for-20 on the rename day filed under the OLD label
