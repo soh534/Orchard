@@ -82,7 +82,7 @@ def _intra_label(t_ms):
 
 
 def intraday_candles(ticker, res, start, end, eth="0", progress=None):
-    """im-minute session-aligned candles from raw minutes (minutes.bin via bars_range), bucketed by the
+    """im-minute session-aligned candles from raw minutes (the minute store via bars_range), bucketed by the
     ONE bucket_ohlc. eth mirrors the browser's ethMode: "0"=RTH only, "1"=extended hours, "collapse"=
     extended pooled into PRE/POST per day. Each candle carries t (its first minute's epoch-ms) + label.
     A window reaching today includes today's not-yet-settled bars — bars_range overlays them at the
@@ -195,7 +195,7 @@ def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
 
 def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):
     """Attach the MINUTE-derived per-candle facts a daily-family candle can't know from dataset.bin, from
-    session_flow (minutes.bin, RTH; a cold multi-month fetch reports `progress`): per session
+    session_flow (the minute store, RTH; a cold multi-month fetch reports `progress`): per session
     (mfv = Σ mfm_min·vol_min, vol = Σ lit minute shares), summed over the candle's day-span:
       lit         Σ lit minute volume (millions) — what the lit tape carried
       mfv         Σ minute money-flow volume (millions) — CMF fine's numerator (1-minute attribution)
@@ -255,7 +255,7 @@ def _forming_day(ticker, bars, end):
 
 def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None, own=None):
     """OHLCV+vw candles for a ticker at ANY resolution — the single source the client renders. Daily
-    family (1D/1W/1M) from dataset.bin (unmasked full history); intraday (1m..4h) from minutes.bin. One
+    family (1D/1W/1M) from dataset.bin (unmasked full history); intraday (1m..4h) from the minute store. One
     response shape either way; the client asks for a res and draws what it gets, aggregating nothing.
     offex=True adds the per-candle off-exchange split (daily-family only; needs the minute fetch, so it's
     opt-in and reports `progress`). own=rspy|rall|rclu|rpair: the ticker's OWN-MOVES path under that lens

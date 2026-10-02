@@ -66,7 +66,7 @@ RELOAD_EXIT = 3                                       # a child's "code changed 
 GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE (2026-09-26): headless, against a verify instance of the pushed code - the live price data (shared, the minute store locks its writes), its own state under the worktree
 GATE_RIGS = ("library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/position.py", "library/timeline.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/swing_strategy.py", "library/engine_chart.py", "library/readers.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/suite.py --selftest", "library/rules.py --selftest", "library/strategy.py --selftest", "library/comove.py",
-             "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest")
+             "library/factstore.py", "library/identity.py --selftest", "library/ingest.py --selftest", "library/film.py --selftest", "library/minute_store.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 
