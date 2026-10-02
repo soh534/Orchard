@@ -100,6 +100,7 @@ def _bytes(ds, m, name):
 
 
 PRICE_FIELDS = ("px", "o", "h", "l", "vw")
+FLOOR = 50e6                                       # THE UNIVERSE'S DOLLAR-VOLUME FLOOR (one constant, 2026-10-03): a name is a member on a day its trailing dollar volume clears it
 
 
 def _split_factors(ds, m):
@@ -251,7 +252,7 @@ def _build_wire(ds, items):
     return struct.pack("<I", len(mj)) + mj + bytes(blob)
 
 
-def slice_universe(kind="sp500", floor=50e6, progress=None):
+def slice_universe(kind="sp500", floor=FLOOR, progress=None):
     """Return the compact wire blob for a universe. kind: sp500 | expanded | full.
     `progress(done, total)` (optional) is called through the membership loop so a cold slice — whose
     expanded umask cost (~4.4s) is paid BEFORE the first response byte — can report a real bar over
@@ -296,7 +297,7 @@ def _meta(m):
     return d
 
 
-def members(kind="sp500", floor=50e6, i=None):
+def members(kind="sp500", floor=FLOOR, i=None):
     """The universe's MEMBERSHIP as metadata JSON — the browser holds no price matrix, so this is what it
     boots on and asks per day. i=None: every record in the universe on at least one day (the same list a
     slice carries) + the calendar; i=<day index>: the tickers whose membership holds ON that day (the
@@ -438,11 +439,11 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
         want = set()
         for m in ds["recs"]:
             if m["first"] <= i <= m["last"]:
-                mk = umask(ds, m, kind, 50e6)
+                mk = umask(ds, m, kind, FLOOR)
                 if mk[i - m["first"]] and value(ds, m, "px", i) is not None:
                     want.add(m["t"])
         # a member day whose px is NULL (a data gap inside membership) is a member by the mask but has no price — the /members contract is the MASK; count both readings
-        mask_only = set(m["t"] for m in ds["recs"] if m["first"] <= i <= m["last"] and umask(ds, m, kind, 50e6)[i - m["first"]])
+        mask_only = set(m["t"] for m in ds["recs"] if m["first"] <= i <= m["last"] and umask(ds, m, kind, FLOOR)[i - m["first"]])
         print(f"{kind:9} day {i}: {len(got)} members (mask) · {len(want)} with a price · gap-days {len(mask_only - want)}")
         if got != mask_only:
             fails.append(f"{kind} day {i}: /members names != umask")

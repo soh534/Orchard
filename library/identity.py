@@ -379,7 +379,7 @@ def _priced_days(kind):
     import dataset_query as dq
     import derivations as dv
     ds = dq._load(); dates = ds["dates"]
-    recs = [m for m, _ in dv._pool(ds, "world", 50e6)] if kind == "world" else ds["recs"]
+    recs = [m for m, _ in dv._pool(ds, "world", dq.FLOOR)] if kind == "world" else ds["recs"]
     out = {}; px_of = {}
     for m in recs:
         px = dq.series(ds, m, "px")

@@ -13,16 +13,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import indicators as I
 
-FLOOR = 50e6
 
 
 def _members_asof(universe, t):
     import json
     import dataset_query as dq
-    cal = json.loads(dq.members(universe, FLOOR, None))["dates"]
+    cal = json.loads(dq.members(universe, dq.FLOOR, None))["dates"]
     if t not in cal:
         raise ValueError("pick date %s is not a session in the dataset" % t)
-    return list(json.loads(dq.members(universe, FLOOR, cal.index(t)))["names"])
+    return list(json.loads(dq.members(universe, dq.FLOOR, cal.index(t)))["names"])
 
 
 def _bars_upto(ticker, t):

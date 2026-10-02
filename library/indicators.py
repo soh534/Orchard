@@ -1148,13 +1148,13 @@ def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, re
     if kind == "sec":
         if not m or not m.get("sector"):
             return {}
-        members = sector_members(ds, m["sector"], "sp500", 50e6)   # composites are built over the S&P slice, as the browser's `stocks` were
-        rr = composite_rets(ds, members, "sp500", 50e6, 3)
+        members = sector_members(ds, m["sector"], "sp500", dq.FLOOR)   # composites are built over the S&P slice, as the browser's `stocks` were
+        rr = composite_rets(ds, members, "sp500", dq.FLOOR, 3)
     else:
         name, members = subsector_of(ticker)
         if not name:
             return {}
-        rr = composite_rets(ds, members, "sp500", 50e6, 2)
+        rr = composite_rets(ds, members, "sp500", dq.FLOOR, 2)
     dates = ds["dates"]
     if rets:                                                      # the composite's RETURN stream (None on a no-composite day: the browser skipped those days entirely)
         return {dates[i]: v for i, v in enumerate(rr) if v is not None}

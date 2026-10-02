@@ -1079,7 +1079,7 @@ _WHOLE = {                                                     # cross-sectional
 _rankrows_cache = {}
 
 
-def rankrows(kind="sp500", floor=50e6, i=None, w=0, names=None, job=None):
+def rankrows(kind="sp500", floor=dq.FLOOR, i=None, w=0, names=None, job=None):
     """Public entry for the rank/List panel rows — universe (kind) or a names list (watchlist),
     cached + versioned to the dataset. Served by /derive?name=rankrows (&set= or &names=).
     Returns {"rows": {ticker: row}, "red": the window's SPY-down-day count (the rsred gate)}."""
@@ -1230,7 +1230,7 @@ def _offexrows(ds, pool, i, w, job, lock):
     return {"rows": rows, "n": N, "failed": failed, "a": da, "b": db}
 
 
-def offexrows(kind="sp500", floor=50e6, i=None, w=0, names=None, tier=None, job=None, lock=None):
+def offexrows(kind="sp500", floor=dq.FLOOR, i=None, w=0, names=None, tier=None, job=None, lock=None):
     """Public entry: /derive?name=offexrows&i=&w=(&set= | &names= | &tier=): the S&P (PIT), the watchlist,
     or a cap tier's TOP-N most-liquid names (the tier's market rows by cursor-day $vol — the same pool
     marketrows serves)."""
@@ -1256,7 +1256,7 @@ def offexrows(kind="sp500", floor=50e6, i=None, w=0, names=None, tier=None, job=
     return out
 
 
-def compute(name, kind="sp500", floor=50e6, i=None, w=0, job=None, cw=None):
+def compute(name, kind="sp500", floor=dq.FLOOR, i=None, w=0, job=None, cw=None):
     """Compute a named derivation for every name in the universe, cached + versioned to the raw
     dataset. Per-name metrics run through _METRICS; cross-sectional ones through _WHOLE. `job` (a
     client id) lets a cold compute report progress to /progress so the browser fills a real bar.
@@ -1341,7 +1341,7 @@ def _live_one(name, r, m, ctx):
     raise ValueError(f"unknown live derivation {name!r}")
 
 
-def live(name, rows, kind="sp500", floor=50e6):
+def live(name, rows, kind="sp500", floor=dq.FLOOR):
     """Compute a live metric for every in-universe name from the whole-market snapshot `rows` (keyed
     by ticker). Pure in `rows`, so a test can pass rigged rows (market-open vs market-closed) and get
     the contract deterministically — no dependence on whether the market is actually open."""
