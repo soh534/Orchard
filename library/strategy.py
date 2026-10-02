@@ -38,18 +38,18 @@ _UNI_LOCK = threading.Lock()                     # ONE BUILD (2026-09-06, measur
 
 
 def _rec_of(ds, m, mask):
-    """One INSTR-shaped record from a dataset member: the browser's _decodeSlice, value for value (int/scale in
-    double, NULL -> None, mask -> None), + mfm from h/l/c. mask None = the RAW full-history record."""
-    N = len(ds["dates"]); NULL = ds["null"]; SC = ds["scales"]
+    """One INSTR-shaped record from a dataset member: the dataset's one read (dq.series: real units, the security's splits
+    applied), no value -> None, mask -> None, + mfm from h/l/c. mask None = the full-history record."""
+    N = len(ds["dates"])
     rec = {k: m.get(k) for k in ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "first", "last")}
     rec["earn"] = m.get("earn") or []
     first = m["first"]
     for fld in ds["fields"]:
-        a = dq._ints(ds, m, fld).tolist(); sc = SC[fld]
+        a = dq.series(ds, m, fld).tolist()
         full = [None] * N
         for j, x in enumerate(a):
-            if x != NULL and (mask is None or mask[j]):
-                full[first + j] = x / sc
+            if not math.isnan(x) and (mask is None or mask[j]):
+                full[first + j] = x
         rec[fld] = full
     h, l, c = rec["h"], rec["l"], rec["px"]
     rec["mfm"] = [(((c[i] - l[i]) - (h[i] - c[i])) / (h[i] - l[i]) if (h[i] is not None and l[i] is not None and c[i] is not None and h[i] > l[i]) else None) for i in range(N)]

@@ -80,15 +80,9 @@ def get_progress(job):
 def _real_full(ds, m, mask, field):
     """One record's field on the full date axis in REAL units (px = $, vol = millions of shares),
     NaN outside [first,last] and outside the universe on each day — identical to what the browser
-    decoder yields for a slice, so a derivation here matches the JS arithmetic bit-for-bit."""
-    NULL = ds["null"]
-    D = len(ds["dates"])
-    sc = ds["scales"][field]
-    ints = dq._ints(ds, m, field)
-    w = m["last"] - m["first"] + 1
-    seg = np.where((ints != NULL) & mask, ints / sc, np.nan)
-    arr = np.full(D, np.nan)
-    arr[m["first"]:m["first"] + w] = seg
+    decoder yields for a slice, so a derivation here matches the JS arithmetic bit-for-bit. The dataset's one read (dq.series)."""
+    arr = np.full(len(ds["dates"]), np.nan)
+    arr[m["first"]:m["last"] + 1] = np.where(mask, dq.series(ds, m, field), np.nan)
     return arr
 
 
@@ -115,7 +109,7 @@ def _m_marketcap(ds, m, mask, i, w):                        # winFree: px[i] != 
     ip = m.get("issuer_primary")
     if ip and ip != m["t"]:                                 # a sibling CLASS of a multi-class issuer: the PRIMARY listing carries the company's cap on the days it trades (one tile per company, no double count); on days the primary has no price (a renamed issuer's old ticker) this listing carries it
         pm = ds["by_t"].get(ip)
-        if pm is not None and pm["first"] <= i <= pm["last"] and dq._ints(ds, pm, "px")[i - pm["first"]] != ds["null"]:   # the primary's RAW close at i exists (membership masks don't matter: the question is whether it trades)
+        if pm is not None and dq.value(ds, pm, "px", i) is not None:   # the primary's RAW close at i exists (membership masks don't matter: the question is whether it trades)
             return None
     return float(sh * px[i])
 
@@ -1119,12 +1113,7 @@ def _day_val(ds, m, field, i):
     """One record's field on global day i in real units (px $, vol millions), or None outside the
     record's window / on a NULL day — the per-day read the whole-market rows use (two days of 24k
     names: no full-axis expansion)."""
-    if i < m["first"] or i > m["last"]:
-        return None
-    x = dq._ints(ds, m, field)[i - m["first"]]
-    if x == ds["null"]:
-        return None
-    return float(x / ds["scales"][field])
+    return dq.value(ds, m, field, i)
 
 
 def _marketrows(ds, i, w, tier=None):

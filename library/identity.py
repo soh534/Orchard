@@ -210,10 +210,9 @@ def corrections(path=None):
 
 
 def pieces(ticker, days, bounds, ratio_of, fixes):
-    """One ticker's priced sessions -> its PIECES [{"ticker", "from", "to", "factors": [(the first session after a confirmed
-    join, its factor)]}]: cut where another company took the label, or where one company's new security does not continue the
+    """One ticker's priced sessions -> its PIECES [{"ticker", "from", "to"}]: cut where another company took the label, or where one company's new security does not continue the
     price; whole across an undecided boundary, a reorganisation, and a confirmed join (its factor re-bases everything before it)."""
-    out = []; start = days[0]; factors = []
+    out = []; start = days[0]
     byfirst = {b["first"]: b for b in bounds}
     for i, d in enumerate(days):
         b = byfirst.get(d)
@@ -230,8 +229,8 @@ def pieces(ticker, days, bounds, ratio_of, fixes):
         else:
             cut = False                                           # undecided: never a cut
         if cut:
-            out.append({"ticker": ticker, "from": start, "to": days[i - 1], "factors": factors}); start = d; factors = []
-    out.append({"ticker": ticker, "from": start, "to": days[-1], "factors": factors})
+            out.append({"ticker": ticker, "from": start, "to": days[i - 1]}); start = d
+    out.append({"ticker": ticker, "from": start, "to": days[-1]})
     return out
 
 
@@ -312,9 +311,9 @@ def assign_splits(recs, feed, fixes=None, px_ratio=None):
     of 2026-05 is filed under PARA, the label it took that August); if none comes after, to the LAST carrier before d (LGMK's
     1-for-750 after it left the exchange). Polygon lists a renamed company's old splits under both its labels: both copies
     resolve to one record and are deduped by (day, factor). A confirmed correction (library/data/corrections.json, action join)
-    is one more such fact. Sets record["splits"] = [(day, f)], THE SECURITY'S SPLITS, each once: every bar dated before `day` is
-    multiplied by f (volume divided) - a 1-for-20 reverse split = 20, a 4-for-1 = 0.25; and piece["rebase"], the ones dated after the
-    piece begins (so a split after a rename is in more than one piece's list - the record's list is the one to read)."""
+    is one more such fact. Sets record["splits"] = [(day, f)], THE SECURITY'S SPLITS, each once: every bar dated before `day` has
+    its prices multiplied by f and its volume divided - a 1-for-20 reverse split = 20, a 4-for-1 = 0.25. The dataset stores the bars
+    as traded and applies them on every read (dataset_query.series), as the candle layer does to minutes."""
     fixes = fixes or {}
     carriers = {}                                                 # label -> [(from, to, record index)]
     for ri, r in enumerate(recs):
@@ -355,11 +354,7 @@ def assign_splits(recs, feed, fixes=None, px_ratio=None):
         owned.setdefault(ri, set()).add((day, f))
     assign_splits.rejected = rejected
     for ri, r in enumerate(recs):
-        mine = sorted(owned.get(ri, ()))
-        r["splits"] = mine
-        for pc in r["pieces"]:
-            pc["rebase"] = [(day, f) for day, f in mine if day > pc["from"]]
-            pc["factors"] = []
+        r["splits"] = sorted(owned.get(ri, ()))
     return recs
 
 
@@ -387,10 +382,10 @@ def _priced_days(kind):
     recs = [m for m, _ in dv._pool(ds, "world", 50e6)] if kind == "world" else ds["recs"]
     out = {}; px_of = {}
     for m in recs:
-        ints = dq._ints(ds, m, "px")
-        idx = np.nonzero(ints != ds["null"])[0]
+        px = dq.series(ds, m, "px")
+        idx = np.nonzero(~np.isnan(px))[0]
         if len(idx) >= 2:
-            dd = [dates[m["first"] + int(i)] for i in idx]; cc = [float(ints[int(i)]) / ds["scales"]["px"] for i in idx]
+            dd = [dates[m["first"] + int(i)] for i in idx]; cc = [float(px[int(i)]) for i in idx]
             out[m["t"]] = (dd, cc); px_of[m["t"]] = dict(zip(dd, cc))
     return out, px_of, dates
 
@@ -525,7 +520,7 @@ def _selftest():
         shape.get("AA") == [("AX0", days[0], days[299]), ("AA", days[300], days[-1])] and shape.get("AA~2020") == [("AA", days[0], days[149])] and "AX0" not in shape, {k: v for k, v in shape.items() if k.startswith("A")})
     chk("one company, a new id, the price continuous: a reorganisation - ONE record; the same with the price x34: two records; the same with a CONFIRMED 1-for-13 reverse split: one record (its factor is applied with the feed's, by assign_splits)",
         shape.get("BK") == [("BK", days[0], days[-1])] and shape.get("WL") == [("WL", days[500], days[-1])] and "WL~2021" in shape
-        and shape.get("TR") == [("TR", days[0], days[-1])] and next(r for r in rs if r["t"] == "TR")["pieces"][0]["factors"] == [], shape)   # the factor itself is applied with the feed's facts (assign_splits); here the correction only says "not a cut"
+        and shape.get("TR") == [("TR", days[0], days[-1])], shape)   # the factor itself is applied with the feed's facts (assign_splits); here the correction only says "not a cut"
     chk("every priced session of every label lands in exactly one record, and the names are unique",
         sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], lambda t, a, b: ratio.get(t), fixes)])
         and len({r["t"] for r in rs}) == len(rs), [r["t"] for r in rs])
@@ -538,35 +533,33 @@ def _selftest():
     feed = {"NX": [("2021-10-18", 10.0)], "LG": [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)],   # LG lists NX's old split too (the source copies forward)
             "ETH": [("2024-11-20", 10.0)], "BNZ": [("2024-09-19", 50.0), ("2025-07-08", 10.0)], "PAR": [("2026-05-08", 20.0)], "AAPL": [("2020-08-31", 0.25)]}
     assign_splits(jr, feed)
-    rb = lambda i, k: jr[i]["pieces"][k]["rebase"]
+    sp = lambda i: jr[i]["splits"]
     chk("a renamed record owns the splits of both its labels, deduped: its first label is re-based by the 1-for-10 (dated inside it), the 1-for-20 and the 1-for-750 (filed under the later label - the last one after the record ended, nobody having taken the label); the second label by the two after its start",
-        rb(0, 0) == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)] and rb(0, 1) == [("2023-04-24", 20.0), ("2025-10-28", 750.0)], (rb(0, 0), rb(0, 1)))
-    chk("the record's own split list holds each split once, though a split after the rename is in both pieces' lists",
-        jr[0]["splits"] == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)], jr[0]["splits"])
+        sp(0) == [("2021-10-18", 10.0), ("2023-04-24", 20.0), ("2025-10-28", 750.0)], sp(0))
     chk("a REUSED label: the Ethereum fund's 1-for-10 belongs to the record that carried ETH on its day - Ethan Allen's bars are not touched by it",
-        rb(1, 0) == [] and rb(1, 1) == [] and rb(2, 0) == [("2024-11-20", 10.0)], (rb(1, 0), rb(2, 0)))
+        sp(1) == [] and sp(2) == [("2024-11-20", 10.0)], (sp(1), sp(2)))
     jr.append({"pieces": [{"ticker": "BT", "from": "2021-03-26", "to": "2022-10-14"}, {"ticker": "ER", "from": "2022-10-17", "to": "2026-09-21"}]})   # 5: BTX -> ERNA, a 1-for-20 on the rename day filed under the OLD label
     jr.append({"pieces": [{"ticker": "BZ", "from": "2021-03-26", "to": "2025-02-19"}, {"ticker": "BT", "from": "2025-02-20", "to": "2026-09-21"}]})   # 6: another fund took BT two years later
     feed["BT"] = [("2022-10-17", 20.0)]
     assign_splits(jr, feed)
     chk("a split on the day of a rename, filed under the label just given up, belongs to the company that gave it up (the carrier closest in time), not to whoever took the label two years later",
-        rb(5, 0) == [("2022-10-17", 20.0)] and rb(5, 1) == [] and rb(6, 0) == [] and rb(6, 1) == [], (rb(5, 0), rb(6, 0)))
+        sp(5) == [("2022-10-17", 20.0)] and sp(6) == [], (sp(5), sp(6)))
     chk("a split filed under a label in the GAP between two carriers goes to the carrier closest in time: Banzai's 1-for-20 of 2026-05, filed under PAR three months before Banzai took it and nine after Paramount left it, re-bases Banzai's earlier bars, never Paramount's",
-        rb(3, 0) == [("2024-09-19", 50.0), ("2025-07-08", 10.0), ("2026-05-08", 20.0)] and rb(3, 2) == [] and rb(4, 0) == [] and rb(4, 1) == [], (rb(3, 0), rb(4, 1)))
-    chk("a label the dataset never saw is nobody's; a piece's own factors list is empty (the corrections' factors travel with the feed's)", all(pc["factors"] == [] for r in jr for pc in r["pieces"]))
+        sp(3) == [("2024-09-19", 50.0), ("2025-07-08", 10.0), ("2026-05-08", 20.0)] and sp(4) == [], (sp(3), sp(4)))
+    chk("a label the dataset never saw is nobody's: AAPL's 4-for-1 is in no record's list", all(("2020-08-31", 0.25) not in r["splits"] for r in jr))
     fixes = {("TR", "2019-12-12"): {"ticker": "TR", "first": "2019-12-12", "action": "join", "factor": 13, "source": "rig"}}
     tr = [{"pieces": [{"ticker": "TR", "from": "2018-01-02", "to": "2021-03-04"}]}]
     assign_splits(tr, {"TR": [("2019-12-12", 13.0)]}, fixes)
-    chk("a confirmed correction is one more fact, deduped against the feed's copy of the same split", tr[0]["pieces"][0]["rebase"] == [("2019-12-12", 13.0)], tr[0]["pieces"][0]["rebase"])
+    chk("a confirmed correction is one more fact, deduped against the feed's copy of the same split", tr[0]["splits"] == [("2019-12-12", 13.0)], tr[0]["splits"])
     # THE GUARD: the feed's record the prices contradict is rejected; the ones the prices agree with, the small ones, the unverifiable ones and the confirmed ones are kept
     g = [{"pieces": [{"ticker": "TOT", "from": "2018-01-02", "to": "2021-06-10"}, {"ticker": "TTE", "from": "2021-06-11", "to": "2026-09-21"}]}, {"pieces": [{"ticker": "AAPL", "from": "2018-01-02", "to": "2026-09-21"}]}]
     gfeed = {"TTE": [("2019-03-15", 1 / 91.625), ("2017-12-15", 88.33 / 89.33), ("2023-01-05", 0.2)], "AAPL": [("2020-08-31", 0.25)]}
     ratios = {(0, "2019-03-15"): 57.82 / 58.37, (0, "2017-12-15"): 0.99, (0, "2023-01-05"): None, (1, "2020-08-31"): 129.04 / 499.23}
     assign_splits(g, gfeed, {}, px_ratio=lambda ri, day: ratios.get((ri, day)))
     chk("the guard: TotalEnergies' '1-for-91.6' with the price unmoved is REJECTED and reported; its 1 % scrip record (too small to see) and a split in a gap (no bars) are kept; AAPL's 4-for-1 with the price quartered is kept",
-        g[0]["pieces"][0]["rebase"] == [("2023-01-05", 0.2)] and g[1]["pieces"][0]["rebase"] == [("2020-08-31", 0.25)] and assign_splits.rejected == [("TTE", "2019-03-15", 1 / 91.625, 57.82 / 58.37)], (g[0]["pieces"][0]["rebase"], assign_splits.rejected))
+        g[0]["splits"] == [("2017-12-15", 88.33 / 89.33), ("2023-01-05", 0.2)] and g[1]["splits"] == [("2020-08-31", 0.25)] and assign_splits.rejected == [("TTE", "2019-03-15", 1 / 91.625, 57.82 / 58.37)], (g[0]["splits"], assign_splits.rejected))
     assign_splits(tr, {"TR": [("2019-12-12", 13.0)]}, fixes, px_ratio=lambda ri, day: 1.0)
-    chk("a confirmed correction is never rejected, even when the prices given would contradict it", tr[0]["pieces"][0]["rebase"] == [("2019-12-12", 13.0)] and assign_splits.rejected == [])
+    chk("a confirmed correction is never rejected, even when the prices given would contradict it", tr[0]["splits"] == [("2019-12-12", 13.0)] and assign_splits.rejected == [])
     chk("split_plausible by hand: a 1-for-13 shown as x13.6 yes, as x1.01 no; a 4-for-1 shown as /3.9 yes, as x4 (the wrong way) no; a 1 % scrip is not judged",
         split_plausible(13.0, 13.6) and not split_plausible(13.0, 1.01) and split_plausible(0.25, 1 / 3.9) and not split_plausible(0.25, 4.0) and split_plausible(0.99, 5.0))
     chk("the continuity test reads split-adjusted prices: TR's raw close 0.165 before its 1-for-13 and 2.25 after read as x1.05, not x13.6",

@@ -1101,15 +1101,8 @@ def sector_members(ds, sector, set_kind, floor):
 def composite_rets(ds, tickers, set_kind, floor, min_n):
     """Per-day equal-weight mean return of the members priced on both days (universe-masked); None when
     fewer than min_n contribute — the browser's sectorRets (min 3) / groupRets (min 2)."""
-    D = len(ds["dates"]); NULL, sc = ds["null"], ds["scales"]["px"]
-    want = {t.upper().replace(".", "-") for t in tickers}
-    rows = []
-    for m in ds["recs"]:
-        if m["t"] not in want:
-            continue
-        mask = dq.umask(ds, m, set_kind, floor); raw = dq._ints(ds, m, "px")
-        px = np.full(D, np.nan); px[m["first"]:m["last"] + 1] = np.where((raw != NULL) & mask, raw / sc, np.nan)
-        rows.append(px)
+    D = len(ds["dates"])
+    rows = list(dq.member_closes(ds, tickers, set_kind, floor).values())
     out = [None] * D
     if not rows:
         return out
@@ -1243,23 +1236,6 @@ def _day_based(spec, cands, res, sessions, intra_bench=None):
     return out
 
 
-def _member_closes(ds, tickers, set_kind, floor):
-    """{ticker: the close per calendar day (NaN where unpriced or out of the universe)} for a group's members - the same read
-    group_index makes (the universe mask per day, point in time)."""
-    D = len(ds["dates"]); NULL, sc = ds["null"], ds["scales"]["px"]
-    want = {t.upper().replace(".", "-") for t in tickers}
-    out = {}
-    for m in ds["recs"]:
-        if m["t"] not in want:
-            continue
-        mask = dq.umask(ds, m, set_kind, floor)
-        raw = dq._ints(ds, m, "px")
-        px = np.full(D, np.nan)
-        px[m["first"]:m["last"] + 1] = np.where((raw != NULL) & mask, raw / sc, np.nan)
-        out[m["t"]] = px
-    return out
-
-
 def basket_rects(rects, cands, members):
     """THE BASKET'S NUMBERS on a group average's trade rectangles: each rect's pct / dd / cl re-priced from
     the members - every member bought at its close on the entry bar's day, equal money, sold at its close on the exit bar's day
@@ -1332,7 +1308,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             cols[spec_in + ":sig"] = list(r["pos"]) + [None] * (N_ - 1 - hi_)
             rr = r["rects"]
             if group is not None and rr:
-                rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
+                rr = basket_rects(rr, cands, dq.member_closes(ds, group["tickers"], group["set"], group["floor"]))
             marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], [], rr, r["meta"]
             continue
         if RATIO_SEP in spec_in:
@@ -1399,11 +1375,11 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 import costs as _costs
                 rr = _costs.net_rects(rr, cost_model)
             if group is not None and rr:
-                rr = basket_rects(rr, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"]))
+                rr = basket_rects(rr, cands, dq.member_closes(ds, group["tickers"], group["set"], group["floor"]))
             marks[spec], vlines[spec], rects[spec], meta[spec] = r["marks"], r["vlines"], rr, r["meta"]
             gg = r.get("ghosts") or []
             if gg:
-                ghosts[spec] = basket_rects(gg, cands, _member_closes(ds, group["tickers"], group["set"], group["floor"])) if group is not None else gg
+                ghosts[spec] = basket_rects(gg, cands, dq.member_closes(ds, group["tickers"], group["set"], group["floor"])) if group is not None else gg
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)

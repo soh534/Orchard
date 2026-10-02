@@ -26,15 +26,19 @@
 
   // Decode the compact wire (/universe or /series) into INSTR-shaped objects with full-date-axis
   // arrays (null outside the window / universe) — the canonical raw decoder (reused by Phase C).
+  function cells(buf, off, n, cell) {                    // the wire's bins: float64 in real units, the splits applied, NaN = no value (2026-10-02: the server's one read)
+    if (cell !== "<f8") { throw new Error("the wire states cell " + cell + ", this decoder reads <f8"); }
+    return new Float64Array(buf, off, n);
+  }
   function decodeWire(buf) {
     const dv = new DataView(buf), mlen = dv.getUint32(0, true);
     const man = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, mlen)));
-    const base = 4 + mlen, N = man.dates.length, NULL = man.null, SC = man.scales, inst = {};
+    const base = 4 + mlen, N = man.dates.length, inst = {};
     for (const m of man.members) {
       const rec = { t: m.t, name: m.name, sector: m.sector, type: m.type, shares: m.shares, issuer_primary: m.issuer_primary, eps: m.eps, first: m.first, last: m.last };
       for (const fld of man.fields) {
-        const o = m.off[fld], a = new Int32Array(buf, base + o[0], o[1]), full = new Array(N).fill(null), sc = SC[fld];
-        for (let j = 0; j < o[1]; j++) { if (a[j] !== NULL) { full[m.first + j] = a[j] / sc; } }
+        const o = m.off[fld], a = cells(buf, base + o[0], o[1], man.cell), full = new Array(N).fill(null);
+        for (let j = 0; j < o[1]; j++) { if (!Number.isNaN(a[j])) { full[m.first + j] = a[j]; } }
         rec[fld] = full;
       }
       inst[m.t] = rec;
@@ -375,13 +379,13 @@
       }
       {                                                         // expanded: presence at day I read straight off the slice's px bins (the SAME wire the page used to decode into EXP), vs /members?set=expanded&i=
         const eb = await fetch("/universe?set=expanded").then(r => r.arrayBuffer());
-        const ev = new DataView(eb), el = ev.getUint32(0, true), eman = JSON.parse(new TextDecoder().decode(new Uint8Array(eb, 4, el))), ebase = 4 + el, ENULL = eman.null;
+        const ev = new DataView(eb), el = ev.getUint32(0, true), eman = JSON.parse(new TextDecoder().decode(new Uint8Array(eb, 4, el))), ebase = 4 + el;
         const emeta = await fetch("/members?set=expanded").then(r => r.json());
         log(emeta.members.length === eman.members.length && emeta.members.every((m, k) => m.t === eman.members[k].t), `members:expanded records vs the slice`, `${emeta.members.length} vs ${eman.members.length} · same order`);
         for (const I of [2165, 1000]) {
           const day = await fetch(`/members?set=expanded&i=${I}`).then(r => r.json());
           const js = new Set();
-          for (const m of eman.members) { const j = I - m.first; if (j < 0 || j > m.last - m.first) { continue; } const o = m.off.px, a = new Int32Array(eb, ebase + o[0], o[1]); if (a[j] !== ENULL) { js.add(m.t); } }
+          for (const m of eman.members) { const j = I - m.first; if (j < 0 || j > m.last - m.first) { continue; } const o = m.off.px, a = cells(eb, ebase + o[0], o[1], eman.cell); if (!Number.isNaN(a[j])) { js.add(m.t); } }
           const srv = new Set(day.names || []);
           let miss = 0, extra = 0; for (const t of js) { if (!srv.has(t)) { miss++; } } for (const t of srv) { if (!js.has(t)) { extra++; } }
           log(miss === 0 && extra === 0, `members:expanded day i=${I}`, `${srv.size} served · ${js.size} present in the slice · missing ${miss} · extra ${extra}`);
