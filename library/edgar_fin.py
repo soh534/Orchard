@@ -16,10 +16,10 @@ later restatements rewriting history.
 SEC etiquette: identifying User-Agent, <10 req/s.
 """
 
+import sec                                     # THE SEC CLIENT (library/sec.py, 2026-10-03)
 import json
 import urllib.request
 
-UA = {"User-Agent": "Orchard Research owner2@example.invalid"}
 
 _CONCEPTS = {   # metric -> taxonomy/tag candidates, first hit wins per fact-period (issuers split across these)
     "eps": [("us-gaap", "EarningsPerShareDiluted"), ("us-gaap", "EarningsPerShareBasicAndDiluted"),
@@ -43,10 +43,6 @@ _CONCEPTS = {   # metric -> taxonomy/tag candidates, first hit wins per fact-per
             ("us-gaap", "WeightedAverageNumberOfSharesOutstandingBasic"),
             ("ifrs-full", "WeightedAverageShares"), ("ifrs-full", "AdjustedWeightedAverageShares")],
 }
-
-def _get(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read()
-
 
 def cik_for(ticker):
     """The SEC filer id of a name from ITS REFERENCE RECORD (ref/, Polygon) — the one road (the SEC ticker map is not
@@ -317,7 +313,7 @@ def quarters(ticker):
     cik = cik_for(ticker)
     if cik is None:
         return {"q": []}
-    fx = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")).get("facts") or {}
+    fx = json.loads(sec.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")).get("facts") or {}
     span = {m: _facts_for(fx, m) for m in _CONCEPTS}
     span["eps"] = _sanitize_eps(ticker, span["eps"], span["nix"], span["sh"])   # nix = EPS-definition numerator (validation only)
     per = {m: _quarterly(span[m], sharesfrom=span["nix"] if m == "eps" else None)
