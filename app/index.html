@@ -4691,18 +4691,7 @@ function renderPortfolioPanel() {
     return;
   }
   $("portInfo").textContent = `${d.account || ""}${d.netLiq != null ? " · net liq " + _usd(d.netLiq) : ""}${d.cash != null ? " · cash " + _usd(d.cash) : ""} · as of ${new Date(_portAt).toLocaleTimeString()}`;
-  const rows = (d.positions || []).map(p => {
-    const long = p.qty > 0;
-    const prot = (d.stops || []).filter(s => s.t === p.t && s.stop != null && s.action === (long ? "SELL" : "BUY")).map(s => s.stop);
-    const stop = prot.length ? (long ? Math.max(...prot) : Math.min(...prot)) : null;   // trigger-first protective stop
-    const last = p.last != null ? p.last : (p.lastClose != null ? p.lastClose : null);   // IBKR's own mark first — it covers pre/after-market AND the overnight session; the SERVED last daily close (dataset_query.last_close, attached per stock position) only as a fallback
-    const atr = p.atr != null ? p.atr : null;        // the server attaches the latest daily ATR(14) per stock position (viz/indicators.py) — no client series math
-    return { ...p, long, stop, last, atr, ibkrLast: p.last != null,
-      uPnL: p.uPnl != null ? p.uPnl : (last != null ? (last - p.avgCost) * p.qty : null),   // prefer IBKR's own unrealized P&L (their mark, their multipliers) over our approximation
-      pnlAtStop: stop != null ? (stop - p.avgCost) * p.qty : null,
-      atrsAway: (stop != null && last != null && atr > 0) ? (long ? last - stop : stop - last) / atr : null,
-      mv: last != null ? Math.abs(last * p.qty) : 0 };
-  }).sort((a, b) => b.mv - a.mv);
+  const rows = d.rows || [], T = d.totals || {};          // THE ROWS ARE THE SERVER'S (library/portfolio.py, 2026-10-03): IBKR's mark and P&L, the stop, the P&L at it, the ATRs to it
   const cell = (v, w, col) => `<span style="display:inline-block;width:${w}px;text-align:right;color:${col || "#9aa3ad"}">${v}</span>`;
   const pc = v => v == null ? "—" : (v >= 0 ? "+" : "−") + "$" + Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
   const pcol = v => v == null ? "#6b7480" : v >= 0 ? "#13c08a" : "#f0455a";
@@ -4710,14 +4699,12 @@ function renderPortfolioPanel() {
   let html = `<div style="padding:3px 8px;color:#566070;border-bottom:1px solid #1a1e24">` +
     `<span style="display:inline-block;width:52px">pos</span>${cell("qty", 46)}${cell("avg cost", 62)}<span title="IBKR's live mark — includes pre/after-market and overnight sessions († = our last daily close, IBKR mark unavailable)" style="display:inline-block;width:56px;text-align:right">last</span>${cell("uP&L", 64)}${cell("ATR14", 50)}${cell("stop", 56)}${cell("ATRs", 40)}${cell("P&L@stop", 70)}</div>`;
   if (stopsDown) { html += `<div style="padding:4px 8px;color:#e0a52e;background:#241d0c;border-bottom:1px solid #3a2f14">⚠ stop-order feed failed — protection UNKNOWN (not missing). ${d.stopsError} · press ↻ to retry</div>`; }
-  let totU = 0, totS = 0, nStop = 0, noStop = 0;
+  const totU = T.uPnL, totS = T.atStop, nStop = T.stopped || 0, noStop = T.unprotected || 0;
   for (const r of rows) {
-    if (r.uPnL != null) { totU += r.uPnL; }
-    if (r.pnlAtStop != null) { totS += r.pnlAtStop; nStop++; } else if (!stopsDown) { noStop++; }
     html += `<div class="erow" data-tk="${r.t}" title="click to chart ${r.t}">` +
       `<b style="display:inline-block;width:52px;color:#e6e6e6">${r.t}</b>` +
       cell(r.qty, 46, r.long ? "#9aa3ad" : "#e0a52e") + cell(r.avgCost.toFixed(2), 62) +
-      cell(r.last != null ? r.last.toFixed(2) + (r.ibkrLast ? "" : "†") : "—", 56, r.ibkrLast ? "#cfd6de" : "#9aa3ad") + cell(pc(r.uPnL), 64, pcol(r.uPnL)) +
+      cell(r.last != null ? r.last.toFixed(2) : "—", 56, "#cfd6de") + cell(pc(r.uPnL), 64, pcol(r.uPnL)) +
       cell(r.atr != null ? r.atr.toFixed(2) : "—", 50) +
       (r.stop != null ? cell(r.stop.toFixed(2), 56, "#7ad1ff") : (stopsDown ? cell(`<b style="color:#e0a52e" title="the stop-order feed failed — this position may well have a stop; retry">?</b>`, 56) : cell(`<b style="color:#f0455a">NO STOP</b>`, 56))) +
       cell(r.atrsAway != null ? r.atrsAway.toFixed(1) : "—", 40) + cell(pc(r.pnlAtStop), 70, pcol(r.pnlAtStop)) + `</div>`;
@@ -4726,7 +4713,7 @@ function renderPortfolioPanel() {
   else {
     html += `<div style="padding:6px 8px;border-top:1px solid #262b33;color:#9aa3ad">` +
       `<span style="display:inline-block;width:52px">Σ</span>${cell("", 46)}${cell("", 62)}${cell("", 56)}${cell(pc(totU), 64, pcol(totU))}${cell("", 50)}${cell("", 56)}${cell("", 40)}${cell(pc(totS), 70, pcol(totS))}</div>` +
-      `<div style="padding:2px 8px;color:#566070">*last = our data (last close / 15-min-delayed live) · P&L@stop from AVG COST over the ${nStop} stopped position${nStop === 1 ? "" : "s"}` +
+      `<div style="padding:2px 8px;color:#566070">last and P&L = IBKR's own (— when IBKR sends none) · P&L@stop from AVG COST over the ${nStop} stopped position${nStop === 1 ? "" : "s"}` +
       (noStop ? ` · <b style="color:#f0455a">${noStop} UNPROTECTED</b>` : "") + `</div>`;
   }
   const sideCol = a => (a || "").toUpperCase().startsWith("B") ? "#13c08a" : "#f0455a";
@@ -4756,7 +4743,7 @@ $("portRefresh").addEventListener("click", () => fetchPortfolio(true));
 $("portBody").addEventListener("click", e => {
   const r = e.target.closest(".erow"); if (!r || !r.dataset.tk) { return; }
   const tk = r.dataset.tk;
-  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its last/ATR/lastClose come with every /portfolio poll regardless)
+  if (INSTR[tk]) { exitSectors(); selectedTicker = tk; _dockOpen.chart = true; render(); } else { fetchTicker(tk); }   // an off-universe holding: fetch its record (its mark and ATR come with every /portfolio poll regardless)
 });
 setInterval(() => { if (_dockOpen.portfolio && document.visibilityState === "visible") { fetchPortfolio(true); } }, 45000);   // auto-poll while the tab is open; nothing persisted anywhere
 

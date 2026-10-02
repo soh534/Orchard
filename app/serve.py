@@ -574,9 +574,8 @@ def _ibkr_snapshot_via(c):
         cash = _amt(s.get("totalCashValue") or s.get("totalcashvalue"))
     except Exception as e:                            # surface, don't swallow: a blank net-liq must read as "feed down", not a real $0
         summary_err = f"{type(e).__name__}: {e}"
-    for p_ in pos:                                    # each stock position carries its latest daily Wilder ATR(14) (viz/indicators.py, the chart's atr:14b) — the panel's "ATRs to the stop" reads it, computes nothing
+    for p_ in pos:                                    # each stock position carries its latest daily Wilder ATR(14) (viz/indicators.py, the chart's atr:14b) — the rows' "ATRs to the stop" read it
         p_["atr"] = None
-        p_["lastClose"] = None                        # + the dataset's last daily close (dataset_query.last_close): the panel's mark when IBKR sends none — the browser holds no price array to fall back on
         if p_.get("sec") == "STK" and p_.get("t"):
             try:
                 import indicators as _ind
@@ -584,12 +583,10 @@ def _ibkr_snapshot_via(c):
                 p_["atr"] = next((v for v in reversed(col) if v is not None), None)
             except Exception:
                 p_["atr"] = None
-            try:
-                import dataset_query as _dq
-                p_["lastClose"] = _dq.last_close(p_["t"])
-            except Exception:
-                p_["lastClose"] = None
-    return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops,
+    import portfolio as _pf
+    snap = {"positions": pos, "stops": stops, "stopsError": orders_err if orders_err else ("orders snapshot EMPTY after 3 polls (gateway warm-up quirk?)" if (orders_seen == 0 and pos) else None)}
+    rows_, totals_ = _pf.rows(snap)                    # THE PANE'S ROWS, COMPUTED HERE (library/portfolio.py, 2026-10-03): IBKR's mark and P&L, one source each
+    return {"account": aid, "netLiq": netliq, "cash": cash, "positions": pos, "stops": stops, "rows": rows_, "totals": totals_,
             "orders": open_orders, "trades": trades, "transport": "oauth",
             "tradesError": trades_err, "summaryError": summary_err,
             "stopsError": orders_err if orders_err else ("orders snapshot EMPTY after 3 polls (gateway warm-up quirk?)" if (orders_seen == 0 and pos) else None)}
