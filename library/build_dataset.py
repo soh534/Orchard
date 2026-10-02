@@ -38,6 +38,7 @@ versa) and cache garbage. Run by viz/refresh.py (background thread) whenever the
 moved past the dataset.
 """
 
+import fileio
 import json
 import os
 import sys
@@ -246,8 +247,8 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
                 "eps": sum(1 for r in out if r["eps"] is not None)}
     mtmp.write_text(json.dumps({"dates": dates, "fields": FIELDS, "cell": ds.CELL, "scales": SCALES, "null": NULL, "blob_len": len(blob),
                                 "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "coverage": coverage, "members": out}))
-    os.replace(mtmp, out_manifest)
-    os.replace(btmp, out_bin)
+    fileio.replace(mtmp, out_manifest)                     # the manifest first, then the blob it states the length of (dataset_query checks it)
+    fileio.replace(btmp, out_bin)
     log(f"wrote {out_bin.name} ({len(blob) / 1e6:.1f} MB) + {out_manifest.name} ({len(out)} names, through {dates[-1]}; "
         f"ref missing {missing_ref}, shares {coverage['shares']}, type {coverage['type']}, gics {coverage['gics']}, sic {coverage['sic']}, eps {coverage['eps']})")
     return {"names": len(out), "through": dates[-1], "blob_len": len(blob), "coverage": coverage}

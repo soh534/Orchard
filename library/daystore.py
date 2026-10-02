@@ -25,6 +25,7 @@ interrupted sync leaves only complete files behind. This module is the format on
 encode/decode/read/write, no network; ingest.py owns what must exist and fetches it.
 """
 
+import fileio
 import json
 import os
 import struct
@@ -87,10 +88,7 @@ def write_day(date, tickers, mat, fetched=None, source="grouped", root=None):
     hj = json.dumps(hdr, separators=(",", ":")).encode("utf-8")
     hj += b" " * ((-(12 + len(hj))) % 8)                             # the cells start 8-aligned after the magic and the length (JSON ignores trailing spaces)
     body = MAGIC + struct.pack("<I", len(hj)) + hj + mat.tobytes()
-    root.mkdir(parents=True, exist_ok=True)
-    tmp = root / f"{date}.bin.tmp"
-    tmp.write_bytes(body)
-    os.replace(tmp, root / f"{date}.bin")
+    fileio.write_bytes(root / f"{date}.bin", body)
 
 
 def read_day(date, root=None):

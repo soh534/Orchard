@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fileio
 import paths
 
 FILE = paths.STATE / "state" / "session.json"
@@ -48,9 +49,7 @@ def write(f, path=None):
     f = dict(f)
     f["epoch"] = time.time()
     f["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(f), encoding="utf-8")
-    os.replace(tmp, p)
+    fileio.write_json(p, f)
     return f
 
 

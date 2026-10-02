@@ -23,6 +23,7 @@ epoch-ms (Polygon's own `t`). A missing value is NULL (the cell's own minimum). 
 manifest in any other format is refused, never read with this one's arithmetic.
 """
 
+import fileio
 import json
 import os
 import threading
@@ -112,9 +113,7 @@ def _load_man():
 
 def _write_man(man):
     global _man, _man_mtime
-    tmp = MAN.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(man))
-    os.replace(tmp, MAN)                               # atomic manifest swap
+    fileio.write_json(MAN, man)                         # atomic manifest swap
     _man = man
     _man_mtime = MAN.stat().st_mtime
 

@@ -39,6 +39,7 @@ STATUS = HERE / ".data_status.json"            # the derived status, surfaced to
 AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit_data.run)
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
+import fileio  # noqa: E402
 from paths import DATASET_BIN as DS_BIN            # noqa: E402
 import exchange_time as XT                         # noqa: E402
 
@@ -270,9 +271,7 @@ def write_status():
     try:
         body = _json.dumps(status())
         with _status_lock:
-            tmp = STATUS.with_suffix(".json.tmp")
-            tmp.write_text(body)
-            _os.replace(tmp, STATUS)
+            fileio.write_text(STATUS, body)
             _w["status_written"] = _time.time()
     except Exception as e:
         print(f"status write failed: {e}", flush=True)
