@@ -339,7 +339,7 @@ def trader_round():
     """THE TRADER'S ROUND MARKER (2026-09-29): what the loop last did and when (.local/state/round.json, written by trader.mark_round
     every round), with its age; None when there is none. A loop in sync is silent in its log - this is how that differs from a
     loop that is stuck."""
-    p = LOCAL / "state" / "round.json"
+    p = paths.round_file(LOCAL)
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
@@ -492,7 +492,7 @@ class Code:
                 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
                 if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
-                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"))
+                    senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
                     import polygon_fetch as _pf                 # the live checkout's Polygon key handed to the worktree's instance (a worktree has no .env; the key is never logged)
                     k_ = _pf.key_in(self.live / ".env")
                     if k_:
@@ -725,7 +725,7 @@ class Supervisor:
         except Exception as ex:
             self.gateway = {"up": False, "authenticated": False, "error": str(ex)[:120]}
         books = []
-        root = LOCAL / "state" / "books"
+        root = paths.books_dir(LOCAL)
         if root.exists():
             for d in sorted(root.iterdir()):
                 p = d / "state.json"

@@ -53,7 +53,7 @@ BOOKS_DIR = ROOT / "books"
 
 def state_root():
     import paths
-    return paths.STATE / "state" / "books"
+    return paths.books_dir()
 
 
 def mark_round(phase, t, words):
@@ -62,9 +62,8 @@ def mark_round(phase, t, words):
     is how that silence differs from a stuck loop."""
     import paths
     try:
-        d = paths.STATE / "state"; d.mkdir(parents=True, exist_ok=True)
         body = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "pid": os.getpid(), "code": (procs.head(ROOT) or "?")[:7], "phase": phase, "t": t, "books": words or {}}
-        fileio.write_json(d / "round.json", body)
+        fileio.write_json(paths.round_file(), body)
     except Exception as ex:
         say("round marker not written: %s: %s" % (type(ex).__name__, str(ex)[:120]))
 

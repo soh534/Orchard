@@ -34,7 +34,7 @@ import procs                                          # noqa: E402  (library/pro
 import exchange_time as XT                         # every exchange-time fact
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
-    os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))
+    os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))   # paths.verify_state's rule, set here BEFORE paths is imported (it reads the environment once)
 PORT = int(next((a for a in sys.argv[1:] if a.isdigit()), None) or os.environ.get("PORT") or 8765)   # port from argv (launch.json) > PORT env > default 8765
 def _tree_scores(path):
     """/gderive over the TREE's territories (kind tree|own) is a WORLD-FAMILY request (2026-09-06): it needs the world tree, and
@@ -92,7 +92,7 @@ def _ensure_snapshot():
 
 def _books_root():
     import paths
-    return paths.STATE / "state" / "books"
+    return paths.books_dir()
 
 
 def _books_remote():
@@ -1685,7 +1685,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # files beside serve.py, and the browser's boot fetch has a silent {} fallback — found 2026-08-23
             # when the restructure moved the file and every subsector consumer (own:rall's f3, rsub, subavg,
             # the client labels) quietly degraded rather than failing. Parity caught it (use3 false).
-            self._reply((HERE.parent / "library" / "data" / "subsectors.json").read_bytes(), code=200)
+            import paths
+            self._reply(paths.SUBSECTORS.read_bytes(), code=200)
             return
         if self.path.startswith("/index.html"):
             with _refresh_lock:
