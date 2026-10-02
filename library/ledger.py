@@ -63,6 +63,16 @@ def read(root, name):
     return out
 
 
+def last_orders(records):
+    """THE BOOK'S INTENT (one lookup for the trader, the reconcile and the pane, 2026-10-03): its last orders record, or None."""
+    return next((r for r in reversed(records) if r["kind"] == "orders"), None)
+
+
+def judged(records):
+    """The client ids of the entries judged for the day (an entryday record not at the open): their children are off at the broker."""
+    return {r["coid"] for r in records if r["kind"] == "entryday" and not r.get("at_open")}
+
+
 def equity_curve(name, capital, records, mark):
     """A BOOK'S EQUITY BY COMPLETED DATE (2026-10-03, from the Books pane, where an entry price stood in for a missing close): at each
     done record the ledger's own replay to it (a short, a fee learned later, a capital move), every position marked by mark(ticker,
@@ -394,6 +404,8 @@ def _selftest():
     chk("the equity by completed date: the replay at each done record, every position at its close - and a held name with no price makes that date unknown (Y on 09-03), never its entry standing in",
         curveE == [["2026-09-01", 2100.0], ["2026-09-02", 1900.0], ["2026-09-03", None], ["2026-09-04", 2220.0]], curveE)
     chk("the deepest drawdown passes an unknown date over: 2100 -> 1900 = 9.52 %", max_drawdown(curveE) == 9.52, max_drawdown(curveE))
+    recJ = [{"kind": "orders", "t": "a", "orders": [1]}, {"kind": "entryday", "coid": "x", "at_open": True}, {"kind": "entryday", "coid": "y"}, {"kind": "orders", "t": "b", "orders": [2]}, {"kind": "fill"}]
+    chk("the intent is the last orders record; the judged entries are those not filled at the open", last_orders(recJ)["t"] == "b" and last_orders([]) is None and judged(recJ) == {"y"})
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
