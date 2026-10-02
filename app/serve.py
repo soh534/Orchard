@@ -346,9 +346,7 @@ def _account_cmd(q):
     else:
         raise ValueError("account command %r (flatten&ticker=X[&book=B] | repair&book=B&date=D | assign&book=B&coid=C)" % cmd)
     import account as _A
-    d = _A.root_of(_books_root()); d.mkdir(parents=True, exist_ok=True)
-    with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(line) + "\n")
+    _A.queue_command(_A.root_of(_books_root()), line)
     return {"ok": True, "queued": line}
 
 
@@ -393,11 +391,10 @@ def _books_cmd(name, cmd):
     if not _re.match(r"^[a-z0-9_\-]{1,40}$", name) or bk is None:
         raise ValueError("no book named %r" % name)
     targets = [name] + ([name + B.MIRROR] if bk.mode in ("ibkr-paper", "ibkr-live") else [])   # ONE COMMAND, TWO QUEUES (2026-09-29): the book's and its mirror's
-    line = json.dumps({"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})})
+    import ledger as _L
+    line = {"cmd": cmd, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **({"value": value} if value is not None else {})}
     for tg in targets:
-        d = _books_root() / tg; d.mkdir(parents=True, exist_ok=True)
-        with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
-            f.write(line + "\n"); f.flush()
+        _L.queue_command(_books_root(), tg, line)
     return {"ok": True, "name": name, "cmd": cmd + ((" %s" % "{:,.0f}".format(value)) if value is not None else ""),
             "note": "the trader takes it within a round" + (" - the resting entries re-sized now, held names resize at the next open" if value is not None else "") + (" - the mirror with it" if len(targets) > 1 else "")}
 
