@@ -32,7 +32,8 @@ def load(kind="sp500", floor=50e6):
     u = engine.universe(kind, floor)
     stocks = u["stocks"]
     have = {r["t"] for r in stocks}
-    watch = sorted(set(dm._watchlist()))
+    import watchlist as _wl
+    watch = _wl.names()
     extras = []
     for t in watch:
         if t in have:

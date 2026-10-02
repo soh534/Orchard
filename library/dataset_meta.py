@@ -19,7 +19,6 @@ import exchange_time as XT
 
 HERE = Path(__file__).resolve().parent
 START = "2018-01-01"
-WATCHLIST = HERE / "data" / "watchlist.txt"              # tracked in git (syncs across machines), unlike the local data
 
 # Reused tickers are no longer repaired here by hand (eight symbols, each by deleting the earlier company): library/identity.py
 # asks the source who every ticker was on each day, and build_dataset keeps one record per SECURITY - the ended one included (2026-09-22).
@@ -52,18 +51,6 @@ def _eps_ttm(t):
         print(f"  !! {t}: implied share count jumps x{max(imp) / min(imp):.0f} inside the ttm (split?) -- ttm suppressed until share-normalized EPS is built")
         return None                                # pre- and post-split quarters fabricates the ttm (the BKNG case)
     return round(sum(q), 4)
-
-
-def _watchlist():
-    """The watchlist (researchv2/watchlist.txt), dash-form, comments stripped."""
-    if not WATCHLIST.exists():
-        return []
-    out = []
-    for line in WATCHLIST.read_text().splitlines():
-        s = line.split("#", 1)[0].strip().upper().replace(".", "-")
-        if s:
-            out.append(s)
-    return out
 
 
 def company_shares(weighted, cls):

@@ -264,14 +264,8 @@ def fact_universe():
     view (edgar_fin.ensure_quarters through viz/fundq) — the same writer, a different trigger."""
     import sp500_universe as spu
     names = set(spu.universe())
-    here = Path(__file__).resolve().parent
-    for fn in ("watchlist.txt",):
-        p = here / fn
-        if p.exists():
-            for line in p.read_text(encoding="utf-8").splitlines():
-                s = line.split("#", 1)[0].strip().upper().replace(".", "-")
-                if s:
-                    names.add(s)
+    import watchlist as _wl
+    names |= set(_wl.names())                                    # THE WATCHLIST'S ONE READER (2026-10-03): this sweep read library/watchlist.txt, a file that is not there - the list lives in library/data
     return sorted(names)
 
 
