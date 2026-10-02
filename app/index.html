@@ -1580,11 +1580,38 @@ const RULE_OPS = [[">", "above"], ["<", "below"], [">=", "at or above"], ["<=", 
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 function ruleValueChips() { return activeInds.filter(x => (RATIO_OK.includes(x.key) || x.key === "ratio") && x.unit !== "d"); }   // what a condition can read: one value per bar, in bars of the view (the engine reads bar-unit chips)
 function ruleSwingChips() { return activeInds.filter(x => x.key === "swings" && !x.autoK); }
+function ruleExecSuffix(d) {                         // THE CHIP'S EXECUTION (2026-10-03): "" for a chip made before chips stated one (the server says to add it again), null while the entry or the exits are not chosen
+  if (!d.exec) { return ""; }
+  return d.exec.entry && d.exec.exit ? "~x" + [d.exec.entry, d.exec.exit, d.exec.unclear].filter(Boolean).join("/") : null;
+}
+const _rulePanels = {};                              // chip id -> {key, p}: the server's answer for the chip's execution choices (library/execution.panel, asked with the rule)
+function rulePanelKey(d) { const sr = ruleServer(d, 0, 10); return sr && d.exec ? JSON.stringify(sr) + "|" + (d.exec.entry || "") + "|" + (d.exec.exit || "") : null; }
+async function rulePanelAsk(d) {                     // the rule decides which choices it can take (a side with a line of conditions alone cannot rest; swings on the closes act at the next open): asked once per rule and choices
+  const key = rulePanelKey(d); if (!key || (_rulePanels[d.id] && _rulePanels[d.id].key === key)) { return; }
+  _rulePanels[d.id] = { key, p: null };
+  const sr = ruleServer(d, 0, 10);
+  const p = await fetch("/execution?rule=" + encodeURIComponent("rule:" + b64url(JSON.stringify(sr)) + "b") + "&entry=" + (d.exec.entry || "") + "&exit=" + (d.exec.exit || "")).then(r => r.json()).catch(e => ({ error: String(e) }));
+  if (rulePanelKey(d) !== key) { return; }          // a newer choice is being asked: its answer applies
+  _rulePanels[d.id] = { key, p };
+  if (!p.error) { d.exec.entry = p.values.entry; d.exec.exit = p.values.exit; if (p.unclear.state !== "choose") { delete d.exec.unclear; } _rulePanels[d.id].key = rulePanelKey(d); }
+  ruleEdChanged();
+}
+function ruleExecHtml(d, esc) {                      // the editor's execution row: the same choices a swing strategy states, greyed where the rule cannot take them
+  if (!d.exec) { return `<div class="rline"><span class="rword" style="color:#ff4dd2">made before strategy chips stated their entry and exits - remove it and add it again</span></div>`; }
+  const P = (_rulePanels[d.id] || {}).p, off = (k, v) => !!(P && P[k] && P[k].offered && P[k].offered[v] === false);
+  const opts = (k, vs, none) => `<select data-p="exec.${k}"><option value="">${none}</option>` + vs.map(v => `<option value="${v}"${d.exec[k] === v ? " selected" : ""}${off(k, v) ? " disabled" : ""}>${EXEC_WORDS[k][v]}</option>`).join("") + "</select>";
+  let h = `<div class="rline"><span class="rword">execution</span>` + opts("entry", ["resting", "next_open", "at_close"], "entry ...") + opts("exit", ["resting", "next_open", "at_close"], "exits ...");
+  if (P && P.unclear && P.unclear.state === "choose") { h += opts("unclear", ["hit", "missed"], "unclear minute ..."); }
+  else if (P && P.unclear && P.unclear.state === "none") { h += `<span class="rword">${esc(P.unclear.text)}</span>`; }
+  if (P && P.error) { h += `<span class="rword" style="color:#ff4dd2">${esc(P.error)}</span>`; }
+  else if (P && P.decides) { h += `<span class="rword">${esc(P.decides)}</span>`; }
+  return h + "</div>";
+}
 function ruleServer(d, a, b) {                       // the chip's rule as the engine reads it - or null while any part is unfinished or names a chip that is gone
   const R = d.rule; if (!R || !R.buy.length || !R.sell.length) { return null; }
   const specOf = id => { const x = activeInds.find(y => y.id === id); return x ? indSpec(x, a, b) : null; };
   const operand = o => o.price ? { price: "close" } : o.num != null ? (isFinite(+o.num) ? { num: +o.num } : null) : (() => { const sp = ruleValueChips().some(x => x.id === o.chip) ? specOf(o.chip) : null; return sp ? { src: sp } : null; })();
-  const out = { buy: [], sell: [], exec: R.exec === "close" ? "close" : "open" };
+  const out = { buy: [], sell: [] };
   for (const part of ["buy", "sell"]) {
     for (const ln of R[part]) {
       const o = {};
@@ -1640,12 +1667,13 @@ function ruleEdRender() {
     return h + `<button data-act="addc" data-p="${path}">+ and</button><button data-act="dell" data-p="${path}" title="remove this line">\u2715 line</button></div>`;
   };
   const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? "#13c08a" : "#f0455a"}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
-  const ready = !!ruleServer(d, 0, 10), anyState = ["buy", "sell"].some(k => d.rule[k].some(ln => !ln.on));
+  const ready = !!ruleServer(d, 0, 10) && ruleExecSuffix(d) !== null;
   box.innerHTML = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 conditions pick from the chips on the chart (add a swings chip, an EMA, a ratio first) \u00b7 values are read at the previous close \u00b7 long only</span></span><button data-act="close">close</button></div>`
     + secHtml("buy", "BUY") + secHtml("sell", "SELL")
-    + (anyState ? `<div class="rline"><span class="rword">a line with no event fills</span>` + sel("exec", [["open", "@ the next open"], ["close", "@ this close"]], d.rule.exec || "open") + "</div>" : "")
+    + ruleExecHtml(d, esc)
     + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`;
   box.style.display = "";
+  rulePanelAsk(d);                                   // the server's answer for these lines and choices (once per change)
 }
 function ruleEdAt(d, path) {                         // "buy.0.if.1.l" -> [the object holding it, the last key]
   const ks = path.split("."); let o = d.rule;
@@ -1667,7 +1695,7 @@ function indSpec(d, a, b) {
     const un = c2 => c2.unit === "atr" ? "atr" : c2.unit === "wig" ? "wig" + (c2.win || "") : "";
     return "sweff" + swBasis(src) + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "") + "b";
   }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
-  if (d.key === "rule") { const sr = ruleServer(d, a, b); return sr ? "rule:" + b64url(JSON.stringify(sr)) + "b" + costSuffix(d) : null; }
+  if (d.key === "rule") { const sr = ruleServer(d, a, b), xs = ruleExecSuffix(d); return sr && xs !== null ? "rule:" + b64url(JSON.stringify(sr)) + "b" + xs + costSuffix(d) : null; }
   if (d.key === "wiggle") { return "wiggle:b"; }   // the lifetime median day's range: no parameter, no window
   if (d.key === "ratio") {
     const side = v => { if (v === "price") { return "close:b"; } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };
@@ -2654,7 +2682,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + costLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
-  if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d); }
+  if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d) + (!d.exec ? " \u00b7 made before chips stated their entry and exits - remove it and add it again" : d.exec.entry && d.exec.exit ? " \u00b7 " + EXEC_WORDS.entry[d.exec.entry] + " \u00b7 " + EXEC_WORDS.exit[d.exec.exit] + (d.exec.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.exec.unclear] : "") : " \u00b7 choose its entry and exits"); }
   if (d.key === "rangepct") { return "range % " + d.period + (d.unit === "d" ? "d" : ""); }
   if (d.key === "dvol") { return "$ volume " + d.period + (d.unit === "d" ? "d" : ""); }
   if (d.key === "beta") { return "beta " + d.period + (d.unit === "d" ? "d" : ""); }
@@ -3396,7 +3424,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
-  else if (key === "rule") { const sw0 = ruleSwingChips()[0]; d.rule = sw0 ? { buy: [{ on: { chip: sw0.id, ev: "upturn" }, if: [] }], sell: [{ on: { chip: sw0.id, ev: "downturn" }, if: [] }], exec: "open" } : { buy: [], sell: [], exec: "open" }; _ruleEdId = d.id; }
+  else if (key === "rule") { const sw0 = ruleSwingChips()[0]; d.rule = sw0 ? { buy: [{ on: { chip: sw0.id, ev: "upturn" }, if: [] }], sell: [{ on: { chip: sw0.id, ev: "downturn" }, if: [] }] } : { buy: [], sell: [] }; d.exec = {}; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); }
   else if (key === "wiggle") { /* the lifetime median takes no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
@@ -3448,7 +3476,7 @@ $("indAdd").addEventListener("click", async () => {
 $("ruleEd").addEventListener("change", e => {        // every control writes straight into the chip's rule by its path
   const d = activeInds.find(x => x.id === _ruleEdId), p = e.target.dataset.p; if (!d || !p) { return; }
   const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
-  if (p === "exec") { d.rule.exec = v; }
+  if (p.startsWith("exec.")) { if (v) { d.exec[p.slice(5)] = v; } else { delete d.exec[p.slice(5)]; } }
   else if (p.endsWith(".on")) { const [ln] = [ruleEdAt(d, p)[0]]; ln.on = v ? { chip: +v.slice(1), ev: (ln.on && ln.on.ev) || (p.startsWith("buy") ? "upturn" : "downturn") } : null; if (!ln.on) { ln.if = ln.if.filter(c => c.k !== "delay"); } }
   else if (p.endsWith(".ev")) { ruleEdAt(d, p)[0].on.ev = v; }
   else if (p.endsWith(".k")) { const [arr, j] = ruleEdAt(d, p.slice(0, -2)); arr[j] = v === "fact" ? { k: "fact", fact: "lost", not: arr[j].not } : v === "delay" ? { k: "delay", op: "<=", r: 2, not: arr[j].not } : Object.assign(ruleNewCond(), { not: arr[j].not }); }

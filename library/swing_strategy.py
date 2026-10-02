@@ -28,6 +28,7 @@ import bisect
 import copy as _copy
 import sys
 
+import candle_strategy as CS
 import candles as _c
 import execution as E
 import matcher as M
@@ -41,7 +42,6 @@ import timeline as TL
 OPTIONS = ("trend", "late", "bb", "rng", "sme", "smr", "alb", "sit", "memo")
 STOPS = ("trail", "fixed", "swing")
 NAMED = ("swing-end", "turn-exit", "event")
-PERIODS = ("1D", "1W", "1M")
 
 
 def _fill_up(o, lvl):
@@ -52,14 +52,7 @@ def _fill_down(o, lvl):
     return o if o <= lvl else lvl
 
 
-def res_minutes(res):
-    """An intraday candle size ('15m') in minutes; None for a session or longer."""
-    if isinstance(res, str) and res.endswith("m") and res[:-1].isdigit() and int(res[:-1]) > 0:
-        return int(res[:-1])
-    return None
-
-
-class Swing(S.Strategy):
+class Swing(CS.CandleStrategy):
     """One side of a swing strategy (see the module head). `spec` is the family's name (readers.GRAMMAR), `ps` its params, `execution`
     its entry / exits / stop / unclear minute, `res` its candle size ('1D', '1W', '1M' or '<n>m'), `since` the first candle its swings
     read (None: the whole history; an intraday strategy: the run's first day)."""
@@ -76,39 +69,18 @@ class Swing(S.Strategy):
         k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
         if k == 0:
             raise ValueError("auto k is not yet written as step-by-step strategy logic: %r" % spec)
-        if res not in PERIODS and res_minutes(res) is None:
-            raise ValueError("a candle size is 1D, 1W, 1M or <n>m: %r" % res)
-        self.name, self.q, self.k, self.ex, self.res, self.since = name, q, k, ex, res, since
+        CS.CandleStrategy.__init__(self, name, res, since, ex)
+        self.q, self.k = q, k
         self.sgn = 1 if side > 0 else -1
         self.stop = st
         self.k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
         self.bars = int(self.k2) if st == "time" else None
         self.re, self.brk, self.basis = q["re"], q["entry"] == "swbreak", q["basis"]
         self.closes = self.basis in ("cl", "vw")                  # the swings read one price per candle, known when it ends: its close, or its VWAP
-        self.nmin = res_minutes(res)
-
-    # ---- when it decides
-    def _ends(self, cal, date):
-        cl = cal.close(date)
-        if self.res == "1D":
-            return [cl]
-        if self.res in ("1W", "1M"):
-            return [cl] if cal.period_last(date, self.res) == date else []
-        out, t = [], cal.open(date) + self.nmin
-        while t < cl:
-            out.append(t)
-            t += self.nmin
-        return out + [cl]
-
-    def times(self, cal, date):
-        return [E.decision_time(cal, date, t, self.ex.before_close) for t in self._ends(cal, date)]
 
     # ---- the structure, one closed candle at a time (rebuilt from the door at every run's start)
     def initial_state(self):
-        self._feed = None
-        self._cal = None
-        self._iday = None
-        self._icount = 0
+        self._begin()
         self._units = {(u, w): (SW.AtrUnit() if u == "atr" else SW.WiggleUnit(window=w)) for u, w in {(self.q["sunit"], self.q["swin"]), (self.q["stunit"], self.q["stwin"])}
                        if u in ("atr", "wig")}
         self._zz = SW.ZigZag()
@@ -177,32 +149,7 @@ class Swing(S.Strategy):
         return {"i": i, "date": c.get("date"), "t": c.get("t"), "t_end": c.get("t_end"), "t_close": c.get("t_close", c.get("t_end")), "o": o, "h": h,
                 "l": l, "c": cl, "ev": ev, "thr": thr, "dist": dist, "run": self._zz.run, "leg": leg, "ph": self._zz.ph, "pl": self._zz.pl}
 
-    # ---- reading through the door
-    def _today(self, now):
-        return self._cal.dates[self._cal.last_opened(now)]                    # the last session whose open is before now
-
-    def _new_candles(self, door):
-        if not self.nmin:
-            return [dict(c, t=self._cal.open(c.get("dateStart", c["date"])), t_end=self._cal.close(c["date"])) for c in self._feed.new()
-                    if self.since is None or c["date"] >= self.since]
-        now, out = door.now(), []
-        today = self._today(now)
-        if self._iday is None:
-            k0 = self._cal.index(self.since) if (self.since and self._cal.has(self.since) and self.since <= today) else self._cal.index(today)
-            days = self._cal.dates[k0:self._cal.index(today) + 1]
-        else:
-            days = [today] if self._iday == today else [self._iday, today]
-        for d in days:
-            v = door.candles(self.name, self.res, day=d)
-            start = self._icount if d == self._iday else 0
-            out += [dict(b, date=d) for b in v[start:len(v)]]
-            self._iday, self._icount = d, len(v)
-        return out
-
-    def _minutes(self, door, date, t0, t1):
-        """The minutes of `date` in [t0, t1) that have closed - through the door."""
-        return [r for r in door.candles(self.name, "1m", day=date) if t0 <= r["t"] < t1]
-
+    # ---- reading through the door (the candles: candle_strategy.CandleStrategy)
     def _after_fill(self, door, st, t_end):
         """The prices known to come after the entry's fill, to t_end: the fill minute's close, then every minute after it. (high, low,
         last); the swings on the closes judge the last alone."""
@@ -215,37 +162,9 @@ class Swing(S.Strategy):
         ls = [seq[0]["c"]] + [r["l"] for r in seq[1:]]
         return max(hs), min(ls), seq[-1]["c"]
 
-    def _partial(self, door):
-        """The candle so far at a decision a minute before its close: its open, high, low and the last price, from the minutes closed by now."""
-        now = door.now()
-        today = self._today(now)
-        mins = list(door.candles(self.name, "1m", day=today))
-        if self.nmin:
-            t0, t_close = XT.cut(self._cal, now, self.nmin)                 # THE ONE CUT: the block under way at the decision
-            rows = [r for r in mins if r["t"] >= t0]
-        else:
-            rows = mins
-            t0 = self._cal.open(today)
-            t_close = self._cal.close(today)
-        so_far = _c.Running()
-        for r in rows:
-            so_far.add(r)
-        cs = so_far.candle()                              # THE ONE REDUCER: the candle so far
-        if cs is None:
-            raise TL.NoData("%s %s: no prices yet in the candle at its decision" % (self.name, XT.wall(now)))
-        if self.res in ("1W", "1M"):
-            prior = [d for d in door.candles(self.name, "1D") if XT.period(d["date"], self.res) == XT.period(today, self.res) and d["date"] < today]
-            if prior:
-                cs = _c.period_candles(prior + [dict(cs, date=today)], self.res)[-1]   # THE ONE PERIOD ASSEMBLER: the week or month so far
-                t0 = self._cal.open(prior[0]["date"])
-        return {"date": today, "t": t0, "t_end": now, "t_close": t_close, "o": cs["o"], "h": cs["h"], "l": cs["l"], "c": cs["c"], "v": cs["v"], "vw": cs["vw"]}
-
     # ---- the decision
     def decide(self, door, book, state):
-        if self._cal is None:
-            self._cal = door.calendar()
-            if not self.nmin:
-                self._feed = SW.Feed(door, self.name, self.res)
+        self._open(door)
         st = dict(state)
         fills = book.fills[st["nf"]:]
         st["nf"] = len(book.fills)
@@ -278,11 +197,6 @@ class Swing(S.Strategy):
         st["start_lvl"] = st["lvl"] if (st["inpos"] and self.stop in STOPS) else None
         st["start_rest"] = st["rest"]
         return S.Decision(place=tuple(place), cancel=[od.id for od in book.orders if od.id not in keep], state=st)
-
-    def _in(self, f, b):
-        if self.nmin:
-            return b["t"] <= f["t"] < b["t_end"] or (f["t"] == b["t_end"] and b["t_end"] == self._cal.close(b["date"]))
-        return b["start"] <= f["session"] <= b["date"]
 
     def _fill(self, st, f, i):
         """One fill, in time order: an entry or an exit, as the strategy books it; `i` = the candle it belongs to."""

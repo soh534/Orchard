@@ -2657,9 +2657,11 @@
       $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const opened = d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: on up-turn of " + indLabel(sw) + "   \u00b7   sell: on down-turn of " + indLabel(sw);
-      const plainSpec = indSpec(d, 0, 10);
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
       const set = (p2, v) => { const el = ed.querySelector('[data-p="' + p2 + '"]'); if (el.type === "checkbox") { el.checked = v; } else { el.value = v; } el.dispatchEvent(new Event("change", { bubbles: true })); };
+      const unchosen = indSpec(d, 0, 10) === null;     // THE CHIP STATES ITS EXECUTION (2026-10-03): nothing is asked of the server until its entry and exits are chosen
+      set("exec.entry", "next_open"); set("exec.exit", "resting");
+      const plainSpec = indSpec(d, 0, 10);
       click("addc", "buy.0"); set("buy.0.if.0.l", "c" + q.id); set("buy.0.if.0.op", ">="); set("buy.0.if.0.r", "num"); set("buy.0.if.0.r.num", "1.6");
       const hotSpec = indSpec(d, 0, 10), hotText = ruleText(d);
       set("buy.0.if.0.not", true); const notSpec = indSpec(d, 0, 10); set("buy.0.if.0.not", false);
@@ -2676,7 +2678,7 @@
       const orOk = O.length >= H.length && orText.includes("  |  on break-up of ") && orText.includes("last trade lost");
       activeInds.splice(activeInds.indexOf(q), 1); renderChips();
       const gone = indSpec(d, 0, 10) === null && ruleText(d).includes("(removed)") && !indRequests(0, 10).some(x => x.d === d) && ed.querySelector(".rtext").classList.contains("rbad");
-      ok = opened && equal && hotOk && notOk && orOk && gone && hotText.includes("\u2265 1.6");
+      ok = opened && unchosen && plainSpec.endsWith("b~xnext_open/resting") && equal && hotOk && notOk && orOk && gone && hotText.includes("\u2265 1.6");
       note = "opens as the plain turn with its editor=" + opened + " | VOO: " + A.length + " trades = the swing turn chip's " + B.length + " with their numbers: " + equal + " | ratio >= 1.6: " + H.length + " trades, every one entered after a close with the ratio that high and every refused one not: " + hotOk + " | NOT: " + Nn.length + " trades, none of them after such a close: " + notOk + " | an OR line: " + O.length + " trades, the text says it: " + orOk + " | a removed chip ends the request and the editor says unfinished: " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }

@@ -1233,7 +1233,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             q = parse_qs(urlparse(self.path).query)
             g = lambda k: (q.get(k) or [""])[0]
             try:
-                self._reply(json.dumps(_exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))).encode(), code=200)
+                if g("rule"):                                  # THE STRATEGY CHIP (2026-10-03): its facts come from the rule itself - a swings source on the closes, a side with a line of conditions alone
+                    import rules as _rl, rule_strategy as _rs
+                    end_, re_, rx_ = _rs.facts(_rl.decode(g("rule")))
+                    body_ = _exe.panel(end_, g("entry"), g("exit"), False, "", rest_entry=re_, rest_exit=rx_)
+                else:
+                    body_ = _exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))
+                self._reply(json.dumps(body_).encode(), code=200)
+            except ValueError as e:                        # a rule the language refuses: said, the editor shows it
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return

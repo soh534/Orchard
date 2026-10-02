@@ -77,16 +77,21 @@ class Execution:
     stop: str = None                                              # a trailing stop's form; None for any other stop, or none
     unclear: str = None                                           # None where no minute can be unclear
 
-    def check(self, trail, end_input=False):
+    def check(self, trail, end_input=False, rest_entry=True, rest_exit=True):
         """Refuses a set of choices no strategy can be, given the strategy's own facts: `trail` - its stop trails; `end_input` - its swings
-        read a price known only when the candle ends (the closes or the VWAP). Every value from its list, one decision moment, IBKR's
-        trail only resting, an end input only at the next open, the stop's form exactly when the stop trails, the unclear minute exactly
-        when one can happen."""
+        read a price known only when the candle ends (the closes or the VWAP); `rest_entry` / `rest_exit` - its buys / its exits have a
+        level to rest at (the strategy chip: a line of conditions alone has none, 2026-10-03). Every value from its list, one decision
+        moment, IBKR's trail only resting, an end input only at the next open, resting only where there is a level, the stop's form
+        exactly when the stop trails, the unclear minute exactly when one can happen."""
         for what, v, allowed in (("entry", self.entry, ENTRIES), ("exit", self.exit, EXITS)):
             if v not in allowed:
                 raise ValueError("the %s is one of %s, got %r" % (what, ", ".join(allowed), v))
         if end_input and (self.entry != "next_open" or self.exit != "next_open"):
             raise ValueError("swings on the closes or the VWAP act only at the next open - their input is known only when the candle ends")
+        if not rest_entry and self.entry == "resting":
+            raise ValueError("a buy with no level cannot rest - a line of conditions alone is judged at a close: the entry is at the next open or at the close")
+        if not rest_exit and self.exit == "resting":
+            raise ValueError("an exit with no level cannot rest - a line of conditions alone is judged at a close: the exits are at the next open or at the close")
         if {self.entry, self.exit} >= {"next_open", "at_close"}:
             raise ValueError("a strategy decides at one moment: an entry or exit at the close is decided a minute before it, one at the next "
                              "open after it - they cannot be mixed")
@@ -149,22 +154,22 @@ def parse(tail):
     return Execution(parts[0], parts[1], stop, unclear)
 
 
-def panel(end_input, entry, exit, trail, form):
+def panel(end_input, entry, exit, trail, form, rest_entry=True, rest_exit=True):
     """The add row's choices for a swing strategy, given what is chosen so far ("" = not yet): the SAME rule check() enforces, said for the
     panel. Returns {"values": what each select holds after the rule (a value the others rule out is cleared, a fixed one set), "entry" /
     "exit": {"fixed": the only value or None, "offered": {value: True | False (greyed)}}, "form": None (no trailing stop: no select) or
     {"offered": ...}, "unclear": {"state": "choose" | "none" | "later", "text": the greyed select's words}, "decides": words or ""}.
-    `end_input`: the swings read the closes or the VWAP."""
+    `end_input`: the swings read the closes or the VWAP; `rest_entry` / `rest_exit`: the buys / the exits have a level to rest at."""
     fixed = "next_open" if end_input else None
 
-    def offered(other):
-        return {v: (fixed is None or v == fixed) and not ({v, other} >= {"next_open", "at_close"}) for v in ENTRIES}
+    def offered(other, can_rest):
+        return {v: (fixed is None or v == fixed) and not ({v, other} >= {"next_open", "at_close"}) and (can_rest or v != "resting") for v in ENTRIES}
 
     if fixed:
         entry = exit = fixed
-    if entry and not offered(exit)[entry]:
+    if entry and not offered(exit, rest_entry)[entry]:
         entry = ""
-    if exit and not offered(entry)[exit]:
+    if exit and not offered(entry, rest_exit)[exit]:
         exit = ""
     forms = {"trailing": exit in ("", "resting"), "replaced": True} if trail else None
     stop = (form if form and forms[form] else "") if trail else None
@@ -175,7 +180,7 @@ def panel(end_input, entry, exit, trail, form):
     else:
         unc = {"state": "none", "text": "unclear minute: cannot happen - " + why_clear(entry, exit)}
     return {"values": {"entry": entry, "exit": exit, "form": stop or ""},
-            "entry": {"fixed": fixed, "offered": offered(exit)}, "exit": {"fixed": fixed, "offered": offered(entry)},
+            "entry": {"fixed": fixed, "offered": offered(exit, rest_entry)}, "exit": {"fixed": fixed, "offered": offered(entry, rest_exit)},
             "form": None if not trail else {"offered": forms}, "unclear": unc,
             "decides": Execution(entry, exit).reads() if entry and exit else ""}
 
@@ -262,20 +267,25 @@ def _selftest():
     bad = []
     for end_input in (False, True):
         for trail in (False, True):
-            for e in ENTRIES:
-                for x in EXITS:
-                    for f in (STOPS if trail else ("",)):
-                        p = panel(end_input, e, x, trail, f)
-                        shown = p["values"] == {"entry": e, "exit": x, "form": f}
-                        for u in (None,) + UNCLEARS:
-                            total += 1
-                            says = shown and (p["unclear"]["state"] == "choose") == (u is not None)
-                            valid = refused(X(e, x, f or None, u), trail, end_input) is None
-                            agree += says == valid
-                            if says != valid:
-                                bad.append((end_input, trail, e, x, f, u, says, valid))
-    chk("THE PANEL AND THE CHECK ARE ONE RULE: over every set of choices (%d), the panel offers exactly the valid ones (%d agree)" % (total, agree),
-        agree == total and total == 2 * (3 * 3 * 1 + 3 * 3 * 2) * 3, str(bad[:4]))
+            for re_ in (True, False):
+                for rx_ in (True, False):
+                    for e in ENTRIES:
+                        for x in EXITS:
+                            for f in (STOPS if trail else ("",)):
+                                p = panel(end_input, e, x, trail, f, rest_entry=re_, rest_exit=rx_)
+                                shown = p["values"] == {"entry": e, "exit": x, "form": f}
+                                for u in (None,) + UNCLEARS:
+                                    total += 1
+                                    says = shown and (p["unclear"]["state"] == "choose") == (u is not None)
+                                    try:
+                                        X(e, x, f or None, u).check(trail, end_input, rest_entry=re_, rest_exit=rx_); valid = True
+                                    except ValueError:
+                                        valid = False
+                                    agree += says == valid
+                                    if says != valid:
+                                        bad.append((end_input, trail, re_, rx_, e, x, f, u, says, valid))
+    chk("THE PANEL AND THE CHECK ARE ONE RULE: over every set of choices (%d), the panel offers exactly the valid ones (%d agree) - a side with no level to rest at (the strategy chip's lines of conditions alone) included" % (total, agree),
+        agree == total and total == 4 * 2 * (3 * 3 * 1 + 3 * 3 * 2) * 3, str(bad[:4]))
     p1 = panel(True, "", "", True, "")
     p2 = panel(False, "next_open", "", False, "")
     p3 = panel(False, "next_open", "next_open", True, "trailing")
