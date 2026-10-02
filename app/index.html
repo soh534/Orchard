@@ -1137,7 +1137,7 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
       + ` · ${_c.trades} trades${_oneDay}</div>`
-    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "turnover days" + (STRATEGIES[$("strategy").value].cadence ? " · " + STRATEGIES[$("strategy").value].cadence : (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "")) + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`) + _xline;
+    : `<div id="stratCheck" class="muted" style="font-size:11px;margin-top:2px">${_c.trades + " " + (_basket ? "turnover days" + (STRATEGIES[$("strategy").value].cadence ? " · " + STRATEGIES[$("strategy").value].cadence : (STRATEGIES[$("strategy").value].reb ? " · rebalanced " + STRATEGIES[$("strategy").value].reb : "")) + (STRATEGIES[$("strategy").value].volTarget && document.getElementById("momVol") && document.getElementById("momVol").checked ? ", vol-targeted 12%" : "") : "trades" + _oneDay)}</div>`);
   const _notes = (bt.notes && bt.notes.length) ? `<div class="muted" style="font-size:11px;margin-top:1px;color:#ffb454">⚠ ${bt.notes.join(" · ")}</div>` : "";   // the server's exclusions, said out loud (a name without a share count cannot be ranked by cap)
   const _sk = $("strategy").value;
   let _line1;
