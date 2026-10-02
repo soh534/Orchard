@@ -4,5 +4,8 @@
    "source": "https://www.businesswire.com/news/home/20191211005655/en/TransEnterix-Announces-One-for-Thirteen-Reverse-Stock-Split-Common"},
   {"ticker": "ALTM", "first": "2020-07-01", "action": "join", "factor": 20,
    "what": "1-for-20 reverse split, effective 2020-06-30 17:30 ET; split-adjusted trading from the open of 2020-07-01; CUSIP change (Nasdaq ECA2020-119). Not in Polygon's split feed; Polygon's as-of record before it carries another company number.",
-   "source": "https://www.nasdaq.com/press-release/altus-midstream-announces-one-for-twenty-reverse-stock-split-2020-06-29"}
+   "source": "https://www.nasdaq.com/press-release/altus-midstream-announces-one-for-twenty-reverse-stock-split-2020-06-29"},
+  {"ticker": "CTVA", "first": "2026-10-01", "action": "join", "factor": 0.155512,
+   "what": "Spin-off of Vylor Inc. (VYLR, the seed business): one VYLR share per CTVA share to holders of record 2026-09-24, distributed before the open of 2026-10-01, VYLR trading regular-way from that day. Adjusted like a split: factor = the value CTVA kept = its close / (its close + VYLR's close) on 2026-10-01 = 12.57 / (12.57 + 68.26); volumes before are divided by it, so dollar volume is unchanged. Not in Polygon's split feed.",
+   "source": "https://www.sec.gov/Archives/edgar/data/0001755672/000119312526391369/d71834d8k.htm"}
 ]

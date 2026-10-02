@@ -45,6 +45,7 @@ CONTINUITY_KNOWN = {
     ("LUNR", "2023-02-16"): "de-SPAC low-float squeeze +251% (real)",
     ("LUNR", "2023-02-23"): "squeeze unwind -75% (real)",
     ("TVRD", "2025-10-13"): "single-name crash -84% (presumed real from chart context; re-adjudicate if TVRD ever looks wrong)",
+    ("MRNA", "2026-08-19"): "Moderna +177% on news (real: gapped open at 116.02 from a 62.96 close, volume 25-50x normal, the level held at 133-145 the next days)",
 }
 
 
