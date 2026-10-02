@@ -12,6 +12,7 @@ file:// page can't run Python.
 import http.server
 import json
 import os
+import socket
 import sys
 import time
 import webbrowser
@@ -2025,6 +2026,40 @@ def _selftest():
     verify_view = sees({"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(own)})
     chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
         live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
+    # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
+    import threading as _th, socket as _so
+    srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    srv4.daemon_threads = True
+    _th.Thread(target=srv4.serve_forever, daemon=True).start()
+    busy = [True]
+
+    def _hog():
+        x = 0
+        while busy[0]:
+            for i in range(200000):
+                x += i * i
+    for _ in range(3):
+        _th.Thread(target=_hog, daemon=True).start()
+    refused = []; done = []; go = _th.Event()
+
+    def _client():
+        go.wait()
+        try:
+            c = _so.create_connection(("127.0.0.1", srv4.server_address[1]), timeout=20)
+            c.sendall(b"GET /ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            done.append(c.recv(12)); c.close()
+        except ConnectionRefusedError:
+            refused.append(1)
+    cl = [_th.Thread(target=_client) for _ in range(40)]
+    for t in cl:
+        t.start()
+    go.set()
+    for t in cl:
+        t.join()
+    busy[0] = False
+    srv4.shutdown(); srv4.server_close()
+    chk("the listen queue: 40 new connections at once while the process is busy - none refused, every one answered (the default 5 refused 109 of 200)",
+        not refused and len(done) == 40 and all(d.startswith(b"HTTP/1.1 204") for d in done), str((len(refused), len(done), done[:1])))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -2050,6 +2085,12 @@ def main():
 
 
 class _Server(http.server.ThreadingHTTPServer):
+    # THE LISTEN QUEUE AT THE SYSTEM'S MAXIMUM (2026-10-03, the gate's intermittent "Failed to fetch"): Python's default is 5. While the
+    # process is busy (a 64-second backtest holding the interpreter) a burst of the browser's new connections overflowed it, and Windows
+    # REFUSES a connection beyond the queue at once - the browser said "Failed to fetch" in 39 ms, the server never saw the request
+    # (the wire log). Measured: 109 of 200 new connections refused at 5, none at 128.
+    request_queue_size = socket.SOMAXCONN
+
     def handle_error(self, request, client_address):
         # The belt behind do_GET/do_POST's guard: the browser's connection failing outside a
         # handler (the keep-alive read of the next request, the final flush) is the browser
