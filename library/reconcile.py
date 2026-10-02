@@ -78,6 +78,16 @@ def orders_diff(intent_rows, live, filled_qty, held):
     return {"extra": extra, "missing": missing, "drifted": drifted}
 
 
+def standing(orders, opened, filled):
+    """WHAT OF AN ORDERS RECORD STILL STANDS (2026-10-03, the order window at the reconcile's door): a next-open order (MOO) belongs to
+    the open its record names; once that open has passed (`opened`), one that did not fill is over - IBKR cancels an unfilled opening
+    order itself, and it is never handed over again for a later open - and the exits attached to it go with it; a filled one stands
+    (its exits live from the fill), as does every order resting at a level. `filled`: client id -> quantity filled."""
+    if not opened:
+        return list(orders)
+    return [od for od in orders if od["type"] != "MOO" or filled.get(od["coid"])]
+
+
 def positions_diff(mine, theirs):
     out = {}
     for tk in sorted(set(mine) | set(theirs)):

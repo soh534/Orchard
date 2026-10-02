@@ -140,9 +140,11 @@ def replay(name, capital, records):
         elif k == "done":
             st.last_t = r["t"]
         elif k == "orders":
-            pass
+            st.decided = r["from"] if st.decided is None or r["from"] > st.decided else st.decided   # THE DECIDED CLOSE (2026-10-03): written before the broker is asked, so a close decided and then halted counts
         elif k == "entryday":
             pass                                              # THE ENTRY DAY'S READING (2026-09-29): a buy filled at the open (its stop live that day) or at its level (the close judges) - a fact about orders, no effect on the state
+        elif k in ("differ", "agree"):
+            pass                                              # THE RECONCILE'S VIEW OF THE POSITIONS (2026-10-03): a first disagreement, and their agreeing again - facts the next round reads, no effect on the state
         elif k == "sync":
             pass                                              # THE RECONCILE'S DEEDS (2026-09-29): what was cancelled or re-placed at the broker to match the intent - a fact about orders, no effect on the state
         else:

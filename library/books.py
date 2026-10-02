@@ -95,6 +95,7 @@ class BookState:
     status: str = "running"                                   # running | paused | halted | removed
     reason: str = ""
     last_t: str | None = None                                 # the last exchange date the book completed
+    decided: str | None = None                                # the newest close the book's orders were decided from (an orders record's "from", 2026-10-03)
     capital: float = 0.0                                      # THE ALLOCATION IN FORCE (2026-09-28): the file's capital until a capital record moves it
 
 
@@ -305,6 +306,14 @@ class Late(Exception):
     """A DECISION PAST ITS WINDOW (2026-10-02, after a book's first decision went out after the open it was for): orders
     decided at an instant belong to the first session opening after it; once that session has opened they are not sent - none is
     placed, the set placed before is replaced by nothing, and the book decides again at the next close. Not a halt: the book runs on."""
+
+
+def open_for(decided, cal=None):
+    """THE SESSION A NEXT-OPEN ORDER BELONGS TO (2026-10-03): the first session whose open is after the instant the order was decided
+    (a cycle's close; a command's own moment) - written on every orders record ("for"), so the reconcile knows when the record's
+    next-open orders are over."""
+    cal = cal or _calendar()
+    return cal.dates[cal.first_open_after(decided)]
 
 
 def window(decided, at, cal=None):
