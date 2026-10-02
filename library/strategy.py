@@ -547,10 +547,14 @@ def prep_netflow(cfg, U):
 
 
 def _reader_spec(spec):
-    """True when a Signal-test spec is a swing READER (swing break / swing turn, any unit, any stop): its fills are its own."""
+    """True when a Signal-test spec is a STRATEGY the engine runs - a swing reader (swing break / swing turn, any unit, any stop) or
+    the strategy chip (2026-10-03): its fills are its own, the engine's, never the column priced again."""
+    spec = str(spec or "")
+    if spec.startswith("rule:"):
+        return True
     try:
         import readers as _rd
-        return _rd.is_name(str(spec or "").split(":")[0])
+        return _rd.is_name(spec.split(":")[0])
     except Exception:
         return False
 

@@ -14,6 +14,7 @@ Run: python engine_chart.py"""
 import sys
 from collections import OrderedDict
 
+import candle_strategy as CS
 import execution as E
 import position as _pos
 import readers as _rd
@@ -76,7 +77,7 @@ def describe(spec):
 
 
 def _engine_res(res):
-    if res in SS.PERIODS or SS.res_minutes(res):
+    if res in CS.PERIODS or CS.res_minutes(res):
         return res
     if isinstance(res, str) and res.endswith("h") and res[:-1].isdigit():
         return "%dm" % (60 * int(res[:-1]))
@@ -95,23 +96,23 @@ def _key_of_date(date, res):
     return XT.period(date, res) if res in ("1W", "1M") else date
 
 
-def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
-    """The strategy's run on the chart's candles, as of the visible end i1 (see the module head)."""
-    cal = cal or XT.Calendar.xnys()
+def _runs(ticker, key, runner, cands, res, i1, source, cal):
+    """THE RUN AS OF THE VISIBLE END, one per chart (see the module head): the strategy run by `runner(source cut at the last settled
+    candle's end, cal, engine res, since, end)` over the chart's settled candles, cached by `key`. Returns (runs, eres, nmin, hi) or None
+    when nothing has settled."""
     eres = _engine_res(res)
-    nmin = SS.res_minutes(eres)
-    q = _rd.parse(name)
+    nmin = CS.res_minutes(eres)
     N = len(cands)
     settled = [k for k in range(N) if not cands[k].get("forming")]
     if not settled:
-        return {"cols": {}, "marks": [], "vlines": [], "rects": [], "meta": {"engine": True}}
+        return None
     hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
     hi = min(hi, settled[-1])
     first = cands[0]
     since = XT.wall(int(first["t"] // 60000))[:10] if nmin else (first.get("dateStart") or first["date"])
     last_key = _key_of_bar(cands[settled[-1]], eres, nmin)
     src = source or TL.StoreSource()
-    ck = (ticker, name, tuple(ps), text(ex), eres, since, last_key, id(source) if source is not None else None)
+    ck = (ticker,) + tuple(key) + (eres, since, last_key, id(source) if source is not None else None)
     runs = _CACHE.get(ck)
     if runs is None:
         last = cands[settled[-1]]
@@ -123,12 +124,18 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
         else:
             end = last["date"]
             cut = cal.close(end)
-        runs = SS.run_swing(ticker, name, ps, TL.Truncated(src, cal, cut), cal, execution=ex, res=eres, start=since, end=end, since=since)
+        runs = runner(TL.Truncated(src, cal, cut), cal, eres, since, end)
         _CACHE[ck] = runs
         while len(_CACHE) > _CACHE_MAX:
             _CACHE.popitem(last=False)
     else:
         _CACHE.move_to_end(ck)
+    return runs, eres, nmin, hi
+
+
+def _draw(runs, cands, eres, nmin, hi, cal, ex):
+    """A run's fills and columns on the chart's bars: (pos, stop, wait - per bar, marks, rects, the fills tagged)."""
+    N = len(cands)
     bar_of = {}
     for k in range(hi + 1):
         bar_of[_key_of_bar(cands[k], eres, nmin)] = k
@@ -147,9 +154,9 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
                 continue
             if cols["pos"][j]:
                 pos[k] = cols["pos"][j]
-            if cols["stop"][j] is not None:
+            if cols.get("stop") and cols["stop"][j] is not None:
                 stopA[k] = cols["stop"][j]
-            if cols["wait"][j] is not None:
+            if cols.get("wait") and cols["wait"][j] is not None:
                 wait[k] = cols["wait"][j]
         for f in r["result"].fills:
             if nmin:
@@ -190,6 +197,23 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
             m["note"] = "an unclear minute: %s" % E.WORDS[("unclear", ex.unclear)].split(": ")[1]
         marks.append(m)
         j += 1
+    return pos, stopA, wait, marks, rects, tagged
+
+
+def _empty(meta):
+    return {"cols": {}, "marks": [], "vlines": [], "rects": [], "meta": meta}
+
+
+def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
+    """The swing strategy's run on the chart's candles, as of the visible end i1 (see the module head)."""
+    cal = cal or XT.Calendar.xnys()
+    q = _rd.parse(name)
+    got = _runs(ticker, (name, tuple(ps), text(ex)), lambda src, cal_, eres, since, end: SS.run_swing(ticker, name, ps, src, cal_, execution=ex, res=eres, start=since, end=end, since=since),
+                cands, res, i1, source, cal)
+    if got is None:
+        return _empty({"engine": True})
+    runs, eres, nmin, hi = got
+    pos, stopA, wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex)
     stg = runs[-1]["strategy"]
     halted = [r["result"].halted for r in runs if r["result"].halted]
     st_k = stg.k2 if stg.stop else None
@@ -213,6 +237,37 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
         meta["reentries"] = sum(1 for x in tagged if x[3] == "in" and x[5] == "re-entry")
     out_cols = {"sig": pos, "stop": stopA if stg.stop in SS.STOPS else None, "wait": wait if any(v is not None for v in wait) else None}   # no waiting entry, no column (the chart's own convention)
     return {"cols": {k: v for k, v in out_cols.items() if v is not None}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+
+
+def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None):
+    """THE STRATEGY CHIP'S RUN on the chart's candles (2026-10-03, library/rule_strategy.py), as of the visible end - drawn as a swing
+    strategy's is: the position at each close, a mark per fill, the trades."""
+    import json as _json
+    import rule_strategy as RS
+    cal = cal or XT.Calendar.xnys()
+    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, eres, since, end: RS.run_rule(ticker, rule, src, cal_, execution=ex, res=eres, start=since, end=end, since=since),
+                cands, res, i1, source, cal)
+    if got is None:
+        return _empty({"engine": True, "rule": True})
+    runs, eres, nmin, hi = got
+    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex)
+    halted = [r["result"].halted for r in runs if r["result"].halted]
+    meta = {"engine": True, "rule": True, "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
+            "trades": sum(1 for x in rects if x["why"] != "open"), "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted]}
+    return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+
+
+def split_rule(spec):
+    """'rule:<base64>b~xnext_open/resting' -> (the rule, its Execution checked against the rule's own facts). A strategy chip states its
+    execution beside the rule; one made before (no suffix) is not converted - it says to add it again."""
+    import rules as RL
+    import rule_strategy as RS
+    if SUFFIX not in spec:
+        raise ValueError("this strategy chip was made before strategy chips stated their entry and exits - remove it and add it again")
+    base, _, tail = spec.rpartition(SUFFIX)
+    rule = RL.decode(base)
+    end_input, rest_entry, rest_exit = RS.facts(rule)
+    return rule, E.parse(tail).check(trail=False, end_input=end_input, rest_entry=rest_entry, rest_exit=rest_exit)
 
 
 def _selftest():

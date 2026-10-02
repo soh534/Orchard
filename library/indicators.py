@@ -1305,14 +1305,23 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
         if spec_in.startswith("rule:"):
-            import rules as _rules
-            N_ = len(cands); hi_ = N_ - 1 if i1 is None else max(0, min(N_ - 1, int(i1)))
-            r = _rules.serve(_rules.decode(spec_in), cands[:hi_ + 1])
-            cols[spec_in + ":sig"] = list(r["pos"]) + [None] * (N_ - 1 - hi_)
-            rr = r["rects"]
-            if group is not None and rr:
-                rr = basket_rects(rr, cands, dq.member_closes(ds, group["tickers"], group["set"], group["floor"]))
-            marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], [], rr, r["meta"]
+            import engine_chart as _ec
+            import matcher as _mt
+            import timeline as _tl
+            try:
+                if group is not None or own:
+                    raise ValueError("a strategy trades a security: a group average or an own-moves lens has no orders an engine can fill")
+                rule_, ex_ = _ec.split_rule(spec_in)
+                r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
+            except (ValueError, _tl.NoData, _mt.Halt) as ex2:
+                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex2)}, [], [], []
+                continue
+            except Exception as ex2:                            # anything else (a minute fetch that failed): said on this chip, the other chips unharmed
+                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": "%s: %s" % (type(ex2).__name__, ex2)}, [], [], []
+                continue
+            for k, v in r["cols"].items():
+                cols[spec_in + ":" + k] = v
+            marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
             continue
         if RATIO_SEP in spec_in:
             sides = []
