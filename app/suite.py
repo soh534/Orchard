@@ -96,11 +96,10 @@ def polygon_key_from_live(log=print):
     environment (never logged) so the warm-up and the verify server inherit it; nothing to do when the environment already has it."""
     if os.environ.get("POLYGON_API_KEY") or (ROOT / ".env").exists():
         return
-    live = Path(os.environ.get("ORCHARD_LOCAL", "")).parent / ".env" if os.environ.get("ORCHARD_LOCAL") else None
-    if live and live.exists():
-        for ln in live.read_text(encoding="utf-8").splitlines():
-            if ln.startswith("POLYGON_API_KEY="):
-                os.environ["POLYGON_API_KEY"] = ln.split("=", 1)[1].strip(); log("polygon key: from the live checkout"); return
+    import polygon_fetch as pf
+    k = pf.key_in(Path(os.environ["ORCHARD_LOCAL"]).parent / ".env") if os.environ.get("ORCHARD_LOCAL") else None
+    if k:
+        os.environ["POLYGON_API_KEY"] = k; log("polygon key: from the live checkout"); return
     log("polygon key: none in the environment, no .env here or beside the live data - minute fetches will fail")
 
 

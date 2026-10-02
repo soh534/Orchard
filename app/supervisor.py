@@ -493,11 +493,10 @@ class Code:
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
                 if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
                     senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(wt / ".local" / "verify"))
-                    envf = self.live / ".env"                   # the live checkout's Polygon key handed to the worktree's instance (a worktree has no .env; the key is never logged)
-                    if envf.exists():
-                        for ln in envf.read_text(encoding="utf-8").splitlines():
-                            if ln.startswith("POLYGON_API_KEY="):
-                                senv["POLYGON_API_KEY"] = ln.split("=", 1)[1].strip()   # the live price data (the minute store is safe across processes), the worktree's own state
+                    import polygon_fetch as _pf                 # the live checkout's Polygon key handed to the worktree's instance (a worktree has no .env; the key is never logged)
+                    k_ = _pf.key_in(self.live / ".env")
+                    if k_:
+                        senv["POLYGON_API_KEY"] = k_               # the live price data (the minute store is safe across processes), the worktree's own state
                     cmds = cmds + [("suite", [PY, *GATE_SUITE.split()], senv, 1800)]
                 for k_, cmd in enumerate(cmds):
                     glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move

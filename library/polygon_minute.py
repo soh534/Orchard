@@ -25,26 +25,10 @@ from pathlib import Path
 
 import exchange_time as XT           # every exchange-time fact (2026-10-02): no converter of the store's own
 import minute_store as _mstore       # the minute store (minute_store.py: exact 64-bit cells)
+import polygon_fetch as pf                       # THE Polygon client and key (2026-10-03: this module's own copies, without the retry, removed)
 from paths import MINUTE as CACHE    # per-machine minute cache dir (holds the minute store: its blob + manifest)
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _key():
-    if os.environ.get("POLYGON_API_KEY"):                    # the process's own environment first (the gate's suite runs in a worktree that has no .env - the supervisor hands the key down)
-        return os.environ["POLYGON_API_KEY"].strip()
-    if not (ROOT / ".env").exists():
-        raise RuntimeError("no POLYGON_API_KEY in the environment and no .env at %s" % ROOT)
-    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
-        if line.startswith("POLYGON_API_KEY="):
-            return line.split("=", 1)[1].strip()
-    raise RuntimeError("POLYGON_API_KEY not in .env")
-
-
-def _get(url, key):
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})   # key stays out of the URL
-    with urllib.request.urlopen(req, timeout=90) as r:
-        return json.loads(r.read())
 
 
 def _month_bounds(y, m):
@@ -60,7 +44,7 @@ def _fetch_month(ticker, y, m, key):
            f"?adjusted=false&sort=asc&limit=50000")                    # RAW, as traded (2026-10-02): the candle layer applies the security's splits
     rows = []
     while url:
-        d = _get(url, key)
+        d = pf.get(url, key, timeout=90)
         rows += d.get("results", [])
         url = d.get("next_url")
     return rows
@@ -92,7 +76,7 @@ def month_bars(ticker, y, m, key=None):
         need = _settled_need(y, m)
         if need is None or int(seg_mt // 60) >= need:  # nothing settled in the month yet, or written after all it should hold (intra-session growth comes from /live)
             return _mstore.read_month(ticker, y, m)
-    return _fetch_shared(ticker, y, m, key or _key())
+    return _fetch_shared(ticker, y, m, key or pf.key())
 
 
 _INFLIGHT, _INFLIGHT_GUARD = {}, threading.Lock()   # (ticker, y, m) -> the Future of the one fetch in flight: whoever needs that month waits on IT, never on another request's other months (2026-09-26)
@@ -187,7 +171,7 @@ def _fetch_today(ticker, key):
            f"?adjusted=false&sort=asc&limit=50000")                    # RAW, as traded
     rows = []
     while url:
-        d = _get(url, key)
+        d = pf.get(url, key, timeout=90)
         rows += d.get("results", [])
         url = d.get("next_url")
     return rows
@@ -210,7 +194,7 @@ def today_rows(ticker, key=None):
     if ent and ent[1] == today and (now - ent[0]) < _TODAY_TTL:
         return ent[2]
     try:
-        rows = _fetch_today(ticker, key or _key())
+        rows = _fetch_today(ticker, key or pf.key())
     except Exception:
         rows = ent[2] if (ent and ent[1] == today) else []   # transient feed error: keep the last good rows, never fail the candle
     _TODAY_CACHE[ticker] = (now, today, rows)
@@ -227,7 +211,7 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     A window reaching today also gets today's not-yet-settled minutes (today_rows) — no flag, no
     mode: cached rows at/after the first today-row are dropped and today's appended (the one merge
     rule, formerly the browser's _mergeLive — at the minute source so every consumer inherits it)."""
-    key = key or _key()
+    key = key or pf.key()
     s, e = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
     months, y, m = [], s.year, s.month
     while (y, m) <= (e.year, e.month):

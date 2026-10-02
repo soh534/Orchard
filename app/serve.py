@@ -64,8 +64,8 @@ def _ensure_snapshot():
     with _snap_lock:
         if time.time() - _snap_cache["t"] > 55 or not _snap_cache["data"]:
             try:
-                key = pf._key()
-                d = pf._get("https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers", key)
+                key = pf.key()
+                d = pf.get("https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers", key)
                 rows = {}
                 for r in d.get("tickers", []) or []:
                     lt = r.get("lastTrade") or {}
@@ -1528,14 +1528,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 cached = json.loads(cf.read_text()) if cf.exists() else None
                 if not cached or cached.get("date") != today or "earnings" not in cached:
-                    key = pf._key()
+                    key = pf.key()
 
                     def _ipo_pages(url, cap=4):      # the calendar is PAGINATED — a single page misses dated listings (the SK-hynix bug: default order front-loads hundreds of undated SPAC pendings)
                         rows = []
                         for _ in range(cap):
                             if not url:
                                 break
-                            d = pf._get(url, key)
+                            d = pf.get(url, key)
                             rows.extend(d.get("results", []) or [])
                             url = d.get("next_url")
                         return rows
@@ -1557,7 +1557,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     divs = []
                     for tk in names:                 # one small call per name, once per day
                         try:
-                            dd = pf._get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}"
+                            dd = pf.get(f"https://api.polygon.io/v3/reference/dividends?ticker={tk.replace('-', '.')}"
                                          f"&ex_dividend_date.gte={today}&limit=2&sort=ex_dividend_date&order=asc", key)
                             for r in dd.get("results", []) or []:
                                 divs.append({"t": tk, "date": r.get("ex_dividend_date"), "amt": r.get("cash_amount"), "pay": r.get("pay_date")})

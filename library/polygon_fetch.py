@@ -16,18 +16,29 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _key():
-    if os.environ.get("POLYGON_API_KEY"):                    # the process's own environment first (the gate's suite runs in a worktree that has no .env - the supervisor hands the key down)
-        return os.environ["POLYGON_API_KEY"].strip()
-    if not (ROOT / ".env").exists():
-        raise RuntimeError("no POLYGON_API_KEY in the environment and no .env at %s" % ROOT)
-    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+def key_in(env_file):
+    """THE POLYGON KEY IN AN .env FILE (2026-10-03, one reader): its value, or None when the file or the line is not there."""
+    f = Path(env_file)
+    if not f.exists():
+        return None
+    for line in f.read_text(encoding="utf-8").splitlines():
         if line.startswith("POLYGON_API_KEY="):
             return line.split("=", 1)[1].strip()
-    raise RuntimeError("POLYGON_API_KEY not in .env")
+    return None
 
 
-def _get(url, key, timeout=60):
+def key():
+    """THE POLYGON KEY THIS PROCESS USES: its own environment first (the gate's suite runs in a worktree that has no .env - the
+    supervisor hands the key down), else the checkout's .env; neither = an error naming both."""
+    if os.environ.get("POLYGON_API_KEY"):
+        return os.environ["POLYGON_API_KEY"].strip()
+    k = key_in(ROOT / ".env")
+    if k is None:
+        raise RuntimeError("no POLYGON_API_KEY in the environment and none in %s" % (ROOT / ".env"))
+    return k
+
+
+def get(url, key, timeout=60):
     """One authenticated GET -> parsed JSON. A TRANSPORT failure (DNS lookup, connection reset, timeout — not an
     HTTP status) is retried once after a short pause: tens of thousands of fresh connections in a facts pass
     see the occasional resolver hiccup, and one blip must not abort a pass or strand a record."""
