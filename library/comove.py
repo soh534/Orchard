@@ -424,12 +424,10 @@ def _js_num(x):
     return float(js_tofixed(x, 2))
 
 
-def base_record(U, tk):
-    """The browser's INSTR[tk]: a member's survivorship-masked record, BENCH.SPY (o + px), RSP, or the RAW
-    /series record for any other dataset name (chart-only extras). None if the dataset lacks it."""
-    rec = U["INSTR"].get(tk)
-    if rec is not None:
-        return rec
+def base_record(tk):
+    """A name's own record: its FULL history (a security's own line is its whole series; universe membership
+    decides who enters a group computation, never one name's own moves - a member was read masked to its member days, any other
+    name whole). None if the dataset lacks it."""
     return E.raw_rec(tk)
 
 
@@ -536,7 +534,7 @@ def own_series(U, tk, kind, progress=None):
     hit = _OWN.get(key)
     if hit is not None:
         return hit
-    base = base_record(U, tk)
+    base = base_record(tk)
     if base is None or not base.get("px"):
         raise ValueError(f"{tk}: not in the dataset")
     if kind == "rspy":
@@ -570,7 +568,7 @@ def own_candles(tk, kind, res, start=None, end=None, progress=None, U=None):
     px = r.get("px")
     if px is None:
         return []
-    base = base_record(U, r["t"])
+    base = base_record(r["t"])
     return _c.closes_candles(U["dates"], [(i, v) for i, v in enumerate(px) if v is not None], res, start, end, vols=base.get("vol"))
 
 
@@ -815,6 +813,9 @@ def _selftest():
     for i in range(1, N):
         S5.append(S5[-1] * (1 + 2 * f1[i]))
     U5 = _rig_universe(names + ["S"], PX5 + [S5])
+    real_raw = E.raw_rec; raw_of = {}
+    E.raw_rec = lambda tk_: raw_of.get(tk_)                       # a name's own record is its full one (strategy.raw_rec): here the rig universe's, case by case
+    raw_of.update(U5["INSTR"])
     r5 = own_series(U5, "S", "rpair")
     lat = [z["t"] for z in r5["pair"]["latest"]]
     chk("÷pairwise of S: latest neighbourhood = exactly group 1 (8), sorted by corr desc, nAt = 8 on the last bar, 0 before bar 31",
@@ -825,6 +826,7 @@ def _selftest():
     # peers FLAT (all constant prices) -> correlations 0 -> no co-mover ever -> undefined (never a fabricated series)
     S = S5
     U6 = _rig_universe(names + ["S"], [[100.0] * N] * 24 + [S])
+    raw_of.clear(); raw_of.update(U6["INSTR"])
     r6 = own_series(U6, "S", "rpair")
     chk("flat peers: ÷pairwise undefined (none), not a fabricated path", r6.get("px") is None and "no co-mover" in r6.get("none", ""))
 
@@ -835,6 +837,7 @@ def _selftest():
     Xs = path(f1)
     Xh = path(f1 + (4 / 11) * f2)
     U7 = _rig_universe(["X", "XH"] + list(secn), [Xs, Xh] + Qs, sectors={"X": "Q", "XH": "Q", **secn}, spy=spy)
+    raw_of.clear(); raw_of.update(U7["INSTR"])
     r7 = own_series(U7, "X", "rspy")
     chk("÷SPY of a stock that IS SPY: flat at px[first] within 1e-12", all(abs(v / Xs[0] - 1) < 1e-12 for v in r7["px"] if v is not None) and r7["first"] == 0, str(r7.get("first")))
     wk = own_candles("X", "rspy", "1W", U=U7)
@@ -855,6 +858,7 @@ def _selftest():
     except ValueError:
         dead = True
     chk("the retired lenses (÷cluster on the old grid, ÷all) are refused by name - no old code", dead and OWN_KINDS == ("rspy", "rpair"))
+    E.raw_rec = real_raw
     # (7) the subsector map: a ticker in two groups is refused (the JS's SUBSEC_OF kept the LAST group silently)
     m = I.subsector_map({"a": ["X", "Y"], "b": ["Z"]})
     chk("subsector_map: unique tickers resolve to their group", m["X"][0] == "a" and m["Z"][0] == "b" and m["X"][1] == ["X", "Y"])
