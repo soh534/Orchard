@@ -68,19 +68,19 @@ class Polygon:
     """The real fetcher: four questions asked of Polygon. A fake with the same four methods drives the selftest."""
 
     def __init__(self, key=None):
-        self.key = key or pf._key()
+        self.key = key or pf.key()
 
     def _pages(self, url):
         rows = []
         while url:
-            d = pf._get(url, self.key)
+            d = pf.get(url, self.key)
             rows += d.get("results", []) or []
             url = d.get("next_url")
         return rows
 
     def grouped(self, date):
         """The whole US market for one session (grouped daily, RAW - as traded); [] if not posted."""
-        d = pf._get(f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=false", self.key)   # RAW, as traded (2026-09-22): the build adjusts, by identity
+        d = pf.get(f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=false", self.key)   # RAW, as traded (2026-09-22): the build adjusts, by identity
         return d.get("results", []) or []
 
     def splits(self, since):
@@ -95,7 +95,7 @@ class Polygon:
         import urllib.error
         poly = ticker.replace("-", ".")
         try:
-            r = pf._get(f"https://api.polygon.io/v3/reference/tickers/{poly}", self.key).get("results") or {}
+            r = pf.get(f"https://api.polygon.io/v3/reference/tickers/{poly}", self.key).get("results") or {}
         except urllib.error.HTTPError as e:
             if e.code != 404:                          # 404 = not a live listing (delisted, or a warrant/unit/preferred suffix the detail endpoint doesn't serve): ask the list view
                 raise
@@ -103,7 +103,7 @@ class Polygon:
         if r:
             return r, True
         try:
-            rs = pf._get(f"https://api.polygon.io/v3/reference/tickers?ticker={poly}&active=false&limit=1", self.key).get("results") or []
+            rs = pf.get(f"https://api.polygon.io/v3/reference/tickers?ticker={poly}&active=false&limit=1", self.key).get("results") or []
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
@@ -115,7 +115,7 @@ class Polygon:
         (composite_figi), the company number (cik), the name. {} = the source does not know the ticker on that date."""
         import urllib.error
         try:
-            return pf._get(f"https://api.polygon.io/v3/reference/tickers/{ticker.replace('-', '.')}?date={date}", self.key).get("results") or {}
+            return pf.get(f"https://api.polygon.io/v3/reference/tickers/{ticker.replace('-', '.')}?date={date}", self.key).get("results") or {}
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
