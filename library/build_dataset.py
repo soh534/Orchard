@@ -233,7 +233,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
                "shares": float(shares) if shares else None,                  # COMPANY-LEVEL, derived by dataset_meta.company_shares from the two stored counts
                "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None,
                "label": label, "labels": [[pc["ticker"], pc["from"], pc["to"]] for pc in R["pieces"]], "sec": (R.get("id") or {}).get("figi"),
-               "splits": sorted([first, float(factor)] for pc in R["pieces"] for first, factor in list(pc.get("rebase") or []) + list(pc.get("factors") or []) if factor != 1.0),   # THE SECURITY'S SPLITS (2026-10-02): every bar dated before `first` x factor (volume / factor) - the rule record_rows applies, read by candles.minutes for the raw minute store   # the label it carries last, the labels it carried and when, the security's id
+               "splits": [[first, float(factor)] for first, factor in R["splits"] if factor != 1.0],   # THE SECURITY'S SPLITS (2026-10-02), each once (identity.assign_splits): every bar dated before `first` x factor (volume / factor) - the rule record_rows applies, read by candles.minutes for the raw minute store   # the label it carries last, the labels it carried and when, the security's id
                "eps": dm._eps_ttm(t) if living else None, "earn": dm._earn_pos(t, dates) if living else [], "first": first, "last": last, "off": {}}
         win = np.ascontiguousarray(rows[first:last + 1])
         for k, fld in enumerate(FIELDS):
