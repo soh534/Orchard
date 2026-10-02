@@ -1,7 +1,9 @@
-"""minutes_raw.bin — the ONE binary store for 1-minute bars AS TRADED (2026-10-02: raw, like the day store - every split is applied
-by the candle layer from the security's record, so a stored cell never depends on the day it was fetched). The earlier minutes.bin held
-Polygon's adjustment as of each fetch: nothing reads it; it is removed by hand once no process on the machine still runs the code that
-did (a running server must never lose its cache under it).
+"""minutes_exact.bin — the ONE binary store for 1-minute bars AS TRADED, EXACTLY AS POLYGON SENDS THEM (2026-10-02: raw, like the day
+store - every split is applied by the candle layer from the security's record, so a stored cell never depends on the day it was fetched;
+exact - every cell a 64-bit integer of millionths, which holds every price and volume Polygon sends (up to six decimals: sub-penny
+VWAPs, fractional shares) without rounding and without a ceiling). The earlier minutes.bin held Polygon's adjustment as of each fetch,
+rounded to 0.001: nothing reads it; it is removed by hand once no process on the machine still runs the code that did (a running server
+must never lose its cache under it).
 
 Same encoding family as viz/dataset.bin: scaled-int(32/64) columns in an append-only blob, plus a
 sidecar JSON manifest indexing each (ticker, month) segment. Replaces the old per-ticker-month JSON
@@ -16,9 +18,9 @@ manifest atomically. A crash between the two leaves unindexed tail bytes (harmle
 month is simply re-fetched). Blob appends are serialized by a process-global lock (the server is
 threaded); the single worker process means no cross-process contention.
 
-Prices o/h/l/c/vw are int32 x1000 (0.001 resolution, same as dataset.bin); volume is int64 x100 (raw
-minute shares can be large and fractional — int64 avoids overflow, x100 keeps 2dp); timestamps are
-int64 epoch-ms (Polygon's own `t`). A missing value is the type's NULL sentinel.
+Every column is int64: prices o/h/l/c/vw and the volume v (shares, fractional ones included) are x 1,000,000; timestamps are
+epoch-ms (Polygon's own `t`). A missing value is NULL (the cell's own minimum). The manifest states its cells and scales; a
+manifest in any other format is refused, never read with this one's arithmetic.
 """
 
 import json
@@ -29,15 +31,18 @@ import numpy as np
 
 from paths import MINUTE as _DIR
 
-BIN = _DIR / "minutes_raw.bin"
-MAN = _DIR / "minutes_raw_manifest.json"
+BIN = _DIR / "minutes_exact.bin"
+MAN = _DIR / "minutes_exact_manifest.json"
 
 FIELDS = ["t", "o", "h", "l", "c", "vw", "v"]          # close is "c" here (minute rows), not dataset.bin's "px"
-DT = {"t": "<i8", "o": "<i4", "h": "<i4", "l": "<i4", "c": "<i4", "vw": "<i4", "v": "<i8"}
-SC = {"o": 1000, "h": 1000, "l": 1000, "c": 1000, "vw": 1000, "v": 100}   # t is not scaled
-NULL32 = -2147483648
-NULL64 = -9223372036854775808
-_NULL = {f: (NULL64 if DT[f] == "<i8" else NULL32) for f in FIELDS}
+CELL = "<i8"
+SC = {"o": 1_000_000, "h": 1_000_000, "l": 1_000_000, "c": 1_000_000, "vw": 1_000_000, "v": 1_000_000}   # t is not scaled
+NULL = -9223372036854775808
+_FORMAT = {"cell": CELL, "scales": SC}
+
+
+class StoreFormat(Exception):
+    """The manifest on disk describes another format: its cells are not read with this one's arithmetic."""
 
 _WLOCK = threading.RLock()
 
@@ -93,11 +98,14 @@ def _load_man():
     with _WLOCK:
         if not MAN.exists():
             if _man is None:
-                _man = {"segments": {}}
+                _man = dict(_FORMAT, segments={})
             return _man
         mt = MAN.stat().st_mtime
         if _man is None or _man_mtime != mt:
-            _man = json.loads(MAN.read_text())
+            man = json.loads(MAN.read_text())
+            if {k: man.get(k) for k in _FORMAT} != _FORMAT:
+                raise StoreFormat(f"{MAN} states cells {man.get('cell')} scales {man.get('scales')}, not this store's {_FORMAT}")
+            _man = man
             _man_mtime = mt
         return _man
 
@@ -112,15 +120,17 @@ def _write_man(man):
 
 
 def _encode_col(field, rows):
-    dtype = np.int64 if DT[field] == "<i8" else np.int32
     n = len(rows)
     if field == "t":
         return np.fromiter((int(r["t"]) for r in rows), dtype=np.int64, count=n)
-    sc, null = SC[field], _NULL[field]
     vals = np.fromiter(((np.nan if r.get(field) is None else r[field]) for r in rows),
                        dtype=np.float64, count=n)                 # None -> NaN, vectorized scale+round below
-    scaled = np.round(vals * sc)
-    return np.where(np.isnan(scaled), null, scaled).astype(dtype)
+    scaled = np.round(vals * SC[field])
+    big = ~np.isnan(scaled) & (np.abs(scaled) >= 9.2e18)
+    if big.any():
+        i = int(np.flatnonzero(big)[0])
+        raise ValueError(f"minute {rows[i].get('t')} {field}={vals[i]} does not fit the store's cell")
+    return np.where(np.isnan(scaled), NULL, scaled).astype(np.int64)
 
 
 def has_segment(ticker, y, m):
@@ -146,16 +156,14 @@ def read_month(ticker, y, m):
     cols = {}
     for f in FIELDS:
         boff, cnt = seg["off"][f]
-        cols[f] = np.frombuffer(blob, dtype=DT[f], count=cnt, offset=boff - seg["start"])
+        cols[f] = np.frombuffer(blob, dtype=CELL, count=cnt, offset=boff - seg["start"])
     n = seg["n"]
     out = []
     for i in range(n):
         bar = {"t": int(cols["t"][i])}
-        for f in ("o", "h", "l", "c", "vw"):
+        for f in ("o", "h", "l", "c", "vw", "v"):
             iv = int(cols[f][i])
-            bar[f] = None if iv == NULL32 else iv / SC[f]
-        vv = int(cols["v"][i])
-        bar["v"] = None if vv == NULL64 else vv / SC["v"]
+            bar[f] = None if iv == NULL else iv / SC[f]
         out.append(bar)
     return out
 
@@ -184,3 +192,40 @@ def write_month(ticker, y, m, rows, mtime):
         man["segments"][_seg_key(ticker, y, m)] = {"n": n, "off": off, "start": start,
                                                     "nbytes": cur - start, "mtime": mtime}
         _write_man(man)
+
+
+if __name__ == "__main__":   # rigged round trip in a scratch folder: Polygon's numbers come back exactly, nothing has a ceiling
+    import sys
+    import tempfile
+    from pathlib import Path
+    fails = []
+    with tempfile.TemporaryDirectory() as td:
+        BIN, MAN = Path(td) / "minutes_exact.bin", Path(td) / "minutes_exact_manifest.json"
+        _man = None
+        a = [{"t": 1759325400000, "o": 0.0076, "h": 0.0081, "l": 0.0062, "c": 0.0076, "vw": 0.005826, "v": 163469978.086955},   # sub-penny, six decimals, fractional shares
+             {"t": 1759325460000, "o": 752654.88, "h": 822549600.0, "l": 744500.215, "c": 751745.0, "vw": 748398.3087, "v": 0.5},  # past the old 32-bit ceiling
+             {"t": 1759325520000, "o": None, "h": None, "l": None, "c": 10.0, "vw": None, "v": None}]
+        b = [{"t": 1761917400000, "o": 1.25, "h": 1.5, "l": 1.0, "c": 1.375, "vw": 1.3333, "v": 931542.582047}]
+        write_month("AAA", 2025, 10, a, 1.0)
+        write_month("AAA", 2025, 11, b, 2.0)
+        write_month("BBB", 2025, 10, [], 3.0)
+        if read_month("AAA", 2025, 10) != a or read_month("AAA", 2025, 11) != b or read_month("BBB", 2025, 10) != []:
+            fails.append(f"round trip not exact: {read_month('AAA', 2025, 10)}")
+        if read_month("CCC", 2025, 10) is not None:
+            fails.append("an absent month read as present")
+        try:
+            write_month("DDD", 2025, 10, [{"t": 1, "o": 1e13, "h": 1.0, "l": 1.0, "c": 1.0, "vw": 1.0, "v": 1.0}], 4.0)
+            fails.append("a value past the cell was stored")
+        except ValueError:
+            pass
+        if has_segment("DDD", 2025, 10):
+            fails.append("a refused month was indexed")
+        MAN.write_text(json.dumps({"cell": "<i4", "scales": {"o": 1000}, "segments": {}}))
+        _man = None
+        try:
+            read_month("AAA", 2025, 10)
+            fails.append("a manifest in another format was read")
+        except StoreFormat:
+            pass
+    print("minute_store selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
+    sys.exit(1 if fails else 0)

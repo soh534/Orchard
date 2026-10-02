@@ -9,7 +9,7 @@ computeVwapDollarProfile / computeFlowLedger — the parity targets.
 
 The contract: `src` = WHAT to compute, `gran` = OUT OF WHAT (the bars beneath the visible candles i0..i1):
   gran `minute`  = the raw 1-minute bars under those candles (intraday: the minutes of the visible buckets;
-                   daily family: the minutes of the visible sessions — minutes.bin, cold months fetched)
+                   daily family: the minutes of the visible sessions — the minute store, cold months fetched)
   gran `session` = the daily sessions under those candles (1D: the candles themselves; W/M: the sessions of
                    those buckets; intraday: the sessions of the visible days)
   src `vol`   volume-at-price (+ buy/sell split from the tick rule; the client's profileDelta flag decides

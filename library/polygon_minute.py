@@ -24,8 +24,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, Future
 from pathlib import Path
 
 import exchange_time as XT           # every exchange-time fact (2026-10-02): no converter of the store's own
-import minute_store as _mstore       # minutes.bin: the binary minute store (same encoding as dataset.bin)
-from paths import MINUTE as CACHE    # per-machine minute cache dir (holds minutes.bin + manifest)
+import minute_store as _mstore       # the minute store (minute_store.py: exact 64-bit cells)
+from paths import MINUTE as CACHE    # per-machine minute cache dir (holds the minute store: its blob + manifest)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -80,7 +80,7 @@ def month_bars(ticker, y, m, key=None):
     "Exists" != "complete" — the same rule the announcement bus applies to the per-ticker
     stores and the freshness chip applies to itself.
 
-    Storage is the binary minutes.bin (minute_store), same encoding as dataset.bin — the per-ticker-
+    Storage is the minute store (minute_store.py, exact 64-bit cells) — the per-ticker-
     month JSON cache is retired. Only the STORAGE changed; the complete-by-write-time freshness RULE
     is byte-for-byte the same (a segment is trusted only if it was WRITTEN after the last close it
     must contain), reading the segment's stored write-epoch instead of a file's st_mtime."""
@@ -179,7 +179,7 @@ _TODAY_TTL = 30.0   # s — clients re-ask ~60s; a 30s server cache stays fresh 
 
 def _fetch_today(ticker, key):
     """Today's (ET) 1-minute bars from Polygon (15-min delayed). Deliberately NOT written to
-    minutes.bin — the immutable store holds only settled sessions; today's rows are re-fetched
+    the minute store — the immutable store holds only settled sessions; today's rows are re-fetched
     (briefly cached) until the month segment's write-time rule settles them."""
     today = XT.today()
     poly = ticker.replace("-", ".")
@@ -194,7 +194,7 @@ def _fetch_today(ticker, key):
 
 
 def today_rows(ticker, key=None):
-    """Today's minutes — the tail of the minute source that minutes.bin can't hold yet. NOT a mode:
+    """Today's minutes — the tail of the minute source that the minute store can't hold yet. NOT a mode:
     bars_range overlays these whenever the asked window reaches today, so every consumer (intraday
     candles, session flow, later the server-side intraday indicators) simply sees all the bars that
     exist. The only clock-awareness is fetch economy: outside the hours when new bars can arrive

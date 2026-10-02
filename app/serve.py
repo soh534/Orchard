@@ -942,7 +942,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
         # THE candle service: OHLCV+vw at ANY resolution, from the ONE binary source (dataset.bin daily,
-        # unmasked full history; minutes.bin intraday) via one bucketer. The browser asks for a res and
+        # unmasked full history; the minute store intraday) via one bucketer. The browser asks for a res and
         # renders what it gets, aggregating nothing — this collapses the four client render forks.
         # /candles?ticker=AAPL&res=1D|1W|1M|1m|5m|15m|1h|2h|4h&start=YYYY-MM-DD&end=YYYY-MM-DD&eth=0|1|collapse
         # (the per-candle off-exchange split is an INDICATOR now — /indicators&ind=offex:20b — not a candle flag)
@@ -1723,7 +1723,7 @@ READ_GRACE = 15.0   # s a pending reload waits for in-flight READS to drain befo
 def _writes_in_flight():
     """Work a reload must NEVER cut: file writes — a refresh (data files), a saved-list POST, a
     minute-cache append (a per-ticker minute lock is held exactly while /candles, /cmfflow or
-    /derive?name=offexrows may be writing minutes.bin). Reads are not here: a GET that is computing or
+    /derive?name=offexrows may be writing the minute store). Reads are not here: a GET that is computing or
     streaming is idempotent — the browser simply asks again — so reads only DELAY a reload
     (READ_GRACE), never veto it. The old gate waited for `active == 0`, i.e. for reads too, and a
     continuously-polled slow endpoint (the Portfolio dock's /portfolio against IBKR's gateway in
