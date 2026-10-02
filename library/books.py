@@ -58,6 +58,7 @@ class Order:
     floor: float | None = None
     children: list = field(default_factory=list)
     coid: str = ""
+    mark: float | None = None                                 # the close a next-open order was decided at (2026-10-03): its trail child sits under it at IBKR until the fill is known
 
 
 @dataclass
@@ -393,8 +394,11 @@ def ibkr_rows(od, fill=None):
         rows.append({"coid": od["coid"], "side": od["side"], "type": "STP", "level": round(float(lvl), 2), "qty": int(od["qty"]), "tif": "GTC", "parent": None, "why": od.get("why", "")})
     for k, ch in enumerate(od.get("children") or []):
         cl = None
-        if ch.get("type") == "TRAIL" and lvl is not None and ch.get("pct") is not None:
-            cl = float(fill if fill is not None else lvl) * (1 - float(ch["pct"]))   # under the fill once it is known (2026-09-29: AMAT bought 506.32 on a gap over 479.98 - the study's stop 498.32, not 472.40)
+        if ch.get("type") == "TRAIL" and ch.get("pct") is not None:
+            base = fill if fill is not None else (lvl if lvl is not None else od.get("mark"))   # A NEXT-OPEN BUY'S TRAIL GOES WITH IT (2026-10-03): under the close it was decided at until its fill is known, then moved under the fill
+            if base is None:
+                raise ValueError("%s: a next-open order's trail child needs the close it was decided at (mark)" % od["coid"])
+            cl = float(base) * (1 - float(ch["pct"]))   # under the fill once it is known (2026-09-29: AMAT bought 506.32 on a gap over 479.98 - the study's stop 498.32, not 472.40)
             if ch.get("floor") is not None:
                 cl = max(cl, float(ch["floor"]))
         elif ch.get("type") == "STP" and ch.get("level") is not None:
@@ -410,14 +414,14 @@ def ibkr_rows(od, fill=None):
 def matcher_order(od):
     """WHAT RESTS AT IBKR, AS THE MATCHER'S ORDER (2026-10-02, the mirror on the matcher): the parent and children ibkr_rows sends - a
     market-on-open (MKT OPG), a market order (MKT DAY), any other parent a stop at its level to the cent; a trail child a stop under the
-    parent's fill by its distance, never below its floor (only when the parent has a level, as ibkr_rows); a stop child at its level, or
+    parent's fill by its distance, never below its floor (a next-open parent's too, 2026-10-03); a stop child at its level, or
     at its floor when it has only a distance; any other child nothing. `od` an order dict as the ledger holds it (to_dict)."""
     import matcher as M
     typ = od.get("type"); lvl = od.get("level")
     kids = []
     for ch in od.get("children") or []:
         why = ch.get("why", "")
-        if ch.get("type") == "TRAIL" and lvl is not None and ch.get("pct") is not None:
+        if ch.get("type") == "TRAIL" and ch.get("pct") is not None:
             kids.append(M.Child("SELL", "STP", pct=float(ch["pct"]), floor=(float(ch["floor"]) if ch.get("floor") is not None else None), why=why))
         elif ch.get("type") == "STP" and ch.get("level") is not None:
             kids.append(M.Child("SELL", "STP", level=float(ch["level"]), why=why))
@@ -732,8 +736,17 @@ def _selftest():
         sent = sorted(r["level"] for r in ibkr_rows(od, fill=fill) if r["parent"] is not None)
         agree = agree and born == sent
         notes_m.append((od["coid"], fill, born, sent))
-    chk("the mirror holds what IBKR holds: for each shape, the children the matcher births at the fill sit where ibkr_rows sends IBKR's (a trail under the fill, above its floor; a stop at its level or its floor; a market-on-open's trail child sent to neither)",
-        agree and notes_m[2][2] == [] and notes_m[0][2] == [95.0, 99.47], str(notes_m))
+    chk("the mirror holds what IBKR holds: for each shape, the children the matcher births at the fill sit where ibkr_rows sends IBKR's (a trail under the fill, above its floor; a stop at its level or its floor; a market-on-open's trail child under its fill too - 2026-10-03; was: a market-on-open's trail child sent to neither)",
+        agree and notes_m[2][2] == [99.47] and notes_m[0][2] == [95.0, 99.47], str(notes_m))
+    moo = dict(shapes[2], mark=100.0)
+    before = [(r["type"], r["level"], r["parent"]) for r in ibkr_rows(moo)]
+    after = [(r["type"], r["level"], r["parent"]) for r in ibkr_rows(moo, fill=101.5)]
+    try:
+        ibkr_rows(dict(shapes[2], mark=None)); unmarked = None
+    except ValueError as ex:
+        unmarked = str(ex)
+    chk("a next-open buy's trail goes to IBKR with it: under the close it was decided at (100 x 0.98 = 98.00) until the fill, then under the fill (101.5 x 0.98 = 99.47); without that close it is refused, never guessed",
+        before == [("MKT", None, None), ("STP", 98.0, "c3")] and after == [("MKT", None, None), ("STP", 99.47, "c3")] and unmarked and "mark" in unmarked, str((before, after, unmarked)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
