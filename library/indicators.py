@@ -339,7 +339,7 @@ class RVWAP:
         v, c = bar.get("v"), bar.get("c")
         if v is None or c is None or v <= 0:
             return (self.sd / self.sw) if self.sw > 0 else None
-        p = bar.get("vw") if bar.get("vw") is not None else c
+        p = _c.vwap_of(bar.get("vw"), v, "the VWAP line")
         self.sw += v; self.sd += p * v
         return self.sd / self.sw
 
@@ -381,7 +381,7 @@ class DVOL:
     def step(self, bar):
         v = bar.get("v")
         if v is not None:
-            px = bar.get("vw") if bar.get("vw") is not None else bar.get("c")
+            px = _c.vwap_of(bar.get("vw"), v, "$ volume")
             if px is not None:
                 d = v * px; self.q.append(d); self.sm += d
         while len(self.q) > self.n:
@@ -502,7 +502,7 @@ class EFFORT:
     def step(self, bar):
         v = bar.get("v")
         if self.dollar and v is not None:
-            p = bar.get("vw") if bar.get("vw") is not None else bar.get("c")
+            p = _c.vwap_of(bar.get("vw"), v, "dollar volume")
             v = v * p if p is not None else None
         if v is None:
             return None
@@ -528,7 +528,7 @@ class EFFPCT:
     def step(self, bar):
         v = bar.get("v")
         if self.dollar and v is not None:
-            p = bar.get("vw") if bar.get("vw") is not None else bar.get("c")
+            p = _c.vwap_of(bar.get("vw"), v, "dollar volume")
             v = v * p if p is not None else None
         if v is None:
             return None
@@ -718,7 +718,10 @@ class IMPACT:
             base = pc
         if base is None or base <= 0:
             return {"impact": None, "depth": None}
-        dv = (vw if vw is not None else c) * v
+        p = _c.vwap_of(vw, v, "impact")
+        if p is None:
+            return {"impact": None, "depth": None}
+        dv = p * v
         if dv <= 0:
             return {"impact": None, "depth": None}
         imp = (c / base - 1) / dv
@@ -917,7 +920,7 @@ class VWEMA:
         o = VWEMA.__new__(VWEMA); o.k, o.num, o.den = self.k, self.num, self.den; return o
 
     def step(self, bar):
-        c = bar.get("c"); p = bar.get("vw") if bar.get("vw") is not None else c
+        p = _c.vwap_of(bar.get("vw"), bar.get("v"), "the VWAP EMA")
         if p is None:
             return (self.num / self.den) if (self.num is not None and self.den and self.den > 0) else None
         v = bar.get("v"); v = v if (v is not None and v > 0) else 0.0
@@ -939,7 +942,7 @@ class NVWAP:
         o = NVWAP(); o.sd, o.sw = self.sd, self.sw; return o
 
     def step(self, bar):
-        v = bar.get("v"); c = bar.get("c"); p = bar.get("vw") if bar.get("vw") is not None else c
+        v = bar.get("v"); p = _c.vwap_of(bar.get("vw"), v, "the volume-weighted VWAP")
         if v is not None and v > 0 and p is not None:
             dv = p * v; self.sd += p * dv; self.sw += dv
         return (self.sd / self.sw) if self.sw > 0 else None
@@ -1501,16 +1504,21 @@ def _selftest():
     same_ = lambda got, want: all((g is None and w is None) or (g is not None and w is not None and abs(g - 100.0 * w) < 1e-9) for g, w in zip(got, want))
     chk("range %: the chip is the x ATR unit's own arithmetic with the window a parameter - equal to _sw.trail_atr_pct bar for bar at 21 and at 63, on a tape with a missing bar and a closes-only bar; in percent",
         same_(_run("rangepct:21b", rtape), _sw.trail_atr_pct(rH, rL, rC, win=21)) and same_(_run("rangepct:63b", rtape), _sw.trail_atr_pct(rH, rL, rC, win=63)) and _run("rangepct:21b", rtape)[3] is None and _run("rangepct:21b", rtape)[4] is not None)
-    # $ VOLUME: the mean of v x vwap over the window in $M; a bar with no volume is skipped (the value carries), a bar without a vwap uses its close; None until five are in
+    # $ VOLUME: the mean of v x vwap over the window in $M; a bar with no volume is skipped (the value carries); a traded bar without a vwap is refused (the close never stands in); None until five are in
     dtape = [{"c": 10.0 + i, "v": 1000.0 * (i + 1), "vw": 10.0 + i + 0.5} for i in range(30)]
-    dtape[7] = {"c": 17.0, "v": None, "vw": 17.5}; dtape[12] = {"c": 22.0, "v": 13000.0}
-    dv_ = [((b["v"] * (b["vw"] if b.get("vw") is not None else b["c"])) if b.get("v") is not None else None) for b in dtape]
+    dtape[7] = {"c": 17.0, "v": None, "vw": 17.5}; dtape[12] = {"c": 22.0, "v": None}
+    dv_ = [(b["v"] * b["vw"]) if b.get("v") is not None else None for b in dtape]
+    try:
+        _run("dvol:5b", dtape[:12] + [{"c": 22.0, "v": 13000.0}]); refusedV = None
+    except ValueError as ex:
+        refusedV = str(ex)
+    chk("a traded bar without a VWAP is refused, never priced at its close", refusedV is not None and "VWAP" in refusedV, refusedV)
     def dwant(i, n):
         vals = [x for x in dv_[:i + 1] if x is not None][-n:]
         return (sum(vals) / len(vals)) if len(vals) >= 5 else None
     got_d = _run("dvol:5b", dtape); want_d = [dwant(i, 5) for i in range(30)]
-    chk("$ volume: the mean of the last n bars' volume (millions of shares) x vwap = $M - a bar with no volume is skipped (the value carries), a bar without a vwap uses its close (bar 12: 13,000 x 22), None until five are in",
-        all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w)))) for g, w in zip(got_d, want_d)) and got_d[3] is None and got_d[4] is not None and got_d[7] == got_d[6] and abs(got_d[12] * 5 - (9000 * 18.5 + 10000 * 19.5 + 11000 * 20.5 + 12000 * 21.5 + 13000 * 22.0)) < 1e-6,
+    chk("$ volume: the mean of the last n bars' volume (millions of shares) x vwap = $M - a bar with no volume is skipped (the value carries: bars 7 and 12), None until five are in",
+        all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w)))) for g, w in zip(got_d, want_d)) and got_d[3] is None and got_d[4] is not None and got_d[7] == got_d[6] and got_d[12] == got_d[11],
         str([None if g is None else round(g, 6) for g in got_d[:14]]))
     chk("wiggle: the chip is the x wiggle unit - equal to _sw.wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
         same_(_run("wiggle:b", rtape), _sw.wiggle_pct(rH, rL, rC)) and _run("wiggle:b", rtape)[18] is None and _run("wiggle:b", rtape)[20] is not None and _run("wiggle:b", rtape)[77] == _run("wiggle:b", rtape)[76])
