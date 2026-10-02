@@ -309,7 +309,7 @@ def _minutes_under(ticker, res, cands, i0, i1, eth, progress=None):
     im = _c.INTRA_IM[res]; collapse = (eth == "collapse")
     keys = {c["key"] for c in cands[i0:i1 + 1]}
     rows = _c.minutes(ticker, _day_of(cands[i0]), _day_of(cands[i1]), rth=rth, progress=progress)
-    return _cols([r for r in rows if _c._intra_key(r["t"], im, collapse) in keys])
+    return _cols([r for r in rows if _c.minute_key(int(r["t"] // 60000), im, collapse) in keys])
 
 
 def _daily(ticker, group, ds, eth):

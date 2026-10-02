@@ -28,6 +28,7 @@ import bisect
 import copy as _copy
 import sys
 
+import candles as _c
 import execution as E
 import matcher as M
 import position as _pos
@@ -182,7 +183,7 @@ class Swing(S.Strategy):
 
     def _new_candles(self, door):
         if not self.nmin:
-            return [dict(c, t=self._cal.open(c["date"]), t_end=self._cal.close(c.get("last", c["date"]))) for c in self._feed.new()
+            return [dict(c, t=self._cal.open(c.get("dateStart", c["date"])), t_end=self._cal.close(c["date"])) for c in self._feed.new()
                     if self.since is None or c["date"] >= self.since]
         now, out = door.now(), []
         today = self._today(now)
@@ -226,15 +227,18 @@ class Swing(S.Strategy):
             rows = mins
             t0 = self._cal.open(today)
             t_close = self._cal.close(today)
-        if not rows:
+        so_far = _c.Running()
+        for r in rows:
+            so_far.add(r)
+        cs = so_far.candle()                              # THE ONE REDUCER: the candle so far
+        if cs is None:
             raise TL.NoData("%s %s: no prices yet in the candle at its decision" % (self.name, XT.wall(now)))
-        o, h, l, c = rows[0]["o"], max(r["h"] for r in rows), min(r["l"] for r in rows), rows[-1]["c"]
         if self.res in ("1W", "1M"):
             prior = [d for d in door.candles(self.name, "1D") if XT.period(d["date"], self.res) == XT.period(today, self.res) and d["date"] < today]
             if prior:
-                o, h, l = prior[0]["o"], max([h] + [d["h"] for d in prior]), min([l] + [d["l"] for d in prior])
+                cs = _c.period_candles(prior + [dict(cs, date=today)], self.res)[-1]   # THE ONE PERIOD ASSEMBLER: the week or month so far
                 t0 = self._cal.open(prior[0]["date"])
-        return {"date": today, "t": t0, "t_end": now, "t_close": t_close, "o": o, "h": h, "l": l, "c": c}
+        return {"date": today, "t": t0, "t_end": now, "t_close": t_close, "o": cs["o"], "h": cs["h"], "l": cs["l"], "c": cs["c"], "v": cs["v"], "vw": cs["vw"]}
 
     # ---- the decision
     def decide(self, door, book, state):
@@ -249,7 +253,7 @@ class Swing(S.Strategy):
         bar = None
         for c in self._new_candles(door):
             bar = self._step(c)
-            self._bars.append({"i": bar["i"], "date": bar["date"], "t": c["t"], "t_end": c["t_end"], "last": c.get("last")})
+            self._bars.append({"i": bar["i"], "date": bar["date"], "start": c.get("dateStart", c.get("date")), "t": c["t"], "t_end": c["t_end"]})
             while k < len(fills) and self._in(fills[k], self._bars[-1]):
                 self._fill(st, fills[k], bar["i"])
                 k += 1
@@ -278,7 +282,7 @@ class Swing(S.Strategy):
     def _in(self, f, b):
         if self.nmin:
             return b["t"] <= f["t"] < b["t_end"] or (f["t"] == b["t_end"] and b["t_end"] == self._cal.close(b["date"]))
-        return b["date"] <= f["session"] <= (b["last"] or b["date"])
+        return b["start"] <= f["session"] <= b["date"]
 
     def _fill(self, st, f, i):
         """One fill, in time order: an entry or an exit, as the strategy books it; `i` = the candle it belongs to."""
