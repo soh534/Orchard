@@ -53,6 +53,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
+import fileio
 import paths
 
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
@@ -92,11 +93,7 @@ def kept_read(path, empty, log):
 
 def kept_write(path, obj):
     """The kept fact written whole (a temp file replaced), so a restart never reads half of it."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj), encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.write_json(path, obj)
 
 
 def logs_dir():
@@ -845,11 +842,7 @@ class Supervisor:
         with self.lock:
             self.status = st
         try:
-            d = sup_dir()
-            d.mkdir(parents=True, exist_ok=True)
-            tmp = d / "status.json.tmp"
-            tmp.write_text(json.dumps(st), encoding="utf-8")
-            os.replace(tmp, d / "status.json")
+            fileio.write_json(sup_dir() / "status.json", st)
         except Exception:
             pass
         return st

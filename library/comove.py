@@ -27,6 +27,7 @@ dataset can never read a stale vintage), the structure per (dataset, window) on 
 per (dataset, ticker, lens) in memory.
 """
 
+import fileio
 import base64
 import hashlib
 import json
@@ -1317,9 +1318,7 @@ def _world_tree_build(U, wa, wb, key):
         _sweep_dead(time.time())                    # housekeeping before the first new file lands (once per process per day)
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = fpath.with_suffix(".tmp")
-            tmp.write_text(json.dumps(out), encoding="utf-8")
-            os.replace(tmp, fpath)
+            fileio.write_json(fpath, out)
         except Exception:
             pass
     if len(_WTREE) >= 4:
@@ -1448,9 +1447,7 @@ def _chain_save(U, L):
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
-        tmp = fpath.with_suffix(".tmp")
-        tmp.write_text(json.dumps(_CHAIN_ALIAS.get(key) or {}), encoding="utf-8")
-        os.replace(tmp, fpath)
+        fileio.write_json(fpath, _CHAIN_ALIAS.get(key) or {})
     except Exception:
         pass
 
@@ -1619,9 +1616,7 @@ def cluster_names(U, wa, wb, prev_wb=None):
     if DISK_CACHE:
         try:
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = fpath.with_suffix(".tmp")
-            tmp.write_text(json.dumps(out), encoding="utf-8")
-            os.replace(tmp, fpath)
+            fileio.write_json(fpath, out)
         except Exception:
             pass
     _NAMES[key] = out

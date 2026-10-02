@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fileio
 from brokers.base import Broker, NotAcceptedYet
 from brokers import session as S
 from books import Fill, Order
@@ -159,9 +160,7 @@ class Ibkr(Broker):
         return self._client
 
     def _save(self):
-        self.store.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.store.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.mem, indent=1, sort_keys=True), encoding="utf-8"); os.replace(tmp, self.store)
+        fileio.write_json(self.store, self.mem, indent=1, sort_keys=True)
 
     def conid(self, ticker):
         """IBKR's contract id for a US-listed stock or ETF, asked once and kept."""

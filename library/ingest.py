@@ -25,6 +25,7 @@ a data problem — the report carries errors — but a fetcher that keeps failin
 `ORCHARD_LOCAL` relocates the store (paths.py); `fetch=` injects a fake fetcher (the selftest below).
 """
 
+import fileio
 import datetime as dt
 import json
 import os
@@ -142,13 +143,6 @@ def _read_json(p, default):
         return default
 
 
-def _write_json(p, obj):
-    p = Path(p)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj), encoding="utf-8")
-    os.replace(tmp, p)
-
-
 def calendar(through=None):
     """The sessions the store holds: the exchange's (exchange_time), from START through `through` (the last session closed by default)."""
     end = str(through or latest_expected_session())
@@ -210,7 +204,7 @@ def _tickers_index(root, fresh=()):
             except FileNotFoundError:
                 pass
     idx = {"sessions": len(present), "through": present[-1] if present else None, "tickers": sorted(tk)}
-    _write_json(root / "tickers.json", idx)
+    fileio.write_json(root / "tickers.json", idx)
     return idx["tickers"]
 
 
@@ -245,14 +239,12 @@ def ensure_members_mirror(root=None):
             continue
         sha = hashlib.sha1(f.read_bytes()).hexdigest()
         if meta.get(fn) != sha or not (dst / fn).exists():
-            tmp = dst / (fn + ".tmp")
-            shutil.copyfile(f, tmp)
-            os.replace(tmp, dst / fn)
+            fileio.write_bytes(dst / fn, f.read_bytes())
             meta[fn] = sha
             changed = True
     if changed:
         meta["mirrored"] = dt.datetime.now().isoformat(timespec="seconds")
-        _write_json(dst / "meta.json", meta)
+        fileio.write_json(dst / "meta.json", meta)
     return changed
 
 
@@ -452,7 +444,7 @@ def _sync(progress, root, fetch, now, target, ref_root):
                     errs += 1
                     rep["errors"].append(f"resettle {futs[f]}: {str(e)[:120]}")
         if not errs:
-            _write_json(root / "settle.json", {"last": now.isoformat(timespec="seconds"), "window": RESETTLE_WINDOW})
+            fileio.write_json(root / "settle.json", {"last": now.isoformat(timespec="seconds"), "window": RESETTLE_WINDOW})
 
     # 4. THE SPLIT FEED: every split the market executed since START, a plain fact the build applies by identity (the store is raw).
     if not rep["aborted"]:
@@ -553,9 +545,9 @@ def _sync_split_feed(fetch, root, now):
     for lst in rows.values():
         lst.sort()
     if new or not led.get("rows"):                                # THE FACT FILE MOVES ONLY WHEN THE FACT CHANGES: its mtime rebuilds the dataset (refresh.dataset_stale); the hourly check is bookkeeping beside it
-        _write_json(f, {"cursor": now.date().isoformat(), "checked": now.isoformat(timespec="seconds"), "rows": rows})
+        fileio.write_json(f, {"cursor": now.date().isoformat(), "checked": now.isoformat(timespec="seconds"), "rows": rows})
     else:
-        _write_json(root / "splits_checked.json", {"checked": now.isoformat(timespec="seconds"), "cursor": now.date().isoformat()})
+        fileio.write_json(root / "splits_checked.json", {"checked": now.isoformat(timespec="seconds"), "cursor": now.date().isoformat()})
     return new
 
 

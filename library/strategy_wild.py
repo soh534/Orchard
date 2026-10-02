@@ -19,6 +19,7 @@ identical universe, with Math.pow tabled to the browser's CRT pow — rsC, every
 and buyF of all seven keys agree bit for bit.
 """
 
+import fileio
 import hashlib
 import math
 import os
@@ -264,7 +265,7 @@ def core(U, progress=None):
             CACHE_DIR.mkdir(parents=True, exist_ok=True)
             tmp = fpath.with_suffix(".tmp.npz")
             np.savez(tmp, **{k: c[k] for k in _NPZ_KEYS})
-            os.replace(tmp, fpath)                            # atomic: a reader never sees a half-written core
+            fileio.replace(tmp, fpath)                        # atomic: a reader never sees a half-written core
             _prune_core_cache()
     _MEMO.clear(); _MEMO[key] = c
     return c

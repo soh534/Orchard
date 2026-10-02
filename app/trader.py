@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 
+import fileio
 import books as B
 import exchange_time as XT
 import ledger as L
@@ -62,9 +63,7 @@ def mark_round(phase, t, words):
     try:
         d = paths.STATE / "state"; d.mkdir(parents=True, exist_ok=True)
         body = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "pid": os.getpid(), "code": (head() or "?")[:7], "phase": phase, "t": t, "books": words or {}}
-        tmp = d / "round.json.tmp"
-        tmp.write_text(json.dumps(body), encoding="utf-8")
-        os.replace(tmp, d / "round.json")
+        fileio.write_json(d / "round.json", body)
     except Exception as ex:
         say("round marker not written: %s: %s" % (type(ex).__name__, str(ex)[:120]))
 

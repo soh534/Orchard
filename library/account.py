@@ -14,6 +14,7 @@ person asks); the trader executes the new ones at the start of every round and r
 acted on once (matched by count, as the books' commands are). Nothing here decides anything about a strategy: it is the hand
 that puts the account where a person said it must be, and writes down what it did.
 """
+import fileio
 import json
 import os
 import sys
@@ -155,12 +156,7 @@ def repair_order(broker, books_root, root, book, day, log=print):
     d = Path(books_root) / book; p = d / "ledger.jsonl"
     bak = d / ("ledger.jsonl.bak-%s" % time.strftime("%Y%m%d-%H%M%S"))
     bak.write_bytes(p.read_bytes())
-    tmp = d / "ledger.jsonl.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        for r in recs:
-            f.write(json.dumps(r, sort_keys=True) + "\n")
-        f.flush(); os.fsync(f.fileno())
-    os.replace(str(tmp), str(p))
+    fileio.write_text(p, "".join(json.dumps(r, sort_keys=True) + "\n" for r in recs))
     snap = d / "state.json"
     if snap.exists():
         snap.unlink()
