@@ -558,7 +558,6 @@
     <div class="bktrow"><span class="bklbl">strategy</span><select id="strategy"></select></div>
     <div class="bktrow" id="lookbackRow"><span class="bklbl">lookback</span><select id="stratWindow"><option value="1">1 day</option><option value="5">1 week</option><option value="21" selected>1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252">1 year</option></select></div>
     <div class="bktrow" id="momRow" style="visibility:hidden" title="basket controls. 12-1 momentum: rank by the lookback return ending 1 month ago, top N equal-weight, monthly. EMA trend: rank by normalized slow-EMA slope (slow=lookback, fast=1/3, slope gate ~13%/yr, no entries >3 vol-units above trend), top N inverse-vol-weighted, weekly. Vol-target scales total exposure toward 12% annualized (long-only, capped at 1×)."><span class="bklbl">basket</span><select id="momN"><option value="10">top 10</option><option value="20" selected>top 20</option><option value="50">top 50</option><option value="100">top 100</option></select><label class="bkfix" style="margin-left:8px"><input type="checkbox" id="momVol" checked> vol-target 12%</label></div>
-    <div class="bktrow" id="exitRow" title="exit layer on top of the strategy (single-name strategies only). Stop-loss fills INTRADAY at the stop price — or at the open if it gapped through (gaps are not protected). Time stop: not profitable after N days -> exit next open. Cooldown: days before the same stopped name may be re-bought."><span class="bklbl">exits</span><select id="exitStop"><option value="">no stop</option><option value="f7">stop 7%</option><option value="f8">stop 8%</option><option value="f10">stop 10%</option><option value="a2">ATR×2</option><option value="a3">ATR×3</option><option value="t10">trail 10%</option><option value="t15">trail 15%</option></select><select id="exitTime"><option value="">no time</option><option value="10">10d flat</option><option value="21">21d flat</option></select><select id="exitCool"><option value="0">cool 0</option><option value="3">cool 3</option><option value="5" selected>cool 5</option><option value="10">cool 10</option></select></div>
     <div class="bktrow"><span class="bklbl">start</span><input type="range" id="bktStart" min="0" value="0"><input type="date" id="bktStartDate" class="bkdate"></div>
     <div class="bktrow"><span class="bklbl">end</span><input type="range" id="bktEnd" min="0" value="0"><input type="date" id="bktEndDate" class="bkdate"></div>
     <label class="bkfix"><input type="checkbox" id="fixPeriod"> fix period</label>
@@ -1074,7 +1073,7 @@ function fmt(metricKey, v) {
 }
 
 // --- STRATEGY ENGINE: ON THE SERVER (viz/strategy.py + strategy_wild.py). The browser names a strategy config
-// (/backtest?strategy&W&a&b&momN&momVol&exitStop&exitTime&exitCool[&ticker&spec&col&exec&i0&i1&own]) and DRAWS the
+// (/backtest?strategy&W&a&b&momN&momVol[&ticker&spec&col&exec&i0&i1&own]) and DRAWS the
 // returned bt (held / equity / legs / adds / fills / drawdowns) + the ledger reconstructed from the legs + the
 // self-audit; it computes nothing. The registry's labels / flags / warm-ups arrive from /strategies at boot.
 const CASH = "$CASH";
@@ -1082,11 +1081,11 @@ const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252]
 function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N (a knob the server reads from the request)
 let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
-  (sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex, i0, i1, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol + "&exitStop=" + encodeURIComponent(xs) + "&exitTime=" + xt + "&exitCool=" + xc
+  (sk, W, a, b, momN, momVol, tk, spec, col, ex, i0, i1, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol
     + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); },
-  { progress: true, slot: (sk, W, a, b, momN, momVol, xs, xt, xc, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
+  { progress: true, slot: (sk, W, a, b, momN, momVol, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 let _btHeldLegs = null;                             // the strategy's trades as last landed for the chart: {sk, tk, sig, legs, adds} - held while the next window's run is on its way (2026-09-21)
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
@@ -1108,7 +1107,7 @@ function signalCfg() {                              // the Signal test's subject
 }
 function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
   const sc = sk === "signal" ? signalCfg() : null;
-  return [sk, W, a, b, MOM_N(), $("momVol").checked ? 1 : 0, $("exitStop").value, +$("exitTime").value || 0, +$("exitCool").value || 0,
+  return [sk, W, a, b, MOM_N(), $("momVol").checked ? 1 : 0,
           sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null, sc ? sc.own : null, sc ? sc.side : ""];
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
@@ -1134,9 +1133,6 @@ function updateHUD(E, i) {                        // E = the served backtest {bt
   const _churny = _c.trades > 0 && (_c.oneDay / _c.trades) > 0.15;
   const _ok = _c.viol === 0 && !_churny;
   const _oneDay = _c.oneDay ? ` · ${_churny ? "⚠ " : ""}${_c.oneDay} one-day` : ``;
-  const _x = bt.exit;                          // exit-layer stats: stops taken, time-outs, whipsaws (re-bought higher within ~1mo)
-  const _xline = _x ? `<div class="muted" style="font-size:11px;margin-top:1px">⛔ ${_x.stops} stop${_x.stops === 1 ? "" : "s"}${_x.time ? ` · ${_x.time} time-out${_x.time === 1 ? "" : "s"}` : ""}${_x.whip ? ` · <span style="color:#ffb454">${_x.whip} whipsaw</span>` : ""}</div>` : "";
-  for (const _id of ["exitStop", "exitTime", "exitCool"]) { $(_id).disabled = !!_basket; }   // exits are single-name only (per-name basket stops = later)
   const _badge = (_c.has
     ? `<div id="stratCheck" style="font-size:11px;margin-top:2px;color:${_ok ? "#13c08a" : "#ffb454"}">`
       + (_c.viol === 0 ? `✓ ${_c.heldDays} held days match ${_name}` : `✗ ${_c.viol}/${_c.heldDays} off-signal (${_name})`)
@@ -4149,7 +4145,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "exitStop", "exitTime", "exitCool", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "stratType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
@@ -5910,7 +5906,6 @@ function render() {
   const isBasket = stratActive && STRATEGIES[sk].basket;
   $("momRow").style.visibility = (isBasket && STRATEGIES[sk].knobN) ? "" : "hidden";   // basket-size select only for the strategies that READ it (none today: the panel keeps the Signal test and Net-flow follow) — the frozen composites take no knobs (row space kept: no jitter)
   const _mvl = $("momVol").parentElement; if (_mvl) { _mvl.style.visibility = (STRATEGIES[sk] && STRATEGIES[sk].volTarget) ? "" : "hidden"; }   // the vol-target checkbox belongs to its OWNER alone
-  $("exitRow").style.visibility = (stratActive && !isBasket) ? "" : "hidden";
   if (!stratActive && sk !== "none") { $("strategy").value = "none"; }   // a saved pick the registry no longer knows -> the honest empty state   // the exit layer applies to single-name strategies only (the engine already ignores it for baskets — now the UI says so too)
 
   // EACH WINDOW OWNS ITS SLIDER (2026-08-20): [a,bEnd] is the PANEL's window — it does not bound the map's
@@ -6743,7 +6738,7 @@ function render() {
 
 // --- controls ---
 // (the treemap slider is the MAP's cursor only — it must never move the chart; a List/tile click is
-["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol", "exitStop", "exitTime", "exitCool"]
+["slider", "tileWindow", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "strategy", "showPrice", "stratWindow", "momN", "momVol"]
   .forEach(id => $(id).addEventListener("input", render));
 $("cmColorWin").addEventListener("input", () => { const v2 = $("cmColorWin").value; if (v2 !== "freeze") { _cmColorWinBefore = v2; } }, true);   // remember the last non-freeze window (capture phase: before the render)
 for (const cid of ["cmStep", "cmUniverse", "cmLayout", "cmNode", "cmMacro"]) { $(cid).addEventListener("input", () => { drawComoveView(); queueSave(); }); }
