@@ -266,11 +266,9 @@ def cycle(book, t, broker, bars_of, root, at, names_of=None, log=say, others=Non
     theirs = {tk: q for tk, q in theirs.items() if q}
     if st.status == "halted":
         return "halted already"                                  # A HALTED BOOK'S CLOSE IS ASKED EVERY ROUND UNTIL IT IS RESUMED (2026-10-03, no memory between rounds): its fills settled, nothing else - its halt was recorded and said once
-    if mine != theirs:
-        L.append(root, book.name, {"t": t, "kind": "halt", "reason": "positions disagree: ledger %s, broker %s" % (mine, theirs)})
-        L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
-        log("[%s %s] HALT: positions disagree: ledger %s, broker %s" % (book.name, t, mine, theirs))
-        return "halted"
+    if mine != theirs:                                            # ONE RULE FOR THE POSITIONS (2026-10-03): the cycle never decides on positions the broker does not show - the close waits
+        log("[%s %s] positions differ: ledger %s, broker %s - the close waits; the reconcile's rule decides (the view's lag allowed, halted the second round)" % (book.name, t, mine, theirs))
+        return "positions differ - waiting"
     # 3. pick
     if st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
         names = B.universe(book, t, names_of or picks.names_of)   # a rule list's names as of t, walk-forward (library/picks.py)
@@ -1049,7 +1047,8 @@ def _selftest():
             L.append(root8, "dr", rec)
     L.append(root8, "dr", {"t": "2026-09-25", "kind": "done"})
     r7b = cycle(bd, "2026-09-28", _Acct(), bars6, root8, _at("2026-09-28"), log=lambda m: None, others={})
-    chk("the reconcile subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees and halts", r7 != "halted" and r7b == "halted", (r7, r7b))
+    chk("the cycle subtracts the other books' holdings on the account: 400 at the account less 300 elsewhere = this book's 100 (ok); with nothing else claimed it disagrees - the close waits, nothing written (the reconcile's rule decides)",
+        r7 != "halted" and r7b == "positions differ - waiting" and not [r for r in L.read(root8, "dr") if r["t"] == "2026-09-28"], (r7, r7b))
     # THE CAPITAL COMMAND ACTS THE ROUND IT ARRIVES (2026-09-29): the record, the resting entry re-sized, the held name's resize owed at the next open, the exits at the cover
     root9 = Path(tempfile.mkdtemp(prefix="orchard-capital-"))
     bc = B.validate({"name": "cp", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["Y", "Z"]}, "slots": 2, "capital": 10000, "mode": "sim"})
@@ -1447,18 +1446,21 @@ def _selftest():
         lastN["t"] == tn and lastN["from"] == td and lastN["for"] == B.open_for(XT.et(tn, "14:36")) and lastN["for"] > tn, str({k: lastN.get(k) for k in ("t", "from", "for", "at")}))
     wN2 = cycle(book, tn, make_broker(book, {}, rootN, bars_of=bars_of, mins_of=_no_minutes), bars_of, rootN, _at(tn), log=quiet)
     chk("...and the resume's session's own close is cycled as ever (its orders record written)", wN2 != "halted" and any(r["kind"] == "orders" and r["from"] == tn for r in L.read(rootN, "t1")), wN2)
-    # A CLOSE HALTED BEFORE IT WAS DECIDED (positions disagree), asked every round while halted, resumed in the next session
+    # A CLOSE HALTED BEFORE IT WAS DECIDED (the risk stage's veto, before the orders record), asked every round while halted, resumed in the next session
     rootQ = tempfile.mkdtemp(prefix="orchard-trader-q-"); brokersQ = {}
     for t in [b["date"] for b in tape[40:by_date[td]]]:
         cycle(book, t, make_broker(book, brokersQ, rootQ, bars_of=bars_of, mins_of=_no_minutes), bars_of, rootQ, _at(t), log=quiet)
+    _risk = B.risk
 
-    class _Stray:
-        def __init__(self, inner): self.inner = inner
-        def __getattr__(self, k): return getattr(self.inner, k)
-        def positions(self): return dict(self.inner.positions(), ZZZ=(5, 1.0))
-    wQ = [cycle(book, td, _Stray(brokersQ[book.name]), bars_of, rootQ, _at(td), log=quiet) for _ in range(3)]
+    def _veto(*a_, **k_):
+        raise B.Halt("a rigged veto: the orders contradict the state")
+    try:
+        B.risk = _veto
+        wQ = [cycle(book, td, make_broker(book, brokersQ, rootQ, bars_of=bars_of, mins_of=_no_minutes), bars_of, rootQ, _at(td), log=quiet) for _ in range(3)]
+    finally:
+        B.risk = _risk
     haltsQ = [r for r in L.read(rootQ, "t1") if r["kind"] == "halt"]
-    chk("a close halted before it was decided (the positions disagree), asked three rounds while halted: halted each time, the halt recorded once, no orders from that close",
+    chk("a close halted before it was decided (the risk stage's veto), asked three rounds while halted: halted, then halted already - the halt recorded once, no orders from that close",
         wQ == ["halted", "halted already", "halted already"] and len(haltsQ) == 1 and not any(r["kind"] == "orders" and r["from"] == td for r in L.read(rootQ, "t1")), str((wQ, len(haltsQ))))
     (Path(rootQ) / "t1" / "commands.jsonl").write_text(json.dumps({"cmd": "resume"}) + "\n", encoding="utf-8")
     act_commands([book], brokersQ, rootQ, tn, XT.stamp(XT.moment(XT.et(tn, "11:00"))), log=quiet, bars_of=bars_of, newest_of=lambda b: td)
