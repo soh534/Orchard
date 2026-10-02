@@ -195,6 +195,17 @@ def now():
     return dt.datetime.now(ET)
 
 
+def moment(i):
+    """An instant (a whole minute since the epoch) as an exchange-time datetime."""
+    return (EPOCH + dt.timedelta(minutes=i)).astimezone(ET)
+
+
+def stamp(d):
+    """An aware datetime as the exchange-time stamp IBKR stamps its executions with - YYYYMMDD-HH:MM:SS - the one form the ledger
+    records a moment in (a fill's `at`, an orders record's `at`)."""
+    return d.astimezone(ET).strftime("%Y%m%d-%H:%M:%S")
+
+
 def today():
     """Today's date in exchange time (ISO) - a calendar date, not a session: on a holiday or a weekend it is that day."""
     return now().date().isoformat()
@@ -241,6 +252,9 @@ def _selftest():
     chk("a week's and a month's key: 2024-01-05 is ISO 2024 week 1, 2024-12-30 is ISO 2025 week 1; the month key is YYYY-MM",
         period("2024-01-05", "1W") == "2024-W01" and period("2024-12-30", "1W") == "2025-W01" and period("2024-12-30", "1M") == "2024-12")
     chk("today and now are exchange time", now().tzinfo is ET and today() == now().date().isoformat())
+    chk("a moment as the ledger stamps it: the close of 2026-03-06 is 20260306-16:00:00 (EST), of 2026-03-09 20260309-16:00:00 (EDT); a Polygon minute the same form",
+        stamp(moment(cal.close("2026-03-06"))) == "20260306-16:00:00" and stamp(moment(cal.close("2026-03-09"))) == "20260309-16:00:00" and stamp(a2) == "20260309-10:00:00"
+        and moment(et("2025-11-28", "12:50")).strftime("%H:%M") == "12:50")
     chk("the monthly options expiration: the third Friday (2026-01-16), or the session before it when the Friday is a holiday (2025-04-18 Good Friday -> 2025-04-17)",
         monthly_expiration(2026, 1, cal) == "2026-01-16" and monthly_expiration(2025, 4, cal) == "2025-04-17" and monthly_expiration(2024, 3, cal) == "2024-03-15",
         str((monthly_expiration(2026, 1, cal), monthly_expiration(2025, 4, cal), monthly_expiration(2024, 3, cal))))

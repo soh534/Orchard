@@ -2,8 +2,9 @@
 """THE LEDGER (the Books foundation, 2026-09-24): one append-only JSON-lines file per book, the only thing that crosses a process
 line. Every record carries the exchange date it belongs to and a kind:
 
-  orders  {"t", "kind": "orders", "from": the close it was computed at, "orders": [...]}   written BEFORE the day exists
-  fill    {"t", "kind": "fill", "ticker", "side", "price", "qty", "why", "coid", "fee"}    what the broker reported
+  orders  {"t", "kind": "orders", "from": the close it was computed at, "at": the moment it went to the broker (YYYYMMDD-HH:MM:SS
+          exchange time - a cycle's now, a command's now, a backfill's close; since 2026-10-02), "orders": [...]}   written BEFORE the day exists
+  fill    {"t", "kind": "fill", "ticker", "side", "price", "qty", "why", "coid", "fee", "at"}    what the broker reported
   fee     {"t", "kind": "fee", "exec", "coid", "ticker", "side", "qty", "price", "fee"}     a fill's commission learned after the fill was recorded (once per execution)
   capital {"t", "kind": "capital", "capital"}                                                the allocation set from the pane: the difference enters or leaves the cash; held names resize at the next open
   pick    {"t", "kind": "pick", "names": [...]}                                            the list in force from this close
