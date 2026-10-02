@@ -597,8 +597,63 @@ def _ec_words(rule):
     import engine_chart
     return engine_chart.describe(rule)
 
+class _ClientGone(Exception):
+    """The browser went away mid-request (a superseded fetch aborted, F5, a closed tab): the request is over and nobody is left to
+    reply to - the one failure a handler may swallow."""
+
+
+class _ClientIO:
+    """A handler's socket file with its failures named (2026-10-02): an error reading the request from, or writing the reply to,
+    THE BROWSER's connection is _ClientGone. Any other connection error - the server's own call to Polygon or to a compute child
+    dropping - is a failure of the server's work and stays one (it used to be swallowed as "the peer hung up": no reply, no trace)."""
+
+    def __init__(self, f):
+        self._f = f
+
+    def _call(self, name, *a):
+        try:
+            return getattr(self._f, name)(*a)
+        except ConnectionError as ex:
+            raise _ClientGone("%s: %s" % (type(ex).__name__, ex)) from ex
+
+    def write(self, b):
+        return self._call("write", b)
+
+    def flush(self):
+        return self._call("flush")
+
+    def read(self, *a):
+        return self._call("read", *a)
+
+    def readline(self, *a):
+        return self._call("readline", *a)
+
+    def __getattr__(self, k):
+        return getattr(self._f, k)
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"   # KEPT CONNECTIONS (2026-10-02): the browser reuses a few connections; under HTTP/1.0 it opened one per request (~2,350 a suite run) and Windows refuses some of Chrome's new connections (10055 / 10061) - the request on it was a "Failed to fetch"
+
+    def setup(self):
+        super().setup()
+        self.rfile, self.wfile = _ClientIO(self.rfile), _ClientIO(self.wfile)   # the browser's connection, its failures named _ClientGone
+        self._replied = False
+
+    def _failed(self, ex):
+        """A FAILURE OF THE SERVER'S OWN WORK IS NEVER SILENT (2026-10-02): an exception no endpoint answered - an outbound call's
+        connection error included - is written to the server's log with its traceback and answered 500 with its name; if the reply
+        had already begun, the connection is closed instead (a second reply would corrupt it)."""
+        import traceback
+        sys.stderr.write("%s %s %s FAILED\n%s" % (time.strftime("%Y-%m-%d %H:%M:%S"), self.command, self.path[:200], traceback.format_exc()))
+        sys.stderr.flush()
+        if self._replied:
+            self.close_connection = True
+            return
+        try:
+            self._reply(json.dumps({"error": "%s: %s" % (type(ex).__name__, str(ex)[:300])}).encode(), code=500)
+        except _ClientGone:
+            self.close_connection = True
 
     def _no_dataset(self, e):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
@@ -663,18 +718,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _hb_lock:
             _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
+            self._replied = False
             if self.path.startswith("/ping"):    # page heartbeat (see watchdog)
                 self.send_response(204)
                 self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
                 self.end_headers()
                 return
             self._get()
-        except ConnectionError:
-            # The peer hung up mid-request (a superseded fetch aborted, F5, tab closed) —
+        except _ClientGone:
+            # The browser hung up mid-request (a superseded fetch aborted, F5, tab closed) -
             # that ENDS the request, it is not a server error: nobody is left to reply to,
-            # so no 500 and no traceback. Covers every write path (_reply, the binary
-            # endpoints, file serving) at the one layer where "client gone" is the fact.
+            # so no 500 and no traceback. Named at the browser's own connection (_ClientIO).
             self.close_connection = True
+        except Exception as ex:
+            self._failed(ex)
         finally:
             with _hb_lock:
                 _hb["active"] -= 1
@@ -683,12 +740,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _hb_lock:                                    # like do_GET: count in-flight work so the reloader/watchdog never taskkills a write mid-flight; POSTs are WRITES (the saved lists) and counted separately — a reload must never cut one
             _hb["active"] += 1; _hb["posts"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
+            self._replied = False
             n = int(self.headers.get("Content-Length") or 0)
             if n:
                 self.rfile.read(n)                       # a kept connection: the request's body is read before the reply, or it would be taken for the next request
             self._post()
-        except ConnectionError:
-            self.close_connection = True   # peer hung up — request over, not an error (see do_GET)
+        except _ClientGone:
+            self.close_connection = True   # the browser hung up - request over, not an error (see do_GET)
+        except Exception as ex:
+            self._failed(ex)
         finally:
             with _hb_lock:
                 _hb["active"] -= 1; _hb["posts"] -= 1
@@ -1589,6 +1649,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store, max-age=0, must-revalidate")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
+        self._replied = True                             # the reply has begun: a failure after this point closes the connection instead of answering twice
         super().end_headers()
 
     def log_message(self, *args):   # quiet
@@ -1847,6 +1908,55 @@ def _selftest():
     r = c.getresponse(); r.read(); after = r.status
     chk("a missing file's error reply closes its connection; the next request is answered on a new one", miss == 404 and after == 204 and srv.accepted == 2, str((miss, after, srv.accepted)))
     c.close(); srv.shutdown(); srv.server_close()
+    # A FAILURE OF THE SERVER'S OWN WORK IS NEVER SILENT: an endpoint whose outbound call drops (a ConnectionError that is not the
+    # browser leaving) is answered 500 naming it, its traceback in the log, and the kept connection still serves the next request
+    import io
+
+    class _Rigged(Handler):
+        def _get(self):
+            if self.path.startswith("/rig-outbound"):
+                raise ConnectionResetError("the server's own call dropped")
+            return super()._get()
+    srv2 = _Counted(("127.0.0.1", 0), partial(_Rigged, directory=str(HERE)))
+    Thread(target=srv2.serve_forever, daemon=True).start()
+    c2 = http.client.HTTPConnection("127.0.0.1", srv2.server_address[1], timeout=10)
+    err_was, cap = sys.stderr, io.StringIO()
+    sys.stderr = cap
+    try:
+        c2.request("GET", "/rig-outbound")
+        r = c2.getresponse(); body = r.read().decode("utf-8", "replace"); code = r.status
+        c2.request("GET", "/ping")
+        r = c2.getresponse(); r.read(); after = r.status
+    finally:
+        sys.stderr = err_was
+    chk("an outbound connection error is the server's failure, not the browser leaving: answered 500 naming it, its traceback logged, the connection still serves",
+        code == 500 and "ConnectionResetError" in body and "own call dropped" in body and "Traceback" in cap.getvalue() and after == 204 and srv2.accepted == 1,
+        str((code, body[:120], after, srv2.accepted, cap.getvalue()[-160:])))
+    c2.close(); srv2.shutdown(); srv2.server_close()
+    # the browser leaving is named at its own connection - _ClientGone - and only that is swallowed
+    class _Broken:
+        closed = False
+
+        def write(self, b):
+            raise ConnectionAbortedError(10053, "aborted")
+    try:
+        _ClientIO(_Broken()).write(b"x"); named = False
+    except _ClientGone:
+        named = True
+    caught = []
+    srv3 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    sys.stderr = cap3 = io.StringIO()
+    try:
+        for exc in (_ClientGone("gone"), ConnectionResetError("outbound")):
+            try:
+                raise exc
+            except Exception:
+                srv3.handle_error(None, ("127.0.0.1", 0))
+    finally:
+        sys.stderr = err_was
+    srv3.server_close()
+    chk("the browser's connection failing is _ClientGone and swallowed silently; any other connection error reaching the server is printed",
+        named and "outbound" in cap3.getvalue() and "gone" not in cap3.getvalue(), str((named, cap3.getvalue()[-200:])))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
@@ -1873,10 +1983,10 @@ def main():
 
 class _Server(http.server.ThreadingHTTPServer):
     def handle_error(self, request, client_address):
-        # The belt behind do_GET/do_POST's guard: a ConnectionError escaping ANY handler
-        # path (header flush during teardown, the keep-alive read on a dead socket) is the
-        # peer hanging up, never a server fault — swallow it; everything else stays loud.
-        if isinstance(sys.exc_info()[1], ConnectionError):
+        # The belt behind do_GET/do_POST's guard: the browser's connection failing outside a
+        # handler (the keep-alive read of the next request, the final flush) is the browser
+        # gone, never a server fault - swallow exactly that; everything else stays loud.
+        if isinstance(sys.exc_info()[1], _ClientGone):
             return
         super().handle_error(request, client_address)
 
