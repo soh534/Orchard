@@ -174,7 +174,7 @@ def _apply(b, od, px, ctx, at_open):
         b.orders.append(c)
         born.append(c)
     f = {"t": ctx["t"] if not at_open else ctx["t_open"], "t_end": ctx["t_end"] if not at_open else ctx["t_open"], "session": ctx["session"],
-         "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "kind": od.kind, "res": ctx["res"], "at_open": at_open}
+         "side": od.side, "qty": od.qty, "price": px, "why": od.why, "order": od.id, "parent": od.parent, "kind": od.kind, "res": ctx["res"], "at_open": at_open}
     b.fills.append(f)
     return f, born
 
@@ -423,6 +423,41 @@ def _minutes_walk(book, name, rows, first_row_t, date, mode, unclear):
         b = bc
         i += 1
     return b, assumed
+
+
+def place(book, od, T, cal):
+    """THE PLACEMENT RULE (one, for the engine's runs and the sim broker): an order placed at instant T joins the book - a copy, its id
+    the book's next, `placed` T. A market-on-open belongs to the first session that opens after T (an order cannot fill at an open
+    already past - one named for such a session is IllegalOrder); a market-on-close to the first session whose cutoff is at or after
+    T; a DAY order to the session T is in (or the next); a trailing stop starts from its reference price."""
+    od = _copy.copy(od)
+    if od.kind in ("STP", "LMT") and od.level is None:
+        raise TL.IllegalOrder("a %s %s without a level" % (od.side, od.kind))
+    if od.kind == "TRAIL":                                       # IBKR's: a distance, and a reference price (or its first line) to start from
+        if od.pct is None or (od.peak is None and od.level is None):
+            raise TL.IllegalOrder("a trailing %s without its distance and its reference price" % od.side)
+        if od.peak is None:
+            od.peak = od.level / (1 - od.pct) if od.side == "SELL" else od.level / (1 + od.pct)
+        od.level = line(od.side, od.pct, od.floor, od.peak)
+    if od.kind == "MOO":
+        if od.session is None:
+            od.session = cal.dates[cal.first_open_after(T)]
+        elif cal.open(od.session) <= T:
+            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (od.session, XT.wall(T)))
+    elif od.kind == "MOC":
+        if od.session is None:
+            od.session = cal.dates[cal.first_cutoff_at_or_after(T)]
+        elif cal.moc_cutoff(od.session) < T:
+            raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (od.session, XT.wall(T), XT.wall(cal.moc_cutoff(od.session))))
+    elif od.tif == "DAY" and od.session is None:
+        k = cal.session_at(T)
+        od.session = cal.dates[k if k is not None else cal.first_open_after(T)]
+    book.seq += 1
+    od.id = book.seq
+    od.placed = T
+    od.parent = None
+    book.orders.append(od)
+
 
 
 def advance(book, name, t0, t1, src, cal, days, mode="auto", unclear="stopped", stats=None):

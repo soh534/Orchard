@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import exchange_time as XT
 import ledger as L
 from books import Order
 
@@ -75,7 +76,7 @@ def flatten(broker, root, ticker, t, log=print, wait=60, held=None):
     n = sum(1 for r in read(root) if r["kind"] == "flatten" and r.get("ticker") == ticker and r.get("book") == who and r["t"] == t and r.get("qty"))
     coid = "%s_%s_%s%s_flatten" % (who, ticker, t.replace("-", ""), "" if n == 0 else "a%d" % (n + 1))   # one client id per submission
     side = "BUY" if qty < 0 else "SELL"
-    broker.place(t, [Order(ticker=ticker, side=side, type="MKT", level=None, qty=abs(qty), why="flatten", coid=coid)])
+    broker.place(t, [Order(ticker=ticker, side=side, type="MKT", level=None, qty=abs(qty), why="flatten", coid=coid)], XT.stamp(XT.now()))
     rec = {"t": t, "at": now_s(), "kind": "flatten", "book": who, "ticker": ticker, "side": side, "qty": abs(qty), "was": qty, "coid": coid}
     append(root, rec); log("[account %s] flatten %s %s: it holds %d - %s %d at market (%s)" % (t, who, ticker, qty, side, abs(qty), coid))
     if who != BOOK:
@@ -94,7 +95,7 @@ def flatten(broker, root, ticker, t, log=print, wait=60, held=None):
 def settle(broker, root, t, log=print):
     """The account's own executions the broker lists and this ledger does not yet hold, appended; returns the shares filled."""
     n = 0
-    for f in broker.settle(t, lambda tk: None):
+    for f in broker.settle(t):
         append(root, {"t": f.t, "at": f.at, "kind": "fill", "ticker": f.ticker, "side": f.side, "price": f.price, "qty": f.qty, "why": f.why, "coid": f.coid, "fee": f.fee})
         log("[account %s] fill %s %d %s @ %.4f (%s)" % (f.t, f.side, f.qty, f.ticker, f.price, f.why)); n += f.qty
     return n

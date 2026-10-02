@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """THE BROKER INTERFACE (the Books foundation, 2026-09-24). The trader speaks only this; the mode picks the adapter.
 
-  place(t, orders)     the book's resting orders for the bar AFTER exchange date t - the whole set; whatever rested before for
-                       these tickers is replaced (the trader re-derives every order every close, so a broker holds exactly the
-                       set placed last)
-  settle(t, bar_of)    exchange date t has a bar: fill what the bar reached. The sim fills by the model's rule; a real broker
-                       ignores bar_of and asks the broker what filled
+  place(t, orders, at) the book's resting orders from the moment `at` (the ledger's stamp) - the whole set; whatever rested before
+                       for these tickers is replaced (the trader re-derives every order every close, so a broker holds exactly the
+                       set placed last). A real broker places them now (`at` is the record of it); the sim from that moment
+  settle(t, final=True) exchange date t: what filled. The sim carries its books through the day by the matcher (final: to the
+                       close; else as far as the minutes reach); a real broker asks the broker what filled
   fills(t)             what the broker reports filled on exchange date t - the RECORD; never what was sent
   positions()          what the broker says is held: ticker -> (qty, avg price)
   resting()            the orders still on the book
@@ -24,10 +24,10 @@ class NotAcceptedYet(Exception):
 class Broker:
     mode = "base"
 
-    def place(self, t, orders):
+    def place(self, t, orders, at):
         raise NotImplementedError
 
-    def settle(self, t, bar_of):
+    def settle(self, t, final=True):
         raise NotImplementedError
 
     def fills(self, t):

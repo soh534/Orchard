@@ -206,6 +206,12 @@ def stamp(d):
     return d.astimezone(ET).strftime("%Y%m%d-%H:%M:%S")
 
 
+def stamped(s):
+    """A ledger stamp (YYYYMMDD-HH:MM:SS, exchange time) as the instant of its minute: 09:30:20 is the 09:30 minute - an order
+    placed in it is after that minute's opening print."""
+    return et("%s-%s-%s" % (s[0:4], s[4:6], s[6:8]), s[9:14])
+
+
 def today():
     """Today's date in exchange time (ISO) - a calendar date, not a session: on a holiday or a weekend it is that day."""
     return now().date().isoformat()
@@ -255,6 +261,8 @@ def _selftest():
     chk("a moment as the ledger stamps it: the close of 2026-03-06 is 20260306-16:00:00 (EST), of 2026-03-09 20260309-16:00:00 (EDT); a Polygon minute the same form",
         stamp(moment(cal.close("2026-03-06"))) == "20260306-16:00:00" and stamp(moment(cal.close("2026-03-09"))) == "20260309-16:00:00" and stamp(a2) == "20260309-10:00:00"
         and moment(et("2025-11-28", "12:50")).strftime("%H:%M") == "12:50")
+    chk("a stamp read back is its minute: 20260309-09:30:20 is the 09:30 instant (EDT), 20260306-16:00:00 the close (EST)",
+        stamped("20260309-09:30:20") == cal.open("2026-03-09") and stamped("20260306-16:00:00") == cal.close("2026-03-06") and stamped(stamp(moment(cal.open("2026-03-09")))) == cal.open("2026-03-09"))
     chk("the monthly options expiration: the third Friday (2026-01-16), or the session before it when the Friday is a holiday (2025-04-18 Good Friday -> 2025-04-17)",
         monthly_expiration(2026, 1, cal) == "2026-01-16" and monthly_expiration(2025, 4, cal) == "2025-04-17" and monthly_expiration(2024, 3, cal) == "2024-03-15",
         str((monthly_expiration(2026, 1, cal), monthly_expiration(2025, 4, cal), monthly_expiration(2024, 3, cal))))

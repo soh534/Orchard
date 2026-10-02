@@ -346,6 +346,11 @@ def to_dict(x):
     return asdict(x)
 
 
+def child_coid(coid, k, why):
+    """The client id of an order's k-th child - the one form IBKR receives (ibkr_rows), the sim reports its fills under and the pane reads."""
+    return "%s_c%d_%s" % (coid, k, str(why).replace("-", ""))
+
+
 def ibkr_rows(od, fill=None):
     """THE ROWS IBKR GETS FOR ONE ORDER (2026-09-29, one definition for the adapter, the reconcile and the pane's verdict). The parent as
     the studied rule states it: a stop at a fixed price - a trail included, at the level the reader set at the close (IBKR's own trailing
@@ -371,8 +376,29 @@ def ibkr_rows(od, fill=None):
             cl = float(ch["floor"])
         if cl is None:
             continue
-        rows.append({"coid": "%s_c%d_%s" % (od["coid"], k, str(ch.get("why", "")).replace("-", "")), "side": "SELL", "type": "STP", "level": round(cl, 2), "qty": int(ch.get("qty", od["qty"])), "tif": "GTC", "parent": od["coid"], "why": str(ch.get("why", ""))})
+        rows.append({"coid": child_coid(od["coid"], k, ch.get("why", "")), "side": "SELL", "type": "STP", "level": round(cl, 2), "qty": int(ch.get("qty", od["qty"])), "tif": "GTC", "parent": od["coid"], "why": str(ch.get("why", ""))})
     return rows
+
+
+def matcher_order(od):
+    """WHAT RESTS AT IBKR, AS THE MATCHER'S ORDER (2026-10-02, the mirror on the matcher): the parent and children ibkr_rows sends - a
+    market-on-open (MKT OPG), a market order (MKT DAY), any other parent a stop at its level to the cent; a trail child a stop under the
+    parent's fill by its distance, never below its floor (only when the parent has a level, as ibkr_rows); a stop child at its level, or
+    at its floor when it has only a distance; any other child nothing. `od` an order dict as the ledger holds it (to_dict)."""
+    import matcher as M
+    typ = od.get("type"); lvl = od.get("level")
+    kids = []
+    for ch in od.get("children") or []:
+        why = ch.get("why", "")
+        if ch.get("type") == "TRAIL" and lvl is not None and ch.get("pct") is not None:
+            kids.append(M.Child("SELL", "STP", pct=float(ch["pct"]), floor=(float(ch["floor"]) if ch.get("floor") is not None else None), why=why))
+        elif ch.get("type") == "STP" and ch.get("level") is not None:
+            kids.append(M.Child("SELL", "STP", level=float(ch["level"]), why=why))
+        elif ch.get("type") == "STP" and ch.get("pct") is not None and ch.get("floor") is not None:
+            kids.append(M.Child("SELL", "STP", level=float(ch["floor"]), why=why))
+    if typ in ("MOO", "MKT"):
+        return M.Order(od["side"], typ, None, qty=float(od["qty"]), why=od.get("why", ""), tif="DAY" if typ == "MKT" else "GTC", children=tuple(kids))
+    return M.Order(od["side"], "STP", round(float(lvl), 2), qty=float(od["qty"]), why=od.get("why", ""), children=tuple(kids))
 
 
 def _view_qty(view, ticker):
@@ -645,6 +671,27 @@ def _selftest():
     chk("a market-on-open follow buy is MKT OPG with its exits attached as stops at their levels", [(r["type"], r["tif"], r["level"], r["parent"]) for r in rws] == [("MKT", "OPG", None, None), ("STP", "GTC", 98.5, "p_T_20260928_follow")], str(rws))
     vj = broker_verdict(rest, {}, {"orders": [{"coid": "p_SPHB_20260924_reentry", "ticker": "SPHB", "side": "BUY", "status": "Filled", "filled": 657, "avg": 152.52}], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.52}}}, judged={"p_SPHB_20260924_reentry"})
     chk("an entry judged (filled at its level, not the open): its children are OFF for the day, said so, and the book is fine without them at IBKR", [l["state"] for l in vj["orders"]] == ["filled", "judged", "judged"] and vj["ok"] and "the close judges" in vj["orders"][1]["ibkr"], str([(l["state"], l["ibkr"][:30]) for l in vj["orders"]]))
+    # THE MIRROR HOLDS WHAT IBKR HOLDS (2026-10-02): matcher_order's children, born at a fill, sit where ibkr_rows sends IBKR's for that fill
+    import matcher as _M, exchange_time as _XT
+    shapes = [{"ticker": "T", "side": "BUY", "type": "STP", "level": 100.0, "qty": 10, "why": "break", "coid": "c1",
+               "children": [{"side": "SELL", "type": "TRAIL", "pct": 0.02, "floor": None, "why": "trail"}, {"side": "SELL", "type": "STP", "level": 95.0, "why": "turn-exit"}]},
+              {"ticker": "T", "side": "BUY", "type": "STP", "level": 100.0, "qty": 10, "why": "break", "coid": "c2",
+               "children": [{"side": "SELL", "type": "TRAIL", "pct": 0.10, "floor": 93.0, "why": "trail"}, {"side": "SELL", "type": "STP", "pct": 0.05, "floor": 94.0, "why": "stop"}]},
+              {"ticker": "T", "side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "turn", "coid": "c3",
+               "children": [{"side": "SELL", "type": "TRAIL", "pct": 0.02, "floor": None, "why": "trail"}]}]
+    cal_m = _calendar(); dm = "2026-09-28"; agree = True; notes_m = []
+    for od in shapes:
+        mo = matcher_order(od)
+        bk = _M.Book(); _M.place(bk, mo, _XT.et("2026-09-25", "16:00"), cal_m)
+        day = {"o": 101.5, "h": 102.0, "l": 101.0, "c": 101.8}          # opens through the 100 stop (filled at 101.5) / the market-on-open's print
+        bk2, _a = _M.advance(bk, "T", _XT.et("2026-09-25", "16:00"), cal_m.close(dm), None, cal_m, {dm: day})
+        fill = bk2.fills[0]["price"]
+        born = sorted(round(o.level, 2) for o in bk2.orders if o.parent is not None)
+        sent = sorted(r["level"] for r in ibkr_rows(od, fill=fill) if r["parent"] is not None)
+        agree = agree and born == sent
+        notes_m.append((od["coid"], fill, born, sent))
+    chk("the mirror holds what IBKR holds: for each shape, the children the matcher births at the fill sit where ibkr_rows sends IBKR's (a trail under the fill, above its floor; a stop at its level or its floor; a market-on-open's trail child sent to neither)",
+        agree and notes_m[2][2] == [] and notes_m[0][2] == [95.0, 99.47], str(notes_m))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

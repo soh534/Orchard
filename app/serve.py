@@ -129,7 +129,7 @@ def _broker_view(mode, timeout=25.0, stand_in=None, book=None):
     gateway hangs (the Sunday maintenance window, a lapsed session). One reader per config lives in this process (its session and
     tickler reused); an error or a timeout is said as the view, never swallowed."""
     if _VERIFY:                                                        # the verify instance: the sim's word stands in for the broker's (its resting set, its positions)
-        return stand_in.view()
+        return stand_in
     from brokers.ibkr import Ibkr
     key = "paper.json" if mode == "ibkr-paper" else "config.json"
     rd = _BROKER_READERS.get((key, book))
@@ -172,7 +172,7 @@ def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
     import books as B, ledger as L, candles as _c
-    from brokers.sim import Sim as _Sim
+    from brokers.sim import view_of as _sim_view
     bdir = HERE.parent / "books"
     if not bdir.exists():
         return {"books": [], "root": str(_books_root())}
@@ -206,7 +206,7 @@ def _books_view():
                         "curve": curve, "maxdd": round(100 * dd, 2), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
             if bk.mode in ("ibkr-paper", "ibkr-live") and _books_remote() is None:   # THE BROKER'S WORD, intraday (2026-09-26): asked of IBKR by the trader machine's server when the pane asks; the laptop's server forwards the whole /books there
-                bv = _broker_view(bk.mode, stand_in=(_Sim.from_ledger(st, (last_orders or {}).get("orders"), costs=bk.costs) if _VERIFY else None), book=bk.name)
+                bv = _broker_view(bk.mode, stand_in=(_sim_view({tk: (p.qty, p.entry) for tk, p in st.positions.items()}, [B.Order(**o) for o in (last_orders or {}).get("orders", []) if o.get("coid") not in {r.get("coid") for r in recs if r["kind"] == "fill"}]) if _VERIFY else None), book=bk.name)
                 if "error" not in bv:                                   # the account's positions less the OTHER books' holdings on it = this book's (several books on one account, 2026-09-28)
                     others = {}
                     for ob in B.load(str(bdir)):

@@ -58,36 +58,6 @@ class Result:
     settled: dict = field(default_factory=dict)     # session parts settled by the daily candle ("by_day") and walked in minutes ("by_minutes")
 
 
-def _place(book, od, T, cal):
-    od = _copy.copy(od)
-    if od.kind in ("STP", "LMT") and od.level is None:
-        raise TL.IllegalOrder("a %s %s without a level" % (od.side, od.kind))
-    if od.kind == "TRAIL":                                       # IBKR's: a distance, and a reference price (or its first line) to start from
-        if od.pct is None or (od.peak is None and od.level is None):
-            raise TL.IllegalOrder("a trailing %s without its distance and its reference price" % od.side)
-        if od.peak is None:
-            od.peak = od.level / (1 - od.pct) if od.side == "SELL" else od.level / (1 + od.pct)
-        od.level = M.line(od.side, od.pct, od.floor, od.peak)
-    if od.kind == "MOO":
-        if od.session is None:
-            od.session = cal.dates[cal.first_open_after(T)]
-        elif cal.open(od.session) <= T:
-            raise TL.IllegalOrder("a market-on-open for %s placed at %s, after that open" % (od.session, XT.wall(T)))
-    elif od.kind == "MOC":
-        if od.session is None:
-            od.session = cal.dates[cal.first_cutoff_at_or_after(T)]
-        elif cal.moc_cutoff(od.session) < T:
-            raise TL.IllegalOrder("a market-on-close for %s placed at %s, after its cutoff %s" % (od.session, XT.wall(T), XT.wall(cal.moc_cutoff(od.session))))
-    elif od.tif == "DAY" and od.session is None:
-        k = cal.session_at(T)
-        od.session = cal.dates[k if k is not None else cal.first_open_after(T)]
-    book.seq += 1
-    od.id = book.seq
-    od.placed = T
-    od.parent = None
-    book.orders.append(od)
-
-
 def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", until=None):
     """The strategy over one name, decision instant by decision instant (see the module head); with `until`, the book carried from the
     last decision to that instant by the matcher alone (no decision in between - the data must reach it). Returns a Result."""
@@ -123,7 +93,7 @@ def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unc
                 gone = set(d.cancel)
                 book.orders = [od for od in book.orders if od.id not in gone]
             for od in d.place:
-                _place(book, od, T, cal)
+                M.place(book, od, T, cal)
             state = d.state
             res.decisions += 1
             prev = T
