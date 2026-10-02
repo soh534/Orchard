@@ -1,4 +1,4 @@
-"""Serve consistent universe SLICES from the one dataset (.local/derived/dataset.bin + manifest).
+"""Serve consistent universe SLICES from the one dataset (paths.DATASET_BIN + manifest).
 
 The dataset stores FACTS only — raw splice-repaired prices + the in_sp flag (external
 index membership). Every universe is a FILTER computed here, at query time, and cached;
@@ -7,10 +7,12 @@ of truth; the browser is a pure consumer that asks for a universe and receives e
 that slice — a name's prices are present only on the days it belongs to the requested
 universe (whole-universe slice, never per-ticker).
 
-Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated int32 bins],
-i.e. the same compact encoding the browser already decodes, restricted + universe-masked.
+Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated bins in the manifest's cell],
+i.e. the dataset's own encoding, restricted + universe-masked. The cell (int64 since 2026-10-02: the day store's exact
+cells) is read from the manifest, never assumed: a dataset without it was written by an older build and is refused.
 """
 
+import bisect
 import json
 import struct
 import sys
@@ -64,16 +66,16 @@ def _load():
             break
         time.sleep(0.2)                                          # the builder is mid-commit: manifest replaced, blob not yet
     else:
-        raise RuntimeError(f"dataset.bin ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
+        raise RuntimeError(f"{BIN.name} ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
     for m in man["members"]:                                     # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
         m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), MACRO_FAMILY.get(m["t"]))
     fresh = dict(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"], by_t={m["t"]: m for m in man["members"]},
-                 scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
+                 cell=np.dtype(man["cell"]), scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
     liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per dataset); total, not mean: a when-issued stub that traded heavily for a week (KVUEw) must not outrank the enduring listing
     for cik, ms in _dm.issuer_groups(man["members"]).items():
         for m in ms:
-            px = _ints(fresh, m, "px").astype(np.float64); vol = _ints(fresh, m, "vol").astype(np.float64)
-            ok = (px != man["null"]) & (vol != man["null"])
+            px = series(fresh, m, "px"); vol = series(fresh, m, "vol")
+            ok = ~np.isnan(px) & ~np.isnan(vol)
             liq[m["t"]] = float(np.sum(px[ok] * vol[ok])) if ok.any() else 0.0
     prim = _dm.issuer_primaries(man["members"], liq)             # ONE tile per issuer: which listing carries the company's market cap (the others are classes of it)
     for m in man["members"]:
@@ -86,8 +88,10 @@ def _load():
 
 
 def _ints(ds, m, name):
+    """A record's cells as the store holds them (as traded, scaled ints) - read only by series / value / the wire, never outside this module."""
     off, ln = m["off"][name]
-    return np.frombuffer(ds["buf"][off:off + ln * 4], dtype=np.int32)
+    cell = ds["cell"]
+    return np.frombuffer(ds["buf"][off:off + ln * cell.itemsize], dtype=cell)
 
 
 def _bytes(ds, m, name):
@@ -95,13 +99,72 @@ def _bytes(ds, m, name):
     return np.frombuffer(ds["buf"][off:off + ln], dtype=np.uint8)
 
 
+PRICE_FIELDS = ("px", "o", "h", "l", "vw")
+
+
+def _split_factors(ds, m):
+    """The security's split factor on each day of its window: the product of every split whose first session is after that day
+    (prices x it, volume / it). Cached per record on the loaded dataset."""
+    cache = ds.setdefault("_fac", {})
+    f = cache.get(m["t"])
+    if f is None:
+        dates, a, b = ds["dates"], m["first"], m["last"] + 1
+        f = np.ones(b - a)
+        for first, factor in m["splits"]:
+            f[:bisect.bisect_left(dates, first, a, b) - a] *= factor
+        cache[m["t"]] = f
+    return f
+
+
+def series(ds, m, field):
+    """THE ONE READ OF A RECORD'S DAILY FACTS (2026-10-02): its window [first..last] in real units (prices $, volume millions of
+    shares), the security's splits applied - every bar dated before a split's first session has its prices x factor and its volume
+    / factor, the rule candles.adjusted applies to its minutes - NaN where the store has no value. The cells hold the bars as
+    traded (exact, never too large to store); a split-adjusted price of trillions of dollars a share (a serial reverse-splitter's
+    early years) is computed here, in 64-bit floating point, never stored."""
+    raw = _ints(ds, m, field)
+    out = np.where(raw == ds["null"], np.nan, raw / ds["scales"][field])
+    if m["splits"] and (field in PRICE_FIELDS or field == "vol"):
+        f = _split_factors(ds, m)
+        out = out * f if field in PRICE_FIELDS else out / f
+    return out
+
+
+def value(ds, m, field, i):
+    """One record's field on global day i - series' arithmetic for that one day - or None outside its window / where the store has
+    no value (the per-day read of the whole-market rows: no full-window expansion)."""
+    if i < m["first"] or i > m["last"]:
+        return None
+    x = _ints(ds, m, field)[i - m["first"]]
+    if x == ds["null"]:
+        return None
+    v = x / ds["scales"][field]
+    if m["splits"] and (field in PRICE_FIELDS or field == "vol"):
+        f = _split_factors(ds, m)[i - m["first"]]
+        v = v * f if field in PRICE_FIELDS else v / f
+    return float(v)
+
+
+def member_closes(ds, tickers, set_kind, floor):
+    """{ticker: the close per calendar day (NaN where unpriced or out of the universe)} for a group's members, in record order -
+    the universe mask per day (point in time). THE one member read of every group computation (the group index, the composite
+    returns, the basket)."""
+    D = len(ds["dates"])
+    want = {t.upper().replace(".", "-") for t in tickers}
+    out = {}
+    for m in ds["recs"]:
+        if m["t"] not in want:
+            continue
+        px = np.full(D, np.nan)
+        px[m["first"]:m["last"] + 1] = np.where(umask(ds, m, set_kind, floor), series(ds, m, "px"), np.nan)
+        out[m["t"]] = px
+    return out
+
+
 def _expanded_mask(ds, m, floor):
     """Per-window uint8: 1 where the trailing-63-session MEDIAN dollar-volume >= floor.
     Computed from stored volume × price — never stored (a derivation, not a fact)."""
-    NULL = ds["null"]
-    pxr, volr = _ints(ds, m, "px"), _ints(ds, m, "vol")
-    px = np.where(pxr == NULL, np.nan, pxr / ds["scales"]["px"])
-    vol = np.where(volr == NULL, np.nan, volr / ds["scales"]["vol"])   # millions of shares
+    px, vol = series(ds, m, "px"), series(ds, m, "vol")                 # $, millions of shares
     dv = px * vol * 1e6                                                 # dollars traded that day
     med = pd.Series(dv).rolling(LOOK, min_periods=MIN_OBS).median().to_numpy()
     return (med >= floor).astype(np.uint8)
@@ -169,23 +232,22 @@ def umask(ds, m, kind, floor):
 
 def _build_wire(ds, items):
     """Encode (record, per-window boolean mask) pairs into the compact wire the browser decodes:
-    [uint32 manifest-length][manifest JSON][concatenated int32 bins]. A day where mask is False
-    reads NULL. The ONE encoder — shared by universe slices and named-series requests."""
-    NULL, FIELDS = ds["null"], ds["fields"]
+    [uint32 manifest-length][manifest JSON][concatenated float64 bins: series' values, real units, the splits applied]. A day where
+    mask is False reads NaN, as does a day with no value. The ONE encoder — shared by universe slices and named-series requests."""
+    FIELDS = ds["fields"]
     blob = bytearray()
     members = []
     for m, mask in items:
         rec = {k: m.get(k) for k in META_KEYS}
         rec["off"] = {}
         for fld in FIELDS:
-            a = _ints(ds, m, fld).copy()
-            a[~mask] = NULL
+            a = np.where(mask, series(ds, m, fld), np.nan)
             rec["off"][fld] = [len(blob), len(a)]
             blob += a.tobytes()
         members.append(rec)
-    man = {"dates": ds["dates"], "fields": FIELDS, "scales": ds["scales"], "null": NULL, "members": members}
+    man = {"dates": ds["dates"], "fields": FIELDS, "cell": "<f8", "members": members}
     mj = json.dumps(man).encode("utf-8")
-    mj += b" " * ((-len(mj)) % 4)                                      # pad the manifest to a 4-byte boundary so the int32 bins that follow start 4-aligned for the browser's Int32Array views (JSON ignores trailing spaces)
+    mj += b" " * ((-(4 + len(mj))) % 8)                                 # pad the manifest so the float64 bins start 8-aligned for the browser's Float64Array views (JSON ignores trailing spaces)
     return struct.pack("<I", len(mj)) + mj + bytes(blob)
 
 
@@ -275,15 +337,70 @@ def last_close(ticker):
     t = ticker.upper().replace(".", "-")
     for m in ds["recs"]:
         if m["t"] == t:
-            px = _ints(ds, m, "px")
-            nz = np.flatnonzero(px != ds["null"])
-            return float(px[nz[-1]] / ds["scales"]["px"]) if len(nz) else None
+            px = series(ds, m, "px")
+            px = px[~np.isnan(px)]
+            return float(px[-1]) if len(px) else None
     return None
+
+
+def _selftest():
+    """THE ONE READ, rigged in memory (no dataset file): cells as traded, the record's splits applied on the read - prices x factor
+    and volume / factor before each split's first session, nothing from it on; a factor of 1.35 trillion (MULN's seven reverse splits)
+    held; no value = NaN / None; value() is series() for one day; member_closes masks by the universe; the wire carries series'
+    values. Answers known by construction."""
+    fails = []
+    F = ["px", "o", "h", "l", "vol", "vw"]
+    sc = {"px": 1_000_000, "o": 1_000_000, "h": 1_000_000, "l": 1_000_000, "vol": 1_000_000_000_000, "vw": 1_000_000}
+    NUL = -9223372036854775808
+    dates = ["d0", "d1", "d2", "d3", "d4"]
+    cells = {"A": {"px": [310_000, 450_000, NUL, 5_580_000, 6_000_000], "vol": [2_000_000_000_000, 1_000_000_000_000, NUL, 3_000_000, 1_500_000]},
+             "B": {"px": [10_000_000, 11_000_000, 12_000_000, 13_000_000, 14_000_000], "vol": [1_000_000] * 5}}
+    recs = [{"t": "A", "first": 0, "last": 4, "splits": [["d1", 100.0], ["d3", 1.35e10]]},     # 1.35e12 before d1, 1.35e10 on d1..d2
+            {"t": "B", "first": 0, "last": 4, "splits": []}]
+    buf = bytearray()
+    for m in recs:
+        m["off"] = {}
+        for f in F:
+            col = cells[m["t"]].get(f) or cells[m["t"]]["px"]
+            m["off"][f] = [len(buf), len(col)]
+            buf += np.array(col, dtype="<i8").tobytes()
+    ds = {"dates": dates, "buf": bytes(buf), "cell": np.dtype("<i8"), "scales": sc, "null": NUL, "fields": F, "recs": recs, "by_t": {m["t"]: m for m in recs}}
+    a = series(ds, recs[0], "px")
+    want = [0.31 * 1.35e12, 0.45 * 1.35e10, None, 5.58, 6.0]
+    if not (np.isnan(a[2]) and all(abs(x - w) <= 1e-12 * abs(w) for x, w in zip(a[[0, 1, 3, 4]], [want[0], want[1], 5.58, 6.0]))):
+        fails.append(f"prices x factor before each split, nothing from it, a trillion-scale price held, a missing day NaN: {a}")
+    v = series(ds, recs[0], "vol")
+    if not (abs(v[0] - 2.0 / 1.35e12) <= 1e-12 * v[0] and abs(v[3] - 3e-6) < 1e-18 and np.isnan(v[2])):
+        fails.append(f"volume / factor: {v}")
+    if [value(ds, recs[0], "px", i) for i in range(5)] != [None if np.isnan(x) else float(x) for x in a] or value(ds, recs[0], "px", 7) is not None:
+        fails.append("value() is not series() for one day / outside the window is not None")
+    if not np.array_equal(series(ds, recs[1], "px"), np.array([10.0, 11.0, 12.0, 13.0, 14.0])):
+        fails.append("a record with no splits reads its cells / scale")
+    global umask
+    real_umask = umask
+    try:
+        umask = lambda ds_, m, kind, floor: np.array([True, True, True, False, True]) if m["t"] == "B" else np.ones(5, dtype=bool)
+        mc = member_closes(ds, ["b", "a", "zz"], "sp500", 0)
+        if list(mc) != ["A", "B"] or not np.isnan(mc["B"][3]) or mc["B"][4] != 14.0 or mc["A"][4] != 6.0:
+            fails.append(f"member_closes: record order, the universe mask per day: {mc}")
+        w = _build_wire(ds, [(recs[0], np.array([True, True, True, True, False]))])
+        ml = struct.unpack("<I", w[:4])[0]
+        man = json.loads(w[4:4 + ml])
+        o, n = man["members"][0]["off"]["px"]
+        got = np.frombuffer(w[4 + ml + o:4 + ml + o + 8 * n], dtype="<f8")
+        if man["cell"] != "<f8" or (4 + ml) % 8 or not (np.allclose(got[[0, 1, 3]], a[[0, 1, 3]], rtol=0, atol=0) and np.isnan(got[2]) and np.isnan(got[4])):
+            fails.append(f"the wire carries series' values, masked days NaN, 8-aligned: {man.get('cell')} {got}")
+    finally:
+        umask = real_umask
+    print("dataset_query selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
+    return not fails
 
 
 if __name__ == "__main__":   # smoke test + rigged checks of the metadata / membership / last-close facts against the raw bins
     import sys
     import time
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
     fails = []
     for kind in ("sp500", "expanded", "full"):
         t0 = time.time()
@@ -315,8 +432,7 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
         for m in ds["recs"]:
             if m["first"] <= i <= m["last"]:
                 mk = umask(ds, m, kind, 50e6)
-                px = _ints(ds, m, "px")
-                if mk[i - m["first"]] and px[i - m["first"]] != ds["null"]:
+                if mk[i - m["first"]] and value(ds, m, "px", i) is not None:
                     want.add(m["t"])
         # a member day whose px is NULL (a data gap inside membership) is a member by the mask but has no price — the /members contract is the MASK; count both readings
         mask_only = set(m["t"] for m in ds["recs"] if m["first"] <= i <= m["last"] and umask(ds, m, kind, 50e6)[i - m["first"]])
@@ -325,8 +441,8 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
             fails.append(f"{kind} day {i}: /members names != umask")
     for t in ("AAPL", "SPY", "RSP"):
         m = next(m for m in ds["recs"] if m["t"] == t)
-        px = _ints(ds, m, "px")
-        want = float(px[px != ds["null"]][-1] / ds["scales"]["px"])
+        px = series(ds, m, "px")
+        want = float(px[~np.isnan(px)][-1])
         if last_close(t) != want:
             fails.append(f"last_close {t}: {last_close(t)} != {want}")
     if last_close("NOPE_X") is not None:

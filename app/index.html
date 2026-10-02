@@ -675,7 +675,6 @@ function renderDataStatus() {
     else if (d.state === "waiting" && d.edgar && (d.edgar.earn_missing || d.edgar.quarters_missing)) { msg += " · EDGAR facts missing: " + d.edgar.earn_missing + " earnings-date, " + d.edgar.quarters_missing + " quarterly-filing records of " + d.edgar.expected + " names"; }
     else if (d.state === "waiting" && st.missing && st.missing_first && st.missing_first.length) { msg += " · store missing " + st.missing + " session" + (st.missing > 1 ? "s" : "") + " (" + st.missing_first.join(", ") + (st.missing > st.missing_first.length ? "…" : "") + ")"; }   // a HOLE blocks every rebuild: name it, don't just count it
     else if (d.state === "waiting" && d.target && d.target !== d.through) { msg += " · awaiting " + d.target; }
-    if (st.adjusted_era) { msg += " · converting to raw prices: " + st.adjusted_era + " session" + (st.adjusted_era > 1 ? "s" : "") + " to re-fetch"; }   // the one-time conversion to the raw store (2026-09-22)
     if (d.state === "behind") { msg += " · store through " + (st.through || "?") + " — rebuild pending"; }
     msg += " · checked " + ageTxt;                   // an AGE, never a bare HH:MM — "22:43" read identically six days later
   } else if (d.state === "behind") {

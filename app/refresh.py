@@ -199,7 +199,6 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     phase, prog, err = _w["phase"], _w["prog"], _w["error"]
     missing = len(st["missing"]) if isinstance(st["missing"], list) else int(st["missing"])
     holes = list(st["missing"])[:3] if isinstance(st["missing"], list) else []      # NAME the sessions the store lacks (a hole blocks every build until it lands)
-    era = int(st.get("adjusted_era") or 0)                                         # ORCHDAY1 files still to be re-fetched raw: the one-time conversion to the raw store (2026-09-22), visible while it runs
     try:
         fx = facts if facts is not None else ingest.facts_status()
     except Exception as e:                                     # the facts store's read failing is a status too
@@ -217,7 +216,7 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
     d = {"through": through, "target": target, "checked": now.isoformat(timespec="seconds"),
          "schedule": cal.schedule(k_now - SCHEDULE_BACK + 1, k_now + SCHEDULE_AHEAD + 1),   # THE PAGE'S SESSIONS (2026-10-02): the exchange's own, early closes and holidays - the browser keeps no calendar
          "store": {"expected": st["expected"], "present": st["present"], "missing": missing, "missing_first": holes,
-                   "through": st["through"], "calendar_through": st.get("calendar_through"), "adjusted_era": era, "splits_read": int(st.get("splits_read") or 0)},
+                   "through": st["through"], "calendar_through": st.get("calendar_through"), "splits_read": int(st.get("splits_read") or 0)},
          "facts": {"expected": fx.get("expected", 0), "present": fx.get("present", 0), "missing": fmissing, "missing_first": list(fx.get("missing_first") or [])[:3]},
          "edgar": {"expected": ed.get("expected", 0), "earn_missing": int(ed.get("earn_missing") or 0), "quarters_missing": int(ed.get("quarters_missing") or 0)},
          "activity": phase or "idle",
@@ -255,8 +254,6 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
         d["state"] = "waiting"
         d["note"] = (f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
                      if missing else f"{target} not posted by Polygon yet")
-    if era:
-        d["note"] = (d["note"] + " — " if d["note"] else "") + f"converting the store to raw prices: {era} session(s) still to re-fetch"
     try:
         a = _json.loads(AUDIT.read_text())
         d["audit"] = {"fails": a.get("fails"), "warns": a.get("warns")}
@@ -334,10 +331,6 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=dict(base, present=2166, missing=["2026-08-15"], through="2026-08-17", target="2026-08-17"), through="2026-08-14")
         if s["state"] != "waiting" or "2026-08-15" not in s["note"] or "rebuilds next pass" in s["note"] or s["store"]["missing_first"] != ["2026-08-15"]:
             fails.append(f"hole: {s['state']} {s['note']} {s['store']}")
-        # the raw-store conversion is named in the note while adjusted-era files remain (a data fact, visible)
-        s = status(now, facts=FX, edgar=ED, store=dict(base, adjusted_era=7), through="2026-08-17")
-        if "7 session(s) still to re-fetch" not in s["note"] or s["store"]["adjusted_era"] != 7:
-            fails.append(f"the conversion not surfaced: {s['state']} {s['note']}")
         # failed: an error recorded, idle -> failed with the message + cadence
         _w["error"] = {"where": "build", "msg": "StoreIncomplete: missing 3 sessions", "when": now.isoformat()}
         s = status(now, facts=FX, edgar=ED, store=base, through="2026-08-17")

@@ -168,7 +168,6 @@ def store_status(root=None, target=None):
     stray = sorted(pset - set(sess))                    # day files the calendar does not name: still real sessions
     posted = [d for d in sess if d not in awaiting]
     return {"expected": len(posted), "present": len(present), "missing": missing, "awaiting": awaiting, "stray": len(stray),
-            "adjusted_era": ds.adjusted_era_files(root),          # ORCHDAY1 files still to be re-fetched raw (the one-time conversion, visible while it runs)
             "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
             "through": present[-1] if present else None,
             "calendar_through": posted[-1] if posted else None,
@@ -713,7 +712,7 @@ def _selftest():
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=RESETTLE_COOLDOWN + UNPOSTED_COOLDOWN + 2), target=tgt)
         _, tk, mat = ds.read_day(S[-3], root)
         v = mat[tk.index("AAA"), ds.FIELDS.index("vol")]
-        if rep["resettled"] != 1 or v != round((1000 * 1 * (S.index(S[-3]) + 1) + 5000) / 1e4) or not rep["changed"]:
+        if rep["resettled"] != 1 or v != round((1000 * 1 * (S.index(S[-3]) + 1) + 5000) * 1e6) or not rep["changed"]:   # millionths of a share
             fails.append(f"settle: resettled={rep['resettled']} AAA vol int={v}")
         # (f) day-file round trip on this market incl. NULL vw for CCC
         _, tk, mat = ds.read_day(S[0], root)
@@ -728,7 +727,7 @@ def _selftest():
         if rep["splits"] != ["SPLIT1"] or split_feed(root) != {"BBB": [(S[10], 0.5)]}:
             fails.append(f"the split feed was not recorded: {rep['splits']} {split_feed(root)}")
         _, tk, mat = ds.read_day(S[0], root)
-        if mat[tk.index("BBB"), ds.FIELDS.index("px")] != round(fk.bar("BBB", S[0])["c"] * 1000):
+        if mat[tk.index("BBB"), ds.FIELDS.index("px")] != round(fk.bar("BBB", S[0])["c"] * ds.SCALES["px"]):
             fails.append("a raw stored bar was altered by a split")
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN + 60), target=tgt)
@@ -740,15 +739,15 @@ def _selftest():
         asked = [c for c in fk.calls if c[0] == "splits"]
         if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)] or not rep["changed"]:
             fails.append(f"the feed's second read: {rep['splits']} asked={asked} feed={split_feed(root)}")
-        # (h) THE CONVERSION: an adjusted-era file (ORCHDAY1) is not present - the sync re-fetches that session raw and overwrites it
-        pth = root / f"{S[3]}.bin"; buf = bytearray(pth.read_bytes()); buf[:8] = ds.OLD_MAGIC; pth.write_bytes(bytes(buf))
+        # (h) a session file of another format is not present - the sync fetches that session and overwrites it
+        pth = root / f"{S[3]}.bin"; buf = bytearray(pth.read_bytes()); buf[:8] = b"ORCHDAY2"; pth.write_bytes(bytes(buf))
         st = store_status(root, tgt)
-        if S[3] not in st["missing"] or st["adjusted_era"] != 1:
-            fails.append(f"an adjusted-era file counted as present: missing={st['missing']} adjusted_era={st['adjusted_era']}")
+        if S[3] not in st["missing"]:
+            fails.append(f"a file of another format counted as present: missing={st['missing']}")
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN), target=tgt)
-        if rep["fetched"] != 1 or ("grouped", S[3]) not in fk.calls or ds.adjusted_era_files(root) != 0 or S[3] not in ds.sessions_present(root):
-            fails.append(f"the adjusted-era session was not re-fetched raw: fetched={rep['fetched']} era={ds.adjusted_era_files(root)}")
+        if rep["fetched"] != 1 or ("grouped", S[3]) not in fk.calls or S[3] not in ds.sessions_present(root):
+            fails.append(f"the session in another format was not fetched again: fetched={rep['fetched']}")
         # (t) the target flips to 'today' at 16:00 EASTERN in both DST and standard time
         if latest_expected_session(dt.datetime(2026, 1, 14, 20, 30, tzinfo=dt.timezone.utc)) != dt.date(2026, 1, 13):     # 15:30 EST: still yesterday
             fails.append("target flipped before the close in EST")

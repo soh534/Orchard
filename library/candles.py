@@ -7,7 +7,7 @@ aggregates NOTHING. This replaces the browser's four render forks (intraday / da
 bugs live in one fork while another looked fine.
 
 Two raw sources feed one bucketer (bucket_ohlc, here):
-  - DAILY facts from dataset.bin (viz/dataset_query) — px IS the close; scaled int32 columns.
+  - DAILY facts from the dataset (viz/dataset_query) — px IS the close; the day store's exact scaled int64 cells.
     res 1D returns them straight; 1W/1M resample them through the bucketer (Monday-week / calendar
     month keys that match the browser's old aggDaily bit-for-bit, so the parity harness passes).
   - INTRADAY 1-minute bars from researchv2/polygon_minute — res 1m..4h buckets them (added in L0.2).
@@ -16,6 +16,7 @@ Cached to dataset.bin's mtime (daily) the same way dataset_query / derivations i
 """
 
 import datetime as dt
+import math
 import sys
 from pathlib import Path
 
@@ -44,31 +45,30 @@ def _rec(ds, ticker):
 
 
 def daily_bars(ds, m, start=None, end=None):
-    """Raw DAILY candles for one record from dataset.bin, in real units, chronological, over
+    """Raw DAILY candles for one record from the dataset, in real units, chronological, over
     [start,end] (inclusive ISO dates; None = the record's whole life). px is the close. A day whose
     close is NULL (outside the name's listed life / a data gap) yields no bar — never a fabricated
-    zero. o/h/l fall back to the close if individually missing (a close-only day still charts); vw never does -
-    THE CANDLE'S VWAP is the day store's (Polygon's day figure) or nothing: a day with no
-    trades has none, and a week's or a month's is its days' weighted by their volume (bucket_ohlc)."""
-    dates, NULL, sc = ds["dates"], ds["null"], ds["scales"]
-    o_, h_, l_, px_, vol_, vw_ = (dq._ints(ds, m, f).tolist() for f in ("o", "h", "l", "px", "vol", "vw"))   # plain Python ints from here on: every candle value is a Python number (numpy scalars leak np.bool_ out of comparisons downstream — not JSON, not `is True`)
+    zero. A priced day carries its open, high, low and volume; one without them is not a candle and the read
+    fails naming the name and the day - nothing stands in for a missing fact (2026-10-02: the only such days
+    were prices the 32-bit cells could not hold, now held). THE CANDLE'S VWAP is the day
+    store's (Polygon's day figure) or nothing: a day with no trades has none, and a week's or a month's is its
+    days' weighted by their volume (bucket_ohlc). The security's splits are applied by the dataset's one read (dq.series)."""
+    dates = ds["dates"]
+    o_, h_, l_, px_, vol_, vw_ = (dq.series(ds, m, f).tolist() for f in ("o", "h", "l", "px", "vol", "vw"))   # plain Python floats from here on: every candle value is a Python number (numpy scalars leak np.bool_ out of comparisons downstream — not JSON, not `is True`)
     first = m["first"]
     w = m["last"] - first + 1
     out = []
     for j in range(w):
-        px = px_[j]
-        if px == NULL:
+        c = px_[j]
+        if math.isnan(c):
             continue
         d = dates[first + j]
         if (start and d < start) or (end and d > end):
             continue
-        c = px / sc["px"]
-        o = o_[j] / sc["o"] if o_[j] != NULL else c
-        h = h_[j] / sc["h"] if h_[j] != NULL else c
-        l = l_[j] / sc["l"] if l_[j] != NULL else c
-        v = vol_[j] / sc["vol"] if vol_[j] != NULL else 0.0
-        vw = vw_[j] / sc["vw"] if vw_[j] != NULL else None
-        out.append({"date": d, "di": first + j, "o": o, "h": h, "l": l, "c": c, "v": v, "vw": vw})
+        o, h, l, v, vw = o_[j], h_[j], l_[j], vol_[j], vw_[j]
+        if math.isnan(o) or math.isnan(h) or math.isnan(l) or math.isnan(v):
+            raise ValueError(f"{m['t']} {d}: a close without its open, high, low or volume in the dataset")
+        out.append({"date": d, "di": first + j, "o": o, "h": h, "l": l, "c": c, "v": v, "vw": None if math.isnan(vw) else vw})
     return out
 
 
@@ -123,18 +123,7 @@ def group_index(ds, tickers, set_kind="sp500", floor=50e6):
     (100) is the first date with >= 2 contributors. Returns [(di, level)] for dates with a level.
     Bit-for-bit the rule the old browser chartGroupAvg applied (its parity target)."""
     D = len(ds["dates"])
-    NULL, sc = ds["null"], ds["scales"]["px"]
-    want = {t.upper().replace(".", "-") for t in tickers}
-    series = []
-    for m in ds["recs"]:
-        if m["t"] not in want:
-            continue
-        mask = dq.umask(ds, m, set_kind, floor)
-        raw = dq._ints(ds, m, "px")
-        px = np.full(D, np.nan)
-        seg = np.where((raw != NULL) & mask, raw / sc, np.nan)
-        px[m["first"]:m["last"] + 1] = seg
-        series.append(px)
+    series = list(dq.member_closes(ds, tickers, set_kind, floor).values())
     out = []
     if len(series) < 2:
         return out
@@ -547,11 +536,35 @@ def _selftest():
     chk("label stretches: a range across a rename is asked in two parts, each under its own label", label_stretches("AA", "2021-01-20", "2021-02-01", fake) == [("AX0", "2021-01-20", "2021-01-25"), ("AA", "2021-01-26", "2021-02-01")])
     chk("label stretches: a living record's last label runs past the dataset's last session (today's bars are its own)", label_stretches("AA", "2026-09-01", "2026-12-31", fake) == [("AA", "2026-09-01", "2026-12-31")])
     chk("label stretches: an ended record is asked under its old label and never past its end; a range after its end asks nothing", label_stretches("GP~2020", "2020-11-01", "2021-06-01", fake) == [("GP", "2020-11-01", "2020-11-25")] and label_stretches("GP~2020", "2021-01-01", "2021-06-01", fake) == [])
+    # DAILY BARS (2026-10-02): a priced day carries its open, high, low and volume; a day missing one is not a candle - the read fails naming it
+    orig_ints0 = dq._ints
+    try:
+        cols = {"px": [10_500_000, -1, 11_000_000], "o": [10_000_000, -1, 10_900_000], "h": [11_000_000, -1, 11_200_000], "l": [9_900_000, -1, 10_800_000],
+                "vol": [2_500_000_000_000, -1, 1_000_000], "vw": [10_400_000, -1, -1]}
+        dsd = {"dates": ["d0", "d1", "d2"], "null": -1, "scales": {"px": 1_000_000, "o": 1_000_000, "h": 1_000_000, "l": 1_000_000, "vol": 1_000_000_000_000, "vw": 1_000_000}}
+        md = {"t": "DD", "first": 0, "last": 2, "splits": []}
+        dq._ints = lambda ds_, m_, f: np.array(cols[f], dtype=np.int64)
+        b = daily_bars(dsd, md)
+        chk("daily bars: a priced day reads its own open / high / low / volume (one share = 1e-6 million); a day with no close is no bar; no VWAP is None",
+            [x["date"] for x in b] == ["d0", "d2"] and (b[0]["o"], b[0]["h"], b[0]["l"], b[0]["c"], b[0]["v"], b[0]["vw"]) == (10.0, 11.0, 9.9, 10.5, 2.5, 10.4)
+            and b[1]["v"] == 1e-6 and b[1]["vw"] is None)
+        ms_ = {"t": "DS", "first": 0, "last": 2, "splits": [["d2", 1e12]]}   # a serial reverse-splitter: x 1.35 trillion is real (MULN); x 1e12 here
+        b = daily_bars(dsd, ms_)
+        chk("daily bars: the security's splits applied on the read - before the split's first session prices x factor and volume / factor (a price of trillions held), from it nothing moves",
+            (b[0]["c"], b[0]["o"], b[0]["vw"], b[0]["v"]) == (10.5e12, 10.0e12, 10.4e12, 2.5e-12) and (b[1]["c"], b[1]["v"]) == (11.0, 1e-6))
+        cols["h"][2] = -1
+        try:
+            daily_bars(dsd, md)
+            chk("daily bars: a close without its high is refused naming the name and the day, never a flat candle", False)
+        except ValueError as e:
+            chk("daily bars: a close without its high is refused naming the name and the day, never a flat candle", "DD d2" in str(e))
+    finally:
+        dq._ints = orig_ints0
     chk("label stretches: a name with no record is its own label", label_stretches("ZZZ", "2020-01-01", "2020-02-01", fake) == [("ZZZ", "2020-01-01", "2020-02-01")])
     orig_ints, orig_umask = dq._ints, dq.umask
     try:
         def rec(t, first, vals):
-            return {"t": t, "first": first, "last": first + len(vals) - 1, "_vals": vals}
+            return {"t": t, "first": first, "last": first + len(vals) - 1, "_vals": vals, "splits": []}
         # (a) the selftest.js construction: T1 = 50,100,110,132,132 ; T2 = -,100,130,104,104
         ds = {"dates": [f"d{i}" for i in range(5)], "null": -1, "scales": {"px": 1},
               "recs": [rec("T1", 0, [50, 100, 110, 132, 132]), rec("T2", 1, [100, 130, 104, 104])]}
