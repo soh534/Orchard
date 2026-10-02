@@ -282,9 +282,14 @@ def cycle(book, t, broker, bars_of, root, at, names_of=None, log=say, others=Non
     orders, marks, tkey = derive_orders(book, st, t, bars_of, L.read(root, book.name), log=log)
     if st.status == "removed":
         broker.cancel(list(st.positions))
-    # 5. risk
+    # 5. risk: first THE WINDOW (a cycle decides at t's close; once the next open has passed its orders are not sent - 2026-10-02),
+    # then the veto
     try:
+        B.window(XT.Calendar.xnys().close(t), at)
         orders = B.risk(book, st, orders, marks)
+    except B.Late as ex:
+        log("[%s %s] late: %s" % (book.name, t, ex))
+        orders = []
     except B.Halt as ex:
         L.append(root, book.name, {"t": t, "kind": "halt", "reason": str(ex)})
         L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
@@ -857,6 +862,20 @@ def _selftest():
     root2 = tempfile.mkdtemp(prefix="orchard-trader2-"); brokers2 = {}
     for t in [b["date"] for b in tape[40:200]]:
         cycle(book, t, make_broker(book, brokers2, root2, bars_of=bars_of, mins_of=_no_minutes), bars_of, root2, _at(t), log=quiet)
+    # THE WINDOW IN THE CYCLE (2026-10-02: a book's first cycle for the close of 10-01 ran at 09:50 on 10-02, IBKR refused its market-on-open
+    # orders and the mirror booked them at that morning's open): the cycle for a close run after the next open places nothing, is not a halt,
+    # and the cycle of the next close trades as ever
+    rootL = tempfile.mkdtemp(prefix="orchard-late-"); brokersL = {}; saidL = []
+    for t in [b["date"] for b in tape[40:200]]:
+        cycle(book, t, make_broker(book, brokersL, rootL, bars_of=bars_of, mins_of=_no_minutes), bars_of, rootL, _at(t), log=quiet)
+    tL, tN = tape[200]["date"], tape[201]["date"]
+    wL = cycle(book, tL, make_broker(book, brokersL, rootL, bars_of=bars_of, mins_of=_no_minutes), bars_of, rootL, XT.stamp(XT.moment(XT.et(tN, "09:50"))), log=saidL.append)
+    recL = [r for r in L.read(rootL, "t1") if r["kind"] == "orders" and r["t"] == tL]
+    stL = L.load_state(rootL, "t1", 100000)
+    chk("THE WINDOW: the cycle for a close run at 09:50 of the next session sends nothing (its orders record is empty), is not a halt, says late",
+        recL and recL[-1]["orders"] == [] and stL.status == "running" and any("late:" in m for m in saidL) and wL != "halted", (wL, recL[-1]["orders"] if recL else None, stL.status, saidL[-1:]))
+    wN = cycle(book, tN, make_broker(book, brokersL, rootL, bars_of=bars_of, mins_of=_no_minutes), bars_of, rootL, _at(tN), log=quiet)
+    chk("...and the next close's cycle trades as ever (its orders record written, the book running)", wN != "halted" and any(r["kind"] == "orders" and r["t"] == tN for r in L.read(rootL, "t1")), wN)
     p = Path(root2) / "t1" / "commands.jsonl"
     p.write_text(json.dumps({"cmd": "pause"}) + "\n", encoding="utf-8")
     act_commands([book], brokers2, root2, tape[200]["date"], _cmd_at(tape[200]["date"]), log=quiet, bars_of=bars_of)   # the loop's order: the commands, then the cycle
