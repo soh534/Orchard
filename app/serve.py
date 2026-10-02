@@ -224,7 +224,7 @@ def _books_view():
                 vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged={r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}) if "error" not in bv else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd}
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
-            elif bk.mode == "sim" and _books_remote() is None and (HERE.parent / ".local" / "ibkr" / "paper.json").exists():
+            elif bk.mode == "sim" and _books_remote() is None and (_ibkr_dir() / "paper.json").exists():
                 if not st.positions:
                     out[-1]["equity_now"] = round(st.cash, 2)                   # flat: the cash is the equity, now and at the close
                 else:
@@ -379,10 +379,17 @@ def _books_cmd(name, cmd):
             "note": "the trader takes it within a round" + (" - the resting entries re-sized now, held names resize at the next open" if value is not None else "") + (" - the mirror with it" if len(targets) > 1 else "")}
 
 
+def _ibkr_dir():
+    """The broker's files: the instance's own (paths.IBKR) - a verify instance's state holds no live keys, so it can never read the
+    live account (2026-10-02: these were read from the code folder's .local, the live machine's, whatever the instance)."""
+    import paths
+    return paths.IBKR
+
+
 def _oauth_ready():
     """The Self-Service OAuth config is complete when the three portal values are filled
-    (keys were generated locally into .local/ibkr/ — gitignored, never leave the machine)."""
-    d = HERE.parent / ".local" / "ibkr"
+    (keys were generated locally into the instance's broker folder - paths.IBKR - gitignored, never leave the machine)."""
+    d = _ibkr_dir()
     cf = d / "config.json"
     if not cf.exists():
         return None
@@ -420,7 +427,7 @@ def _ibkr_client(cfg):
     if _ib_client is None:
         from ibind import IbkrClient
         from ibind.oauth.oauth1a import OAuth1aConfig
-        d = HERE.parent / ".local" / "ibkr"
+        d = _ibkr_dir()
         oc = OAuth1aConfig(
             maintain_oauth=False,                    # ibind starts the keep-alive INSIDE the constructor, BEFORE the brokerage-session init — a mid-construction failure (the weekend gateway) would leak a running thread nothing references. We start it ourselves, only once construction has fully succeeded.
             access_token=cfg["access_token"],
@@ -1957,6 +1964,23 @@ def _selftest():
     srv3.server_close()
     chk("the browser's connection failing is _ClientGone and swallowed silently; any other connection error reaching the server is printed",
         named and "outbound" in cap3.getvalue() and "gone" not in cap3.getvalue(), str((named, cap3.getvalue()[-200:])))
+    # THE BROKER'S FILES ARE THE INSTANCE'S (2026-10-02): complete (fake) live keys in a data folder - an instance whose state is that
+    # folder (the live machine: STATE = LOCAL) finds them; an instance with its own state (a verify instance) does not
+    import json as _json, subprocess as _sp, tempfile as _tf
+    data, own = Path(_tf.mkdtemp(prefix="orchard-ibkr-data-")), Path(_tf.mkdtemp(prefix="orchard-ibkr-own-"))
+    (data / "ibkr").mkdir()
+    (data / "ibkr" / "config.json").write_text(_json.dumps({"consumer_key": "K", "access_token": "T", "access_token_secret": "S"}), encoding="utf-8")
+    probe = "import sys; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(bool(serve._oauth_ready()), serve._ibkr_dir())" % str(HERE)
+
+    def sees(env_extra):
+        env = {k: v for k, v in os.environ.items() if k not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
+        env.update(env_extra)
+        r = _sp.run([sys.executable, "-c", probe], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
+        return (r.stdout.strip().splitlines() or ["?"])[-1]
+    live_view = sees({"ORCHARD_LOCAL": str(data)})
+    verify_view = sees({"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(own)})
+    chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
+        live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 

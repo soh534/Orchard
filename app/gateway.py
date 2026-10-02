@@ -48,7 +48,7 @@ sys.path.insert(0, str(ROOT / "library"))
 import paths
 from brokers import session as S
 
-IBKR = paths.STATE / "ibkr"
+IBKR = paths.IBKR
 GW_DIR = IBKR / "clientportal.gw"
 GW_ZIP = IBKR / "clientportal.gw.zip"
 GW_URL = "https://download2.interactivebrokers.com/portal/clientportal.gw.zip"
