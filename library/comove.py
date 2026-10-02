@@ -955,7 +955,7 @@ def _composite_win_ret(recs, i, w):
     return float(np.prod(1.0 + rbar) - 1.0)
 
 
-def group_scores(U, kind, wa, wb, metric, i, w, floor=50e6):
+def group_scores(U, kind, wa, wb, metric, i, w, floor=dq.FLOOR):
     """{territoryKey: value|None} for the treemap's instrument hierarchy, or {"_undef": True} for a metric
     with no declared cluster-level meaning yet (the browser then falls back to member-sum areas AND SAYS SO
     — honest nulls, never a silent pretend). Defined v1:

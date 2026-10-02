@@ -27,7 +27,7 @@ import derivations                              # noqa: E402  (spy drawdown band
 import dataset_meta as dm                       # noqa: E402  (the watchlist)
 
 
-def load(kind="sp500", floor=50e6):
+def load(kind="sp500", floor=dq.FLOOR):
     """The D object (see the module docstring). kind/floor pick the universe `stocks` holds."""
     u = engine.universe(kind, floor)
     stocks = u["stocks"]

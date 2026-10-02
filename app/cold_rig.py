@@ -127,7 +127,7 @@ def main():
     wt = comove.world_tree(U, 0, N - 1)
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")) and "root" in wt,
           "the world tree measures every PRICED name - share counts are not its gate (2026-09-04: the tree replaced the share-gated structure)", f"N={wt['N']}")
-    exp = json.loads(dq.members("expanded", 50e6))
+    exp = json.loads(dq.members("expanded", dq.FLOOR))
     check(len(exp["members"]) == 0, "the expanded universe is empty by its stated type gate, not silently partial",
           f"{len(exp['members'])} members")
     fst = ingest.facts_status()

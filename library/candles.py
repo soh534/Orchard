@@ -124,7 +124,7 @@ def vwap_of(vw, v, where=""):
     return None
 
 
-def group_index(ds, tickers, set_kind="sp500", floor=50e6):
+def group_index(ds, tickers, set_kind="sp500", floor=dq.FLOOR):
     """The equal-weight, daily-rebalanced index of a GROUP of names (a treemap sector / co-move
     cluster header): base 100, over the dataset calendar. Each member's series is read through
     the universe mask (dq.umask — a name contributes only on days it is IN the universe: point-in-

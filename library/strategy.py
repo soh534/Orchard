@@ -63,7 +63,7 @@ def raw_rec(tk):
     return _rec_of(ds, m, None) if m is not None else None
 
 
-def universe(kind="sp500", floor=50e6):
+def universe(kind="sp500", floor=dq.FLOOR):
     """The engine's inputs, mirroring the browser's _decodeSlice of /universe?set=<kind> + /series?tickers=SPY,RSP:
     {dates, stocks: [rec], INSTR: {t: rec}, spy: rec|None} where rec = {t, name, sector, gics, sic, shares, eps,
     earn, first, last, px, o, h, l, vol, vw, mfm} — full-calendar Python lists (None outside the mask), values
