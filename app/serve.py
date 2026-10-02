@@ -598,6 +598,8 @@ def _ec_words(rule):
     return engine_chart.describe(rule)
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"   # KEPT CONNECTIONS (2026-10-02): the browser reuses a few connections; under HTTP/1.0 it opened one per request (~2,350 a suite run) and Windows refuses some of Chrome's new connections (10055 / 10061) - the request on it was a "Failed to fetch"
+
     def _no_dataset(self, e):
         """No dataset on disk yet (a cold machine mid-setup, or a failed build): answer 503 + the DERIVED status —
         the page shows the status where the map would be and boots itself when the dataset lands; never a 500 traceback."""
@@ -681,6 +683,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with _hb_lock:                                    # like do_GET: count in-flight work so the reloader/watchdog never taskkills a write mid-flight; POSTs are WRITES (the saved lists) and counted separately — a reload must never cut one
             _hb["active"] += 1; _hb["posts"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n:
+                self.rfile.read(n)                       # a kept connection: the request's body is read before the reply, or it would be taken for the next request
             self._post()
         except ConnectionError:
             self.close_connection = True   # peer hung up — request over, not an error (see do_GET)
@@ -767,6 +772,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return
         self.send_response(404)
+        self.send_header("Content-Length", "0")          # a kept connection: every reply states its length
         self.end_headers()
 
     def _get(self):
@@ -1556,6 +1562,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path in ("/", "/index.html"):
             self.send_response(302)
             self.send_header("Location", "/index.html?v=" + str(int(time.time() * 1000)))
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         # The actual versioned page load triggers a sync; asset requests (the
@@ -1801,7 +1808,52 @@ def _adopt_running():
     return True
 
 
+def _selftest():
+    """KEPT CONNECTIONS (2026-10-02): every kind of reply the server gives arrives whole on ONE kept connection - a json reply, the
+    heartbeat's bodiless 204, the redirect, a POST with a body (read before its reply), a POST's 404, a static file - and the server
+    accepted exactly one connection for them (a reply without its length would leave the next request hanging; an unread body would
+    be taken for the next request). A missing file's error reply closes its connection; the next request is answered on a new one."""
+    import http.client
+    ok = True
+
+    def chk(name, cond, note=""):
+        nonlocal ok
+        ok = ok and bool(cond)
+        print(("PASS " if cond else "FAIL "), name, note)
+
+    class _Counted(_Server):
+        accepted = 0
+
+        def get_request(self):
+            self.accepted += 1
+            return super().get_request()
+
+    srv = _Counted(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+    Thread(target=srv.serve_forever, daemon=True).start()
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    got = []
+    for method, path, body in (("GET", "/subsectors.json", None), ("GET", "/ping", None), ("GET", "/", None), ("POST", "/bye", b"x" * 64),
+                               ("POST", "/nosuch", None), ("GET", "/selftest.js", None), ("GET", "/ping", None)):
+        c.request(method, path, body=body)
+        r = c.getresponse()
+        n = len(r.read())
+        got.append((method, path, r.status, r.version, n))
+    one = srv.accepted
+    chk("seven replies of every kind on ONE kept connection - json, the bodiless 204, the redirect, a POST with a body, a POST's 404, a static file, a 204 again - each whole, HTTP/1.1, one connection accepted",
+        [g[2] for g in got] == [200, 204, 302, 204, 404, 200, 204] and all(g[3] == 11 for g in got) and got[0][4] > 0 and got[5][4] > 0 and one == 1, str((got, one)))
+    c.request("GET", "/nosuchfile.js")
+    r = c.getresponse(); r.read(); miss = r.status
+    c.request("GET", "/ping")
+    r = c.getresponse(); r.read(); after = r.status
+    chk("a missing file's error reply closes its connection; the next request is answered on a new one", miss == 404 and after == 204 and srv.accepted == 2, str((miss, after, srv.accepted)))
+    c.close(); srv.shutdown(); srv.server_close()
+    print("RESULT:", "ALL PASS" if ok else "FAILURES")
+    return ok
+
+
 def main():
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
     # Three roles, chosen by argv:
     #   (default)   -> supervisor: a pid-STABLE parent that owns a worker child and respawns it on a
     #                  code change. An external process manager (the preview tool, launch.bat) tracks

@@ -2534,6 +2534,20 @@
     finally { activeInds.splice(n0); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
     log(ok, "beta vs SPY: cov / var over a window of daily returns, served equal to a hand regression over the two candle series; a ratio can read it", note);
   });
+  const KEPT_STEP = "kept connections: the page's requests reuse the browser's few connections to the server (HTTP/1.1) - thirty heartbeats in a row open at most one new connection";
+  await step(KEPT_STEP, async () => {
+    let ok = false, note = "";
+    try {
+      performance.clearResourceTimings();
+      for (let i = 0; i < 30; i++) { await fetch("/ping?k=" + i); }
+      await new Promise(r => setTimeout(r, 300));                                   // the browser files a timing entry a moment after its request completes
+      const es = performance.getEntriesByType("resource").filter(e => /\/ping\?k=/.test(e.name));
+      const fresh = es.filter(e => e.connectEnd > e.connectStart).length, protos = [...new Set(es.map(e => e.nextHopProtocol))];
+      ok = es.length === 30 && fresh <= 1 && protos.length === 1 && protos[0] === "http/1.1";
+      note = es.length + " heartbeats, " + fresh + " on a new connection, protocol " + protos.join(", ");
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    log(ok, KEPT_STEP, note);
+  });
   await step("the Books pane: /books serves every book with its state replayed from its ledger (name, mode, rule, list, capital, equity, positions, resting orders, status); the pane draws a row per book with pause / resume / remove; a command for a book that does not exist is refused", async () => {
     let ok = false, note = "";
     try {
