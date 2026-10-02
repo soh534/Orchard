@@ -36,6 +36,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 
 import fileio
+import procs
 import books as B
 import exchange_time as XT
 import ledger as L
@@ -62,7 +63,7 @@ def mark_round(phase, t, words):
     import paths
     try:
         d = paths.STATE / "state"; d.mkdir(parents=True, exist_ok=True)
-        body = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "pid": os.getpid(), "code": (head() or "?")[:7], "phase": phase, "t": t, "books": words or {}}
+        body = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time(), "pid": os.getpid(), "code": (procs.head(ROOT) or "?")[:7], "phase": phase, "t": t, "books": words or {}}
         fileio.write_json(d / "round.json", body)
     except Exception as ex:
         say("round marker not written: %s: %s" % (type(ex).__name__, str(ex)[:120]))
@@ -78,14 +79,6 @@ def say(msg):
         fileio.append_line(paths.STATE / "state" / "trader.log", line)
     except Exception:
         pass
-
-
-def head():
-    """The repo's HEAD, or None where git is not at hand."""
-    try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True, timeout=20).stdout.strip() or None
-    except Exception:
-        return None
 
 
 _MINUTES_SAID = {}
@@ -1516,12 +1509,12 @@ if __name__ == "__main__":
     if a.once or a.date:
         run_once(books_, brokers, root, t=a.date, gw=gateway_ready(books_)); sys.exit(0)
     if a.loop:
-        born = head()
+        born = procs.head(ROOT)
         say("trader loop up (pid %d, code %s)" % (os.getpid(), (born or "?")[:7]))
         while True:
             try:                                              # THE LOOP NEVER DIES ON AN EXCEPTION (the first night): a book's failure is a halt; anything else is said and tried again next round
-                if born and head() not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
-                    say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], head()[:7]))
+                if born and procs.head(ROOT) not in (None, born):       # A PUSH REACHES THE TRADER: the repo moved under us (the supervisor pulled it) - exit 3 between cycles; the supervisor brings us back on the new code (a child never restarts itself, 2026-09-26)
+                    say("code changed (%s -> %s) - exiting for the supervisor to respawn me" % (born[:7], procs.head(ROOT)[:7]))
                     sys.exit(3)
                 one_round(books_, brokers, root)              # the session's fact first (the owner keeps the session; the round only reads), the account, the cycle, the commands, the intraday, the marker
             except Exception as ex:

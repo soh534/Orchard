@@ -47,6 +47,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 import fileio
 import paths
+import procs
 from brokers import session as S
 
 IBKR = paths.IBKR
@@ -89,53 +90,6 @@ def base():
 
 
 # ---- processes -----------------------------------------------------------------------------------------------------------------
-def pid_alive(pid):
-    """Is that process still running? (Windows: an OpenProcess + a zero wait; never os.kill, which TERMINATES on Windows.)"""
-    try:
-        pid = int(pid)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if os.name != "nt":
-        try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
-            return False
-    k = ctypes.windll.kernel32
-    h = k.OpenProcess(0x00100000, False, pid)         # SYNCHRONIZE
-    if not h:
-        return False
-    try:
-        return k.WaitForSingleObject(h, 0) == 0x102   # WAIT_TIMEOUT = still running
-    finally:
-        k.CloseHandle(h)
-
-
-def port_owner(port_):
-    """The pid listening on port_ (netstat), or None."""
-    try:
-        r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=20)
-    except Exception:
-        return None
-    for ln in r.stdout.splitlines():
-        f = ln.split()
-        if len(f) >= 5 and f[0] == "TCP" and f[1].endswith(":%d" % port_) and f[3] == "LISTENING":
-            try:
-                return int(f[4])
-            except ValueError:
-                return None
-    return None
-
-
-def head():
-    try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True, timeout=20).stdout.strip() or None
-    except Exception:
-        return None
-
-
 # ---- java and the gateway files -------------------------------------------------------------------------------------------
 def java_exe():
     if shutil.which("java"):
@@ -204,7 +158,7 @@ def stop_java(pid, log=say):
     log("gateway: ending the gateway process (pid %s)" % pid)
     subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
     for _ in range(40):
-        if port_owner(port()) is None:
+        if (procs.port_owners(port()) or [None])[0] is None:
             return
         time.sleep(0.5)
 
@@ -528,10 +482,10 @@ class Owner:
 
 def own():
     f = S.read()
-    if f and f.get("pid") and f["pid"] != os.getpid() and pid_alive(f["pid"]):
+    if f and f.get("pid") and f["pid"] != os.getpid() and procs.pid_alive(f["pid"]):
         say("another owner is alive (pid %d) - one per machine" % f["pid"]); sys.exit(2)
-    o = Owner(live_status, lambda: port_owner(port()), pid_alive, lambda: start_java(say), lambda pid: stop_java(pid, say), lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
-    born = head()
+    o = Owner(live_status, lambda: (procs.port_owners(port()) or [None])[0], procs.pid_alive, lambda: start_java(say), lambda pid: stop_java(pid, say), lambda: do_login(say), lambda: reinit(say), lambda: tickle(say), say, fact=f)
+    born = procs.head(ROOT)
     o.begin(time.time())
     say("owner up (pid %d, code %s): %s" % (os.getpid(), (born or "?")[:7], S.phrase(dict(o.f, age_s=0))))
     last_head = time.time()
@@ -543,7 +497,7 @@ def own():
             say("owner: %s: %s - next check" % (type(ex).__name__, str(ex)[:200]))
         if time.time() - last_head >= 60:
             last_head = time.time()
-            h = head()
+            h = procs.head(ROOT)
             if born and h and h != born:
                 say("owner: code changed (%s -> %s) - exiting 3 for the supervisor; the gateway and its session stay" % (born[:7], h[:7]))
                 sys.exit(3)
@@ -667,9 +621,9 @@ def _selftest():
     # port_owner (the real netstat)
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
     p_ = srv.getsockname()[1]
-    got = port_owner(p_)
+    got = (procs.port_owners(p_) or [None])[0]
     srv.close()
-    chk("port_owner: a listening socket of this process names this pid, and none once closed", got == os.getpid() and port_owner(p_) is None, str((got, os.getpid())))
+    chk("port_owner: a listening socket of this process names this pid, and none once closed", got == os.getpid() and (procs.port_owners(p_) or [None])[0] is None, str((got, os.getpid())))
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return ok
 
