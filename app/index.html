@@ -203,8 +203,11 @@
   #chartLegend i { font-style: normal; }
   #chartLegend .cs { color: #4db8ff; }
   #chartLegend .cb { color: #8a93a0; }
+#alertBar { background: #9b1c1c; color: #fff; padding: 4px 10px; font-size: 12px; line-height: 1.5; }
+#alertBar .ab-why { opacity: 0.9; font-style: italic; }
 </style>
 
+<div id="alertBar" hidden title="the trader machine's alerts (the supervisor's) - each says what happened and what resumes it; it disappears when the condition ends"></div>
 <div id="bar">
   <button id="hdrClps" title="compact header — collapse the chip rows and the timeline so the panes get the height (the treemap's own controls live on its tab now). The view tabs, find box, sync checkbox and data-freshness chip stay. Saved with the layout.">⌃</button>
   <div class="grp">
@@ -689,9 +692,25 @@ function renderDataStatus() {
 let _lastInputTs = Date.now();                       // for the auto-pickup below: reload out from under the user only when idle
 for (const _ev of ["pointerdown", "keydown", "wheel"]) { document.addEventListener(_ev, () => { _lastInputTs = Date.now(); }, { passive: true, capture: true }); }
 let _dsFast = null;                                  // a quick poll while the server is syncing / building, so the chip's counts move (the 3-min poll resumes when idle)
+function renderAlerts(alerts) {
+  const el = $("alertBar");
+  if (!el) { return; }
+  const list = Array.isArray(alerts) ? alerts : [];
+  el.hidden = !list.length;
+  el.textContent = "";
+  for (const a of list) {
+    const parts = String(a.text || "").split("WHAT RESUMES IT:");
+    const row = document.createElement("div"), b = document.createElement("b");
+    b.textContent = String(a.key || "");
+    row.appendChild(b);
+    row.appendChild(document.createTextNode(" — " + parts[0].trim().slice(0, 240)));
+    if (parts[1]) { const w = document.createElement("span"); w.className = "ab-why"; w.textContent = " What resumes it: " + parts[1].trim(); row.appendChild(w); }
+    el.appendChild(row);
+  }
+}
 function _checkDataStatus() {                        // the GEV July-22 lesson: a completed session must APPEAR without a reload ritual. The server now refreshes itself every 5 min; this poll notices the dataset moved past the page's copy and picks it up — auto-reload when parked at the live edge and idle (the saved view restores, the live edge follows the new session), a loud clickable chip otherwise (never yank the page mid-interaction).
   fetch("/datastatus").then(r => r.json()).then(d => {
-    _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } renderDataStatus();
+    _dsSeen = d; if (Array.isArray(d.schedule) && d.schedule.length) { _sched = d.schedule; } renderDataStatus(); renderAlerts(d.alerts);
     const busy = d.state === "syncing" || d.state === "building";
     if (busy && !_dsFast) { _dsFast = setInterval(_checkDataStatus, 5000); }
     if (!busy && _dsFast) { clearInterval(_dsFast); _dsFast = null; }
