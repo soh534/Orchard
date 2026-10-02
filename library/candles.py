@@ -6,7 +6,7 @@ aggregates NOTHING. This replaces the browser's four render forks (intraday / da
 / sectors), each of which re-sourced and re-bucketed candles differently — the divergence that let
 bugs live in one fork while another looked fine.
 
-Two raw sources feed one bucketer (researchv2/polygon_minute.bucket_ohlc):
+Two raw sources feed one bucketer (bucket_ohlc, here):
   - DAILY facts from dataset.bin (viz/dataset_query) — px IS the close; scaled int32 columns.
     res 1D returns them straight; 1W/1M resample them through the bucketer (Monday-week / calendar
     month keys that match the browser's old aggDaily bit-for-bit, so the parity harness passes).
@@ -99,7 +99,7 @@ def _resample(bars, key_fn):
         else:
             s[1] = b["date"]                            # last date (bars are chronological)
             s[3] = b["di"]
-    candles = pm.bucket_ohlc(bars, lambda b: key_fn(b["date"]))
+    candles = bucket_ohlc(bars, lambda b: key_fn(b["date"]))
     for c in candles:
         s = spans[c["key"]]
         c["date"], c["dateStart"], c["diStart"], c["di"] = s[1], s[0], s[2], s[3]
@@ -158,7 +158,7 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     im = INTRA_IM[res]
     rth = (eth == "0")
     collapse = (eth == "collapse")
-    rows = _bars_range(ticker, start, end, rth=rth, progress=progress)   # by the label the security carried on each day (label_stretches)
+    rows = minutes(ticker, start, end, rth=rth, progress=progress)   # THE SECURITY's minutes: by the label it carried each day, its splits applied
     keyf = lambda b: _intra_key(b["t"], im, collapse)
     first, flow = {}, {}
     for b in rows:
@@ -170,7 +170,7 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
             f = flow.setdefault(k, [0.0, 0.0])
             f[0] += ((c - l) - (h - c)) / (h - l) * v
             f[1] += v
-    out = pm.bucket_ohlc(rows, keyf)
+    out = bucket_ohlc(rows, keyf)
     for c in out:
         c["t"], c["tEnd"] = _intra_span(c["key"], first[c["key"]], im)   # THE CANDLE IS ITS CUT: it starts where the cut starts, not at its first trade
         c["label"] = _intra_label(c["t"])
@@ -270,7 +270,7 @@ def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progre
       offExchFrac 1 − min(1, lit / consolidated): the off-exchange share of the candle's consolidated
                   volume (dark pools, block crosses, internalized) — the old client's _onExch math
     All None when the candle's days have no minute data (Polygon has none pre-2018): unknown, never zero."""
-    flow = _session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}], by the label carried on each day
+    flow = session_flow(ticker, start, end, rth=True, progress=progress)   # [{d, mfv, vol}]: the security's, its splits applied
     by_date = {r["d"]: r for r in flow}
     grp = {}                                                    # bucket key -> [litShares, mfvShares, consolidatedV(millions), any]
     for b in daily_bars_list:
@@ -307,7 +307,7 @@ def _forming_day(ticker, bars, end):
         return None
     rows = []
     cal = _cal()
-    for r in _today_rows(ticker):
+    for r in today_minutes(ticker):
         if r.get("c") is not None and cal.session_at(int(r.get("t", 0) // 60000)) is not None:   # the session only (an early close ends it): the settled daily bar's own basis
             rows.append(r)
     if not rows:
@@ -398,26 +398,128 @@ def label_stretches(ticker, start, end, ds=None):
     return out
 
 
-def _bars_range(ticker, start, end, rth=True, progress=None):
+# ---------------------------------------------------------------- A SECURITY'S MINUTES - the one door (2026-10-02)
+def _split_marks(ticker, ds=None):
+    """The security's splits as [(the epoch-ms its first session's day begins, factor)] - from its dataset record (build_dataset).
+    A record built before the build recorded splits does not know them: an error, never raw minutes passed off as the security's (a
+    name with no record at all is its own label with no split known, as label_stretches reads it)."""
+    m = (ds or dq._load())["by_t"].get(ticker)
+    if m is not None and "splits" not in m:
+        raise RuntimeError("%s: the dataset predates the security's split facts - its minutes are read once the current builder has rebuilt it" % ticker)
+    return [(XT.et(first, "00:00") * 60000, float(f)) for first, f in ((m or {}).get("splits") or [])]
+
+
+def adjusted(rows, marks):
+    """Raw minutes (as traded) -> the security's, by the dataset's own rule (build_dataset.record_rows): every bar dated before a
+    split's first session has its prices x factor and its volume / factor. A new list; the rows are not touched."""
+    if not marks or not rows:
+        return rows
+    out = []
+    for r in rows:
+        f = 1.0
+        for t0, fac in marks:
+            if r["t"] < t0:
+                f *= fac
+        if f == 1.0:
+            out.append(r)
+            continue
+        q = dict(r)
+        for k in ("o", "h", "l", "c", "vw"):
+            if q.get(k) is not None:
+                q[k] = q[k] * f
+        if q.get("v") is not None:
+            q["v"] = q["v"] / f
+        out.append(q)
+    return out
+
+
+def minutes(ticker, start, end, rth=True, progress=None):
+    """A SECURITY's 1-minute bars over [start, end] (ISO dates): fetched by the label it carried each day (label_stretches - the
+    identity ledger), its splits applied (the dataset record's), today's not-yet-settled tail included when the window reaches today.
+    Every reader of minutes reads them here - the chart, the engine, the trader's mirror, the profile, the money flow."""
+    ds = dq._load()
     rows = []
-    for lab, a, b in label_stretches(ticker, start, end):
+    for lab, a, b in label_stretches(ticker, start, end, ds):
         rows += pm.bars_range(lab, a, b, rth=rth, progress=progress)
+    return adjusted(rows, _split_marks(ticker, ds))
+
+
+_FLOW = {}   # (ticker, start, end, rth) -> per-session sums
+
+
+def session_flow(ticker, start, end, rth=True, progress=None):
+    """A SECURITY's per-session 1-minute money flow over [start, end]: for each date, mfv = sum(MFM_min * vol_min) and vol = sum
+    vol_min, MFM = ((c-l)-(h-c))/(h-l) - from its minutes (this module's), so a renamed or split security is one security."""
+    ck = (ticker, start, end, rth)
+    if ck in _FLOW:
+        return _FLOW[ck]
+    by = {}
+    for r in minutes(ticker, start, end, rth=rth, progress=progress):
+        h, l, c, v = r.get("h"), r.get("l"), r.get("c"), r.get("v")
+        if h is None or l is None or c is None or v is None or v <= 0 or h <= l:
+            continue
+        s = by.setdefault(XT.at_ms(r["t"]).date().isoformat(), [0.0, 0.0])
+        s[0] += ((c - l) - (h - c)) / (h - l) * v
+        s[1] += v
+    rows = [{"d": d, "mfv": by[d][0], "vol": by[d][1]} for d in sorted(by)]
+    _FLOW[ck] = rows
     return rows
 
 
-def _session_flow(ticker, start, end, rth=True, progress=None):
-    rows = []
-    for lab, a, b in label_stretches(ticker, start, end):
-        rows += pm.session_flow(lab, a, b, rth=rth, progress=progress)
-    return rows
-
-
-def _today_rows(ticker):
-    """Today's forming minutes exist only for a LIVING record, under the label it carries now."""
+def today_minutes(ticker):
+    """Today's forming minutes: a LIVING security's, under the label it carries now (an ended one has none)."""
     m = dq._load()["by_t"].get(ticker)
     if m is None or "label" not in m:
         return pm.today_rows(ticker)
     return [] if m["t"] != m["label"] else pm.today_rows(m["label"])
+
+
+def bucket_ohlc(bars, key_fn):
+    """THE OHLC bucketer: fold chronological raw bars (agg dicts with o/h/l/c/v/vw) into candles keyed by
+    key_fn(bar) -> sortable key. Each candle = first open, max high, min low, last close, Σvol, and the
+    volume-weighted vw (Σ(vw·vol)/Σvol over its bars with a VWAP and volume; None when it has none -
+    a VWAP is its trades' or nothing, never the close standing in). An intraday candle's VWAP is this sum
+    over its minutes; a day's is the day store's (Polygon's day figure), a week's or a month's this sum over
+    its days (one VWAP per candle, the one the chart draws and the swings read). Output is ordered by
+    FIRST APPEARANCE — which is chronological, because the input bars are chronological and a bucket's
+    bars are contiguous. (NOT key-sorted: intraday keys like "2026-07-15#78" would misorder under string
+    sort — "#100" < "#78" — and PRE/POST pool keys don't sort either. First-appearance is correct for
+    every resolution.) This is the ONE candle reducer for EVERY resolution — minute→N-minute intraday
+    AND daily→weekly/monthly — the OHLC analogue of session_flow's per-session sum, so candle
+    aggregation lives in exactly one place instead of the browser's four render forks. Bars MUST arrive
+    in chronological order (bars_range and the dataset columns already are). A bar with any null O/H/L/C
+    is skipped (a survivorship gap / missing session); a bucket whose every bar is null yields no candle."""
+    acc, order = {}, []
+    for b in bars:
+        o, h, l, c = b.get("o"), b.get("h"), b.get("l"), b.get("c")
+        if o is None or h is None or l is None or c is None:
+            continue
+        k = key_fn(b)
+        a = acc.get(k)
+        if a is None:
+            a = acc[k] = {"o": o, "h": h, "l": l, "c": c, "vol": 0.0, "vwv": 0.0, "vv": 0.0}
+            order.append(k)
+        else:
+            if h > a["h"]:
+                a["h"] = h
+            if l < a["l"]:
+                a["l"] = l
+            a["c"] = c
+        v = b.get("v") or 0.0
+        a["vol"] += v
+        vw = b.get("vw")
+        if vw is not None and v > 0:
+            a["vwv"] += vw * v
+            a["vv"] += v
+    out = []
+    for k in order:                                       # first-appearance order = chronological (see docstring)
+        a = acc[k]
+        out.append({"key": k, "o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"],
+                    "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else None)})
+    return out
+
+
+_DAILY_CACHE = {}   # (ticker, start, end) -> {date: consolidated_daily_shares}
 
 
 def _selftest():
@@ -511,8 +613,8 @@ def _selftest():
     for d in ("2024-03-04", "2024-03-05"):
         for j, t in enumerate(range(cal.open(d), cal.close(d))):
             rows_.append({"t": t * 60000, "o": 50 + j * 0.01, "h": 50.4 + j * 0.01, "l": 49.6 + j * 0.01, "c": 50.1 + j * 0.01, "v": 10 + (j % 4) * 5, "vw": 50.05 + j * 0.01})
-    real_br = globals()["_bars_range"]
-    globals()["_bars_range"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= XT.wall(int(r["t"] // 60000))[:10] <= b]
+    real_br = globals()["minutes"]
+    globals()["minutes"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= XT.wall(int(r["t"] // 60000))[:10] <= b]
     try:
         h1 = intraday_candles("T", "1h", "2024-03-04", "2024-03-05")
         w = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
@@ -523,7 +625,7 @@ def _selftest():
             and h1[0]["key"] == "2024-03-04#%d" % cal.open("2024-03-04") and _intra_key(h1[0]["t"] + 59 * 60000, 60, False) == h1[0]["key"])
         chk("AN HOUR CANDLE'S VWAP = the volume-weighted VWAP of its 60 minutes (by hand)", abs(h1[0]["vw"] - w(day("2024-03-04")[:60])) < 1e-12)
     finally:
-        globals()["_bars_range"] = real_br
+        globals()["minutes"] = real_br
     dly_ = [{"date": "2024-03-04", "di": 0, "o": 10, "h": 11, "l": 9, "c": 10, "v": 2.0, "vw": 10.2}, {"date": "2024-03-05", "di": 1, "o": 10, "h": 10, "l": 10, "c": 10, "v": 0.0, "vw": None},
             {"date": "2024-03-06", "di": 2, "o": 10, "h": 12, "l": 10, "c": 11, "v": 6.0, "vw": 11.4}]
     wk_ = _resample(dly_, _week_key)

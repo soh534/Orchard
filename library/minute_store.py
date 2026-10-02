@@ -1,4 +1,7 @@
-"""minutes.bin — the ONE binary store for raw 1-minute bars.
+"""minutes_raw.bin — the ONE binary store for 1-minute bars AS TRADED (2026-10-02: raw, like the day store - every split is applied
+by the candle layer from the security's record, so a stored cell never depends on the day it was fetched). The earlier minutes.bin held
+Polygon's adjustment as of each fetch: nothing reads it; it is removed by hand once no process on the machine still runs the code that
+did (a running server must never lose its cache under it).
 
 Same encoding family as viz/dataset.bin: scaled-int(32/64) columns in an append-only blob, plus a
 sidecar JSON manifest indexing each (ticker, month) segment. Replaces the old per-ticker-month JSON
@@ -26,8 +29,8 @@ import numpy as np
 
 from paths import MINUTE as _DIR
 
-BIN = _DIR / "minutes.bin"
-MAN = _DIR / "minutes_manifest.json"
+BIN = _DIR / "minutes_raw.bin"
+MAN = _DIR / "minutes_raw_manifest.json"
 
 FIELDS = ["t", "o", "h", "l", "c", "vw", "v"]          # close is "c" here (minute rows), not dataset.bin's "px"
 DT = {"t": "<i8", "o": "<i4", "h": "<i4", "l": "<i4", "c": "<i4", "vw": "<i4", "v": "<i8"}

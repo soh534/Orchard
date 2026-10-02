@@ -1,4 +1,8 @@
-"""Polygon 1-minute aggregates for a single ticker over a date range.
+"""THE MINUTE STORE'S SOURCE (2026-10-02: the store layer only - it fetches and caches Polygon's 1-minute bars RAW, as traded, by the
+label a ticker carries; every reader reads a SECURITY's minutes through candles.py, which maps the security to its labels and applies
+its splits; the one candle reducer and the per-session money flow live there).
+
+Polygon 1-minute aggregates for a single ticker over a date range.
 
 Powers the industry-standard volume profile (distribute each minute's volume across
 its [low, high] into price bins) and, later, intraday candles. Fetched on demand and
@@ -53,7 +57,7 @@ def _fetch_month(ticker, y, m, key):
     poly = ticker.replace("-", ".")                  # Polygon uses BRK.B not BRK-B
     a, b = _month_bounds(y, m)
     url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{a}/{b}"
-           f"?adjusted=true&sort=asc&limit=50000")
+           f"?adjusted=false&sort=asc&limit=50000")                    # RAW, as traded (2026-10-02): the candle layer applies the security's splits
     rows = []
     while url:
         d = _get(url, key)
@@ -180,7 +184,7 @@ def _fetch_today(ticker, key):
     today = XT.today()
     poly = ticker.replace("-", ".")
     url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{today}/{today}"
-           f"?adjusted=true&sort=asc&limit=50000")
+           f"?adjusted=false&sort=asc&limit=50000")                    # RAW, as traded
     rows = []
     while url:
         d = _get(url, key)
@@ -267,105 +271,6 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
             continue
         res.append(r)
     return res
-
-
-_FLOW_CACHE = {}   # (ticker, start, end, rth) -> per-session sums; computed from the immutable minute cache
-
-
-def session_flow(ticker, start, end, key=None, rth=True, progress=None):
-    """Per-SESSION 1-minute money-flow sums for CMF (fine). For each RTH date in [start, end]:
-    mfv = Σ(MFM_min · vol_min), vol = Σ vol_min, where MFM = ((c-l)-(h-c))/(h-l). Collapses the
-    minutes to two floats per session so the browser gets EXACT 1-minute-attributed CMF on a
-    daily/weekly/monthly chart without shipping the raw minutes (a Max view is ~4KB, not ~120MB).
-    The window rolls over these on the client, so daily/weekly/monthly all share one minute basis.
-    `progress` is forwarded to bars_range so the off-exchange fetch fills a real months-done bar."""
-    ck = (ticker, start, end, rth)
-    if ck in _FLOW_CACHE:
-        return _FLOW_CACHE[ck]
-    bars = bars_range(ticker, start, end, key, rth=rth, progress=progress)
-    by = {}
-    for r in bars:
-        h, l, c, v = r.get("h"), r.get("l"), r.get("c"), r.get("v")
-        if h is None or l is None or c is None or v is None or v <= 0 or h <= l:
-            continue
-        d = XT.at_ms(r["t"]).date().isoformat()
-        s = by.get(d)
-        if s is None:
-            s = by[d] = [0.0, 0.0]
-        s[0] += ((c - l) - (h - c)) / (h - l) * v
-        s[1] += v
-    rows = [{"d": d, "mfv": by[d][0], "vol": by[d][1]} for d in sorted(by)]
-    _FLOW_CACHE[ck] = rows
-    return rows
-
-
-def bucket_ohlc(bars, key_fn):
-    """THE OHLC bucketer: fold chronological raw bars (agg dicts with o/h/l/c/v/vw) into candles keyed by
-    key_fn(bar) -> sortable key. Each candle = first open, max high, min low, last close, Σvol, and the
-    volume-weighted vw (Σ(vw·vol)/Σvol over its bars with a VWAP and volume; None when it has none -
-    a VWAP is its trades' or nothing, never the close standing in). An intraday candle's VWAP is this sum
-    over its minutes; a day's is the day store's (Polygon's day figure), a week's or a month's this sum over
-    its days (one VWAP per candle, the one the chart draws and the swings read). Output is ordered by
-    FIRST APPEARANCE — which is chronological, because the input bars are chronological and a bucket's
-    bars are contiguous. (NOT key-sorted: intraday keys like "2026-07-15#78" would misorder under string
-    sort — "#100" < "#78" — and PRE/POST pool keys don't sort either. First-appearance is correct for
-    every resolution.) This is the ONE candle reducer for EVERY resolution — minute→N-minute intraday
-    AND daily→weekly/monthly — the OHLC analogue of session_flow's per-session sum, so candle
-    aggregation lives in exactly one place instead of the browser's four render forks. Bars MUST arrive
-    in chronological order (bars_range and the dataset columns already are). A bar with any null O/H/L/C
-    is skipped (a survivorship gap / missing session); a bucket whose every bar is null yields no candle."""
-    acc, order = {}, []
-    for b in bars:
-        o, h, l, c = b.get("o"), b.get("h"), b.get("l"), b.get("c")
-        if o is None or h is None or l is None or c is None:
-            continue
-        k = key_fn(b)
-        a = acc.get(k)
-        if a is None:
-            a = acc[k] = {"o": o, "h": h, "l": l, "c": c, "vol": 0.0, "vwv": 0.0, "vv": 0.0}
-            order.append(k)
-        else:
-            if h > a["h"]:
-                a["h"] = h
-            if l < a["l"]:
-                a["l"] = l
-            a["c"] = c
-        v = b.get("v") or 0.0
-        a["vol"] += v
-        vw = b.get("vw")
-        if vw is not None and v > 0:
-            a["vwv"] += vw * v
-            a["vv"] += v
-    out = []
-    for k in order:                                       # first-appearance order = chronological (see docstring)
-        a = acc[k]
-        out.append({"key": k, "o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"],
-                    "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else None)})
-    return out
-
-
-_DAILY_CACHE = {}   # (ticker, start, end) -> {date: consolidated_daily_shares}
-
-
-def daily_volume(ticker, start, end, key=None):
-    """Per-session CONSOLIDATED daily volume {date: shares} from Polygon's daily aggregate
-    (adjusted). This is the full tape total (lit + off-exchange) -- the denominator for
-    off-exchange% on names outside the S&P slice (the cap-tier scan), where the browser has no stored
-    daily. One call covers the whole window (window-independent). Settled for days >=1-2 old."""
-    ck = (ticker, start, end)
-    if ck in _DAILY_CACHE:
-        return _DAILY_CACHE[ck]
-    poly = ticker.replace("-", ".")
-    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/day/{start}/{end}"
-           f"?adjusted=true&sort=asc&limit=50000")
-    out = {}
-    while url:
-        d = _get(url, key or _key())
-        for r in d.get("results", []):
-            out[XT.at_ms(r["t"]).date().isoformat()] = r.get("v", 0)
-        url = d.get("next_url")
-    _DAILY_CACHE[ck] = out
-    return out
 
 
 if __name__ == "__main__":

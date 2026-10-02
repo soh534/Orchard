@@ -1609,8 +1609,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             job = (q.get("job") or [None])[0]                          # client job id: report the cold multi-month minute fetch to /progress so the off-exchange bar fills
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
-                import polygon_minute
-                rows = polygon_minute.session_flow(tk, a, b, rth=not eth, progress=prog)
+                import candles as _cndl
+                rows = _cndl.session_flow(tk, a, b, rth=not eth, progress=prog)   # THE SECURITY's flow (labels, splits) - the candle layer's one door
                 body = json.dumps({"ticker": tk, "flow": rows}).encode()
                 self._reply(body, code=200)
             except derivations.JobCancelled:              # superseded: said as such
