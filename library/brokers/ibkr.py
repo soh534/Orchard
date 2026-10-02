@@ -62,6 +62,21 @@ def session_problem(ex):
     return isinstance(ex, SessionNotReady) or session_lost(ex)
 
 
+def oauth_client(cfg, ibkr_dir):
+    """THE OAUTH CLIENT (2026-10-03, one construction for the adapter's live path and the server's account view): an ibind client signed
+    with the account's consumer key and tokens and the key files in `ibkr_dir`, its keep-alive started once the object exists (ibind
+    would start it inside the constructor, before the session's init - a failure there leaked the thread). The caller owns its lifetime."""
+    from ibind import IbkrClient
+    from ibind.oauth.oauth1a import OAuth1aConfig
+    d = Path(ibkr_dir)
+    oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
+                       dh_prime=(d / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(d / "private_encryption.pem"),
+                       signature_key_fp=str(d / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
+    c = IbkrClient(use_oauth=True, oauth_config=oc)
+    c.start_tickler()
+    return c
+
+
 def _gateway_client(cfg):
     """One ibind client for the Client Portal Gateway on this machine - no keep-alive thread (the owner ticks for everyone), the
     self-signed certificate's warning silenced once here instead of once per request in the log."""
@@ -140,15 +155,9 @@ class Ibkr(Broker):
                     self.account = None                          # a new session: the accounts call again
                     self._suppress(self._client)
             elif self._client is None:
-                from ibind import IbkrClient
-                from ibind.oauth.oauth1a import OAuth1aConfig
                 if not (cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret")):
                     raise RuntimeError("%s: the consumer key and the two tokens are not filled in" % self.cfg_path)
-                oc = OAuth1aConfig(maintain_oauth=False, access_token=cfg["access_token"], access_token_secret=cfg["access_token_secret"], consumer_key=cfg["consumer_key"],
-                                   dh_prime=(IBKR_DIR / "dh_prime.txt").read_text().strip(), encryption_key_fp=str(IBKR_DIR / "private_encryption.pem"),
-                                   signature_key_fp=str(IBKR_DIR / "private_signature.pem"), realm=cfg.get("realm", "limited_poa"))
-                self._client = IbkrClient(use_oauth=True, oauth_config=oc)
-                self._client.start_tickler()
+                self._client = oauth_client(cfg, IBKR_DIR)
         if self.account is None:
             accts = self._client.receive_brokerage_accounts().data       # /iserver needs this first in a session (the 2026-07-13 quirk)
             ids = accts.get("accounts") if isinstance(accts, dict) else accts
