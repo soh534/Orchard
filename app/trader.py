@@ -548,9 +548,7 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *
             queued = any(c.get("cmd") == "flatten" and c.get("book") == book.name and c.get("ticker") == tk for c in A.new_commands(aroot))
             done_ = any(r["kind"] == "flatten" and r.get("book") == book.name and r.get("ticker") == tk and r["t"] == t and r.get("qty") for r in A.read(aroot))
             if not queued and not done_:
-                aroot.mkdir(parents=True, exist_ok=True)
-                with open(aroot / "commands.jsonl", "a", encoding="utf-8") as f:
-                    f.write(json.dumps({"cmd": "flatten", "book": book.name, "ticker": tk}) + "\n")
+                A.queue_command(aroot, {"cmd": "flatten", "book": book.name, "ticker": tk})
                 log("[%s %s] a short of %d %s: its flatten queued for the account layer" % (book.name, t, -held[tk], tk))
         return halt_book(root, book, t, "a short of %s: a long-only book cannot hold it - flattened by the account layer, resume when flat" % ", ".join("%d %s" % (-held[tk], tk) for tk in short), log)
     last = next((r for r in reversed(recs) if r["kind"] == "orders"), None)

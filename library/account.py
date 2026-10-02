@@ -47,6 +47,15 @@ def append(root, rec):
         f.write(json.dumps(rec, sort_keys=True) + "\n"); f.flush(); os.fsync(f.fileno())
 
 
+def queue_command(root, cmd):
+    """THE ONE WRITER OF THE ACCOUNT'S COMMAND QUEUE (2026-10-03): one line appended to its commands.jsonl, flushed to the disk - the
+    pane's flatten / repair / assign and the trader's flatten of a short go through here; new_commands reads it."""
+    d = Path(root)
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(cmd) + "\n"); f.flush(); os.fsync(f.fileno())
+
+
 def new_commands(root):
     """The command lines not yet acted on (the ledger's cmd records are the ones acted on, matched by count)."""
     p = Path(root) / "commands.jsonl"
@@ -269,8 +278,7 @@ def _selftest():
     chk("commands: the account flatten acted on (flat already), the repair refused (no fills that day), the book's flatten acted on (its ledger is flat: nothing placed), each recorded once; a second round finds nothing new",
         len(out) == 2 and kinds.count("cmd") == 3 and kinds.count("refused") == 1 and out[-1]["qty"] == 0 and out[-1]["book"] == bk and out2 == [] and kinds.count("cmd") == 3, str(kinds))
     L.append(books_root, bk, {"t": "2026-09-29", "kind": "fill", "ticker": "KLAC", "side": "SELL", "price": 180.0, "qty": 5, "why": "trail", "coid": "b1_KLAC_20260929_trail"})   # the book is short 5 KLAC
-    with open(root / "commands.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"cmd": "flatten", "ticker": "KLAC"}) + "\n")
+    queue_command(root, {"cmd": "flatten", "ticker": "KLAC"})
     out3 = run_commands(lambda name: b if name == BOOK else bb, books_root, root, "2026-09-29", log=said.append, books=[bk, bk2])
     last = read(root)[-1]
     chk("an account flatten of a name a book holds is refused and names the book: the position is closed as the book's, under its own id, never as the account's", out3 == [] and last["kind"] == "refused" and "held by book b1" in last["reason"] and len(fake.placed) == 2, str(last))

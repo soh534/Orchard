@@ -63,6 +63,15 @@ def read(root, name):
     return out
 
 
+def queue_command(root, name, cmd):
+    """THE ONE WRITER OF A BOOK'S COMMAND QUEUE (2026-10-03): one line appended to commands.jsonl beside the ledger, flushed to the
+    disk - the pane's commands go through here and nothing else writes the file; pending_commands reads it."""
+    d = Path(root) / name
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "commands.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(cmd) + "\n"); f.flush(); os.fsync(f.fileno())
+
+
 def pending_commands(root, name, records):
     """THE QUEUE'S UNTAKEN LINES (2026-09-29, one reader for the trader and the pane): the lines of commands.jsonl beside the ledger
     not yet acted on - matched by count, the ledger's cmd records being the ones taken (the file is append-only, the app writes it,
