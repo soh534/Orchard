@@ -3088,7 +3088,7 @@
       const late = Object.values(INSTR).filter(s => s && !s.synth && s.first != null && s.first > 400 && s.first < dates.length - 300 && stocks.some(x => x.t === s.t)).sort((x, y) => y.first - x.first)[0];
       if (!late) { throw new Error("no late-listed name in the universe to test with"); }
       const a = Math.max(0, late.first - 200), b = dates.length - 1, spec = "swturnwig:2b~xnext_open/resting";
-      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close&i0=" + a + "&i1=" + b).then(r => r.json());
+      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&momN=20&momVol=1&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close&i0=" + a + "&i1=" + b).then(r => r.json());
       const eq = d.bt.spyEq, first = eq.findIndex((v, i) => i >= a && v != null);
       ok = first >= late.first && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first, b + 1).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
       note = late.t + " listed " + dates[late.first] + ", window from " + dates[a] + ": buy & hold starts " + (first >= 0 ? dates[first] : "never") + " at " + (first >= 0 ? eq[first] : "-") + ", drawdown served=" + !!d.bt.ddBench;
@@ -3184,22 +3184,6 @@
     log(ok, "trade list: the tag says why a leg ended - open, stop, time - and the strategy's own exit carries none", note);
   });
 
-  await step("signal test: a reader with the panel's stop over a window ending in the past - every leg ends inside the window, an open leg at the window's end at that close, every leg says why, the stop's legs say stop", async () => {
-    let ok = false, note = "";
-    try {
-      const b = dates.length - 400, a = b - 500, spec = "swturnwig:4b~xnext_open/resting";   // a 4 x wiggle turn with a 7 % stop under it: the stop is the tighter of the two, so some legs end by it
-      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&momN=20&momVol=1&exitStop=f7&exitTime=0&exitCool=0&ticker=AAPL&spec=" + spec + "&col=" + spec + ":sig&exec=close&i0=" + a + "&i1=" + b).then(r => r.json());
-      const legs = d.bt.legs, whys = new Set(legs.map(L => L.why)), open = legs.filter(L => L.why === "open"), stops = legs.filter(L => L.why === "stop");
-      const inside = legs.every(L => L.inIdx >= a && L.outIdx <= b && L.outIdx >= L.inIdx), named = legs.every(L => ["signal", "stop", "time", "open"].includes(L.why));
-      const openOk = open.every(L => L.outIdx === b && d.bt.prices && Math.abs(L.outPrice - d.bt.prices[L.ticker]) < 1e-9);
-      ok = legs.length > 5 && inside && named && openOk && open.length <= 1 && stops.length > 0 && stops.every(L => L.ret < 0);
-      note = legs.length + " legs in " + dates[a] + " → " + dates[b] + ": inside=" + inside + ", whys " + [...whys].join(",") + ", " + stops.length + " by the stop (all losses=" + stops.every(L => L.ret < 0) + "), open " + open.length + (open.length ? " ending " + dates[open[0].outIdx] + " at its close=" + openOk : "");
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    log(ok, "signal test: a reader with the panel's stop over a window ending in the past - every leg ends inside the window, an open leg at the window's end at that close, every leg says why, the stop's legs say stop", note);
-  });
-
-  // wears the net's answer at its + window, the split draws the same frame twice differing only in colour, the map's boxes wear
-  // the answer under a clustering of the world universe; without a ledger the controls are not conjured and nothing else changes.
   await step("prediction: the panes wear the net's answer, the split is the same frame twice, conjured only with a ledger", async () => {
     let ok = false, note = "";
     const wasCm = _dockOpen.comove, wasMap = _dockOpen.map, wasWin = $("cmColorWin").value, wasNode = $("cmNode").value, wasG = $("mapGroup").value, wasU = $("mapUniverse").value, wasOff = $("colorOffset").value, wasCmU = $("cmUniverse").value;

@@ -1248,7 +1248,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # THE STRATEGY ENGINE (L3): decisions + backtest + ledger for one strategy config, over the S&P
         # point-in-time universe (viz/strategy.py — the browser's engine ported line for line; the panel and
         # the chart draw the returned bt/ledger). Cached per config + dataset mtime.
-        # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0[&ticker&spec&col&exec&i0&i1&own]
+        # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1[&ticker&spec&col&exec&i0&i1&own]
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
@@ -1261,7 +1261,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 ds = dataset_query._load()
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
-                       "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1", "exitStop": g1("exitStop", ""), "exitTime": int(g1("exitTime", "0") or 0), "exitCool": int(g1("exitCool", "0") or 0),
+                       "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1",
                        "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None,
                        "own": g1("own") or None}                                                        # the Signal test's chip is computed over the chart's series: raw, or its own-moves lens

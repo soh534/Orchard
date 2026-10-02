@@ -404,7 +404,7 @@
         log(ok, `legend:spy (i=${I} w=${W})`, `served ${py.spy} · js ${js}`);
       }
       {                                                         // holdings' prices at the window end: /backtest carries px[b] for every name held at b (the engine's masked universe = this slice)
-        const b = 2165, py = await fetch(`/backtest?strategy=netflow&W=21&a=0&b=${b}&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0`).then(r => r.json());
+        const b = 2165, py = await fetch(`/backtest?strategy=netflow&W=21&a=0&b=${b}&momN=20&momVol=1`).then(r => r.json());
         const hb = py.bt && py.bt.held[py.b], names = hb && typeof hb === "object" ? Object.keys(hb) : (typeof hb === "string" && hb !== "$CASH" ? [hb] : []);
         let bad = 0, n = 0; for (const tk of names) { n++; const s = inst[tk]; const want = s ? s.px[py.b] : null; const got = py.bt.prices ? py.bt.prices[tk] : undefined; if (got === undefined || (want == null) !== (got == null) || (want != null && Math.abs(want - got) > 0)) { bad++; } }
         log(!py.error && n > 0 && bad === 0 && Object.keys(py.bt.prices || {}).length === n, `holdings:prices netflow b=${b}`, py.error || `${n} held · ${Object.keys(py.bt.prices || {}).length} priced · mismatches ${bad}`);
@@ -571,10 +571,10 @@
     // corrected, PFSA/YYAI re-based, 15 names' preliminary 2026-07-08 bars settled (20,400 cells, every one
     // explained cell-by-cell in that session); 9 of 23 keys moved (SPY- or MNST-touching baskets), 14 unchanged.
     {
-      const FIX = {"netflow|21|0|2165|20|1||0|0||||":{"eqB":4.330186562765204,"legs":333,"resid":-3.3301865627652036,"realized":0.0,"nEv":665,"heldB":"AAPL","check":[false,0,0,332,133],"warmup":21,"a":21,"b":2165},"signal|21|0|2165|20|1||0|0|MSFT|swtrail:2b|swtrail:2b:sig|close":{"eqB":1.2878746206609426,"legs":108,"resid":-0.2878746206609426,"realized":0.0,"nEv":216,"heldB":"$CASH","check":[false,0,0,108,5],"warmup":0,"a":0,"b":2165},"signal|21|0|2165|20|1||0|0|MU|macd:12,26,9b|macd:12,26,9b:hist|open":{"eqB":4.707732387425922,"legs":87,"resid":-3.7077323874259216,"realized":0.0,"nEv":173,"heldB":"MU","check":[false,0,0,86,5],"warmup":0,"a":0,"b":2165}};
+      const FIX = {"netflow|21|0|2165|20|1||||":{"eqB":4.330186562765204,"legs":333,"resid":-3.3301865627652036,"realized":0.0,"nEv":665,"heldB":"AAPL","check":[false,0,0,332,133],"warmup":21,"a":21,"b":2165},"signal|21|0|2165|20|1|MSFT|swtrail:2b|swtrail:2b:sig|close":{"eqB":1.2878746206609426,"legs":108,"resid":-0.2878746206609426,"realized":0.0,"nEv":216,"heldB":"$CASH","check":[false,0,0,108,5],"warmup":0,"a":0,"b":2165},"signal|21|0|2165|20|1|MU|macd:12,26,9b|macd:12,26,9b:hist|open":{"eqB":4.707732387425922,"legs":87,"resid":-3.7077323874259216,"realized":0.0,"nEv":173,"heldB":"MU","check":[false,0,0,86,5],"warmup":0,"a":0,"b":2165}};
       for (const key in FIX) {
-        const [sk, W, a, b, momN, momVol, xs, xt, xc, tk, spec, col, ex] = key.split("|"), F = FIX[key];
-        const url = `/backtest?strategy=${sk}&W=${W}&a=${a}&b=${b}&momN=${momN}&momVol=${momVol}&exitStop=${xs}&exitTime=${xt}&exitCool=${xc}` + (tk ? `&ticker=${tk}&spec=${encodeURIComponent(spec)}&col=${encodeURIComponent(col)}&exec=${ex}` : "");
+        const [sk, W, a, b, momN, momVol, tk, spec, col, ex] = key.split("|"), F = FIX[key];
+        const url = `/backtest?strategy=${sk}&W=${W}&a=${a}&b=${b}&momN=${momN}&momVol=${momVol}` + (tk ? `&ticker=${tk}&spec=${encodeURIComponent(spec)}&col=${encodeURIComponent(col)}&exec=${ex}` : "");
         const t0 = performance.now();
         const py = await fetch(url).then(r => r.json());
         const ms = performance.now() - t0;
@@ -586,7 +586,7 @@
         const okEv = L.ev.length === F.nEv, okHeld = JSON.stringify(heldB) === JSON.stringify(F.heldB), okChk = JSON.stringify(["has", "heldDays", "viol", "trades", "oneDay"].map(f => py.check[f])) === JSON.stringify(F.check);
         const okWin = py.warmup === F.warmup && py.a === F.a && py.b === F.b;
         const ok = okEq && okLegs && okRes && okReal && okEv && okHeld && okChk && okWin;
-        log(ok, `engine:${sk} W${W} [${a},${b}]${momN !== "20" || momVol !== "1" ? ` N${momN}${momVol === "1" ? "·vt" : ""}` : ""}${xs || xt !== "0" ? ` exit ${xs}/${xt}/${xc}` : ""}${tk ? " " + tk + " " + spec + " @" + ex : ""}`,
+        log(ok, `engine:${sk} W${W} [${a},${b}]${momN !== "20" || momVol !== "1" ? ` N${momN}${momVol === "1" ? "·vt" : ""}` : ""}${tk ? " " + tk + " " + spec + " @" + ex : ""}`,
             ok ? `eq[b] ${bt.eq[F.b].toFixed(4)} · ${bt.legs.length} legs · resid ${L.resid.toExponential(1)} · warm-up ${py.warmup} · ${ms.toFixed(0)}ms`
                : [okEq ? "" : `eq ${bt.eq[F.b]} vs ${F.eqB}`, okLegs ? "" : `legs ${bt.legs.length} vs ${F.legs}`, okRes ? "" : "resid", okReal ? "" : "realized", okEv ? "" : "events", okHeld ? "" : "held[b]", okChk ? "" : "check", okWin ? "" : `window ${py.warmup}/${py.a}/${py.b} vs ${F.warmup}/${F.a}/${F.b}`].filter(Boolean).join(" · "));
       }
@@ -695,8 +695,8 @@
         log(okInd, `own:indicators share the address`, ind.error ? ind.error : `close:b over /indicators?own=rspy == the ${d1.n} own closes · ema:20b lands on them`);
         const prof = await fetch(`/profile?ticker=${t}&res=1D&own=rspy&src=vol&gran=session&i0=2000&i1=2165`).then(r => r.json());
         log(!!prof.error, `own:profile refused`, prof.error || "SERVED a profile over an own-moves series");
-        const sig = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0&ticker=${t}&spec=swtrail:2b&col=swtrail:2b:sig&exec=close&own=rspy`).then(r => r.json());
-        const sigRaw = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&momN=20&momVol=1&exitStop=&exitTime=0&exitCool=0&ticker=${t}&spec=swtrail:2b&col=swtrail:2b:sig&exec=close`).then(r => r.json());
+        const sig = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&momN=20&momVol=1&ticker=${t}&spec=swtrail:2b&col=swtrail:2b:sig&exec=close&own=rspy`).then(r => r.json());
+        const sigRaw = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&momN=20&momVol=1&ticker=${t}&spec=swtrail:2b&col=swtrail:2b:sig&exec=close`).then(r => r.json());
         const okSig = !sig.error && !sigRaw.error && sig.bt.legs.length !== sigRaw.bt.legs.length && sig.bt.eq[2165] !== sigRaw.bt.eq[2165];   // the Signal test on the own address trades a DIFFERENT signal than on the raw one (the chip reads what the chart shows); the raw run is pinned in the engine fixture above
         log(okSig, `own:signal test reads the own series`, sig.error || sigRaw.error || `swtrail:2b on MSFT ÷SPY: ${sig.bt.legs.length} legs, eq[2165] ${sig.bt.eq[2165].toFixed(4)} vs raw ${sigRaw.bt.legs.length} legs, ${sigRaw.bt.eq[2165].toFixed(4)}`);
       }
