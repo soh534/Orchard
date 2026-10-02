@@ -75,6 +75,30 @@ def sup_dir():
     return LOCAL / "supervisor"
 
 
+def kept_read(path, empty, log):
+    """A FACT THE SUPERVISOR KEEPS ACROSS ITS OWN RESTARTS (2026-10-03, the trader's lesson: nothing that changes what a process does
+    lives only in its memory) - read from its file in the supervisor's folder; no file yet = `empty`. An unreadable file is moved
+    aside and said: what it held (an alert popped, a verdict, a crash count) is only asked again, never acted on wrongly."""
+    path = Path(path)
+    if not path.exists():
+        return empty
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as ex:
+        os.replace(path, path.with_suffix(path.suffix + ".bad"))
+        log.write("supervisor: %s could not be read (%s) - moved aside, started empty" % (path.name, ex))
+        return empty
+
+
+def kept_write(path, obj):
+    """The kept fact written whole (a temp file replaced), so a restart never reads half of it."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def logs_dir():
     return LOCAL / "logs"
 
@@ -203,10 +227,12 @@ class Child:
         self.p = None
         self.pid = None
         self.started = None
-        self.exits = []                               # times of the recent crashes (the storm counter)
+        self.kept = sup_dir() / ("crashes_%s.json" % name)    # KEPT ACROSS THE SUPERVISOR'S RESTARTS (2026-10-03): the recent crashes and the pause
+        k = kept_read(self.kept, {}, self.log)
+        self.exits = [float(x) for x in k.get("exits", [])]   # times of the recent crashes (the storm counter)
         self.restarts = 0
         self.last = None                              # the last exit: {code, at, after_s, kind}
-        self.paused_until = 0.0
+        self.paused_until = float(k.get("paused_until", 0.0))
         self.next_start = 0.0
         self.block_reason = None
 
@@ -245,6 +271,7 @@ class Child:
         if self.paused_until > time.time():
             self.paused_until = 0.0
             self.next_start = 0.0
+            kept_write(self.kept, {"exits": self.exits, "paused_until": self.paused_until})
             self.log.write("supervisor: the pause ends early - a pull landed")
 
     def tick(self, slog):
@@ -286,6 +313,7 @@ class Child:
                 self.next_start = now + CRASH_WAIT
             self.restarts += 1
             self.last = {"code": code, "at": now_s(), "after_s": round(after, 1), "kind": kind}
+            kept_write(self.kept, {"exits": self.exits, "paused_until": self.paused_until})
             line = "%s exit code=%s after %.1fs (%s)" % (self.name, code, after, kind)
             self.log.write("supervisor: " + line)
             slog.write(line + (" - paused %d s" % STORM_PAUSE if kind == "crash storm" else ""))
@@ -413,7 +441,8 @@ class Code:
         self.fetch_ok_at = None
         self.fetch_err = None
         self.fetch_err_since = None
-        self.gate = {}                                # sha -> the gate's verdict; a commit is gated once
+        self.kept = sup_dir() / "gates.json"
+        self.gate = kept_read(self.kept, {}, log)     # sha -> the gate's verdict; a commit is gated once - KEPT ACROSS THE SUPERVISOR'S RESTARTS (2026-10-03)
         self.pull = None                              # the last fast-forward attempt
         self.landed_at = None
 
@@ -502,6 +531,8 @@ class Code:
             res = {"ok": False, "tail": ["gate error: %s" % ex], "rigs": res.get("rigs", 0)}
         res.update(at=now_s(), secs=round(time.time() - t0, 1), sha=sha, worktree=str(wt))
         self.gate[sha] = res
+        self.gate = dict(sorted(self.gate.items(), key=lambda kv: kv[1].get("at") or "")[-50:])   # the last fifty commits' verdicts
+        kept_write(self.kept, self.gate)
         self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
         return res
 
@@ -581,7 +612,8 @@ class Notifier:
         self.popped = []
         self.send_fn = send
         self.cfg_path = cfg_path
-        self.notified = {}
+        self.kept = sup_dir() / "notified.json"
+        self.notified = kept_read(self.kept, {}, log)   # key -> when it was said - KEPT ACROSS THE SUPERVISOR'S RESTARTS (2026-10-03: a restart popped every active alert again)
         self.sent = []
 
     def config(self):
@@ -595,6 +627,7 @@ class Notifier:
         return self.send_fn is not None or self.config() is not None
 
     def sync(self, active):
+        before = dict(self.notified)
         for k in list(self.notified):
             if k not in active:
                 del self.notified[k]
@@ -605,6 +638,8 @@ class Notifier:
             if self.popup_fn("Orchard: " + k, text):
                 self.popped.append(k)
             self.send("Orchard: " + k, text)
+        if self.notified != before:
+            kept_write(self.kept, self.notified)
 
     def send(self, subject, body):
         try:
@@ -1119,6 +1154,8 @@ def _selftest():
     code.gate_cmds = green
     landed = code.tick()
     check("a commit is gated once: the red verdict holds for that commit", (not landed) and code.head == sha_two and code.gate[sha_three]["ok"] is False)
+    code_b = Code(A, slog, gate_cmds=green, provision=False)          # the supervisor restarted: a fresh Code, nothing remembered
+    check("a restarted supervisor keeps each commit's verdict: the red commit is not gated again (its verdict read from the folder)", (not code_b.tick()) and code_b.gate.get(sha_three, {}).get("ok") is False and code_b.gate[sha_three]["at"] == code.gate[sha_three]["at"], code_b.gate.get(sha_three))
     (B / "f.txt").write_text("four\n"); g(B, "commit", "-q", "-am", "four"); g(B, "push", "-q")
     sha_four = g(B, "rev-parse", "HEAD").stdout.strip()
     landed = code.tick()
@@ -1146,6 +1183,9 @@ def _selftest():
     while time.time() - t0 < 6.0 and c2.paused_until == 0.0:
         c2.tick(slog); time.sleep(0.05)
     check("four crashes in a minute pause the child (a crash storm)", c2.paused_until > time.time() and c2.last["kind"] == "crash storm" and c2.restarts == 4, c2.status())
+    c2b = Child("c2", [py, "-c", "import sys; sys.exit(1)"], cwd=tmp)   # the supervisor restarted: the same child, nothing remembered
+    c2b.tick(slog)
+    check("a restarted supervisor keeps the child's crashes and its pause: still paused, not started", c2b.paused_until == c2.paused_until and len(c2b.exits) == 4 and not c2b.alive(), (c2b.paused_until, c2.paused_until, c2b.exits))
     st = c2.status()
     check("the status says paused, not running", st["alive"] is False and st["paused_s"] > 0)
     c2.resume()
@@ -1203,6 +1243,11 @@ def _selftest():
     check("an event is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: gate red abc1234"] and popped == [("Orchard: gate red abc1234", "boom")], (sent, popped))
     n.sync({}); n.sync({"gate red abc1234": "boom"})
     check("an event that cleared and returned is sent again (and pops again)", len(sent) == 2 and len(popped) == 2, (sent, popped))
+    poppedB = []
+    nB = Notifier(slog, send=lambda s, b: None, popup=lambda t_, b_: poppedB.append(t_) or True)   # the supervisor restarted: a fresh Notifier
+    nB.sync({"gate red abc1234": "boom"})
+    nB.sync({}); nB.sync({"gate red abc1234": "boom"})
+    check("a restarted supervisor keeps what it said: an alert still active is not popped again; once it cleared and returned it is", poppedB == ["Orchard: gate red abc1234"], poppedB)
     check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book x halted": "r"}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book x halted"])
     check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: False).configured() is False)
 
