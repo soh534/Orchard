@@ -84,10 +84,10 @@ def _is_fact_file(name):
 
 
 def _is_store_fact(name):
-    """A session file, the calendar, or the split feed: what the dataset is built from (the store is raw; the build applies
+    """A session file or the split feed: what the dataset is built from (the store is raw; the build applies
     the feed's splits, so a new split must rebuild). settle.json is bookkeeping that changes on every pass — a rebuild trigger
     on it would rebuild every 5 minutes; the feed file is rewritten only when a split is new to it."""
-    return name.endswith(".bin") or name in ("calendar.json", "splits_feed.json")
+    return name.endswith(".bin") or name == "splits_feed.json"
 
 
 def dataset_stale():

@@ -15,8 +15,7 @@ untouched), and it asserts the two shapes that matter:
   B. PRICES, NO FACTS        the exact configuration that shipped: the dataset builds (prices are complete)
                              but no name has a share count, a type or a name. Every consumer must be HONEST:
                              market cap is NULL - never 0.0 - the manifest COUNTS the missing records, the
-                             co-move gate REPORTS how many it excluded, the top-cap strategy REPORTS its
-                             exclusion instead of silently holding cash, the expanded universe is EMPTY BY A
+                             co-move gate REPORTS how many it excluded, the expanded universe is EMPTY BY A
                              STATED GATE, and the derived status is NOT "current" while facts are missing.
   C. FACTS LAND              the same calls then produce real numbers - so A/B are testing absence, not a
                              broken rig.
@@ -64,6 +63,8 @@ def main():
     S = [f"2020-01-{d:02d}" for d in (2, 3, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17)]
     now = dt.datetime(2020, 1, 17, 18, 0, 0)
     tgt = dt.date(2020, 1, 17)
+    ingest.START = S[0]                                          # the calendar's window is the fake world's: the exchange's sessions of 2-17 January 2020
+    ingest.latest_expected_session = lambda now_utc=None: tgt    # the fake world's clock: its last session is the last one closed
     print(f"cold rig in {_ROOT}")
 
     # ---------------------------------------------------------------- A. nothing at all
@@ -122,13 +123,7 @@ def main():
     zeros = [t for t, v in caps.items() if v == 0]
     check(caps and all(v is None for v in caps.values()),
           "MARKET CAP IS NULL WITHOUT A SHARE COUNT - never 0.0", f"{len(caps)} names, {len(zeros)} zeros")
-    U = E.universe("full", 0.0)
-    U["_notes"] = []
-    bt = E.backtest(U, E.normalize({"strategy": "netflow", "W": 5, "a": 0, "b": N - 1, "momN": 20, "momVol": True}))
-    held = {h for h in bt["held"] if isinstance(h, str)}
-    check(bool(U["_notes"]) and any("share count" in n for n in U["_notes"]),
-          "the top-cap strategy REPORTS that it excluded every name", f"notes={U['_notes']}")
-    check(held <= {E.CASH}, "...and holds cash rather than ranking by a missing number", f"held={sorted(held)}")
+    U = E.universe("full", 0.0)                                  # (the top-cap strategy's own checks went with it, 2026-10-02: no strategy left ranks by market cap; the null law is checked on the derivation above)
     wt = comove.world_tree(U, 0, N - 1)
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")) and "root" in wt,
           "the world tree measures every PRICED name - share counts are not its gate (2026-09-04: the tree replaced the share-gated structure)", f"N={wt['N']}")
@@ -145,7 +140,7 @@ def main():
 
     # ---------------------------------------------------------------- C. the facts land
     print("\nC. the facts land (so A and B were testing absence, not a broken rig)")
-    ingest.sync(root=paths.DAYS, fetch=fk, now=now + dt.timedelta(seconds=ingest.CAL_COOLDOWN + 1), target=tgt)
+    ingest.sync(root=paths.DAYS, fetch=fk, now=now + dt.timedelta(seconds=ingest.UNPOSTED_COOLDOWN + 1), target=tgt)
     check(ingest.facts_status()["missing"] == 0, "the facts store completes")
     _fresh_modules()
     build_dataset.build()
@@ -158,10 +153,6 @@ def main():
     live = {t: v for t, v in caps.items() if v}
     check(len(live) >= 4 and all(v > 0 for v in live.values()), "market cap is a real number once shares exist", f"{len(live)} priced")
     U = E.universe("full", 0.0)
-    U["_notes"] = []
-    bt = E.backtest(U, E.normalize({"strategy": "netflow", "W": 5, "a": 0, "b": len(ds["dates"]) - 1, "momN": 20, "momVol": True}))
-    held = {h for h in bt["held"] if isinstance(h, str) and h != E.CASH}
-    check(bool(held), "the top-cap strategy holds a real name once share counts exist", f"held={sorted(held)}")
     wt = comove.world_tree(U, 0, len(ds["dates"]) - 1)
     check(wt["N"] == sum(1 for s2 in U["stocks"] if s2.get("px")), "the world tree still measures every priced name once shares exist", f"N={wt['N']}")
 

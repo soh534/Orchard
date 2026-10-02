@@ -10,10 +10,12 @@ traded, never patched; the build applies every split by security identity, libra
 ~2,160 missing sessions, a hole in the middle is the hole, one session behind is 1, current is 0 — the
 SAME code path, no cold-start branch; progress is real counts, and the report says what happened.
 
-THE CALENDAR: SPY's daily bars are the anchor — a weekday with a SPY bar was a session (holidays have
-none, and neither does a session Polygon has not posted yet: both simply are not in the calendar until
-they are). Kept as a store fact (calendar.json), extended only when the newest expected weekday is past
-its end. The browser's date axis is the DATASET's calendar = the store's sessions at build time.
+THE CALENDAR (2026-10-02): the exchange's own (exchange_time - XNYS: holidays and early closes), from START through the last
+session closed. Whether Polygon has POSTED a session is the feed's own answer, asked when the store fetches it: a session at the end
+the feed has not posted yet is AWAITING THE FEED - it neither blocks a build nor counts as missing, and is asked again after
+UNPOSTED_COOLDOWN; a session the feed has posted but the store lacks, or any hole, is MISSING. (It was SPY's daily bars, kept as
+calendar.json - which said "which sessions exist" and "what the feed posted" in one file; the two agreed with XNYS on all 2,199
+sessions.) The browser's date axis is the DATASET's calendar = the store's sessions at build time.
 
 Civility: at most PARALLEL grouped calls in flight; the calendar / an unposted session / the splits feed
 are not re-asked more often than their cooldowns (a page load calls sync too). Nothing here raises for
@@ -47,9 +49,8 @@ import polygon_fetch as pf
 from paths import DAYS, REF, MEMBERS, fact_file, fact_ticker
 
 START = "2018-01-01"
-ANCHOR = "SPY"                                  # the calendar anchor
 PARALLEL = 8                                    # grouped-daily calls in flight (the paid plan has no cap; be civil)
-CAL_COOLDOWN = 120                              # s: don't re-ask for the calendar / an unposted session more often (F5-heavy sessions)
+UNPOSTED_COOLDOWN = 120                         # s: a session the feed has not posted is not re-asked more often (F5-heavy sessions)
 RESETTLE_WINDOW = 7                             # sessions of tail to re-pull & overwrite (late volume settles within ~1-2; 7 is safe margin)
 RESETTLE_COOLDOWN = 3600                        # s: hourly re-check catches the settle without re-hitting Polygon every page load
 SPLITS_COOLDOWN = 3600                          # s: the splits feed is asked hourly
@@ -75,11 +76,6 @@ class Polygon:
             rows += d.get("results", []) or []
             url = d.get("next_url")
         return rows
-
-    def anchor_sessions(self, fr, to):
-        """The anchor's daily bars in [fr, to] -> sorted session dates (a bar's UTC day is its session)."""
-        rows = self._pages(f"https://api.polygon.io/v2/aggs/ticker/{ANCHOR}/range/1/day/{fr}/{to}?adjusted=true&limit=50000")
-        return sorted({_ms_day(r["t"]) for r in rows})
 
     def grouped(self, date):
         """The whole US market for one session (grouped daily, RAW - as traded); [] if not posted."""
@@ -153,44 +149,40 @@ def _write_json(p, obj):
     os.replace(tmp, p)
 
 
-def calendar(root=None):
-    """The store's calendar fact: {"anchor", "start", "sessions"}, plus "checked" from its bookkeeping sidecar
-    (calendar_checked.json: WHEN it was last asked). Never inside the fact: the fact's mtime is the dataset's
-    rebuild trigger (refresh.dataset_stale), and a no-change re-ask must not move it - 2026-09-08, a holiday
-    target Polygon never posts re-wrote the fact every pass, rebuilt the dataset every ~5 min (~1 min of CPU
-    each), and orphaned every cached world tree (a play paid ~25 s on the frame after each rebuild)."""
-    root = Path(root or DAYS)
-    c = _read_json(root / "calendar.json", {})
-    bk = _read_json(root / "calendar_checked.json", {})
-    return {"anchor": c.get("anchor", ANCHOR), "start": START, "sessions": [d for d in c.get("sessions", []) if d >= START],
-            "checked": bk.get("checked")}
+def calendar(through=None):
+    """The sessions the store holds: the exchange's (exchange_time), from START through `through` (the last session closed by default)."""
+    end = str(through or latest_expected_session())
+    return [d for d in XT.Calendar.xnys().dates if START <= d <= end]
 
 
 def store_status(root=None, target=None):
-    """What IS (derived, never asserted): expected sessions vs present, the missing list, the store's through-date."""
+    """What IS (derived, never asserted): the calendar's sessions vs present, the AWAITING ones (at the end, the feed said when last asked), the MISSING ones (every other absent session), the store's through-date."""
     root = Path(root or DAYS)
-    cal = calendar(root)
+    sess = calendar(target)
     present = ds.sessions_present(root)
     pset = set(present)
-    missing = [d for d in cal["sessions"] if d not in pset]
-    stray = sorted(pset - set(cal["sessions"]))         # day files the calendar does not name (a converted store before its first calendar fetch): still real sessions
-    return {"expected": len(cal["sessions"]), "present": len(present), "missing": missing, "stray": len(stray),
+    last = present[-1] if present else None
+    absent = [d for d in sess if d not in pset]
+    awaiting = [d for d in absent if (last is None or d > last) and (str(root), d) in _unposted]
+    missing = [d for d in absent if d not in awaiting]
+    stray = sorted(pset - set(sess))                    # day files the calendar does not name: still real sessions
+    posted = [d for d in sess if d not in awaiting]
+    return {"expected": len(posted), "present": len(present), "missing": missing, "awaiting": awaiting, "stray": len(stray),
             "adjusted_era": ds.adjusted_era_files(root),          # ORCHDAY1 files still to be re-fetched raw (the one-time conversion, visible while it runs)
             "splits_read": sum(len(v) for v in (_read_json(root / "splits_feed.json", {}).get("rows") or {}).values()),
             "through": present[-1] if present else None,
-            "calendar_through": cal["sessions"][-1] if cal["sessions"] else None,
-            "calendar_checked": cal["checked"],
+            "calendar_through": posted[-1] if posted else None,
             "target": str(target or latest_expected_session())}
 
 
-def sessions(root=None):
-    """The complete, ordered session list a build may rely on — raises StoreIncomplete when it may not."""
-    st = store_status(root)
+def sessions(root=None, target=None):
+    """The complete, ordered session list a build may rely on (the awaiting ones excluded) - raises StoreIncomplete when it may not."""
+    st = store_status(root, target)
     if st["expected"] == 0:
-        raise StoreIncomplete("the day store has no calendar yet (ingest.sync() has not run)", [])
+        raise StoreIncomplete("the day store's calendar is empty", [])
     if st["missing"]:
         raise StoreIncomplete(f"the day store is missing {len(st['missing'])} of {st['expected']} sessions ({st['missing'][0]}..{st['missing'][-1]})", st["missing"])
-    return calendar(root)["sessions"]
+    return [d for d in calendar(target) if d not in st["awaiting"]]
 
 
 class StoreIncomplete(Exception):
@@ -412,24 +404,11 @@ def _sync(progress, root, fetch, now, target, ref_root):
     except Exception as e:
         rep["errors"].append(f"members mirror: {str(e)[:160]}")
 
-    # 1. THE CALENDAR: extend when the newest expected weekday is past its end (or it has never been fetched).
-    cal = calendar(root)
-    if (not cal["sessions"] or cal["sessions"][-1] < str(target)) and _due(cal["checked"], now, CAL_COOLDOWN):
-        fr = START if not cal["sessions"] else (dt.date.fromisoformat(cal["sessions"][-1]) + dt.timedelta(days=1)).isoformat()
-        try:
-            new = [d for d in fetch.anchor_sessions(fr, str(target)) if START <= d <= str(target)]
-            grown = sorted(set(cal["sessions"]) | set(new))
-            if grown != cal["sessions"]:                                  # the FACT changed: write it, and only then (its mtime rebuilds the dataset)
-                cal["sessions"] = grown
-                _write_json(root / "calendar.json", {k: v for k, v in cal.items() if k != "checked"})
-            _write_json(root / "calendar_checked.json", {"checked": now.isoformat(timespec="seconds")})   # bookkeeping beside the fact, never in it
-        except Exception as e:
-            rep["errors"].append(f"calendar ({ANCHOR}): {str(e)[:160]}")
-    expected = cal["sessions"]
+    expected = calendar(target)                                       # 1. THE CALENDAR: the exchange's sessions through the target (exchange_time)
 
     # 2. THE DIFF, then fetch exactly the missing sessions (a few in flight), each an atomic file.
     present = set(ds.sessions_present(root))
-    todo = [d for d in expected if d not in present and _due(_unposted.get((str(root), d)), now, CAL_COOLDOWN)]
+    todo = [d for d in expected if d not in present and _due(_unposted.get((str(root), d)), now, UNPOSTED_COOLDOWN)]
     total = len(todo)
     done = 0
     if progress is not None:
@@ -447,7 +426,7 @@ def _sync(progress, root, fetch, now, target, ref_root):
                         rep["changed"] = True
                         fresh.add(d)
                     else:
-                        rep["unposted"].append(d)                # SPY has a bar but grouped has none yet: ask again after the cooldown
+                        rep["unposted"].append(d)                # the feed has not posted it yet: awaiting the feed (at the end) or missing (a hole); asked again after the cooldown
                         _unposted[(str(root), d)] = now.isoformat(timespec="seconds")
                     consecutive = 0
                 except Exception as e:
@@ -611,10 +590,6 @@ class _Fake:
         self.post_split = {}                                          # ticker -> {"from", "factor"}: the bars from the split day on trade at the new scale (RAW, as a real split looks in the store)
         self.n_grouped = 0
 
-    def anchor_sessions(self, fr, to):
-        self.calls.append(("cal", fr, to))
-        return [d for d in self.sessions if fr <= d <= to]
-
     def bar(self, t, d, raw=False):
         """The world's bar for (t, d), AS TRADED (the store is raw); `raw` = before any rigged split."""
         i = self.sessions.index(d) + 1
@@ -659,7 +634,8 @@ def _selftest():
     import shutil
     import tempfile
     fails = []
-    S = [f"2020-01-{d:02d}" for d in (2, 3, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17)]
+    S = [f"2020-01-{d:02d}" for d in (2, 3, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17)]     # the exchange's sessions of 2-17 January 2020
+    start_was = globals()["START"]; globals()["START"] = S[0]           # the calendar's window: the rig world's first session
     now = dt.datetime(2020, 1, 17, 18, 0, 0)
     tgt = dt.date(2020, 1, 17)
     td = Path(tempfile.mkdtemp(prefix="orchard-ingest-"))
@@ -713,27 +689,28 @@ def _selftest():
             if hdr["date"] != d or tk != sorted(fk.tickers):
                 fails.append(f"interrupted: file {d} is not a complete session")
         fk.fail_after = None; fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=CAL_COOLDOWN + 1), target=tgt)
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if got != [d for d in S if d not in have] or rep["missing"] != 0:
             fails.append(f"resume requested {got} instead of the {12 - len(have)} remaining")
-        # (d) unposted: SPY has the bar, grouped is empty -> not written, reported, re-asked only after the cooldown
+        # build may proceed through the session before), re-asked only after the cooldown; a session NOT at the end the feed has not posted is missing
         shutil.rmtree(root)
         fk = _Fake(S); fk.unposted = {S[-1]}
         rep = sync(root=root, fetch=fk, now=now, target=tgt)
-        if rep["unposted"] != [S[-1]] or rep["missing"] != 1 or (root / f"{S[-1]}.bin").exists() or rep["through"] != S[-2]:
-            fails.append(f"unposted session mishandled: {rep}")
+        st_d = store_status(root, tgt)
+        if rep["unposted"] != [S[-1]] or rep["missing"] != 0 or st_d["awaiting"] != [S[-1]] or (root / f"{S[-1]}.bin").exists() or rep["through"] != S[-2] or sessions(root, tgt) != S[:-1]:
+            fails.append(f"an unposted last session is not awaiting the feed: {rep} {st_d}")
         fk.calls.clear()
         sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10), target=tgt)
         if any(c == ("grouped", S[-1]) for c in fk.calls):
             fails.append("an unposted session was re-asked inside its cooldown")
         fk.unposted = set(); fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=CAL_COOLDOWN + 1), target=tgt)
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
         if rep["fetched"] != 1 or rep["missing"] != 0:
             fails.append(f"unposted session did not land after the cooldown: {rep}")
         # (e) settle: a bumped volume in the tail is re-pulled and overwritten atomically; the file's ints change exactly there
         fk.bump = {S[-3]: 5000}; fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=RESETTLE_COOLDOWN + CAL_COOLDOWN + 2), target=tgt)
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=RESETTLE_COOLDOWN + UNPOSTED_COOLDOWN + 2), target=tgt)
         _, tk, mat = ds.read_day(S[-3], root)
         v = mat[tk.index("AAA"), ds.FIELDS.index("vol")]
         if rep["resettled"] != 1 or v != round((1000 * 1 * (S.index(S[-3]) + 1) + 5000) / 1e4) or not rep["changed"]:
@@ -784,11 +761,11 @@ def _selftest():
         if latest_expected_session(dt.datetime(2025, 11, 28, 18, 1, tzinfo=dt.timezone.utc)) != dt.date(2025, 11, 28):    # 13:01 on an early close: today
             fails.append("an early close was not taken at 13:00")
         # (i) sessions() contract: complete -> the list; a hole -> StoreIncomplete naming it
-        if sessions(root) != S:
+        if sessions(root, tgt) != S:
             fails.append("sessions() != the calendar on a complete store")
         (root / f"{S[4]}.bin").unlink()
         try:
-            sessions(root)
+            sessions(root, tgt)
             fails.append("sessions() did not refuse an incomplete store")
         except StoreIncomplete as e:
             if e.missing != [S[4]]:
@@ -807,14 +784,14 @@ def _selftest():
         ref2 = td2 / "cache" / "ref"                                  # sync() derives it from the root: <local>/days <-> <local>/cache/ref
         fk = _Fake(S)
         n0 = dt.datetime(2020, 1, 17, 18, 0, 0)
-        # (f0) sessions incomplete -> facts are NOT attempted (the expected set is not final yet)
-        fk.unposted = {S[-1]}
+        # (f0) sessions incomplete (a hole the feed has not posted, not at the end: missing) -> facts are NOT attempted
+        fk.unposted = {S[5]}
         rep = sync(root=root2, fetch=fk, now=n0, target=tgt)
         if [c for c in fk.calls if c[0] == "ref"] or rep["facts"] is not None:
             fails.append("facts were fetched while the sessions were incomplete")
         # (f1) sessions complete -> exactly the store's ticker union is requested (dash form), records land
         fk.unposted = set()
-        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=CAL_COOLDOWN + 1), target=tgt)
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
         if asked != ["AAA", "BBB", "CCC", "DDD-E", "SPY"]:
             fails.append(f"facts requested {asked}, not the store's ticker union in dash form")
@@ -832,7 +809,7 @@ def _selftest():
         # (f2) two records deleted -> the next pass asks for exactly those two
         fact_file(ref2, "AAA").unlink(); fact_file(ref2, "SPY").unlink()
         fk.calls.clear()
-        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=2 * CAL_COOLDOWN), target=tgt)
+        sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=2 * UNPOSTED_COOLDOWN), target=tgt)
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
         if asked != ["AAA", "SPY"]:
             fails.append(f"a store missing two records asked for {asked}")
@@ -840,12 +817,12 @@ def _selftest():
         for t in ("AAA", "BBB", "CCC"):
             fact_file(ref2, t).unlink()
         fk.calls.clear(); fk.fail_after = 1
-        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=3 * CAL_COOLDOWN), target=tgt)
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=3 * UNPOSTED_COOLDOWN), target=tgt)
         landed = sorted(f.stem for f in ref2.glob("*.json") if not f.name.startswith("_"))   # the folder's index is bookkeeping, not a record
         if len(landed) != 3 or any(f.suffix == ".tmp" for f in ref2.iterdir()):
             fails.append(f"an interrupted facts pass left {landed} + temps {[f.name for f in ref2.glob('*.tmp')]}")
         fk.fail_after = None; fk.calls.clear()
-        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=4 * CAL_COOLDOWN), target=tgt)
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=4 * UNPOSTED_COOLDOWN), target=tgt)
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
         want = sorted(t for t in ("AAA", "BBB", "CCC") if t not in landed)
         if asked != want or facts_status(root2, ref2)["missing"] != 0:
@@ -856,7 +833,7 @@ def _selftest():
             _fsm.note_checked(ref2, t, n0 - dt.timedelta(days=days))   # WHEN a name was last checked is the bookkeeping beside the facts (2026-09-08), never the stamp inside the record
         _fsm.flush_checked(ref2)
         fk.calls.clear()
-        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=5 * CAL_COOLDOWN), target=tgt)
+        rep = sync(root=root2, fetch=fk, now=n0 + dt.timedelta(seconds=5 * UNPOSTED_COOLDOWN), target=tgt)
         asked = sorted(c[1] for c in fk.calls if c[0] == "ref")
         if asked != ["AAA"] or rep["facts"]["stale"] != 1:
             fails.append(f"staleness pass asked for {asked} (stale {rep['facts']['stale']}), expected AAA only (BBB fresh, CCC delisted)")
@@ -865,6 +842,7 @@ def _selftest():
             fails.append(f"reference record fields: {sorted(json.loads(fact_file(ref2, 'AAA').read_text()))}")
     finally:
         shutil.rmtree(td, ignore_errors=True)
+        globals()["START"] = start_was
         try:
             shutil.rmtree(td2, ignore_errors=True)
         except NameError:
