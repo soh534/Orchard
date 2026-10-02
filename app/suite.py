@@ -135,7 +135,7 @@ def run(port=8795, keep=False, timeout=1500, log=print):
             while time.time() - t0 < timeout:
                 time.sleep(3.0)
                 try:
-                    rec = pg.evaluate("() => ({log: (window.__selftestLog || []), res: window._selftest || null})")
+                    rec = pg.evaluate("() => ({log: (window.__selftestLog || []), res: window._selftest || null, wire: (window.__wireFails || [])})")
                 except Exception as ex:
                     log("FAIL the page went away: %s" % str(ex)[:120])
                     return False
@@ -155,6 +155,8 @@ def run(port=8795, keep=False, timeout=1500, log=print):
         if result is None:
             log("FAIL the suite did not finish within %d s (%d steps logged)" % (timeout, seen))
             return False
+        for w in rec.get("wire") or []:
+            log("WIRE a fetch failed at the network: " + w)   # information for the intermittent "Failed to fetch" - the verify server's log has the other side
         log("RESULT: %d/%d passed · %d known failures · %d new failures%s" % (result["passed"], result["total"], (result["total"] - result["passed"]) - len(fails), len(fails), " · ALL PASS" if not fails else ""))
         return not fails
     finally:
