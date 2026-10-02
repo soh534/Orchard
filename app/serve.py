@@ -169,6 +169,31 @@ def _broker_quote(tickers, timeout=15.0):
     return out.get("q") or {}
 
 
+def _supervisor_status():
+    """THE SUPERVISOR'S STATUS FILE, read in one place (the Books pane and the alert bar): (its json, its age in seconds), or (None, None)
+    where there is none - a verify instance has its own state, so no supervisor and no alerts."""
+    import paths as _p
+    sp = _p.STATE / "supervisor" / "status.json"
+    if not sp.exists():
+        return None, None
+    return json.loads(sp.read_text(encoding="utf-8")), round(time.time() - sp.stat().st_mtime)
+
+
+def _alerts():
+    """THE ALERT BAR'S LINES (2026-10-03: an alert in the app, beside the desktop's pop-up): the supervisor's active alerts,
+    each with its latest text (what happened, WHAT RESUMES IT). An unreadable status is itself an alert, never silence."""
+    try:
+        sv, _age = _supervisor_status()
+    except Exception as ex:
+        return [{"key": "the supervisor's status cannot be read", "text": "%s: %s" % (type(ex).__name__, str(ex)[:160])}]
+    if sv is None:
+        return []
+    texts = {}
+    for e in sv.get("events") or []:
+        texts[e.get("key")] = e.get("text", "")
+    return [{"key": k, "text": texts.get(k, "")} for k in ((sv.get("notify") or {}).get("active") or [])]
+
+
 def _books_view():
     """Every book's definition and state, from the ledger alone (ledger.replay), with the equity by completed date at that
     date's close, the resting orders (the last orders record), the positions marked at the latest close, and the ledger's tail."""
@@ -256,11 +281,9 @@ def _books_view():
             gw = {"up": False, "error": str(ex)[:120]}
     sv = None                                                          # THE SUPERVISOR'S STATUS (2026-09-26): written every 2 s to .local/supervisor/status.json by app/supervisor.py on the trader machine; the pane's line reads it
     try:
-        import paths as _p
-        sp = _p.STATE / "supervisor" / "status.json"
-        if sp.exists():
-            sv = json.loads(sp.read_text(encoding="utf-8"))
-            sv = {"now": sv.get("now"), "age_s": round(time.time() - sp.stat().st_mtime), "host": sv.get("host"), "port": sv.get("supervisor", {}).get("port"), "head": (sv.get("code") or {}).get("head"), "behind": (sv.get("code") or {}).get("behind"),
+        sv, sv_age = _supervisor_status()
+        if sv is not None:
+            sv = {"now": sv.get("now"), "age_s": sv_age, "host": sv.get("host"), "port": sv.get("supervisor", {}).get("port"), "head": (sv.get("code") or {}).get("head"), "behind": (sv.get("code") or {}).get("behind"),
                   "gate": ((sv.get("code") or {}).get("gate") or {}).get("ok"), "children": {c["name"]: ("up %ds" % c["uptime_s"] if c.get("alive") else (c.get("blocked") or ("paused" if c.get("paused_s") else "starting"))) for c in sv.get("children", [])},
                   "active": (sv.get("notify") or {}).get("active", [])}
     except Exception as ex:
@@ -904,7 +927,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # writes at every transition; served back as-is.
         if self.path.startswith("/datastatus"):
             try:
-                body = json.dumps(refresh.status()).encode()   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
+                body = json.dumps(dict(refresh.status(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03)   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)
             except Exception as e:
                 body = json.dumps({"state": "unknown", "error": {"where": "status", "msg": f"{type(e).__name__}: {e}"}}).encode()
             self._reply(body, code=200)
@@ -2026,6 +2049,25 @@ def _selftest():
     verify_view = sees({"ORCHARD_LOCAL": str(data), "ORCHARD_STATE": str(own)})
     chk("the broker's files are the instance's: the live machine (state = its data folder) finds the keys; a verify instance (its own state) finds none, whatever the data folder holds",
         live_view.startswith("True") and verify_view.startswith("False") and str(own) in verify_view, str((live_view, verify_view)))
+    # THE ALERT BAR (2026-10-03): /datastatus carries the supervisor's active alerts, each with its latest text; none where there is no
+    # supervisor (a verify instance's own state); an unreadable status is itself an alert
+    st_on, st_none, st_bad = (Path(_tf.mkdtemp(prefix="orchard-alerts-")) for _ in range(3))
+    (st_on / "supervisor").mkdir(); (st_bad / "supervisor").mkdir()
+    (st_on / "supervisor" / "status.json").write_text(_json.dumps({"notify": {"active": ["book weekly_paper halted"]}, "events": [
+        {"at": "01:00", "key": "book weekly_paper halted", "text": "old"}, {"at": "02:00", "key": "gate red abc", "text": "gone"},
+        {"at": "03:00", "key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}]}), encoding="utf-8")
+    (st_bad / "supervisor" / "status.json").write_text("{half", encoding="utf-8")
+    probe_a = "import sys, json; sys.argv = ['serve.py', '8999', '--verify']; sys.path.insert(0, r'%s'); import serve; print(json.dumps(serve._alerts()))" % str(HERE)
+
+    def alerts_in(state):
+        env = {k: v for k, v in os.environ.items() if k not in ("ORCHARD_LOCAL", "ORCHARD_STATE")}
+        env["ORCHARD_STATE"] = str(state)
+        r = _sp.run([sys.executable, "-c", probe_a], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=120)
+        return _json.loads((r.stdout.strip().splitlines() or ["null"])[-1])
+    a_on, a_none, a_bad = alerts_in(st_on), alerts_in(st_none), alerts_in(st_bad)
+    chk("the alert bar's lines: the supervisor's active alerts with their LATEST text (a cleared one not shown); none without a supervisor; an unreadable status is an alert",
+        a_on == [{"key": "book weekly_paper halted", "text": "IBKR refused. WHAT RESUMES IT: resume from the pane."}] and a_none == []
+        and len(a_bad) == 1 and a_bad[0]["key"] == "the supervisor's status cannot be read", str((a_on, a_none, a_bad)))
     # THE LISTEN QUEUE (2026-10-03): a burst of 40 new connections while three threads keep the interpreter busy - none refused
     import threading as _th, socket as _so
     srv4 = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))

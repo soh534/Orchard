@@ -547,12 +547,38 @@ class Code:
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
-class Notifier:
-    """One email per event while it lasts: a key seen for the first time is sent once; a key that disappears is forgotten, so its
-    return is sent again. No config = recorded in the log, not sent (the status says "not configured")."""
+def toast(title, body):
+    """THE WINDOWS POP-UP (2026-10-03: an alert seen on the desktop, no mail account): a notification through Windows' own
+    toast API, from Windows PowerShell hidden in the background (nothing to install, no console flashes, never blocks the tick). Returns
+    whether it was handed to Windows; not on Windows, False."""
+    if os.name != "nt":
+        return False
+    import base64
+    from xml.sax.saxutils import escape
+    ps_text = lambda v: escape(str(v)[:300], {'"': "&quot;"}).replace("'", "''")
+    script = ("[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]\n"
+              "[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]\n"
+              "$x = New-Object Windows.Data.Xml.Dom.XmlDocument\n"
+              "$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>%s</text><text>%s</text></binding></visual></toast>')\n"
+              "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))\n"
+              % (ps_text(title), ps_text(body)))
+    try:
+        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode("ascii")],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)   # CREATE_NO_WINDOW
+        return True
+    except Exception:
+        return False
 
-    def __init__(self, log, send=None, cfg_path=None):
+
+class Notifier:
+    """One alert per event while it lasts: a key seen for the first time pops a Windows notification (toast) and, when a mail account
+    is configured, an email; a key that disappears is forgotten, so its return is said again. No mail config = no email (the status
+    says "not configured"); the pop-up needs none."""
+
+    def __init__(self, log, send=None, cfg_path=None, popup=None):
         self.log = log
+        self.popup_fn = popup if popup is not None else toast
+        self.popped = []
         self.send_fn = send
         self.cfg_path = cfg_path
         self.notified = {}
@@ -576,6 +602,8 @@ class Notifier:
             if k in self.notified:
                 continue
             self.notified[k] = time.time()
+            if self.popup_fn("Orchard: " + k, text):
+                self.popped.append(k)
             self.send("Orchard: " + k, text)
 
     def send(self, subject, body):
@@ -700,8 +728,8 @@ class Supervisor:
             return "The ledger has a record that does not replay (the line above names it): fix the record or tell Claude - the next round reads it again."
         if key.startswith("book "):
             if t.startswith("broker:"):
-                return ("IBKR refused an order (the Books pane shows which). A next-open order sent while the market was open is refused - resume "
-                        "from the pane after the close; for any other refusal, fix the cause first, then resume.")
+                return ("IBKR refused an order (the Books pane shows which): fix the cause, then resume from the pane - at any hour (a next-open "
+                        "order is staged until IBKR takes it, outside the session).")
             if t.startswith("positions disagree"):
                 return "Compare the ledger with IBKR in the Books pane; record the missed fill or flatten the stray position, then resume from the pane."
             if t.startswith("a short of"):
@@ -778,7 +806,7 @@ class Supervisor:
               "supervisor": {"pid": self.pid, "port": self.port, "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
                              "uptime_s": round(time.time() - self.started), "own_changed": self._own_hash() != self.own_hash, "live": str(self.live)},
               "code": self.code.status(), "children": [ch.status() for ch in self.children], "gateway": self.gateway, "books": self.books, "trader": trader_round(),
-              "notify": {"configured": self.notifier.configured(), "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
+              "notify": {"configured": self.notifier.configured(), "popups": True, "active": sorted(active)}, "events": self.events[-50:], "logs": sorted(log_files())}
         with self.lock:
             self.status = st
         try:
@@ -1169,12 +1197,14 @@ def _selftest():
 
     # (c) notify: once per event while it lasts
     sent = []
-    n = Notifier(slog, send=lambda s, b: sent.append(s))
+    popped = []
+    n = Notifier(slog, send=lambda s, b: sent.append(s), popup=lambda t_, b_: popped.append((t_, b_)) or True)
     n.sync({"gate red abc1234": "boom"}); n.sync({"gate red abc1234": "boom"})
-    check("an event is sent once while it lasts", sent == ["Orchard: gate red abc1234"], sent)
+    check("an event is sent once while it lasts - the email and the Windows pop-up, each once", sent == ["Orchard: gate red abc1234"] and popped == [("Orchard: gate red abc1234", "boom")], (sent, popped))
     n.sync({}); n.sync({"gate red abc1234": "boom"})
-    check("an event that cleared and returned is sent again", len(sent) == 2, sent)
-    check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json").configured() is False)
+    check("an event that cleared and returned is sent again (and pops again)", len(sent) == 2 and len(popped) == 2, (sent, popped))
+    check("no mail config: no email, the pop-up still goes (it needs no account)", (lambda q: (q.sync({"book x halted": "r"}), q.popped)[1])(Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: True)) == ["book x halted"])
+    check("no config = not configured (recorded, not sent)", Notifier(slog, cfg_path=tmp / "none.json", popup=lambda t_, b_: False).configured() is False)
 
     # (d) the status server
     sup = Supervisor(live=A, children=[c3], code=code, notifier=n, port=0)
@@ -1216,8 +1246,8 @@ def _selftest():
         check("an unknown log is a 404", e.code == 404)
     sup.http.shutdown()
     wn = Supervisor.what_next
-    check("THE RUNBOOK LINE: a broker refusal says resume after the close; positions disagreeing say compare and fix; a code failure says tell Claude; a red gate says the live code is unchanged",
-          "after the close" in wn("book weekly_paper halted", "broker: IBKR refused the order: At the open order can not be executed.")
+    check("THE RUNBOOK LINE: a broker refusal says fix the cause, resume at any hour; positions disagreeing say compare and fix; a code failure says tell Claude; a red gate says the live code is unchanged",
+          "fix the cause, then resume from the pane - at any hour" in wn("book weekly_paper halted", "broker: IBKR refused the order: At the open order can not be executed.")
           and "Compare the ledger" in wn("book b halted", "positions disagree: ledger {}, broker {'A': 1}")
           and "tell Claude" in wn("book b halted", "TypeError: place() takes 3 positional arguments") and "unchanged" in wn("gate red 1c0c8d5", "FAIL x"))
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))

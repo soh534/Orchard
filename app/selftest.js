@@ -3598,6 +3598,17 @@
   // counts, building, current, failed-with-why (never "rebuilding" after a failure), and the live /datastatus
   // answer itself must be one of those states. Rigged through the same renderer the poll feeds (_dsSeen), then
   // the real status is restored.
+  // THE ALERT BAR (2026-10-03): the supervisor's alerts drawn above everything - what happened and what resumes it; none = hidden
+  await step("alert bar: the supervisor's alerts show what happened and what resumes it; with none the bar is hidden", async () => {
+    const el = $("alertBar");
+    renderAlerts([{ key: "book weekly_paper halted", text: "broker: IBKR refused the order: <b>x</b>\n\nWHAT RESUMES IT: resume from the pane after the close." }]);
+    const shown = el && !el.hidden && el.textContent.includes("book weekly_paper halted") && el.textContent.includes("What resumes it: resume from the pane after the close") && !el.querySelector("b b") && el.textContent.includes("<b>x</b>");
+    renderAlerts([]);
+    const gone = el && el.hidden && el.textContent === "";
+    renderAlerts(_dsSeen && _dsSeen.alerts);
+    log(shown && gone, "alert bar: the supervisor's alerts show what happened and what resumes it; with none the bar is hidden", "shown " + shown + " · hidden after " + gone);
+  });
+
   await step("data chip: setup / building / current / failed states render from the status shape", async () => {
     const el = $("dataStatus"), saved = _dsSeen, bad = [];
     const now = new Date().toISOString().slice(0, 19), last = dates[dates.length - 1];
