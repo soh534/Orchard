@@ -691,6 +691,36 @@ class Supervisor:
                     books.append({"name": d.name, "status": "unreadable", "reason": str(ex)[:80]})
         self.books = books
 
+    @staticmethod
+    def what_next(key, text):
+        """THE RUNBOOK LINE (2026-10-02: a halt nobody hears is a halt nobody resolves): what to do about an event, by its
+        kind - sent under the event's own words, so the email says what happened and what resumes it."""
+        t = text or ""
+        if key.startswith("book ") and key.endswith(" in trouble"):
+            return "The ledger has a record that does not replay (the line above names it): fix the record or tell Claude - the next round reads it again."
+        if key.startswith("book "):
+            if t.startswith("broker:"):
+                return ("IBKR refused an order (the Books pane shows which). A next-open order sent while the market was open is refused - resume "
+                        "from the pane after the close; for any other refusal, fix the cause first, then resume.")
+            if t.startswith("positions disagree"):
+                return "Compare the ledger with IBKR in the Books pane; record the missed fill or flatten the stray position, then resume from the pane."
+            if t.startswith("a short of"):
+                return "The account layer flattens the short; resume from the pane once IBKR shows the name flat."
+            if t.split(":")[0].endswith(("Error", "Exception")):
+                return "A failure in Orchard's own code (the line above): tell Claude - resume only after the fix has landed."
+            return "The book's orders contradicted its own state - a defect in Orchard, not the market: tell Claude - resume only after the fix has landed."
+        if key.startswith("gate red"):
+            return "The commit did not land - the live code is unchanged and keeps running; the gate's lines above name the failing step: fix it and push again."
+        if key.endswith("keeps dying"):
+            return "The child's log (the status page) says why; the supervisor starts it again after its pause, and at once when a pull lands."
+        if key.endswith("not started"):
+            return "Close the process named above (another copy of the child); the supervisor then starts its own."
+        if key == "fetch failing":
+            return "Nothing new lands while GitHub cannot be reached; the running code is unaffected - check the network."
+        if key == "pull not fast-forward":
+            return "The live checkout has local changes: they are never made by hand - restore the files (git checkout) and the pull lands."
+        return "The status page has the details."
+
     def active_events(self):
         """The conditions that are true right now, by key - the notifier sends each once while it lasts."""
         ev = {}
@@ -710,7 +740,7 @@ class Supervisor:
         for b in self.books:
             if b.get("status") in ("halted", "in trouble"):
                 ev["book %s %s" % (b["name"], b.get("status"))] = b.get("reason", "")
-        return ev
+        return {k: "%s\n\nWHAT RESUMES IT: %s" % (v, self.what_next(k, v)) for k, v in ev.items()}
 
     def tick(self):
         for ch in self.children:
@@ -1183,6 +1213,11 @@ def _selftest():
     except urllib.error.HTTPError as e:
         check("an unknown log is a 404", e.code == 404)
     sup.http.shutdown()
+    wn = Supervisor.what_next
+    check("THE RUNBOOK LINE: a broker refusal says resume after the close; positions disagreeing say compare and fix; a code failure says tell Claude; a red gate says the live code is unchanged",
+          "after the close" in wn("book weekly_paper halted", "broker: IBKR refused the order: At the open order can not be executed.")
+          and "Compare the ledger" in wn("book b halted", "positions disagree: ledger {}, broker {'A': 1}")
+          and "tell Claude" in wn("book b halted", "TypeError: place() takes 3 positional arguments") and "unchanged" in wn("gate red 1c0c8d5", "FAIL x"))
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
     return not fails
 
