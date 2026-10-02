@@ -610,14 +610,6 @@ _hb_lock = Lock()
 
 
 
-def _atomic_write(path, text):
-    """Crash-safe write: temp file + os.replace (atomic on Windows & POSIX) so a mid-write
-    kill can never leave a truncated or empty list — the 2026-07-07 watchlist data-loss mode."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 
 def _ec_words(bk):
     """A book's rule in words (library/engine_chart.describe) and its candle size: what the Books pane says."""
@@ -869,31 +861,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Store rules: deduped, one per line, git-synced, server-authoritative; writes
         # are ATOMIC (temp+replace) so a crash can't truncate the list — a failure is loud, never silent.
         if self.path.startswith("/watchlist"):
-            import re
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
             tk = (q.get("add") or [""])[0].strip().upper()
             rm = (q.get("remove") or [""])[0].strip().upper()
-            fn = "watchlist.txt"
-            wf = HERE.parent / "library" / "data" / fn
-            if rm and re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", rm):     # remove: rewrite without that name (comments kept)
-                lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
-                kept = [l for l in lines if l.split("#", 1)[0].strip().upper() != rm]
-                _atomic_write(wf, "\n".join(kept) + ("\n" if kept else ""))
-                have = {l.split("#", 1)[0].strip().upper() for l in kept if l.split("#", 1)[0].strip()}
-                body = json.dumps({"ok": True, "removed": rm, "names": sorted(have)}).encode()
+            import watchlist as _wl                                     # THE WATCHLIST'S ONE READER AND WRITER (library/watchlist.py, 2026-10-03)
+            try:
+                if rm:
+                    body = json.dumps({"ok": True, "removed": _wl.norm(rm), "names": _wl.remove(rm)}).encode()
+                else:
+                    body = json.dumps({"ok": True, "added": _wl.norm(tk), "names": _wl.add(tk)}).encode()
                 self._reply(body, code=200)
-            elif not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", tk):
-                body = json.dumps({"error": "bad ticker"}).encode()
-                self._reply(body, code=400)
-            else:
-                lines = wf.read_text(encoding="utf-8").splitlines() if wf.exists() else []
-                have = {l.strip().upper() for l in lines if l.strip() and not l.strip().startswith("#")}
-                if tk not in have:
-                    _atomic_write(wf, "\n".join(lines + [tk]) + "\n")   # read-modify-rewrite ATOMICALLY (not an append that can be caught half-written)
-                    have.add(tk)
-                body = json.dumps({"ok": True, "added": tk, "names": sorted(have)}).encode()
-                self._reply(body, code=200)
+            except ValueError:
+                self._reply(json.dumps({"error": "bad ticker"}).encode(), code=400)
             return
         # pagehide beacon: the (last) tab is closing -> arm a short exit fuse.
         # A reload or a surviving tab cancels it with its next request/heartbeat.
@@ -1493,14 +1473,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # The live saved list — watchlist.txt (every watched name). The viz syncs from it at load so a
         # just-added name shows without a rebuild.
         if self.path.startswith("/watchlist"):
-            wf = HERE.parent / "library" / "data" / "watchlist.txt"
-            names = []
-            if wf.exists():
-                for l in wf.read_text(encoding="utf-8").splitlines():
-                    s = l.split("#", 1)[0].strip().upper()
-                    if s:
-                        names.append(s)
-            body = json.dumps({"names": sorted(set(names))}).encode()
+            import watchlist as _wl
+            body = json.dumps({"names": _wl.names()}).encode()
             self._reply(body, code=200)
             return
         # Upcoming-events feed: IPO calendar + future dividend ex-dates for the watchlist,
@@ -1580,9 +1554,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                         seen_ipo.add(tk)
                         ipos.append({"t": tk, "name": (r.get("issuer_name") or "")[:48], "date": r.get("listing_date"),
                                      "status": (r.get("ipo_status") or "").lower(), "lo": r.get("lowest_offer_price"), "hi": r.get("highest_offer_price")})
-                    wf = HERE.parent / "library" / "data" / "watchlist.txt"
-                    names = sorted({l.split("#", 1)[0].strip().upper() for l in wf.read_text(encoding="utf-8").splitlines()
-                                    if l.split("#", 1)[0].strip()}) if wf.exists() else []
+                    import watchlist as _wl
+                    names = _wl.names()
                     divs = []
                     for tk in names:                 # one small call per name, once per day
                         try:
