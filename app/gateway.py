@@ -45,6 +45,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
+import fileio
 import paths
 from brokers import session as S
 
@@ -185,8 +186,7 @@ def start_java(log=say):
     env["PATH"] = str(Path(java_exe()).parent) + os.pathsep + env.get("PATH", "")
     JAVA_LOG.parent.mkdir(parents=True, exist_ok=True)
     try:
-        if JAVA_LOG.exists() and JAVA_LOG.stat().st_size > 5_000_000:
-            os.replace(JAVA_LOG, JAVA_LOG.with_suffix(".log.1"))
+        fileio.roll(JAVA_LOG)
     except Exception:
         pass
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
