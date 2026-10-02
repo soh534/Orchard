@@ -447,21 +447,8 @@ def _ib_discard():
 def _ibkr_client(cfg):
     global _ib_client
     if _ib_client is None:
-        from ibind import IbkrClient
-        from ibind.oauth.oauth1a import OAuth1aConfig
-        d = _ibkr_dir()
-        oc = OAuth1aConfig(
-            maintain_oauth=False,                    # ibind starts the keep-alive INSIDE the constructor, BEFORE the brokerage-session init — a mid-construction failure (the weekend gateway) would leak a running thread nothing references. We start it ourselves, only once construction has fully succeeded.
-            access_token=cfg["access_token"],
-            access_token_secret=cfg["access_token_secret"],
-            consumer_key=cfg["consumer_key"],
-            dh_prime=(d / "dh_prime.txt").read_text().strip(),
-            encryption_key_fp=str(d / "private_encryption.pem"),
-            signature_key_fp=str(d / "private_signature.pem"),
-            realm=cfg.get("realm", "limited_poa"),
-        )
-        _ib_client = IbkrClient(use_oauth=True, oauth_config=oc)
-        _ib_client.start_tickler()                   # the object exists and is cached: exactly ONE keep-alive thread, owned here, stopped only by _ib_discard
+        from brokers.ibkr import oauth_client
+        _ib_client = oauth_client(cfg, _ibkr_dir())        # the one construction (library/brokers/ibkr.py); cached here: exactly ONE keep-alive thread, stopped only by _ib_discard
     return _ib_client
 
 
