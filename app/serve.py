@@ -222,7 +222,7 @@ def _books_view():
             else:
                 vals = {tk: _dq.close_asof(tk, XT.today()) for tk in st.positions}
                 equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[tk] for tk, p in st.positions.items())
-            last_orders = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
+            last_orders = L.last_orders(recs)
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
                         "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk), "mark_pct": _pct(marks.get(tk), p.entry)} for tk, p in st.positions.items()],
@@ -246,7 +246,7 @@ def _books_view():
                                 pos[tk] = dict(p, qty=q)
                         bv = dict(bv, positions=pos)
                 today_ny = XT.today()
-                vd = None if waits else B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged={r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}) if "error" not in bv else None
+                vd = None if waits else B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged=L.judged(recs)) if "error" not in bv else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd, "waiting": waits}   # waiting: the mate whose ledger cannot be replayed, in the trader's words
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
             elif bk.mode == "sim" and _books_remote() is None and (_ibkr_dir() / "paper.json").exists():

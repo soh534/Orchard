@@ -147,7 +147,7 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
     key - unique per derivation from one close."""
     attempt = sum(1 for r in ledger if r.get("kind") == "orders" and r.get("from") == t)   # ONE CLIENT ID PER SUBMISSION (the first night: a retry reused the id IBKR had registered and was refused): a further derivation from the same close carries a2, a3 ...
     tkey = t.replace("-", "") + ("" if attempt == 0 else "a%d" % (attempt + 1))
-    last = next((r for r in reversed(ledger) if r["kind"] == "orders"), None)
+    last = L.last_orders(ledger)
     unseen = {r["ticker"] for r in ledger if r["kind"] == "fill" and r["t"] > t}
     cap_i = max((i for i, r in enumerate(ledger) if r["kind"] == "capital"), default=None)
     owed = set()
@@ -515,7 +515,7 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *
                 A.queue_command(aroot, {"cmd": "flatten", "book": book.name, "ticker": tk})
                 log("[%s %s] a short of %d %s: its flatten queued for the account layer" % (book.name, t, -held[tk], tk))
         return halt_book(root, book, t, "a short of %s: a long-only book cannot hold it - flattened by the account layer, resume when flat" % ", ".join("%d %s" % (-held[tk], tk) for tk in short), log)
-    last = next((r for r in reversed(recs) if r["kind"] == "orders"), None)
+    last = L.last_orders(recs)
     if last is not None and "for" not in last:
         raise ValueError("ledger %s: its last orders record names no session (written before records carried one) - derived again by a command, it does" % book.name)
     filled = {}; fill_px = {}
@@ -527,7 +527,7 @@ def reconcile_book(book, broker, root, t, others, log=say, traded=frozenset(), *
     intent = R.standing(last["orders"] if last else [], last is not None and XT.stamped(at) >= XT.Calendar.xnys().open(last["for"]), filled)   # THE ORDER WINDOW AT THE RECONCILE'S DOOR (2026-10-03): a next-open order past its open is over
     live = broker.resting()
     prev = next(({k: v for k, v in r.items() if k not in ("t", "kind")} for r in reversed(recs) if r["kind"] == "sync"), None)   # the reconcile's last deed, as recorded
-    judged = {r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}   # a level entry's children are off for the day (judge_entries): not expected at the broker
+    judged = L.judged(recs)   # a level entry's children are off for the day (judge_entries): not expected at the broker
     rows = R.expected(intent, judged=judged, fills=fill_px)
     d = R.orders_diff(rows, live, filled, held)
     deed = {}
