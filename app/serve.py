@@ -29,6 +29,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
+import exchange_time as XT                         # every exchange-time fact
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
     os.environ.setdefault("ORCHARD_STATE", str(HERE.parent / ".local" / "verify"))
@@ -218,9 +219,7 @@ def _books_view():
                         if q > 0:
                             pos[tk] = dict(p, qty=q)
                     bv = dict(bv, positions=pos)
-                from datetime import datetime as _dtm
-                from zoneinfo import ZoneInfo as _ZI
-                today_ny = _dtm.now(_ZI("America/New_York")).strftime("%Y-%m-%d")
+                today_ny = XT.today()
                 vd = B.broker_verdict(out[-1]["resting"], {tk: p.qty for tk, p in st.positions.items()}, bv, cash=st.cash, recorded=[r for r in recs if r["kind"] == "fill" and r["t"] == today_ny], judged={r["coid"] for r in recs if r["kind"] == "entryday" and not r.get("at_open")}) if "error" not in bv else None
                 out[-1]["broker"] = {"view": bv, "verdict": vd}
                 out[-1]["equity_now"] = vd.get("equity_now") if vd else None
@@ -520,7 +519,7 @@ def _ibkr_snapshot_via(c):
                 ms = float(when)
             except (TypeError, ValueError):
                 ms = 0
-            day = time.strftime("%Y-%m-%d", time.gmtime(ms / 1000 - 4 * 3600)) if ms else "?"
+            day = XT.at_ms(ms).strftime("%Y-%m-%d") if ms else "?"
             qty, px = float(t_.get("size") or 0), float(t_.get("price") or 0)
             k = (sym, side, day)
             a = agg.setdefault(k, {"t": sym, "side": side, "qty": 0.0, "dollars": 0.0, "when": 0, "fills": 0})

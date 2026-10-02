@@ -153,9 +153,7 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None):
                 wait[k] = cols["wait"][j]
         for f in r["result"].fills:
             if nmin:
-                op = cal.open(f["session"])
-                key = min(op + ((f["t"] - op) // nmin) * nmin, cal.close(f["session"]) - 1)
-                key = op + ((key - op) // nmin) * nmin
+                key = XT.cut(cal, min(f["t"], cal.close(f["session"]) - 1), nmin)[0]   # THE ONE CUT: the block the fill falls in (a fill at the close belongs to the last block)
             else:
                 key = _key_of_date(f["session"], eres)
             k = bar_of.get(key)

@@ -36,6 +36,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 
 import books as B
+import exchange_time as XT
 import ledger as L
 import indicators as I
 import account as A
@@ -112,7 +113,7 @@ def minutes_of(tk, t):
     for r in rows:
         if r.get("c") is None:
             continue
-        out.append({"at": _pm._et(r.get("t", 0)).strftime("%Y%m%d-%H:%M:%S"), "o": r.get("o"), "h": r.get("h"), "l": r.get("l"), "c": r.get("c")})
+        out.append({"at": XT.at_ms(r.get("t", 0)).strftime("%Y%m%d-%H:%M:%S"), "o": r.get("o"), "h": r.get("h"), "l": r.get("l"), "c": r.get("c")})
     return out
 
 
@@ -125,7 +126,7 @@ def make_broker(book, brokers, root, minutes=True):
         if book.name not in brokers:
             recs = L.read(root, book.name)
             last = next((r["orders"] for r in reversed(recs) if r["kind"] == "orders"), None)
-            today = exchange_today()
+            today = XT.today()
             brokers[book.name] = Sim.from_ledger(L.replay(book.name, book.capital, recs), last, costs=book.costs,
                                                  minutes_of=(minutes_of if (minutes and B.is_mirror(book)) else None),
                                                  fills_today=[r for r in recs if r["kind"] == "fill" and r["t"] == today], t=today)
@@ -349,20 +350,13 @@ def session_problem(ex):
     return _sp(ex)
 
 
-def exchange_today():
-    """The exchange date now, New York's calendar date: an execution is today's by its trade time."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    return datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
-
-
 def intraday(books_, brokers, root, t=None, broker_of=None, log=say, gw=True):
     """FILLS ENTER THE LEDGER AS THEY ARRIVE: between cycles, every running IBKR book asks its broker for the
     executions not yet reported and appends them - the state follows (positions, cash, the snapshot). Decisions, the reconcile and
     the done mark stay at the cycle, which then finds nothing new to settle. A MIRROR (2026-09-29) settles the same way from the
     day's minutes so far - its fills enter as the minute that made them arrives; it needs no session (gw=False leaves only the
     IBKR books waiting). Returns {book: fills appended}."""
-    t = t or exchange_today()
+    t = t or XT.today()
     broker_of = broker_of or (lambda bk: make_broker(bk, brokers, root))
     out = {}
     for book in books_:
@@ -441,7 +435,7 @@ def fees_learned(root, book, broker, log=say):
         L.append(root, book.name, {"t": e["t"], "kind": "fee", "exec": e["id"], "coid": e["coid"], "ticker": e["ticker"], "side": e["side"], "qty": e["qty"], "price": e["price"], "fee": e["fee"]})
         log("[%s %s] fee $%.2f learned for %s %d %s @ %.4f" % (book.name, e["t"], e["fee"], e["side"], e["qty"], e["ticker"], e["price"])); n += 1
     import datetime as _dt
-    today = exchange_today()
+    today = XT.today()
     for r in list(bare):                                              # A FILL BEYOND THE BROKER'S REACH (2026-09-29): its fee will never be listed - recorded once as unknown, so the round is quiet after
         try:
             age = (_dt.date.fromisoformat(today) - _dt.date.fromisoformat(r["t"])).days
@@ -616,7 +610,7 @@ def make_account_broker(books_, brokers, root):
 def account_round(books_, brokers, root, t=None, log=say):
     """THE ACCOUNT'S BUSINESS FIRST (2026-09-28): the new account commands (flatten a name, repair a book's day) executed and recorded,
     then the account's own executions settled into its ledger. Nothing here touches a book's decisions."""
-    t = t or exchange_today()
+    t = t or XT.today()
     acct = make_account_broker(books_, brokers, root)
     if acct is None:
         return []
@@ -693,7 +687,7 @@ def one_round(books_, brokers, root, seen, ready=gateway_ready, log=say):
     then the day's cycle when a new date landed or the intraday settle + reconcile, and the marker with every book's word. Returns
     the date cycled (the loop's `seen`)."""
     mark_round("starting", seen, {})
-    act_commands(books_, brokers, root, exchange_today(), log=log)   # the pane's pause / resume / remove / capital, this round (2026-09-29)
+    act_commands(books_, brokers, root, XT.today(), log=log)   # the pane's pause / resume / remove / capital, this round (2026-09-29)
     gw = ready(books_)
     if gw:
         account_round(books_, brokers, root, log=log)              # the account's commands and its own fills, before any book
@@ -719,7 +713,7 @@ def halt_book(root, book, t, reason, log=say):
     log("[%s %s] HALT: %s" % (book.name, t, reason))
     trouble(root, book.name, reason)
     try:
-        hd = max([t, exchange_today()] + [r["t"] for r in L.read(root, book.name)])   # A HALT IS DATED THE DAY IT HAPPENS (2026-09-29): never before the ledger's last record (the date rule refused it, and the halt went unwritten round after round)
+        hd = max([t, XT.today()] + [r["t"] for r in L.read(root, book.name)])   # A HALT IS DATED THE DAY IT HAPPENS (2026-09-29): never before the ledger's last record (the date rule refused it, and the halt went unwritten round after round)
         L.append(root, book.name, {"t": hd, "kind": "halt", "reason": reason[:600]})
         L.snapshot(root, book.name, L.replay(book.name, book.capital, L.read(root, book.name)))
     except Exception as ex:

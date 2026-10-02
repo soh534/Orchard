@@ -31,7 +31,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import numpy as np
 
@@ -42,13 +41,13 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
         pass
 
 import daystore as ds
+import exchange_time as XT
 import factstore as fs
 import polygon_fetch as pf
 from paths import DAYS, REF, MEMBERS, fact_file, fact_ticker
 
 START = "2018-01-01"
 ANCHOR = "SPY"                                  # the calendar anchor
-ET = ZoneInfo("America/New_York")               # the 4pm close is Eastern — DST-aware (a fixed UTC-4 flips the target an hour early all winter)
 PARALLEL = 8                                    # grouped-daily calls in flight (the paid plan has no cap; be civil)
 CAL_COOLDOWN = 120                              # s: don't re-ask for the calendar / an unposted session more often (F5-heavy sessions)
 RESETTLE_WINDOW = 7                             # sessions of tail to re-pull & overwrite (late volume settles within ~1-2; 7 is safe margin)
@@ -131,17 +130,12 @@ def _ms_day(ms):
 
 
 def latest_expected_session(now_utc=None):
-    """Most recent weekday whose US close (~4pm ET) has passed — holiday-blind on purpose: the calendar
-    (SPY's bars) decides whether that weekday was a session; until it appears there the store is simply
-    'awaiting' it."""
+    """The last session whose close has passed (exchange_time's calendar: holidays and early closes by the exchange's own schedule;
+    2026-10-02 - it was the last weekday past 16:00, holiday-blind)."""
     now = now_utc or dt.datetime.now(dt.timezone.utc)
-    et = now.astimezone(ET)
-    d = et.date()
-    if et.hour < 16:
-        d -= dt.timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= dt.timedelta(days=1)
-    return d
+    cal = XT.Calendar.xnys()
+    k = cal.last_closed(XT.inst(now))
+    return dt.date.fromisoformat(cal.dates[k])
 
 
 # ---------------------------------------------------------------- the store's sidecars ------------------------
@@ -785,6 +779,10 @@ def _selftest():
             fails.append("target did not flip after the close in EST")
         if latest_expected_session(dt.datetime(2026, 7, 14, 20, 1, tzinfo=dt.timezone.utc)) != dt.date(2026, 7, 14):      # 16:01 EDT: today
             fails.append("target did not flip after the close in EDT")
+        if latest_expected_session(dt.datetime(2026, 1, 19, 22, 0, tzinfo=dt.timezone.utc)) != dt.date(2026, 1, 16):      # MLK day 17:00: the Friday before
+            fails.append("a holiday was expected as a session")
+        if latest_expected_session(dt.datetime(2025, 11, 28, 18, 1, tzinfo=dt.timezone.utc)) != dt.date(2025, 11, 28):    # 13:01 on an early close: today
+            fails.append("an early close was not taken at 13:00")
         # (i) sessions() contract: complete -> the list; a hole -> StoreIncomplete naming it
         if sessions(root) != S:
             fails.append("sessions() != the calendar on a complete store")

@@ -37,6 +37,7 @@ import numpy as np
 
 import candles as _c
 import dataset_query as dq
+import exchange_time as XT
 import readers as _rd
 import swings as _sw
 
@@ -1225,7 +1226,7 @@ def _day_based(spec, cands, res, sessions, intra_bench=None):
     fed = 0                                                       # sessions fed so far (chronological)
     day = None; run = None; snap = None
     for i, c in enumerate(cands):
-        d = _c.pm._et(c["t"]).date().isoformat()
+        d = XT.at_ms(c["t"]).date().isoformat()
         if d != day:                                              # a new intraday day: advance the machine through every session BEFORE it
             day = d
             while fed < len(dates) and dates[fed] < d:

@@ -25,6 +25,7 @@ The contract: `src` = WHAT to compute, `gran` = OUT OF WHAT (the bars beneath th
 import math
 
 import candles as _c
+import exchange_time as XT
 import polygon_minute as pm
 
 
@@ -295,7 +296,7 @@ def _cols(rows):
 
 def _day_of(c):
     """The ET session date a candle belongs to (daily family carries `date`; intraday carries its epoch-ms `t`)."""
-    return c["date"] if c.get("date") is not None else pm._et(c["t"]).date().isoformat()
+    return c["date"] if c.get("date") is not None else XT.at_ms(c["t"]).date().isoformat()
 
 
 def _minutes_under(ticker, res, cands, i0, i1, eth, progress=None):

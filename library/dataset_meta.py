@@ -11,13 +11,12 @@ import bisect
 import json
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from paths import EARN, QUARTERS, fact_file
+import exchange_time as XT
 
-ET = ZoneInfo("America/New_York")               # earnings acceptanceDateTime is UTC; the 4pm close cutoff is Eastern
 HERE = Path(__file__).resolve().parent
 START = "2018-01-01"
 WATCHLIST = HERE / "data" / "watchlist.txt"              # tracked in git (syncs across machines), unlike the local data
@@ -159,11 +158,13 @@ def _sic_sector(sic):
 
 
 def _reaction_anchor(ev):
-    """(ET date, after_close?) for one earnings 8-K: the release time in Eastern and whether it was after the 4pm close."""
+    """(ET date, after_close?) for one earnings 8-K: the release time in exchange time and whether it was after that session's close (the calendar's: an early close at 13:00)."""
     acc = ev.get("acc")
     if acc:
-        et = datetime.fromisoformat(acc.replace("Z", "+00:00")).astimezone(ET)
-        return et.strftime("%Y-%m-%d"), (et.hour * 60 + et.minute) >= 16 * 60
+        et = datetime.fromisoformat(acc.replace("Z", "+00:00")).astimezone(XT.ET)
+        d = et.strftime("%Y-%m-%d")
+        cal = XT.Calendar.xnys()
+        return d, (not cal.has(d)) or XT.inst(et) >= cal.close(d)        # after the session's own close (an early close at 13:00); a day with no session trades on the next
     return ev.get("d"), True                         # no timestamp -> assume after-close on the filing date
 
 

@@ -3527,20 +3527,25 @@
   // arithmetic is known BY CONSTRUCTION (07-24 -> 07-31 is Mon..Fri = 5), so this check can't rot
   // with the calendar, and the server-down branch is forced rather than waited for.
   await step("freshness: the page judges staleness by its own clock", async () => {
-    const gap = _sessionsBetween("2026-07-24", "2026-07-31");   // Mon,Tue,Wed,Thu,Fri = 5
-    const same = _sessionsBetween("2026-07-31", "2026-07-31");  // no gap = 0
-    const wknd = _sessionsBetween("2026-07-31", "2026-08-01");  // Saturday is not a session = 0
-    const exp = _expectedSession();
-    const expDay = new Date(exp + "T00:00:00Z").getUTCDay();
-    const rigged = _localFreshness("1990-01-01");               // ancient data MUST read as behind
-    const okMath = gap === 5 && same === 0 && wknd === 0 && expDay >= 1 && expDay <= 5 && rigged.behind > 0;
+    // THE EXCHANGE'S SESSIONS, NOT WEEKDAYS (2026-10-02): the page counts from the server's schedule - rigged here by construction
+    // (Thanksgiving 2025 is not a session), then the real schedule must be sessions only
+    const realSched = _sched;
+    _sched = ["2025-11-24", "2025-11-25", "2025-11-26", "2025-11-28", "2025-12-01"].map(d => ({ date: d, pre: 0, open: 0, close: Date.parse(d + "T21:00:00Z"), post: 0 }));
+    const gap = _sessionsBetween("2025-11-24", "2025-12-01");   // the 25th, 26th, 28th, 1st = 4 (Thanksgiving skipped)
+    const same = _sessionsBetween("2025-12-01", "2025-12-01");  // no gap = 0
+    const hol = _sessionsBetween("2025-11-26", "2025-11-27");   // Thanksgiving is not a session = 0
+    const exp = _expectedSession();                             // every close is past: the last session
+    const rigged = _localFreshness("1990-01-01");               // ancient data MUST read as behind, beyond the schedule's reach
+    _sched = realSched;
+    const realOk = Array.isArray(_sched) && _sched.length > 20 && _sched.every((s, i) => { const wd = new Date(s.date + "T12:00:00Z").getUTCDay(); return wd >= 1 && wd <= 5 && s.open < s.close && (i === 0 || _sched[i - 1].close < s.open); });
+    const okMath = gap.n === 4 && same.n === 0 && hol.n === 0 && exp === "2025-12-01" && rigged.behind > 0 && rigged.more && realOk;
     const saved = _dsSeen;                                      // force the server-down branch: it must be VISIBLE
     _dsSeen = false; renderDataStatus();
     const down = $("dataStatus").textContent;
     _dsSeen = saved; renderDataStatus();                        // put the real chip back
     const okLoud = /no server|BEHIND|unverified/.test(down) && !/^\s*$/.test(down);
     log(okMath && okLoud, "freshness: the page judges staleness by its own clock",
-        "gap(07-24→07-31)=" + gap + " · expected=" + exp + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
+        "gap across Thanksgiving=" + gap.n + " · on the holiday=" + hol.n + " · expected=" + exp + " · beyond the schedule: " + rigged.behind + (rigged.more ? "+" : "") + " · real schedule sessions only=" + realOk + " · server-down chip: \"" + down.trim().slice(0, 52) + "\"");
   });
 
   // report: the header ate a third of the screen). Asserts in the unit the user sees — dock pixels

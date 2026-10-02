@@ -43,6 +43,7 @@ import books as B
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 import paths
+import exchange_time as XT
 IBKR_DIR = paths.IBKR                              # the instance's own state (2026-09-26): a verify instance never touches the live memory
 
 
@@ -371,9 +372,7 @@ class Ibkr(Broker):
                            "qty": int(float(r.get("totalSize") or r.get("remainingQuantity") or 0)), "filled": int(float(r.get("filledQuantity") or 0)),
                            "avg": float(r["avgPrice"]) if r.get("avgPrice") not in (None, "") else None, "status": str(r.get("status") or ""), "why": _why(coid)})
         fills = []
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
-        today = datetime.now(ZoneInfo("America/New_York")).strftime("%Y%m%d")      # the exchange date now: an execution is today's by its trade time
+        today = XT.today().replace("-", "")                  # the exchange date now: an execution is today's by its trade time
         for r in c.trades(days="3", account_id=self.account).data or []:
             coid = str(r.get("order_ref") or r.get("orderRef") or "")
             if not str(r.get("trade_time") or r.get("tradeTime") or "").startswith(today) or not self.mine(coid):
@@ -542,8 +541,7 @@ def _selftest():
     chk("positions are what the account reports", b.positions() == {"SPHB": (657, 152.2)})
     fake.orders_rows = [{"orderId": 7, "order_ref": buy.coid, "ticker": "SPHB", "side": "BUY", "orderType": "STP", "price": "", "stop_price": "152.15", "totalSize": "657", "filledQuantity": "657", "avgPrice": "152.67", "status": "Filled"},
                         {"orderId": 8, "order_ref": buy.coid + "_c0_trail", "parentId": 7, "ticker": "SPHB", "side": "SELL", "orderType": "STP", "price": "150.72", "remainingQuantity": "657", "status": "PreSubmitted"}]
-    import datetime as _dt, zoneinfo as _zi
-    _today = _dt.datetime.now(_zi.ZoneInfo("America/New_York")).strftime("%Y%m%d")
+    _today = XT.today().replace("-", "")
     fake.trade_rows = fake.trade_rows + [{"execution_id": "e3", "order_ref": buy.coid, "trade_time": _today + "-13:30:01", "side": "B", "symbol": "SPHB", "price": "152.67", "size": "657", "commission": "3.285"}]
     seen_before = list(b.mem["seen"])
     v = b.view()
