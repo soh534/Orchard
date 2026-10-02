@@ -301,6 +301,24 @@ class Halt(Exception):
     """The risk stage's refusal: the book stops, with the reason; its resting orders at the broker stay, nothing new goes out."""
 
 
+class Late(Exception):
+    """A DECISION PAST ITS WINDOW (2026-10-02, after a book's first decision went out after the open it was for): orders
+    decided at an instant belong to the first session opening after it; once that session has opened they are not sent - none is
+    placed, the set placed before is replaced by nothing, and the book decides again at the next close. Not a halt: the book runs on."""
+
+
+def window(decided, at, cal=None):
+    """THE RISK STAGE'S FIRST CHECK - an order belongs to its window: raises Late when a session opened between the instant the orders
+    were decided (`decided`: a cycle's close; a command decides at its own moment, so it is never late) and the moment they go to the
+    broker (`at`, the ledger's stamp - placed in the minute of an open is after its opening print)."""
+    import exchange_time as XT
+    cal = cal or _calendar()
+    k = cal.first_open_after(decided)
+    if k != cal.first_open_after(XT.stamped(at)):
+        raise Late("decided at %s for the open of %s, which passed at %s; going out at %s - nothing is sent, the book decides again at the next close"
+                   % (XT.wall(decided), cal.dates[k], XT.wall(cal.opens[k])[11:], at))
+
+
 def risk(book, state, orders, marks, filled=()):
     """The veto layer over the whole book's orders for the next bar: long only (a sell must have its position, a buy must not);
     never more than `slots` positions; every buy paid from cash (no leverage); the quantities whole and positive. Returns the
@@ -565,6 +583,21 @@ def _selftest():
         and allocation(beta, BookState(name="x", cash=100.0, positions={"A": Position("A", 100, 200.0, "d")}), "B", 40.0, marks) == 2)
     buy = Order("B", "BUY", "STP", 40.0, 93, "turn"); sell = Order("A", "SELL", "TRAIL", 240.0, 100, "trail")
     chk("risk lets a buy paid from cash and a sell of the whole position through", risk(beta, st, [buy, sell], marks) == [buy, sell])
+    import exchange_time as _XTw
+    calw = _calendar(); thu = calw.close("2026-10-01")
+    def late(decided, at):
+        try:
+            window(decided, at, calw); return False
+        except Late:
+            return True
+    fri = calw.close("2026-10-02")
+    chk("THE WINDOW: decided at Thursday 10-01's close - in time after the close (16:30) and before Friday's open (09:29:59); late in the open's minute (09:30:00) and after (09:50, the 2026-10-02 first cycle); decided at Friday's close, in time on Saturday, late on Monday 09:31",
+        (not late(thu, "20261001-16:30:00")) and (not late(thu, "20261002-09:29:59")) and late(thu, "20261002-09:30:00") and late(thu, "20261002-09:50:00")
+        and (not late(fri, "20261003-12:00:00")) and late(fri, "20261005-09:31:00"))
+    try:
+        window(calw.close("2026-10-02"), "20261005-09:31:00", calw); chk("decided Friday, going out Monday 09:31: late", False)
+    except Late as ex:
+        chk("decided Friday, going out Monday 09:31: late, and the word names the open it was for", "2026-10-05" in str(ex), str(ex))
     try:
         risk(beta, BookState(name="x", cash=1000.0, positions={}), [Order("A", "BUY", "MOO", None, 30, "turn")], {"A": 50.0}); chk("a market-on-open buy is paid at the mark: 30 x 50 against 1,000 is a halt", False)
     except Halt as ex:
