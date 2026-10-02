@@ -40,6 +40,7 @@ AUDIT = HERE / ".data_audit.json"              # the data audit's verdict (audit
 RETRY_S = 300                                  # the refresher's cadence = how soon a failed pass is retried
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library
 import fileio  # noqa: E402
+import paths  # noqa: E402
 from paths import DATASET_BIN as DS_BIN            # noqa: E402
 import exchange_time as XT                         # noqa: E402
 
@@ -102,7 +103,7 @@ def dataset_stale():
     if DS_BUILDER.stat().st_mtime > bm:
         return True
     from paths import DAYS, EARN, QUARTERS, REF
-    fixes = ROOT / "library" / "data" / "corrections.json"            # a confirmed split / exchange ratio re-bases a record: the dataset follows the file (identity.py)
+    fixes = paths.CORRECTIONS            # a confirmed split / exchange ratio re-bases a record: the dataset follows the file (identity.py)
     if fixes.exists() and fixes.stat().st_mtime > bm:
         return True
     return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm

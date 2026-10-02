@@ -14,8 +14,9 @@ import sys
 from pathlib import Path
 
 import fileio
+import paths
 
-PATH = Path(__file__).resolve().parent / "data" / "watchlist.txt"
+PATH = paths.WATCHLIST
 TICKER = re.compile(r"^[A-Z][A-Z0-9\-]{0,9}$")
 
 

@@ -111,7 +111,8 @@ def run(port=8795, keep=False, timeout=1500, log=print):
     polygon_key_from_live(log)
     env = dict(os.environ)
     warm(log)
-    env.setdefault("ORCHARD_STATE", str(ROOT / ".local" / "verify"))
+    import paths
+    env.setdefault("ORCHARD_STATE", str(paths.verify_state(ROOT)))
     env["PYTHONIOENCODING"] = "utf-8"
     Path(env["ORCHARD_STATE"]).mkdir(parents=True, exist_ok=True)
     slog = open(Path(env["ORCHARD_STATE"]) / "suite-server.log", "ab")

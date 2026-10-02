@@ -21,6 +21,28 @@ STATE = Path(os.environ.get("ORCHARD_STATE") or LOCAL).resolve()      # THE INST
 IBKR = STATE / "ibkr"          # THE BROKER'S FILES (2026-10-02, one home): the gateway's paper login and config, the live account's
                                 #   read-only OAuth keys, the adapter's memory - the INSTANCE's, so a verify instance has none of the
                                 #   live machine's (its STATE is its own) and can never open a session with them
+DATA = ROOT / "library" / "data"   # THE CURATED FACTS, IN GIT (one home for their paths, 2026-10-03)
+MACRO = DATA / "macro.json"        # the macro lines' series
+CORRECTIONS = DATA / "corrections.json"   # confirmed corrections the split feed lacks (identity.py)
+SUBSECTORS = DATA / "subsectors.json"     # the curated subsector groups
+WATCHLIST = DATA / "watchlist.txt"        # every watched name (watchlist.py)
+
+
+def books_dir(state=None):
+    """The books' ledgers under an instance's state (default: this instance's)."""
+    return Path(state or STATE) / "state" / "books"
+
+
+def round_file(state=None):
+    """The trader's round marker under an instance's state (default: this instance's)."""
+    return Path(state or STATE) / "state" / "round.json"
+
+
+def verify_state(root=None):
+    """A verify instance's own state beside a checkout (default: this one): serve.py --verify, the suite and the gate's worktree."""
+    return Path(root or ROOT) / ".local" / "verify"
+
+
 CACHE_ROOT = LOCAL / "cache"
 REF = CACHE_ROOT / "ref"       # name / shares / market cap / sector / type per ticker
 MINUTE = CACHE_ROOT / "minute" # 1-minute OHLCV (the minute store: minute_store.py, its blob + manifest): volume profile / intraday candles

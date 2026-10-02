@@ -199,7 +199,8 @@ def corrections(path=None):
     is multiplied by (a 1-for-13 reverse split = 13; volumes are divided by it), "source": where the fact was confirmed}.
     Nothing is ever inferred into this file (never apply a guessed split)."""
     from pathlib import Path
-    f = Path(path) if path else Path(__file__).resolve().parent / "data" / "corrections.json"
+    import paths
+    f = Path(path) if path else paths.CORRECTIONS
     rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
     out = {}
     for r in rows:

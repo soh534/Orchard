@@ -16,6 +16,7 @@ reaction day's DAILY close (four real consecutive quarters, positive TTM, no spl
 guidance stated in that release (fundq.guidance) / the reason there is no EPS bar. Unknown ≠ zero throughout.
 """
 
+import paths
 import datetime as dt
 import json
 import math
@@ -27,7 +28,7 @@ import exchange_time as XT
 import fundq
 import polygon_minute as pm
 
-MACRO_JSON = Path(__file__).resolve().parent / "data" / "macro.json"
+MACRO_JSON = paths.MACRO
 
 
 def _et_ms(d, hh, mm):
