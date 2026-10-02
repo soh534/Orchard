@@ -244,6 +244,9 @@ def derive_orders(book, st, t, bars_of, ledger, log=say):
         log("[%s %s] resize %s: %d -> %d shares at the open" % (book.name, t, tk, st.positions[tk].qty, st.positions[tk].qty + delta))
     if st.status == "removed":
         orders = [B.Order(ticker=tk, side="SELL", type="MOO", level=None, qty=p.qty, why="removed", coid="%s_%s_%s_removed" % (book.name, tk, tkey)) for tk, p in st.positions.items()]
+    for o in orders:                                                  # THE CLOSE A NEXT-OPEN ORDER WAS DECIDED AT (2026-10-03): its trail child sits under it at IBKR until the fill is known (books.ibkr_rows)
+        if o.type == "MOO" and o.ticker in marks:
+            o.mark = marks[o.ticker]
     return orders, marks, tkey
 
 
