@@ -451,6 +451,12 @@ def _with_gain(leg):
     return leg
 
 
+def _of_book(pnl, eq):
+    """A sale's result in percent of the book it was made from (the equity that day), served (2026-10-03 - the page divided it); None
+    without a book."""
+    return (100 * pnl / eq) if (eq is not None and eq > 0) else None
+
+
 def trade_legs(U, held, a, b, PF, hDay=None):
     """The legs of a single-name book over [a, b] from THE DAY'S EVENTS (2026-09-14): an "in" opens a leg at its fill, the next
     "out" closes it at its fill on its own day - the same day for a same-day stop-out (a one-day leg); a position held at `a`
@@ -746,7 +752,7 @@ def ledger(U, bt):
                    "w": wIn, "cost": wIn * eq[L["inIdx"]], "short": bool(L.get("short"))})
         if L["why"] != "open":
             ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "date": L["outDate"], "price": L["outPrice"], "leg": k,
-                       "ret": L["retDir"], "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
+                       "ret": L["retDir"], "pnl": pnl[k], "book": _of_book(pnl[k], eq[L["outIdx"]]), "days": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
     ev.sort(key=lambda x: (-x["idx"], 0 if x["kind"] == "sell" else 1, x["tk"]))   # newest first; sells before buys on a day; then ticker
     realized = 0.0; openPnl = 0.0
     for k, L in enumerate(legs):
@@ -925,6 +931,9 @@ def _selftest():
     eqS1 = (1 - (110 / 96 - 1)) * (1 - (120 / 110 - 1)) * (1 - (90 / 120 - 1))
     chk("a short leg, fill to fill: in at 96, out at 90, the leg says short with the gain as retDir, the equity steps with the sign flipped",
         [(x["inIdx"], x["outIdx"], x["inPrice"], x["outPrice"], x["why"], x["short"], round(x["retDir"], 6)) for x in btS1["legs"]] == [(2, 5, 96, 90, "signal", True, round(-(90 / 96 - 1), 6))] and near(btS1["eq"][5], eqS1) and abs(ledger(U, btS1)["resid"]) < 1e-9, (L(btS1), btS1["eq"][:6]))
+    sellS1 = [e for e in ledger(U, btS1)["ev"] if e["kind"] == "sell"]
+    chk("the short leg carries its gain in percent, and its sale its result in percent of that day's book",
+        abs(btS1["legs"][0]["pct"] - (-(90 / 96 - 1)) * 100) < 1e-9 and len(sellS1) == 1 and abs(sellS1[0]["book"] - 100 * sellS1[0]["pnl"] / btS1["eq"][5]) < 1e-9, str(sellS1))
     btS2 = run_(strat(book({2, 3, 4}, {5, 6, 7}), dayfills=DF(d2=[("in", 100)], d5=[("out", 105, "signal"), ("in", 105, "entry", -1)])))
     chk("the flip day: the long leaves at 105 on day 5 and the short opens there the same day - two legs, one price, the equity through the fill",
         L(btS2) == [(2, 5, 100, 105, "signal"), (5, 8, 105, 100, "signal")] and [x["short"] for x in btS2["legs"]] == [False, True] and near(btS2["eq"][5], 1.2 * 105 / 120) and near(btS2["eq"][6], 1.2 * 105 / 120 * (1 - (104 / 105 - 1))) and abs(ledger(U, btS2)["resid"]) < 1e-9, (L(btS2), btS2["eq"][:9]))
@@ -932,7 +941,7 @@ def _selftest():
         STRATEGIES.pop(k, None)
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the trade layer's one record - %d checks" % 5)
+    print("strategy selftest OK: the trade layer's one record - %d checks" % 6)
 
 
 if __name__ == "__main__":
