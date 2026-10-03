@@ -594,7 +594,7 @@ class _SeriesNames:
         if _sw.is_name(name):
             return _sw.chip
         if _rd.is_name(name):
-            return _rd.chart                         # THE CHART SHOWS WHAT AN ORDER COULD HAVE EARNED (2026-09-30): the reader family on the position engine (library/position.py) - one law, one reading, nothing priced after the fact; the study's booked price
+            raise KeyError("%s is a strategy: the engine runs it (library/engine_chart.py), never a series function" % name)   # (2026-10-03: the old fold removed)
         raise KeyError(name)
 
 
@@ -1660,7 +1660,7 @@ def _selftest():
     chk("alignment: hi/lo split == v masked at the 0.5 majority", all((x["hi"] == x["v"] and x["lo"] is None) if (x["v"] is not None and x["v"] > 0.5) else (x["hi"] is None and x["lo"] == x["v"]) for x in up + dn if x["v"] is not None))
     chk("the whole-series registry composes the two grammars: a structure name and a reader name are in, a stop on the structure is not, and each name goes to its own module",
         "swingsclwig" in SERIES_FN and "swturnbothclwigtrailwigre" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swtrailatr" not in SERIES_FN
-        and SERIES_FN["swingswig"] is _sw.chip and SERIES_FN["swturnwig"] is _rd.chart and _raises(lambda: SERIES_FN["ema"]) and SERIES_GRAMMAR.startswith(_sw.GRAMMAR))
+        and SERIES_FN["swingswig"] is _sw.chip and _raises(lambda: SERIES_FN["swturnwig"]) and _raises(lambda: SERIES_FN["ema"]) and SERIES_GRAMMAR.startswith(_sw.GRAMMAR))
     base_sp, cm = split_costs("swturnwig:2,0.5b~c0.005/1/100/0.05")
     chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swturnwig:2,0.5b" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20b") == ("ema:20b", None))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")

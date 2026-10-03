@@ -90,7 +90,7 @@ def _universe_build(ds, key, kind, floor):
         INSTR["SPY"] = {"t": "SPY", "o": spy["o"], "px": spy["px"]}   # the browser's BENCH.SPY: open + close ONLY (no h/l — an ATR stop on SPY uses close-to-close ranges there, so here too)
     if rsp is not None:
         INSTR["RSP"] = rsp
-    u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY"), "kind": kind, "floor": float(floor)}   # identity for downstream caches (strategy_wild core)
+    u = {"dates": ds["dates"], "stocks": stocks, "INSTR": INSTR, "spy": INSTR.get("SPY"), "kind": kind, "floor": float(floor)}
     _UNI.clear(); _UNI.update(key=key, u=u)
     return u
 
@@ -380,7 +380,7 @@ def book_record(books, dates, cal):
     one instant, the book whose first fill there closes before the one that opens (a stock sold at an open before another is bought
     there) -> held[i] (what is held at day i's close: CASH, a ticker (long) or {ticker: -1.0} (short)) and the day's events
     {i: [{a: in | out, px, why, w, tk, at}]} (at: 0 the open, 1 inside the day, 2 the close)."""
-    import position as _pos
+    import swing_strategy as SS
     k_of = {d: k for k, d in enumerate(dates)}
     evs = []
     first = {}                                                    # (book, instant) -> 0 when its first fill there closes, 1 when it opens
@@ -398,7 +398,7 @@ def book_record(books, dates, cal):
             pos = after
             at = 0 if f.get("at_open") else 2 if f.get("res") == "close" else 1
             first.setdefault((bi, f["t"]), 0 if a == "out" else 1)
-            evs.append((f["t"], bi, len(evs), tk, {"a": a, "px": f["price"], "why": _pos.FILL_WHY.get(f["why"], f["why"]), "w": w, "tk": tk, "at": at}, f["session"]))
+            evs.append((f["t"], bi, len(evs), tk, {"a": a, "px": f["price"], "why": SS.FILL_WHY.get(f["why"], f["why"]), "w": w, "tk": tk, "at": at}, f["session"]))
     evs.sort(key=lambda e: (e[0], first[(e[1], e[0])], e[1], e[2]))
     day = {}
     for e in evs:

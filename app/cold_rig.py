@@ -55,7 +55,7 @@ def check(ok, what, note=""):
 def _fresh_modules():
     """Drop the viz modules' dataset caches between phases (they memoize per dataset mtime; a rig that
     rebuilds the dataset twice in one process must not read the first build's memo)."""
-    for m in ("dataset_query", "derivations", "strategy", "strategy_wild", "comove"):
+    for m in ("dataset_query", "derivations", "strategy", "comove"):
         sys.modules.pop(m, None)
 
 

@@ -384,7 +384,7 @@ def ibkr_rows(od, fill=None):
     """THE ROWS IBKR GETS FOR ONE ORDER (2026-09-29, one definition for the adapter, the reconcile and the pane's verdict). The parent as
     the studied rule states it: a stop at a fixed price - a trail included, at the level the reader set at the close (IBKR's own trailing
     order moved inside the day, which the study never did: 151.69 by the rule against 150.11 at IBKR on 09-28); a market-on-open as MKT
-    OPG; a market order as MKT DAY. Then its children, stops by parentId: a trail child at the parent's fill once known (`fill`: the study's entry-day stop is pct under the FILL, readers.fill_orders), else its level, less its distance, never
+    OPG; a market order as MKT DAY. Then its children, stops by parentId: a trail child at the parent's fill once known (`fill`: the study's entry-day stop is pct under the FILL), else its level, less its distance, never
     below its floor; a STP child at its level; a STP child with only a distance at its floor (none without one). `od` is an order dict
     as the ledger's orders record holds it (to_dict). A row: coid, side, type (STP | MKT), level, qty, tif, parent, why."""
     rows = []

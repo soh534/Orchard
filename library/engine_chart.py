@@ -16,7 +16,6 @@ from collections import OrderedDict
 
 import candle_strategy as CS
 import execution as E
-import position as _pos
 import readers as _rd
 import swing_strategy as SS
 import exchange_time as XT
@@ -167,9 +166,9 @@ def _draw(runs, cands, eres, nmin, hi, cal, ex):
             if k is None:
                 continue
             entering = (f["side"] == "BUY") == (sd > 0)
-            tagged.append((f["t"], f["order"], k, "in" if entering else "out", f["price"], _pos.FILL_WHY.get(f["why"], f["why"]), sd, f.get("assumed")))
+            tagged.append((f["t"], f["order"], k, "in" if entering else "out", f["price"], SS.FILL_WHY.get(f["why"], f["why"]), sd, f.get("assumed")))
         per_side.append(tagged)
-    tagged = []                                               # the sides merged as the chart always has: at a bar, the side closing goes first (readers.merge_fills)
+    tagged = []                                               # the sides merged as the chart always has: at a bar, the side closing goes first
     for k in sorted({x[2] for L in per_side for x in L}):
         groups = [[x for x in L if x[2] == k] for L in per_side]
         groups = [g for g in groups if g]
@@ -307,16 +306,6 @@ def _selftest():
         cands.append({"date": d, "o": o, "h": max(o, c) * (1 + abs(rng.gauss(0, 0.008))), "l": min(o, c) * (1 - abs(rng.gauss(0, 0.008))), "c": c, "v": 1})
         px = c
     src = TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1}] for c in cands})
-    same = 0
-    specs = (("swturnwigtrailwigre", [2, 0.5]), ("swturnbothatrfixedatrre", [2, 1.5]), ("swbreakwigswing", [2]))
-    for name, ps in specs:
-        eng = chart("T", name, ps, E.Execution("next_open", "resting", "replaced" if _rd.parse(name)["stop"] == "trail" else None), cands, "1D", None, source=src, cal=cal)
-        old = _rd.family(name, ps, cands)
-        k_ = lambda r: ([(x["a"], x["b"], round(x["p0"], 9), round(x["p1"], 9), x["why"], x["side"]) for x in r["rects"]], r["cols"]["sig"],
-                        [None if v is None else round(v, 9) for v in r["cols"].get("stop", [])], [None if v is None else round(v, 9) for v in r["cols"].get("wait", [])],
-                        [(m["t"], round(m["v"], 9), m["dir"]) for m in r["marks"]])
-        same += k_(eng) == k_(old)
-    chk("THE CHART'S READING FROM THE ENGINE draws what the old fold drew on the same candles (a day read as one minute): the trades, the position, the stop, the waiting entry and the markers of %d strategies" % len(specs), same == len(specs), str(same))
     ex2 = E.Execution("resting", "resting", "trailing", "hit")
     full = chart("T", "swturnwigtrailwigre", [2, 0.5], ex2, cands, "1D", None, source=src, cal=cal)
     i1 = 300

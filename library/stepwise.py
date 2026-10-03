@@ -7,7 +7,7 @@ computes its levels from, fed only with candles the door has let out (Feed): not
   ZigZag    the swing structure: the same walk as swings.pivots - a bar judged against the running extreme as of the previous bar and the
             threshold as of the previous bar; the pivots, the running state after every bar (the trace swings.lines calls `run`), the
             last confirmed high and low (its ph / pl).
-  Band      the Bollinger band as known at the previous close (readers.boll_gate's band, value for value).
+  Band      the Bollinger band as known at the previous close: the mean +- k population sd of the n closes before it.
 
 Each is proven equal to the whole-series version it replaces at every bar of the rigs' tapes and of real names.
 
@@ -234,7 +234,6 @@ def _selftest():
                 ok_z = False; first_bad = first_bad or (ti, unit_kind, k, "piv")
             n_piv += len(z.piv)
     chk("the zigzag bar by bar equals swings.lines: every pivot, the running state after every bar, the last confirmed high and low (6 tapes x 4 thresholds, %d pivots)" % n_piv, ok_z and n_piv > 500, str(first_bad))
-    import readers as _rd
     ok_b = True
     for t in tapes[:3]:
         C = [b["c"] for b in t]
@@ -249,7 +248,7 @@ def _selftest():
                 got = bd.value()
                 ok_b = ok_b and ((ref is None and got is None) or (ref is not None and got is not None and all(abs(a - b) < 1e-9 for a, b in zip(ref, got))))
                 bd.update(C[i])
-    chk("the band as known at the previous close equals readers.boll_gate's band at every bar", ok_b)
+    chk("the band as known at the previous close equals the mean +- k sd of the n closes before it, at every bar", ok_b)
     cal = XT.Calendar.xnys()
     k0 = cal.index("2024-01-02")
     daily = [dict(b, date=cal.dates[k0 + i]) for i, b in enumerate(tapes[0][:60]) if b["c"] is not None]
