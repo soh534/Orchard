@@ -16,6 +16,8 @@
   causal_run  the run on the full data and on the data cut at an instant must agree on everything up to that instant.
   until       the book carried past the last decision to an instant (the matcher alone, no decision): a weekly strategy's book as it
               stands at a Wednesday's close - its Monday open filled, nothing placed since. The paper book's model reads it (books.alpha).
+  run_many    the same loop over many names, one matcher book each: a strategy that chooses among stocks or holds several (2026-10-03,
+              engine step 5 - the Strategy pane's Net-flow follow first).
 
 Run: python simulate.py"""
 import copy as _copy
@@ -120,6 +122,125 @@ def causal_run(strategy, name, source, cut, cal=None, **kw):
         return len(a), None
     k = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
     return len(a), {"index": k, "full": a[k] if k < len(a) else None, "cut": b[k] if k < len(b) else None, "n": (len(a), len(b))}
+
+
+
+@dataclass
+class ManyResult:
+    fills: dict = field(default_factory=dict)       # name -> its fills, in the matcher's order (only names that traded)
+    books: dict = field(default_factory=dict)       # name -> its matcher book at the end (only names that traded or rest orders)
+    assumed: list = field(default_factory=list)
+    halted: dict = None                             # {"at", "why"}: the run stopped there; nothing after `at` is reported
+    decisions: int = 0
+    settled: dict = field(default_factory=dict)
+
+
+class _Books(dict):
+    """The books a strategy sees at an instant: a copy of each that holds a position or rests an order; any other name is an empty book."""
+
+    def __missing__(self, name):
+        return M.Book()
+
+
+def run_many(strategy, names, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", progress=None):
+    """THE RUN OVER MANY NAMES: run's loop with one matcher book per name in `names` (every name the strategy may trade). The schedule
+    is the strategy's instants over the sessions any of the names trades in, in [start, end], never past the data. At an instant the
+    strategy sees the door (the closed candles of any name) and a copy of the books (_Books); it answers Decision(place=((name, order),
+    ...), cancel=True for every book or {name: True | order ids}). Between two instants each book with live orders is carried by the
+    matcher over its own name's candles; a market that cannot be told stops the run, naming the name. progress(k, n) at each instant.
+    Returns a ManyResult."""
+    cal = cal or XT.Calendar.xnys()
+    names = list(names)
+    hz = source.horizon()
+    sessions = sorted({d for n in names for d in source.sessions(n) if (start is None or d >= start) and (end is None or d <= end)})
+    instants = sorted({t for d in sessions for t in strategy.times(cal, d) if hz is None or t <= hz})
+    res = ManyResult()
+    books = {n: M.Book() for n in names}
+    days = {}
+    state = _copy.deepcopy(strategy.initial_state())
+    if instants:
+        clock = TL.Clock(instants[0])
+        door = TL.Door(clock, source, cal)
+        prev = None
+        for k, T in enumerate(instants):
+            if progress is not None:
+                progress(k, len(instants))
+            if prev is not None:
+                for n in names:
+                    if not books[n].orders:
+                        continue
+                    if n not in days:
+                        days[n] = {r["date"]: r for r in source.daily(n)}
+                    try:
+                        books[n], assumed = M.advance(books[n], n, prev, T, source, cal, days[n], mode, unclear, stats=res.settled)
+                    except M.Halt as ex:
+                        res.halted = {"at": prev, "why": "%s: %s" % (n, ex)}
+                        break
+                    res.assumed += assumed
+                if res.halted is not None:
+                    break
+            clock.advance(T)
+            seen = _Books({n: b.clone() for n, b in books.items() if b.orders or abs(b.pos) > 1e-12})
+            try:
+                d = strategy.decide(door, seen, _copy.deepcopy(state))
+            except TL.NoData as ex:
+                res.halted = {"at": T, "why": str(ex)}
+                break
+            if d.cancel is True:
+                for b in books.values():
+                    b.orders = []
+            elif d.cancel:
+                for n, c in d.cancel.items():
+                    if c is True:
+                        books[n].orders = []
+                    else:
+                        gone = set(c)
+                        books[n].orders = [od for od in books[n].orders if od.id not in gone]
+            for n, od in d.place:
+                if n not in books:
+                    raise ValueError("an order for %s, not one of the run's names" % n)
+                M.place(books[n], od, T, cal)
+            state = d.state
+            res.decisions += 1
+            prev = T
+    res.books = {n: b for n, b in books.items() if b.fills or b.orders}
+    res.fills = {n: b.fills for n, b in books.items() if b.fills}
+    return res
+
+
+class _One(Strategy):
+    """A rig wrapper: a one-name strategy speaking run_many's words (its book by name, its orders named)."""
+
+    def __init__(self, inner, name):
+        self.inner, self.name = inner, name
+
+    def times(self, cal, date):
+        return self.inner.times(cal, date)
+
+    def initial_state(self):
+        return self.inner.initial_state()
+
+    def decide(self, door, books, state):
+        d = self.inner.decide(door, books[self.name], state)
+        return Decision(place=tuple((self.name, od) for od in d.place), cancel=({self.name: d.cancel} if d.cancel else False), state=d.state)
+
+
+class _Higher(Strategy):
+    """A rig strategy over two names: hold the one that closed higher, switch at the next open."""
+
+    def __init__(self, names):
+        self.names = names
+
+    def decide(self, door, books, state):
+        last = {n: door.candles(n, "1D").last()["c"] for n in self.names}
+        want = max(self.names, key=lambda n: last[n])
+        place = []
+        for n in self.names:
+            if n != want and books[n].pos > 0:
+                place.append((n, M.Order("SELL", "MOO", qty=books[n].pos, why="switch")))
+        if books[want].pos <= 0:
+            place.append((want, M.Order("BUY", "MOO", qty=1.0, why="switch")))
+        return Decision(place=tuple(place), cancel=True)
 
 
 class _Breakout(Strategy):
@@ -326,6 +447,23 @@ def _selftest():
     bad = [causal_run(_Breakout("T"), "T", src, c, cal) for c in cuts]
     chk("CAUSAL: the run on the full data and on the data as it stood at four closes agree on every fill up to each close (%s fills compared)" % [n for n, _b in bad],
         all(b is None for _n, b in bad) and all(n > 0 for n, _b in bad), str([b for _n, b in bad if b][:1]))
+    one = run(_Breakout("T"), "T", src, cal)
+    many = run_many(_One(_Breakout("T"), "T"), ["T"], src, cal)
+    fkey = lambda fs: [(f["t"], f["side"], f["qty"], round(f["price"], 9), f["why"], f.get("assumed")) for f in fs]
+    chk("MANY NAMES, ONE NAME: run_many over one name equals run, fill for fill (%d fills)" % len(one.fills),
+        len(one.fills) > 4 and fkey(many.fills.get("T", [])) == fkey(one.fills) and many.decisions == one.decisions, str((len(one.fills), len(many.fills.get("T", [])))))
+    k2 = cal.index("2025-03-03")
+    dd = cal.dates[k2:k2 + 10]
+    ca = [10, 11, 12, 13, 14, 9, 8, 7, 15, 16]
+    cb = [12.5] * 10                                            # no tie with A (a tie goes to the first name)
+    two = TL.TapeSource(daily={"A": [{"date": d, "o": c + 0.25, "h": c + 1, "l": c - 1, "c": c} for d, c in zip(dd, ca)],
+                               "B": [{"date": d, "o": c - 0.25, "h": c + 1, "l": c - 1, "c": c} for d, c in zip(dd, cb)]})
+    rot = run_many(_Higher(["A", "B"]), ["A", "B"], two, cal)
+    seq = sorted([(f["t"], n, f["side"], f["price"]) for n, fs in rot.fills.items() for f in fs])
+    want = [(cal.open(dd[1]), "B", "BUY", 12.25), (cal.open(dd[4]), "A", "BUY", 14.25), (cal.open(dd[4]), "B", "SELL", 12.25),
+            (cal.open(dd[6]), "A", "SELL", 8.25), (cal.open(dd[6]), "B", "BUY", 12.25), (cal.open(dd[9]), "A", "BUY", 16.25), (cal.open(dd[9]), "B", "SELL", 12.25)]
+    chk("MANY NAMES, A ROTATION: hold the higher close, switch at the next open - B from day 1, A from day 4 (13 > 12.5 at day 3), B from day 6, A from day 9; each at its own open",
+        seq == want and rot.halted is None, str(seq))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

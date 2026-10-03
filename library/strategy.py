@@ -1,20 +1,19 @@
-"""The STRATEGY ENGINE (L3) — the browser's decision layer + backtest + ledger, ported to the server line for
-line ([[server-computes-client-renders]]): the browser names a strategy and its knobs, the server returns the
-`bt` object (held / equity / legs / adds / fills / drawdowns) and the ledger reconstructed FROM the legs; the
-panel and the chart draw it and compute nothing.
+"""THE STRATEGY PANE'S RESULT (L3): the browser names a strategy and its knobs, the server returns the `bt` object (held / equity /
+legs / drawdowns) and the ledger reconstructed FROM the legs; the panel and the chart draw it and compute nothing
+([[server-computes-client-renders]]).
 
-The DECISION LAYER stays pure (Garden's rule): every strategy is prep(cfg, U) -> decide(i) over the universe
-matrix U (the SAME S&P point-in-time slice the browser decodes from /universe?set=sp500 — dataset.bin through
-the umask, mirrored value for value: int/scale in double, NULL -> None, mfm from h/l/c). No I/O in a strategy.
+THE TRADES ARE THE ENGINE'S (2026-10-03, engine step 5): every fill the pane shows is the matcher's, from a strategy the engine ran - the
+Signal test's strategy chip (a swing strategy or the buy / sell rules, at the chart's candle size: library/swing_strategy.py,
+library/rule_strategy.py), its plain indicator held while above zero (library/signal_strategy.py), Net-flow follow over the index's
+members (library/netflow_strategy.py, simulate.run_many). The run reaches the pane's window end and no further (the data cut there).
+Everything after is accounting from those fills: what the book holds at each close, the equity stepping fill to fill and close to
+close (one name at a time: weight 1 long, -1 short), the legs, the ledger (realized + open = the equity's move, resid ~ 0), the
+drawdowns, the stock itself or SPY beside it.
 
-Parity target: viz/index.html's engine block (decisions / backtest / applyExits / holdRet / atrSeries /
-drawdownTracks / tradeLegs / basketLegs / ledger / STRATEGIES) — the in-page
-parity check (/?parity=1, "engine") runs the JS on the identical inputs and asserts eq/legs/ledger agree to
-machine epsilon; ledger.resid == 0 is the built-in reconciliation invariant.
+  universe(kind, floor), raw_rec(tk)   the S&P point-in-time slice and one name's full record (also read by comove, film, the studies)
+  run(cfg)                             one request: the engine's fills -> bt, ledger, check
 """
 
-import datetime as dt
-import json
 import math
 import threading
 from pathlib import Path
@@ -24,12 +23,7 @@ import dataset_query as dq
 
 CASH = "$CASH"
 HORIZONS = [("1d", 1), ("1mo", 21), ("3mo", 63), ("6mo", 126), ("1y", 252), ("2y", 504), ("5y", 1260)]
-MOM_TVOL, MOM_VOLWIN = 0.12, 126
 HERE = Path(__file__).resolve().parent
-
-
-def _jsround(x):
-    return int(math.floor(x + 0.5))
 
 
 # ---------------------------------------------------------------- the universe matrix -------------------
@@ -102,30 +96,6 @@ def _universe_build(ds, key, kind, floor):
 
 
 # ---------------------------------------------------------------- series helpers ----------------------
-def ema_series(arr, period):
-    """EMA seeded with the SMA of the first `period` values, None during warm-up; a None carries the last value."""
-    k = 2 / (period + 1); out = [None] * len(arr)
-    e = None; run = 0.0; n = 0
-    for i, v in enumerate(arr):
-        if v is None:
-            out[i] = e; continue
-        if e is None:
-            run += v; n += 1
-            if n == period:
-                e = run / period; out[i] = e
-            continue
-        e = v * k + e * (1 - k); out[i] = e
-    return out
-
-
-def macd_series(arr, fast=12, slow=26, sig_n=9):
-    f = ema_series(arr, fast); s = ema_series(arr, slow)
-    line = [(f[i] - s[i]) if (f[i] is not None and s[i] is not None) else None for i in range(len(arr))]
-    sig = ema_series(line, sig_n)
-    hist = [(line[i] - sig[i]) if (line[i] is not None and sig[i] is not None) else None for i in range(len(arr))]
-    return {"line": line, "sig": sig, "hist": hist}
-
-
 def drawdown_tracks(eq, a, b):
     N = len(eq); out = {}
     for lbl, H in HORIZONS:
@@ -149,81 +119,6 @@ def drawdown_tracks(eq, a, b):
 def _pf(rec, PF, i):
     a = rec.get(PF) if rec is not None else None
     return a[i] if a is not None else None
-
-
-def step_parts(INSTR, held, i, PF, hFills=None, hExits=None, hEntries=None):
-    """THE ONE STEP (2026-09-13): the day-i return (i-1 -> i) of every name on the book at day i-1's close, as {tk: (w, r)} -
-    the equity compounds the sum of w x r, the ledger attributes each name's part to its leg; one computation, two readers. A
-    single name is the book with weight 1, stepping FILL TO FILL: bought on day i-1 at its entry fill (else that day's price),
-    left on day i at its exit fill (else that day's price) - a stop's day steps to the stop's fill, never through a close the
-    position did not see. A basket steps price to price, a ladder's stop fill (hFills) standing in for the day's price."""
-    h = held[i - 1]
-    if h == CASH or h is None:
-        return {}
-    one, w = _one_name(h, channels=bool(hExits or hEntries))
-    if one is not None:                                          # one name, long or short: the side is the sign of the weight (a short gains when the price falls)
-        s = INSTR.get(one); fresh = (i - 1 == 0) or held[i - 2] != h
-        pa = hEntries[i - 1] if (fresh and hEntries and hEntries.get(i - 1) is not None) else _pf(s, PF, i - 1)
-        X = hExits.get(i) if (hExits and held[i] != h) else None
-        pb = X["px"] if X is not None else _pf(s, PF, i)
-        return {one: (w, (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0)}
-    fd = hFills.get(i) if hFills else None
-    out = {}
-    for tk, w in h.items():
-        s = INSTR.get(tk); pa = _pf(s, PF, i - 1)
-        pb = fd[tk] if (fd is not None and fd.get(tk) is not None) else _pf(s, PF, i)
-        out[tk] = (w, (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0)
-    return out
-
-
-def hold_ret(INSTR, h, i, PF, fills_day=None):
-    """Day-i return (i-1 -> i) of holding h: CASH | ticker | {ticker: weight}, price to price (the momentum sheets)."""
-    if h == CASH or h is None:
-        return 0.0
-    if isinstance(h, str):
-        s = INSTR.get(h); pa = _pf(s, PF, i - 1); pb = _pf(s, PF, i)
-        return (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0
-    r = 0.0
-    for tk, w in h.items():
-        s = INSTR.get(tk); pa = _pf(s, PF, i - 1)
-        pb = fills_day[tk] if (fills_day is not None and fills_day.get(tk) is not None) else _pf(s, PF, i)
-        if pa is not None and pb is not None and pa > 0:
-            r += w * (pb / pa - 1)
-    return r
-
-
-def atr_series(inst):
-    """Wilder ATR(14) from daily H/L/C (a closes-only series uses the close as the bar)."""
-    px = inst["px"]; H = inst.get("h"); L = inst.get("l"); n = len(px)
-    out = [None] * n; atr = None; seed = []
-    for i in range(1, n):
-        h = H[i] if (H is not None and H[i] is not None) else px[i]
-        l = L[i] if (L is not None and L[i] is not None) else px[i]
-        pc = px[i - 1]
-        if h is None or l is None or pc is None:
-            out[i] = atr; continue
-        tr = max(h - l, abs(h - pc), abs(pc - l))
-        if atr is None:
-            seed.append(tr)
-            if len(seed) == 14:
-                atr = sum(seed) / 14
-        else:
-            atr = (atr * 13 + tr) / 14
-        out[i] = atr
-    return out
-
-
-# ---------------------------------------------------------------- the one-name book ------------------
-def _one_name(h, channels=True):
-    """A ONE-NAME BOOK (2026-09-14): a single-name strategy holds a ticker string (long) or {ticker: w} with the side in the sign
-    of w (a reader short). Returns (name, w) or (None, 0) for cash / a basket. With channels=False a one-name dict book is not
-    taken as single (the baskets' price-to-price step)."""
-    if isinstance(h, str) and h != CASH:
-        return h, 1.0
-    if channels and isinstance(h, dict) and len(h) == 1:
-        tk = next(iter(h))
-        return tk, float(h[tk])
-    return None, 0.0
 
 
 def _at_of(inst, i, px, why, PF=None):
@@ -316,43 +211,6 @@ def step_parts(INSTR, held, i, PF, hFills=None, hDay=None):
     return out
 
 
-def hold_ret(INSTR, h, i, PF, fills_day=None):
-    """Day-i return (i-1 -> i) of holding h: CASH | ticker | {ticker: weight}, price to price (the momentum sheets)."""
-    if h == CASH or h is None:
-        return 0.0
-    if isinstance(h, str):
-        s = INSTR.get(h); pa = _pf(s, PF, i - 1); pb = _pf(s, PF, i)
-        return (pb / pa - 1) if (pa is not None and pb is not None and pa > 0) else 0.0
-    r = 0.0
-    for tk, w in h.items():
-        s = INSTR.get(tk); pa = _pf(s, PF, i - 1)
-        pb = fills_day[tk] if (fills_day is not None and fills_day.get(tk) is not None) else _pf(s, PF, i)
-        if pa is not None and pb is not None and pa > 0:
-            r += w * (pb / pa - 1)
-    return r
-
-
-def atr_series(inst):
-    """Wilder ATR(14) from daily H/L/C (a closes-only series uses the close as the bar)."""
-    px = inst["px"]; H = inst.get("h"); L = inst.get("l"); n = len(px)
-    out = [None] * n; atr = None; seed = []
-    for i in range(1, n):
-        h = H[i] if (H is not None and H[i] is not None) else px[i]
-        l = L[i] if (L is not None and L[i] is not None) else px[i]
-        pc = px[i - 1]
-        if h is None or l is None or pc is None:
-            out[i] = atr; continue
-        tr = max(h - l, abs(h - pc), abs(pc - l))
-        if atr is None:
-            seed.append(tr)
-            if len(seed) == 14:
-                atr = sum(seed) / 14
-        else:
-            atr = (atr * 13 + tr) / 14
-        out[i] = atr
-    return out
-
-
 # ---------------------------------------------------------------- the one-name book ------------------
 def _one_name(h, channels=True):
     """A ONE-NAME BOOK (2026-09-14): a single-name strategy holds a ticker string (long) or {ticker: w} with the side in the sign
@@ -364,82 +222,6 @@ def _one_name(h, channels=True):
         tk = next(iter(h))
         return tk, float(h[tk])
     return None, 0.0
-
-
-# ---------------------------------------------------------------- decisions / backtest -----------------
-class Decide:
-    """A prep's product: decide(i) -> CASH | ticker | {tk: w}, plus the optional per-day side channels the
-    ladders / resting stops attach (fills, adds, buyF)."""
-    def __init__(self, fn, fills=None, adds=None, buyF=None, dayfills=None):
-        self.fn, self.fills, self.adds, self.buyF, self.dayfills = fn, fills, adds, buyF, dayfills   # dayfills = {day: [{a: "in" | "out", px, why, w}, ...]} in time order: THE DAY'S FILLS of a single-name strategy (a reader's resting orders, 2026-09-13/14) - the primary record of the trade layer
-
-    def __call__(self, i):
-        return self.fn(i)
-
-
-def decisions(U, strat, cfg):
-    """held[] over the whole history for a strategy: decide(i - lag), lag 0 for close-executed / fillClose
-    strategies else 1 (next open); noReb strategies replay the prep's target SETS as a SHARE BOOK."""
-    dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
-    decide = strat["prep"](cfg, U) if strat.get("prep") else None
-    lag = 0 if ((strat["key"] == "signal" and (cfg.get("signalExec") == "close" or _reader_spec(cfg.get("spec")))) or strat.get("fillClose")) else 1   # a swing reader fills at the close by its own definition
-    held = [CASH] * N
-    for i in range(1, N):
-        if i % 256 == 0:
-            import derivations; derivations.tick(i, N)   # the route's job, if any: progress, and the stop when superseded (2026-09-26)
-        held[i] = decide(i - lag) if decide is not None else CASH
-    fills = decide.fills if (decide is not None and decide.fills) else None
-    dayfills = decide.dayfills if (decide is not None and decide.dayfills) else None
-    adds = decide.adds if (decide is not None and decide.adds) else None
-    buyF = decide.buyF if (decide is not None and decide.buyF) else None
-    if strat.get("noReb"):
-        P = lambda tk2: INSTR[tk2]["px"] if tk2 in INSTR else None
-        cash = 1.0; sh = {}; lp = {}
-        def at(tk2, i2):
-            px2 = P(tk2); v = px2[i2] if px2 is not None else None
-            if v is not None and v > 0:
-                lp[tk2] = v; return v
-            return lp.get(tk2)
-        for i in range(N):
-            tgt = held[i] if isinstance(held[i], dict) else None
-            for tk in list(sh.keys()):
-                if tgt is not None and tk in tgt:
-                    continue
-                f = fills[i][tk] if (fills is not None and fills.get(i) is not None and fills[i].get(tk) is not None) else at(tk, i)
-                if f is not None and f > 0:
-                    cash += sh[tk] * f
-                del sh[tk]; lp.pop(tk, None)
-            val = 0.0
-            for tk in sh:
-                v = at(tk, i)
-                if v is not None and v > 0:
-                    val += sh[tk] * v
-            eqNow = cash + val
-            if tgt is not None:
-                entr = []; need = 0.0
-                for tk, w2 in tgt.items():
-                    if tk not in sh:
-                        px2 = P(tk)
-                        if px2 is not None and px2[i] is not None and px2[i] > 0:
-                            entr.append((tk, w2, px2[i])); need += w2 * eqNow
-                scale = min(1.0, max(0.0, cash) / need) if need > 0 else 0.0
-                for tk, w2, p2 in entr:
-                    D = w2 * eqNow * scale
-                    if D > 0:
-                        cash -= D; sh[tk] = sh.get(tk, 0.0) + D / p2; lp[tk] = p2
-            val2 = 0.0; w3 = {}
-            for tk in sh:
-                v = at(tk, i)
-                if v is not None and v > 0:
-                    v2 = sh[tk] * v; val2 += v2; w3[tk] = v2
-            eq2 = cash + val2
-            if eq2 > 0 and w3:
-                for tk in w3:
-                    w3[tk] /= eq2
-                held[i] = w3
-            else:
-                held[i] = CASH
-    return {"held": held, "fills": fills, "adds": adds, "buyF": buyF, "dayfills": dayfills}
 
 
 def _with_gain(leg):
@@ -526,147 +308,178 @@ def basket_legs(U, held, a, b, PF, fills):
     return legs
 
 
-# ---------------------------------------------------------------- the strategies -----------------------
-def _flow_prefix(s):
-    """Prefix sums of mfm*vol*px (0 where any is missing) — the O(1) window net flow."""
-    n = len(s["px"]); P = [0.0] * (n + 1)
-    m_, v_, p_ = s["mfm"], s["vol"], s["px"]
-    for k in range(n):
-        m, v, p = m_[k], v_[k], p_[k]
-        P[k + 1] = P[k] + (m * v * p if (m is not None and v is not None and p is not None) else 0.0)
-    return P
-
-
-def _top_flow(stocks, pre, i, W):
-    """The most-green name over the window ending at i, its index, and the most-red total."""
-    g = None; gi = -1; G = -math.inf; R = math.inf
-    for si, s in enumerate(stocks):
-        if s["px"][i] is None:
-            continue
-        nf = pre[si][i + 1] - pre[si][max(0, i - W + 1)]
-        if nf > G:
-            G = nf; g = s["t"]; gi = si
-        if nf < R:
-            R = nf
-    return g, gi, G, R
-
-
-def prep_netflow(cfg, U):
-    W = cfg["W"]; stocks = U["stocks"]; pre = [_flow_prefix(s) for s in stocks]
-    def decide(i):
-        if i < W - 1:
-            return CASH
-        g, gi, G, R = _top_flow(stocks, pre, i, W)
-        return g if (g is not None and G > abs(R)) else CASH
-    return Decide(decide)
-
-
-def _reader_spec(spec):
-    """True when a Signal-test spec is a STRATEGY the engine runs - a swing reader (swing break / swing turn, any unit, any stop) or
-    the strategy chip (2026-10-03): its fills are its own, the engine's, never the column priced again."""
-    spec = str(spec or "")
-    if spec.startswith("rule:"):
-        return True
-    try:
-        import readers as _rd
-        return _rd.is_name(spec.split(":")[0])
-    except Exception:
-        return False
-
-
+# ---------------------------------------------------------------- the trades: the engine's --------------
 SIGNAL_SIDES = ("long", "both", "short")
-
-
-def _signal_side(v, side):
-    """THE SIGNAL TEST'S SIDE: the position a zero-centred value asks for - +1 long, -1 short, 0 flat.
-    long = long above zero, flat at or below; short = short below zero, flat at or above; both = long above, short below."""
-    if v is None or v == 0:
-        return 0
-    if v > 0:
-        return 1 if side in ("long", "both") else 0
-    return -1 if side in ("short", "both") else 0
-
-
-def prep_signal(cfg, U):
-    """The Signal test: the ticker long while the chip's series is > 0 and / or short while it is < 0, as cfg.side says (long | both |
-    short - _signal_side; a swing reader carries its own side and cfg.side is not read for it). The series is the SERVER's own
-    indicator (viz/indicators.py, the same spec the chart draws) over the ticker's daily candles — the
-    chart's series (what the user sees): raw, or under the chart's own-moves lens when cfg.own names one
-    (candles.candles(own=) — "the signal reads what the chart shows"; the P&L still prices the REAL stock).
-    cfg: ticker, spec (e.g. "swtrail:2b"), col (the response column, e.g. "swtrail:2b:sig"), i0/i1 (the
-    visible bar range, for window-relative specs), own (rspy|rall|rclu|rpair or None)."""
-    tk = cfg.get("ticker"); spec = cfg.get("spec"); col = cfg.get("col") or spec; own = cfg.get("own") or None
-    if not tk or not spec or tk not in U["INSTR"]:
-        return Decide(lambda i: CASH)
-    import indicators as I
-    cands = _c.candles(tk, "1D", own=own)
-    r = I.indicators([spec], ticker=tk, res="1D", i0=cfg.get("i0"), i1=cfg.get("i1"), own=own)
-    vals = r["cols"].get(col)
-    if vals is None:
-        raise ValueError(f"signal column {col!r} not in {sorted(r['cols'])}")
-    side = "both" if _reader_spec(spec) else cfg.get("side")     # a reader's series already IS its position, its side chosen on the chip
-    if side not in SIGNAL_SIDES:
-        raise ValueError(f"signal side {side!r} not in {SIGNAL_SIDES}")
-    dayfills = None
-    if _reader_spec(spec):
-        dayfills = {}                                 # THE DAY'S FILLS of the reader, from its rects in time order: an "in" at each rect's start, an "out" at its end (the same day for a one-bar trade), with the side
-        for rc in (r.get("rects") or {}).get(spec) or []:
-            w = -1.0 if rc.get("side") == "short" else 1.0
-            ba = cands[rc["a"]] if rc["a"] < len(cands) else None
-            if ba is not None and ba.get("di") is not None:
-                dayfills.setdefault(ba["di"], []).append({"a": "in", "px": rc["p0"], "why": "entry", "w": w, "tk": tk})
-            bar = cands[rc["b"]] if (rc["why"] != "open" and rc["b"] < len(cands)) else None
-            if bar is not None and bar.get("di") is not None:
-                dayfills.setdefault(bar["di"], []).append({"a": "out", "px": rc["p1"], "why": rc["why"], "w": w, "tk": tk})
-    N = len(U["dates"]); sig = [None] * N
-    for c, v in zip(cands, vals):
-        if c.get("di") is None:                       # the FORMING bar (today, still trading): the engine consumes SETTLED sessions only — a backtest may never read a bar that is still changing (the chart may show it; the strategy layer must not)
-            continue
-        sig[c["di"]] = v
-    def decide(i):                                    # the reader's POSITION (2026-09-14): +1 = the name long, -1 = the name short (a one-name book with weight -1), 0 = cash
-        p = _signal_side(sig[i] if 0 <= i < N else None, side)
-        return CASH if p == 0 else (tk if p > 0 else {tk: -1.0})
-    return Decide(decide, dayfills=dayfills)
-
-
 STRATEGIES = {
-    "signal": {"label": "Signal test", "prep": prep_signal},
-    "netflow": {"usesW": True, "label": "Net-flow follow", "prep": prep_netflow, "warmup": lambda W: W},
+    "signal": {"label": "Signal test"},
+    "netflow": {"usesW": True, "label": "Net-flow follow", "warmup": lambda W: W},
 }
 for _k, _v in STRATEGIES.items():
     _v["key"] = _k
 
 
-def register(key, strat):
-    """The wild composites / leaderPair / swtrailAll / signal register from their own modules (strategy_wild.py,
-    engine_signal.py) — one registry, one engine."""
-    strat["key"] = key
-    STRATEGIES[key] = strat
+def _engine_strategy(spec):
+    """Is a Signal-test spec a strategy the engine runs as itself (a swing strategy or the buy / sell rules) - not a value held above zero."""
+    spec = str(spec or "")
+    if spec.startswith("rule:"):
+        return True
+    import readers as _rd
+    return _rd.is_name(spec.split(":")[0])
+
+
+def _res_of(res):
+    """The pane's candle size as the engine names it: 1D, 1W, 1M or <n>m (the chart's 1h is 60m)."""
+    import engine_chart as _ec
+    return _ec._engine_res(res or "1D")
+
+
+def _signal_runs(cfg, src, cal, end):
+    """The Signal test's books: [(ticker, fills)], one per matcher book the engine ran, and the run's halt (or None)."""
+    import indicators as I
+    import engine_chart as _ec
+    import signal_strategy as SI
+    tk, spec, col = cfg["ticker"], cfg["spec"], cfg.get("col") or cfg["spec"]
+    if cfg.get("own"):
+        raise ValueError("the engine trades a security's own prices - a signal read through an own-moves lens is not written for it yet")
+    res = _res_of(cfg.get("res"))
+    since = cfg.get("since") if res not in ("1D", "1W", "1M") else None      # an intraday run starts where the chart's series starts
+    if res not in ("1D", "1W", "1M") and not since:
+        raise ValueError("an intraday Signal test starts where the chart's series starts - none was named")
+    if spec.startswith("rule:"):
+        import rule_strategy as RS
+        rule, ex = _ec.split_rule(spec)
+        runs = RS.run_rule(tk, rule, src, cal, execution=ex, res=res, start=since, end=end, since=since)
+    elif _engine_strategy(spec):
+        import swing_strategy as SS
+        base, _costs = I.split_costs(I.split_deriv(spec)[0])
+        base, ex = _ec.split_execution(base)
+        if ex is None:
+            raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
+        name, ps, _unit = I.parse_spec(base)
+        runs = SS.run_swing(tk, name, ps, src, cal, execution=ex, res=res, start=since, end=end, since=since)
+    else:
+        import execution as E
+        kind = "at_close" if cfg.get("signalExec") == "close" else "next_open"
+        r = SI.run_hold(tk, spec, col, cfg.get("side") or "long", src, cal, execution=E.Execution(kind, kind), res=res, start=since, end=end, since=since)
+        return [(tk, r.fills)], r.halted
+    halted = next((r["result"].halted for r in runs if r["result"].halted), None)
+    return [(tk, r["result"].fills) for r in runs], halted
+
+
+def _netflow_runs(cfg, src, cal, end):
+    """Net-flow follow's books: [(ticker, fills)] for every member it traded, and the run's halt (or None)."""
+    import derivations
+    import netflow_strategy as NF
+    r = NF.run_netflow(int(cfg["W"]), src, cal, end=end, progress=lambda k, n: derivations.tick(k, n) if k % 64 == 0 else None)
+    return list(r.fills.items()), r.halted
+
+
+def book_record(books, dates, cal):
+    """THE TRADES AS THE PANE COUNTS THEM: the engine's books [(ticker, fills)] - each a book of one unit, long or short - in time order:
+    inside a book the matcher's own order (an entry and the stop it carries can fill at one instant, the entry first); between books at
+    one instant, the book whose first fill there closes before the one that opens (a stock sold at an open before another is bought
+    there) -> held[i] (what is held at day i's close: CASH, a ticker (long) or {ticker: -1.0} (short)) and the day's events
+    {i: [{a: in | out, px, why, w, tk, at}]} (at: 0 the open, 1 inside the day, 2 the close)."""
+    import position as _pos
+    k_of = {d: k for k, d in enumerate(dates)}
+    evs = []
+    first = {}                                                    # (book, instant) -> 0 when its first fill there closes, 1 when it opens
+    for bi, (tk, fills) in enumerate(books):
+        pos = 0.0
+        for f in fills:
+            q = f["qty"] if f["side"] == "BUY" else -f["qty"]
+            before, after = pos, pos + q
+            if abs(before) < 1e-12:
+                a, w = "in", (1.0 if after > 0 else -1.0)
+            elif abs(after) < 1e-12:
+                a, w = "out", (1.0 if before > 0 else -1.0)
+            else:
+                raise ValueError("%s %s: a fill of %s that neither opens nor closes the position (%s -> %s)" % (tk, f["session"], f["qty"], before, after))
+            pos = after
+            at = 0 if f.get("at_open") else 2 if f.get("res") == "close" else 1
+            first.setdefault((bi, f["t"]), 0 if a == "out" else 1)
+            evs.append((f["t"], bi, len(evs), tk, {"a": a, "px": f["price"], "why": _pos.FILL_WHY.get(f["why"], f["why"]), "w": w, "tk": tk, "at": at}, f["session"]))
+    evs.sort(key=lambda e: (e[0], first[(e[1], e[0])], e[1], e[2]))
+    day = {}
+    for e in evs:
+        if e[5] not in k_of:
+            raise ValueError("%s: a fill on %s, a session the history does not hold" % (e[3], e[5]))
+        day.setdefault(k_of[e[5]], []).append(e[4])
+    held = [CASH] * len(dates)
+    cur = {}
+    for k in range(len(dates)):
+        for e in day.get(k, []):
+            if e["a"] == "in":
+                cur[e["tk"]] = e["w"]
+            else:
+                cur.pop(e["tk"], None)
+        if len(cur) == 1:
+            tk, w = next(iter(cur.items()))
+            held[k] = tk if w > 0 else {tk: -1.0}
+        elif cur:
+            held[k] = dict(cur)
+    return held, day
+
+
+_RUNS = {}                                                       # one engine run per strategy config (its window aside) and dataset version
+_RUNS_MAX = 16
+_RUNS_LOCK = threading.Lock()
+
+
+def _engine_run(cfg, dates):
+    """The strategy run by the engine over all the data (the books and the halt), kept per config: the engine reads no candle before it
+    closes, so the run through the data's end holds, up to any window end, exactly the fills of the run cut there."""
+    import exchange_time as XT
+    import timeline as TL
+    key = (dq._load()["mtime"],) + tuple((k, str(cfg.get(k))) for k in ("strategy", "W", "ticker", "spec", "col", "signalExec", "side", "res", "since", "own"))
+    with _RUNS_LOCK:
+        hit = _RUNS.get(key)
+        if hit is not None:
+            _RUNS[key] = _RUNS.pop(key)
+            return hit
+    cal = XT.Calendar.xnys()
+    end = dates[-1]
+    src = TL.Truncated(TL.StoreSource(), cal, cal.close(end))
+    if cfg["strategy"] == "signal":
+        out = _signal_runs(cfg, src, cal, end)
+    elif cfg["strategy"] == "netflow":
+        out = _netflow_runs(cfg, src, cal, end)
+    else:
+        raise ValueError("unknown strategy %r" % cfg["strategy"])
+    with _RUNS_LOCK:
+        _RUNS[key] = out
+        while len(_RUNS) > _RUNS_MAX:
+            _RUNS.pop(next(iter(_RUNS)))
+    return out
+
+
+def engine_trades(cfg, U):
+    """The strategy's trades through the pane's window end: (held, the day's events, notes) - the engine's run, its fills to that close."""
+    import exchange_time as XT
+    cal = XT.Calendar.xnys()
+    dates = U["dates"]
+    end = dates[int(cfg["b"])]
+    books, halted = _engine_run(cfg, dates)
+    cut = cal.close(end)
+    books = [(tk, [f for f in fills if f["t_end"] <= cut]) for tk, fills in books]
+    held, day = book_record(books, dates, cal)
+    notes = ["the engine stopped at %s: %s" % (XT.wall(halted["at"]), halted["why"])] if (halted and halted["at"] <= cut) else []
+    return held, day, notes
 
 
 # ---------------------------------------------------------------- backtest + ledger --------------------
-def backtest(U, cfg):
-    """cfg: {strategy, W, a, b, momN, momVol, ticker, spec, signalExec}.
-    -> the browser's bt object (JSON-ready) — held / eq / spyEq / PF / fills / adds / buyF / dd / ddBench /
-    legs / basket / a / b."""
+def backtest(U, cfg, held, hDay):
+    """The accounting of a record: held[i] (what is held at each close) and the day's events hDay (the engine's fills, book_record) over
+    the window cfg a..b -> the browser's bt object (JSON-ready): held / eq / spyEq / PF / dayfills / dd / ddBench / legs / basket / a / b.
+    Every position is marked at the close (PF = "px"); a fill is its own price."""
     strat = STRATEGIES[cfg["strategy"]]
     dates, INSTR = U["dates"], U["INSTR"]; N = len(dates)
     a, b = int(cfg["a"]), int(cfg["b"])
     basket = bool(strat.get("basket"))
-    D = decisions(U, strat, cfg)
-    held = D["held"]; hFills, hAdds, hBuyF, hDay = D["fills"], D["adds"], D["buyF"], D.get("dayfills")
-    PF = "px" if ((cfg["strategy"] == "signal" and (cfg.get("signalExec") == "close" or _reader_spec(cfg.get("spec")))) or strat.get("fillClose")) else "o"
+    PF = "px"
     eq = [1.0] * N
     for i in range(a + 1, b + 1):
-        r = sum(p["mult"] * p["w"] * p["r"] for p in step_parts(INSTR, held, i, PF, hFills, hDay if not basket else None))   # THE ONE STEP: the day's legs compounded - the same computation the ledger attributes
-        if hBuyF and hBuyF.get(i):
-            for tk, trs in hBuyF[i].items():
-                s2 = INSTR.get(tk); pc = _pf(s2, PF, i)
-                if pc is None:
-                    continue
-                for tr in trs:
-                    if tr["fill"] > 0:
-                        r += tr["dw"] * (pc / tr["fill"] - 1)
+        r = sum(p["mult"] * p["w"] * p["r"] for p in step_parts(INSTR, held, i, PF, None, hDay if not basket else None))   # THE ONE STEP: the day's legs compounded - the same computation the ledger attributes
         eq[i] = eq[i - 1] * (1 + r)
     for i in range(b + 1, N):
         eq[i] = eq[b]
@@ -677,7 +490,7 @@ def backtest(U, cfg):
         s = INSTR.get(cfg.get("ticker") or "")
         ser = s.get(PF) if s is not None else None
     elif U["spy"] is not None:
-        ser = U["spy"]["o"]
+        ser = U["spy"][PF]
     else:
         ser = None
     a0 = next((i for i in range(a, b + 1) if ser is not None and ser[i] is not None and ser[i] > 0), None)
@@ -685,39 +498,24 @@ def backtest(U, cfg):
         for i in range(a0, b + 1):
             spyEq[i] = (ser[i] / ser[a0]) if ser[i] is not None else None
     if basket:
-        legs = basket_legs(U, held, a, b, PF, hFills)
+        legs = basket_legs(U, held, a, b, PF, None)
     else:
         legs = trade_legs(U, held, a, b, PF, hDay)
-    return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "fills": hFills, "dayfills": hDay, "adds": hAdds, "buyF": hBuyF, "dd": drawdown_tracks(eq, a, b),
+    return {"held": held, "eq": eq, "spyEq": spyEq, "PF": PF, "dayfills": hDay, "dd": drawdown_tracks(eq, a, b),
             "ddBench": drawdown_tracks(spyEq, a0, b) if a0 is not None else None, "legs": legs, "basket": basket, "a": a, "b": b, "benchStart": a0}
 
 
 def ledger(U, bt):
-    """Every buy/sell/add in time order and the result RECONSTRUCTED from them: one name's dollars on day i =
+    """Every buy and sell in time order and the result RECONSTRUCTED from them: one name's dollars on day i =
     eq[i-1]·w·r attributed to the leg open through it; realized + open must equal eq[b]-eq[a] (resid ~ 0)."""
-    dates, INSTR = U["dates"], U["INSTR"]
+    INSTR = U["INSTR"]
     PF = bt.get("PF") or "o"; legs = bt.get("legs") or []; byTk = {}
     for k, L in enumerate(legs):
         byTk.setdefault(L["ticker"], []).append(k)
     pnl = [0.0] * len(legs); eq = bt["eq"]; held = bt["held"]
     for i in range(bt["a"] + 1, bt["b"] + 1):
         base = eq[i - 1]
-        if bt.get("buyF") and bt["buyF"].get(i):
-            for tk, trs in bt["buyF"][i].items():
-                s = INSTR.get(tk); pc = _pf(s, PF, i)
-                if pc is None:
-                    continue
-                c2 = 0.0
-                for tr in trs:
-                    if tr["fill"] > 0:
-                        c2 += base * tr["dw"] * (pc / tr["fill"] - 1)
-                ks = byTk.get(tk)
-                if not ks or not c2:
-                    continue
-                for k in ks:
-                    if legs[k]["inIdx"] < i <= legs[k]["outIdx"]:
-                        pnl[k] += c2; break
-        for p_ in step_parts(INSTR, held, i, PF, bt.get("fills"), bt.get("dayfills") if not bt.get("basket") else None):   # THE ONE STEP, attributed: a single name reconciles like a basket; a same-day trip lands on its one-day leg
+        for p_ in step_parts(INSTR, held, i, PF, None, bt.get("dayfills") if not bt.get("basket") else None):   # THE ONE STEP, attributed: a single name reconciles like a basket; a same-day trip lands on its one-day leg
             tk = p_["tk"]; c = base * p_["mult"] * p_["w"] * p_["r"]
             ks = byTk.get(tk)
             if not ks:
@@ -736,16 +534,6 @@ def ledger(U, bt):
         return 1.0 if h == tk else 0.0
 
     ev = []
-    if bt.get("adds"):
-        for di, lst in bt["adds"].items():
-            i2 = int(di); nth = {}
-            if not (bt["a"] < i2 <= bt["b"]):     # the WINDOW's ledger holds the WINDOW's events: an add past b belongs to no leg here and its buyF was never consumed by this eq path — unclipped, a pinned parity window drifted by one event the day a new session landed an add (2026-08-25)
-                continue
-            for a2 in lst:
-                tk = a2["tk"]; k = nth.get(tk, 0); nth[tk] = k + 1
-                dw = bt["buyF"][i2][tk][k]["dw"]   # the engine's own record of this add: dollars spent / the book at the last close (strategy_wild writes adds and buyF together, same order) — NOT held[i]-held[i-1], which carries the touch day's drift (measured: +3.1% median / +12.5% mean overstatement over 558 adds)
-                ev.append({"idx": i2, "kind": "add", "tk": tk, "date": dates[i2], "price": a2["price"], "frac": a2["frac"], "stage": a2["stage"],
-                           "w": dw, "cost": dw * eq[i2 - 1]})
     for k, L in enumerate(legs):
         wIn = _wt(L["inIdx"], L["ticker"])
         ev.append({"idx": L["inIdx"], "kind": "buy", "tk": L["ticker"], "date": L["inDate"], "price": L["inPrice"], "leg": k, "carried": bool(L.get("carried")),
@@ -773,37 +561,11 @@ def _same_hold(a, b):
     return set(a.keys()) == set(b.keys())
 
 
-def _strat_lens(desc, W):
-    if desc.get("mode") == "strat":
-        return [max(1, _jsround(W / 8)), max(2, _jsround(W / 3)), max(1, _jsround(W / 10))]
-    return [12, 26, 9]
-
-
-def _strat_hist(desc, stock, W):
-    """The histogram series a flow/price-MACD strategy decides on (the browser's stratHist)."""
-    f, s_, sg = _strat_lens(desc, W)
-    if desc["key"] == "macd":
-        return macd_series(stock["px"], f, s_, sg)["hist"]
-    n = len(stock["px"]); P = [0.0] * (n + 1); fl = [0.0] * n
-    for k in range(n):
-        m, v, p = stock["mfm"][k], stock["vol"][k], stock["px"][k]
-        flow = m * v * p if (m is not None and v is not None and p is not None) else 0.0
-        fl[k] = flow; P[k + 1] = P[k] + flow
-    line = P[1:] if desc["key"] == "fmacd" else fl
-    return macd_series(line, f, s_, sg)["hist"] if desc["key"] in ("fmacd", "frate") else None
-
-
-CHECK_IND = {}                                                  # strategies with a self-audit (their decision signal, holdOk(hist, k)): none since 2026-10-02 - the MACD net-flow variants went; this module itself leaves when the Signal test and Net-flow follow move onto the engine
-
-
 def check_strategy(U, strat, cfg, held):
-    """The panel's self-audit (the browser's checkStrategy): held days vs the strategy's own signal, trade
-    count, one-day churn — counted inside the tested window."""
-    INSTR = U["INSTR"]; N = len(U["dates"]); W = cfg["W"]
-    ind = CHECK_IND.get(strat["key"]); has = ind is not None
-    desc, holdOk = ind if has else (None, None)
+    """The panel's count: trades and one-day churn inside the tested window, from what was held."""
+    N = len(U["dates"])
     wA = max(0, int(cfg["a"])); wB = min(N - 1, int(cfg["b"]))
-    heldDays = viol = trades = oneDay = 0; runStart = wA; cache = {}
+    trades = oneDay = 0; runStart = wA
     for i in range(wA, wB + 1):
         cur = held[i]; prev = held[i - 1] if i > 0 else CASH
         changed = (not _same_hold(cur, prev)) if strat.get("basket") else (cur != prev)
@@ -814,14 +576,7 @@ def check_strategy(U, strat, cfg, held):
                     oneDay += 1
             if cur != CASH:
                 runStart = i
-        if has and i >= 1 and cur and cur != CASH:
-            heldDays += 1
-            if cur not in cache:
-                cache[cur] = _strat_hist(desc, INSTR[cur], W) if cur in INSTR else None
-            hist = cache[cur]
-            if hist is None or not holdOk(hist, i - 1):
-                viol += 1
-    return {"has": has, "heldDays": heldDays, "viol": viol, "trades": trades, "oneDay": oneDay, "desc": desc, "lens": _strat_lens(desc, W) if has else None}
+    return {"has": False, "trades": trades, "oneDay": oneDay}
 
 
 def warmup_of(strat, W):
@@ -838,8 +593,7 @@ def metadata():
     for k, st in STRATEGIES.items():
         out[k] = {"label": st.get("label"), "basket": bool(st.get("basket")), "noReb": bool(st.get("noReb")), "fillClose": bool(st.get("fillClose")),
                   "reb": st.get("reb"), "cadence": st.get("cadence"), "knobN": bool(st.get("knobN")), "usesW": bool(st.get("usesW")),
-                  "warmup": [warmup_of(st, W) for W in (1, 5, 21, 63, 126, 252)],
-                  "ind": CHECK_IND[k][0] if k in CHECK_IND else None}
+                  "warmup": [warmup_of(st, W) for W in (1, 5, 21, 63, 126, 252)], "ind": None}
     return out
 
 
@@ -857,23 +611,25 @@ def normalize(cfg):
 
 
 def run(cfg):
-    """One call = decisions + backtest + ledger + the self-audit for the browser's request (JSON-ready). The
-    check counts on the PRE-exit held[] (the strategy's own decisions), as the browser did."""
+    """One request: the strategy run by the engine through the window end, its record accounted (bt), the ledger and the count."""
     cfg = normalize(cfg)
     U = universe()
     strat = STRATEGIES[cfg["strategy"]]
-    if cfg["strategy"] == "signal" and cfg.get("ticker"):          # the tested name is priced on its RAW record (the chart's series), member or not
-        rr = raw_rec(cfg["ticker"])
-        if rr is not None:
-            U = dict(U, INSTR=dict(U["INSTR"], **{cfg["ticker"]: rr}))
-    U = dict(U, _notes=[])                                          # per-run notes a prep may append (exclusions said out loud); the universe cache itself stays untouched
-    bt = backtest(U, cfg)
-    bt["notes"] = list(U.get("_notes") or [])
+    if cfg["strategy"] == "signal":
+        if not cfg.get("ticker") or not cfg.get("spec"):
+            raise ValueError("the Signal test names a stock and a chip")
+        rr = raw_rec(cfg["ticker"])                                 # the tested name is priced on its RAW record (the chart's series), member or not
+        if rr is None:
+            raise ValueError("no record for %s" % cfg["ticker"])
+        U = dict(U, INSTR=dict(U["INSTR"], **{cfg["ticker"]: rr}))
+    held, hDay, notes = engine_trades(cfg, U)
+    bt = backtest(U, cfg, held, hDay)
+    bt["notes"] = notes
     hb = bt["held"][cfg["b"]]                                    # the holdings panel's P&L-since-entry needs each held name's close AT THE WINDOW END: served here (the engine's own matrix), never read from a browser array
     names = list(hb.keys()) if isinstance(hb, dict) else ([hb] if isinstance(hb, str) and hb != CASH else [])
     bt["prices"] = {tk: ((U["INSTR"].get(tk) or {}).get("px") or [None] * len(U["dates"]))[cfg["b"]] for tk in names}
     led = ledger(U, bt)
-    chk = check_strategy(U, strat, cfg, decisions(U, strat, cfg)["held"])
+    chk = check_strategy(U, strat, cfg, held)
     return {"bt": bt, "ledger": led, "check": chk, "warmup": cfg["warmup"], "a": cfg["a"], "b": cfg["b"], "label": strat.get("label"),
             "flags": {k: bool(strat.get(k)) for k in ("basket", "noReb", "fillClose", "knobN")}, "reb": strat.get("reb")}
 
@@ -900,28 +656,21 @@ def _selftest():
     days = lambda ds: ["X" if i in ds else CASH for i in range(N)]
     SH = {"X": -1.0}
     book = lambda dl, ds: ["X" if i in dl else SH if i in ds else CASH for i in range(N)]
-    keys = []
-
     def DF(**kw):                                                  # the day's fills: DF(d2=[("in", 96)], d5=[("out", 99, "signal")]) with the side as a 4th item (default long)
         out = {}
         for k, lst in kw.items():
             out[int(k[1:])] = [{"a": e[0], "px": e[1], "why": (e[2] if len(e) > 2 else ("entry" if e[0] == "in" else "signal")), "w": (float(e[3]) if len(e) > 3 else 1.0), "tk": "X"} for e in lst]
         return out
 
-    def strat(W, fill_close=True, dayfills=None):                  # the rig strategy's decisions ARE the wanted book; decisions() lags a next-open strategy by one day, so its fn answers for the day after
-        key = "_rig%d" % len(keys); keys.append(key)
-        fn = (lambda i: W[i] if 0 <= i < N else CASH) if fill_close else (lambda i: W[i + 1] if 0 <= i + 1 < N else CASH)
-        STRATEGIES[key] = {"key": key, "label": key, "prep": lambda cfg, U2: Decide(fn, dayfills=dayfills), "fillClose": fill_close}
-        return key
+    def strat(W, dayfills=None):                                   # a record: what is held at each close, and the day's events
+        return (W, dayfills)
 
-    def run_(key, U_=None, a=0, b=N - 1):
-        return backtest(U_ or U, {"strategy": key, "W": 5, "a": a, "b": b, "momN": 20, "momVol": True, "ticker": "", "spec": "", "signalExec": "open"})
+    def run_(rec, U_=None, a=0, b=N - 1):
+        return backtest(U_ or U, {"strategy": "signal", "W": 5, "a": a, "b": b, "ticker": "", "spec": ""}, rec[0], rec[1])
     L = lambda bt: [(x["inIdx"], x["outIdx"], round(x["inPrice"], 4), round(x["outPrice"], 4), x["why"]) for x in bt["legs"]]
     near = lambda a2, b2: abs(a2 - b2) < 1e-9
-    chk("the signal test's side: long = long above zero and flat below, short = short below zero and flat above, both = long above and short below; zero and a missing value are flat on every side",
-        [[_signal_side(v, sd) for v in (2.5, -0.1, 0, None)] for sd in SIGNAL_SIDES] == [[1, 0, 0, 0], [1, -1, 0, 0], [0, -1, 0, 0]], str([[_signal_side(v, sd) for v in (2.5, -0.1, 0, None)] for sd in SIGNAL_SIDES]))
     # G: a leg still held at a window end in the PAST ends AT the window's end, marked at that close
-    btG = run_(strat(days(set(range(2, 12)))), b=6)
+    btG = run_(strat(days(set(range(2, 12))), dayfills=DF(d2=[("in", 100)])), b=6)
     chk("an open leg ends at the window's end (day 6), not at the data's end", L(btG) == [(2, 6, 100, 104, "open")], L(btG))
     # J: the reader's own record - fill to fill, why as the reader said
     btJ = run_(strat(days({2, 3, 4}), dayfills=DF(d2=[("in", 96)], d5=[("out", 99, "signal")])))
@@ -937,11 +686,24 @@ def _selftest():
     btS2 = run_(strat(book({2, 3, 4}, {5, 6, 7}), dayfills=DF(d2=[("in", 100)], d5=[("out", 105, "signal"), ("in", 105, "entry", -1)])))
     chk("the flip day: the long leaves at 105 on day 5 and the short opens there the same day - two legs, one price, the equity through the fill",
         L(btS2) == [(2, 5, 100, 105, "signal"), (5, 8, 105, 100, "signal")] and [x["short"] for x in btS2["legs"]] == [False, True] and near(btS2["eq"][5], 1.2 * 105 / 120) and near(btS2["eq"][6], 1.2 * 105 / 120 * (1 - (104 / 105 - 1))) and abs(ledger(U, btS2)["resid"]) < 1e-9, (L(btS2), btS2["eq"][:9]))
-    for k in keys:
-        STRATEGIES.pop(k, None)
+    import exchange_time as XT
+    cal = XT.Calendar.xnys()
+    k0 = cal.index("2025-03-03")
+    dts = cal.dates[k0:k0 + 6]
+    T = lambda d, op: cal.open(d) if op else cal.close(d)
+    F = lambda d, side, px, why, op=True: {"t": T(d, op), "session": d, "side": side, "qty": 1.0, "price": px, "why": why, "at_open": op, "res": "minute" if op else "close"}
+    hb, hd = book_record([("A", [F(dts[1], "BUY", 10, "entry"), F(dts[3], "SELL", 12, "signal")]),
+                          ("B", [F(dts[3], "BUY", 20, "entry"), F(dts[4], "SELL", 21, "signal", op=False)])], dts, cal)
+    chk("the engine's books as the pane counts them: A held from day 1 to day 3's open, B from day 3's open to day 4's close; at day 3's open A leaves before B enters",
+        hb == [CASH, "A", "A", "B", CASH, CASH] and [(e["tk"], e["a"], e["at"]) for e in hd[3]] == [("A", "out", 0), ("B", "in", 0)] and hd[4][0]["at"] == 2, str((hb, hd)))
+    ht, tdd = book_record([("D", [F(dts[1], "BUY", 50, "entry"), F(dts[1], "SELL", 50, "stop")])], dts, cal)
+    chk("an entry and its own stop at one instant (a day opening through the stop): the entry first, a one-day trip, flat at the close",
+        ht == [CASH] * 6 and [e["a"] for e in tdd[1]] == ["in", "out"], str((ht, tdd)))
+    hs, _ = book_record([("C", [F(dts[0], "SELL", 30, "entry"), F(dts[2], "BUY", 28, "signal")])], dts, cal)
+    chk("a short book: held as {C: -1} from its sale to its cover", hs == [{"C": -1.0}, {"C": -1.0}, CASH, CASH, CASH, CASH], str(hs))
     if fails:
         raise SystemExit("strategy selftest FAILED:" + "".join(chr(10) + "  - " + f for f in fails))
-    print("strategy selftest OK: the trade layer's one record - %d checks" % 6)
+    print("strategy selftest OK: the trade layer's one record - %d checks" % 8)
 
 
 if __name__ == "__main__":

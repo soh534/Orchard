@@ -404,7 +404,7 @@
         log(ok, `legend:spy (i=${I} w=${W})`, `served ${py.spy} · js ${js}`);
       }
       {                                                         // holdings' prices at the window end: /backtest carries px[b] for every name held at b (the engine's masked universe = this slice)
-        const b = 2165, py = await fetch(`/backtest?strategy=netflow&W=21&a=0&b=${b}&momN=20&momVol=1`).then(r => r.json());
+        const b = 2165, py = await fetch(`/backtest?strategy=netflow&W=21&a=0&b=${b}`).then(r => r.json());
         const hb = py.bt && py.bt.held[py.b], names = hb && typeof hb === "object" ? Object.keys(hb) : (typeof hb === "string" && hb !== "$CASH" ? [hb] : []);
         let bad = 0, n = 0; for (const tk of names) { n++; const s = inst[tk]; const want = s ? s.px[py.b] : null; const got = py.bt.prices ? py.bt.prices[tk] : undefined; if (got === undefined || (want == null) !== (got == null) || (want != null && Math.abs(want - got) > 0)) { bad++; } }
         log(!py.error && n > 0 && bad === 0 && Object.keys(py.bt.prices || {}).length === n, `holdings:prices netflow b=${b}`, py.error || `${n} held · ${Object.keys(py.bt.prices || {}).length} priced · mismatches ${bad}`);
@@ -561,36 +561,6 @@
       log(nR === 0 && !rr.error && orr.n === 0 && (orr.rows || []).length === 0,
         `rank:empty names= (i=${I} w=${W})`, `rankrows ${nR} rows · offexrows n ${orr.n} rows ${(orr.rows || []).length}` + (rr.error || orr.error ? " · " + (rr.error || orr.error) : ""));
     }
-    // THE STRATEGY ENGINE (L3): /backtest against a RECORDED FIXTURE. The JS engine that used to be the oracle
-    // is gone (viz/strategy.py + strategy_wild.py replaced it after 21 configs matched it bit-exact in this very
-    // harness, 2026-08-17: eq/held/legs/ledger/drawdowns/self-audit, incl. the ladders' Math.pow == UCRT pow);
-    // these numbers were recorded from that server on that day. A change here means either the engine changed
-    // or dataset history was REVISED (fixed windows [a,b] never grow) — re-record deliberately, never nudge.
-    // RE-RECORDED 2026-08-18 (data revision, deliberate): the dataset moved to the day store and the per-ticker aggs
-    // precedence was retired — SPY's 30 preliminary closes since 2026-06-30 settled, MNST's unadjusted 2:1 split
-    // corrected, PFSA/YYAI re-based, 15 names' preliminary 2026-07-08 bars settled (20,400 cells, every one
-    // explained cell-by-cell in that session); 9 of 23 keys moved (SPY- or MNST-touching baskets), 14 unchanged.
-    {
-      const FIX = {"netflow|21|0|2165|20|1||||":{"eqB":4.330186562765204,"legs":333,"resid":-3.3301865627652036,"realized":0.0,"nEv":665,"heldB":"AAPL","check":[false,0,0,332,133],"warmup":21,"a":21,"b":2165},"signal|21|0|2165|20|1|MSFT|swtrail:2b|swtrail:2b:sig|close":{"eqB":1.2878746206609426,"legs":108,"resid":-0.2878746206609426,"realized":0.0,"nEv":216,"heldB":"$CASH","check":[false,0,0,108,5],"warmup":0,"a":0,"b":2165},"signal|21|0|2165|20|1|MU|macd:12,26,9b|macd:12,26,9b:hist|open":{"eqB":4.707732387425922,"legs":87,"resid":-3.7077323874259216,"realized":0.0,"nEv":173,"heldB":"MU","check":[false,0,0,86,5],"warmup":0,"a":0,"b":2165}};
-      for (const key in FIX) {
-        const [sk, W, a, b, momN, momVol, tk, spec, col, ex] = key.split("|"), F = FIX[key];
-        const url = `/backtest?strategy=${sk}&W=${W}&a=${a}&b=${b}&momN=${momN}&momVol=${momVol}` + (tk ? `&ticker=${tk}&spec=${encodeURIComponent(spec)}&col=${encodeURIComponent(col)}&exec=${ex}` : "");
-        const t0 = performance.now();
-        const py = await fetch(url).then(r => r.json());
-        const ms = performance.now() - t0;
-        if (py.error) { log(false, `engine:${sk} W${W} [${a},${b}]${tk ? " " + tk + " " + spec + " @" + ex : ""}`, py.error); continue; }
-        const bt = py.bt, L = py.ledger, hb = bt.held[F.b];
-        const heldB = (hb && typeof hb === "object") ? Object.keys(hb).sort() : hb;
-        const rel = (x, y) => Math.abs(x - y) / Math.max(1, Math.abs(x), Math.abs(y));
-        const okEq = rel(bt.eq[F.b], F.eqB) <= 1e-12, okLegs = bt.legs.length === F.legs, okRes = Math.abs(L.resid - F.resid) <= 1e-9, okReal = rel(L.realized, F.realized) <= 1e-9;
-        const okEv = L.ev.length === F.nEv, okHeld = JSON.stringify(heldB) === JSON.stringify(F.heldB), okChk = JSON.stringify(["has", "heldDays", "viol", "trades", "oneDay"].map(f => py.check[f])) === JSON.stringify(F.check);
-        const okWin = py.warmup === F.warmup && py.a === F.a && py.b === F.b;
-        const ok = okEq && okLegs && okRes && okReal && okEv && okHeld && okChk && okWin;
-        log(ok, `engine:${sk} W${W} [${a},${b}]${momN !== "20" || momVol !== "1" ? ` N${momN}${momVol === "1" ? "·vt" : ""}` : ""}${tk ? " " + tk + " " + spec + " @" + ex : ""}`,
-            ok ? `eq[b] ${bt.eq[F.b].toFixed(4)} · ${bt.legs.length} legs · resid ${L.resid.toExponential(1)} · warm-up ${py.warmup} · ${ms.toFixed(0)}ms`
-               : [okEq ? "" : `eq ${bt.eq[F.b]} vs ${F.eqB}`, okLegs ? "" : `legs ${bt.legs.length} vs ${F.legs}`, okRes ? "" : "resid", okReal ? "" : "realized", okEv ? "" : "events", okHeld ? "" : "held[b]", okChk ? "" : "check", okWin ? "" : `window ${py.warmup}/${py.a}/${py.b} vs ${F.warmup}/${F.a}/${F.b}`].filter(Boolean).join(" · "));
-      }
-    }
     // ---- CO-MOVE STRUCTURE + OWN-MOVES LENSES (viz/comove.py: /comove, /candles?own=) against a RECORDED
     // FIXTURE. The page's JS twins (_cmvCompute / cmvMedoid / _cmvLouvain, _clusterUniverse + the vintage grid,
     // ownInst / _ownAllFactors / _pitInst / _pairInst) were the oracle until 2026-08-18: 128/128 bit-exact in this
@@ -695,10 +665,8 @@
         log(okInd, `own:indicators share the address`, ind.error ? ind.error : `close:b over /indicators?own=rspy == the ${d1.n} own closes · ema:20b lands on them`);
         const prof = await fetch(`/profile?ticker=${t}&res=1D&own=rspy&src=vol&gran=session&i0=2000&i1=2165`).then(r => r.json());
         log(!!prof.error, `own:profile refused`, prof.error || "SERVED a profile over an own-moves series");
-        const sig = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&momN=20&momVol=1&ticker=${t}&spec=swtrail:2b&col=swtrail:2b:sig&exec=close&own=rspy`).then(r => r.json());
-        const sigRaw = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&momN=20&momVol=1&ticker=${t}&spec=swtrail:2b&col=swtrail:2b:sig&exec=close`).then(r => r.json());
-        const okSig = !sig.error && !sigRaw.error && sig.bt.legs.length !== sigRaw.bt.legs.length && sig.bt.eq[2165] !== sigRaw.bt.eq[2165];   // the Signal test on the own address trades a DIFFERENT signal than on the raw one (the chip reads what the chart shows); the raw run is pinned in the engine fixture above
-        log(okSig, `own:signal test reads the own series`, sig.error || sigRaw.error || `swtrail:2b on MSFT ÷SPY: ${sig.bt.legs.length} legs, eq[2165] ${sig.bt.eq[2165].toFixed(4)} vs raw ${sigRaw.bt.legs.length} legs, ${sigRaw.bt.eq[2165].toFixed(4)}`);
+        const sig = await fetch(`/backtest?strategy=signal&W=21&a=0&b=2165&ticker=${t}&spec=macd:12,26,9b&col=macd:12,26,9b:hist&exec=open&res=1D&own=rspy&side=long`).then(r => r.json());
+        log(!!sig.error, `own:signal test refused`, sig.error || "SERVED a Signal test through an own-moves lens - the engine trades a security's own prices");   // 2026-10-03: the test's trades are the engine's, and the engine reads the security
       }
     }
   } catch (e) {

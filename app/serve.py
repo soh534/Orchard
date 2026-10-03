@@ -1237,10 +1237,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
-        # THE STRATEGY ENGINE (L3): decisions + backtest + ledger for one strategy config, over the S&P
-        # point-in-time universe (viz/strategy.py — the browser's engine ported line for line; the panel and
-        # the chart draw the returned bt/ledger). Cached per config + dataset mtime.
-        # /backtest?strategy=emaTrend&W=21&a=0&b=2165&momN=20&momVol=1[&ticker&spec&col&exec&i0&i1&own]
+        # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
+        # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
+        # /backtest?strategy=netflow&W=21&a=0&b=2165 | strategy=signal&...&ticker&spec&col&exec&res&since&own&side
         if self.path.startswith("/backtest"):
             from urllib.parse import urlparse, parse_qs
             import strategy as _eng
@@ -1253,10 +1252,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 ds = dataset_query._load()
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
-                       "momN": int(g1("momN", "20")), "momVol": g1("momVol", "1") == "1",
                        "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
-                       "i0": int(g1("i0")) if g1("i0") not in (None, "") else None, "i1": int(g1("i1")) if g1("i1") not in (None, "") else None,
-                       "own": g1("own") or None}                                                        # the Signal test's chip is computed over the chart's series: raw, or its own-moves lens
+                       "res": g1("res", "1D") or "1D", "since": g1("since") or None,     # the chart's candle size, and where an intraday chart's series starts
+                       "own": g1("own") or None}
                 if cfg["strategy"] not in _eng.STRATEGIES:
                     raise RuntimeError("unknown strategy " + cfg["strategy"])
                 cfg = _eng.normalize(cfg)                          # the server owns the warm-up: the raw slider values clamp HERE, and the cache key is the effective window

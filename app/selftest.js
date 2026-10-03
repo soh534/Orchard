@@ -3103,7 +3103,7 @@
       const late = Object.values(INSTR).filter(s => s && !s.synth && s.first != null && s.first > 400 && s.first < dates.length - 300 && stocks.some(x => x.t === s.t)).sort((x, y) => y.first - x.first)[0];
       if (!late) { throw new Error("no late-listed name in the universe to test with"); }
       const a = Math.max(0, late.first - 200), b = dates.length - 1, spec = "swturnwig:2b~xnext_open/resting";
-      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&momN=20&momVol=1&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close&i0=" + a + "&i1=" + b).then(r => r.json());
+      const d = await fetch("/backtest?strategy=signal&W=21&a=" + a + "&b=" + b + "&ticker=" + encodeURIComponent(late.t) + "&spec=" + spec + "&col=" + spec + ":sig&exec=close&res=1D").then(r => r.json());
       const eq = d.bt.spyEq, first = eq.findIndex((v, i) => i >= a && v != null);
       ok = first >= late.first && Math.abs(eq[first] - 1) < 1e-9 && eq.slice(first, b + 1).filter(v => v != null).length > 100 && !!d.bt.ddBench && d.bt.benchStart === first;
       note = late.t + " listed " + dates[late.first] + ", window from " + dates[a] + ": buy & hold starts " + (first >= 0 ? dates[first] : "never") + " at " + (first >= 0 ? eq[first] : "-") + ", drawdown served=" + !!d.bt.ddBench;

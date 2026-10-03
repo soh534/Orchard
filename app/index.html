@@ -1072,20 +1072,19 @@ function fmt(metricKey, v) {
   return d3.format(".2f")(v);
 }
 
-// --- STRATEGY ENGINE: ON THE SERVER (viz/strategy.py + strategy_wild.py). The browser names a strategy config
-// (/backtest?strategy&W&a&b&momN&momVol[&ticker&spec&col&exec&i0&i1&own]) and DRAWS the
-// returned bt (held / equity / legs / adds / fills / drawdowns) + the ledger reconstructed from the legs + the
-// self-audit; it computes nothing. The registry's labels / flags / warm-ups arrive from /strategies at boot.
+// --- THE STRATEGY PANE'S RESULT: ON THE SERVER (library/strategy.py - its trades the engine's). The browser names a strategy config
+// (/backtest?strategy&W&a&b[&ticker&spec&col&exec&res&since&own&side]) and DRAWS the returned bt (held / equity / legs /
+// drawdowns) + the ledger reconstructed from the legs + the count; it computes nothing. The registry's labels / flags / warm-ups
+// arrive from /strategies at boot.
 const CASH = "$CASH";
 const HORIZONS = [["1d", 1], ["1mo", 21], ["3mo", 63], ["6mo", 126], ["1y", 252], ["2y", 504], ["5y", 1260]];
-function MOM_N() { const e = document.getElementById("momN"); return e ? +e.value : 20; }            // basket size = top-N (a knob the server reads from the request)
 let STRATEGIES = { none: { label: "(none)" } };     // filled at boot from /strategies: {label, basket, noReb, fillClose, replay, reb, knobN, usesW, warmup[], ind} — no prep functions here, ever
 const _btS = lazyStore(                             // THE backtest source: one server run per config (cached there per config + dataset); the panel, the treemap borders and the chart's trades chip draw the same object
-  (sk, W, a, b, momN, momVol, tk, spec, col, ex, i0, i1, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b + "&momN=" + momN + "&momVol=" + momVol
-    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + (i0 != null ? "&i0=" + i0 + "&i1=" + i1 : "") + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
+  (sk, W, a, b, tk, spec, col, ex, res, since, own, side) => "/backtest?strategy=" + sk + "&W=" + W + "&a=" + a + "&b=" + b
+    + (tk ? "&ticker=" + encodeURIComponent(tk) + "&spec=" + encodeURIComponent(spec) + "&col=" + encodeURIComponent(col) + "&exec=" + ex + "&res=" + res + (since ? "&since=" + since : "") + (own ? "&own=" + own : "") + (side ? "&side=" + side : "") : ""),   // own = the chart's own-moves lens: the Signal test's chip is computed over the SAME series the chart draws (server-side, engine.prep_signal)
   d => ({ bt: d.bt, ledger: d.ledger, check: d.check, warmup: d.warmup, a: d.a, b: d.b }),
   () => { _listKey = ""; _stockKey = ""; render(); },
-  { progress: true, slot: (sk, W, a, b, momN, momVol, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
+  { progress: true, slot: (sk, W, a, b, tk) => sk + "|" + (tk || "") });   // one run per strategy and name: a new window for the same pair supersedes the run in flight, in the browser and on the server
 let _btHeldLegs = null;                             // the strategy's trades as last landed for the chart: {sk, tk, sig, legs, adds} - held while the next window's run is on its way (2026-09-21)
 let _btShownSk = "";                                // the strategy whose SETTLED run is on screen right now ("" = nothing drawn): a new window for the SAME strategy keeps it visible (dimmed) instead of blanking the panel
 let _btKeyNow = "";                                 // the served backtest's store key while it is being drawn (memo for the ledger/holdings/chart renderers)
@@ -1098,17 +1097,17 @@ function signalCol(d, spec) {                       // the served column the Sig
 }
 function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn"); }   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
 function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; $("sigSide").style.display = $("sigExec").style.display; $("sigSide").value = signalSide; }   // the side and the fill are the TEST's choices: conjured only for a chip that brings neither (a swing reader brings both)
-function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the visible bar range for window-relative chips
+function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the chart's candle size
   const d = activeInds.find(x => x.id === signalIndId), tk = _sigStock;   // the test's own stock (setSigStock), never the chart's pin
   if (!tk || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
-  const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b);
-  return { tk, spec, col: signalCol(d, spec), side: sigIsReader(d) ? "" : signalSide, ex: sigIsReader(d) ? "close" : signalExec,   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make i0: IND_WINDOWED.has(d.key) || d.key === "hull" ? a : null, i1: IND_WINDOWED.has(d.key) || d.key === "hull" ? b : null,
+  const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b), res = $("stockInterval").value, intra = isIntraday();
+  if (intra && !(_intra && _intra.src && _intra.src._args)) { return null; }   // an intraday run starts where the chart's series starts: not known until it lands
+  return { tk, spec, col: signalCol(d, spec), side: sigIsReader(d) ? "" : signalSide, ex: sigIsReader(d) ? "close" : signalExec, res, since: intra ? _intra.src._args[2] : null,   // THE CHART'S CANDLES (2026-10-03): the engine runs the test at the chart's candle size; the run is cut at the test's own window end   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make,
            own: chartOwn(tk) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
 }
 function btArgs(sk, W, a, b) {                      // the request = every knob the strategy consumes (the server ignores what it does not)
   const sc = sk === "signal" ? signalCfg() : null;
-  return [sk, W, a, b, MOM_N(), $("momVol").checked ? 1 : 0,
-          sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.i0 : null, sc ? sc.i1 : null, sc ? sc.own : null, sc ? sc.side : ""];
+  return [sk, W, a, b, sc ? sc.tk : "", sc ? sc.spec : "", sc ? sc.col : "", sc ? sc.ex : "", sc ? sc.res : "", sc ? sc.since : null, sc ? sc.own : null, sc ? sc.side : ""];
 }
 function warmupOf(sk, W) {                        // the metadata carries the warm-up per lookback option (1/5/21/63/126/252) — the server's own rule, sampled
   const st = STRATEGIES[sk]; if (!st || !st.warmup) { return 0; }
