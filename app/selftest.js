@@ -3187,11 +3187,11 @@
     let ok = false, note = "";
     const was = { hdr: $("tradesHdr").innerHTML, list: $("tradesList").innerHTML };
     try {
-      renderTradeList({ legs: [
-        { ticker: "X", inIdx: 10, outIdx: 12, inDate: "d10", outDate: "d12", inPrice: 100, outPrice: 104, ret: 0.04, why: "signal" },
-        { ticker: "X", inIdx: 14, outIdx: 15, inDate: "d14", outDate: "d15", inPrice: 100, outPrice: 93, ret: -0.07, why: "stop" },
-        { ticker: "X", inIdx: 20, outIdx: 30, inDate: "d20", outDate: "d30", inPrice: 100, outPrice: 99, ret: -0.01, why: "time" },
-        { ticker: "X", inIdx: 40, outIdx: 50, inDate: "d40", outDate: "d50", inPrice: 100, outPrice: 101, ret: 0.01, why: "open" },
+      renderTradeList({ legs: [                       // the legs as /backtest serves them (strategy._with_gain: retDir, pct)
+        { ticker: "X", inIdx: 10, outIdx: 12, inDate: "d10", outDate: "d12", inPrice: 100, outPrice: 104, ret: 0.04, retDir: 0.04, pct: 4, why: "signal" },
+        { ticker: "X", inIdx: 14, outIdx: 15, inDate: "d14", outDate: "d15", inPrice: 100, outPrice: 93, ret: -0.07, retDir: -0.07, pct: -7, why: "stop" },
+        { ticker: "X", inIdx: 20, outIdx: 30, inDate: "d20", outDate: "d30", inPrice: 100, outPrice: 99, ret: -0.01, retDir: -0.01, pct: -1, why: "time" },
+        { ticker: "X", inIdx: 40, outIdx: 50, inDate: "d40", outDate: "d50", inPrice: 100, outPrice: 101, ret: 0.01, retDir: 0.01, pct: 1, why: "open" },
       ] });
       const tags = [...document.querySelectorAll("#tradesList .trow .pnl")].map(el => el.textContent.trim());   // newest first
       ok = tags.length === 4 && tags[0] === "+1.0% ·open" && tags[1] === "-1.0% ·time" && tags[2] === "-7.0% ·stop" && tags[3] === "+4.0%";

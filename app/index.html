@@ -1206,7 +1206,7 @@ function _listToggle(cur) {   // a LABELLED control in the panel header (never a
 }
 let _ledShow = 400, _ledCap = 10000;
 function renderLedger(E) {                     // the served ledger: every buy/sell/add and the result rebuilt from them, reconciled on the server (resid printed either way)
-  const bt = E.bt, L = E.ledger, CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
+  const L = E.ledger, CAP = Math.min(_ledShow, L.ev.length), shown = L.ev.slice(0, CAP);
   const money = v => (v >= 0 ? "+$" : "−$") + Math.round(Math.abs(v) * _ledCap).toLocaleString("en-US");   // DOLLARS on the starting stake — the same summable
   const cost = e => (e.w == null || !(e.w > 0)) ? ""                        // what the buy COMMITTED: the share of the portfolio it took, and that share in cash on THAT day's book (server: viz/strategy.ledger)
     : `<b>${(e.w * 100).toFixed(1)}%</b> of book · <b>$${Math.round(e.cost * _ledCap).toLocaleString("en-US")}</b> · `;
@@ -1232,8 +1232,7 @@ function renderLedger(E) {                     // the served ledger: every buy/s
           + `<span class="pnl muted">${cost(e)}${e.price != null ? "$" + fmtP(e.price) : ""}</span><div class="tmeta">${e.date}</div></div>`;
     } else {
       const up = e.pnl >= 0;
-      const eqAt = bt.eq[e.idx];
-      const book = eqAt > 0 ? (100 * e.pnl / eqAt) : null;
+      const book = e.book;
       html += `<div class="trow" data-tk="${e.tk}" data-ci="${e.idx}" title="click: center this ${e.short ? "cover" : "sell"} day in the chart (period unchanged) — ⟨ returns"><span class="tk" style="color:${e.short ? "#22d3ee" : "#ff4dd2"}">${e.short ? "COVER" : "SELL"}</span> <span class="tk">${e.tk}</span>`
         + `<span class="pnl ${up ? "up" : "down"}">${book != null ? (book >= 0 ? "+" : "−") + Math.abs(book).toFixed(1) + "% of book" : ""} · ${money(e.pnl)}</span>`
         + `<div class="tmeta">${e.date} ${e.price != null ? "$" + fmtP(e.price) : ""} · ${e.ret != null ? (e.ret >= 0 ? "+" : "") + (e.ret * 100).toFixed(1) + "% on the position" : ""} · ${e.days}d</div></div>`;
