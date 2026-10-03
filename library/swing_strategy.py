@@ -32,7 +32,6 @@ import candle_strategy as CS
 import candles as _c
 import execution as E
 import matcher as M
-import position as _pos
 import readers as _rd
 import simulate as S
 import stepwise as SW
@@ -42,6 +41,10 @@ import timeline as TL
 OPTIONS = ("trend", "late", "bb", "rng", "sme", "smr", "alb", "sit", "memo")
 STOPS = ("trail", "fixed", "swing")
 NAMED = ("swing-end", "turn-exit", "event")
+
+
+FILL_WHY = {"turn": "entry", "re-entry": "re-entry", "break": "break", "memo": "memo",       # the order's why -> the chart's fill why
+            "trail": "stop", "fixed": "stop", "swing": "stop", "time": "time", "turn-exit": "signal", "swing-end": "turn", "event": "signal"}
 
 
 def _fill_up(o, lvl):
@@ -206,7 +209,7 @@ class Swing(CS.CandleStrategy):
         if f["side"] == ("BUY" if sgn > 0 else "SELL"):
             pl_ = st["placed"] or {}
             kind = f["why"]
-            self.fl.append((i, "in", px, _pos.FILL_WHY.get(kind, kind)))
+            self.fl.append((i, "in", px, FILL_WHY.get(kind, kind)))
             t_open = None if self.nmin else self._cal.open(f["session"])
             how = "close" if f["res"] == "close" else ("open" if (f["at_open"] and (self.nmin or f["t"] == t_open)) else "level")
             st.update(inpos=True, entry_px=px, entry_i=i, entry_t=f["t"], entry_how=how, entry_date=f["session"], best=px, re_pos=(kind == "re-entry"),
@@ -223,7 +226,7 @@ class Swing(CS.CandleStrategy):
             st["exit_levels"] = [(w, lv) for w, lv in xs if lv is not None] + ([(self.stop, st["lvl"])] if (self.stop in STOPS and st["lvl"] is not None) else [])
         else:
             why = f["why"]
-            cw = _pos.FILL_WHY.get(why, why)
+            cw = FILL_WHY.get(why, why)
             self.fl.append((i, "out", px, cw))
             epx = st["entry_px"]
             lost = (px - epx) * sgn <= 0 if epx is not None else True
@@ -497,60 +500,6 @@ def _selftest():
     trails = lambda spec: _rd.parse(spec)["stop"] == "trail"
     X = lambda spec, e, x, s="replaced", u="hit": E.Execution(e, x, s if trails(spec) else None, u if E.unclear_possible(e, x, s if trails(spec) else None) else None)
     CHART = lambda spec: X(spec, "next_open", "resting")         # the chart's reading today: next-open buy, exits resting, the stop replaced at each close
-
-    def one_minute_source(cands):
-        return TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1}] for c in cands})
-
-    def fold(spec, ps, cands, sd):
-        q = _rd.parse(spec)
-        Sb = _sw.build(q, ps, cands)
-        cl, opens, H, L, Hr, Lr, sw, thr = (Sb[x] for x in ("cl", "opens", "H", "L", "Hr", "Lr", "sw", "thr"))
-        brk = q["entry"] == "swbreak"
-        raw, rfills = _sw.break_events(sw, cl, opens, H, L) if brk else _sw.turn_events(sw, cl, opens)
-        st = q["stop"] or None
-        k2 = (float(ps[1]) if len(ps) > 1 else (10.0 if st == "time" else 5.0 if q["stunit"] == "pct" else 2.0)) if st else None
-        su = _sw.yardstick(q["stunit"], Hr, Lr, cl, q["stwin"]) if q["stunit"] in ("atr", "wig") else None
-        dist = [(v * k2 if v is not None else None) for v in su] if su is not None else (k2 / 100.0 if q["stunit"] == "pct" else None)
-        return _pos.walk(raw, cl, st, dist, sw, int(k2) if st == "time" else None, opens=opens, lows=L, rule_fills=rfills, side=sd, highs=H, gated=set(),
-                         reenter=q["re"], real=None, small_leg=None, after_loss=False, events_break=brk, refused=[], memo=False, memo_ref=[], thr=thr)
-
-    def tape(seed, n=700):
-        rng = random.Random(seed)
-        k0 = cal.index("2019-01-02")
-        px, out = 50.0, []
-        for d in cal.dates[k0:k0 + n]:
-            o = px * (1 + rng.gauss(0, 0.008)); c = o * (1 + rng.gauss(0, 0.02))
-            out.append({"date": d, "o": o, "h": max(o, c) * (1 + abs(rng.gauss(0, 0.008))), "l": min(o, c) * (1 - abs(rng.gauss(0, 0.008))), "c": c, "v": 1})
-            px = c
-        return out
-
-    # 1. THE CHART'S FOLD, REPRODUCED: the chart's reading, each day one minute equal to its daily candle
-    SPECS = [("swturnwigtrailwigre", [2, 2]), ("swturnatrfixedatrre", [2, 1.5]), ("swturnswingre", [8]), ("swturntime", [6, 8]),
-             ("swbreakwigtrailwigre", [2, 2]), ("swturnbothwigtrailwig", [2, 2]), ("swturnshortatrfixedatr", [2, 2]), ("swbreakshortwigswing", [2]),
-             ("swturnwig30trailwig10re", [2, 1.5])]
-    n_eq = n_runs = n_fills = n_time = 0
-    other = []
-    for spec, ps in SPECS:
-        for seed in range(4):
-            cands = tape(seed)
-            for e in run_swing("T", spec, ps, one_minute_source(cands), cal, execution=CHART(spec)):
-                pos, stopA, fl, restA = fold(spec, ps, cands, e["side"])
-                a = [(b, d, r9(p), w) for b, d, p, w in fl]
-                b_ = [(b, d, r9(p), w) for b, d, p, w in e["fills"]]
-                cols_ok = list(pos) == e["cols"]["pos"] and [r9(x) for x in stopA] == [r9(x) for x in e["cols"]["stop"]] and [r9(x) for x in restA] == [r9(x) for x in e["cols"]["wait"]]
-                n_runs += 1
-                n_fills += len(b_)
-                if a == b_ and cols_ok:
-                    n_eq += 1
-                    continue
-                fault = lambda x, y: x[3] == "time" and y[0] == x[0] and y[1] == "out" and y[3] != "time" and y[2] < x[2]
-                if spec == "swturntime" and cols_ok and len(a) == len(b_) and all(x == y or fault(x, y) for x, y in zip(a, b_)):
-                    n_time += sum(1 for x, y in zip(a, b_) if x != y)
-                    n_eq += 1
-                else:
-                    other.append((spec, seed, e["side"]))
-    chk("THE CHART'S FOLD REPRODUCED (next-open buy, exits resting, the stop replaced at each close; a day read as one minute): 9 variants x 4 tapes (one with windowed wiggles), fills, position, stop and waiting entry per session - equal in %d of %d runs (%d fills); every other difference is the fold's time-stop fault (%d exits)" % (n_eq, n_runs, n_fills, n_time),
-        n_eq == n_runs and not other and n_fills > 2000, str(other[:3]))
 
     # 2. RESTING BUYS BY HAND: a 10 % swing turn, a fixed 5 % stop, re-entry (swturnfixedpctre 10 5)
     D = cal.dates[cal.index("2024-03-04"):cal.index("2024-03-04") + 8]

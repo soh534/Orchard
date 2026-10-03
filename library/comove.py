@@ -43,7 +43,6 @@ import numpy as np
 
 import candles as _c
 import strategy as E
-import strategy_wild as EW
 import dataset_query as dq
 import indicators as I
 
@@ -89,10 +88,26 @@ def _sweep_dead(now_ts):
             pass
     return n
 DISK_CACHE = True                           # the rigs flip this off
-_seqsum = EW._seqsum
 
 
 # ================================================================ JS-arithmetic helpers ==================
+def _seqsum(A, axis):
+    """Sequential (left-to-right) sum along `axis` — np.add.accumulate's last slice, which is the JS's
+    `s += v` loop bit for bit; np.sum would pairwise-sum and round differently."""
+    if A.shape[axis] == 0:
+        return np.zeros(A.shape[:axis] + A.shape[axis + 1:])
+    return np.take(np.add.accumulate(A, axis=axis), -1, axis=axis)
+
+
+def _matrix(stocks, fld):
+    """M x N float64 of a rec field, NaN where the browser has null."""
+    N = len(stocks[0][fld]) if stocks else 0
+    out = np.full((len(stocks), N), np.nan)
+    for k, s in enumerate(stocks):
+        out[k] = [np.nan if v is None else v for v in s[fld]]
+    return out
+
+
 def _f32(a):
     """A double rounded through float32 and back — what storing into a Float32Array and reading it does."""
     return np.asarray(a, dtype=np.float64).astype(np.float32).astype(np.float64)
@@ -162,8 +177,8 @@ def v8_log(x):
 
 
 def _px_matrix(recs):
-    """M x N float64 of px, NaN where the browser has null (strategy_wild._matrix)."""
-    return EW._matrix(recs, "px")
+    """M x N float64 of px, NaN where the browser has null."""
+    return _matrix(recs, "px")
 
 
 def _px_of(U):
@@ -197,8 +212,12 @@ def price_fp(U):
 
 
 def _u_key(U):
-    """The universe's identity for the memory caches (strategy_wild's core key: dataset mtime + kind/floor + shape)."""
-    return EW._core_key(U)
+    """The universe's identity for the memory caches: dataset mtime + universe kind/floor + the universe's shape and tickers (a
+    rebuilt dataset of the same shape never reads a stale entry; a different mask over the same tickers is a different universe)."""
+    if U.get("key") is not None:
+        return str(U["key"])
+    tick = hashlib.sha1("|".join(s["t"] for s in U["stocks"]).encode()).hexdigest()[:12]
+    return f"{dq._load()['mtime']!r}|{U['kind']}|{U['floor']!r}|{len(U['dates'])}|{len(U['stocks'])}|{tick}"
 
 
 # ================================================================ the residual-correlation core =========
@@ -367,7 +386,7 @@ def _pit_fit_1(rs, rp, a, b, look, minN):
     """index.html _pitFit for ONE series over t in [a..b]: beta = sxy/sxx over the STRICTLY PAST window
     [max(1,t-look), t-1] (both non-null; sequential sums; 0 when sxx <= 1e-12), written only when n >= minN;
     rr[t] = rs[t] - beta*rp[t] where both are numbers. -> (betaAt, rr) full-length lists.
-    (strategy_wild._pit_fit is the all-names matrix variant of the same fit, without the beta series.)"""
+    """
     N = len(rs)
     RS = np.array([np.nan if v is None else v for v in rs], dtype=np.float64)
     RP = np.array([np.nan if v is None else v for v in rp], dtype=np.float64)
@@ -456,9 +475,7 @@ def own_rpair(U, base, t):
     """index.html _pairInst(base, t): the stock's OWN neighbourhood re-struck every bar — rolling running sums
     against every other member (window [i-LENS_LOOK, i-1], market = the leave-self-out equal-weight mean),
     Pearson correlation, weights = c2 where c2 >= PAIR_CUT (else 0), the correlation-weighted peer return when
-    >= LENS_MIN_PEERS co-movers, _pitFit, the anchored path. -> {px, first, betas, pair} or {none}.
-    (strategy_wild._crowd_pass runs the same rolling sums for leaderPair, but with the ALL-names market — the
-    JS's _pairInst subtracts the market of the peers only, so the numbers differ and it is not reused.)"""
+    >= LENS_MIN_PEERS co-movers, _pitFit, the anchored path. -> {px, first, betas, pair} or {none}."""
     px = base["px"]; N = len(px)
     rs = _simple_rets(px)
     peers = [s for s in U["stocks"] if s.get("px") and s["t"] != t]
