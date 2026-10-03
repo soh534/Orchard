@@ -434,6 +434,29 @@ def rects_metrics(cl, fills, sideOf=None):
     return rects
 
 
+def strip(bands, merge=True):
+    """THE TRADE STRIP'S NUMBERS (2026-10-03, served - the page compounded them): `bands` = one source's trades on screen as
+    (a, b, pct) - the visible part of each trade and its whole gain in percent. merge: consecutive bands of one sign become one
+    streak spanning the run, its percentage the run's compounded result. -> {"streaks": [[a, b, pct, n]] in order of start,
+    "total": every band's percentage compounded (the same merged or not), None with no bands}."""
+    out = []
+    for a, b, p in sorted(bands, key=lambda x: x[0]):
+        last = out[-1] if out else None
+        if merge and last is not None and (last[2] < 0) == (p < 0):
+            last[1] = max(last[1], b)
+            last[2] = ((1 + last[2] / 100) * (1 + p / 100) - 1) * 100
+            last[3] += 1
+        else:
+            out.append([a, b, p, 1])
+    total = None
+    if bands:
+        m = 1.0
+        for _a, _b, p in bands:
+            m *= 1 + p / 100
+        total = (m - 1) * 100
+    return {"streaks": out, "total": total}
+
+
 def orders_after(name, ps, cands, state=None):
     """THE ALPHA'S ORDERS (2026-09-24, the Books foundation): the rows resting on the book during the candle AFTER the last one given -
     position.orders on the reader's state at that close, the same function the chart's fold placed every candle from, so what the
@@ -1156,6 +1179,12 @@ def _selftest():
     fm2, hm2 = fill_orders([{"side": "BUY", "type": "MOO", "level": None, "qty": 10, "why": "turn", "coid": "m", "children": [{"side": "SELL", "type": "TRAIL", "level": None, "pct": 0.02, "floor": None, "why": "trail", "qty": 10}]}], {"o": 101.0, "h": 103.0, "l": 98.0, "c": 102.0}, None)
     chk("the daily fill rule buys a market-on-open at the open (101) with the stop live from it: a low of 100 holds, a low of 98 (under 98.98) sells at 98.98 the same candle",
         [(f[0], f[1]) for f in fm] == [("BUY", 101.0)] and hm == {"entry": 101.0} and [(f[0], round(f[1], 2), f[2]) for f in fm2] == [("BUY", 101.0, "turn"), ("SELL", 98.98, "trail")] and hm2 is None, str((fm, fm2)))
+    s1 = strip([(5, 7, -2.0), (0, 2, 10.0), (3, 4, 10.0), (8, 9, -5.0), (10, 12, 4.0)])
+    chk("the strip merged: in order of start, +10 and +10 make one +21 streak over 0..4 (two trades), -2 and -5 one -6.9 over 5..9, +4 alone; the total compounds every band",
+        [[a, b, round(p, 6), n] for a, b, p, n in s1["streaks"]] == [[0, 4, 21.0, 2], [5, 9, -6.9, 2], [10, 12, 4.0, 1]] and abs(s1["total"] - (1.1 * 1.1 * 0.98 * 0.95 * 1.04 - 1) * 100) < 1e-9, str(s1))
+    s2 = strip([(5, 7, -2.0), (0, 2, 10.0), (3, 4, 10.0)], merge=False)
+    chk("the strip unmerged: every trade its own band, the same total; no bands = no total",
+        [[a, b, p, n] for a, b, p, n in s2["streaks"]] == [[0, 2, 10.0, 1], [3, 4, 10.0, 1], [5, 7, -2.0, 1]] and abs(s2["total"] - (1.1 * 1.1 * 0.98 - 1) * 100) < 1e-9 and strip([]) == {"streaks": [], "total": None}, str(s2))
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

@@ -1034,12 +1034,32 @@ def _diff(arr):
     return out
 
 
+def window_gain(bars, from_open=False):
+    """THE WINDOW'S GAIN (2026-10-03, one definition - the page worked it out in three places): the first priced bar's close
+    (from_open: its open) to the last priced bar's close, a fraction; None when no bar is priced or the first price is not above zero.
+    `bars` may hold None (a bar the series has no candle for)."""
+    priced = [b for b in bars if b is not None and b.get("c") is not None]
+    if not priced:
+        return None
+    p0 = priced[0].get("o") if from_open else priced[0]["c"]
+    return (priced[-1]["c"] / p0 - 1) if (p0 is not None and p0 > 0) else None
+
+
+def window_gains(bars, spy, from_open=False):
+    """The window's gain, SPY's over the same bars (`spy`: SPY's candle at each bar's key, None where it has none) and the excess."""
+    g, s = window_gain(bars, from_open), window_gain(spy, from_open)
+    return {"gain": g, "spy": s, "ex": (g - s) if (g is not None and s is not None) else None}
+
+
+FIGURES = {"gain"}   # window figures: ONE set of numbers over the visible bars, served in meta (no column) - gain:b = first close -> last close, gain:1b = the first bar's open -> the last close
+
+
 def parse_spec(spec):
     """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
     spec, _k = split_deriv(spec)
     m = _SPEC.match(spec.strip())
-    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN):
-        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN)})")
+    if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in FIGURES):
+        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(FIGURES)})")
     return m.group(1), [(float(x) if "." in x else int(x)) for x in m.group(2).split(",") if x], m.group(3)
 
 
@@ -1135,14 +1155,16 @@ def _key_of(c):
     return c.get("key") if c.get("key") is not None else c.get("date")
 
 
-def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, rets=False):
+def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, rets=False, bars=False):
     """{bar key -> benchmark close} for `kind` in spy|sec|sub at the requested address, or for the daily
     session series when sessions_dates is given (then keyed by date). A composite on an intraday address
-    -> {} (no intraday composite exists)."""
+    -> {} (no intraday composite exists). bars: SPY's whole candle instead of its close (a composite is a level - it has no open)."""
     ds = dq._load()
     if kind == "spy":
         cs = _c.candles("SPY", res if sessions_dates is None else "1D", start if sessions_dates is None else None, end if sessions_dates is None else None, eth)
-        return {_key_of(c): c["c"] for c in cs}
+        return {_key_of(c): (c if bars else c["c"]) for c in cs}
+    if bars:
+        raise ValueError("a composite (%s) is a level: it has no candle" % kind)
     if sessions_dates is None and res not in _c.DAILY_RES:
         return {}                                                # no intraday composite: unknown, never fabricated
     m = _c._rec(ds, ticker) if ticker else None
@@ -1397,6 +1419,13 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
             continue
+        if name in FIGURES:                                      # THE WINDOW'S GAIN (2026-10-03): the visible bars' gain, SPY's over the same bars (by bar key) and the excess
+            lo = max(0, int(i0)) if i0 is not None else 0
+            hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
+            win = cands[lo:hi + 1]
+            spy = bench_map("spy", ticker, group, res, start, end, eth, bars=True)
+            meta[spec] = window_gains(win, [spy.get(_key_of(c)) for c in win], from_open=bool(ps and ps[0]))
+            continue
         if name in WINDOW_FN:                                    # the tape overlays: shapes over the VISIBLE bars (the client names its range; the window is part of each definition)
             lo = max(0, int(i0)) if i0 is not None else 0
             hi = min(len(cands) - 1, int(i1)) if i1 is not None else len(cands) - 1
@@ -1487,6 +1516,13 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
     def bars(closes): return [{"c": c, "h": c, "l": c, "o": c} for c in closes]
     v = _run("ema:3b", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
+    wb = [{"o": 9, "c": None}, {"o": 8, "c": 10}, {"o": 11, "c": 12}, {"o": 12, "c": None}, {"o": 14, "c": 15}, None]
+    chk("the window gain: the first priced close 10 to the last priced close 15 (+50 %); from the open, the first priced bar's open 8 (+87.5 %); nothing priced = none",
+        window_gain(wb) == 0.5 and window_gain(wb, True) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}], True) is None, str(window_gain(wb)))
+    wg = window_gains([{"c": 10}, {"c": 11}], [None, {"c": 100}])
+    wg2 = window_gains([{"c": 10}, {"c": 11}], [{"c": 100}, {"c": 105}])
+    chk("the window gains: SPY over the bars it has a candle for (one bar here = no move); the excess the difference, none without both",
+        abs(wg["gain"] - 0.1) < 1e-12 and wg["spy"] == 0.0 and abs(wg["ex"] - 0.1) < 1e-12 and abs(wg2["ex"] - 0.05) < 1e-12 and window_gains([], [])["ex"] is None, str((wg, wg2)))
     v = _run("ema:2b", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("ema:2b", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
     v = _run("sma:3b", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))

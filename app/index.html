@@ -1183,8 +1183,8 @@ function renderTradeList(bt) {
   $("tradesHdr").innerHTML = `Trades <span class="muted">(${legs.length})</span>`;
   let html = "";
   for (let k = legs.length - 1; k >= 0; k--) {      // newest first
-    const L = legs[k], _lr = (L.retDir != null ? L.retDir : L.ret), cls = _lr == null ? "" : (_lr >= 0 ? "up" : "down");
-    const pct = _lr == null ? "—" : (_lr >= 0 ? "+" : "") + (_lr * 100).toFixed(1) + "%";
+    const L = legs[k], cls = L.pct == null ? "" : (L.pct >= 0 ? "up" : "down");   // the leg's gain, served (a short gains when the price falls)
+    const pct = L.pct == null ? "—" : (L.pct >= 0 ? "+" : "") + L.pct.toFixed(1) + "%";
     html += `<div class="trow" data-i="${L.inIdx}" data-o="${L.outIdx}" data-tk="${L.ticker}"><span class="tk">${L.ticker}</span>` +
       `<span class="pnl ${cls}">${pct}${L.why && L.why !== "signal" ? " ·" + L.why : ""}</span>` +
       `<div class="tmeta">${L.short ? "short · " : ""}${L.inDate} $${fmtP(L.inPrice)} → ${L.outDate} $${fmtP(L.outPrice)}</div></div>`;
@@ -1542,6 +1542,35 @@ const _indS = lazyStore(                              // THE indicator source (L
   d => ({ n: d.n, cols: d.cols || {}, marks: d.marks || {}, vlines: d.vlines || {}, rects: d.rects || {}, ghosts: d.ghosts || {}, meta: d.meta || {}, shades: d.shades || {}, rays: d.rays || {}, ribbon: d.ribbon || {}, events: d.events || {} }),
   () => { _stockKey = ""; redrawStock(); },
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // CMF fine over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one indicator load per name
+const _gainS = lazyStore(                             // THE WINDOW'S GAIN (2026-10-03, served - the page worked it out in three places): {gain, spy, ex} over the visible bars of a series, SPY's over the same bars and the excess (indicators.window_gains), through the indicator service on the SAME series address and visible bar range; the browser draws the numbers
+  (tk, res, a, b, eth, own, spec, i0, i1) => "/indicators?" + seriesQuery(tk, res, a, b, eth, own) + "&ind=" + spec + "&i0=" + i0 + "&i1=" + i1,
+  d => ({ fig: Object.values(d.meta || {})[0] || null }),
+  () => { redrawStock(); },
+  { slot: (tk, res, a, b, eth, own) => "gain|" + seriesSlot(tk, res, own) });   // one window in flight per series: a moved window supersedes the last
+const _gainHeld = {};                                 // per series: the last figures landed - drawn while a moved window's are on their way (the windowed chips' hold)
+function windowFig(entry, i0, i1, fromOpen) {         // a candle entry (its _args = the series) + the visible bars i0..i1 -> the served {gain, spy, ex}; fromOpen = from the first bar's open (intraday), else its close; null before any landed for the series or when the server said no
+  const A = (entry && entry._args) || [];
+  if (!A.length || !(i0 <= i1)) { return null; }
+  const e = _gainS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "gain:" + (fromOpen ? "1" : "") + "b", i0, i1), sk = A.slice(0, 6).join("|");
+  if (e.loading) { return _gainHeld[sk] || null; }
+  if (e.err) { return null; }
+  _gainHeld[sk] = e.fig;
+  return e.fig;
+}
+const _stripS = lazyStore(                            // THE TRADE STRIP'S NUMBERS (2026-10-03, served - the page compounded them): each source's bands on screen -> its streaks and its total (readers.strip); the browser places and draws them
+  (merge, rows) => "/strip?merge=" + (merge ? 1 : 0) + "&rows=" + encodeURIComponent(rows),
+  d => ({ rows: d.rows || {} }),
+  () => { _stockKey = ""; redrawStock(); },
+  { slot: () => "strip" });
+let _stripHeld = null;                                // the last strip landed - drawn while a moved window's is on its way (the windowed chips' hold)
+function stripFigs(groups, merge) {                   // {row key -> [[a, b, pct]...]} on screen -> {row key -> {streaks, total}} served, or the held one while it comes
+  const rows = [...groups].map(([key, list]) => key + ":" + list.map(s => s.join(",")).join(";")).join("|");
+  const e = _stripS.ensure(merge, rows);
+  if (e.loading) { return _stripHeld; }
+  if (e.err) { return null; }
+  _stripHeld = e.rows;
+  return e.rows;
+}
 const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b"], ["showSetup", () => "setup:b"], ["showAbsorb", () => "absorb:b"], ["showWallSig", () => "wallsig:b"], ["showWallSig2", () => "wallrev:b"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon:b"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
@@ -2174,11 +2203,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     for (const tr of opts.trades) {                  // trade-outcome rectangles (swing-break chip): x spans buy-flip -> sell-flip bars, y spans the two
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);   // flip closes — the rect IS the P&L as a shape. Fill UNDER the candles (they stay readable);
     if (a2 > b2 || tr.p0 == null || tr.p1 == null) { continue; }   // the % label rides the TOP layer below. Dashed edge = still open (mark-to-market).
-    const gain = (tr.pct != null ? tr.pct >= 0 : tr.p1 >= tr.p0), tc = gain ? "#13c08a" : "#f0455a", isShort = tr.side === "short" || tr.short === true;   // fill color follows the REAL outcome too (a short's pct is its gain); a short box is hatched
+    const known = tr.pct != null, gain = known && tr.pct >= 0, tc = !known ? "#6b7480" : gain ? "#13c08a" : "#f0455a", isShort = tr.side === "short" || tr.short === true;   // fill color follows the served gain (a short's pct is its gain); an unknown gain is grey; a short box is hatched
     const yT = Math.max(pt, Math.min(H0 - pb, y(Math.max(tr.p0, tr.p1))));   // clamped into the pane: a flip price
     const yB = Math.max(pt, Math.min(H0 - pb, y(Math.min(tr.p0, tr.p1))));   // outside the view's y-domain must not bleed over the axes
     svg.append("rect").attr("x", x(a2)).attr("width", Math.max(1, x(b2) - x(a2))).attr("y", yT).attr("height", Math.max(1.5, yB - yT))
-      .attr("class", tr.watched ? "twatched" : null).attr("fill", tr.watched ? "none" : isShort ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", tr.watched ? 0.9 : 0.52)
+      .attr("class", tr.watched ? "twatched" : null).attr("fill", tr.watched ? "none" : (isShort && known) ? "url(#hatch-" + (gain ? "g" : "r") + ")" : tc).attr("opacity", tr.watched ? 0.9 : 0.52)
       .attr("stroke", tc).attr("stroke-width", tr.watched ? 1.2 : 1).attr("stroke-opacity", tr.watched ? 0.85 : 0.4).attr("stroke-dasharray", tr.watched ? "2,3" : tr.why === "open" ? "4,3" : null);   // a WATCHED trade (sit out after a loss): an empty dotted box in its would-be colour
   } }
   if (opts.pinSpan) {                              // pinned-bar column (click a candle): the same vertical slice highlighted through EVERY pane — price, SPY, volume, indicators
@@ -2196,21 +2225,17 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
     for (let k = rowsIn.length - 1; k >= 0; k--) { const g0 = []; g0.src = rowsIn[k].src; g0.col = rowsIn[k].col; groups.set(rowsIn[k].key, g0); }
     for (const tr of opts.trades) {
       const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
-      if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched) { continue; }   // a watched trade was not taken: no band, no part in the total
-      const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, key = tr.ind != null ? "chip" + tr.ind : "strategy";
+      if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched || tr.pct == null) { continue; }   // a watched trade was not taken: no band, no part in the total; a trade with no known gain lays none either
+      const key = tr.ind != null ? "chip" + tr.ind : "strategy";
       if (!groups.has(key)) { continue; }          // a source with no row (its chip is hidden) lays no band
-      groups.get(key).push({ a2, b2, pct });
+      groups.get(key).push([a2, b2, tr.pct]);
     }
+    const served = stripFigs(groups, opts.stripMerge !== false);   // THE STREAKS AND THE TOTALS, served (readers.strip, 2026-10-03): the page sends what is on screen and draws what comes back
     const base = H0 - pb - 5 - (opts.ribbon ? 4 : 0), pitch = 14;
     let row = 0;
     for (const [key, list0] of groups) {
-      list0.sort((p2, q2) => p2.a2 - q2.a2);
-      const list = [];
-      for (const st of list0) {
-        const L = list[list.length - 1];
-        if (opts.stripMerge !== false && L && (L.pct < 0) === (st.pct < 0)) { L.b2 = Math.max(L.b2, st.b2); L.pct = ((1 + L.pct / 100) * (1 + st.pct / 100) - 1) * 100; L.n += 1; }
-        else { list.push({ ...st, n: 1 }); }
-      }
+      const R = served ? served[key] : null;
+      const list = R ? R.streaks.map(s => ({ a2: Math.max(a, s[0]), b2: Math.min(b, s[1]), pct: s[2], n: s[3] })).filter(st => st.a2 <= st.b2) : [];   // placed inside the window (a held strip may reach past a moved edge)
       const mx = Math.max(1e-9, ...list.map(st => Math.abs(st.pct)));
       for (const st of list) {
         const bx = x(st.a2) - _slot / 2, bw = Math.max(1, x(st.b2) - x(st.a2) + _slot), by = base - pitch * row;
@@ -2218,10 +2243,11 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).append("title").text(list0.src);
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
-      const none = list.length === 0;              // nothing taken in this window: the row keeps its place and says so
-      const tot = (list.reduce((m, st) => m * (1 + st.pct / 100), 1) - 1) * 100;   // THE ROW'S TOTAL: the visible bands' percentages multiplied through, as the bands show them
-      const totTxt = none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
-      _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
+      if (R) {
+        const none = R.total == null, tot = R.total;
+        const totTxt = none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
+        _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
+      }
       row += 1;
     }
   }
@@ -2341,9 +2367,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   } }
   if (opts.trades) { for (const tr of opts.trades) {   // the trade's % — TOP layer so candles can never hide the outcome; the rect itself was drawn under them
     const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
-    if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0) { continue; }
+    if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.pct == null) { continue; }   // a trade with no known gain carries no number
     if (x(b2) - x(a2) < 26) { continue; }              // dense intraday spans: the rect still shows, the number waits for zoom
-    const pct = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100, gain = pct >= 0;   // real-price % when the path supplied it (own-moves charts)
+    const pct = tr.pct, gain = pct >= 0;               // the served gain (the real-price % on own-moves charts too)
     const parts = [(tr.watched ? "watched \u00b7 " : "") + (tr.re ? "re-entry · " : tr.brk ? "break · " : tr.memo ? "memo · " : "") + (pct >= 0 ? "+" : "") + pct.toFixed(1) + "%" + (tr.why && tr.why !== "signal" ? " · " + tr.why : "") + (tr.members ? " · " + tr.members + " names" : "")];
     if (tr.dd != null && tr.dd >= 0.05) { parts.push("dd −" + tr.dd.toFixed(1) + "%"); }
     if (tr.cl != null && tr.cl >= 0.05) { parts.push("cost −" + tr.cl.toFixed(1) + "%"); }
@@ -2390,7 +2416,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   if (opts.profile) {                              // volume-at-price: in its OWN right-hand column when the gutter is on (no candle overlap), else overlaid on the right 30%
     const p = opts.profile, maxW = gut ? gut - 8 : (W0 - pl - pr) * 0.30, xR = W0 - pr;
     const delta = !!(opts.profileDelta && p.binsB);
-    const showPnl = !!(p.pnl && p.refPx > 0 && p.binsB);   // net ledgers: the gutter splits [mass | P&L] — each level's standing dollars beside what they're UP or DOWN at the viewing price
+    const showPnl = !!(p.pnl && p.pnlB);   // net ledgers: the gutter splits [mass | P&L] — each level's standing dollars beside what they're UP or DOWN at the viewing price
     const pnlW = showPnl ? Math.min(90, maxW * 0.42) : 0, massW = maxW - pnlW - (showPnl ? 9 : 0), xA = xR - pnlW - (showPnl ? 9 : 0);
     if (showPnl) {                                 // group the P&L sub-column visually: faint backdrop + a divider, so its left-pointing (losing) bars can't smear into the mass column
       svg.append("rect").attr("x", xR - pnlW).attr("width", pnlW).attr("y", y(hi)).attr("height", Math.max(0, y(lo) - y(hi))).attr("fill", "#141922").attr("opacity", 0.55);
@@ -2436,13 +2462,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
       }
     }
     if (showPnl) {                                 // the P&L sub-column: per level, up to TWO bars from a zero axis — color = whose money (green = the standing BUYS there, red = the standing SELLS), direction = gaining (→) / losing (←), length = DOLLARS (mass × distance-to-price)
-      const midOf = bn => p.lo + (bn + 0.5) * p.step;
-      const pnlAt = bn => { const m = midOf(bn); return [p.binsB[bn] * (p.refPx - m) / m, p.binsS[bn] * (m - p.refPx) / m]; };
-      let mA = 0, gainB = 0, lossB = 0, gainS = 0, lossS = 0;
+      const pnlAt = bn => [p.pnlB[bn], p.pnlS[bn]];   // each level's standing money marked at the viewing price, served (profiles.ledger_pnl)
+      let mA = 0;
       for (let bn = 0; bn < p.nbins; bn++) {
         const [gB, gS] = pnlAt(bn);
-        if (gB >= 0) { gainB += gB; } else { lossB += gB; }
-        if (gS >= 0) { gainS += gS; } else { lossS += gS; }
         const e0 = p.lo + bn * p.step, e1 = e0 + p.step;
         if (e1 >= lo && e0 <= hi) { mA = Math.max(mA, Math.abs(gB), Math.abs(gS)); }   // normalize to the biggest |P&L| visible
       }
@@ -2458,11 +2481,10 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
             svg.append("rect").attr("x", g >= 0 ? x0 : x0 - w2).attr("width", w2).attr("y", yy).attr("height", hh).attr("fill", col).attr("opacity", 0.85);
           }
         }
-        const netL = gainB + lossB, netS = gainS + lossS;   // ONE simple line: what the standing long money is up/down, and the standing short money — marked at the viewing price
+        const netL = p.netL, netS = p.netS;       // ONE simple line: what the standing long money is up/down, and the standing short money — marked at the viewing price (served)
         const t = svg.append("text").attr("x", W0 - pr - 2).attr("y", pt + 9).attr("text-anchor", "end").attr("font-size", 9);
         if (p.both) {
-          let uL = 0, uS = 0;
-          for (let bn = 0; bn < p.nbins; bn++) { const m = midOf(bn); if (m > p.refPx) { uL += p.binsB[bn]; } else if (m < p.refPx) { uS += p.binsS[bn]; } }
+          const uL = p.underL, uS = p.underS;     // served: the buy dollars above the price, the sell dollars below it
           t.append("tspan").attr("fill", "#e0a52e").text(`underwater $${fmtDollar(uL + uS)}`);
           t.append("tspan").attr("fill", "#6b7480").text("  ·  ");
           t.append("tspan").attr("fill", "#13c08a").text(`longs $${fmtDollar(uL)} ↑`);
@@ -2578,9 +2600,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           + ` · <span style="color:${fB >= 50 ? "#13c08a" : "#f0455a"}">buy ${fB.toFixed(0)}% / sell ${(100 - fB).toFixed(0)}%</span>`;
       }
       let s = `level ${fmtNum(e0)}–${fmtNum(e1)}: ${p.dollar ? "$vol $" + fmtDollar(p.bins[bn]) : "vol " + fmtNum(p.bins[bn])}`;
-      if (p.pnl && p.refPx > 0 && p.binsB) {       // ledgers: this level's standing money marked at the viewing price
-        const m = (e0 + e1) / 2;
-        const gB = p.binsB[bn] * (p.refPx - m) / m, gS = p.binsS[bn] * (m - p.refPx) / m;
+      if (p.pnl && p.pnlB) {                       // ledgers: this level's standing money marked at the viewing price (served)
+        const gB = p.pnlB[bn], gS = p.pnlS[bn];
         s += ` · <span style="color:#13c08a">buys ${gB >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(gB))}</span> / <span style="color:#f0455a">sells ${gS >= 0 ? "+" : "−"}$${fmtDollar(Math.abs(gS))}</span>`;
       }
       if ((opts.profileDelta || p.winner) && p.binsB) {
@@ -2611,8 +2632,8 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
         html += `<br><span style="color:#9aa3ad">${cn} co-mover${cn === 1 ? "" : "s"} ≥ ${opts.pair.cut.toFixed(2)} · β ${bt == null ? "—" : bt.toFixed(2)}${cn < LENS_MIN_PEERS ? " · too few — bar left blank" : ""}</span>`;
       }
       if (opts.trades) { for (const tr of opts.trades) {   // hovering INSIDE a trade rect: the full outcome regardless of how narrow the rect drew
-        if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null) { continue; }
-        const tp = tr.pct != null ? tr.pct : (tr.p1 / tr.p0 - 1) * 100;
+        if (t < tr.a || t > tr.b || !tr.p0 || tr.p1 == null || tr.pct == null) { continue; }
+        const tp = tr.pct;
         html += `<br><span style="color:${tp >= 0 ? "#13c08a" : "#f0455a"}">${tr.watched ? "watched, not taken: " : ""}${tr.re ? "re-entry " : tr.brk ? "break after a loss " : tr.memo ? "entered at the memo level " : "trade "}${tp >= 0 ? "+" : ""}${tp.toFixed(1)}%`
           + (tr.dd != null && tr.dd >= 0.05 ? ` · dd −${tr.dd.toFixed(1)}%` : "")
           + (tr.cl != null && tr.cl >= 0.05 ? ` · cost −${tr.cl.toFixed(1)}%` : "")
@@ -2796,7 +2817,6 @@ function _liveHours() {                            // can new bars exist right n
   if (!s) { return false; }                        // no session today (a weekend, a holiday): nothing new can trade
   return ethOn() ? (now >= s.pre + FEED_LAG && now <= s.post + FEED_TAIL) : (now >= s.open + FEED_LAG && now <= s.close + FEED_TAIL);
 }
-let _spyHdr = null;                                // memoized SPY key->index map for the header's window-gain readout (rebuilt only when SPY's candles change)
 function candleTick() {                            // re-ask /candles while new bars can exist: an intraday view whose window reaches the newest session, tab visible, market hours. Daily-family candles change once a session (the dataset refresh), so only sub-daily views tick. The view follows if pinned at the edge (intradayBars' refresh branch).
   const interval = $("stockInterval").value;
   if ((_quiz && !_quiz.revealed) || document.hidden || !_liveHours()) { return; }
@@ -2991,12 +3011,6 @@ function isIntraday() { return INTRA_BARS.has($("stockInterval").value); }
 
 
 
-function _winGain(arr, a2, b2) {                   // first→last non-null value over the window (PIT nulls skipped)
-  let p0 = null, p1 = null;
-  for (let k = a2; k <= b2; k++) { if (arr[k] != null) { p0 = arr[k]; break; } }
-  for (let k = b2; k >= a2; k--) { if (arr[k] != null) { p1 = arr[k]; break; } }
-  return (p0 > 0 && p1 != null) ? p1 / p0 - 1 : null;
-}
 const _gainHtml = (lbl, g) => g == null ? "" : ` <span style="color:#6b7480">${lbl}</span> <span style="color:${g >= 0 ? "#13c08a" : "#f0455a"}">${g >= 0 ? "+" : ""}${(g * 100).toFixed(1)}%</span>`;
 
 // ===== SECTOR ROTATION view: SPY + the 11 SPDR sector ETFs, stacked (price + volume each) =====
@@ -3070,7 +3084,7 @@ function drawSectorPanes(a, b) {
   const want = [["SPY", "S&P 500"], ...SECTOR_ETFS];
   // pass 1 — each pane's candles from the ONE /candles service at the shared window's bar size, + its window gain
   const rows = want.map(([tk, name]) => {
-    const r = { tk, name, bv: null, a: 0, b: 0, g: null, wait: null, st: null };
+    const r = { tk, name, bv: null, a: 0, b: 0, g: null, fig: null, wait: null, st: null };
     const st = intra ? ensureCandles(...secCandleArgs(tk, interval, sa, sb)) : dailyFamilyCandles(tk, interval, sb);
     r.st = st;                                       // the pane's candle entry (its _args = the series address the macro lines are requested on)
     if (st.err) { r.wait = "candles failed: " + st.err; }
@@ -3081,19 +3095,19 @@ function drawSectorPanes(a, b) {
       else {
         const w = intra ? { a: 0, b: bv.n - 1 } : windowToBars(bv, sa, sb);
         r.bv = bv; r.a = w.a; r.b = w.b;
-        r.g = intra ? ((bv.o[0] > 0 && bv.c[bv.n - 1] != null) ? bv.c[bv.n - 1] / bv.o[0] - 1 : null)   // intraday: the window's first open -> last close (the chart header's convention)
-                    : _winGain(bv.c, Math.max(0, w.a), w.b);                                             // daily family: first -> last close over the window (the chart header's convention)
+        r.fig = windowFig(st, Math.max(0, w.a), w.b, intra);   // THE WINDOW'S GAIN, served: intraday the window's first open -> last close, the daily family first -> last close (the chart header's conventions); SPY's over the same bars and the excess
+        r.g = r.fig ? r.fig.gain : null;
       }
     }
     return r;
   });
-  const spyG = rows[0].g;                          // SPY from its OWN candles (the same source as every pane) — no separate benchmark array
-  for (const r of rows) { r.ex = (r.g != null && spyG != null && r.tk !== "SPY") ? r.g - spyG : null; }
+  const spyG = rows[0].g;                          // SPY's own pane's gain over the window
+  for (const r of rows) { r.ex = (r.fig && r.tk !== "SPY") ? r.fig.ex : null; }   // each pane's excess over SPY on the same bars, served
   const ready = rows.filter(r => !!r.bv).length;
   $("stockRange").innerHTML = dates[sa] + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + (intra ? " · " + interval + " bars" : "") + _gainHtml("SPY", spyG)
     + (ready < rows.length ? ` <span style="color:#ffd24a">· loading ${intra ? "minute" : "daily"} bars ${ready}/${rows.length}… (first use fetches each ETF once)</span>` : "");
   highlightPeriod();
-  const key = ["SEC", sa, sb, interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _secHv, _pin ? _pin.d0 + "." + _pin.d1 + "." + _pin.ts : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
+  const key = ["SEC", sa, sb, interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainS.seq, _secHv, _pin ? _pin.d0 + "." + _pin.d1 + "." + _pin.ts : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
   if (key === _stockKey) { return; }
   _stockKey = key;
   stack.innerHTML = ""; _subxs = []; _spx = null; _svx = null; _shownBv = null;
@@ -3172,7 +3186,7 @@ function tradesLayer(bv, legs, adds) {                // the strategy's trades o
     if (ai < 0) { continue; }
     markers.push({ t: ai, v: lv(ai, L.inPrice), dir: L.short ? "down" : "up", color: L.short ? "#ff4dd2" : "#22d3ee" });
     if (L.why !== "open" && bi >= 0) { markers.push({ t: bi, v: lv(bi, L.outPrice), dir: L.short ? "up" : "down", color: L.short ? "#22d3ee" : "#ff4dd2" }); }   // the closing order: a sell for a long, a buy for a short
-    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: (L.retDir != null ? L.retDir : L.ret) != null ? (L.retDir != null ? L.retDir : L.ret) * 100 : null, why: L.why, short: !!L.short }); }
+    if (bi >= 0 && L.inPrice != null && L.outPrice != null) { trades.push({ a: ai, b: bi, p0: lv(ai, L.inPrice), p1: lv(bi, L.outPrice), pct: L.pct, why: L.why, short: !!L.short }); }
   }
   for (const A2 of (adds || [])) { const ai = at(A2.t); if (ai >= 0) { markers.push({ t: ai, v: lv(ai, A2.v), dir: "up", color: "#22d3ee" }); } }
   return { markers, vlines, trades };
@@ -3333,36 +3347,16 @@ function drawStock(t, i, a, b, legs, adds) {
   if (isIntraday()) {                            // the visible-window readout: always know exactly what you're looking at
     if (_intra) {
       const bv = _intra.bv, va = Math.max(0, _intra.view.a), vb = Math.min(bv.n - 1, _intra.view.b);
-      const gI = (bv.o[va] > 0 && bv.c[vb] != null) ? bv.c[vb] / bv.o[va] - 1 : null;   // window's first open -> last close
-      let gSpyI = null;                           // SPY over the SAME intraday window, from the SAME /candles service, aligned bucket-for-bucket by the server's candle keys
-      const N2 = dates.length, sbI = _intraEnd == null ? N2 - 1 : Math.min(N2 - 1, _intraEnd);
-      const saI = Math.max(0, sbI - (INTRA_BASE[interval] + _intraExt.extra) + 1);
-      const stS = ensureCandles("SPY", interval, dates[saI], _intraEnd == null ? null : dates[sbI], ethSrv());
-      if (!stS.loading && !stS.err && stS.candles && stS.candles.length) {
-        if (!_spyHdr || _spyHdr.src !== stS) {    // memoize the key->index map — this runs on every pan frame
-          const kmap = new Map();
-          for (let j = 0; j < stS.candles.length; j++) { kmap.set(stS.candles[j].key, j); }
-          _spyHdr = { src: stS, kmap, cs: stS.candles };
-        }
-        const k0 = _spyHdr.kmap.get(bv.candles[va].key);
-        let k1 = null;
-        for (let vk = vb; vk > Math.max(va, vb - 3) && k1 == null; vk--) {   // newest edge: the stock can start a new bucket ahead of SPY's bars — fall back to SPY's nearest filled bucket instead of blanking the gain
-          k1 = _spyHdr.kmap.get(bv.candles[vk].key);
-        }
-        if (k0 != null && k1 != null && _spyHdr.cs[k0].o > 0 && _spyHdr.cs[k1].c != null) { gSpyI = _spyHdr.cs[k1].c / _spyHdr.cs[k0].o - 1; }
-      }
+      const fig = windowFig(_intra.src, va, vb, true);   // THE WINDOW'S GAIN, served: the first bar's open -> the last close, and SPY's over the same bars (matched by the server's candle keys)
       const liveTail = bv.dateIndexOf(bv.n - 1) == null;   // bars past the settled calendar are on screen: today, still filling in (feed 15-min delayed)
-      $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, gI) + _gainHtml("SPY", gSpyI)
+      $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
         + (liveTail ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
     } else { $("stockRange").textContent = "loading…"; }
   } else {
-    let gS = null;                                                     // the header gain covers exactly the bars the pane draws: first -> last close of the shown bar space over the window
-    if (_shownBv && _shownBv.n && _shownBv.t === _shownStock) { const w = windowToBars(_shownBv, sa, sb); gS = _winGain(_shownBv.c, Math.max(0, w.a), w.b); }   // (a just-selected stock whose candles are still landing shows no gain rather than the previous stock's)
-    let gSpy = null;                                                   // SPY over the SAME window, same first->last convention — from SPY's OWN daily candles (the one /candles service; whole history, fetched once), the honest side-by-side. Null until they land (the land redraws)
-    const stS = ensureCandles("SPY", "1D");
-    if (!stS.loading && !stS.err && stS.candles && stS.candles.length) { const bvS = barsViewFromCandles(stS), wS = windowToBars(bvS, sa, sb); gSpy = _winGain(bvS.c, Math.max(0, wS.a), wS.b); }
+    let fig = null;                                                    // THE WINDOW'S GAIN, served: the bars the pane draws over the window, first -> last close, and SPY's over the same bars (a just-selected stock whose candles are still landing shows none rather than the previous stock's)
+    if (_shownBv && _shownBv.n && _shownBv.t === _shownStock) { const w = windowToBars(_shownBv, sa, sb); fig = windowFig(_shownBv.src, Math.max(0, w.a), w.b, false); }
     const liveT = _shownBv && _shownBv.n && _shownBv.t === _shownStock && sb >= dates.length - 1 && _shownBv.dateIndexOf(_shownBv.n - 1) == null;   // the drawn series ends in a forming bar: the window's true right edge is TODAY
-    $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + (liveT ? _shownBv.candles[_shownBv.n - 1].date : dates[sb]) + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, gS) + _gainHtml("SPY", gSpy)
+    $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + (liveT ? _shownBv.candles[_shownBv.n - 1].date : dates[sb]) + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
       + (liveT ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
   }
   const ci = Math.max(sa, Math.min(sb, i)), cb = _shownBv ? barIndexOf(_shownBv, ci, false) : -1;   // the cursor's DAY -> the shown BAR (bar space ≠ day space: a name listed after dates[0] has bar 0 at its own first day)
