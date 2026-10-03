@@ -442,11 +442,20 @@ def decisions(U, strat, cfg):
     return {"held": held, "fills": fills, "adds": adds, "buyF": buyF, "dayfills": dayfills}
 
 
+def _with_gain(leg):
+    """A leg's gain, served (2026-10-03 - the page picked and scaled it): retDir = the price move signed by the side (a short gains
+    when the price falls), pct = the same in percent; None when the move is unknown."""
+    r = leg["ret"]
+    leg["retDir"] = None if r is None else (-r if leg["short"] else r)
+    leg["pct"] = None if r is None else leg["retDir"] * 100
+    return leg
+
+
 def trade_legs(U, held, a, b, PF, hDay=None):
     """The legs of a single-name book over [a, b] from THE DAY'S EVENTS (2026-09-14): an "in" opens a leg at its fill, the next
     "out" closes it at its fill on its own day - the same day for a same-day stop-out (a one-day leg); a position held at `a`
     from before the window starts there at that day's price; a leg still held at b ends AT b, marked at b's close, why "open".
-    Each leg: ticker, in/out day + date + price, ret, why ("signal" | "stop" | "time" | "open"), short, retDir (the gain)."""
+    Each leg: ticker, in/out day + date + price, ret, why ("signal" | "stop" | "time" | "open"), short, retDir (the gain), pct (the gain in percent)."""
     dates, INSTR = U["dates"], U["INSTR"]; legs = []
     n0, w0 = _one_name(held[a])
     cur = None
@@ -456,8 +465,8 @@ def trade_legs(U, held, a, b, PF, hDay=None):
     def close(i, px, why):
         L = cur; inP, outP = L["p"], px; short = L["w"] < 0
         ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
-        legs.append({"ticker": L["tk"], "inIdx": L["i"], "inDate": dates[L["i"]], "inPrice": inP, "outIdx": i, "outDate": dates[i], "outPrice": outP,
-                     "ret": ret, "why": why, "short": short, "retDir": (-ret if (short and ret is not None) else ret)})
+        legs.append(_with_gain({"ticker": L["tk"], "inIdx": L["i"], "inDate": dates[L["i"]], "inPrice": inP, "outIdx": i, "outDate": dates[i], "outPrice": outP,
+                                "ret": ret, "why": why, "short": short}))
     for i in range(a + 1, b + 1):
         for e in day_events(INSTR, held, i, PF, hDay):
             if e["a"] == "out":
@@ -496,8 +505,8 @@ def basket_legs(U, held, a, b, PF, fills):
                     outP = _pf(s, PF, i)
                 ret = (outP / inP - 1) if (inP and outP and inP > 0) else None
                 short = bool(isinstance(held[st], dict) and (held[st].get(tk) or 0) < 0)   # bool(): ladder books hold numpy floats, and a numpy bool poisons json.dumps
-                legs.append({"ticker": tk, "inIdx": st, "inDate": dates[st], "inPrice": inP, "outIdx": b if isEnd else i, "outDate": dates[b if isEnd else i], "outPrice": outP,
-                             "ret": ret, "short": short, "retDir": (-ret if (short and ret is not None) else ret), "why": ("open" if isEnd else "stop" if fillP is not None else "signal")})
+                legs.append(_with_gain({"ticker": tk, "inIdx": st, "inDate": dates[st], "inPrice": inP, "outIdx": b if isEnd else i, "outDate": dates[b if isEnd else i], "outPrice": outP,
+                                        "ret": ret, "short": short, "why": ("open" if isEnd else "stop" if fillP is not None else "signal")}))
                 del open_[tk]
         if cur is not None:
             for tk in cur:
@@ -737,7 +746,7 @@ def ledger(U, bt):
                    "w": wIn, "cost": wIn * eq[L["inIdx"]], "short": bool(L.get("short"))})
         if L["why"] != "open":
             ev.append({"idx": L["outIdx"], "kind": "sell", "tk": L["ticker"], "date": L["outDate"], "price": L["outPrice"], "leg": k,
-                       "ret": (L.get("retDir") if L.get("retDir") is not None else L["ret"]), "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
+                       "ret": L["retDir"], "pnl": pnl[k], "days": L["outIdx"] - L["inIdx"], "short": bool(L.get("short"))})
     ev.sort(key=lambda x: (-x["idx"], 0 if x["kind"] == "sell" else 1, x["tk"]))   # newest first; sells before buys on a day; then ticker
     realized = 0.0; openPnl = 0.0
     for k, L in enumerate(legs):

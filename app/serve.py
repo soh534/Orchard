@@ -1022,6 +1022,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 derivations._progdone(job)
             return
+        # THE TRADE STRIP (2026-10-03): the page names each source's trades on screen (row key: a, b, pct; ...) and
+        # whether a run of one sign merges; the streaks and the row's total come back (readers.strip).
+        # /strip?merge=1&rows=chip3:0,4,2.5;6,9,-1.25|strategy:
+        if self.path.startswith("/strip"):
+            from urllib.parse import urlparse, parse_qs
+            import readers as _rd
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                merge = (q.get("merge") or ["1"])[0] == "1"
+                out = {}
+                for row in [r for r in (q.get("rows") or [""])[0].split("|") if r]:
+                    key, _, body = row.partition(":")
+                    bands = []
+                    for band in [b for b in body.split(";") if b]:
+                        a2, b2, pct = band.split(",")
+                        bands.append((int(a2), int(b2), float(pct)))
+                    out[key] = _rd.strip(bands, merge)
+                self._reply(json.dumps({"rows": out}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": "a strip row is key:a,b,pct;... - %s" % e}).encode(), code=400)
+            return
         # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
         # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
         # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).

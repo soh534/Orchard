@@ -280,9 +280,24 @@ def compute_flow_ledger(H, L, V, O, C, VW, sb, dstep, net, dScale):
             refPx = C[k]
         k -= 1
     tag = ("net·far · " if net == "far" else "2-sided losers · " if net == "both" else "net · " if net else "") + "all history"
+    marks = ledger_pnl(snap["binsB"], snap["binsS"], lo, step, refPx)
     return {"bins": snap["bins"], "binsB": snap["binsB"], "binsS": snap["binsS"], "totB": snap["totB"], "totS": snap["totS"],
-            "peaks": peaks, "dollar": True, "pnl": True, "both": net == "both", "refPx": refPx, "tag": tag,
+            "peaks": peaks, "dollar": True, "pnl": True, "both": net == "both", "refPx": refPx, "tag": tag, **marks,
             "lo": lo, "hi": hi, "step": step, "nbins": nbins, "poc": poc, "maxV": mx, "pocPrice": None}
+
+
+def ledger_pnl(binsB, binsS, lo, step, refPx):
+    """THE LEDGER MARKED AT THE VIEWING PRICE (2026-10-03, served - the page worked it out): each level's standing money valued at
+    refPx from the level's middle - pnlB (the buy dollars: up when the price is above the level), pnlS (the sell dollars: up when
+    below) - their sums netL / netS, and the dollars on the wrong side of the price: underL (buy dollars above it), underS (sell
+    dollars below it). All None without a price above zero."""
+    if refPx is None or refPx <= 0:
+        return {"pnlB": None, "pnlS": None, "netL": None, "netS": None, "underL": None, "underS": None}
+    mids = [lo + (b + 0.5) * step for b in range(len(binsB))]
+    pnlB = [binsB[b] * (refPx - m) / m for b, m in enumerate(mids)]
+    pnlS = [binsS[b] * (m - refPx) / m for b, m in enumerate(mids)]
+    return {"pnlB": pnlB, "pnlS": pnlS, "netL": sum(pnlB), "netS": sum(pnlS),
+            "underL": sum(binsB[b] for b, m in enumerate(mids) if m > refPx), "underS": sum(binsS[b] for b, m in enumerate(mids) if m < refPx)}
 
 
 LEDGER_MODE = {"flow": False, "flownet": "path", "flownetfar": "far", "flowboth": "both"}
@@ -419,12 +434,16 @@ def _selftest():
     check("just-adds grid", f["nbins"] == 4 and close(f["lo"], 9.5) and close(f["step"], 1.0))
     check("just-adds bins", eqlist(f["bins"], [1e7, 3.3e7, 0, 0]) and eqlist(f["binsB"], [1e7, 1.1e7, 0, 0]) and eqlist(f["binsS"], [0, 2.2e7, 0, 0]) and close(f["totB"], 2.1e7) and close(f["totS"], 2.2e7))
     check("just-adds peaks/ref", eqlist(f["peaks"], [1e7, 3.3e7, 0, 0]) and close(f["refPx"], 11.2) and f["pocPrice"] is None and f["pnl"] is True)
+    check("marked at 11.2 from the levels' middles 10, 11, 12, 13: the buys up 1.2M + 0.2M, the sells at 11 down 0.4M",
+          eqlist(f["pnlB"], [1.2e6, 2e5, 0, 0]) and eqlist(f["pnlS"], [0, -4e5, 0, 0]) and close(f["netL"], 1.4e6) and close(f["netS"], -4e5) and close(f["underL"], 0) and close(f["underS"], 2.2e7))
+    check("no viewing price: nothing marked", ledger_pnl([1.0], [1.0], 9.5, 1.0, None)["netL"] is None)
     n = compute_flow_ledger(H, L, V, O, Cc, VW, 2, 1.0, "path", 1e6)
     check("net path: day2 spends its budget on the sell dollars along open->high, deposits nothing", eqlist(n["bins"], [1e7, 1.1e7, 0, 0]) and eqlist(n["binsS"], [0, 1.1e7, 0, 0]) and close(n["totB"], 1e7) and close(n["totS"], 1.1e7))
     fr = compute_flow_ledger(H, L, V, O, Cc, VW, 2, 1.0, "far", 1e6)
     check("net far: day1 (down) first eats day0's buy dollars anywhere on the grid, day2 then eats the sell residue", eqlist(fr["bins"], [0, 1e6, 0, 0]) and close(fr["totB"], 0) and close(fr["totS"], 1e6))   # path mode left day0 alone: day1's open->low path (11.4 -> 10.8) never crossed bin 0
     bo = compute_flow_ledger(H, L, V, O, Cc, VW, 2, 1.0, "both", 1e6)
     check("two-sided: half long half short, no netting", eqlist(bo["bins"], [1e7, 3.3e7, 0, 0]) and eqlist(bo["binsB"], [5e6, 1.65e7, 0, 0]) and bo["both"] is True)
+    check("two-sided underwater at 11.2: no buy dollars above it, the sell dollars at 10 and 11 below it (5M + 16.5M)", close(bo["underL"], 0) and close(bo["underS"], 2.15e7))
     s1 = compute_flow_ledger(H, L, V, O, Cc, VW, 1, 1.0, "path", 1e6)
     check("snapshot at an earlier viewing day; grid over the FULL history", eqlist(s1["bins"], [1e7, 2.2e7, 0, 0]) and s1["nbins"] == 4 and close(s1["refPx"], 11.0))
     check("no dstep -> 120 steps over the range", compute_flow_ledger(H, L, V, O, Cc, VW, 2, None, False, 1e6)["nbins"] == 121 and compute_flow_ledger(H, L, V, O, Cc, VW, 2, 0.01, False, 1e6)["nbins"] == 211)

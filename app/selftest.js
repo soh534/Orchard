@@ -506,9 +506,22 @@
     // 90s (not 60): isolated this fills in ~4s, but mid-suite render() is heavy (every dock open) and the 12 ETF fetches queue behind other in-flight requests (6-connection cap), so each until() paint is slow — the render is fine, the environment is loaded. Each pane needs BOTH a price and a volume svg (24 total).
     const okPanes = await until(() => $("secStack") && $("secStack").querySelectorAll(".secpane").length >= 12 && $("secStack").querySelectorAll("svg").length >= 20, 90000);
     const nP = $("secStack") ? $("secStack").querySelectorAll(".secpane").length : 0, nS = $("secStack") ? $("secStack").querySelectorAll("svg").length : 0;
+    // THE WINDOW'S GAIN, SERVED (2026-10-03): every pane's gain against its own candles over the window (the suite's own reading of the convention: the daily family first -> last close, intraday the first open -> the last close), each excess = its gain less SPY's, the panes in order of excess
+    const hdrs = () => [...$("secStack").querySelectorAll(".sechdr")];
+    await until(() => hdrs().length >= 12 && hdrs().filter(h => /vs SPY/.test(h.textContent)).length >= 11, 30000); paint();
+    const iv = $("stockInterval").value, intra = INTRA_BARS.has(iv);
+    const shown = (txt, lbl) => { const m = new RegExp(lbl + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
+    const truth = tk => { const st = intra ? ensureCandles(...secCandleArgs(tk, iv, _ssa, _ssb)) : dailyFamilyCandles(tk, iv, _ssb); if (!st || !st.candles) { return null; } const bv = barsViewFromCandles(st), w = intra ? { a: 0, b: bv.n - 1 } : windowToBars(bv, _ssa, _ssb); let p0 = null, p1 = null; for (let k = Math.max(0, w.a); k <= w.b; k++) { if (bv.c[k] != null) { p0 = intra ? bv.o[k] : bv.c[k]; break; } } for (let k = w.b; k >= Math.max(0, w.a); k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };
+    const rowsG = hdrs().map(h => { const tk = h.querySelector("b").textContent; return { tk, g: shown(h.textContent, tk), ex: shown(h.textContent, "vs SPY"), want: truth(tk) }; });
+    const spyRow = rowsG.find(r2 => r2.tk === "SPY"), etfs = rowsG.filter(r2 => r2.tk !== "SPY");
+    const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= 0.051);
+    const exOk = !!spyRow && etfs.length === 11 && etfs.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
+    const orderOk = etfs.every((r2, k) => k === 0 || etfs[k - 1].ex >= r2.ex);
     click($("sectorsBtn")); paint();
     const back = await until(() => $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 8000);
-    log(okPanes && back, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart"));
+    log(okPanes && back && gainOk && exOk && orderOk, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart")
+      + " · the served gains equal the candles' over the window (" + iv + ")=" + gainOk + ", each excess = its gain less SPY's=" + exOk + ", in order of excess=" + orderOk
+      + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.tk !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
   });
 
   // 14b — strategy slider drag must stay fluid: an input burst (what a drag is) may not run a
@@ -3134,10 +3147,12 @@
       const sw_ = () => document.querySelector("#priceChart text.tstripSw");
       const totsOn = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|"), nOn = document.querySelectorAll("#priceChart rect.tstrip").length, wasOn = _stripMerge === true && !!sw_() && sw_().textContent.startsWith("\u2611");
       sw_().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+      await until(() => { const bs = [...document.querySelectorAll("#priceChart rect.tstrip")]; return bs.length > 0 && bs.every(el => +el.getAttribute("data-n") === 1); }, 20000); paint();   // the streaks are served: the switch's bands land a round trip later
       const offBands = [...document.querySelectorAll("#priceChart rect.tstrip")], totsOff = [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + el.textContent).sort().join("|");
       const nearSum = (() => { const tt = document.querySelector("#priceChart text.tstripTot"), ss = sw_(); return !!tt && !!ss && Math.abs(+ss.getAttribute("x") - +tt.getAttribute("x")) < 1 && +ss.getAttribute("y") < +tt.getAttribute("y") && +tt.getAttribute("y") - +ss.getAttribute("y") < 60; })();
       const switchOk = nearSum && wasOn && _stripMerge === false && sw_().textContent.startsWith("\u2610") && offBands.every(el => +el.getAttribute("data-n") === 1) && offBands.length >= nOn && totsOff === totsOn;
       sw_().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+      await until(() => document.querySelectorAll("#priceChart rect.tstrip").length === nOn, 20000); paint();
       const backOn = _stripMerge === true && document.querySelectorAll("#priceChart rect.tstrip").length === nOn;
       const merged = [...document.querySelectorAll("#priceChart rect.tstrip")].map(el => +el.getAttribute("data-n")), mergedOk = merged.every(n2 => n2 >= 1);   // a long-only reader rarely has touching reds: the count is checked, a streak is not demanded
       ok = srcs.size === 3 && srcs.has("strategy") && ys.size === 3 && colourOk && floorOk && fullOk && numOk && pitchOk && lbls.length > 0 && totOk && noRedRun && mergedOk && switchOk && backOn && srcOk;
