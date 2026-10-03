@@ -488,16 +488,23 @@ class Code:
             if c != 0:
                 res = {"ok": False, "tail": ["worktree add failed: " + (err or out)[:300]], "rigs": 0}
             else:
-                cmds = self.gate_cmds if self.gate_cmds is not None else [[PY, *rig.split()] for rig in GATE_RIGS]
                 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
                 env.pop("ORCHARD_LOCAL", None)        # the worktree's own (empty) .local: the gate's rigs are pure, and the live state is never theirs
+                if self.gate_cmds is None:                 # THE COMMIT DECLARES ITS GATE (2026-10-03): its own rigs and suite, asked of its own code - a commit that removes a rigged file is gated by its own list, never by the one this process started with
+                    gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=env, encoding="utf-8", errors="replace")
+                    declared = json.loads(gl.stdout) if gl.returncode == 0 else None
+                    if not declared or not declared.get("rigs") or not declared.get("suite"):
+                        raise RuntimeError("the commit's gate list could not be read: %s" % ((gl.stderr or gl.stdout or "").strip()[-300:] or "exit %d" % gl.returncode))
+                    cmds = [[PY, *rig.split()] for rig in declared["rigs"]]
+                else:
+                    cmds = list(self.gate_cmds)
                 if self.gate_cmds is None:                 # the real gate ends with the UI suite: the live data read-only, the worktree's own state
                     senv = dict(env, ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(paths.verify_state(wt)))
                     import polygon_fetch as _pf                 # the live checkout's Polygon key handed to the worktree's instance (a worktree has no .env; the key is never logged)
                     k_ = _pf.key_in(self.live / ".env")
                     if k_:
                         senv["POLYGON_API_KEY"] = k_               # the live price data (the minute store is safe across processes), the worktree's own state
-                    cmds = cmds + [("suite", [PY, *GATE_SUITE.split()], senv, 1800)]
+                    cmds = cmds + [("suite", [PY, *declared["suite"].split()], senv, 1800)]
                 for k_, cmd in enumerate(cmds):
                     glog.write("%s: rig %d/%d %s" % (sha[:7], k_ + 1, len(cmds), (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
                     if isinstance(cmd, tuple):
@@ -1282,11 +1289,18 @@ def _selftest():
           "fix the cause, then resume from the pane - at any hour" in wn("book weekly_paper halted", "broker: IBKR refused the order: At the open order can not be executed.")
           and "Compare the ledger" in wn("book b halted", "positions disagree: ledger {}, broker {'A': 1}")
           and "tell Claude" in wn("book b halted", "TypeError: place() takes 3 positional arguments") and "unchanged" in wn("gate red 1c0c8d5", "FAIL x"))
+    gl = subprocess.run([PY, str(Path(__file__).resolve()), "--gate-list"], capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+    declared = json.loads(gl.stdout) if gl.returncode == 0 else {}
+    check("the commit declares its gate: --gate-list says this file's rigs and suite, which the gate runs in the commit's worktree",
+          declared.get("rigs") == list(GATE_RIGS) and declared.get("suite") == GATE_SUITE and all((ROOT / r.split()[0]).exists() for r in GATE_RIGS), (gl.returncode, gl.stderr[-200:]))
     print("RESULT:", "ALL PASS" if not fails else "FAIL: " + ", ".join(fails))
     return not fails
 
 
 if __name__ == "__main__":
+    if "--gate-list" in sys.argv:                          # what this commit's gate runs (the running supervisor asks it of the commit under test)
+        print(json.dumps({"rigs": list(GATE_RIGS), "suite": GATE_SUITE}))
+        sys.exit(0)
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
     if "--set-notify" in sys.argv:
