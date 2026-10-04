@@ -473,6 +473,7 @@
     <span id="stockFollow"></span>
     <button id="watchAdd" style="display:none;color:#c8b6ff" title="add this name to the watchlist — EVERY name (S&P member or not) is appended to library/data/watchlist.txt: permanent, port-independent, and git-synced across machines. If the save fails you get a loud NOT SAVED status, never a silent local-only save.">☆ watchlist</button>
     <select id="ownMode" style="font-size:11px" title="OWN-MOVES chart — the SERVER divides the tide out of every close (library/comove.py: ÷SPY at β=1; ÷all at the stock's own rolling fitted betas to SPY / sector / subsector; ÷cluster against point-in-time peer vintages; ÷pairwise against the stock's own per-bar neighbourhood), anchored at the stock's FIRST bar: the price path with the tide removed, drawn as a CLOSES-ONLY line (a residual has no honest intrabar extremes). Every indicator on the chart (EMA, swings, the Signal test…) is computed on the own closes — the chart's series address carries the lens. Daily/weekly/monthly views; intraday parks the lens and the header says so. Volume stays raw (the session's); P/E readouts use the REAL price. A lens the server cannot define for a name (a non-member under ÷cluster) says why in the pane — nothing is substituted."><option value="raw">price</option><option value="rpair">÷ pairwise (PIT)</option><option value="rspy">÷ SPY</option></select>
+    <select id="groupAvg" style="font-size:11px;display:none" title="a GROUP AVERAGE's line: rebalanced daily (each day the members' changes averaged) or bought and held (equal dollars in every member on the line's first day, never traded after - the basket's actual value)"><option value="daily">rebalanced daily</option><option value="hold">bought and held</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); closes (a line through the closing prices only - and the swings, their readers and the Signal test then read closes only too: no pivot from a spike that did not hold, events judged and filled on the close; the wiggle and the ATR keep their real-range size); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">closes</option><option value="vwap">VWAP</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the NASDAQ-100 (QQQ) chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from QQQ's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showNdq"> QQQ</label>
     <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
@@ -1522,7 +1523,7 @@ function lazyStore(urlOf, land, onLand, opts) {
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
 function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the daily-family series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
-  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (s.from != null ? "&start=" + dates[s.from] : "") + (b ? "&end=" + b : ""); }
+  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (s.from != null ? "&start=" + dates[s.from] : "") + (b ? "&end=" + b : "") + (own === "hold" ? "&avg=hold" : ""); }
   return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "") + (own ? "&own=" + own : "");
 }
 // THE SERIES ADDRESS = six slots (tk, res, start, end, eth, own), always passed in their positions so a
@@ -1583,7 +1584,7 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
   const sel = $("vpSrc").value, subDaily = bv.n > 0 && bv.candles[0].t != null;
   const lb = vpLookback(), i1 = b, i0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a);   // profile lookback: the last N candles anchored at the right edge
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];
-  if (A[5]) { return { note: "no profile on an own-moves chart: volume-at-price and the ledgers are RAW-price facts — they cannot sit on a residual axis (switch the ÷ lens to price)" }; }   // the server refuses the same request; the column says why instead of asking
+  if (A[5] && !(INSTR[A[0]] && INSTR[A[0]].synth)) { return { note: "no profile on an own-moves chart: volume-at-price and the ledgers are RAW-price facts — they cannot sit on a residual axis (switch the ÷ lens to price)" }; }   // the server refuses the same request; the column says why instead of asking
   if (_isLedger(sel)) {
     const dstep = _ledgerBinStep(inst, Math.max(0, a), b, b - a + 1);
     return { args: [A[0], A[1], A[2], A[3], A[4], A[5], sel, "session", i0, i1, 64, false, false, dstep, false] };
@@ -3301,9 +3302,10 @@ function drawStock(t, i, a, b, legs, adds) {
   const ownE = own ? ensureCandles(t, interval, undefined, undefined, undefined, own) : null;   // the whole-history own entry (the same one dailyFamilyCandles draws): its .own = the badge's facts
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
-    : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, daily-rebalanced, index base 100. Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+    : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced daily, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
   $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.members ? "\n" + inst.members.join(" ") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  $("groupAvg").style.display = inst.synth ? "" : "none";   // the group's averaging switch: only beside a group average (the conjuring law)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
   $("watchAdd").style.display = _canWatch ? "" : "none";
@@ -3327,7 +3329,7 @@ function drawStock(t, i, a, b, legs, adds) {
       if (r.loading) { renderChartLoading(r.loading); }
       else { renderCandles(t, r.bv, instFromBv(r.bv, inst), r.rawVa, r.vb, yLock, _intraExt.pending ? (_intraExt.dir === "right" ? "⟳ loading newer bars…" : "⟳ loading earlier bars… (cold months ~10s)") : null, indLayer(r.src, indRequests(r.rawVa, r.vb), r.rawVa, r.vb, r.bv), tradesLayer(r.bv, legs, adds)); }
     } else {
-      const st = dailyFamilyCandles(t, interval, sb, own), bv = barsViewFromCandles(st);
+      const st = dailyFamilyCandles(t, interval, sb, own || groupLens(t)), bv = barsViewFromCandles(st);
       if (bv.n) { const w = windowToBars(bv, sa, sb); const endDi = bv.dateIndexOf(bv.n - 1);
         if (w.a > w.b && endDi != null && endDi < sa) {
           _endedJump = { tk: t, di: endDi };
@@ -3677,6 +3679,7 @@ $("indChips").addEventListener("click", e => {
 $("volDollar").addEventListener("change", () => { _stockKey = ""; render(); });   // volume pane: shares <-> dollar volume (turnover)
 $("volOffex").addEventListener("change", () => { _stockKey = ""; render(); queueSave(); });   // volume pane: the off-exchange split on / off
 $("ethMode").addEventListener("change", () => { _intra = null; _stockKey = ""; render(); });   // extended hours: rebuild from the other bar set (the /candles eth param keys the fetch)
+$("groupAvg").addEventListener("change", () => { _stockKey = ""; render(); queueSave(); $("status").textContent = "group average: " + ($("groupAvg").value === "hold" ? "bought and held from the line's first day" : "rebalanced daily"); });
 $("ownMode").addEventListener("change", () => { _stockKey = ""; _viewSig = ""; render(); queueSave(); $("status").textContent = ownModeKind() ? "own-moves chart: price ÷ " + $("ownMode").selectedOptions[0].textContent.replace("÷ ", "") + " · anchored at the stock's first bar · P/E & $ readouts use the real price" : "raw price chart"; });
 $("viewMode").addEventListener("change", e => { e.target.blur(); _stockKey = ""; render(); });   // candles <-> line <-> curves
 $("yLockBtn").addEventListener("click", () => {   // freeze / release the vertical price range (scrub without rescaling)
@@ -3769,6 +3772,10 @@ const GICS_ORDER = ["Energy", "Materials", "Industrials", "Consumer Discretionar
 const PAIR_CUT = 0.38;                             // the treemap's ego band label / status "co-moves (≥ 0.38)" (comove.PAIR_CUT)
 const OWN_LABEL = { rspy: "SPY", rpair: "pairwise" };
 function ownLabel(kind) { return OWN_LABEL[kind] || kind; }
+function groupLens(t) {                            // a GROUP's averaging on its series address (2026-10-04): bought and held rides the lens slot ("hold"); rebalanced daily is the plain address
+  const s = INSTR[t];
+  return (s && s.synth && !isIntraday() && $("groupAvg").value === "hold") ? "hold" : null;
+}
 function chartOwn(t) {                             // the lens the chart's series address carries for tk: the select's pick, on a DAILY-FAMILY view of a stock — a ⌀ group has no lens (its candles are a server composite), intraday has none (a residual has no intrabar truth: the server refuses it, and the header says so instead of asking)
   const kind = ownModeKind(), s = INSTR[t];
   return (kind && s && !s.synth && !isIntraday()) ? kind : null;
@@ -4165,7 +4172,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "stratType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {

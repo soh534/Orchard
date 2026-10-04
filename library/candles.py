@@ -124,7 +124,7 @@ def vwap_of(vw, v, where=""):
     return None
 
 
-def group_index(ds, tickers, set_kind="sp500", floor=dq.FLOOR):
+def group_index(ds, tickers, set_kind="sp500", floor=dq.FLOOR, hold=False, start=None):
     """The equal-weight, daily-rebalanced index of a GROUP of names (a treemap sector / co-move
     cluster header): base 100, over the dataset calendar. Each member's series is read through
     the universe mask (dq.umask — a name contributes only on days it is IN the universe: point-in-
@@ -132,7 +132,13 @@ def group_index(ds, tickers, set_kind="sp500", floor=dq.FLOOR):
     returns px[i]/px[i-1]-1 over members priced on both days; < 2 contributors is an honest null gap
     (compounding pauses and resumes from the held level, never a 1-stock "average"); the base bar
     (100) is the first date with >= 2 contributors. Returns [(di, level)] for dates with a level.
-    Bit-for-bit the rule the old browser chartGroupAvg applied (its parity target)."""
+    Bit-for-bit the rule the old browser chartGroupAvg applied (its parity target).
+    BOUGHT AND HELD (2026-10-04: the basket's actual value) when `hold`: equal dollars of every member priced and in the
+    universe on the first day - `start`'s first date with >= 2 such members, else the first such date - and never a trade after:
+    the level is 100 x the mean of each member's close / its close that day; a member that later leaves the universe is still held
+    (its own closes), one that stops trading keeps its last close, one that lists later is not bought."""
+    if hold:
+        return _held_index(ds, tickers, set_kind, floor, start)
     D = len(ds["dates"])
     series = list(dq.member_closes(ds, tickers, set_kind, floor).values())
     out = []
@@ -180,11 +186,37 @@ def closes_candles(dates, levels, res, start=None, end=None, vols=None):
     return out
 
 
-def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None):
+def _held_index(ds, tickers, set_kind, floor, start):
+    """The bought-and-held basket (group_index's `hold`): [(di, level)] from its purchase day."""
+    D = len(ds["dates"])
+    inside = dq.member_closes(ds, tickers, set_kind, floor)          # who is in the universe, priced, on the purchase day
+    own = dq.member_closes(ds, tickers, "full", floor)               # every member's own closes after it (held whatever the universe does)
+    k0 = 0 if start is None else next((k for k, d in enumerate(ds["dates"]) if d >= start), D)
+    t0 = bought = None
+    for k in range(k0, D):
+        priced = [t for t, px in inside.items() if px[k] > 0]
+        if len(priced) >= 2:
+            t0, bought = k, priced
+            break
+    if t0 is None:
+        return []
+    base = {t: inside[t][t0] for t in bought}
+    last = dict(base)
+    out = []
+    for k in range(t0, D):
+        for t in bought:
+            v = own[t][k]
+            if v > 0:
+                last[t] = v
+        out.append((k, 100.0 * sum(last[t] / base[t] for t in bought) / len(bought)))
+    return out
+
+
+def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None, hold=False):
     """Candles for a group index at a daily-family res: closes only (closes_candles). With a `start` the series is RE-BASED at
     100 on its first served bar (a cluster chart begins the day after its clustering window, the first
-    day the membership was knowable - 100 marks that day)."""
-    out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor), res, start, end)
+    day the membership was knowable - 100 marks that day). `hold`: the bought-and-held basket (group_index), bought on that day."""
+    out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor, hold=hold, start=start), res, start, end)
     if start and out and out[0].get("c"):
         first = out[0]["c"]
         for c in out:
@@ -606,6 +638,23 @@ def _selftest():
         chk("a group charted from a start date: its first served bar is 100.0 exactly, the bars after it the levels' ratios to that day's",
             lv[5] / (lv[5] / 100.0) != 100.0 and cs and cs[0]["date"] == "d5" and cs[0]["c"] == 100.0
             and [c_["date"] for c_ in c3] == ["d3", "d4", "d5"] and c3[0]["c"] == 100.0 and all(abs(c_["c"] - 100.0 * lv[i] / lv[3]) < 1e-9 for i, c_ in zip(range(3, 6), c3)))
+        # (d) BOUGHT AND HELD (2026-10-04): A doubles and returns, B flat, C leaves the universe on d2 and triples, D stops trading after d2
+        # at half, E lists on d3 - held from d0: 100, 125, 137.5, 137.5, 137.5; the daily-rebalanced index on d2 reads 125 x (1 + (-0.5 + 0
+        # - 0.5) / 3): C is out of the universe on d2, so its tripling never enters the daily average
+        ds = {"dates": [f"d{i}" for i in range(5)], "null": -1, "scales": {"px": 1},
+              "recs": [rec("A", 0, [10, 20, 10, 10, 10]), rec("B", 0, [50, 50, 50, 50, 50]), rec("C", 0, [10, 10, 30, 30, 30]),
+                       rec("D", 0, [40, 40, 20]), rec("E", 3, [5, 6])]}
+        dq.umask = lambda ds_, m, kind, floor: (np.array([True, True, False, False, False]) if (m["t"] == "C" and kind != "full")
+                                                else np.ones(m["last"] - m["first"] + 1, dtype=bool))
+        held = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0, hold=True))
+        daily = dict(group_index(ds, ["A", "B", "C", "D", "E"], "sp500", 0))
+        chk("bought and held: equal dollars on d0, then no trade - 100, 125, 137.5, 137.5, 137.5 (C held after it leaves the universe, D kept at its last close, E never bought)",
+            [round(held[k], 9) for k in range(5)] == [100.0, 125.0, 137.5, 137.5, 137.5])
+        chk("the daily-rebalanced index is a different line on the same members: 125 on d1, 125 x (1 + (-0.5 + 0 - 0.5) / 3) on d2",
+            abs(daily[1] - 125.0) < 1e-9 and abs(daily[2] - 125.0 * (1 - 1.0 / 3)) < 1e-9)
+        h1 = group_candles(ds, ["A", "B", "C", "D", "E"], "sp500", 0, "1D", start="d1", hold=True)
+        chk("bought on the line's first day: from d1 the basket is bought at d1's closes - 100, 125, 125, 125",
+            [(c_["date"], round(c_["c"], 9)) for c_ in h1] == [("d1", 100.0), ("d2", 125.0), ("d3", 125.0), ("d4", 125.0)])
     finally:
         dq._ints, dq.umask = orig_ints, orig_umask
     # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last

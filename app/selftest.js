@@ -524,6 +524,35 @@
       + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.tk !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
   });
 
+  // THE GROUP'S AVERAGE, BOUGHT AND HELD (2026-10-04): the switch shows beside a group average only; on "bought and held" the drawn line
+  // is the basket's value - 100 x the mean of each member's close / its close on the line's first day - read here from the members'
+  // own candles, and it is not the daily-rebalanced line
+  await step("group average: the switch shows beside a group only, and bought and held draws the basket's value", async () => {
+    let ok = false, note = "";
+    const tkWas = selectedTicker, avgWas = $("groupAvg").value, dockWas = _dockOpen.chart;
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();
+      await until(() => _shownBv && _shownBv.t === "AAPL", 20000); paint();
+      const hiddenForStock = $("groupAvg").style.display === "none";
+      const mem = ["AAPL", "MSFT", "NVDA", "XOM"].filter(t => INSTR[t]);
+      chartGroupAvg("suite basket", mem, "suite", { atIdx: dates.length - 260 });
+      const key = "\u2300suite basket";
+      $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
+      await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
+      const shownForGroup = $("groupAvg").style.display !== "none";
+      const bv = _shownBv, first = dates[INSTR[key].from], lastDate = bv.candles[bv.n - 1].date;
+      const own = {};
+      for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.date, c.c])); }
+      const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate) / own[t].get(first), 0) / mem.length, got = bv.c[bv.n - 1];
+      const daily = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), dLast = daily.candles[daily.candles.length - 1].c;
+      ok = hiddenForStock && shownForGroup && mem.length === 4 && bv.candles[0].date === first && Math.abs(bv.c[0] - 100) < 1e-9 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
+      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 bought " + first + ": the drawn line ends " + lastDate + " at " + got.toFixed(4)
+        + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the daily-rebalanced line ends at " + dLast.toFixed(4);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, "group average: the switch shows beside a group only, and bought and held draws the basket's value", note);
+  });
+
   // 14b — strategy slider drag must stay fluid: an input burst (what a drag is) may not run a
   // synchronous ~100ms render per tick — it coalesces to ONE deferred render (the shipped jank:
   // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
