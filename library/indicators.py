@@ -183,14 +183,33 @@ class RSI:
         return self.last
 
 
-class ATR:
-    """Wilder ATR over (h, l, c): TR = max(h-l, |h-pc|, |pc-l|); seeded by the mean of the first p TRs.
-    A closes-only bar (h/l None) uses the close as its range (close-to-close), like the browser."""
+class WilderAvg:
+    """Wilder's average over p values: None until p are in, then their mean, then (avg x (p-1) + x) / p. The ATR's and the ADX's
+    smoothing (one definition)."""
     def __init__(self, p):
-        self.p, self.pc, self.atr, self.seed = p, None, None, []
+        self.p, self.out, self.seed = p, None, []
 
     def copy(self):
-        o = ATR(self.p); o.pc, o.atr, o.seed = self.pc, self.atr, list(self.seed); return o
+        o = WilderAvg(self.p); o.out, o.seed = self.out, list(self.seed); return o
+
+    def step(self, x):
+        if self.out is None:
+            self.seed.append(x)
+            if len(self.seed) == self.p:
+                self.out = sum(self.seed) / self.p
+        else:
+            self.out = (self.out * (self.p - 1) + x) / self.p
+        return self.out
+
+
+class ATR:
+    """Wilder ATR over (h, l, c): TR = max(h-l, |h-pc|, |pc-l|); Wilder's average of the TRs (seeded by the mean of the first p).
+    A closes-only bar (h/l None) uses the close as its range (close-to-close), like the browser."""
+    def __init__(self, p):
+        self.p, self.pc, self.avg = p, None, WilderAvg(p)
+
+    def copy(self):
+        o = ATR(self.p); o.pc, o.avg = self.pc, self.avg.copy(); return o
 
     def step(self, bar):
         h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
@@ -202,15 +221,8 @@ class ATR:
         if c is not None:
             self.pc = c
         if h is None or l is None or pc is None:
-            return self.atr
-        tr = max(h - l, abs(h - pc), abs(pc - l))
-        if self.atr is None:
-            self.seed.append(tr)
-            if len(self.seed) == self.p:
-                self.atr = sum(self.seed) / self.p
-        else:
-            self.atr = (self.atr * (self.p - 1) + tr) / self.p
-        return self.atr
+            return self.avg.out
+        return self.avg.step(max(h - l, abs(h - pc), abs(pc - l)))
 
 
 class MACD:
@@ -446,6 +458,41 @@ class CHOP:
         if box <= 0 or ground <= 0:
             return None
         return 100.0 * math.log10(ground / box) / math.log10(self.n)
+
+
+class ADX:
+    """THE AVERAGE DIRECTIONAL INDEX (J. Welles Wilder, 1978; the ADX line of TradingView's DMI): how strongly
+    the price trends, whichever way, 0 to 100. From the second bar: +DM = the high's rise over the previous high when it beats the
+    low's fall and is above 0, else 0; -DM = the low's fall below the previous low likewise; TR = max(h-l, |h-pc|, |pc-l|). Each is
+    smoothed by Wilder's average over n (WilderAvg; the TR's is the ATR); +DI = 100 x +DM / TR, -DI = 100 x -DM / TR; DX =
+    100 x |+DI - -DI| / (+DI + -DI), 0 when both are 0; ADX = Wilder's average of DX over n - the first at the (2n)th bar.
+    A closes-only bar uses its close as its high and low; a bar with no close carries the value."""
+    def __init__(self, n):
+        self.n, self.ph, self.pl = max(2, n), None, None
+        self.tr, self.pdm, self.mdm, self.adx = ATR(self.n), WilderAvg(self.n), WilderAvg(self.n), WilderAvg(self.n)
+
+    def copy(self):
+        o = ADX(self.n); o.ph, o.pl = self.ph, self.pl
+        o.tr, o.pdm, o.mdm, o.adx = self.tr.copy(), self.pdm.copy(), self.mdm.copy(), self.adx.copy(); return o
+
+    def step(self, bar):
+        h, l, c = bar.get("h"), bar.get("l"), bar.get("c")
+        if c is None:
+            return self.adx.out
+        h = c if h is None else h
+        l = c if l is None else l
+        tr = self.tr.step({"h": h, "l": l, "c": c})
+        ph, pl = self.ph, self.pl
+        self.ph, self.pl = h, l
+        if ph is None:
+            return None
+        up, dn = h - ph, pl - l
+        pdm = self.pdm.step(up if (up > dn and up > 0) else 0.0)
+        mdm = self.mdm.step(dn if (dn > up and dn > 0) else 0.0)
+        if tr is None:
+            return None
+        pdi, mdi = (100.0 * pdm / tr, 100.0 * mdm / tr) if tr > 0 else (0.0, 0.0)
+        return self.adx.step(0.0 if pdi + mdi == 0 else 100.0 * abs(pdi - mdi) / (pdi + mdi))
 
 
 class CMF:
@@ -969,6 +1016,7 @@ REGISTRY = {
     "macd":  (lambda ps: MACD(int(ps[0]), int(ps[1]), int(ps[2])), "c", ("line", "sig", "hist")),
     "rvwap": (lambda ps: RVWAP(), "bar", None),
     "chop":  (lambda ps: CHOP(int(ps[0])), "bar", None),
+    "adx":   (lambda ps: ADX(int(ps[0])), "bar", None),
     "rangepct": (lambda ps: RANGEPCT(int(ps[0])), "bar", None),
     "dvol":  (lambda ps: DVOL(int(ps[0])), "bar", None),
     "wiggle": (lambda ps: WIGGLE(), "bar", None),
@@ -1577,6 +1625,46 @@ def _selftest():
     v = _run("chop:3b", [{"h": 12, "l": 8, "c": 10}, {"h": 13, "l": 9, "c": 12}, {"h": 15, "l": 11, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}])
     chk("choppiness on real ranges: three bars of true range 4 in a box 15-8 = 100*log10(12/7)/log10(3); a flat box (nothing moved for the whole window) is None, not a division by zero",
         abs(v[2] - 100.0 * math.log10(12 / 7) / math.log10(3)) < 1e-9 and v[5] is None, str(v))
+    # ADX by hand, n = 2: bar 1 +DM 1 TR 2; bar 2 +DM 1 TR 2 -> averages +DM 1, -DM 0, TR 2: +DI 50, -DI 0, DX 100; bar 3 -DM 1 TR 2.5
+    # -> +DM 0.5, -DM 0.5, TR 2.25: DX 0, ADX (100 + 0) / 2 = 50; bar 4 -DM 0.5 TR 1.5 -> +DM 0.25, -DM 0.5, TR 1.875: +DI 13.33,
+    # -DI 26.67, DX 33.33, ADX (50 + 33.33) / 2 = 41.67
+    v = _run("adx:2b", [{"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 11.5, "l": 9, "c": 9.5}, {"h": 10, "l": 8.5, "c": 9}, {"c": None}])
+    chk("ADX by hand (n = 2): None until the 4th bar, then 50 and 41.67 (DX 100, 0, 33.33 under Wilder's average); a bar with no close carries it",
+        v[:3] == [None, None, None] and abs(v[3] - 50.0) < 1e-9 and abs(v[4] - 125.0 / 3) < 1e-9 and v[5] == v[4], str(v))
+
+    def wilder_sums(bars, n):                                  # Wilder's 1978 bookkeeping: running sums (S - S/n + x), DX averaged
+        out, prev, first, S, dxs, adx = [], None, [], None, [], None
+        for b in bars:
+            if prev is None:
+                prev = b; out.append(None); continue
+            up, dn = b["h"] - prev["h"], prev["l"] - b["l"]
+            x = (max(b["h"] - b["l"], abs(b["h"] - prev["c"]), abs(prev["c"] - b["l"])), up if (up > dn and up > 0) else 0.0, dn if (dn > up and dn > 0) else 0.0)
+            prev = b
+            if S is None:
+                first.append(x)
+                if len(first) == n:
+                    S = [sum(f[j] for f in first) for j in range(3)]
+            else:
+                S = [S[j] - S[j] / n + x[j] for j in range(3)]
+            if S is None:
+                out.append(None); continue
+            pdi, mdi = 100 * S[1] / S[0], 100 * S[2] / S[0]
+            dx = 0.0 if pdi + mdi == 0 else 100 * abs(pdi - mdi) / (pdi + mdi)
+            if adx is None:
+                dxs.append(dx)
+                if len(dxs) == n:
+                    adx = sum(dxs) / n
+            else:
+                adx = (adx * (n - 1) + dx) / n
+            out.append(adx)
+        return out
+    atape = [{"h": max(a, b) * (1 + 0.004 * (i % 5)), "l": min(a, b) * (1 - 0.003 * (i % 7)), "c": b} for i, (a, b) in enumerate(zip(rt_px, rt_px[1:]))]
+    got_a, want_a = _run("adx:14b", atape), wilder_sums(atape, 14)
+    chk("ADX (14) equals Wilder's running-sum bookkeeping bar for bar on a %d-bar tape; the first value at the 28th bar; every value in [0, 100]" % len(atape),
+        all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9)) for g, w in zip(got_a, want_a)) and got_a[26] is None and got_a[27] is not None and all(0 <= g <= 100 for g in got_a if g is not None),
+        str([None if g is None else round(g, 4) for g in got_a[25:32]]))
+    w_ = ATR(3)
+    chk("the ATR on Wilder's shared average: None until three true ranges are in, then their mean 2, then (2 x 2 + 2.5) / 3", [w_.step(b) for b in ({"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 13, "l": 11, "c": 12.5}, {"h": 13, "l": 10.5, "c": 11})][1:] == [None, None, 2.0, (4.0 + 2.5) / 3])
     v = _run("cmf:2b", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
     chk("CMF: valid bars only, index-aged window, min(N,5) valid needed", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] is None, str(v))
     v = _run("cmffine:2b", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
