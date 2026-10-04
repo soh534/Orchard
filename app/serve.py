@@ -648,6 +648,15 @@ def _wire(msg):
     sys.stderr.flush()
 
 
+def _group_hold(q):
+    """A group's averaging on its series address (avg=): daily (rebalanced each day, the default address) or hold (bought on the
+    line's first day and held). Anything else is refused."""
+    avg = (q.get("avg") or ["daily"])[0]
+    if avg not in ("daily", "hold"):
+        raise ValueError("a group's average is daily or hold, not %r" % avg)
+    return avg == "hold"
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"   # KEPT CONNECTIONS (2026-10-02): the browser reuses a few connections; under HTTP/1.0 it opened one per request (~2,350 a suite run) and Windows refuses some of Chrome's new connections (10055 / 10061) - the request on it was a "Failed to fetch"
 
@@ -1006,7 +1015,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if res not in _candles.DAILY_RES:
                         raise RuntimeError("a group average is built from daily closes — daily-family resolutions only")
                     import dataset_query
-                    rows = _candles.group_candles(dataset_query._load(), tickers, set_kind, floor, res, a, b)
+                    rows = _candles.group_candles(dataset_query._load(), tickers, set_kind, floor, res, a, b, hold=_group_hold(q))
                     self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
                     return
                 if not tk:
@@ -1069,7 +1078,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     raise RuntimeError("no indicator specs (ind=)")
                 if group is not None:
                     g = {"tickers": [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()],
-                         "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0])}
+                         "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0]), "hold": _group_hold(q)}
                     out = _ind.indicators(specs, group=g, res=res, start=a, end=b, i0=i0, i1=i1, progress=prog)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
@@ -1107,7 +1116,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if group is not None:
-                    g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000"))}
+                    g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000")), "hold": _group_hold(q)}
                     out = _prof.profile(src, gran, group=g, res=res, start=a, end=b, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return

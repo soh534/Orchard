@@ -1191,7 +1191,7 @@ def _session_bars(ticker, group, own=None):
     daily bars (or its own-moves path under `own` — the same series the candles hold), or a group's daily
     index (closes only)."""
     if group is not None:
-        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], "1D")
+        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
     return _c.candles(ticker, "1D", own=own)
 
 
@@ -1318,7 +1318,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs."""
     ds = dq._load()
     if group is not None:
-        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end)
+        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"])
     else:
         cands = _c.candles(ticker, res, start, end, eth, own=own)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}

@@ -330,7 +330,7 @@ def _minutes_under(ticker, res, cands, i0, i1, eth, progress=None):
 def _daily(ticker, group, ds, eth):
     """The stock's (or group's) whole daily history — the ledger's substrate and the session granularity."""
     if group is not None:
-        return _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D")
+        return _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
     return _c.candles(ticker, "1D", None, None, eth)
 
 
@@ -356,7 +356,7 @@ def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, 
     if group is not None:
         import dataset_query as dq
         ds = dq._load()
-        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end)
+        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"])
     else:
         cands = _c.candles(ticker, res, start, end, eth)
     if not cands:
