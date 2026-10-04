@@ -2807,6 +2807,37 @@
     log(ok, "choppiness index: choosing it sets the window to 14; the chip reads choppiness 14; the server's value equals 100 x log10(sum of true ranges / (highest high - lowest low)) / log10(14) from the candles; the pane carries the 38.2 and 61.8 lines", note);
   });
 
+  await step("ADX: choosing it sets the period to 14; the chip reads ADX 14; the server's value equals Wilder's ADX worked from the candles at every bar, the first at the 28th", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value;
+    let ok = false, note = "";
+    try {
+      $("indPeriod").value = "7";
+      $("indType").value = "adx"; $("indType").dispatchEvent(new Event("change"));
+      const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "period" && $("indPeriod").style.display !== "none";
+      $("indUnit").value = "b"; $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "adx"), spec = d ? indSpec(d, 0, 10) : "";
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const k = c.candles, n = 14;
+      const wav = () => { const seed = []; let o = null; return x => { if (o === null) { seed.push(x); if (seed.length === n) { o = seed.reduce((a, b) => a + b, 0) / n; } } else { o = (o * (n - 1) + x) / n; } return o; }; };
+      const T = wav(), P = wav(), Mn = wav(), A = wav(), want = [null];
+      for (let i = 1; i < k.length; i++) {
+        const a = k[i - 1], b = k[i], up = b.h - a.h, dn = a.l - b.l;
+        const tr = T(Math.max(b.h - b.l, Math.abs(b.h - a.c), Math.abs(a.c - b.l))), pdm = P(up > dn && up > 0 ? up : 0), mdm = Mn(dn > up && dn > 0 ? dn : 0);
+        if (tr === null) { want.push(null); continue; }
+        const pdi = 100 * pdm / tr, mdi = 100 * mdm / tr;
+        want.push(A(pdi + mdi === 0 ? 0 : 100 * Math.abs(pdi - mdi) / (pdi + mdi)));
+      }
+      const got = r.cols[spec], t = k.length - 1;
+      let worst = 0, sameNulls = got.length === want.length;
+      for (let i = 0; i < want.length; i++) { if ((got[i] == null) !== (want[i] == null)) { sameNulls = false; } else if (got[i] != null) { worst = Math.max(worst, Math.abs(got[i] - want[i])); } }
+      const math = sameNulls && worst < 1e-6 && got[26] == null && got[27] != null && got.every(v => v == null || (v >= 0 && v <= 100));
+      ok = opened && !!d && spec === "adx:14b" && indLabel(d) === "ADX 14" && IND_SERVER.adx === "pane" && math;
+      note = "opens at period 14=" + opened + ", chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + ", " + k.length + " bars: the largest difference from the candles' own Wilder ADX " + worst.toExponential(2) + ", last bar " + (got[t] == null ? "none" : got[t].toFixed(2)) + ", the same bars empty=" + sameNulls;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indUnit").value = unitWas; $("indPeriod").value = perWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "ADX: choosing it sets the period to 14; the chip reads ADX 14; the server's value equals Wilder's ADX worked from the candles at every bar, the first at the 28th", note);
+  });
+
   // close; checked against the candles' own closes, the entry bar's close never read.
   await step("swing break: the outside-band gate conjures its window and sigma boxes; the spec and the label carry them; every taken long fills at or above the band known at the previous close, a refused break stays armed at the band's edge, refusals are hollow", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, bbWas = $("indBB").checked;
