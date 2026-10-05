@@ -553,6 +553,39 @@
     log(ok, "group average: the switch shows beside a group only, and bought and held draws the basket's value", note);
   });
 
+  // leader, so two cursors can open two different baskets both called ⌀AAPL. The page's stores were keyed by the name, so the second
+  // basket drew the first one's SMA. The SMA the chart draws (the entry its own request reads) must be the open basket's, over its candles.
+  await step("two group averages with one name: the second basket's chart draws its own SMA 20 - as long as its own candles and equal to the mean of its own last 20 closes - never the first basket's", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    const drawn = () => {                                            // the indicator entry the chart's own layer reads for the open series (indLayer's static request)
+      const bv = _shownBv; if (!bv || !bv.src || !bv.src._args) { return null; }
+      const A = bv.src._args, reqs = indRequests(0, bv.n - 1).filter(r => r.kind !== "flow" && !r.windowed);
+      if (!reqs.length) { return null; }
+      const e = _indS.map[_indS.key(A[0], A[1], A[2], A[3], A[4], A[5], reqs.map(r => r.spec).join(","))];
+      return e && !e.loading && e.cols && e.cols["sma:20b"] ? { bv, sma: e.cols["sma:20b"] } : null;
+    };
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const key = "\u2300rig same name";
+      chartGroupAvg("rig same name", ["AAPL", "AMZN", "GOOG", "GOOGL", "MSFT"], "suite", { atIdx: dates.length - 900 });
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indUnit").value = "b"; $("indAdd").click();
+      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && x.sma.length === x.bv.n; }, 30000);
+      const first = drawn(), nA = first.bv.n;
+      chartGroupAvg("rig same name", ["AAPL", "META", "NVDA"], "suite", { atIdx: dates.length - 1300 });   // the same name, other members, another first day
+      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && x.bv.n !== nA && x.sma.length === x.bv.n; }, 30000);
+      const second = drawn(), bv = second.bv, k = 100;
+      const hand = bv.c.slice(k - 19, k + 1).reduce((m, v) => m + v, 0) / 20;
+      const own = second.sma.length === bv.n && Math.abs(second.sma[k] - hand) < 1e-9 * hand;
+      const other = Math.abs(first.sma[k] - second.sma[k]) > 1e-6;   // the test can tell the two baskets apart
+      ok = nA > 0 && own && other;
+      note = "first basket: " + nA + " candles · second (same name): " + bv.n + " candles from " + bv.candles[0].date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "two group averages with one name: the second basket's chart draws its own SMA 20, never the first basket's", note);
+  });
+
   // 14b — strategy slider drag must stay fluid: an input burst (what a drag is) may not run a
   // synchronous ~100ms render per tick — it coalesces to ONE deferred render (the shipped jank:
   // the bktStart thumb froze mid-drag because every mousemove ran a full backtest)
@@ -811,7 +844,7 @@
       bv = _intra && _intra.bv; range = $("stockRange").textContent;
     } finally {
       window.fetch = realFetch;
-      for (const k in _candleS.map) { if (k.indexOf(fresh + "|5m|") === 0 || k.indexOf("SPY|5m|") === 0) { delete _candleS.map[k]; } }   // purge the poisoned entries
+      for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && (e._args[0] === fresh || e._args[0] === "SPY") && e._args[1] === "5m") { delete _candleS.map[k]; } }   // purge the poisoned entries (read from what each entry was asked)
       _intra = null; selectedTicker = wasTk; _stockKey = ""; setView({ anchor: "live", span: 251, res: "1D" });
     }
     const askedLive = urls.length > 0 && urls.every(u => u.indexOf("end=") < 0);
@@ -861,7 +894,7 @@
       stockView = null;
     } finally {
       window.fetch = realFetch;
-      for (const k in _candleS.map) { if (k.indexOf(fresh + "|1D") === 0) { delete _candleS.map[k]; } }
+      for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === fresh && e._args[1] === "1D") { delete _candleS.map[k]; } }
       _shownBv = null; selectedTicker = wasTk; stockView = null; _stockKey = "";
       be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true }));
       setView({ anchor: "live", span: 251, res: "1D" });
@@ -3430,7 +3463,7 @@
     $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("input")); paint();
     const sliderWas = $("slider").value; $("slider").value = dates.length - 300;   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
     chartGroupAvg("rig grp", two, null); paint();
-    const gk = Object.keys(_candleS.map).find(k => k.startsWith("⌀rig grp|"));
+    const gk = Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); });
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
     const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
@@ -3650,7 +3683,7 @@
     const stable = rebuilt === 0 && svg1 === $("fundBody").querySelector("svg");
     // the identity: every stack sums to the dashed net-income line (checked on the loaded ticker's rows)
     const t = selectedTicker || _shownStock;
-    const st = _fundaS.map[t];
+    const st = _fundaS.map[_fundaS.key(t)];
     let sums = true, note = "";
     if (!svg1) { note = "no stack drawn (the terminal explainer) - the sums law has nothing to sum"; }   // a filer with no decomposable components (AJG, 2026-09-06): the explainer IS the right answer
     else if (st && st.q && st.q.length) {
