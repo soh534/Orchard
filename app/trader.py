@@ -106,7 +106,7 @@ def minutes_of(tk, t):
 def real_bars_of(tk, t):
     """The day store's daily bars for `tk` up to and including exchange date t."""
     import candles as _c
-    bars = _c.candles(tk, "1D", None, t)
+    bars = _c.candles(tk, "1D", None, t, forming=False)
     return [b for b in bars if b.get("date") is not None and b["date"] <= t and not b.get("forming")]   # NEVER A FORMING BAR: the day store's settled sessions only - a live, 15-minute-delayed partial day is not a close
 
 
@@ -317,7 +317,7 @@ def latest_date(book):
     names = book.list.get("names") or ["SPY"]
     last = None
     for tk in names:
-        bars = [b for b in _c.candles(tk, "1D") if not b.get("forming")]
+        bars = _c.candles(tk, "1D", forming=False)
         if bars:
             d = bars[-1]["date"]
             last = d if last is None else min(last, d)
@@ -737,7 +737,7 @@ def replay_from(books_, root, start, log=say):
         if book.mode != "sim":
             raise ValueError("replay is for sim books")
         names = book.list.get("names") or []
-        dates = sorted({b["date"] for tk in names for b in _c.candles(tk, "1D") if b["date"] >= start and not b.get("forming")})
+        dates = sorted({b["date"] for tk in names for b in _c.candles(tk, "1D", forming=False) if b["date"] >= start})
         for t in dates:
             cycle(book, t, make_broker(book, brokers, root), real_bars_of, root, XT.stamp(XT.moment(XT.Calendar.xnys().close(t))), log=log)   # the backfill: the matcher over the day store, a day it cannot settle by its candle opened into its minutes
     return brokers

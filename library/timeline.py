@@ -79,7 +79,7 @@ class StoreSource(Source):
         if name not in self._d:
             import candles as _c
             self._d[name] = [{"date": b["date"], "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"], "v": b.get("v"), "vw": b.get("vw")}
-                             for b in _c.candles(name, "1D") if not b.get("forming") and b.get("c") is not None and b.get("o") is not None]
+                             for b in _c.candles(name, "1D", forming=False) if b.get("c") is not None and b.get("o") is not None]   # THE SETTLED READ: the feed is never asked for today
         return self._d[name]
 
     def minutes(self, name, date):

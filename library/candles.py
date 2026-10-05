@@ -285,7 +285,7 @@ def _forming_day(ticker, bars, end):
     return dict(day, date=today, di=None, v=day["v"] / 1e6, forming=True)
 
 
-def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None, own=None):
+def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progress=None, own=None, forming=True):
     """OHLCV+vw candles for a ticker at ANY resolution — the single source the client renders. Daily
     family (1D/1W/1M) from dataset.bin (unmasked full history); intraday (1m..4h) from the minute store. One
     response shape either way; the client asks for a res and draws what it gets, aggregating nothing.
@@ -294,7 +294,10 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
     (viz/comove.py — the tide divided out) as closes-only candles carrying the raw session volume — the
     SAME address every consumer of a series shares (/candles, /indicators, the Signal test), so an
     indicator over an own chart is computed over the own closes; daily family only (a residual has no
-    intrabar truth — intraday + own is a ValueError)."""
+    intrabar truth — intraday + own is a ValueError).
+    forming=False: THE SETTLED BARS ONLY (2026-10-05) - never today's session in progress, and the feed is never asked for it. The
+    engine, the trader and the picks decide on settled bars alone; building the forming bar costs one feed request per name, so an
+    engine run over the S&P members spent five minutes on 650 requests whose bars it then dropped, whenever a session was under way."""
     if own is not None:
         import comove                                          # (comove imports this module: resolved lazily, never at import time)
         out = comove.own_candles(ticker, own, res, start, end, progress)
@@ -310,7 +313,7 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
         if m is None:
             return []
         bars = daily_bars(ds, m, start, end)
-        fb = _forming_day(ticker, bars, end)                   # the session in progress (None when it can't exist) — appended BEFORE resampling, so a forming day folds into ITS OWN week/month bucket
+        fb = _forming_day(ticker, bars, end) if forming else None   # the session in progress (None when it can't exist) — appended BEFORE resampling, so a forming day folds into ITS OWN week/month bucket
         if fb is not None:
             bars = bars + [fb]
         if res == "1D":
@@ -687,6 +690,20 @@ def _selftest():
             and wk[-1]["diStart"] == 100 and wk[-1]["date"] == "2026-08-20" and wk[-1].get("forming") is True)
         pm.today_rows = lambda t, key=None: []
         chk("forming: no RTH minute yet -> no bar (pre-market / closed)", _forming_day("RIG", settled, None) is None)
+        # THE SETTLED READ (2026-10-05): forming=False never asks the feed, mid-session; the default still rolls today up
+        asked = []
+        pm.today_rows = lambda t, key=None: asked.append(t) or [{"t": ms(0), "o": 11.6, "h": 11.8, "l": 11.5, "c": 11.7, "v": 1e6, "vw": 11.65}]
+        real_rec, real_bars = globals()["_rec"], globals()["daily_bars"]
+        globals()["_rec"] = lambda ds_, t: {"t": t}
+        globals()["daily_bars"] = lambda ds_, m_, s_, e_: [dict(b) for b in settled]
+        try:
+            live = candles("RIG", "1D")
+            n_live = len(asked)
+            sett = candles("RIG", "1D", forming=False)
+            chk("the settled read: mid-session, forming=False asks the feed nothing and returns the settled bars alone; the default asks once and appends today",
+                n_live == 1 and len(asked) == 1 and [b["date"] for b in sett] == ["2026-08-18", "2026-08-19"] and live[-1].get("forming") is True)
+        finally:
+            globals()["_rec"], globals()["daily_bars"] = real_rec, real_bars
     finally:
         XT.now, pm.today_rows, dq._load = real_now, real_today, real_load
     # Tue 2024-03-05), a minute's VWAP and volume varying; the chart's candles cut from the open; the swings' VWAP at 1h, 1D and 1W
