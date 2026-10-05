@@ -1761,6 +1761,12 @@ function ruleNewObj(c, part) {                       // the object a word takes,
 }
 const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
+function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOUT A STRATEGY'S RUN (library/engine_chart.py), in the legend - the one place for every strategy chip (the swing strategies, the buy / sell rules):
+  if (meta.error) { lines.push({ name: "not drawn: " + meta.error, arr: [], color: d.color, quiet: false }); return true; }   // a refusal - true: nothing of it is drawn
+  for (const h of meta.halted || []) { lines.push({ name: "the run stopped at " + h.at + ": " + h.why, arr: [], color: "#ff4dd2", quiet: false }); }   // no minutes where the market could not otherwise be told: nothing after it is drawn
+  if (meta.assumed) { lines.push({ name: meta.assumed + " fills in an unclear minute (" + EXEC_WORDS.unclear[(d.exec || {}).unclear] + ")", arr: [], color: d.color, quiet: false }); }
+  return false;
+}
 function indSpec(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
@@ -1886,6 +1892,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     if (d.key === "rule") {                           // THE STRATEGY CHIP draws as a swing chip does: a mark at every fill, a box per trade, its own strip row and sum - all from the server (library/rules.py)
       const S = src(r);
+      if (stratNotes(d, (S.meta || {})[r.spec] || {}, lines)) { continue; }   // refused: said, nothing drawn, the other chips unharmed
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? "#22d3ee" : "#ff4dd2", ind: d.id }); }
       for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, src: name, col: d.color }); }
       continue;
@@ -1914,10 +1921,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         continue;
       }
       const cUp = "#22d3ee", cDn = "#ff4dd2";
-      if (meta.error) { lines.push({ name: "not drawn: " + meta.error, arr: [], color: d.color, quiet: false }); continue; }   // THE ENGINE REFUSED IT (library/engine_chart.py): said on the chip, the other chips unharmed
+      if (stratNotes(d, meta, lines)) { continue; }   // refused: said, nothing drawn, the other chips unharmed
       if (meta.reads) { lines.push({ name: indLabel(d).replace(/^swing (turn|break) /, "") + " \u00b7 " + meta.reads, arr: [], color: d.color, quiet: false }); }
-      for (const h of meta.halted || []) { lines.push({ name: "the run stopped at " + h.at + ": " + h.why, arr: [], color: "#ff4dd2", quiet: false }); }   // no minutes where the market could not otherwise be told: nothing after it is drawn
-      if (meta.assumed) { lines.push({ name: meta.assumed + " fills in an unclear minute (" + EXEC_WORDS.unclear[(d.exec || {}).unclear] + ")", arr: [], color: d.color, quiet: false }); }
       if (C[r.spec + ":wait"]) { lines.push({ name: "resting entry", arr: C[r.spec + ":wait"] || [], color: d.color, w: 1.2, dash: "2,3", step: true }); }
       if (C[r.spec + ":stop"]) { lines.push({ name: "stop " + swStopLbl(d).replace(/^ \u00b7 /, "") + ((meta.stop === "trail" || meta.stop === "fixed") && meta.stopLast != null ? " \u2192 " + (meta.stopLast * 100).toFixed(1) + "%" : ""), arr: C[r.spec + ":stop"] || [], color: "#ffb454", w: 1.5, dash: "5,3", step: true }); }   // the stop's level IN FORCE each bar (a resting order: set at the previous close, filled when the low touches it), a stair-step, its distance resolved to a percent
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? cUp : cDn, ind: d.id, hollow: !!m.hollow, lvl: m.lvl, note: m.note }); }
