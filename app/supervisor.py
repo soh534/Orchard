@@ -36,7 +36,6 @@ The supervisor's own code changes only by an explicit restart: the status says w
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
   options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
-import ctypes
 import hashlib
 import json
 import os
