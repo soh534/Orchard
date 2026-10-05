@@ -1376,10 +1376,12 @@ function _applyView() {                            // derive the legacy fragment
   }
   _viewSig = sig;
 }
-function setView(patch) {                          // THE single write path for every discrete time-state intent
+function setView(patch, pick) {
   _syncView();
   _chartCursor = null;                             // a discrete move ends the cursor hold (chartAtCursor sets it again after its own write)
-  view = { ...view, ...patch };
+  const p = { ...patch };
+  if (barLock && !pick && "res" in p) { p.res = view.res; }
+  view = { ...view, ...p };
   _applyView();
   _stockKey = ""; render(); queueSave();
 }
@@ -3713,7 +3715,7 @@ $("stockInterval").addEventListener("change", () => {
   navPush();
   const v = $("stockInterval").value, p = { res: v };
   if (!INTRA_BARS.has(v) && view.span !== "max" && view.span < 2) { p.span = 2; }   // sole guard: a sub-2-day span can't render as daily-family candles (a 2h-period view switched to 1D bars would be <1 candle)
-  setView(p);
+  setView(p, true);
 });
 function highlightPeriod() {                      // light exactly ONE preset — the closest to the visible span (within ±25%) — or none when between presets
   let span = null;                                 // visible span in trading days (fractional for intraday: exact traded minutes / 390)
@@ -3754,7 +3756,7 @@ $("stockPeriod").addEventListener("click", e => {                            // 
   const btn = e.target.closest("button"); if (!btn) { return; }
   navPush();                                                                  // period jump -> remember where we were
   const d = +btn.dataset.d;
-  setView({ anchor: "live", span: d === 0 ? "max" : d, res: barLock ? $("stockInterval").value : "auto" });
+  setView({ anchor: "live", span: d === 0 ? "max" : d, res: "auto" });
   const lim = quizMax(), fl = dataFloor(), avail = lim - fl + 1;             // a click must never be MUTE: when the preset exceeds the stock's whole life the window can't change — say why, or the button feels dead (the VCX report: 6M on a 78d-old name)
   if (!isIntraday() && d !== 0 && Math.ceil(d) >= avail) { $("status").textContent = selectedTicker + " listed " + dates[fl] + " — only " + avail + "d of data, so " + btn.textContent + " shows its whole history (= Max)"; }
 });
@@ -4428,7 +4430,7 @@ function chartAtCursor(tk, span, forceDaily, atIdx, own) {
   const cur = (own && atIdx != null) ? atIdx : +$("slider").value;
   const held = (atIdx == null || own) && !span && _dockOpen.chart && !!selectedTicker && _chartCursor === cur;
   const jump = !held && (i < dates.length - 1 || !!span);
-  const adapt = !span && !forceDaily && _resolveRes({ ...view, res: "auto" }) !== _resolveRes(view);   // would re-pairing change the bars?
+  const adapt = !barLock && !span && !forceDaily && _resolveRes({ ...view, res: "auto" }) !== _resolveRes(view);   // would re-pairing change the bars? (never while bar-locked: setView keeps the size)
   if (jump || adapt) { navPush(); }                // BEFORE the ticker mutation — the snapshot must carry the PREVIOUS stock, or ⟨ restores the old window onto the new name
   exitSectors();
   selectedTicker = tk; _dockOpen.chart = true;

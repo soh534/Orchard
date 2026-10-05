@@ -2568,8 +2568,35 @@
       ok = held && freed;
       note = "locked: bar stays 15m=" + held + " (res " + _resolveRes(view) + ", span " + view.span + ") · unlocked: back to auto=" + freed;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); setView(was); }
+    finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); setView(was, true); }
     log(ok, "bar-lock holds against the period buttons: locked, a period changes only the span; unlocked, the bar size returns to auto", note);
+  });
+
+  // stock"): the map's, the List's and the clustering pane's opening (chartAtCursor) asked for an automatic size whenever the window re-paired
+  await step("bar-lock holds when a chart is opened from the map or the List: locked on daily bars over 2 years, opening another name (at the latest day and at a past cursor) keeps daily; locked weekly, a List open keeps weekly; the size dropdown still changes it; unlocked, an open re-pairs the size", async () => {
+    const was = { ...view }, lockWas = barLock, tkWas = selectedTicker, dockWas = _dockOpen.chart; let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; selectedTicker = "AAPL";
+      setView({ anchor: "live", span: 504, res: "1D" }, true);
+      $("barLockBtn").click();                                         // the real control
+      const locked = barLock === true && $("barLockBtn").classList.contains("on");
+      chartAtCursor("MSFT"); paint();
+      const atLive = $("stockInterval").value === "1D" && selectedTicker === "MSFT";
+      chartAtCursor("NVDA", undefined, undefined, dates.length - 300); paint();
+      const atPast = $("stockInterval").value === "1D" && selectedTicker === "NVDA";
+      $("stockInterval").value = "1W"; $("stockInterval").dispatchEvent(new Event("change"));
+      const picked = $("stockInterval").value === "1W" && view.res === "1W";
+      chartAtCursor("AAPL", 126, true, dates.length - 1, true); paint();   // the List's open (a span and daily forced)
+      const list = $("stockInterval").value === "1W";
+      $("barLockBtn").click();
+      setView({ anchor: "live", span: 504, res: "1D" }, true);
+      chartAtCursor("MSFT"); paint();
+      const freed = barLock === false && _resolveRes(view) === "1W";     // unlocked, a 2-year window re-pairs to weekly
+      ok = locked && atLive && atPast && picked && list && freed;
+      note = "locked=" + locked + " · map open at the latest day keeps 1D=" + atLive + " · at a past cursor=" + atPast + " · a person's pick 1W goes through=" + picked + " · a List open keeps 1W=" + list + " · unlocked re-pairs to 1W=" + freed + " (" + _resolveRes(view) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(was, true); }
+    log(ok, "bar-lock holds when a chart is opened from the map or the List; the size dropdown still changes it; unlocked, an open re-pairs the size", note);
   });
   await step("$ volume: the mean day's dollar volume over a window, in $M; opens at 21 with a window box; served equal to the candles' own v x vwap; a ratio can read it", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;
