@@ -1121,7 +1121,7 @@ function btNow(sk, W, a, b) {                       // the served backtest for a
   const A = btArgs(sk, W, a, b), e = _btS.ensure(...A);
   if (e.loading) { return null; }
   if (e.err) { return { err: e.err }; }
-  _btKeyNow = A.join("|");
+  _btKeyNow = _btS.key(...A);
   return e;
 }
 
@@ -1446,7 +1446,7 @@ function seriesSlot(tk, res, own) {                 // THE SERIES SLOT: one intr
 function lazyStore(urlOf, land, onLand, opts) {
   const useProg = !!(opts && opts.progress);   // opt-in: send a job id, poll /progress while in flight, fill the entry's .prog so a slow fetch shows a REAL bar (not a fake sweep) — the candle / indicator / profile stores' cold minute-month fetches
   const st = { map: {}, seq: 0, url: urlOf };   // url: the request an argument list makes, for the suite and the console
-  st.key = (...args) => args.map(x => x == null ? "" : x).join("|").replace(/\|+$/, "");   // the entry's address: absent TRAILING slots do not change it (ensure(tk, res) and ensure(tk, res, undefined, undefined, undefined, undefined) name the same series — a slot only counts once something rides in it)
+  st.key = (...args) => urlOf(...args);           // THE ENTRY'S ADDRESS IS THE REQUEST IT MAKES (2026-10-05): two asks that would fetch different things never share an entry - a group average's members, universe and first day ride its request, not its name (two baskets named ⌀AAPL at two cursors had shared one entry: the earlier basket's SMAs drawn on the later one's line); absent trailing slots make the same request   // the entry's address: absent TRAILING slots do not change it (ensure(tk, res) and ensure(tk, res, undefined, undefined, undefined, undefined) name the same series — a slot only counts once something rides in it)
   const settle = (key, val, args) => {
     const old = st.map[key];
     if (old && old._poll) { clearTimeout(old._poll); old._poll = null; }   // stop this key's progress poll
@@ -1461,7 +1461,7 @@ function lazyStore(urlOf, land, onLand, opts) {
       if (hit.err && hit.transient && performance.now() - hit.at > 5000) { delete st.map[key]; }   // a TRANSPORT error is mortal: after 5s the next ensure refetches (the dev-server reload window is 2-5s — one blip must never kill a chart for the whole session). Server-REPORTED errors stay: they are answers
       else { return hit; }
     }
-    const entry = { loading: true };
+    const entry = { loading: true, _args: args };   // an entry in flight knows what it was asked for, as a landed one does (settle): the busy bar and the supersede loops read it, never the key's text
     if (opts && opts.slot) { entry._slot = opts.slot(...args); }
     st.map[key] = entry;
     let url = urlOf(...args);
@@ -2070,9 +2070,8 @@ function chartBusy(tk, res) {
     const st = get(); const m = (st && st.map) || {};
     for (const k in m) {
       const e = m[k];
-      if (!e || !e.loading || k.indexOf(pre) !== 0) { continue; }
-      const parts = k.split("|");
-      out.push({ what, spec: what === "chip" ? (parts[6] || "") : "", prog: e.prog || null });
+      if (!e || !e.loading || !e._args || e._args[0] !== tk || e._args[1] !== res) { continue; }   // this series' loads, read from what each was asked
+      out.push({ what, spec: what === "chip" ? (e._args[6] || "") : "", prog: e.prog || null });
     }
   }
   const host = document.getElementById("stockBusy");
@@ -3238,7 +3237,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     if (rq.note) { priceOpts.vpLoading = rq.note; }
     else {
       const _pk = _profS.key(...rq.args);
-      for (const k in _profS.map) { const e = _profS.map[k]; if (e && e.loading && k !== _pk && k.indexOf(rq.args[0] + "|" + rq.args[1]) === 0) { _profS.abandon(k); } }
+      for (const k in _profS.map) { const e = _profS.map[k]; if (e && e.loading && k !== _pk && e._args && e._args[0] === rq.args[0] && e._args[1] === rq.args[1]) { _profS.abandon(k); } }
       const pe = _profS.ensure(...rq.args);
       if (pe.loading) { priceOpts.vpLoading = "loading profile…" + (pe.prog ? " (" + pe.prog.done + "/" + pe.prog.total + " months)" : ""); }
       else if (pe.err) { priceOpts.vpLoading = "profile: " + pe.err; }
@@ -3848,7 +3847,7 @@ function chartFloor(t) {                         // the stock's FIRST bar (globa
   const s = INSTR[t];
   if (s && s.first != null) { return s.first; }
   for (const res of ["1D", "1W", "1M"]) {
-    const st = _candleS.map[t + "|" + res];
+    const st = _candleS.map[_candleS.key(t, res)];
     if (st && st.candles && st.candles.length) { const c = st.candles[0]; return c.diStart != null ? c.diStart : c.di; }
   }
   ensureCandles(t, "1D");
@@ -3859,7 +3858,7 @@ function chartCeil(t) {                          // the stock's LAST bar (global
   const s = INSTR[t];
   if (s && s.last != null) { return s.last; }
   for (const res of ["1D", "1W", "1M"]) {
-    const st = _candleS.map[t + "|" + res];
+    const st = _candleS.map[_candleS.key(t, res)];
     if (st && st.candles && st.candles.length) {
       for (let k = st.candles.length - 1; k >= 0; k--) { const c = st.candles[k]; const d = c.di != null ? c.di : c.diStart; if (d != null) { return d; } }
     }
@@ -7006,7 +7005,6 @@ function chartGroupAvg(name, mem, srcLbl, opts) {   // opts {set, atIdx}: the WO
   const set = (opts && opts.set) || $("mapUniverse").value;   // the universe whose per-day membership masks the members' series on the server
   const at = (opts && opts.atIdx != null) ? opts.atIdx : +$("slider").value, from = at + 1;
   if (from > dates.length - 1) { $("status").textContent = "⌀ " + name + ": the cluster is known as of " + dates[at] + " - no session after it yet, nothing honest to chart"; return; }
-  for (const k of Object.keys(_candleS.map)) { if (k.startsWith(key + "|")) { delete _candleS.map[k]; } }   // a re-click may carry a different member set: refetch, never serve the previous snapshot's candles under the same key
   INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · from " + dates[from] + " (the day after the clustering window; 100 that day)",
                  sector: srcLbl ? "clusters" : name, earn: [], extra: true, synth: true, members: mem.slice(), set, from };
   _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
