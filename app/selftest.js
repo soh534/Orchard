@@ -2696,6 +2696,7 @@
     try {
       const sw = { key: "swings", input: "hl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig" }, r21 = { key: "rangepct", id: _indSeq++, color: "#4cc9f0", period: 21 }, wg = { key: "wiggle", id: _indSeq++, color: "#b07cff" };
       activeInds.push(sw, r21, wg); const q = { key: "ratio", id: _indSeq++, color: "#ff8fab", a: r21.id, b: wg.id }; activeInds.push(q); renderChips();
+      const selectable = !$("stratType").querySelector('option[value="rule"]').disabled;   // the real control offers it (a value set in code reaches even a greyed option)
       $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const opened = d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: on up-turn of " + indLabel(sw) + "   \u00b7   sell: on down-turn of " + indLabel(sw);
@@ -2720,8 +2721,8 @@
       const orOk = O.length >= H.length && orText.includes("  |  on break-up of ") && orText.includes("last trade lost");
       activeInds.splice(activeInds.indexOf(q), 1); renderChips();
       const gone = indSpec(d, 0, 10) === null && ruleText(d).includes("(removed)") && !indRequests(0, 10).some(x => x.d === d) && ed.querySelector(".rtext").classList.contains("rbad");
-      ok = opened && unchosen && plainSpec.endsWith("b~xnext_open/resting") && equal && hotOk && notOk && orOk && gone && hotText.includes("\u2265 1.6");
-      note = "opens as the plain turn with its editor=" + opened + " | VOO: " + A.length + " trades = the swing turn chip's " + B.length + " with their numbers: " + equal + " | ratio >= 1.6: " + H.length + " trades, every one entered after a close with the ratio that high and every refused one not: " + hotOk + " | NOT: " + Nn.length + " trades, none of them after such a close: " + notOk + " | an OR line: " + O.length + " trades, the text says it: " + orOk + " | a removed chip ends the request and the editor says unfinished: " + gone;
+      ok = selectable && opened && unchosen && plainSpec.endsWith("b~xnext_open/resting") && equal && hotOk && notOk && orOk && gone && hotText.includes("\u2265 1.6");
+      note = "selectable in the strategy dropdown=" + selectable + " | opens as the plain turn with its editor=" + opened + " | VOO: " + A.length + " trades = the swing turn chip's " + B.length + " with their numbers: " + equal + " | ratio >= 1.6: " + H.length + " trades, every one entered after a close with the ratio that high and every refused one not: " + hotOk + " | NOT: " + Nn.length + " trades, none of them after such a close: " + notOk + " | an OR line: " + O.length + " trades, the text says it: " + orOk + " | a removed chip ends the request and the editor says unfinished: " + gone;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
     log(ok, "strategy chip: it opens as the plain swing turn of the swings chip on the chart and its trades ARE the swing turn chip's; a condition added in the editor keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed chip ends the request", note);
