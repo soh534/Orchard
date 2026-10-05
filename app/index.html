@@ -1607,7 +1607,7 @@ const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: 
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
 // ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
-//   clause = { chip: <an indicator's id>, what: <a word of its family>, obj }     obj = null | { num: x } | { chip: <another price line's id> }, as the word takes
+//   clause = { chip: <an indicator's id>, what: <a word of its family>, obj }     obj = null | { num: x }, as the word takes
 //   cond = clause + { not } | { fact: "lost" | "paid", not } | { fact: "delay", op, r, not }
 // THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1659,10 +1659,7 @@ function ruleServer(d, a, b) {                       // the chip's rule as the e
   const clause = c => {
     const s = src(c.chip); if (!s || !c.what) { return null; }
     const o = { src: s, what: c.what };
-    if (c.obj) {
-      if ("num" in c.obj) { if (c.obj.num == null || !isFinite(c.obj.num)) { return null; } o.obj = { num: +c.obj.num }; }
-      else { const s2 = src(c.obj.chip); if (!s2) { return null; } o.obj = { src: s2 }; }
-    }
+    if (c.obj) { if (c.obj.num == null || !isFinite(c.obj.num)) { return null; } o.obj = { num: +c.obj.num }; }
     return o;
   };
   const out = { buy: [], sell: [] };
@@ -1692,7 +1689,7 @@ function ruleWords(c, part) {                        // one clause in words: its
   const x = activeInds.find(y => y.id === c.chip), v = x ? ruleVocab(indSpec(x, 0, 10)) : null;
   const w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
-  const ob = !c.obj ? "" : "num" in c.obj ? " " + (c.obj.num == null ? "(a number)" : c.obj.num) : " " + (c.obj.chip == null ? "(choose)" : nm(c.obj.chip));
+  const ob = !c.obj ? "" : " " + (c.obj.num == null ? "(a number)" : c.obj.num);
   return (/\bit\b/.test(t) ? t.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t) + ob;
 }
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
@@ -1713,15 +1710,10 @@ function ruleEdRender() {                            // the editor: per line a W
   const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
-  const chipOpts = (part, id) => C.map(r => { const why = r.why || (r.v[part].length ? null : part === "when" ? "it has no events" : "it has events only - use it as the when"); return opt(r.x.id, indLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
+  const chipOpts = (part, id) => C.map(r => { const why = r.why || (r.v[part].length ? null : part === "when" ? "it has no events" : "it has no conditions"); return opt(r.x.id, indLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
     + (id != null && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
   const wordOpts = (c, part) => { const r = C.find(r_ => r_.x.id === c.chip), ws = r && !r.why ? r.v[part] : []; return (ws.some(w => w[0] === c.what) ? "" : opt("", "choose ...", "", false)) + ws.map(w => opt(w[0], w[1], c.what, false)).join(""); };
-  const objHtml = (c, p) => {
-    if (!c.obj) { return ""; }
-    if ("num" in c.obj) { return `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">`; }
-    const ls = C.filter(r => !r.why && r.v.family === "price_line" && r.x.id !== c.chip), has = ls.some(r => r.x.id === c.obj.chip);
-    return sel(p, "line", (has ? "" : opt("", c.obj.chip != null ? "(removed)" : ls.length ? "choose ..." : "add another moving average to the chart", "", false)) + ls.map(r => opt(r.x.id, indLabel(r.x), c.obj.chip, false)).join(""));
-  };
+  const objHtml = (c, p) => !c.obj ? "" : `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">`;   // the one object a word takes: a level's number
   const whenHtml = (ln, p, i) => {
     const w = ln.when, pp = p + ".when";
     let h = `<div class="rline"><span class="rword rk">${i ? "or when" : "when"}</span>` + sel(pp, "chip", opt("", "no event (conditions alone)", w ? null : "", false) + chipOpts("when", w ? w.chip : null));
@@ -1763,9 +1755,9 @@ function ruleNewClause(v, part, not) {               // the clause for what was 
   if (part === "while") { c.not = not; }
   return c;
 }
-function ruleNewObj(c, part) {                       // the object a word takes, empty until set: a number, or another price line on the chart
+function ruleNewObj(c, part) {                       // the object a word takes, empty until set: a level's number
   const x = activeInds.find(y => y.id === c.chip), voc = x ? ruleVocab(indSpec(x, 0, 10)) : null, w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null;
-  return !w || !w[2] ? null : w[2] === "number" ? { num: null } : { chip: null };
+  return w && w[2] === "number" ? { num: null } : null;
 }
 const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
@@ -3533,7 +3525,6 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
     if (f === "chip") { o[k] = ruleNewClause(v, part, !!(c && c.not)); if (part === "when" && !(o.when && ruleFamily(o.when.chip) === "swings")) { o.while = o.while.filter(x => x.fact !== "delay"); } }   // the delay is a swing event's
     else if (f === "what") { if (c.fact) { c.fact = v; } else { c.what = v; c.obj = ruleNewObj(c, part); } }
     else if (f === "num") { c.obj = { num: v === "" ? null : +v }; }
-    else if (f === "line") { c.obj = { chip: v === "" ? null : +v }; }
     else if (f === "not") { c.not = v; }
     else if (f === "op") { c.op = v; }
     else if (f === "r") { c.r = v === "" ? null : +v; }

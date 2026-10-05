@@ -7,24 +7,24 @@ they hold".
 
   rule   = {"buy": [line, ...], "sell": [line, ...]}
   line   = {"when": clause, "while": [cond, ...]}                    either part may be left out, not both
-  clause = {"src": <an indicator's spec>, "what": <a word of its family>, "obj": object}     obj only where the word takes one
+  clause = {"src": <an indicator's spec>, "what": <a word of its family>, "obj": {"num": x}}  obj only where the word takes a number
   cond   = clause + {"not": bool}
          | {"fact": "lost" | "paid", "not": bool}                    the strategy's own last closed trade
          | {"fact": "delay", "op": "<=" | ">=", "r": n, "not": bool} the swing event's delay in candles (a line whose when is a swing event)
-  object = {"num": x}            a level (the words of a LEVEL indicator)
-         | {"src": <a price line's spec>}                            another price line (the words of a PRICE LINE)
 
 THE VOCABULARY - each indicator family's own words (WORDS), the one list the editor offers and the engine runs (rule_strategy):
-  swings      when: turns up, turns down, breaks up, breaks down - the swing structure's events, at their price levels (they can rest)
+  swings      when: turns up, turns down, breaks up, breaks down - the swing structure's events, at their price levels (they can rest);
+              while: in an up-swing (from the close that confirms an up-turn to the close that confirms the next down-turn), in a
+              down-swing (the reverse) - none before the first turn is confirmed
   macd        when: the line crosses above / below the signal, above / below zero; while: the line above / below the signal, above /
-              below zero, the histogram rising / falling
-  price line  (sma, ema, kama, vwema, wma, hull) when: the price crosses above / below it, it crosses above / below another price line;
-              while: the price above / below it, above / below another price line, rising / falling
+              below zero
+  price line  (sma, ema, kama, vwema, wma, hull) when: the price crosses above / below it; while: the price above / below it
   level       (rsi, adx, chop, cmf, atr, range %, $ volume, beta, wiggle, a ratio of two indicators) when: crosses above / below a
-              number; while: above / below a number, rising / falling
+              number; while: above / below a number
+  Not words (2026-10-05): a line against another line, and rising / falling - nothing has measured them.
 WHAT THE WORDS MEAN, at a candle's close t, from values known at that close (the candle before t is t-1): crosses above = at or below at
-t-1 and above at t; above = above at t; rising = higher at t than at t-1; the price = the candle's close. A value not known yet satisfies
-nothing, negated or not. Only the swing events have a price level before the candle trades, so only they can rest as orders.
+t-1 and above at t; above = above at t; the price = the candle's close. A value not known yet satisfies nothing, negated or not. Only the
+swing events have a price level before the candle trades, so only they can rest as orders.
 
 THE RUNNING IS THE ENGINE'S (library/rule_strategy.py); the execution is stated beside the rule (the spec's ~x suffix,
 library/engine_chart.split_rule). This module is the language alone: its words, its check (loud on anything it does not say) and its spec.
@@ -39,21 +39,18 @@ OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >=
 TRADE_FACTS = ("lost", "paid")
 SWING_EVENTS = ("upturn", "downturn", "breakup", "breakdown")
 
-# each family's words: what -> (the words shown, the object it takes: None | "number" | "line")
+# each family's words: what -> (the words shown, the object it takes: None | "number")
 WORDS = {
     "swings": {"when": {"upturn": ("turns up", None), "downturn": ("turns down", None), "breakup": ("breaks up", None), "breakdown": ("breaks down", None)},
-               "while": {}},
+               "while": {"up_swing": ("in an up-swing", None), "down_swing": ("in a down-swing", None)}},
     "macd": {"when": {"cross_up_signal": ("line crosses above the signal", None), "cross_down_signal": ("line crosses below the signal", None),
                       "cross_up_zero": ("line crosses above zero", None), "cross_down_zero": ("line crosses below zero", None)},
              "while": {"above_signal": ("line above the signal", None), "below_signal": ("line below the signal", None),
-                       "above_zero": ("line above zero", None), "below_zero": ("line below zero", None),
-                       "hist_rising": ("histogram rising", None), "hist_falling": ("histogram falling", None)}},
-    "price_line": {"when": {"price_cross_up": ("the price crosses above it", None), "price_cross_down": ("the price crosses below it", None),
-                            "cross_up": ("crosses above", "line"), "cross_down": ("crosses below", "line")},
-                   "while": {"price_above": ("the price above it", None), "price_below": ("the price below it", None),
-                             "above": ("above", "line"), "below": ("below", "line"), "rising": ("rising", None), "falling": ("falling", None)}},
+                       "above_zero": ("line above zero", None), "below_zero": ("line below zero", None)}},
+    "price_line": {"when": {"price_cross_up": ("the price crosses above it", None), "price_cross_down": ("the price crosses below it", None)},
+                   "while": {"price_above": ("the price above it", None), "price_below": ("the price below it", None)}},
     "level": {"when": {"cross_up": ("crosses above", "number"), "cross_down": ("crosses below", "number")},
-              "while": {"above": ("above", "number"), "below": ("below", "number"), "rising": ("rising", None), "falling": ("falling", None)}},
+              "while": {"above": ("above", "number"), "below": ("below", "number")}},
 }
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
 LEVELS = ("rsi", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
@@ -102,8 +99,6 @@ def _clause_ok(c, part, negatable):
         return "%r takes no object: %r" % (c["what"], c)
     if need == "number" and not (isinstance(obj, dict) and set(obj) == {"num"} and isinstance(obj["num"], (int, float)) and not isinstance(obj["num"], bool)):
         return "%r takes a number: %r" % (c["what"], c)
-    if need == "line" and not (isinstance(obj, dict) and set(obj) == {"src"} and family(obj["src"]) == "price_line"):
-        return "%r takes another price line: %r" % (c["what"], c)
     return None
 
 
@@ -179,30 +174,35 @@ def _selftest():
         [family(s) for s in ("swingscl:10b", "macd:12,26,9b", "sma:200b", "rsi:14b", "rangepct:21b~/~wiggle:b", "boll:20,2b")] == ["swings", "macd", "price_line", "level", "level", None])
     v = vocabulary("macd:12,26,9b")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
-        v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["hist_rising", "histogram rising", None] in v["while"] and vocabulary("boll:20,2b") is None, v)
+        v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line above the signal", None] in v["while"] and vocabulary("boll:20,2b") is None, v)
+    chk("no family says rising / falling or compares a line with another line; a price line speaks of the price alone; swings have their two states",
+        not any(w in ("rising", "falling", "hist_rising", "hist_falling") or o_ == "line" for f_ in WORDS.values() for part_ in f_.values() for w, (_t, o_) in part_.items())
+        and [w[0] for w in vocabulary("sma:200b")["while"]] == ["price_above", "price_below"] and [w[0] for w in vocabulary("sma:200b")["when"]] == ["price_cross_up", "price_cross_down"]
+        and [w[0] for w in vocabulary(SW)["while"]] == ["up_swing", "down_swing"])
     good = {"buy": [{"when": {"src": "macd:12,26,9b", "what": "cross_up_signal"}, "while": [{"src": "sma:200b", "what": "price_above"}, {"src": "rsi:14b", "what": "below", "obj": {"num": 70}, "not": True}]},
-                    {"while": [{"src": "ema:20b", "what": "above", "obj": {"src": "sma:50b"}}]}],
+                    {"while": [{"src": SW, "what": "up_swing"}, {"src": "ema:20b", "what": "price_above"}]}],
             "sell": [{"when": {"src": "rsi:14b", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"fact": "lost", "not": True}]})]}
-    chk("a rule in every word kind is accepted: a MACD cross with a price line and a negated level as conditions, a line of conditions alone (a price line against another), a level's cross, a swing event with its delay and a trade fact",
+    chk("a rule in every word kind is accepted: a MACD cross with a price line and a negated level as conditions, a line of conditions alone (in an up-swing, the price above an EMA), a level's cross, a swing event with its delay and a trade fact",
         check(good) is good)
     bad = []
     for rr in ({"buy": [up]},
                {"buy": [{"when": {"src": SW, "what": "sideways"}}], "sell": [dn]},
                {"buy": [{"while": []}], "sell": [dn]},
                {"buy": [{"when": {"src": "rsi:14b", "what": "cross_up"}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "sma:20b", "what": "cross_up", "obj": {"src": "rsi:14b"}}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "sma:20b", "what": "cross_up", "obj": {"src": "sma:50b"}}}], "sell": [dn]},
                {"buy": [{"when": {"src": "macd:12,26,9b", "what": "cross_up_signal", "obj": {"num": 1}}}], "sell": [dn]},
                {"buy": [{"when": {"src": "boll:20,2b", "what": "rising"}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "rsi:14b", "what": "rising"}}], "sell": [dn]},
+               {"buy": [{"when": {"src": SW, "what": "up_swing"}}], "sell": [dn]},
                {"buy": [{"when": {"src": "rsi:14b", "what": "cross_up", "obj": {"num": 30}}, "while": [{"fact": "delay", "op": "<=", "r": 2}]}], "sell": [dn]},
                {"buy": [{"on": {"src": SW, "ev": "upturn"}}], "sell": [{"on": {"src": SW, "ev": "downturn"}}]},
-               {"buy": [up], "sell": [dn], "exec": "open"}):
+               {"buy": [up], "sell": [dn], "exec": "open"},
+               {"buy": [{"while": [{"src": "rsi:14b", "what": "rising"}]}], "sell": [dn]}):
         try:
             check(rr)
         except ValueError as e:
             bad.append(str(e))
-    chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossed with a level; MACD's cross given an object; an indicator with no words; a while used as a when; a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution inside the rule - each an error",
-        len(bad) == 11 and "before the rules' vocabulary" in bad[9], bad)
+    chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing another line (not a word); MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution inside the rule; rising (not a word) - each an error",
+        len(bad) == 12 and "before the rules' vocabulary" in bad[9], bad)
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails
 

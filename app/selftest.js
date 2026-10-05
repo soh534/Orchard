@@ -2794,18 +2794,18 @@
     log(ok, "strategy chip: it opens as the plain swing turn of the swings indicator on the chart and its trades ARE the swing turn chip's; a condition added in the editor keeps only entries whose ratio at the PREVIOUS close was that high; an OR line and NOT work; the rule reads as text; a removed indicator ends the request", note);
   });
 
-  // THE INDICATORS' OWN WORDS (2026-10-05): a MACD rule with a price line's condition, built through the editor's controls, held to the chart's own served MACD and SMAs.
-  await step("strategy chip, the indicators' own words: buy when MACD's line crosses above its signal while SMA 20 is above SMA 50, sell when it crosses below, at the next open - every entry is the open after a candle where the served MACD line went from at or below its signal to above it with SMA 20 above SMA 50 at the close before, every such candle has its entry, every exit follows a cross below; the other price lines are offered as the object, never the line itself; an RSI counted in days is greyed with the engine's reason", async () => {
+  // THE INDICATORS' OWN WORDS (2026-10-05): a MACD cross with the price above a moving average, built through the editor's controls, held to the chart's own served MACD, SMA and closes.
+  await step("strategy chip, the indicators' own words: buy when MACD's line crosses above its signal while the price is above SMA 20, sell when it crosses below, at the next open - every entry is the open after a candle where the served MACD line went from at or below its signal to above it with the close before above the served SMA 20, every such candle has its entry, every exit follows a cross below; a moving average offers the price's words alone; an RSI counted in days is greyed with the engine's reason", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let ok = false, note = "";
     try {
-      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, s20 = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20 }, s50 = { key: "sma", id: _indSeq++, color: "#ff8fab", period: 50 };
+      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, s20 = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20 };
       const rd = { key: "rsi", id: _indSeq++, color: "#b07cff", period: 14, unit: "d" };
-      activeInds.push(mc, s20, s50, rd); renderChips();
+      activeInds.push(mc, s20, rd); renderChips();
       const hasSw = activeInds.some(x => x.key === "swings" && !x.autoK);   // the chart may hold other indicators (a restored layout): the step reads only its own
       $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
-      const words = await until(() => [mc, s20, s50, rd].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      const words = await until(() => [mc, s20, rd].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
       ruleEdRender();
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
@@ -2818,28 +2818,64 @@
       const greyed = opt("buy.0.when", rd.id).disabled && opt("buy.0.when", rd.id).textContent.includes("not days") && !opt("buy.0.when", mc.id).disabled && !opt("buy.0.when", s20.id).disabled;
       set("buy.0.when", "chip", String(mc.id)); set("buy.0.when", "what", "cross_up_signal");
       set("sell.0.when", "chip", String(mc.id)); set("sell.0.when", "what", "cross_down_signal");
-      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(s20.id)); set("buy.0.while.0", "what", "above");
-      const lineOpts = [...el("buy.0.while.0", "line").options].filter(o => o.value !== "").map(o => +o.value);
-      const lineOnly = lineOpts.includes(s50.id) && ![s20.id, mc.id, rd.id].some(i => lineOpts.includes(i)) && lineOpts.every(i => ruleFamily(i) === "price_line");   // the object of a price line's "above" is ANOTHER price line on the chart: never itself, never MACD or RSI
-      set("buy.0.while.0", "line", String(s50.id));
+      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(s20.id));
+      const whats = [...el("buy.0.while.0", "what").options].map(o => o.value).filter(Boolean).join();
+      const priceOnly = whats === "price_above,price_below" && !el("buy.0.while.0", "num");   // a moving average speaks of the price alone: no other line, no rising / falling, no box
+      set("buy.0.while.0", "what", "price_above");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d);
-      const textOk = text === "buy: when " + indLabel(mc) + " line crosses above the signal while " + indLabel(s20) + " above " + indLabel(s50) + "   \u00b7   sell: when " + indLabel(mc) + " line crosses below the signal";
-      const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10), a50 = indSpec(s50, 0, 10);
-      const r = await fetch("/indicators?ticker=VOO&res=1D&ind=" + [spec, ms, a20, a50].map(encodeURIComponent).join(",")).then(x => x.json());
+      const textOk = text === "buy: when " + indLabel(mc) + " line crosses above the signal while the price above " + indLabel(s20) + "   \u00b7   sell: when " + indLabel(mc) + " line crosses below the signal";
+      const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10);
+      const [r, cj] = await Promise.all([fetch("/indicators?ticker=VOO&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=VOO&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
-      const L = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], S = r.cols[a20], T = r.cols[a50], R = r.rects[spec], N = L.length;
+      const L = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], S = r.cols[a20], C = cj.candles.map(x => x.c), R = r.rects[spec], N = L.length;
       const known = (...v) => v.every(x => x != null);
       const up = e => known(L[e - 1], G[e - 1], L[e], G[e]) && L[e - 1] <= G[e - 1] && L[e] > G[e];
       const dn = e => known(L[e - 1], G[e - 1], L[e], G[e]) && L[e - 1] >= G[e - 1] && L[e] < G[e];
-      const want = []; for (let e = 1; e < N - 1; e++) { if (up(e) && known(S[e - 1], T[e - 1]) && S[e - 1] > T[e - 1]) { want.push(e); } }
+      const want = []; for (let e = 1; e < N - 1; e++) { if (up(e) && known(C[e - 1], S[e - 1]) && C[e - 1] > S[e - 1]) { want.push(e); } }   // the condition is read at the close before the cross's candle
       const ins = R.map(x => x.a - 1), outsOk = R.filter(x => x.why !== "open").every(x => dn(x.b - 1));
-      const insOk = R.length > 10 && ins.join() === want.join();
-      ok = words && empty && greyed && lineOnly && textOk && !!spec && spec.endsWith("~xnext_open/next_open") && insOk && outsOk;
-      note = "words asked=" + words + " | opens as the turn or empty=" + empty + " | RSI in days greyed with the engine's reason=" + greyed + " | the object lists the other price lines alone=" + lineOnly + " (" + lineOpts + ") | text=" + textOk + " (" + text + ") | VOO: " + R.length + " trades; entries = the " + want.length + " candles with an up-cross and SMA 20 above SMA 50 the close before: " + insOk + " | every exit after a down-cross: " + outsOk + (insOk ? "" : " | entries " + ins.slice(0, 6) + " want " + want.slice(0, 6));
+      const insOk = C.length === N && R.length > 10 && ins.join() === want.join();
+      ok = words && empty && greyed && priceOnly && textOk && !!spec && spec.endsWith("~xnext_open/next_open") && insOk && outsOk;
+      note = "words asked=" + words + " | opens as the turn or empty=" + empty + " | RSI in days greyed with the engine's reason=" + greyed + " | SMA 20's conditions: " + whats + " =" + priceOnly + " | text=" + textOk + " (" + text + ") | VOO: " + R.length + " trades; entries = the " + want.length + " candles with an up-cross and the close before above SMA 20: " + insOk + " | every exit after a down-cross: " + outsOk + (insOk ? "" : " | entries " + ins.slice(0, 6) + " want " + want.slice(0, 6));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
-    log(ok, "strategy chip, the indicators' own words: a MACD cross with a price line's condition, built in the editor, enters exactly after the served MACD's up-crosses with SMA 20 above SMA 50 the close before and exits after its down-crosses; the object is the other price line; an RSI in days is greyed with the engine's reason", note);
+    log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words alone; an RSI in days is greyed with the engine's reason", note);
+  });
+
+  // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
+  await step("strategy chip, a swing's state: no event, in while the swings are in an up-swing and out while in a down-swing, at the next open - built in the editor, its trades ARE the swing turn's at the next open, trade for trade with their numbers; the swings offer exactly their two states as conditions", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
+    let ok = false, note = "";
+    try {
+      const sw = { key: "swings", input: "hl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig" };
+      activeInds.push(sw); renderChips();
+      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+      const words = await until(() => ruleVocab(indSpec(sw, 0, 10)) !== undefined, 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sw.id));
+      const whats = [...el("buy.0.while.0", "what").options].map(o => o.value).filter(Boolean).join();
+      set("buy.0.while.0", "what", "up_swing");
+      click("addc", "sell.0"); set("sell.0.while.0", "chip", String(sw.id)); set("sell.0.while.0", "what", "down_swing");
+      set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
+      const spec = indSpec(d, 0, 10), text = ruleText(d), turn = "swturnwig:2b~xnext_open/next_open";
+      const textOk = text === "buy: while " + indLabel(sw) + " in an up-swing   \u00b7   sell: while " + indLabel(sw) + " in a down-swing";
+      const r = await fetch("/indicators?ticker=VOO&res=1D&ind=" + [spec, turn].map(encodeURIComponent).join(",")).then(x => x.json());
+      if (r.error) { throw new Error(r.error); }
+      const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6);
+      const A = r.rects[spec], B = r.rects[turn];
+      const equal = A.length > 50 && A.map(k).join() === B.map(k).join();
+      ok = words && whats === "up_swing,down_swing" && textOk && !!spec && equal;
+      note = "the swings' conditions: " + whats + " | text=" + textOk + " (" + text + ") | VOO: " + A.length + " trades = the swing turn's at the next open " + B.length + " with their numbers: " + equal;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
+    log(ok, "strategy chip, a swing's state: in while in an up-swing, out while in a down-swing, built in the editor, IS the swing turn at the next open, trade for trade", note);
   });
 
   await step("ratio of two chips: range % opens at 21, wiggle takes no number, the ratio's two pickers exist only for the ratio type and list the chips on the chart; the served range % equals the mean true range / close over the last 21 candles, the ratio equals its two chips divided, and a ratio whose chip was removed asks for nothing", async () => {
