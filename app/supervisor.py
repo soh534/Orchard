@@ -437,6 +437,9 @@ class Code:
         self.gate = kept_read(self.kept, {}, log)     # sha -> the gate's verdict; a commit is gated once - KEPT ACROSS THE SUPERVISOR'S RESTARTS (2026-10-03)
         self.pull = None                              # the last fast-forward attempt
         self.landed_at = None
+        self.candidate = None                         # origin/candidate - THE CANDIDATE (2026-10-05): new work is pushed there, never to main
+        self.candidate_ahead = False                  # the candidate has commits main has not (main its ancestor, or the two diverged)
+        self.promote = None                           # the last promotion attempt: {at, sha, ok, why, text}
 
     def git(self, *args, timeout=60):
         r = subprocess.run(["git", *args], cwd=str(self.live), capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
@@ -452,6 +455,10 @@ class Code:
             parts = out.split("\n")
             self.head_subject = parts[0][:140]
             self.head_when = parts[1] if len(parts) > 1 else ""
+        c, out, _ = self.git("rev-parse", "--verify", "-q", "origin/candidate")
+        self.candidate = out if c == 0 and out else None
+        self.candidate_ahead = bool(self.candidate and self.origin and self.candidate != self.origin
+                                    and self.git("merge-base", "--is-ancestor", self.candidate, self.origin)[0] != 0)
 
     def fetch(self):
         self.fetch_at = time.time()
@@ -534,9 +541,34 @@ class Code:
         self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
         return res
 
+    def _promote(self):
+        """THE CANDIDATE (2026-10-05, gated promotion - the merge queue's way): new work is pushed to origin/candidate, never to main.
+        A candidate ahead of main (main its ancestor) is gated once; green, this pushes it to origin/main and the landing in tick takes
+        it on the kept verdict - one gate run per change, main only ever holding gated commits, the live code only ever a green one.
+        Red, main and the live code stay where they are (the alert names the commit; the next candidate is gated in its place). A
+        candidate that has diverged from main (main moved without it) is said and left alone - nothing is ever forced."""
+        cand, main = self.candidate, self.origin
+        if not (cand and main and self.candidate_ahead):
+            return
+        if self.git("merge-base", "--is-ancestor", main, cand)[0] != 0:
+            if not (self.promote and self.promote.get("sha") == cand and self.promote.get("why") == "diverged"):
+                self.log.write("candidate %s has diverged from main %s - not promoted: push a candidate built on main" % (cand[:7], main[:7]))
+            self.promote = {"at": now_s(), "sha": cand, "ok": False, "why": "diverged",
+                            "text": "the candidate %s is not built on main %s (main moved without it)" % (cand[:7], main[:7])}
+            return
+        g = self.gate.get(cand) or self.run_gate(cand)
+        if not g["ok"]:
+            return
+        c, out, err = self.git("push", "-q", "origin", "%s:refs/heads/main" % cand, timeout=120)
+        self.promote = {"at": now_s(), "sha": cand, "ok": c == 0, "why": "pushed" if c == 0 else "push refused", "text": (err or out)[:300]}
+        self.log.write("promote %s -> main: %s" % (cand[:7], "ok" if c == 0 else "REFUSED - " + (err or out)[:200]))
+        if c == 0:
+            self.fetch()                              # origin/main now names the candidate: the landing below takes it on its kept verdict
+
     def tick(self):
         """One minute's duty. True when a pull landed."""
         self.fetch()
+        self._promote()
         if not (self.head and self.origin) or self.head == self.origin:
             return False
         g = self.gate.get(self.origin) or self.run_gate(self.origin)
@@ -572,7 +604,9 @@ class Code:
                 "fetch": {"at": time.strftime("%H:%M:%S", time.localtime(self.fetch_at)) if self.fetch_at else None,
                           "ok_ago_s": round(now - self.fetch_ok_at) if self.fetch_ok_at else None,
                           "error": self.fetch_err, "error_for_s": round(now - self.fetch_err_since) if self.fetch_err_since else None},
-                "gate": g, "pull": self.pull, "rigs": list(GATE_RIGS) if self.gate_cmds is None else ["(rig)"]}
+                "gate": g, "pull": self.pull, "rigs": list(GATE_RIGS) if self.gate_cmds is None else ["(rig)"],
+                "candidate": self.candidate, "candidate_ahead": self.candidate_ahead,
+                "candidate_gate": self.gate.get(self.candidate) if self.candidate else None, "promote": self.promote}
 
 
 # ---- notify -----------------------------------------------------------------------------------------------------------------------
@@ -771,7 +805,10 @@ class Supervisor:
                 return "A failure in Orchard's own code (the line above): tell Claude - resume only after the fix has landed."
             return "The book's orders contradicted its own state - a defect in Orchard, not the market: tell Claude - resume only after the fix has landed."
         if key.startswith("gate red"):
-            return "The commit did not land - the live code is unchanged and keeps running; the gate's lines above name the failing step: fix it and push again."
+            return "The commit did not land - the live code is unchanged and keeps running; the gate's lines above name the failing step: fix it and push again (to candidate)."
+        if key == "promotion failing":
+            return ("The candidate is green but main could not be moved to it (the line above says why): a candidate not built on main is "
+                    "rebuilt on main and pushed again; a refused push means GitHub refused the supervisor - check its access. The live code is unchanged.")
         if key.endswith("keeps dying"):
             return "The child's log (the status page) says why; the supervisor starts it again after its pause, and at once when a pull lands."
         if key.endswith("not started"):
@@ -789,6 +826,11 @@ class Supervisor:
         g = c.gate.get(c.origin) if c.origin else None
         if g and not g["ok"] and c.behind_now():
             ev["gate red " + c.origin[:7]] = "\n".join(g["tail"])
+        cg = c.gate.get(c.candidate) if (c.candidate and c.candidate_ahead) else None
+        if cg and not cg["ok"]:
+            ev["gate red " + c.candidate[:7]] = "\n".join(cg["tail"])
+        if c.candidate_ahead and c.promote and c.promote.get("sha") == c.candidate and not c.promote["ok"]:
+            ev["promotion failing"] = c.promote["text"]
         if c.pull and not c.pull["ok"] and c.behind_now():
             ev["pull not fast-forward"] = c.pull["text"]
         if c.fetch_err_since and time.time() - c.fetch_err_since > FETCH_FAILING_AFTER:
@@ -1162,6 +1204,46 @@ def _selftest():
     landed = code.tick()
     check("once the tree is clean the same commit lands (its gate verdict kept)", landed and (A / "f.txt").read_text() == "five\n")
     check("the supervisor's log records the pulls", any("pull" in ln for ln in tail(slog.path, 50)))
+
+    # (a2) THE CANDIDATE (2026-10-05): work pushed to origin/candidate is gated once, promoted to main and landed; red, nothing moves
+    gate_runs = lambda sha: sum(1 for ln in tail(Log("gate").path, 400) if ln.endswith("gate for %s" % sha[:7]))
+    g(B, "pull", "-q")
+    (B / "f.txt").write_text("six\n"); g(B, "commit", "-q", "-am", "six"); g(B, "push", "-q", "origin", "HEAD:candidate")   # to the candidate, not to main
+    sha_six = g(B, "rev-parse", "HEAD").stdout.strip()
+    main_before = g(origin, "rev-parse", "main").stdout.strip()
+    landed = code.tick()
+    main_after = g(origin, "rev-parse", "main").stdout.strip()
+    check("a green candidate is promoted: origin/main moves to it and the live checkout lands on it, on ONE gate run",
+          landed and main_before != sha_six and main_after == sha_six and code.head == sha_six and (A / "f.txt").read_text() == "six\n"
+          and code.promote and code.promote["ok"] and gate_runs(sha_six) == 1, (landed, main_after[:7], (code.head or "")[:7], code.promote, gate_runs(sha_six)))
+    check("once promoted the candidate is nothing to promote", not code.candidate_ahead and not code.tick())
+    code.gate_cmds = red
+    (B / "f.txt").write_text("seven\n"); g(B, "commit", "-q", "-am", "seven"); g(B, "push", "-q", "origin", "HEAD:candidate")
+    sha_seven = g(B, "rev-parse", "HEAD").stdout.strip()
+    landed = code.tick()
+    sv_ = Supervisor(live=A, children=[], code=code, notifier=Notifier(slog, send=lambda subj, body: None, popup=lambda t, b: None))
+    ev_ = sv_.active_events()
+    check("a red candidate moves nothing: main and the live checkout stay, the alert names the commit",
+          (not landed) and g(origin, "rev-parse", "main").stdout.strip() == sha_six and code.head == sha_six and code.candidate_ahead
+          and ("gate red " + sha_seven[:7]) in ev_ and "push again (to candidate)" in ev_["gate red " + sha_seven[:7]], (landed, list(ev_)))
+    code.gate_cmds = green
+    (B / "f.txt").write_text("eight\n"); g(B, "commit", "-q", "-am", "eight"); g(B, "push", "-q", "origin", "HEAD:candidate")
+    sha_eight = g(B, "rev-parse", "HEAD").stdout.strip()
+    landed = code.tick()
+    check("the next candidate is gated in the red one's place and, green, lands with it (its parent included)",
+          landed and code.head == sha_eight and g(origin, "rev-parse", "main").stdout.strip() == sha_eight and ("gate red " + sha_seven[:7]) not in sv_.active_events())
+    C = tmp / "third"
+    g(tmp, "clone", "-q", str(origin), str(C))
+    (C / "g.txt").write_text("direct\n"); g(C, "add", "."); g(C, "commit", "-q", "-m", "direct"); g(C, "push", "-q", "origin", "HEAD:main")   # main moved by a direct push
+    sha_direct = g(C, "rev-parse", "HEAD").stdout.strip()
+    g(B, "reset", "-q", "--hard", sha_eight)
+    (B / "f.txt").write_text("nine\n"); g(B, "commit", "-q", "-am", "nine"); g(B, "push", "-q", "-f", "origin", "HEAD:candidate")   # a candidate built on the old main
+    sha_nine = g(B, "rev-parse", "HEAD").stdout.strip()
+    landed = code.tick()
+    ev_ = sv_.active_events()
+    check("a direct push to main still lands as before, and a candidate not built on main is said and never forced",
+          landed and code.head == sha_direct and g(origin, "rev-parse", "main").stdout.strip() == sha_direct and code.promote["why"] == "diverged"
+          and code.promote["sha"] == sha_nine and "promotion failing" in ev_, (landed, (code.head or "")[:7], code.promote, list(ev_)))
 
     # (b) children: the restart discipline
     CRASH_WAIT, STORM_WINDOW = 0.05, 60.0
