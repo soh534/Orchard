@@ -1,12 +1,15 @@
-"""THE STRATEGY CHIP ON THE ENGINE (2026-10-03; the cleanup's fill step - one fill law): a rule written in what the chips on the chart
-can say (library/rules.py: buy lines and sell lines - an event and conditions per line, OR between lines, AND inside, NOT per condition)
-run by the engine as the swing strategies are: it reads only through the door, one closed candle at a time, and places the orders its
-stated execution gives its wants; the matcher fills them. Nothing here prices a fill.
+"""THE STRATEGY CHIP ON THE ENGINE (2026-10-03; the cleanup's fill step - one fill law; 2026-10-05: the indicators' own words): a rule
+written in what the indicators on the chart can say (library/rules.py: buy lines and sell lines - a when and while conditions per line, OR
+between lines, AND inside, NOT per condition; each indicator family's words, rules.WORDS) run by the engine as the swing strategies are:
+it reads only through the door, one closed candle at a time, and places the orders its stated execution gives its wants; the matcher fills
+them. Nothing here prices a fill.
 
-  ITS WORDS, ONE CLOSED CANDLE AT A TIME. A swings chip's four events (SwingWords: the swing strategies' structure - the zigzag at k x
-  its unit, library/stepwise.py - turns and breaks together, as swing_strategy.Swing steps them); any line-like chip's value (its own
+  ITS WORDS, ONE CLOSED CANDLE AT A TIME. A swings indicator's four events (SwingWords: the swing strategies' structure - the zigzag at k x
+  its unit, library/stepwise.py - turns and breaks together, as swing_strategy.Swing steps them); any other indicator's values (its own
   machine from indicators.REGISTRY fed each candle as it closes - a machine reads its bars in order, so a value is what was known at that
-  close; a chip that reads a benchmark beside the stock is refused by name until the door carries one); the close.
+  close; MACD's line, signal and histogram; an indicator that reads a benchmark beside the stock is refused by name until the door carries
+  one); the close. Each value's last three closes are kept: a word read at the close before an event (crosses, rising) compares it with the
+  close before that. A value not known yet makes a word neither true nor false: it satisfies nothing, negated or not.
   ITS EXECUTION (library/execution.py, stated as a swing strategy states it - entry and exits, the unclear minute where one can happen):
     resting    a line's event rests as an order at its level from the decision before (a buy: a stop on the way up, a limit on the
                way down; a sell the other way) while the line's conditions hold at that close - only where every line of that side
@@ -55,7 +58,7 @@ class SwingWords:
     def __init__(self, spec):
         name, ps, unit = I.parse_spec(spec)
         if unit != "b":
-            raise ValueError("a rule reads bar-unit chips: %r" % spec)
+            raise ValueError("a rule reads periods counted in candles, not days: %r" % spec)
         if not _sw.is_name(name):
             raise ValueError("a rule's event source is a swings chip, not %r" % spec)
         q = _sw.parse(name)
@@ -63,7 +66,7 @@ class SwingWords:
             raise ValueError("a rule's swing source is a swings chip, not %r" % spec)
         k = float(ps[0]) if ps else (2.0 if q["sunit"] else 3.0)
         if k == 0:
-            raise ValueError("auto k is not yet written as step-by-step strategy logic: %r" % spec)
+            raise ValueError("an automatic turn size (auto k) is not written for the engine yet: %r" % spec)
         self.spec, self.q, self.k = spec, q, k
         self.closes = q["basis"] in ("cl", "vw")
         self.unit = (SW.AtrUnit() if q["sunit"] == "atr" else SW.WiggleUnit(window=q["swin"])) if q["sunit"] in ("atr", "wig") else None
@@ -151,7 +154,7 @@ class ValueWords:
             return
         name, ps, unit = I.parse_spec(src)
         if unit != "b":
-            raise ValueError("a rule reads bar-unit chips for now, not %r" % src)
+            raise ValueError("a rule reads periods counted in candles, not days: %r" % src)
         if name in I.SERIES_FN:
             raise ValueError("%r says events, not a value" % src)
         if name in I.BENCH_NEEDS:
@@ -174,22 +177,65 @@ class ValueWords:
         return v.get(self.col) if isinstance(v, dict) else v
 
 
+def _value_keys(c):
+    """The values a clause reads: [(spec, column)] - MACD's three columns, any other indicator's one, the price line it is compared with."""
+    f = RL.family(c["src"])
+    keys = [(c["src"], col) for col in ("line", "sig", "hist")] if f == "macd" else [(c["src"], None)] if f in ("price_line", "level") else []
+    o = c.get("obj") or {}
+    if "src" in o:
+        keys.append((o["src"], None))
+    return keys
+
+
+def _clauses(rule):
+    for part in ("buy", "sell"):
+        for ln in rule[part]:
+            if ln.get("when") is not None:
+                yield ln["when"]
+            for c in ln.get("while") or []:
+                if "src" in c:
+                    yield c
+
+
 def _sources(rule):
-    swing = sorted({ln["on"]["src"] for part in ("buy", "sell") for ln in rule[part] if ln.get("on")})
-    value = sorted({(o["src"], o.get("col")) for part in ("buy", "sell") for ln in rule[part] for c in (ln.get("if") or []) if "l" in c
-                    for o in (c["l"], c["r"]) if "src" in o}, key=lambda x: (x[0], x[1] or ""))
+    cl = list(_clauses(rule))
+    swing = sorted({c["src"] for c in cl if RL.family(c["src"]) == "swings"})
+    value = sorted({k for c in cl for k in _value_keys(c)}, key=lambda x: (x[0], x[1] or ""))
     return swing, value
 
 
+def vocabulary(spec):
+    """What a rule can say with an indicator, as the engine reads it (2026-10-05) - the one list the editor offers: its family's words
+    (rules.vocabulary), {"refused": why} when the engine cannot read it (periods in days, an automatic turn size, a benchmark beside the
+    stock - each said by the reader that refuses it), or None when it speaks no words."""
+    v = RL.vocabulary(spec)
+    if v is None:
+        return None
+    try:
+        if v["family"] == "swings":
+            SwingWords(spec)
+        for s_, col in _value_keys({"src": spec}):
+            ValueWords(s_, col)
+    except ValueError as e:
+        return {"refused": str(e)}
+    return v
+
+
 def facts(rule):
-    """What the execution check needs from a rule: (end_input - a swings chip it reads is on the closes or the VWAP; rest_entry - every
-    buy line has an event; rest_exit - every sell line has one). Every source it names is read here, so a bad one fails now."""
+    """What the execution check needs from a rule: (end_input - a swings indicator it reads is on the closes or the VWAP; rest_entry -
+    every buy line's when is a swing event, the only words with a price level before the candle trades; rest_exit - likewise every sell
+    line). Every source it names is read here, so a bad one fails now."""
     RL.check(rule)
     swing, value = _sources(rule)
     ws = [SwingWords(s) for s in swing]
     for s, col in value:
         ValueWords(s, col)
-    return (any(w.closes for w in ws), all(ln.get("on") for ln in rule["buy"]), all(ln.get("on") for ln in rule["sell"]))
+    rests = lambda part: all(ln.get("when") is not None and RL.family(ln["when"]["src"]) == "swings" for ln in rule[part])
+    return (any(w.closes for w in ws), rests("buy"), rests("sell"))
+
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
 class Rule(CS.CandleStrategy):
@@ -208,8 +254,8 @@ class Rule(CS.CandleStrategy):
         self._begin()
         self._sw = {s: SwingWords(s) for s in self.swing_src}
         self._val = {k: ValueWords(*k) for k in self.value_src}
-        self._prev, self._cur = {}, {}                              # the values as known at the close before the last, and at the last
-        self._cprev = self._ccur = None                             # the closes, likewise
+        self._hist = {k: [] for k in self.value_src}                # each value at the last three closes, the newest last
+        self._chist = []                                            # the closes, likewise
         self._ev = {}
         self._i = -1
         self._bars = []
@@ -221,65 +267,109 @@ class Rule(CS.CandleStrategy):
     def _step(self, c):
         self._i += 1
         ev = {s: w.step(c) for s, w in self._sw.items()}
-        vals = {k: v.step(c) for k, v in self._val.items()}
-        self._prev, self._cur = self._cur, vals
-        self._cprev, self._ccur = self._ccur, c.get("c")
+        for k, v in self._val.items():
+            h = self._hist[k]
+            h.append(v.step(c))
+            del h[:-3]
+        self._chist.append(c.get("c"))
+        del self._chist[:-3]
         self._ev = ev
         return {"i": self._i, "date": c.get("date"), "t": c.get("t"), "t_end": c.get("t_end"), "t_close": c.get("t_close", c.get("t_end"))}
 
     def _words(self):
-        return (self._sw, self._val, self._prev, self._cur, self._cprev, self._ccur, self._ev, self._i)
+        return (self._sw, self._val, self._hist, self._chist, self._ev, self._i)
 
     def _set_words(self, w):
-        self._sw, self._val, self._prev, self._cur, self._cprev, self._ccur, self._ev, self._i = w
+        self._sw, self._val, self._hist, self._chist, self._ev, self._i = w
 
-    def _value(self, o, at):
-        if "num" in o:
-            return o["num"]
-        if "price" in o:
-            return self._cprev if at == "prev" else self._ccur
-        return (self._prev if at == "prev" else self._cur).get((o["src"], o.get("col")))
+    def _at(self, x, back):
+        """A value `back` closes before the last (0 = the last): a number is itself, "price" the close, (spec, column) the indicator's."""
+        if _num(x):
+            return x
+        h = self._chist if x == "price" else self._hist[x]
+        return h[-1 - back] if len(h) > back else None
 
-    def _holds(self, c, at, efacts, st):
-        """One condition read at `at` (the close before the last, or the last). Unknown = not satisfied, negated or not."""
-        if "fact" in c:
-            v = st["last"] is not None and ((st["last"] <= 0) if c["fact"] == "lost" else (st["last"] > 0))
-        elif "evfact" in c:
-            f = (efacts or {}).get(c["evfact"])
-            if f is None:
-                return False
-            v = RL.OPS[c["op"]](f, c["r"])
+    def _says(self, c, t):
+        """A clause's word at the close `t` closes before the last: True, False, or None when a value it reads is not known yet."""
+        f, w = RL.family(c["src"]), c["what"]
+        if f == "macd":
+            L, G, H = ((c["src"], k) for k in ("line", "sig", "hist"))
+            form = {"cross_up_signal": ("xup", L, G), "cross_down_signal": ("xdn", L, G), "cross_up_zero": ("xup", L, 0.0), "cross_down_zero": ("xdn", L, 0.0),
+                    "above_signal": ("gt", L, G), "below_signal": ("lt", L, G), "above_zero": ("gt", L, 0.0), "below_zero": ("lt", L, 0.0),
+                    "hist_rising": ("up", H, None), "hist_falling": ("dn", H, None)}[w]
+        elif f == "price_line":
+            X = (c["src"], None)
+            Y = (c["obj"]["src"], None) if c.get("obj") else None
+            form = {"price_cross_up": ("xup", "price", X), "price_cross_down": ("xdn", "price", X), "cross_up": ("xup", X, Y), "cross_down": ("xdn", X, Y),
+                    "price_above": ("gt", "price", X), "price_below": ("lt", "price", X), "above": ("gt", X, Y), "below": ("lt", X, Y),
+                    "rising": ("up", X, None), "falling": ("dn", X, None)}[w]
         else:
-            a, b = self._value(c["l"], at), self._value(c["r"], at)
-            if a is None or b is None:
+            V = (c["src"], None)
+            n = (c.get("obj") or {}).get("num")
+            form = {"cross_up": ("xup", V, n), "cross_down": ("xdn", V, n), "above": ("gt", V, n), "below": ("lt", V, n),
+                    "rising": ("up", V, None), "falling": ("dn", V, None)}[w]
+        op, a, b = form
+        a0 = self._at(a, t)
+        if op in ("up", "dn"):
+            a1 = self._at(a, t + 1)
+            return None if a0 is None or a1 is None else (a0 > a1 if op == "up" else a0 < a1)
+        b0 = self._at(b, t)
+        if op in ("gt", "lt"):
+            return None if a0 is None or b0 is None else (a0 > b0 if op == "gt" else a0 < b0)
+        a1, b1 = self._at(a, t + 1), self._at(b, t + 1)
+        if None in (a0, a1, b0, b1):
+            return None
+        return (a1 <= b1 and a0 > b0) if op == "xup" else (a1 >= b1 and a0 < b0)
+
+    def _holds(self, c, t, efacts, st):
+        """One condition read at the close `t` closes before the last. Unknown = not satisfied, negated or not."""
+        if "fact" in c:
+            if c["fact"] == "delay":
+                f = (efacts or {}).get("delay")
+                if f is None:
+                    return False
+                v = RL.OPS[c["op"]](f, c["r"])
+            else:
+                v = st["last"] is not None and ((st["last"] <= 0) if c["fact"] == "lost" else (st["last"] > 0))
+        else:
+            v = self._says(c, t)
+            if v is None:
                 return False
-            v = RL.OPS[c["op"]](a, b)
         return (not v) if c.get("not") else v
 
     def _fires(self, lines, st):
-        """Does a line fire on the candle just stepped: its event happened on it (its conditions as of the close before), or - a line of
-        conditions alone - they hold at its close."""
+        """Does a line fire on the candle just stepped: its when happened on it (its conditions as known at the close before, when the
+        event was armed), or - a line of conditions alone - they hold at its close."""
         for ln in lines:
-            on = ln.get("on")
-            if on is not None:
-                e = self._ev.get(on["src"], {}).get(on["ev"])
-                if e is not None and all(self._holds(c, "prev", e[1], st) for c in ln.get("if") or []):
+            wh = ln.get("when")
+            if wh is not None:
+                if RL.family(wh["src"]) == "swings":
+                    e = self._ev.get(wh["src"], {}).get(wh["what"])
+                    if e is None:
+                        continue
+                    ef = e[1]
+                else:
+                    if self._says(wh, 0) is not True:
+                        continue
+                    ef = None
+                if all(self._holds(c, 1, ef, st) for c in ln.get("while") or []):
                     return True
-            elif all(self._holds(c, "cur", None, st) for c in ln["if"]):
+            elif all(self._holds(c, 0, None, st) for c in ln["while"]):
                 return True
         return False
 
     def _resting(self, lines, side, st):
-        """The orders a side's event lines rest for the next candle: one per line whose conditions hold at this close, at its event's level."""
+        """The orders a side's lines rest for the next candle (every when a swing event - facts() refuses resting otherwise): one per line
+        whose conditions hold at this close, at its event's level."""
         out = []
         for ln in lines:
-            on = ln["on"]
-            lv = self._sw[on["src"]].levels().get(on["ev"])
-            if lv is None or not all(self._holds(c, "cur", lv[1], st) for c in ln.get("if") or []):
+            wh = ln["when"]
+            lv = self._sw[wh["src"]].levels().get(wh["what"])
+            if lv is None or not all(self._holds(c, 0, lv[1], st) for c in ln.get("while") or []):
                 continue
-            up = on["ev"] in UP
+            up = wh["what"] in UP
             kind = ("STP" if up else "LMT") if side == "BUY" else ("LMT" if up else "STP")
-            out.append((kind, lv[0], on["ev"]))
+            out.append((kind, lv[0], wh["what"]))
         return out
 
     # ---- fills
@@ -369,6 +459,14 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
         if not cond:
             fails.append(name)
+
+    def W(src, what, obj=None, neg=False):
+        c = {"src": src, "what": what}
+        if obj is not None:
+            c["obj"] = obj
+        if neg:
+            c["not"] = True
+        return c
     cal = XT.Calendar.xnys()
     days = [d for d in cal.dates if d >= "2026-03-02"][:10]
     rows = [(100, 100, 100, 100), (100, 102, 95, 96), (96, 97, 88, 89), (89, 92, 85, 90), (90, 95, 89, 94), (95, 101, 94, 100), (100, 104, 99, 103),
@@ -376,7 +474,7 @@ def _selftest():
     cands = [{"date": d, "o": o, "h": h, "l": l, "c": c, "v": 1000, "vw": c} for d, (o, h, l, c) in zip(days, rows)]
     src = TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1000, "vw": c["c"]}] for c in cands})
     S10 = "swings:10b"                                           # a 10 % turn: day 2 confirms the high 102 (downturn at 91.8), day 4 the low 85 (upturn at 93.5), day 7 the high 104 (downturn at 93.6)
-    turn = {"buy": [{"on": {"src": S10, "ev": "upturn"}}], "sell": [{"on": {"src": S10, "ev": "downturn"}}]}
+    turn = {"buy": [{"when": W(S10, "upturn")}], "sell": [{"when": W(S10, "downturn")}]}
 
     def fills(rule, *ex):
         r = run_rule("T", rule, src, cal, execution=E.Execution(*ex), start=days[0], end=days[-1])[0]
@@ -387,14 +485,7 @@ def _selftest():
     f2, _r = fills(turn, "resting", "resting", None, "hit")
     chk("a resting buy: after day 3's close the upturn level is the low 85 x 1.1 = 93.5 - day 4 opens at 90 and reaches it: bought AT 93.5 the day it happens; the same exit",
         f2 == [(4, "in", 93.5), (7, "out", 93.6)], f2)
-    cross = {"buy": [{"if": [{"l": {"price": "close"}, "op": ">", "r": {"num": 100}}]}], "sell": [{"if": [{"l": {"price": "close"}, "op": "<", "r": {"num": 95}}]}]}
-    f3, _r = fills(cross, "at_close", "at_close")
-    chk("at the close: judged a minute before it on the candle so far - day 6 closes 103 > 100: bought at that close; day 7 closes 93 < 95: sold at that close",
-        f3 == [(6, "in", 103.0), (7, "out", 93.0)], f3)
-    f4, r4 = fills(cross, "next_open", "next_open")
-    chk("the same lines at the next open: judged at day 6's close, bought at day 7's open (103); judged at day 7's close, sold at day 8's open (93); the position column at each close",
-        f4 == [(7, "in", 103.0), (8, "out", 93.0)] and r4["cols"]["pos"] == [0, 0, 0, 0, 0, 0, 0, 1, 0, 0], (f4, r4["cols"]["pos"]))
-    notlost = {"buy": [{"on": {"src": S10, "ev": "upturn"}, "if": [{"fact": "lost", "not": True}]}], "sell": turn["sell"]}
+    notlost = {"buy": [{"when": W(S10, "upturn"), "while": [{"fact": "lost", "not": True}]}], "sell": turn["sell"]}
     f5, _r = fills(notlost, "next_open", "resting")
     chk("a trade fact: before the first trade nothing was lost, so 'not lost' holds - the same first trade", f5 == f1, f5)
 
@@ -404,19 +495,21 @@ def _selftest():
             return None
         except ValueError as e:
             return str(e)
-    r1 = refused(cross, "resting", "next_open")
+    state = {"buy": [{"while": [W("sma:3b", "price_above")]}], "sell": [{"while": [W("sma:3b", "price_below")]}]}
+    r1 = refused(state, "resting", "next_open")
     r2 = refused(turn, "next_open", "at_close")
-    r3 = refused({"buy": [{"on": {"src": "swingscl:10b", "ev": "upturn"}}], "sell": [{"on": {"src": "swingscl:10b", "ev": "downturn"}}]}, "next_open", "resting")
-    r4_ = refused({"buy": [{"if": [{"l": {"src": "beta:63b"}, "op": ">", "r": {"num": 1}}]}], "sell": cross["sell"]}, "next_open", "next_open")
-    r5 = refused({"buy": [{"on": {"src": "ema:20b", "ev": "upturn"}}], "sell": turn["sell"]}, "next_open", "resting")
-    chk("refused, each said: a line of conditions alone cannot rest; next open and the close never mix; a swings chip on the closes acts only at the next open; a chip reading a benchmark is not on the engine yet; an event's source is a swings chip",
-        r1 and "cannot rest" in r1 and r2 and "one moment" in r2 and r3 and "next open" in r3 and r4_ and "benchmark" in r4_ and r5 and "swings chip" in r5, (r1, r2, r3, r4_, r5))
+    r3 = refused({"buy": [{"when": W("swingscl:10b", "upturn")}], "sell": [{"when": W("swingscl:10b", "downturn")}]}, "next_open", "resting")
+    r4_ = refused({"buy": [{"while": [W("beta:63b", "above", {"num": 1})]}], "sell": state["sell"]}, "next_open", "next_open")
+    r5 = refused({"buy": [{"when": W("rsi:14b", "cross_up", {"num": 30})}], "sell": turn["sell"]}, "resting", "resting")
+    r6 = refused({"buy": [{"on": {"src": S10, "ev": "upturn"}}], "sell": [{"on": {"src": S10, "ev": "downturn"}}]}, "next_open", "next_open")
+    chk("refused, each said: a line of conditions alone cannot rest; next open and the close never mix; a swings indicator on the closes acts only at the next open; an indicator reading a benchmark is not on the engine yet; a level's cross has no price to rest at; a rule written before the vocabulary",
+        r1 and "cannot rest" in r1 and r2 and "one moment" in r2 and r3 and "next open" in r3 and r4_ and "benchmark" in r4_ and r5 and "cannot rest" in r5 and r6 and "before the rules' vocabulary" in r6, (r1, r2, r3, r4_, r5, r6))
 
     # ---- THE OLD FOLD'S RIGS, ON THE ENGINE (2026-10-03): its behaviour is the strategy chip's specification
     import swing_strategy as SS
 
     def mk(rows):
-        ds = [d for d in cal.dates if d >= "2025-01-02"][:len(rows)]
+        ds = [d for d in cal.dates if d >= "2023-01-03"][:len(rows)]
         cs = [dict(r, date=d, v=1000, vw=r["c"]) for d, r in zip(ds, rows)]
         return cs, TL.TapeSource({"T": cs}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1000, "vw": c["c"]}] for c in cs})
 
@@ -428,8 +521,9 @@ def _selftest():
         r = run_rule("T", rule, sr, cal, execution=E.Execution(*ex), start=cs[0]["date"], end=cs[-1]["date"])[0]
         return [(b, a, round(px, 4)) for b, a, px, _w in r["fills"]]
     NR = ("next_open", "resting")
+    NN = ("next_open", "next_open")
     SWs = "swings:10b"
-    up, dn, bu, bd = ({"on": {"src": SWs, "ev": e}} for e in ("upturn", "downturn", "breakup", "breakdown"))
+    up, dn, bu, bd = ({"when": W(SWs, e)} for e in ("upturn", "downturn", "breakup", "breakdown"))
     turn10 = {"buy": [up], "sell": [dn]}
     h2 = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 104, "h": 112, "l": 103, "c": 111}, {"o": 115, "h": 121, "l": 114, "c": 120}, {"o": 105, "h": 106, "l": 104, "c": 105}]
     chk("by hand, real bars: the low 100 confirmed at 110 on bar 1 -> in at bar 2's open 115; the high 121 confirms at 108.9, a resting sell, and bar 3 OPENS at 105 through it -> out at that open",
@@ -452,7 +546,7 @@ def _selftest():
     tape = zz([1.5, 1.5, 4, 4, 1.5, 4, 2.5, 1.2, 3, 1.3, 3.5, 1.2, 4, 1.5, 1.4, 5, 1.2, 3], jag=0.02)
     cs_t, sr_t = mk(tape)
     for label, rule, chip, ex_ in (("swing turn", turn10, "swturn", NR), ("swing break", {"buy": [bu], "sell": [bd]}, "swbreak", NR),
-                                   ("swing turn on the closes", {"buy": [{"on": {"src": "swingscl:10b", "ev": "upturn"}}], "sell": [{"on": {"src": "swingscl:10b", "ev": "downturn"}}]}, "swturncl", ("next_open", "next_open"))):
+                                   ("swing turn on the closes", {"buy": [{"when": W("swingscl:10b", "upturn")}], "sell": [{"when": W("swingscl:10b", "downturn")}]}, "swturncl", NN)):
         a = run_(rule, tape, *ex_)
         sw = SS.run_swing("T", chip, [10], sr_t, cal, execution=E.Execution(*ex_), start=cs_t[0]["date"], end=cs_t[-1]["date"])[0]
         b = [(i, act, round(px, 4)) for i, act, px, _w in sw["fills"]]
@@ -468,24 +562,24 @@ def _selftest():
     o_in = [f[0] for f in run_({"buy": [up, bu], "sell": [dn]}, tape, *NR) if f[1] == "in"]
     chk("OR: with 'up-turn OR break-up' the first entry is the earlier of the two rules' first entries, and every entry is the candle after an up-turn or a break-up",
         o_in and o_in[0] == min(t_in[0], b_in[0]) and all((i - 1) in ev_bars["upturn"] or (i - 1) in ev_bars["breakup"] for i in o_in), (o_in[:4], t_in[:4], b_in[:4]))
-    sma = {"l": {"price": "close"}, "op": ">", "r": {"src": "sma:3b"}}
+    above3 = W("sma:3b", "price_above")
     h3 = closes((100, 100, 100, 111, 121, 108, 96, 107, 118, 105))
     r0 = run_(turn10, h3, *NR)
-    r1 = run_({"buy": [dict(up, **{"if": [sma]})], "sell": [dn]}, h3, *NR)
+    r1 = run_({"buy": [dict(up, **{"while": [above3]})], "sell": [dn]}, h3, *NR)
     chk("AND with a value, by hand: up-turns on bars 3 and 7 (the plain rule enters at bars 4 and 8); at bar 3 the close before, 100, is not above its SMA(3) 100, at bar 7 the close before, 96, is below its 108.3 - both refused",
         [f[0] for f in r0 if f[1] == "in"] == [4, 8] and r1 == [], (r0, r1))
-    below = dict(sma, op="<")
-    r2 = run_({"buy": [dict(up, **{"if": [below]})], "sell": [dn]}, h3, *NR)
+    below3 = W("sma:3b", "price_below")
+    r2 = run_({"buy": [dict(up, **{"while": [below3]})], "sell": [dn]}, h3, *NR)
     chk("the mirror: 'the close before BELOW its SMA(3)' takes the bar-7 turn (96 < 108.3; in at bar 8) and refuses bar 3", [f[0] for f in r2 if f[1] == "in"] == [8], r2)
     h3b = [dict(c) for c in h3]; h3b[7] = {"o": 140, "h": 140, "l": 140, "c": 140}
-    r2b = run_({"buy": [dict(up, **{"if": [below]})], "sell": [dn]}, h3b, *NR)
+    r2b = run_({"buy": [dict(up, **{"while": [below3]})], "sell": [dn]}, h3b, *NR)
     chk("NO LOOK-AHEAD: the event candle's own close does not reach the decision - bar 7 at 140 instead of 107 leaves the entry at bar 8", [(f[0], f[1]) for f in r2b][:1] == [(8, "in")], r2b)
-    r3 = run_({"buy": [dict(up, **{"if": [dict(sma, **{"not": True})]})], "sell": [dn]}, h3, *NR)
-    r3u = run_({"buy": [dict(up, **{"if": [dict({"l": {"price": "close"}, "op": ">", "r": {"src": "sma:9b"}}, **{"not": True})]})], "sell": [dn]}, h3, *NR)
+    r3 = run_({"buy": [dict(up, **{"while": [W("sma:3b", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
+    r3u = run_({"buy": [dict(up, **{"while": [W("sma:9b", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
     chk("NOT: 'not (the close before above its SMA)' takes both turns; a value not known yet satisfies nothing, negated or not", [f[0] for f in r3 if f[1] == "in"] == [4, 8] and r3u == [], (r3, r3u))
     lost = {"fact": "lost"}
     seq = zz([1.5, 1.5, 4, 4, 1.5, 4])
-    ra = run_({"buy": [dict(up, **{"if": [dict(lost, **{"not": True})]}), dict(bu, **{"if": [lost]})], "sell": [dn]}, seq, *NR)
+    ra = run_({"buy": [dict(up, **{"while": [dict(lost, **{"not": True})]}), dict(bu, **{"while": [lost]})], "sell": [dn]}, seq, *NR)
     wv = {"upturn": set(), "breakup": set()}
     w2 = SwingWords(SWs)
     for i, c in enumerate(seq):
@@ -497,14 +591,13 @@ def _selftest():
     chk("trade facts, 'after a loss, only a break' as two lines: the first entry follows an up-turn, every entry after a losing trade a break-up, after a paying one an up-turn - both kinds occur",
         len(ins) >= 3 and (ins[0][0] - 1) in wv["upturn"] and all(((f[0] - 1) in wv["breakup"]) if w is False else ((f[0] - 1) in wv["upturn"]) for f, w in zip(ins, won)) and any(w is False for w in won[:len(ins)]) and any(w for w in won[1:len(ins)]), (ins, won))
     chk("before the first trade nothing was lost and nothing paid: 'lost' and 'paid' are both false, 'not lost' is true",
-        run_({"buy": [dict(up, **{"if": [lost]})], "sell": [dn]}, seq, *NR) == [] and run_({"buy": [dict(up, **{"if": [{"fact": "paid"}]})], "sell": [dn]}, seq, *NR) == []
-        and len(run_({"buy": [dict(up, **{"if": [dict(lost, **{"not": True})]})], "sell": [dn]}, seq, *NR)) >= 2)
+        run_({"buy": [dict(up, **{"while": [lost]})], "sell": [dn]}, seq, *NR) == [] and run_({"buy": [dict(up, **{"while": [{"fact": "paid"}]})], "sell": [dn]}, seq, *NR) == []
+        and len(run_({"buy": [dict(up, **{"while": [dict(lost, **{"not": True})]})], "sell": [dn]}, seq, *NR)) >= 2)
     st6 = [{"o": o, "h": max(o, c), "l": min(o, c), "c": c} for o, c in ((100, 100), (100, 100), (100, 100), (101, 106), (107, 109), (108, 99), (98, 97), (97, 104), (105, 108))]
-    above = {"l": {"price": "close"}, "op": ">", "r": {"src": "sma:3b"}}
-    st_rule = {"buy": [{"if": [above]}], "sell": [{"if": [dict(above, op="<")]}]}
-    ro = run_(st_rule, st6, "next_open", "next_open")
+    st_rule = {"buy": [{"while": [above3]}], "sell": [{"while": [below3]}]}
+    ro = run_(st_rule, st6, *NN)
     rc = run_(st_rule, st6, "at_close", "at_close")
-    chk("lines with no event at the next open: close 106 > SMA 102 on bar 3 -> in at bar 4's open 107; 99 < 104.7 on bar 5 -> out at bar 6's open 98; 104 > 100 on bar 7 -> in at bar 8's open 105",
+    chk("lines with no when at the next open: close 106 > SMA 102 on bar 3 -> in at bar 4's open 107; 99 < 104.7 on bar 5 -> out at bar 6's open 98; 104 > 100 on bar 7 -> in at bar 8's open 105",
         ro == [(4, "in", 107.0), (6, "out", 98.0), (8, "in", 105.0)], ro)
     chk("...and at the close, judged a minute before it on the candle so far: in at 106 (bar 3), out at 99 (bar 5), in at 104 (bar 7)", rc == [(3, "in", 106.0), (5, "out", 99.0), (7, "in", 104.0)], rc)
     dl_ = {}
@@ -514,20 +607,52 @@ def _selftest():
         if e is not None:
             dl_[i] = e[1]["delay"]
     dls = sorted(set(dl_.values())); cut_ = dls[len(dls) // 2]
-    rd = run_({"buy": [dict(up, **{"if": [{"evfact": "delay", "op": "<=", "r": cut_}]})], "sell": [dn]}, tape, *NR)
+    rd = run_({"buy": [dict(up, **{"while": [{"fact": "delay", "op": "<=", "r": cut_}]})], "sell": [dn]}, tape, *NR)
     chk("an event's own fact: 'up-turn with delay <= %d bars' enters only on such turns, and there are turns it refuses (delays on this tape: %s)" % (cut_, dls),
         len(dls) > 1 and rd and all(dl_[f[0] - 1] <= cut_ for f in rd if f[1] == "in") and len([f for f in rd if f[1] == "in"]) < len(t_in), rd[:4])
-    mixed = {"buy": [dict(up, **{"if": [below]}), bu], "sell": [dn]}
+    mixed = {"buy": [dict(up, **{"while": [below3]}), bu], "sell": [dn]}
     T_ = len(tape) * 2 // 3
     full = run_(mixed, tape, *NR); part = run_(mixed, tape[:T_ + 1], *NR)
     chk("causal: the fills up to bar t are the same whether the tape ends at t or runs on", [f for f in full if f[0] <= T_] == part and len(part) >= 4, (len(full), len(part)))
     rv, av, wvv = ValueWords("rangepct:21b~/~wiggle:b"), ValueWords("rangepct:21b"), ValueWords("wiggle:b")
     ser = [(rv.step(c), av.step(c), wvv.step(c)) for c in tape]
-    hot = {"l": {"src": "rangepct:21b~/~wiggle:b"}, "op": ">=", "r": {"num": 1.0}}
-    rq = run_({"buy": [dict(up, **{"if": [hot]})], "sell": [dn]}, tape, *NR)
-    chk("a ratio is a value like any other: rangepct 21 / wiggle equals the two machines divided candle by candle, and 'on up-turn if the ratio >= 1' enters only where the ratio at the close before the turn was >= 1",
+    hot = W("rangepct:21b~/~wiggle:b", "above", {"num": 1.0})
+    rq = run_({"buy": [dict(up, **{"while": [hot]})], "sell": [dn]}, tape, *NR)
+    chk("a ratio is a value like any other: rangepct 21 / wiggle equals the two machines divided candle by candle, and 'on up-turn while the ratio is above 1' enters only where the ratio at the close before the turn was above 1",
         all((r is None) == (a is None or w is None) and (r is None or abs(r - a / w) < 1e-12) for r, a, w in ser) and len(rq) >= 2
-        and all(ser[f[0] - 2][0] is not None and ser[f[0] - 2][0] >= 1.0 for f in rq if f[1] == "in"), rq[:4])
+        and all(ser[f[0] - 2][0] is not None and ser[f[0] - 2][0] > 1.0 for f in rq if f[1] == "in"), rq[:4])
+
+    # ---- THE INDICATORS' OWN WORDS (2026-10-05): each kind, by hand or against the indicator's own machine
+    hx = closes((10, 10, 10, 12, 9, 13, 13, 13))
+    rx = run_({"buy": [{"when": W("sma:3b", "price_cross_up")}], "sell": [{"when": W("sma:3b", "price_cross_down")}]}, hx, *NN)
+    chk("a price line's cross, by hand (closes 10 10 10 12 9 13, SMA(3) 10, 10.67, 10.33, 11.33): the price crosses above on bar 3 (10 <= 10, 12 > 10.67) -> in at bar 4's open 9; below on bar 4 (9 < 10.33) -> out at bar 5's open 13; above again on bar 5 -> in at bar 6's open 13",
+        rx == [(4, "in", 9.0), (5, "out", 13.0), (6, "in", 13.0)], rx)
+    vm = [(a_, b_) for a_, b_ in zip((lambda v: [v.step(c) for c in tape])(ValueWords("sma:2b")), (lambda v: [v.step(c) for c in tape])(ValueWords("sma:5b")))]
+    ups = {i for i in range(1, len(vm)) if None not in vm[i] + vm[i - 1] and vm[i - 1][0] <= vm[i - 1][1] and vm[i][0] > vm[i][1]}
+    dns = {i for i in range(1, len(vm)) if None not in vm[i] + vm[i - 1] and vm[i - 1][0] >= vm[i - 1][1] and vm[i][0] < vm[i][1]}
+    rl = run_({"buy": [{"when": W("sma:2b", "cross_up", {"src": "sma:5b"})}], "sell": [{"when": W("sma:2b", "cross_down", {"src": "sma:5b"})}]}, tape, *NN)
+    chk("a price line crossing another, against the two machines: every entry is the open after a candle where SMA(2) went from at-or-below SMA(5) to above it, every exit after the reverse, and the first entry follows the first such cross (%d fills)" % len(rl),
+        len(rl) >= 6 and all((f[0] - 1) in (ups if f[1] == "in" else dns) for f in rl) and rl[0][0] - 1 == min(ups), (rl[:4], sorted(ups)[:4]))
+    mv = [(ValueWords("macd:3,6,3b", "line"), ValueWords("macd:3,6,3b", "sig"), ValueWords("macd:3,6,3b", "hist"))]
+    ms = [tuple(v.step(c) for v in mv[0]) for c in tape]
+    mup = {i for i in range(1, len(ms)) if None not in ms[i][:2] + ms[i - 1][:2] and ms[i - 1][0] <= ms[i - 1][1] and ms[i][0] > ms[i][1]}
+    mdn = {i for i in range(1, len(ms)) if None not in ms[i][:2] + ms[i - 1][:2] and ms[i - 1][0] >= ms[i - 1][1] and ms[i][0] < ms[i][1]}
+    rm = run_({"buy": [{"when": W("macd:3,6,3b", "cross_up_signal")}], "sell": [{"when": W("macd:3,6,3b", "cross_down_signal")}]}, tape, *NN)
+    chk("MACD's line crossing its signal, against MACD's own machine: entries the open after an up-cross, exits after a down-cross, the first entry after the first up-cross (%d fills)" % len(rm),
+        len(rm) >= 6 and all((f[0] - 1) in (mup if f[1] == "in" else mdn) for f in rm) and rm[0][0] - 1 == min(mup), (rm[:4], sorted(mup)[:4]))
+    rh = run_({"buy": [{"while": [W("macd:3,6,3b", "hist_rising"), W("macd:3,6,3b", "above_zero")]}], "sell": [{"while": [W("macd:3,6,3b", "hist_rising", neg=True)]}]}, tape, *NN)
+    chk("MACD's conditions alone: in at the open after a close where the histogram rose and the line was above zero, out after one where it did not rise - against the machine",
+        len(rh) >= 4 and all((ms[f[0] - 1][2] > ms[f[0] - 2][2] and ms[f[0] - 1][0] > 0) if f[1] == "in" else not (ms[f[0] - 1][2] > ms[f[0] - 2][2]) for f in rh), rh[:4])
+    rsi_w = ValueWords("rsi:3b")
+    rs = [rsi_w.step(c) for c in tape]
+    rup = {i for i in range(1, len(rs)) if None not in (rs[i], rs[i - 1]) and rs[i - 1] <= 60 < rs[i]}
+    rr = run_({"buy": [{"when": W("rsi:3b", "cross_up", {"num": 60})}], "sell": [{"when": W("rsi:3b", "cross_down", {"num": 40})}]}, tape, *NN)
+    chk("a level's cross of a number, against RSI's own machine: every entry the open after RSI(3) went from at-or-below 60 to above it (%d fills)" % len(rr),
+        len(rr) >= 4 and all((f[0] - 1) in rup for f in rr if f[1] == "in") and rr[0][0] - 1 == min(rup), (rr[:4], sorted(rup)[:4]))
+    vs = {sp_: vocabulary(sp_) for sp_ in ("macd:3,6,3b", "sma:20b", "rsi:14b", "swings:10b", "rsi:14d", "swings:0b", "beta:63b", "boll:20,2b")}
+    chk("the editor's words are what the engine reads: MACD, a price line, a level and swings speak their family's words; periods in days, an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
+        [vs[k]["family"] for k in ("macd:3,6,3b", "sma:20b", "rsi:14b", "swings:10b")] == ["macd", "price_line", "level", "swings"]
+        and "not days" in vs["rsi:14d"]["refused"] and "auto k" in vs["swings:0b"]["refused"] and "benchmark" in vs["beta:63b"]["refused"] and vs["boll:20,2b"] is None, vs)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
