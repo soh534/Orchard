@@ -1220,6 +1220,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return
+        if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy
+            from urllib.parse import urlparse, parse_qs
+            import rule_strategy as _rs
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                self._reply(json.dumps({"words": _rs.vocabulary((q.get("s") or [""])[0])}).encode(), code=200)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/execution"):              # THE ADD ROW'S EXECUTION CHOICES (2026-10-01): the panel asks the one rule (library/execution.panel) which options a select offers, which are fixed, whether the trailing stop's form and the unclear minute exist - the browser keeps no copy
             from urllib.parse import urlparse, parse_qs
             import execution as _exe

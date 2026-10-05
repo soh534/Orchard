@@ -143,7 +143,10 @@
   #ruleEd .rhead { width: 34px; font-weight: 700; padding-top: 3px; }
   #ruleEd .rline { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
   #ruleEd .rword { color: #6b7480; }
+  #ruleEd .rblk { border-left: 2px solid #2a3140; padding-left: 6px; margin-bottom: 4px; }
+  #ruleEd .rk { min-width: 44px; }
   #ruleEd select, #ruleEd input { font-size: 11px; }
+  #ruleEd select { max-width: 210px; }
   #ruleEd input[type=number] { width: 52px; }
   #ruleEd button { font-size: 11px; padding: 0 6px; }
   #ruleEd .rtext { margin-top: 5px; padding-top: 5px; border-top: 1px solid #2a3140; color: #cfd6de; font-family: ui-monospace, Consolas, monospace; user-select: all; }
@@ -1602,15 +1605,26 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
 }
 const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
 const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = new Set(["secavg", "subavg", "secspy", "subsec"]);
-// ---- THE STRATEGY CHIP'S RULE (library/rules.py is the engine; this is its editor's model). d.rule = { buy: [line], sell: [line], exec }:
-//   line = { on: { chip: <a swings chip's id>, ev } | null, if: [cond] }     between lines OR, inside a line AND
-//   cond = { k: "cmp", l: operand, op, r: operand, not } | { k: "fact", fact: "lost" | "paid", not } | { k: "delay", op, r: number, not }
-//   operand = { price: true } | { chip: <a value chip's id> } | { num: x }
-const RULE_EVENTS = [["upturn", "up-turn"], ["downturn", "down-turn"], ["breakup", "break-up"], ["breakdown", "break-down"]];
-const RULE_OPS = [[">", "above"], ["<", "below"], [">=", "at or above"], ["<=", "at or below"]];
+// ---- THE STRATEGY CHIP'S RULE (library/rules.py the language, library/rule_strategy.py runs it; this is its editor's model). d.rule = { buy: [line], sell: [line] }:
+//   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
+//   clause = { chip: <an indicator's id>, what: <a word of its family>, obj }     obj = null | { num: x } | { chip: <another price line's id> }, as the word takes
+//   cond = clause + { not } | { fact: "lost" | "paid", not } | { fact: "delay", op, r, not }
+// THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function ruleValueChips() { return activeInds.filter(x => (RATIO_OK.includes(x.key) || x.key === "ratio") && x.unit !== "d"); }   // what a condition can read: one value per bar, in bars of the view (the engine reads bar-unit chips)
-function ruleSwingChips() { return activeInds.filter(x => x.key === "swings" && !x.autoK); }
+const _vocab = {}, _vocabAsked = new Set();         // an indicator's spec -> its words as the engine reads it: {family, when, while} | {refused} | null (it speaks none) | {error}; absent while asked
+function ruleVocab(spec) {
+  if (!spec) { return null; }
+  if (!(spec in _vocab) && !_vocabAsked.has(spec)) {
+    _vocabAsked.add(spec);
+    fetch("/vocab?s=" + encodeURIComponent(spec)).then(r => r.json()).catch(e => ({ error: String(e) })).then(j => { _vocab[spec] = j.error ? { error: j.error } : j.words; renderChips(); if (_ruleEdId != null) { ruleEdRender(); } });
+  }
+  return _vocab[spec];
+}
+function ruleOld(d) { return !!d.rule && ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln)); }   // written before the vocabulary: not converted (no scaffolding) - remove it and add it again
+function ruleChips(a, b) {                           // the indicators on the chart as a rule reads them: {x, spec, why} - why = the chart's reason it cannot be chosen (the engine's own come with its words)
+  return activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; });
+}
+function ruleFamily(id) { const x = activeInds.find(y => y.id === id), v = x ? ruleVocab(indSpec(x, 0, 10)) : null; return v && v.family ? v.family : null; }
 function ruleExecSuffix(d) {                         // THE CHIP'S EXECUTION (2026-10-03): "" for a chip made before chips stated one (the server says to add it again), null while the entry or the exits are not chosen
   if (!d.exec) { return ""; }
   return d.exec.entry && d.exec.exit ? "~x" + [d.exec.entry, d.exec.exit, d.exec.unclear].filter(Boolean).join("/") : null;
@@ -1638,81 +1652,121 @@ function ruleExecHtml(d, esc) {                      // the editor's execution r
   else if (P && P.decides) { h += `<span class="rword">${esc(P.decides)}</span>`; }
   return h + "</div>";
 }
-function ruleServer(d, a, b) {                       // the chip's rule as the engine reads it - or null while any part is unfinished or names a chip that is gone
-  const R = d.rule; if (!R || !R.buy.length || !R.sell.length) { return null; }
-  const specOf = id => { const x = activeInds.find(y => y.id === id); return x ? indSpec(x, a, b) : null; };
-  const operand = o => o.price ? { price: "close" } : o.num != null ? (isFinite(+o.num) ? { num: +o.num } : null) : (() => { const sp = ruleValueChips().some(x => x.id === o.chip) ? specOf(o.chip) : null; return sp ? { src: sp } : null; })();
+function ruleServer(d, a, b) {                       // the chip's rule as the engine reads it - or null while any part is unfinished or names an indicator that is gone
+  const R = d.rule; if (!R || ruleOld(d) || !R.buy.length || !R.sell.length) { return null; }
+  const C = {}; for (const r of ruleChips(a, b)) { C[r.x.id] = r; }
+  const src = id => C[id] && !C[id].why ? C[id].spec : null;
+  const clause = c => {
+    const s = src(c.chip); if (!s || !c.what) { return null; }
+    const o = { src: s, what: c.what };
+    if (c.obj) {
+      if ("num" in c.obj) { if (c.obj.num == null || !isFinite(c.obj.num)) { return null; } o.obj = { num: +c.obj.num }; }
+      else { const s2 = src(c.obj.chip); if (!s2) { return null; } o.obj = { src: s2 }; }
+    }
+    return o;
+  };
   const out = { buy: [], sell: [] };
   for (const part of ["buy", "sell"]) {
     for (const ln of R[part]) {
       const o = {};
-      if (ln.on) { const sp = ruleSwingChips().some(x => x.id === ln.on.chip) ? specOf(ln.on.chip) : null; if (!sp) { return null; } o.on = { src: sp, ev: ln.on.ev }; }
+      if (ln.when) { o.when = clause(ln.when); if (!o.when) { return null; } }
       const cs = [];
-      for (const c of ln.if) {
-        let sc = null;
-        if (c.k === "fact") { sc = { fact: c.fact }; }
-        else if (c.k === "delay") { if (!ln.on || !isFinite(+c.r)) { return null; } sc = { evfact: "delay", op: c.op, r: +c.r }; }
-        else { const l = operand(c.l), r2 = operand(c.r); if (!l || !r2) { return null; } sc = { l, op: c.op, r: r2 }; }
+      for (const c of ln.while) {
+        let sc;
+        if (c.fact === "delay") { if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "delay", op: c.op, r: +c.r }; }
+        else if (c.fact) { sc = { fact: c.fact }; }
+        else { sc = clause(c); if (!sc) { return null; } }
         if (c.not) { sc.not = true; }
         cs.push(sc);
       }
-      if (!ln.on && !cs.length) { return null; }
-      if (cs.length) { o.if = cs; }
+      if (!o.when && !cs.length) { return null; }
+      if (cs.length) { o.while = cs; }
       out[part].push(o);
     }
   }
   return out;
 }
+function ruleWords(c, part) {                        // one clause in words: its indicator's name and the engine's words for it
+  const nm = id => { const x = activeInds.find(y => y.id === id); return x ? indLabel(x) : "(removed)"; };
+  if (c.chip == null) { return "(choose)"; }
+  const x = activeInds.find(y => y.id === c.chip), v = x ? ruleVocab(indSpec(x, 0, 10)) : null;
+  const w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
+  const t = w ? w[1] : v === undefined ? "..." : "(choose)";
+  const ob = !c.obj ? "" : "num" in c.obj ? " " + (c.obj.num == null ? "(a number)" : c.obj.num) : " " + (c.obj.chip == null ? "(choose)" : nm(c.obj.chip));
+  return (/\bit\b/.test(t) ? t.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t) + ob;
+}
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
   const R = d.rule; if (!R) { return "(no rule)"; }
-  const nm = id => { const x = activeInds.find(y => y.id === id); return x ? indLabel(x) : "(removed)"; };
-  const opnd = o => o.price ? "price" : o.num != null ? String(o.num) : nm(o.chip);
-  const opw = op => ({ ">": ">", "<": "<", ">=": "\u2265", "<=": "\u2264" })[op];
-  const cond = c => (c.not ? "not " : "") + (c.k === "fact" ? "last trade " + c.fact : c.k === "delay" ? "delay " + opw(c.op) + " " + c.r : opnd(c.l) + " " + opw(c.op) + " " + opnd(c.r));
-  const line = ln => (ln.on ? "on " + (RULE_EVENTS.find(e => e[0] === ln.on.ev) || ["", "?"])[1] + " of " + nm(ln.on.chip) : "when") + (ln.if.length ? (ln.on ? " if " : " ") + ln.if.map(cond).join(" and ") : "");
+  if (ruleOld(d)) { return "written before the rules' vocabulary - remove it and add it again"; }
+  const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the event's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : c.fact ? "the last trade " + c.fact : ruleWords(c, "while"));
+  const line = ln => (ln.when ? "when " + ruleWords(ln.when, "when") + (ln.while.length ? " while " : "") : ln.while.length ? "while " : "(an empty line)") + ln.while.map(cond).join(" and ");
   const part = k => R[k].length ? R[k].map(line).join("  |  ") : "(nothing yet)";
   return "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
 let _ruleEdId = null;                                // the strategy chip whose editor is open
-function ruleEdRender() {
+function ruleEdRender() {                            // the editor: per line a WHEN row (an indicator, its event, an object only where the word takes one) and WHILE rows; what cannot be chosen is greyed with the reason
   const box = $("ruleEd"), d = activeInds.find(x => x.id === _ruleEdId && x.key === "rule");
   if (!d) { _ruleEdId = null; box.style.display = "none"; box.innerHTML = ""; return; }
-  const sw = ruleSwingChips(), vals = ruleValueChips(), esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-  const sel = (path, opts, cur) => `<select data-p="${path}">` + opts.map(o => `<option value="${esc(o[0])}"${String(o[0]) === String(cur) ? " selected" : ""}>${esc(o[1])}</option>`).join("") + "</select>";
-  const operandSel = (path, o, withNum) => { const cur = o.price ? "price" : o.num != null ? "num" : "c" + o.chip; const gone = (o.chip != null && !vals.some(x => x.id === o.chip)) ? [["c" + o.chip, "(removed)"]] : [];
-    return sel(path, [["price", "price"]].concat(vals.map(x => ["c" + x.id, indLabel(x)]), gone, withNum ? [["num", "a number"]] : []), cur) + (o.num != null ? `<input type="number" step="any" data-p="${path}.num" value="${esc(o.num)}">` : ""); };
-  const condHtml = (c, path, hasEv, first) => {
-    const kind = c.k === "fact" ? "fact" : c.k === "delay" ? "delay" : "cmp";
-    let h = `<span class="rword">${first ? "if" : "and"}</span><label><input type="checkbox" data-p="${path}.not"${c.not ? " checked" : ""}> not</label>`;
-    h += sel(path + ".k", [["cmp", "a value"], ["fact", "the last trade"]].concat(hasEv ? [["delay", "the event's delay"]] : []), kind);
-    if (kind === "fact") { h += sel(path + ".fact", [["lost", "lost"], ["paid", "paid"]], c.fact); }
-    else if (kind === "delay") { h += sel(path + ".op", [["<=", "at most"], [">=", "at least"]], c.op) + `<input type="number" step="1" min="0" data-p="${path}.r" value="${esc(c.r)}"><span class="rword">bars</span>`; }
-    else { h += operandSel(path + ".l", c.l, false) + sel(path + ".op", RULE_OPS, c.op) + operandSel(path + ".r", c.r, true); }
-    return h + `<button data-act="delc" data-p="${path}" title="remove this condition">\u2715</button>`;
+  const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 each line: WHEN an event happens (or none) WHILE its conditions hold \u00b7 the indicators are the ones on the chart, each with its own words \u00b7 a condition beside an event is read at the close before it \u00b7 long only</span></span><button data-act="close">close</button></div>`;
+  if (ruleOld(d)) { box.innerHTML = head + `<div class="rline"><span class="rword" style="color:#ff4dd2">this strategy was written before the rules' vocabulary - remove it and add it again</span></div>`; box.style.display = ""; return; }
+  const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
+  const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
+  const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
+  const chipOpts = (part, id) => C.map(r => { const why = r.why || (r.v[part].length ? null : part === "when" ? "it has no events" : "it has events only - use it as the when"); return opt(r.x.id, indLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
+    + (id != null && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
+  const wordOpts = (c, part) => { const r = C.find(r_ => r_.x.id === c.chip), ws = r && !r.why ? r.v[part] : []; return (ws.some(w => w[0] === c.what) ? "" : opt("", "choose ...", "", false)) + ws.map(w => opt(w[0], w[1], c.what, false)).join(""); };
+  const objHtml = (c, p) => {
+    if (!c.obj) { return ""; }
+    if ("num" in c.obj) { return `<input type="number" step="any" placeholder="a number" data-p="${p}" data-f="num" value="${c.obj.num == null ? "" : esc(c.obj.num)}">`; }
+    const ls = C.filter(r => !r.why && r.v.family === "price_line" && r.x.id !== c.chip), has = ls.some(r => r.x.id === c.obj.chip);
+    return sel(p, "line", (has ? "" : opt("", c.obj.chip != null ? "(removed)" : ls.length ? "choose ..." : "add another moving average to the chart", "", false)) + ls.map(r => opt(r.x.id, indLabel(r.x), c.obj.chip, false)).join(""));
   };
-  const lineHtml = (ln, path, i) => {
-    const gone = (ln.on && !sw.some(x => x.id === ln.on.chip)) ? [["c" + ln.on.chip, "(removed)"]] : [];
-    let h = `<div class="rline"><span class="rword">${i ? "or" : ""} on</span>` + sel(path + ".on", [["", "no event (a state)"]].concat(sw.map(x => ["c" + x.id, indLabel(x)]), gone), ln.on ? "c" + ln.on.chip : "");
-    if (ln.on) { h += sel(path + ".ev", RULE_EVENTS, ln.on.ev); }
-    ln.if.forEach((c, j) => { h += condHtml(c, path + ".if." + j, !!ln.on, j === 0); });
-    return h + `<button data-act="addc" data-p="${path}">+ and</button><button data-act="dell" data-p="${path}" title="remove this line">\u2715 line</button></div>`;
+  const whenHtml = (ln, p, i) => {
+    const w = ln.when, pp = p + ".when";
+    let h = `<div class="rline"><span class="rword rk">${i ? "or when" : "when"}</span>` + sel(pp, "chip", opt("", "no event (conditions alone)", w ? null : "", false) + chipOpts("when", w ? w.chip : null));
+    if (w) { h += sel(pp, "what", wordOpts(w, "when")) + objHtml(w, pp); }
+    return h + `<button data-act="dell" data-p="${p}" title="remove this line">\u2715 line</button></div>`;
   };
+  const whileHtml = (ln, c, p, j) => {
+    const swingWhen = !!ln.when && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : c.fact ? "fact:last" : null;
+    let h = `<div class="rline"><span class="rword rk">${j ? "and" : "while"}</span><label><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}> not</label>`;
+    h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts("while", c.fact ? null : c.chip)
+      + opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the event's delay" + (swingWhen ? "" : "  (only beside a swing event)"), cur, !swingWhen));
+    if (c.fact === "delay") { h += sel(p, "op", opt("<=", "at most", c.op, false) + opt(">=", "at least", c.op, false)) + `<input type="number" step="1" min="0" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>`; }
+    else if (c.fact) { h += sel(p, "what", opt("lost", "lost", c.fact, false) + opt("paid", "paid", c.fact, false)); }
+    else if (c.chip != null) { h += sel(p, "what", wordOpts(c, "while")) + objHtml(c, p); }
+    return h + `<button data-act="delc" data-p="${p}" title="remove this condition">\u2715</button></div>`;
+  };
+  const lineHtml = (ln, p, i) => `<div class="rblk">` + whenHtml(ln, p, i) + ln.while.map((c, j) => whileHtml(ln, c, p + ".while." + j, j)).join("") + `<div class="rline"><button data-act="addc" data-p="${p}">+ and</button></div></div>`;
   const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? "#13c08a" : "#f0455a"}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
   const ready = !!ruleServer(d, 0, 10) && ruleExecSuffix(d) !== null;
-  box.innerHTML = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 conditions pick from the chips on the chart (add a swings chip, an EMA, a ratio first) \u00b7 values are read at the previous close \u00b7 long only</span></span><button data-act="close">close</button></div>`
-    + secHtml("buy", "BUY") + secHtml("sell", "SELL")
+  box.innerHTML = head + secHtml("buy", "BUY") + secHtml("sell", "SELL")
     + ruleExecHtml(d, esc)
     + `<div class="rtext${ready ? "" : " rbad"}">${esc(ruleText(d))}${ready ? "" : "   \u2190 unfinished: nothing is asked of the server yet"}</div>`;
   box.style.display = "";
   rulePanelAsk(d);                                   // the server's answer for these lines and choices (once per change)
 }
-function ruleEdAt(d, path) {                         // "buy.0.if.1.l" -> [the object holding it, the last key]
+function ruleEdAt(d, path) {                         // "buy.0.while.1" -> [the object holding it, the last key]
   const ks = path.split("."); let o = d.rule;
   for (let i = 0; i < ks.length - 1; i++) { o = o[isNaN(+ks[i]) ? ks[i] : +ks[i]]; }
   return [o, isNaN(+ks[ks.length - 1]) ? ks[ks.length - 1] : +ks[ks.length - 1]];
 }
 function ruleEdChanged() { renderChips(); ruleEdRender(); _stockKey = ""; render(); queueSave(); }
-function ruleNewCond() { const v = ruleValueChips(); return { k: "cmp", l: { price: true }, op: ">", r: v.length ? { chip: v[0].id } : { num: 0 } }; }
+function ruleNewClause(v, part, not) {               // the clause for what was just chosen: an indicator's first word and the object that word takes (empty until set), or a trade fact
+  if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
+  if (v === "fact:last") { return { fact: "lost", not }; }
+  if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
+  const id = +v, x = activeInds.find(y => y.id === id), voc = x ? ruleVocab(indSpec(x, 0, 10)) : null, w = voc && voc[part] ? voc[part][0] : null;
+  const c = { chip: id, what: w ? w[0] : null, obj: null };
+  c.obj = ruleNewObj(c, part);
+  if (part === "while") { c.not = not; }
+  return c;
+}
+function ruleNewObj(c, part) {                       // the object a word takes, empty until set: a number, or another price line on the chart
+  const x = activeInds.find(y => y.id === c.chip), voc = x ? ruleVocab(indSpec(x, 0, 10)) : null, w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null;
+  return !w || !w[2] ? null : w[2] === "number" ? { num: null } : { chip: null };
+}
 const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
 function indSpec(d, a, b) {
@@ -2705,7 +2759,7 @@ function indLabel(d) {                            // chip + pane label
   if (d.key === "swbreak") { return "swing break " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + costLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d); }
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
-  if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d) + (!d.exec ? " \u00b7 made before chips stated their entry and exits - remove it and add it again" : d.exec.entry && d.exec.exit ? " \u00b7 " + EXEC_WORDS.entry[d.exec.entry] + " \u00b7 " + EXEC_WORDS.exit[d.exec.exit] + (d.exec.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.exec.unclear] : "") : " \u00b7 choose its entry and exits"); }
+  if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d) + (ruleOld(d) ? "" : !d.exec ? " \u00b7 made before chips stated their entry and exits - remove it and add it again" : d.exec.entry && d.exec.exit ? " \u00b7 " + EXEC_WORDS.entry[d.exec.entry] + " \u00b7 " + EXEC_WORDS.exit[d.exec.exit] + (d.exec.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.exec.unclear] : "") : " \u00b7 choose its entry and exits"); }
   if (d.key === "rangepct") { return "range % " + d.period + (d.unit === "d" ? "d" : ""); }
   if (d.key === "dvol") { return "$ volume " + d.period + (d.unit === "d" ? "d" : ""); }
   if (d.key === "beta") { return "beta " + d.period + (d.unit === "d" ? "d" : ""); }
@@ -3421,7 +3475,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
-  else if (key === "rule") { const sw0 = ruleSwingChips()[0]; d.rule = sw0 ? { buy: [{ on: { chip: sw0.id, ev: "upturn" }, if: [] }], sell: [{ on: { chip: sw0.id, ev: "downturn" }, if: [] }] } : { buy: [], sell: [] }; d.exec = {}; _ruleEdId = d.id; }
+  else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [] }] } : { buy: [], sell: [] }; d.exec = {}; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); }
   else if (key === "wiggle") { /* the lifetime median takes no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
@@ -3470,16 +3524,20 @@ $("indAdd").addEventListener("click", async () => {
   if (key === "rule") { ruleEdRender(); }
   if (addType() === "deriv") { populateIndSource(); $("indSource").value = String(d.id); }   // refresh the source list so the indicator just added is chainable — and preselect it, so Δ∘Δ∘… is one click per level
 });
-$("ruleEd").addEventListener("change", e => {        // every control writes straight into the chip's rule by its path
-  const d = activeInds.find(x => x.id === _ruleEdId), p = e.target.dataset.p; if (!d || !p) { return; }
+$("ruleEd").addEventListener("change", e => {        // every control writes straight into the chip's rule: data-p the clause's path, data-f its field
+  const d = activeInds.find(x => x.id === _ruleEdId), p = e.target.dataset.p, f = e.target.dataset.f; if (!d || !p) { return; }
   const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (p.startsWith("exec.")) { if (v) { d.exec[p.slice(5)] = v; } else { delete d.exec[p.slice(5)]; } }
-  else if (p.endsWith(".on")) { const [ln] = [ruleEdAt(d, p)[0]]; ln.on = v ? { chip: +v.slice(1), ev: (ln.on && ln.on.ev) || (p.startsWith("buy") ? "upturn" : "downturn") } : null; if (!ln.on) { ln.if = ln.if.filter(c => c.k !== "delay"); } }
-  else if (p.endsWith(".ev")) { ruleEdAt(d, p)[0].on.ev = v; }
-  else if (p.endsWith(".k")) { const [arr, j] = ruleEdAt(d, p.slice(0, -2)); arr[j] = v === "fact" ? { k: "fact", fact: "lost", not: arr[j].not } : v === "delay" ? { k: "delay", op: "<=", r: 2, not: arr[j].not } : Object.assign(ruleNewCond(), { not: arr[j].not }); }
-  else if (p.endsWith(".l") || p.endsWith(".r")) { const [c, side] = ruleEdAt(d, p); if (c.k === "delay") { c.r = +v; } else { c[side] = v === "price" ? { price: true } : v === "num" ? { num: 0 } : { chip: +v.slice(1) }; } }   // a delay's r is its number of bars; a comparison's l / r is an operand
-  else if (p.endsWith(".num")) { const [c, side] = ruleEdAt(d, p.slice(0, -4)); c[side] = { num: v === "" ? 0 : +v }; }
-  else { const [o, k] = ruleEdAt(d, p); o[k] = (k === "r") ? +v : v; }
+  else {
+    const [o, k] = ruleEdAt(d, p), part = k === "when" ? "when" : "while", c = o[k];
+    if (f === "chip") { o[k] = ruleNewClause(v, part, !!(c && c.not)); if (part === "when" && !(o.when && ruleFamily(o.when.chip) === "swings")) { o.while = o.while.filter(x => x.fact !== "delay"); } }   // the delay is a swing event's
+    else if (f === "what") { if (c.fact) { c.fact = v; } else { c.what = v; c.obj = ruleNewObj(c, part); } }
+    else if (f === "num") { c.obj = { num: v === "" ? null : +v }; }
+    else if (f === "line") { c.obj = { chip: v === "" ? null : +v }; }
+    else if (f === "not") { c.not = v; }
+    else if (f === "op") { c.op = v; }
+    else if (f === "r") { c.r = v === "" ? null : +v; }
+  }
   ruleEdChanged();
 });
 $("ruleEd").addEventListener("click", e => {
@@ -3487,9 +3545,9 @@ $("ruleEd").addEventListener("click", e => {
   const d = activeInds.find(x => x.id === _ruleEdId), act = b.dataset.act, p = b.dataset.p;
   if (act === "close") { _ruleEdId = null; ruleEdRender(); return; }
   if (!d) { return; }
-  if (act === "addl") { const sw0 = ruleSwingChips()[0]; d.rule[p].push(sw0 ? { on: { chip: sw0.id, ev: p === "buy" ? "upturn" : "downturn" }, if: [] } : { on: null, if: [ruleNewCond()] }); }
+  if (act === "addl") { d.rule[p].push({ when: null, while: [] }); }
   else if (act === "dell") { const [arr, i] = ruleEdAt(d, p); arr.splice(i, 1); }
-  else if (act === "addc") { const [arr, i] = ruleEdAt(d, p); arr[i].if.push(ruleNewCond()); }
+  else if (act === "addc") { const [arr, i] = ruleEdAt(d, p); arr[i].while.push({ chip: null, what: null, obj: null, not: false }); }
   else if (act === "delc") { const [arr, j] = ruleEdAt(d, p); arr.splice(j, 1); }
   ruleEdChanged();
 });
