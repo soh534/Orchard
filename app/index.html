@@ -1096,12 +1096,13 @@ function signalCol(d, spec) {                       // the served column the Sig
   const suf = (bk === "swings") ? ":zig" : (bk === "swbreak" || bk === "swturn") ? ":sig" : (bk === "macd" || bk === "fmacd" || bk === "frate") ? ":hist" : bk === "impact" ? ":impact" : "";
   return base + "~d".repeat(nd) + suf;
 }
-function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn"); }   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
+function sigIsReader(d) { return !!d && (d.key === "swbreak" || d.key === "swturn" || d.key === "rule"); }   // a strategy (a swing strategy, the buy / sell rules) states its own entry and exits   // a swing reader carries its own fills (2026-09-13): the Signal test takes its trades as the chart draws them, and the fill box is not conjured
 function sigExecShow() { const d = activeInds.find(x => x.id === signalIndId); $("sigExec").style.display = (signalIndId == null || sigIsReader(d)) ? "none" : ""; $("sigSide").style.display = $("sigExec").style.display; $("sigSide").value = signalSide; }   // the side and the fill are the TEST's choices: conjured only for a chip that brings neither (a swing reader brings both)
 function signalCfg() {                              // the Signal test's subject + series: the pinned stock, the chosen chip's SERVER spec (the same one the chart draws), its column, the chart's candle size
   const d = activeInds.find(x => x.id === signalIndId), tk = _sigStock;   // the test's own stock (setSigStock), never the chart's pin
   if (!tk || !d || !IND_SERVER[d.key] && d.key !== "deriv") { return null; }
   const a = Math.max(0, _ssa), b = _ssb, spec = indSpec(d, a, b), res = $("stockInterval").value, intra = isIntraday();
+  if (spec == null) { return null; }               // a strategy whose entry and exits are not chosen yet has nothing to run (its label says what to choose)
   if (intra && !(_intra && _intra.src && _intra.src._args)) { return null; }   // an intraday run starts where the chart's series starts: not known until it lands
   return { tk, spec, col: signalCol(d, spec), side: sigIsReader(d) ? "" : signalSide, ex: sigIsReader(d) ? "close" : signalExec, res, since: intra ? _intra.src._args[2] : null,   // THE CHART'S CANDLES (2026-10-03): the engine runs the test at the chart's candle size; the run is cut at the test's own window end   // a swing reader fills by its own definition (the flip's close, the stop's fill): no fill choice to make,
            own: chartOwn(tk) };                                    // the chart's lens rides along: "the signal reads what the chart shows" (null = raw)
@@ -2733,7 +2734,7 @@ function indUsesW(d) {                            // does this indicator's timin
   return false;
 }
 function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense); poly is causal, so deriv chains off it are backtest-safe
-  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn"].includes(d.key));   // cmf is zero-centered, so a ">0" rule makes sense; streak/swbreak/swtrail are already +1/-1 state
+  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key));   // the buy / sell rules too (2026-10-05): the engine runs them for the test as for the chart   // cmf is zero-centered, so a ">0" rule makes sense; streak/swbreak/swtrail are already +1/-1 state
   $("sigPick").innerHTML = '<option value="">off</option>' +
     cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
   $("sigPick").value = signalIndId == null ? "" : String(signalIndId);

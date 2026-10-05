@@ -3134,6 +3134,33 @@
     log(ok, "strategy: one path for every change - the Signal test entered through the picker brings the trades chip, the tested chip x ends the test and takes it, a new pick brings it back", note);
   });
 
+  // trades are the chart's own run of the same rule - the same engine call, held equal here trade for trade
+  await step("signal test: the buy / sell rules are offered in the picker; picked, the test runs them with no fill or side choice of its own, and its trades are the chart's trades of the same rule, entry and exit day and price", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
+      const sw = { key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
+      const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ on: { chip: sw.id, ev: "upturn" }, if: [] }], sell: [{ on: { chip: sw.id, ev: "breakdown" }, if: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
+      activeInds.push(sw, d); renderChips(); populateSigPick();
+      const listed = [...$("sigPick").options].some(o => o.value === String(d.id));
+      $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker enters the Signal test
+      const entered = $("strategy").value === "signal" && signalIndId === d.id && _sigStock === "AAPL" && $("sigExec").style.display === "none";
+      const cfg = signalCfg(), a = dates.length - 400, b = dates.length - 1;
+      const specOk = !!cfg && cfg.spec.startsWith("rule:") && cfg.spec.endsWith("~xnext_open/next_open");
+      const [bt, ch] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b))).then(r => r.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json())]);
+      if (bt.error || ch.error) { throw new Error(bt.error || ch.error); }
+      const legs = bt.bt.legs.filter(x => x.inIdx > a && x.outIdx != null && x.outIdx < b).map(x => x.inIdx + "|" + x.outIdx + "|" + x.inPrice.toFixed(6) + "|" + x.outPrice.toFixed(6));
+      const rects = ch.rects[cfg.spec].filter(x => x.a > a && x.b < b).map(x => x.a + "|" + x.b + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6));
+      const same = legs.length > 3 && legs.join() === rects.join();   // trades begun inside the window and closed before its end (one held into the window is booked at its first day by the test)
+      ok = listed && entered && specOk && same;
+      note = "offered in the picker=" + listed + " · picked: the test runs it on AAPL with no fill/side box=" + entered + " · its spec states next open both=" + specOk + " · the last 400 days: " + legs.length + " test trades, " + rects.length + " chart trades, the same entry/exit day and price=" + same;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; render(); }
+    log(ok, "signal test: the buy / sell rules are offered in the picker; picked, the test runs them with no fill or side choice, and its trades are the chart's trades of the same rule", note);
+  });
+
   // request, the readout and the chart's follow read it - never the chart's pin at request time.
   await step("signal test: its stock is its own - taken from the chart when the test starts, kept when the chart closes and shown again when it reopens, moved by a pin while the test runs, dropped when the test ends", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, sigStockWas = _sigStock;
