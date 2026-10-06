@@ -21,6 +21,7 @@ sell into the sale of every member held. The engine fills each member on its own
 Run: python basket_strategy.py"""
 import sys
 
+import candle_strategy as CS
 import indicators as I
 import matcher as M
 import rule_strategy as RS
@@ -31,6 +32,7 @@ import timeline as TL
 import exchange_time as XT
 
 NEXT_OPEN_ONLY = "a cluster's line is known at its close: its members are bought and sold at the next open"
+LINE_DAILY = "a cluster's line is daily: read it at a session or longer"
 LINE = "\u2300cluster"                                          # the line's name beside the members in a run's data
 
 
@@ -60,9 +62,11 @@ def refusal(rule):
     """Why a rule cannot read a cluster's line (None: it can): everything it reads of the line must be closes alone - an indicator on
     another ticker reads that ticker's own candles (rule_strategy.Sourced)."""
     for c in RS._clauses(rule):
-        base, tk, _sres = I.split_source(c["src"])
+        base, tk, sres = I.split_source(c["src"])
         if tk:
             continue
+        if sres and sres not in CS.PERIODS:
+            return LINE_DAILY
         if RL.family(base) == "swings":
             if _sw.parse(I.parse_spec(base)[0])["basis"] != "cl":
                 return "a cluster's line has its closes alone: read the swings on the closes (%s reads highs and lows)" % c["src"]
@@ -79,6 +83,8 @@ def rule_basket(line, members, rule, execution, res="1D"):
     """A buy / sell rule over the cluster's line, trading its members."""
     if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
         raise ValueError(NEXT_OPEN_ONLY)
+    if res not in CS.PERIODS:
+        raise ValueError(LINE_DAILY)
     why = refusal(rule)
     if why:
         raise ValueError(why)
@@ -91,6 +97,8 @@ def swing_basket(line, members, spec, ps, execution, res="1D"):
     import swing_strategy as SS
     if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
         raise ValueError(NEXT_OPEN_ONLY)
+    if res not in CS.PERIODS:
+        raise ValueError(LINE_DAILY)
     q = _rd.parse(spec)
     if q["basis"] != "cl":
         raise ValueError("a cluster's line has its closes alone: read the swings on the closes")
@@ -308,6 +316,16 @@ def _selftest():
     gx = [(t["entry"], t["exit"]) for t in ox["trades"]]
     chk("A CLUSTER'S RULE READING ANOTHER TICKER: \"in while X is above its SMA 2\" - X rises above it on day 4 (12 > 11) and falls below on day 5 (9 < 10.5): the members bought at day 5's open, sold at day 6's; the cluster's own line, crossing on days 3 and 7, plays no part; X's highs and lows are no refusal",
         gx == [(days[5], days[6])] and ox["open"] is None and refusal({"buy": [{"while": [{"src": "atr:14b~sX", "what": "above", "obj": {"num": 1}}]}], "sell": rx["sell"]}) is None, gx)
+    bad2 = []
+    for mk_ in (lambda: rule_basket(L, ["A"], rule, NN, "60m"), lambda: swing_basket(L, ["A"], "swturncl", [3], NN, "15m")):
+        try:
+            mk_()
+            bad2.append(None)
+        except ValueError as e:
+            bad2.append(str(e))
+    chk("a cluster's line is daily: a rule or a swing strategy deciding at an intraday size is refused, and so is a word on the line at one - a word on another ticker at one is not",
+        bad2 == [LINE_DAILY, LINE_DAILY] and refusal({"buy": [{"while": [{"src": "sma:2b~s/1h", "what": "price_above"}]}], "sell": rule["sell"]}) == LINE_DAILY
+        and refusal({"buy": [{"while": [{"src": "sma:2b~sQQQ/1h", "what": "price_above"}]}], "sell": rule["sell"]}) is None, bad2)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

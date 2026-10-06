@@ -9,7 +9,6 @@ import sys
 
 import candles as _c
 import simulate as S
-import stepwise as SW
 import exchange_time as XT
 import timeline as TL
 import execution as E
@@ -22,6 +21,71 @@ def res_minutes(res):
     if isinstance(res, str) and res.endswith("m") and res[:-1].isdigit() and int(res[:-1]) > 0:
         return int(res[:-1])
     return None
+
+
+def engine_res(res):
+    """A candle size as the engine names it: 1D, 1W, 1M or <n>m - the chart's 1h, 2h and 4h are 60m, 120m and 240m."""
+    if res in PERIODS or res_minutes(res):
+        return res
+    if isinstance(res, str) and res.endswith("h") and res[:-1].isdigit() and int(res[:-1]) > 0:
+        return "%dm" % (60 * int(res[:-1]))
+    raise ValueError("a strategy's candles are 1D, 1W, 1M or minutes: %r" % res)
+
+
+class Closed:
+    """THE CANDLES OF ONE SERIES THAT CLOSED, ONCE EACH, IN ORDER (2026-10-07): `name` at `res` (1D, 1W, 1M or <n>m) read through the
+    door - so only what has closed - each with t (its start) and t_end (its end: candles.candle_end, a week at the close of the
+    calendar's last session of it). The one reading of a series a closed candle at a time: a strategy's own candles (CandleStrategy)
+    and an indicator on another source read by a rule (rule_strategy.Sourced). A session or longer reads the series from its start and
+    hands over those from `since` (None: all); intraday reads from the session `since` (None: the session under way) the sessions the
+    name traded and the one under way - a traded session without minutes stops the run (the door's NoData). It holds no door: a
+    strategy's state is copied."""
+
+    def __init__(self, name, res, since=None):
+        if res not in PERIODS and res_minutes(res) is None:
+            raise ValueError("a candle size is 1D, 1W, 1M or <n>m: %r" % res)
+        self.name, self.res, self.since, self.nmin = name, res, since, res_minutes(res)
+        self.n = 0                                        # a session or longer: the candles of the series passed so far
+        self.day, self.count, self.dk = None, 0, 0        # intraday: the session last read, its candles taken, the traded sessions passed
+
+    def upto(self, door, bound=None):
+        """The candles closed by `bound` (an instant; None: now) not handed over before."""
+        cal = door.calendar()
+        bound = door.now() if bound is None else bound
+        out = []
+        if not self.nmin:
+            v = door.candles(self.name, self.res)
+            while self.n < len(v):
+                c = v[self.n]
+                end = _c.candle_end(c, self.res, cal)
+                if end > bound:
+                    break
+                self.n += 1
+                if self.since is None or c["date"] >= self.since:
+                    out.append(dict(c, t=_c.candle_start(c, self.res, cal), t_end=end))
+            return out
+        k = cal.last_opened(bound)
+        if k is None:
+            return out
+        last = cal.dates[k]                               # the session under way at the bound, or the last that opened before it
+        lo = self.day or (self.since if (self.since and self.since <= last) else last)
+        days = [] if self.day is None else [self.day]
+        dv = door.candles(self.name, "1D")                # the sessions it traded, closed by now
+        while self.dk < len(dv) and dv[self.dk]["date"] <= last:
+            d = dv[self.dk]["date"]
+            self.dk += 1
+            if d >= lo and d not in days:
+                days.append(d)
+        if bound < cal.close(last) and last not in days:
+            days.append(last)                             # the session under way: its daily candle has not closed
+        for d in days:
+            v = door.candles(self.name, self.res, day=d)
+            i = self.count if d == self.day else 0
+            while i < len(v) and v[i]["t_end"] <= bound:
+                out.append(dict(v[i], date=d))
+                i += 1
+            self.day, self.count = d, i
+        return out
 
 
 class CandleStrategy(S.Strategy):
@@ -53,39 +117,20 @@ class CandleStrategy(S.Strategy):
     # ---- reading through the door
     def _begin(self):
         """At the run's start (initial_state): nothing read yet."""
-        self._feed = None
+        self._reader = Closed(self.name, self.res, self.since)
         self._cal = None
-        self._iday = None
-        self._icount = 0
 
     def _open(self, door):
-        """At the first decision: the calendar, and the feed of closed candles of a session or longer."""
+        """At the first decision: the calendar."""
         if self._cal is None:
             self._cal = door.calendar()
-            if not self.nmin:
-                self._feed = SW.Feed(door, self.name, self.res)
 
     def _today(self, now):
         return self._cal.dates[self._cal.last_opened(now)]                    # the last session whose open is before now
 
     def _new_candles(self, door):
         """The candles that closed since the last decision, each with t (its start) and t_end (its end)."""
-        if not self.nmin:
-            return [dict(c, t=self._cal.open(c.get("dateStart", c["date"])), t_end=self._cal.close(c["date"])) for c in self._feed.new()
-                    if self.since is None or c["date"] >= self.since]
-        now, out = door.now(), []
-        today = self._today(now)
-        if self._iday is None:
-            k0 = self._cal.index(self.since) if (self.since and self._cal.has(self.since) and self.since <= today) else self._cal.index(today)
-            days = self._cal.dates[k0:self._cal.index(today) + 1]
-        else:
-            days = [today] if self._iday == today else [self._iday, today]
-        for d in days:
-            v = door.candles(self.name, self.res, day=d)
-            start = self._icount if d == self._iday else 0
-            out += [dict(b, date=d) for b in v[start:len(v)]]
-            self._iday, self._icount = d, len(v)
-        return out
+        return self._reader.upto(door)
 
     def _in(self, f, b):
         """Does fill f belong to closed candle b ({start, date, t, t_end}): inside it, or at its end when that is the session's close."""
@@ -143,6 +188,36 @@ def _selftest():
     ts = cs15.times(cal, "2026-09-25")
     if len(ts) != 7 or ts[-1] != cal.moc_cutoff("2026-09-25") - E.MARGIN_MIN:
         fails.append("an hourly strategy at the close decides a minute before each candle's end, the last before the cutoff: %s" % ts)
+    # THE ONE READING OF A SERIES (2026-10-07): each closed candle once, in order, only once it has closed - by now, or by a bound
+    k0 = cal.index("2024-01-02")
+    days = cal.dates[k0:k0 + 30]
+    daily = [{"date": d, "o": 10.0 + i, "h": 11.0 + i, "l": 9.0 + i, "c": 10.5 + i, "v": 1000, "vw": 10.5 + i} for i, d in enumerate(days)]
+    clock = TL.Clock(cal.close(days[0]) - 1)
+    door = TL.Door(clock, TL.TapeSource({"T": daily}, {}), cal)
+    rd, got = Closed("T", "1D"), []
+    for d in days:
+        clock.advance(cal.close(d))
+        got += [x["date"] for x in rd.upto(door)]
+    if got != days or rd.upto(door) != []:
+        fails.append("the reader hands each closed day once, in order, only after its close: %s" % got[:5])
+    rw = Closed("T", "1W")
+    w1, w2 = rw.upto(door, cal.close("2024-01-10")), rw.upto(door, cal.close("2024-01-12"))
+    if [(c["date"], c["t"], c["t_end"]) for c in w1] != [("2024-01-05", cal.open("2024-01-02"), cal.close("2024-01-05"))] or [c["date"] for c in w2] != ["2024-01-12"]:
+        fails.append("a week is handed over at the close of its last session, never inside it (bound on Wednesday): %s %s" % (w1, w2))
+    hd = cal.dates[k0:k0 + 4]                              # T trades days 0, 1 and 3; day 2 it does not (no daily candle, no minutes)
+    bar = lambda t: {"t": t, "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 10, "vw": 1.0}
+    mins = {("T", d): [bar(cal.open(d) + 60 * b) for b in range(7)] for d in (hd[0], hd[1], hd[3])}
+    door2 = TL.Door(TL.Clock(cal.close(hd[3])), TL.TapeSource({"T": [dict(daily[i], date=hd[i]) for i in (0, 1, 3)]}, mins), cal)
+    rh = Closed("T", "60m", since=hd[0])
+    a = rh.upto(door2, cal.open(hd[1]) + 150)              # 12:00 on day 1: day 0's seven hours, day 1's 09:30 and 10:30 hours
+    b = rh.upto(door2)
+    ends0 = [cal.open(hd[0]) + 60 * (k + 1) for k in range(6)] + [cal.close(hd[0])]
+    if [c["date"] for c in a] != [hd[0]] * 7 + [hd[1]] * 2 or [c["t_end"] for c in a[:7]] != ends0 or a[8]["t_end"] != cal.open(hd[1]) + 120:
+        fails.append("intraday: by 12:00 on day 1, day 0's seven hours (the last ends at the close) and day 1's two finished hours: %s" % [(c["date"], c["t_end"]) for c in a])
+    if [c["date"] for c in b] != [hd[1]] * 5 + [hd[3]] * 7 or rh.upto(door2) != []:
+        fails.append("intraday: then day 1's other five hours and day 3's seven - day 2, not traded, passed over: %s" % [c["date"] for c in b])
+    if engine_res("1h") != "60m" or engine_res("4h") != "240m" or engine_res("15m") != "15m" or engine_res("1W") != "1W":
+        fails.append("the chart's sizes as the engine names them")
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 

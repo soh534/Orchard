@@ -262,7 +262,10 @@ def _held_index(ds, tickers, set_kind, floor, start):
 def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None, hold=False):
     """Candles for a group index at a daily-family res: closes only (closes_candles). With a `start` the series is RE-BASED at
     100 on its first served bar (a cluster chart begins the day after its clustering window, the first
-    day the membership was knowable - 100 marks that day). `hold`: the bought-and-held basket (group_index), bought on that day."""
+    day the membership was knowable - 100 marks that day). `hold`: the bought-and-held basket (group_index), bought on that day.
+    An intraday size is refused by name (2026-10-07: asked for 1h it served months)."""
+    if res not in DAILY_RES:
+        raise ValueError("a cluster's line is daily: its candles are a session or longer, not %s" % res)
     out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor, hold=hold, start=start), res, start, end)
     if start and out and out[0].get("c"):
         first = out[0]["c"]

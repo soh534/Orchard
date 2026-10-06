@@ -75,14 +75,6 @@ def describe(spec):
     return " \u00b7 ".join(parts)
 
 
-def _engine_res(res):
-    if res in CS.PERIODS or CS.res_minutes(res):
-        return res
-    if isinstance(res, str) and res.endswith("h") and res[:-1].isdigit():
-        return "%dm" % (60 * int(res[:-1]))
-    raise ValueError("a strategy's candles are 1D, 1W, 1M or minutes: %r" % res)
-
-
 def _key_of_bar(c, res, nmin):
     if nmin:
         return int(c["t"] // 60000)
@@ -101,8 +93,8 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None, whole=
     strategy decides at its own candle size (a weekly swing turn on a daily chart), drawn on the chart's. Returns (runs, eres - the
     chart's candles, where it is drawn, nmin, hi) or None when nothing has settled. `whole`: the run reads its series from its start (another
     ticker's history is real before the chart begins - a strategy on QQQ beside a cluster's chart), at a session or longer."""
-    eres = _engine_res(res)
-    rres = _engine_res(run_res) if run_res else eres
+    eres = CS.engine_res(res)
+    rres = CS.engine_res(run_res) if run_res else eres
     nmin = CS.res_minutes(eres)
     N = len(cands)
     settled = [k for k in range(N) if not cands[k].get("forming")]
@@ -155,7 +147,7 @@ def _draw(runs, cands, eres, nmin, hi, cal, ex, cl=None, by_fills=False):
         sd = r["side"]
         cols = r["cols"]
         for j, d in enumerate(cols["date"]):
-            key = cols["t"][j] if nmin else _key_of_date(d, eres)
+            key = XT.cut(cal, cols["t_end"][j] - 1, nmin)[0] if nmin else _key_of_date(d, eres)   # a run's candle lands on the chart's candle in which it ended: its decision is known there (an hour on its last 15-minute candle)
             k = bar_of.get(key)
             if k is None:
                 continue
@@ -235,7 +227,7 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
     if got is None:
         return _empty({"engine": True})
     runs, eres, nmin, hi = got
-    pos, stopA, wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=bool(run_res) and _engine_res(run_res) != eres)
+    pos, stopA, wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=bool(run_res) and CS.engine_res(run_res) != eres)
     stg = runs[-1]["strategy"]
     halted = [r["result"].halted for r in runs if r["result"].halted]
     st_k = stg.k2 if stg.stop else None
@@ -272,7 +264,7 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, run_res=
     if got is None:
         return _empty({"engine": True, "rule": True})
     runs, eres, nmin, hi = got
-    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=bool(run_res) and _engine_res(run_res) != eres)
+    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=bool(run_res) and CS.engine_res(run_res) != eres)
     halted = [r["result"].halted for r in runs if r["result"].halted]
     meta = {"engine": True, "rule": True, "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
             "trades": sum(1 for x in rects if x["why"] != "open"), "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted]}
@@ -439,6 +431,16 @@ def _selftest():
             ent = None
     chk("AS OF THE VISIBLE END: the chart cut at bar 300 of the one run shows exactly the trades a run on the data cut at bar 300 closes (%d trades), the open one marked at bar 300; nothing past it" % len(closed),
         closed == fresh_tr and len(closed) > 5 and all(x["b"] <= i1 for x in part["rects"]) and part["cols"]["sig"][i1 + 1:] == [None] * (len(cands) - i1 - 1) and len(full["rects"]) >= len(part["rects"]), str((closed[-2:], fresh_tr[-2:])))
+    # A RUN'S CANDLE IS DRAWN WHERE IT ENDED (2026-10-07): an hourly run's state on a 15-minute chart lands on the hour's last candle
+    import types as _types
+    day = [d for d in cal.dates if d >= "2025-03-03"][0]
+    q = [{"t": (cal.open(day) + 15 * k) * 60000, "c": 10.0} for k in range(8)]          # 09:30 .. 11:15, fifteen minutes each
+    run = {"side": 1, "result": _types.SimpleNamespace(fills=[]),
+           "cols": {"date": [day, day], "t": [cal.open(day), cal.open(day) + 60], "t_end": [cal.open(day) + 60, cal.open(day) + 120],
+                    "pos": [0, 0], "stop": [9.0, 9.5], "wait": [None, None]}}
+    _p, stp, _w, _m, _r, _t = _draw([run], q, "15m", 15, 7, cal, ex)
+    chk("a run's candle lands on the chart's candle in which it ended: the 09:30 hour's stop from the 10:15 candle, the 10:30 hour's from 11:15 - never before the hour is over",
+        stp == [None, None, None, 9.0, 9.0, 9.0, 9.0, 9.5], stp)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
