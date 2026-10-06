@@ -203,19 +203,24 @@ class Sourced:
         self.m = SwingWords(base) if self.swing else ValueWords(base, col)
         self.n, self.value, self.close, self.side, self.ev = 0, None, None, None, {}
 
-    def advance(self, door, name, t_end):
-        """Feed the source's candles complete by `t_end` (the rule candle's end); the swing events they made are that candle's."""
+    def advance(self, door, name, t, t_end):
+        """Feed the source's candles complete by `t_end` (the rule candle's end); the swing events of those that completed inside it
+        (after `t`, its start) are that candle's - what completed before it is history: on a rule's first candle (a chart that begins
+        after its source) the source's past is stepped through, never read as an event now."""
         cal = door.calendar()
         v = door.candles(self.tk or name, self.sres)
         self.ev = {}
         while self.n < len(v):
             c = v[self.n]
-            if _cnd.candle_end(c, self.sres, cal) > t_end:
+            end = _cnd.candle_end(c, self.sres, cal)
+            if end > t_end:
                 break
             self.n += 1
             self.close = c.get("c")
             if self.swing:
-                self.ev.update(self.m.step(c))
+                e = self.m.step(c)
+                if end > t:
+                    self.ev.update(e)
                 self.side = self.m.side
             else:
                 self.value = self.m.step(c)
@@ -330,7 +335,7 @@ class Rule(CS.CandleStrategy):
             del h[:-3]
         closes = {}
         for k, x in self._ext.items():                              # an indicator on another source: what it completed by this candle's end
-            x.advance(self._door, self.name, c["t_end"])
+            x.advance(self._door, self.name, c["t"], c["t_end"])
             closes[k[0]] = x.close
             h = self._shist[k[0]] if x.swing else self._hist[k]
             h.append(x.side if x.swing else x.value)
@@ -740,6 +745,19 @@ def _selftest():
     got2 = [(wd[b], a) for b, a, px, _w in r2["fills"]]
     chk("A RULE READS ANOTHER SOURCE ONLY WHERE IT IS COMPLETE: S's weekly close against its 2-week SMA (week 2: 12 > 11, week 3: 11 < 11.5, week 4: 13 > 12) read on T's days - bought at the open after week 2's last close, sold after week 3's, bought again after week 4's; never inside a week, though S's days in week 2 already read 12 from Monday",
         got2 == [(wd[10], "in"), (wd[15], "out"), (wd[20], "in")], got2)
+    # ...AND ITS EVENTS ARE THE CANDLE'S IN WHICH THEY HAPPEN: T begins trading after S - S's past is not an event on T's first day
+    dd = [d for d in cal.dates if d >= "2025-03-03"][:12]
+    s_cl = [100, 100, 110, 121, 110, 99, 99, 110, 121, 121, 121, 121]   # 5 % turns on the closes: up on day 2, down on day 4, up on day 7
+    row = lambda d, v: {"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)}
+    tape3 = {"S": [row(d, v) for d, v in zip(dd, s_cl)], "T": [row(d, 50) for d in dd[5:]]}
+    src3 = TL.TapeSource(tape3, {(n, r["date"]): [{"t": cal.open(r["date"]), "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": 1000, "vw": r["c"]}] for n in tape3 for r in tape3[n]})
+    w3 = SwingWords("swingscl:5b")
+    ups = [k for k, r in enumerate(tape3["S"]) if "upturn" in w3.step(dict(r))]
+    rs3 = {"buy": [{"when": W("swingscl:5b~sS", "upturn")}], "sell": [{"when": W("swingscl:5b~sS", "downturn")}]}
+    r3 = run_rule("T", rs3, src3, cal, execution=E.Execution("next_open", "next_open"), start=dd[5], end=dd[-1])[0]
+    got3 = [(tape3["T"][b]["date"], a) for b, a, px, _w in r3["fills"]]
+    chk("A SOURCE'S EVENT IS THE CANDLE'S IN WHICH IT HAPPENS: S turns up on day 2 and on day 7 (its own reader), T trades from day 5 - \"buy when S's swings turn up\" buys T at day 8's open; the turn of day 2 (and the down-turn of day 4) are S's past on T's first day, never read as events then",
+        ups == [2, 7] and got3 == [(dd[8], "in")], (ups, got3))
     vs_ = vocabulary("swingsclwig20:2b~sSPY/1W")
     chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source",
         vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"], vs_)

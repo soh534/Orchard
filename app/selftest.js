@@ -3047,6 +3047,39 @@
     log(ok, "rule reading another source: MACD's cross while SPY is above its own 3-week SMA, built in the editor, entries exactly where SPY's last completed week was above it", note);
   });
 
+  await step("rule on a cluster reading QQQ: on a group average that begins mid-2022, buy when QQQ's daily swings turn up and sell when they turn down - drawn with no refusal, and its trades ARE the same rule's on QQQ's own chart (entry and exit days), none from QQQ's past on the cluster's first day", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const key = "\u2300rig qqq rule";
+      chartGroupAvg("rig qqq rule", ["QCOM", "AVGO", "TXN", "ADI"], "suite", { atIdx: dates.findIndex(d => d >= "2022-06-14") });
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20, on: "QQQ", sres: "1D" };
+      const turns = s2 => ({ buy: [{ when: { chip: s2.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: s2.id, what: "downturn", obj: null }, while: [] }] });
+      const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: turns(sw), exec: { entry: "next_open", exit: "next_open" } };
+      activeInds.push(sw, d); renderChips(); _stockKey = ""; render();
+      const legend = () => $("priceChart").textContent;
+      const drawn = await until(() => { paint(); return selectedTicker === key && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 60000);
+      const sp = indSpec(d, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));
+      const own = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20 }, d2 = { key: "rule", id: _indSeq++, color: "#13c08a", rule: turns(own), exec: { entry: "next_open", exit: "next_open" } };
+      activeInds.push(own, d2);
+      const sq = indSpec(d2, 0, 10);
+      activeInds.splice(activeInds.indexOf(own), 2);
+      const [r, line, rq, qq] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
+                                                  fetch("/indicators?ticker=QQQ&res=1D&ind=" + encodeURIComponent(sq)).then(x => x.json()), fetch("/candles?ticker=QQQ&res=1D").then(x => x.json())]);
+      for (const x of [r, line, rq, qq]) { if (x.error) { throw new Error(x.error); } }
+      const L = line.candles, Q = qq.candles, first = L[0].date;
+      const A = ((r.rects || {})[sp] || []).map(x => L[x.a].date + ">" + L[x.b].date);
+      const B = ((rq.rects || {})[sq] || []).filter(x => Q[x.a].date > first).map(x => Q[x.a].date + ">" + Q[x.b].date);   // QQQ's own trades entered after the cluster's first day
+      const same = A.length >= 5 && A.join() === B.join();
+      ok = drawn && same && sp.startsWith("rule:");
+      note = "drawn, no refusal=" + drawn + " | the cluster from " + first + ": " + A.length + " trades, the first " + (A[0] || "-") + " | the same rule on QQQ's own chart: " + B.length + " entered after it, the first " + (B[0] || "-") + " | equal day for day: " + same + (same ? "" : " | cluster " + A.slice(0, 4) + " | QQQ " + B.slice(0, 4));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "rule on a cluster reading QQQ: buy when QQQ's swings turn up, sell when they turn down - drawn, and its trades are the same rule's on QQQ's own chart, day for day", note);
+  });
+
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
   await step("strategy chip, a swing's state: no event, in while the swings are in an up-swing and out while in a down-swing, at the next open - built in the editor, its trades ARE the swing turn's at the next open, trade for trade with their numbers; the swings offer exactly their two states as conditions", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;

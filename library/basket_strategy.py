@@ -57,13 +57,17 @@ class LineSource(TL.Source):
 
 
 def refusal(rule):
-    """Why a rule cannot read a cluster's line (None: it can): everything it reads must be closes alone."""
+    """Why a rule cannot read a cluster's line (None: it can): everything it reads of the line must be closes alone - an indicator on
+    another ticker reads that ticker's own candles (rule_strategy.Sourced)."""
     for c in RS._clauses(rule):
-        if RL.family(c["src"]) == "swings":
-            if _sw.parse(I.parse_spec(c["src"])[0])["basis"] != "cl":
+        base, tk, _sres = I.split_source(c["src"])
+        if tk:
+            continue
+        if RL.family(base) == "swings":
+            if _sw.parse(I.parse_spec(base)[0])["basis"] != "cl":
                 return "a cluster's line has its closes alone: read the swings on the closes (%s reads highs and lows)" % c["src"]
             continue
-        for src, _col in RS._value_keys(c):
+        for src, _col in RS._value_keys(dict(c, src=base)):
             parts = [I._OPERAND.match(p.strip()).group(1) for p in src.split(I.RATIO_SEP)] if I.RATIO_SEP in src else [src]
             for sp in parts:
                 if (I.REGISTRY.get(I.parse_spec(sp)[0]) or (None, None))[1] != "c":
@@ -294,6 +298,16 @@ def _selftest():
         key_(a_) == key_(b_) and len(a_["trades"]) >= 1, (key_(a_), key_(b_)))
     sw_ok = rule_basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10b", "what": "downturn"}}]}, NN)
     chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9b", "what": "above_signal"}, {"src": "rsi:14b", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
+    # A CLUSTER'S RULE READING ANOTHER TICKER (2026-10-06): X's own candles, highs and lows included - the market filter on a cluster chart
+    xc = [10, 10, 10, 10, 12, 9, 9, 9, 9, 9, 9, 9]
+    flat = lambda v: [{"date": d, "o": v, "h": v + 0.5, "l": v - 0.5, "c": v, "v": 1000, "vw": v} for d in days]
+    tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: daily[L],
+              "X": [{"date": d, "o": float(v), "h": v + 0.5, "l": v - 0.5, "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(days, xc)]}
+    rx = {"buy": [{"while": [{"src": "sma:2b~sX", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2b~sX", "what": "price_below"}]}]}
+    ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), TL.TapeSource(tape_x, closes_only=(L,)), cal, start=days[0], end=days[-1])
+    gx = [(t["entry"], t["exit"]) for t in ox["trades"]]
+    chk("A CLUSTER'S RULE READING ANOTHER TICKER: \"in while X is above its SMA 2\" - X rises above it on day 4 (12 > 11) and falls below on day 5 (9 < 10.5): the members bought at day 5's open, sold at day 6's; the cluster's own line, crossing on days 3 and 7, plays no part; X's highs and lows are no refusal",
+        gx == [(days[5], days[6])] and ox["open"] is None and refusal({"buy": [{"while": [{"src": "atr:14b~sX", "what": "above", "obj": {"num": 1}}]}], "sell": rx["sell"]}) is None, gx)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
