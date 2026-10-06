@@ -2759,7 +2759,7 @@
       const selectable = !$("stratType").querySelector('option[value="rule"]').disabled;   // the real control offers it (a value set in code reaches even a greyed option)
       $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
-      const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK);   // the first swings indicator on the chart - the step's own, or one a restored layout holds
+      const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres);   // the first swings indicator a rule can read - the step's own, or one a restored layout holds (one on another source is not)
       const words = await until(() => [sw0, sw, q].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);   // the words are the server's: asked when the editor opens
       const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: when " + indLabel(sw0) + " turns up   \u00b7   sell: when " + indLabel(sw0) + " turns down";
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
@@ -2802,7 +2802,7 @@
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, s20 = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20 };
       const rd = { key: "rsi", id: _indSeq++, color: "#b07cff", period: 14, unit: "d" };
       activeInds.push(mc, s20, rd); renderChips();
-      const hasSw = activeInds.some(x => x.key === "swings" && !x.autoK);   // the chart may hold other indicators (a restored layout): the step reads only its own
+      const hasSw = activeInds.some(x => x.key === "swings" && !x.autoK && !x.on && !x.sres);   // the chart may hold other indicators (a restored layout): the step reads only its own
       $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const words = await until(() => [mc, s20, rd].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
@@ -2938,6 +2938,41 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "indicator on another source: SMA 3 on SPY at weekly candles, added through the add row, drawn on the SPY pane, each day the last completed week's average, greyed in the rule editor", note);
+  });
+
+  await step("strategy on another source: a swing turn on QQQ at weekly candles, added through the add row on VOO's daily chart - it brings its swings onto QQQ weekly too, draws its trades on the QQQ pane, and every trade is the same strategy's on QQQ's weekly chart: bought and sold inside the same weeks, the same %; held from its buy day to the day before its sale", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
+    const ctl = ["indType", "stratType", "indOn", "indSres", "indPeriod", "indUnit", "indInput", "indStop", "indWin"].map(id => [id, $(id).value]), winOnWas = $("indWinOn").checked;
+    const n0 = activeInds.length;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "VOO";
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      $("showNdq").checked = false; $("showNdq").dispatchEvent(new Event("change"));
+      $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change"));
+      const shown = $("indOn").style.display !== "none" && $("indSres").style.display !== "none";
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change")); $("indWin").value = "20";
+      $("indInput").value = "cl"; await execCtl();
+      $("indOn").value = "QQQ"; $("indSres").value = "1W";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
+      const placed = !!d && d.on === "QQQ" && d.sres === "1W" && !!sw && sw.on === "QQQ" && sw.sres === "1W" && $("showNdq").checked;
+      const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
+      const sp = indSpec(d, 0, 10), base = sp.replace("~sQQQ/1W", "");
+      const [r, rw, wk, dl] = await Promise.all([fetch("/indicators?ticker=VOO&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=QQQ&res=1W&ind=" + encodeURIComponent(base)).then(x => x.json()),
+                                                 fetch("/candles?ticker=QQQ&res=1W").then(x => x.json()), fetch("/candles?ticker=VOO&res=1D").then(x => x.json())]);
+      if (r.error || rw.error) { throw new Error(r.error || rw.error); }
+      const D = dl.candles, W = wk.candles, A = ((r.rects || {})[sp] || []).filter(x => x.why !== "open"), B = ((rw.rects || {})[base] || []).filter(x => x.why !== "open");
+      const inWeek = (date, w) => date >= W[w].dateStart && date <= W[w].date;
+      const same = A.length >= 5 && A.length === B.length && A.every((x, i) => inWeek(D[x.a].date, B[i].a) && inWeek(D[x.b].date, B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
+      const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
+      ok = shown && placed && drawn && same && held && sp.endsWith("~sQQQ/1W");
+      note = "on / candles shown for a swing turn=" + shown + " | the turn and its swings on QQQ weekly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ weekly chart's " + B.length + ", same weeks and %=" + same + " | held buy day .. day before the sale=" + held;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "strategy on another source: a swing turn on QQQ weekly added through the add row on a daily chart, drawn on the QQQ pane, its trades the QQQ weekly chart's (same weeks, same %), held from its buy day", note);
   });
 
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.

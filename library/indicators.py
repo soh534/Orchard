@@ -1429,6 +1429,36 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
     return out
 
 
+def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end, eth, i1):
+    """A SWING STRATEGY ON ITS SOURCE (2026-10-06: the weekly swing turn on QQQ / SPY for reading the market): run on another
+    ticker's candles, or deciding at a set candle size, and drawn on the chart's candles by its fills' real sessions (engine_chart: its
+    position held between its decisions; a trade's path its own prices). The buy / sell rules read the chart's indicators - their own
+    source comes with the rules reading another ticker."""
+    import engine_chart as _ec
+    if base.startswith("rule:"):
+        raise ValueError("the buy / sell rules read the chart's indicators: a source of their own comes with rules reading another ticker")
+    pspec, cost_model = split_costs(base)
+    pspec, execution_ = _ec.split_execution(pspec)
+    if execution_ is None:
+        raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % base)
+    name, ps, _unit = parse_spec(pspec)
+    if s_tk:
+        scands = series_candles(s_tk, None, res, start if res not in _c.DAILY_RES else None, end, eth, None)
+        cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, res, cands, res)]   # its own closes on the chart's candles
+        r = _ec.chart(s_tk, name, ps, execution_, cands, res, i1, run_res=s_res, cl=cl)
+    elif group is not None:
+        if cost_model is not None:
+            raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
+        r = _ec.chart_basket(group, start, ("swing", name, tuple(ps)), execution_, cands, res, i1, run_res=s_res)
+    else:
+        r = _ec.chart(ticker, name, ps, execution_, cands, res, i1, run_res=s_res)
+    if cost_model is not None:
+        import costs as _costs
+        r = dict(r, rects=_costs.net_rects(r["rects"], cost_model))
+    r["meta"] = dict(r["meta"], source={"ticker": s_tk, "res": s_res})
+    return r
+
+
 def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None, progress=None, own=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
     inputs -> aligned by construction; `own` = the series' own-moves lens, forwarded to candles.candles so
@@ -1444,6 +1474,18 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         _sw.tick(k_spec, len(specs))
         base_s, s_tk, s_res = split_source(spec_in)
         if base_s != spec_in:                                    # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): computed there, read at the chart's candles
+            if base_s.startswith("rule:") or _rd.is_name(base_s.split(":", 1)[0]):   # a strategy: run there, drawn on the chart's candles by its real fills
+                import matcher as _mt
+                import timeline as _tl
+                try:
+                    r = _strategy_on_source(base_s, s_tk, s_res, cands, ticker, group, res, start, end, eth, i1)
+                except (ValueError, _tl.NoData, _mt.Halt) as ex_:
+                    meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex_)}, [], [], []
+                    continue
+                for k, v in r["cols"].items():
+                    cols[spec_in + ":" + k] = v
+                marks[spec_in], vlines[spec_in], rects[spec_in], meta[spec_in] = r["marks"], r["vlines"], r["rects"], r["meta"]
+                continue
             try:
                 got = _read_on_source(spec_in, base_s, s_tk, s_res, cands, ticker, group, res, start, end, eth, i0, i1, own)
             except ValueError as ex_:
