@@ -95,11 +95,12 @@ def _key_of_date(date, res):
     return XT.period(date, res) if res in ("1W", "1M") else date
 
 
-def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
+def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None, whole=False):
     """THE RUN AS OF THE VISIBLE END, one per chart (see the module head): the strategy run by `runner(source cut at the last settled
     candle's end, cal, its candle size, since, end)` over the chart's settled candles, cached by `key`. `run_res` (2026-10-06): the
     strategy decides at its own candle size (a weekly swing turn on a daily chart), drawn on the chart's. Returns (runs, eres - the
-    chart's candles, where it is drawn, nmin, hi) or None when nothing has settled."""
+    chart's candles, where it is drawn, nmin, hi) or None when nothing has settled. `whole`: the run reads its series from its start (another
+    ticker's history is real before the chart begins - a strategy on QQQ beside a cluster's chart), at a session or longer."""
     eres = _engine_res(res)
     rres = _engine_res(run_res) if run_res else eres
     nmin = CS.res_minutes(eres)
@@ -110,7 +111,7 @@ def _runs(ticker, key, runner, cands, res, i1, source, cal, run_res=None):
     hi = N - 1 if i1 is None else max(0, min(N - 1, int(i1)))
     hi = min(hi, settled[-1])
     first = cands[0]
-    since = XT.wall(int(first["t"] // 60000))[:10] if nmin else (first.get("dateStart") or first["date"])
+    since = None if (whole and rres in CS.PERIODS) else (XT.wall(int(first["t"] // 60000))[:10] if nmin else (first.get("dateStart") or first["date"]))
     last_key = _key_of_bar(cands[settled[-1]], eres, nmin)
     src = source or TL.StoreSource()
     ck = (ticker,) + tuple(key) + (rres, eres, since, last_key, id(source) if source is not None else None)
@@ -224,13 +225,13 @@ def _empty(meta):
     return {"cols": {}, "marks": [], "vlines": [], "rects": [], "meta": meta}
 
 
-def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=None, cl=None):
+def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=None, cl=None, whole=False):
     """The swing strategy's run on the chart's candles, as of the visible end i1 (see the module head) - on `ticker`, the chart's or
     another (2026-10-06: its closes on the chart's candles as `cl`), deciding at `run_res` (its own candle size) or the chart's."""
     cal = cal or XT.Calendar.xnys()
     q = _rd.parse(name)
     got = _runs(ticker, (name, tuple(ps), text(ex)), lambda src, cal_, eres, since, end: SS.run_swing(ticker, name, ps, src, cal_, execution=ex, res=eres, start=since, end=end, since=since),
-                cands, res, i1, source, cal, run_res)
+                cands, res, i1, source, cal, run_res, whole)
     if got is None:
         return _empty({"engine": True})
     runs, eres, nmin, hi = got

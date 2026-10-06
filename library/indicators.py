@@ -1379,15 +1379,17 @@ def split_source(spec):
     return spec[:m.start()] + spec[m.end():], m.group(1), m.group(2)
 
 
-def _place_on(sub, base, spec_in, K, n):
+def _place_on(sub, base, spec_in, K, n, before=-1):
     """A source's outputs for `base` placed on the chart's n candles (pure): K = candles.known_index - each chart candle carries what
-    the source had completed by its end; a mark, a line or a box lands on the chart candle at which its source candle completed."""
+    the source had completed by its end; a mark, a line or a box lands on the chart candle at which its source candle completed. What
+    completed before the chart began (source index <= `before`, candles.known_before) is not on the chart: its marks are left out, a box
+    that began there is cut at the chart's first candle, one that ended there is left out."""
     first, nxt = {}, 0
     for i, k in enumerate(K):
         while k is not None and nxt <= k:
             first[nxt] = i
             nxt += 1
-    at = first.get
+    at = lambda t: None if t <= before else first.get(t)
     out = {"cols": {}, "marks": {}, "vlines": {}, "rects": {}, "ghosts": {}}
     for key, arr in (sub.get("cols") or {}).items():
         if key == base or key.startswith(base + ":"):
@@ -1399,7 +1401,7 @@ def _place_on(sub, base, spec_in, K, n):
     for kind in ("rects", "ghosts"):
         lst = (sub.get(kind) or {}).get(base)
         if lst is not None:
-            out[kind][spec_in] = [dict(x, a=at(x["a"]), b=at(x["b"])) for x in lst if at(x["a"]) is not None and at(x["b"]) is not None]
+            out[kind][spec_in] = [dict(x, a=(at(x["a"]) if x["a"] > before else 0), b=at(x["b"])) for x in lst if at(x["b"]) is not None and (x["a"] > before or n)]
     return out
 
 
@@ -1424,7 +1426,7 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
     sm = (sub.get("meta") or {}).get(base) or {}
     if sm.get("error"):
         raise ValueError(sm["error"])
-    out = _place_on(sub, base, spec_in, K, len(cands))
+    out = _place_on(sub, base, spec_in, K, len(cands), _c.known_before(scands, s_res_, cands, res))
     out["meta"] = dict(sm, source={"ticker": s_tk, "res": s_res})
     return out
 
@@ -1445,7 +1447,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
     if s_tk:
         scands = series_candles(s_tk, None, res, start if res not in _c.DAILY_RES else None, end, eth, None)
         cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, res, cands, res)]   # its own closes on the chart's candles
-        r = _ec.chart(s_tk, name, ps, execution_, cands, res, i1, run_res=s_res, cl=cl)
+        r = _ec.chart(s_tk, name, ps, execution_, cands, res, i1, run_res=s_res, cl=cl, whole=True)   # another ticker's history is real before the chart begins: read from its start
     elif group is not None:
         if cost_model is not None:
             raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
@@ -1892,6 +1894,12 @@ def _selftest():
     chk("placed on the chart's candles: each carries what the source had completed by its end (nothing before the first); a mark lands where its source candle completed - candle 2 completed inside chart candle 6; a box likewise; another spec's columns are not taken",
         pl["cols"] == {"sw:2b~sSPY/1W:zig": [None, None, 10, 10, 12, 12, 16]} and pl["marks"]["sw:2b~sSPY/1W"] == [{"t": 4, "v": 5}, {"t": 6, "v": 6}]
         and pl["rects"]["sw:2b~sSPY/1W"] == [{"a": 2, "b": 6, "pct": 1.0}], pl)
+    K2 = [1, 1, 2, 3]                                                 # a chart that begins after the source's candles 0 and 1 completed
+    sub2 = {"cols": {"sw:2b": [1, 2, 3, 4]}, "marks": {"sw:2b": [{"t": 0, "v": 1}, {"t": 1, "v": 2}, {"t": 3, "v": 4}]},
+            "rects": {"sw:2b": [{"a": 0, "b": 1}, {"a": 1, "b": 3}, {"a": 2, "b": 3}]}}
+    pl2 = _place_on(sub2, "sw:2b", "sw:2b~sQQQ/1W", K2, 4, before=1)
+    chk("what completed before the chart began is not on it: its marks are left out (never piled on the first candle), a box that ended there is left out, one that began there is cut at the first candle",
+        pl2["marks"]["sw:2b~sQQQ/1W"] == [{"t": 3, "v": 4}] and pl2["rects"]["sw:2b~sQQQ/1W"] == [{"a": 0, "b": 3}, {"a": 2, "b": 3}] and pl2["cols"]["sw:2b~sQQQ/1W"] == [2, 2, 3, 4], pl2)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
