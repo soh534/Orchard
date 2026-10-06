@@ -2877,6 +2877,33 @@
     log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % the members' average open-to-open move by hand; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
   });
 
+  // A SWING STRATEGY ON A CLUSTER (2026-10-06): the swing turn trades the members together at the next open, as its buy / sell rule twin does.
+  await step("strategy chip on a group average, a swing turn: bidirectional on the closes at the next open, it draws its trades and says the short side of a cluster is not built; its trades are its buy / sell rule twin's (when the swings turn up / down), trade for trade", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const key = "\u2300rig swing";
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig", win: 20 };
+      const st = { key: "swturn", side: "both", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" } };
+      const tw = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
+      chartGroupAvg("rig swing", ["AAPL", "MSFT", "NVDA", "AMZN"], "suite", { atIdx: dates.length - 700 });
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      activeInds.push(sw, st, tw); renderChips(); _stockKey = ""; render();
+      const legend = () => $("priceChart").textContent;
+      const said = await until(() => { paint(); return selectedTicker === key && legend().includes("the short side of a cluster is not built yet") && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
+      const s1 = indSpec(st, 0, 10), s2 = indSpec(tw, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));
+      const r = await fetch("/indicators?" + addr + "&ind=" + [s1, s2].map(encodeURIComponent).join(",")).then(x => x.json());
+      if (r.error) { throw new Error(r.error); }
+      const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.why, A = (r.rects || {})[s1] || [], B = (r.rects || {})[s2] || [];
+      const same = A.length >= 5 && A.map(k).join() === B.map(k).join();
+      ok = said && same && s1.startsWith("swturnbothclwig20:2b");
+      note = "legend: trades drawn, the short side said, no refusal=" + said + " | " + s1 + ": " + A.length + " trades = its rule twin's " + B.length + ", trade for trade: " + same;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "strategy chip on a group average, a swing turn: it trades the members together at the next open, says the short side of a cluster is not built, and equals its buy / sell rule twin trade for trade", note);
+  });
+
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
   await step("strategy chip, a swing's state: no event, in while the swings are in an up-swing and out while in a down-swing, at the next open - built in the editor, its trades ARE the swing turn's at the next open, trade for trade with their numbers; the swings offer exactly their two states as conditions", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;

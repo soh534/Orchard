@@ -1384,7 +1384,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                     raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
                 rule_, ex_ = _ec.split_rule(spec_in)
                 if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
-                    r = _ec.chart_basket(group, start, rule_, ex_, cands, res, i1)
+                    r = _ec.chart_basket(group, start, ("rule", rule_), ex_, cands, res, i1)
                 else:
                     r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex2:
@@ -1430,11 +1430,16 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             import matcher as _mt
             import timeline as _tl
             try:
-                if group is not None or own:
-                    raise ValueError("a strategy trades a security: a group average or an own-moves lens has no orders an engine can fill")
+                if own:
+                    raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
                 if execution_ is None:
                     raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
-                r = _ec.chart(ticker, name, ps, execution_, cands, res, i1)
+                if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
+                    if cost_model is not None:
+                        raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
+                    r = _ec.chart_basket(group, start, ("swing", name, tuple(ps)), execution_, cands, res, i1)
+                else:
+                    r = _ec.chart(ticker, name, ps, execution_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex_:
                 meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
                 continue
