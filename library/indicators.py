@@ -1437,23 +1437,28 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
     position held between its decisions; a trade's path its own prices). The buy / sell rules read the chart's indicators - their own
     source comes with the rules reading another ticker."""
     import engine_chart as _ec
-    if base.startswith("rule:"):
-        raise ValueError("the buy / sell rules read the chart's indicators: a source of their own comes with rules reading another ticker")
     pspec, cost_model = split_costs(base)
-    pspec, execution_ = _ec.split_execution(pspec)
-    if execution_ is None:
-        raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % base)
-    name, ps, _unit = parse_spec(pspec)
+    if pspec.startswith("rule:"):                                # the buy / sell rules (2026-10-06): their own source like a swing strategy's
+        rule_, execution_ = _ec.split_rule(pspec)
+        what = ("rule", rule_)
+        run = lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, run_res=s_res, **kw)
+    else:
+        pspec, execution_ = _ec.split_execution(pspec)
+        if execution_ is None:
+            raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % base)
+        name, ps, _unit = parse_spec(pspec)
+        what = ("swing", name, tuple(ps))
+        run = lambda tk, **kw: _ec.chart(tk, name, ps, execution_, cands, res, i1, run_res=s_res, **kw)
     if s_tk:
         scands = series_candles(s_tk, None, res, start if res not in _c.DAILY_RES else None, end, eth, None)
         cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, res, cands, res)]   # its own closes on the chart's candles
-        r = _ec.chart(s_tk, name, ps, execution_, cands, res, i1, run_res=s_res, cl=cl, whole=True)   # another ticker's history is real before the chart begins: read from its start
+        r = run(s_tk, cl=cl, whole=True)                         # another ticker's history is real before the chart begins: read from its start
     elif group is not None:
         if cost_model is not None:
             raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
-        r = _ec.chart_basket(group, start, ("swing", name, tuple(ps)), execution_, cands, res, i1, run_res=s_res)
+        r = _ec.chart_basket(group, start, what, execution_, cands, res, i1, run_res=s_res)
     else:
-        r = _ec.chart(ticker, name, ps, execution_, cands, res, i1, run_res=s_res)
+        r = run(ticker)
     if cost_model is not None:
         import costs as _costs
         r = dict(r, rects=_costs.net_rects(r["rects"], cost_model))

@@ -2904,7 +2904,7 @@
     log(ok, "strategy chip on a group average, a swing turn: it trades the members together at the next open, says the short side of a cluster is not built, and equals its buy / sell rule twin trade for trade", note);
   });
 
-  await step("indicator on another source: SMA 3 added on SPY at weekly candles through the add row on AAPL's daily chart - the SPY pane turns on and draws it under its name; each day carries the last COMPLETED SPY week's 3-week average (never a week not over), checked from SPY's own weekly candles; the rule editor greys it, saying why", async () => {
+  await step("indicator on another source: SMA 3 added on SPY at weekly candles through the add row on AAPL's daily chart - the SPY pane turns on and draws it under its name; each day carries the last COMPLETED SPY week's 3-week average (never a week not over), checked from SPY's own weekly candles; the rule editor offers it", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, spyWas = $("showSpy").checked;
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
     let ok = false, note = "";
@@ -2932,12 +2932,12 @@
         n++;
         if (!((want == null && got[i] == null) || (want != null && got[i] != null && Math.abs(got[i] - want) < 1e-9 * want))) { bad++; }
       }
-      const rc = ruleChips(0, 10).find(x => x.x === d), greyed = !!rc && /another ticker or candle size/.test(rc.why || "");
+      const rc = ruleChips(0, 10).find(x => x.x === d), greyed = !!rc && !rc.why;   // a rule reads it (2026-10-06): offered, not greyed
       ok = shown && named && drawn && n > 1000 && bad === 0 && greyed && sp.endsWith("~sSPY/1W");
-      note = "on / candles shown for an SMA=" + shown + " | " + indLabel(d) + ", the SPY pane on=" + named + " | drawn on the SPY pane=" + drawn + " | " + n + " days: each the last completed week's average, mismatches " + bad + " | rule editor greyed=" + greyed + " (" + (rc && rc.why) + ")";
+      note = "on / candles shown for an SMA=" + shown + " | " + indLabel(d) + ", the SPY pane on=" + named + " | drawn on the SPY pane=" + drawn + " | " + n + " days: each the last completed week's average, mismatches " + bad + " | offered to the rule editor=" + greyed + " (" + (rc && rc.why) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
-    log(ok, "indicator on another source: SMA 3 on SPY at weekly candles, added through the add row, drawn on the SPY pane, each day the last completed week's average, greyed in the rule editor", note);
+    log(ok, "indicator on another source: SMA 3 on SPY at weekly candles, added through the add row, drawn on the SPY pane, each day the last completed week's average, offered to the rule editor", note);
   });
 
   await step("strategy on another source: a swing turn on QQQ at weekly candles, added through the add row on VOO's daily chart - it brings its swings onto QQQ weekly too, draws its trades on the QQQ pane, and every trade is the same strategy's on QQQ's weekly chart: bought and sold inside the same weeks, the same %; held from its buy day to the day before its sale", async () => {
@@ -2999,6 +2999,52 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "on another source beside a cluster: QQQ's weekly swing turn reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
+  });
+
+  await step("rule reading another source: MACD's cross on AAPL while SPY is above its own 3-week SMA (an SMA added on SPY at weekly candles), built in the editor - every entry is the open after an up-cross whose close before had SPY's last COMPLETED week above its 3-week average, checked from SPY's own weekly candles; every such cross has its entry", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, edWas = _ruleEdId;
+    const ctl = ["indType", "stratType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      $("stratType").value = ""; $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
+      $("indOn").value = "SPY"; $("indSres").value = "1W"; $("indPeriod").value = "3"; $("indUnit").value = "b"; $("indAdd").click();
+      const sm = activeInds[activeInds.length - 1];
+      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }; activeInds.push(mc); renderChips();
+      $("indOn").value = ""; $("indSres").value = "";
+      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+      const words = await until(() => [sm, mc].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      const offered = !el("buy.0.when", "chip").querySelector('option[value="' + sm.id + '"]').disabled;
+      set("buy.0.when", "chip", String(mc.id)); set("buy.0.when", "what", "cross_up_signal");
+      set("sell.0.when", "chip", String(mc.id)); set("sell.0.when", "what", "cross_down_signal");
+      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sm.id)); set("buy.0.while.0", "what", "price_above");
+      set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
+      const sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), text = ruleText(d);
+      const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()),
+                                             fetch("/candles?ticker=SPY&res=1W").then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
+      const W = wk.candles, D = dl.candles, L = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], R = r.rects[sp] || [], N = Math.min(D.length, L.length);
+      const lastWeek = i => { let j = -1; while (j + 1 < W.length && W[j + 1].date <= D[i].date) { j++; } return j; };   // the last SPY week whose last session has passed by this day
+      const spyAbove = i => { const j = lastWeek(i); return j >= 2 && W[j].c > (W[j].c + W[j - 1].c + W[j - 2].c) / 3; };
+      const up = e => L[e - 1] != null && G[e - 1] != null && L[e] != null && G[e] != null && L[e - 1] <= G[e - 1] && L[e] > G[e];
+      const lastStart = W[W.length - 1].dateStart, want = [];
+      for (let e = 2; e < N - 1; e++) { if (D[e - 1].date < lastStart && up(e) && spyAbove(e - 1)) { want.push(e + 1); } }   // the condition is read at the close before the cross's candle
+      const ins = R.map(x => x.a).filter(a => D[a - 2].date < lastStart);
+      const same = R.length > 10 && ins.join() === want.join();
+      ok = words && offered && same && text.includes(indLabel(sm)) && sp.startsWith("rule:");
+      note = "the SPY weekly SMA offered to the rule=" + offered + " | " + text + " | AAPL: " + R.length + " trades; entries = the " + want.length + " up-crosses with SPY's last completed week above its 3-week SMA the close before: " + same + (same ? "" : " | entries " + ins.slice(0, 6) + " want " + want.slice(0, 6));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); _ruleEdId = edWas; ruleEdRender(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "rule reading another source: MACD's cross while SPY is above its own 3-week SMA, built in the editor, entries exactly where SPY's last completed week was above it", note);
   });
 
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
