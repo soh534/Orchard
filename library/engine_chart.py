@@ -279,17 +279,27 @@ def _line_source(group, start, source):
     return ls
 
 
-def chart_basket(group, start, rule, ex, cands, res, i1, source=None, cal=None):
-    """A BUY / SELL RULE ON A CLUSTER CHART (2026-10-06, library/basket_strategy.py): the members bought and sold together at the next open,
-    the run cut at the visible end like any strategy's, drawn on the line - a mark at each entry (at the line's close it was decided on) and
-    exit, a box per trade whose numbers are the members' real fills (its value path, worth 1 at the entry, scaled to the line there)."""
+def chart_basket(group, start, what, ex, cands, res, i1, source=None, cal=None):
+    """A STRATEGY ON A CLUSTER CHART (2026-10-06, library/basket_strategy.py) - `what` = ("rule", the rule) or ("swing", its name, its
+    parameters): the members bought and sold together at the next open, the run cut at the visible end like any strategy's, drawn on the
+    line - a mark at each entry (at the line's close it was decided on) and exit, a box per trade whose numbers are the members' real
+    fills (its value path, worth 1 at the entry, scaled to the line there)."""
     import json as _json
     import basket_strategy as BS
     cal = cal or XT.Calendar.xnys()
     src = _line_source(group, start, source)
     members = list(group["tickers"])
-    got = _runs(BS.LINE, ("basket", _json.dumps(rule, sort_keys=True), text(ex), tuple(members), group["set"], float(group["floor"]), bool(group["hold"]), start),
-                lambda src_, cal_, eres, since, end: BS.run_basket(BS.LINE, members, rule, src_, cal_, ex, eres, start=since, end=end),
+    notes = []
+    if what[0] == "rule":
+        wkey = ("rule", _json.dumps(what[1], sort_keys=True))
+        make = lambda eres: BS.rule_basket(BS.LINE, members, what[1], ex, eres)
+    else:
+        wkey = ("swing", what[1], tuple(what[2]))
+        make = lambda eres: BS.swing_basket(BS.LINE, members, what[1], list(what[2]), ex, eres)
+        if _rd.parse(what[1])["side"] == "both":
+            notes.append(BS.SHORT_NOT_BUILT)
+    got = _runs(BS.LINE, ("basket",) + wkey + (text(ex), tuple(members), group["set"], float(group["floor"]), bool(group["hold"]), start),
+                lambda src_, cal_, eres, since, end: BS.run_basket(make(eres), src_, cal_, start=since, end=end),
                 cands, res, i1, src, cal)
     if got is None:
         return _empty({"engine": True, "rule": True, "basket": len(members)})
@@ -314,7 +324,7 @@ def chart_basket(group, start, rule, ex, cands, res, i1, source=None, cal=None):
         if a is None:
             continue                                           # entered after the visible end
         b = bar_of.get(_key_of_date(t["exit"], eres)) if t.get("exit") else None   # an exit after the visible end: held there
-        L0 = line[a - 1] if a > 0 and line[a - 1] is not None else line[a]
+        L0 = t["L0"]                                           # the line's close the entry was decided on
         end_k = b if b is not None else hi
         ses = cal.dates[cal.index(t["entry"]):cal.index(dates[end_k]) + 1]
         pv = dict(zip(ses, BS.trade_path(t, closes, ses)))
@@ -330,8 +340,8 @@ def chart_basket(group, start, rule, ex, cands, res, i1, source=None, cal=None):
             cl[hi] = L0 * pv[dates[hi]]                        # still held: marked at the last visible close
     rects = _rd.rects_metrics(cl, fills, {})
     halted = out["result"].halted
-    meta = {"engine": True, "rule": True, "basket": len(members), "execution": ex.words(), "reads": ex.reads(),
-            "trades": sum(1 for x in rects if x["why"] != "open"), "stopped": stopped,
+    meta = {"engine": True, "rule": what[0] == "rule", "basket": len(members), "execution": ex.words(), "reads": ex.reads(),
+            "trades": sum(1 for x in rects if x["why"] != "open"), "stopped": stopped, "notes": notes,
             "halted": [{"at": XT.wall(halted["at"]), "why": halted["why"]}] if halted else []}
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 

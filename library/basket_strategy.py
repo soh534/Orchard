@@ -1,14 +1,18 @@
-"""A CLUSTER TRADED ON THE ENGINE (2026-10-06): a buy / sell rule (library/rule_strategy.py, unchanged) reads the cluster's line as if it were one security's closes; this
-strategy turns its buy into a buy of every member and its sell into the sale of every member held. The engine fills each member on
-its own candles (simulate.run_many, the matcher).
+"""A CLUSTER TRADED ON THE ENGINE (2026-10-06): a strategy over one series - a buy / sell rule (library/rule_strategy.py) or a swing turn or break (library/swing_strategy.py),
+unchanged - reads the cluster's line as if it were one security's closes; this strategy turns its buy into a buy of every member and its
+sell into the sale of every member held. The engine fills each member on its own candles (simulate.run_many, the matcher).
 
   THE LINE. The cluster's line as the chart draws it (candles.group_candles - the one definition), served beside the members by
   LineSource as a series with its closes alone. The rule reads it through the door like any closes: indicators that read closes
   (indicators.REGISTRY kind "c") and swings on the closes; anything reading highs, lows or volume is refused by name (the line has none).
-  THE ORDERS. The line is known at its close, so its members are bought and sold at the next open (any other execution is refused). A
-  buy is one unit split equally over the members that traded at the decision's session (matcher value orders: each member's share of
-  the unit, its quantity set at its open); a member that did not trade that session is not bought - its share stays cash. A sell sells
-  what the trade bought of every member that traded at the decision's session.
+  THE ORDERS. The line is known at its close, so its members are bought and sold at the next open (2026-10-06: next-open
+  orders only for now - any other execution, a resting order or an attached stop is refused by name; a stop judged at a close and
+  sold at the next open is a next-open order). A buy is one unit split equally over the members that traded at the decision's session
+  (matcher value orders: each member's share of the unit, its quantity set at its open); a member that did not trade that session is
+  not bought - its share stays cash. A sell sells what the trade bought of every member that traded at the decision's session. The long
+  side only (a short side is not built for a cluster yet).
+  WHAT THE INNER STRATEGY SEES: its own book on the line - the entry filled at the line's close it was decided on, the exit at that
+  times the trade's value (so a stop measured from the entry is measured on the line, and "the last trade lost" is the trade's own).
   A MEMBER THAT STOPS TRADING (2026-10-06: kept at its last close, as the line keeps it): a held member with no session at the
   sell, or no open at the sell's session, is valued at its last close; nothing sells it, and its shares never join another trade.
   A TRADE'S RESULT is the members' real fills: worth 1 at the entry (the unit), at its exit the sales plus the stopped members at their
@@ -67,17 +71,40 @@ def refusal(rule):
     return None
 
 
-class Basket(S.Strategy):
-    """The rule over the cluster's line `line`, trading `members` (see the module head)."""
+def rule_basket(line, members, rule, execution, res="1D"):
+    """A buy / sell rule over the cluster's line, trading its members."""
+    if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
+        raise ValueError(NEXT_OPEN_ONLY)
+    why = refusal(rule)
+    if why:
+        raise ValueError(why)
+    return Basket(line, members, RS.Rule(line, rule, execution, res))
 
-    def __init__(self, line, members, rule, execution, res="1D"):
-        if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
+
+def swing_basket(line, members, spec, ps, execution, res="1D"):
+    """A swing turn or break over the cluster's line, trading its members - its long side (a short side is not built for a cluster)."""
+    import readers as _rd
+    import swing_strategy as SS
+    if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
+        raise ValueError(NEXT_OPEN_ONLY)
+    q = _rd.parse(spec)
+    if q["basis"] != "cl":
+        raise ValueError("a cluster's line has its closes alone: read the swings on the closes")
+    if q["side"] == "short":
+        raise ValueError(SHORT_NOT_BUILT)
+    return Basket(line, members, SS.Swing(line, spec, ps, 1, execution, res))
+
+
+SHORT_NOT_BUILT = "the short side of a cluster is not built yet: its long side alone trades"
+
+
+class Basket(S.Strategy):
+    """`inner` - a strategy over the cluster's line `line` that buys and sells one unit at the next open - trading `members`."""
+
+    def __init__(self, line, members, inner):
+        if inner.ex.entry != "next_open" or inner.ex.exit != "next_open":
             raise ValueError(NEXT_OPEN_ONLY)
-        why = refusal(rule)
-        if why:
-            raise ValueError(why)
-        self.inner = RS.Rule(line, rule, execution, res)
-        self.ex = self.inner.ex
+        self.inner, self.ex = inner, inner.ex
         self.line, self.members = line, list(members)
 
     def times(self, cal, date):
@@ -125,7 +152,7 @@ class Basket(S.Strategy):
             if tr["owned"]:
                 tr["cash"] = 1.0 - tr["spent"]
                 tr["phase"] = "held"
-                self._vfills.append({"side": "BUY", "price": 1.0, "qty": 1.0, "session": tr["entry"], "t": cal.open(tr["entry"])})
+                self._vfills.append(self._vfill("BUY", tr["L0"], tr["entry"], tr["why_in"], cal))
                 self._vpos = 1.0
             else:
                 self._cur = tr = None
@@ -133,35 +160,43 @@ class Basket(S.Strategy):
             stopped = {n: q - tr["sold"].get(n, 0.0) for n, q in tr["owned"].items() if q - tr["sold"].get(n, 0.0) > 1e-15}
             value = tr["cash"] + tr["proceeds"] + sum(q * self._last_close(door, n) for n, q in stopped.items())
             self.trades.append({"entry": tr["entry"], "exit": tr["exit"], "owned": dict(tr["owned"]), "cash": tr["cash"], "value": value,
-                                "stopped": sorted(stopped)})
-            self._vfills.append({"side": "SELL", "price": value, "qty": 1.0, "session": tr["exit"], "t": cal.open(tr["exit"])})
+                                "stopped": sorted(stopped), "L0": tr["L0"], "why": tr["why_out"]})
+            self._vfills.append(self._vfill("SELL", tr["L0"] * value, tr["exit"], tr["why_out"], cal))
             self._vpos = 0.0
             self._cur = tr = None
-        vbook = M.Book(self._vpos, 1.0 if self._vpos else None, [], list(self._vfills))
+        vbook = M.Book(self._vpos, self._vfills[-1]["price"] if self._vpos else None, [], list(self._vfills))
         d = self.inner.decide(door, vbook, state)
         place = []
         for od in d.place:
+            if od.kind != "MOO" or od.children:
+                raise ValueError("a cluster trades at the next open only: the strategy placed %s" % ("an order with attached exits" if od.children else "a %s order" % od.kind))
             traded = [n for n in self.members if (lambda v: len(v) and v.last()["date"] == today)(door.candles(n, "1D"))]
             nxt = self._session_after(cal, now)
             if od.side == "BUY":
                 if traded:
-                    self._cur = {"phase": "buying", "entry": nxt, "exit": None, "owned": {}, "sold": {}, "spent": 0.0, "proceeds": 0.0, "cash": 1.0}
+                    self._cur = {"phase": "buying", "entry": nxt, "exit": None, "owned": {}, "sold": {}, "spent": 0.0, "proceeds": 0.0, "cash": 1.0,
+                                 "L0": door.candles(self.line, "1D").last()["c"], "why_in": od.why, "why_out": None}
                     for n in traded:
                         place.append((n, M.Order("BUY", "MOO", value=1.0 / len(traded), why=od.why)))
             elif tr is not None:
-                tr["phase"], tr["exit"] = "selling", nxt
+                tr["phase"], tr["exit"], tr["why_out"] = "selling", nxt, od.why
                 for n in traded:
                     q = tr["owned"].get(n, 0.0)
                     if q > 1e-15:
                         place.append((n, M.Order("SELL", "MOO", qty=q, why=od.why)))
         return S.Decision(place=tuple(place), cancel=True, state=d.state)
 
+    def _vfill(self, side, price, session, why, cal):
+        """The inner strategy's own fill on the line: one unit at the next open of `session`."""
+        return {"side": side, "price": price, "qty": 1.0, "session": session, "t": cal.open(session), "t_end": cal.open(session), "res": "1D",
+                "at_open": True, "why": why, "order": 0, "parent": None, "kind": "MOO"}
+
     def open_trade(self):
         """The trade still held at the run's end: {entry, owned, cash} - or None."""
         tr = self._cur
         if tr is None or tr["phase"] == "buying":
             return None
-        return {"entry": tr["entry"], "exit": None, "owned": dict(tr["owned"]), "cash": tr["cash"]}
+        return {"entry": tr["entry"], "exit": None, "owned": dict(tr["owned"]), "cash": tr["cash"], "L0": tr["L0"]}
 
 
 def trade_path(trade, closes, sessions):
@@ -181,11 +216,10 @@ def trade_path(trade, closes, sessions):
     return out
 
 
-def run_basket(line, members, rule, source, cal=None, execution=None, res="1D", start=None, end=None, mode="auto"):
-    """The rule over a cluster's line, trading its members: {"result": simulate.ManyResult, "trades": [...], "open": the trade still held or
-    None, "strategy": the Basket (its inner rule's cols and fills: the line's position at each candle)}."""
-    stg = Basket(line, members, rule, execution, res)
-    res_ = S.run_many(stg, members, source, cal, start=start, end=end, mode=mode, unclear=stg.ex.matcher_unclear)
+def run_basket(stg, source, cal=None, start=None, end=None, mode="auto"):
+    """A Basket's run over its members: {"result": simulate.ManyResult, "trades": [...], "open": the trade still held or None, "strategy":
+    the Basket (its inner strategy's cols and fills: the line's position at each candle)}."""
+    res_ = S.run_many(stg, stg.members, source, cal, start=start, end=end, mode=mode, unclear=stg.ex.matcher_unclear)
     return {"result": res_, "trades": list(stg.trades), "open": stg.open_trade(), "strategy": stg}
 
 
@@ -217,7 +251,7 @@ def _selftest():
     src = TL.TapeSource(daily, closes_only=(L,))
     rule = {"buy": [{"when": {"src": "sma:2b", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2b", "what": "price_cross_down"}}]}
     NN = E.Execution("next_open", "next_open")
-    out = run_basket(L, ["A", "B", "C"], rule, src, cal, NN, start=days[0], end=days[-1])
+    out = run_basket(rule_basket(L, ["A", "B", "C"], rule, NN), src, cal, start=days[0], end=days[-1])
     tr = out["trades"]
     got = [(t["entry"], t["exit"], round(t["value"] - 1, 10), t["stopped"]) for t in tr]
     want = [(days[4], days[6], round((1.1 + 0.95 + 1.1) / 3 - 1, 10), []), (days[8], days[11], round(0.5 * 1.05 + 0.5 * 66 / 60 - 1, 10), ["C"])]
@@ -237,18 +271,28 @@ def _selftest():
     chk("the line's weeks are its closes alone: each week the last close, no open, high or low (the third week, two sessions in, has not closed)",
         [(c["date"], c["c"], c["o"], c["h"]) for c in wk] == [(days[4], 108.0, None, None), (days[9], 107.0, None, None)], wk)
     bad = []
-    for rr, ex in ((rule, E.Execution("resting", "resting")),
-                   ({"buy": [{"when": {"src": "swings:10b", "what": "upturn"}}], "sell": rule["sell"]}, NN),
-                   ({"buy": [{"while": [{"src": "atr:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
-                   ({"buy": [{"while": [{"src": "sma:5b~/~adx:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN)):
+    for mk_ in (lambda: rule_basket(L, ["A"], rule, E.Execution("resting", "resting")),
+                lambda: rule_basket(L, ["A"], {"buy": [{"when": {"src": "swings:10b", "what": "upturn"}}], "sell": rule["sell"]}, NN),
+                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "atr:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
+                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "sma:5b~/~adx:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
+                lambda: swing_basket(L, ["A"], "swturn", [3], NN),
+                lambda: swing_basket(L, ["A"], "swturnshortcl", [3], NN),
+                lambda: swing_basket(L, ["A"], "swturncl", [3], E.Execution("resting", "resting"))):
         try:
-            Basket(L, ["A"], rr, ex)
+            mk_()
             bad.append(None)
         except ValueError as e:
             bad.append(str(e))
-    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side",
-        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "atr:14b" in bad[2] and bad[3] and "adx:14b" in bad[3], bad)
-    sw_ok = Basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10b", "what": "downturn"}}]}, NN)
+    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a swing strategy on highs and lows, its short side, its resting orders",
+        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "atr:14b" in bad[2] and bad[3] and "adx:14b" in bad[3]
+        and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY, bad)
+    sw_rule = {"buy": [{"when": {"src": "swingscl:3b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3b", "what": "downturn"}}]}
+    a_ = run_basket(swing_basket(L, ["A", "B", "C"], "swturncl", [3], NN), src, cal, start=days[0], end=days[-1])
+    b_ = run_basket(rule_basket(L, ["A", "B", "C"], sw_rule, NN), src, cal, start=days[0], end=days[-1])
+    key_ = lambda o: [(t["entry"], t["exit"], round(t["value"], 12)) for t in o["trades"]] + [("open", (o["open"] or {}).get("entry"))]
+    chk("THE SEAM: a swing turn on the cluster's line (3 %% turns on its closes) trades the members exactly as its buy / sell rule does (when the swings turn up / down) - %d trades" % len(a_["trades"]),
+        key_(a_) == key_(b_) and len(a_["trades"]) >= 1, (key_(a_), key_(b_)))
+    sw_ok = rule_basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10b", "what": "downturn"}}]}, NN)
     chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9b", "what": "above_signal"}, {"src": "rsi:14b", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
