@@ -163,7 +163,7 @@
   .secvol { width: 100%; height: 38px; display: block; }
   .secgrip { height: 5px; cursor: ns-resize; }
   .secgrip:hover { background: #2a3140; }
-  #qqqChart { flex: 1.5 1 0; min-height: 0; width: 100%; display: none; }   /* the index companion pane above the price chart (the QQQ checkbox) */
+  #qqqChart, #spyChart { flex: 1.5 1 0; min-height: 0; width: 100%; display: none; }   /* the index companion pane above the price chart (the QQQ checkbox) */
   #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
   .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
@@ -479,6 +479,7 @@
     <select id="groupAvg" style="font-size:11px;display:none" title="a GROUP AVERAGE's line: rebalanced daily (each day the members' changes averaged) or bought and held (equal dollars in every member on the line's first day, never traded after - the basket's actual value)"><option value="daily">rebalanced daily</option><option value="hold">bought and held</option></select>
     <select id="viewMode" style="font-size:11px" title="price rendering — candles (OHLC, green up / red down); hollow (green/red by close-vs-PREVIOUS-close so a gap-up day that fades still reads green; fill = hollow if it closed up on the session, solid if down — real prices, nothing shifted); gapless (each candle's OPEN is set to the previous close so bodies connect with no gaps — the body spans yesterday's close to today's close, colored by that net move; the real high/low still wick out wherever they exceed the body; close/high/low stay at true prices); closes (a line through the closing prices only - and the swings, their readers and the Signal test then read closes only too: no pivot from a spike that did not hold, events judged and filled on the close; the wiggle and the ATR keep their real-range size); or curves: one smooth stroke per bar entering at OPEN, up to HIGH, down to LOW, out at CLOSE. Overnight gaps show as jumps between bars."><option value="candles">candles</option><option value="hollow">hollow</option><option value="gapless">gapless</option><option value="line">closes</option><option value="vwap">VWAP</option><option value="curves">curves</option></select>
     <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show the NASDAQ-100 (QQQ) chart in its own pane ABOVE the stock — same dates, its own price scale. See at a glance whether the stock's move is its own or just the market's (the eyeball version of relative strength). Works at EVERY bar size: daily/weekly/monthly from the session data, intraday aligned bar-for-bar from QQQ's own minute bars (first intraday use fetches them; live mode keeps today growing). Hidden only during a masked quiz."><input type="checkbox" id="showNdq"> QQQ</label>
+    <label style="font-size:11px;color:#9aa3ad;display:flex;align-items:center;gap:3px" title="show SPY (the S&amp;P 500) in its own pane above the stock, as the QQQ pane shows QQQ: same dates, its own price scale; an indicator added 'on SPY' draws there"><input type="checkbox" id="showSpy"> SPY</label>
     <button id="sectorsBtn" title="SECTOR ROTATION view — the chart area becomes a stack: SPY on top, the 11 SPDR sector ETFs below (price + volume each), all over the SAME visible window (period buttons, ⟨ ⟩, drag-select still drive it). Sorted by excess return vs SPY, best first; each pane header shows its gain and the gap vs SPY. Drag a pane's bottom edge to resize (persists). Click a ticker to open that ETF as a normal chart. Best with the Treemap panel closed.">sectors</button>
     <label style="display:none"><input type="checkbox" id="volDollar"> $vol</label>   <!-- $vol toggle moved ONTO the volume pane (click its legend); input kept here for state + persistence -->
     <label style="display:none"><input type="checkbox" id="volOffex"> off-exchange</label>   <!-- the off-exchange split: OFF by default, toggled from the volume pane's legend; input kept here for state + persistence -->
@@ -504,7 +505,7 @@
     </span>
     <span id="indChips"></span>
     <span class="addind">
-      <span class="glbl">indicator</span><select id="indType"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></select><span class="glbl" style="margin-left:6px">strategy</span><select id="stratType" title="THE STRATEGIES: the things that trade - a swing reader with its stop, re-entry and side, or the buy / sell rules. An indicator is a function of bars to values; a strategy is indicators plus entry and exit logic, and costs belong to it, never to an indicator"><option value="">—</option><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></select>
+      <span class="glbl">indicator</span><select id="indType"><option value="dvol">$ volume</option><option value="adx">ADX</option><option value="atr">ATR</option><option value="beta">beta vs SPY</option><option value="boll">Bollinger</option><option value="cmf">CMF</option><option value="cmffine">CMF (fine)</option><option value="streak">candle streak</option><option value="chop">choppiness index</option><option value="deriv">derivative</option><option value="ema">EMA</option><option value="impact">impact λ</option><option value="kama">KAMA</option><option value="macd">MACD</option><option value="rangepct">range %</option><option value="ratio">ratio of two chips</option><option value="rsi">RSI</option><option value="secavg">sector avg</option><option value="secspy">sector vs SPY</option><option value="sma">SMA</option><option value="spectrum">spectrum EMA</option><option value="align">spectrum alignment</option><option value="subavg">subsector avg</option><option value="subsec">subsector vs sector</option><option value="sweff">swing efficiency</option><option value="swings">swings (zigzag)</option><option value="vwema">VWEMA</option><option value="rbeta">vs market β</option><option value="rsec">vs sector</option><option value="rspec">vs spectrum</option><option value="rspy">vs SPY</option><option value="rsub">vs subsector</option><option value="nvwap">VWAP (net $)</option><option value="rvwap">VWAP (range)</option><option value="wiggle">wiggle (lifetime)</option></select><span id="indOnLbl" class="glbl" style="display:none">on</span><select id="indOn" style="display:none" title="WHERE THE INDICATOR LIVES: this chart's series, or QQQ or SPY - computed on that ticker and drawn on its pane (adding one turns the pane on)"><option value="">this chart</option><option value="QQQ">QQQ</option><option value="SPY">SPY</option></select><span id="indSresLbl" class="glbl" style="display:none">candles</span><select id="indSres" style="display:none" title="ITS CANDLES: the chart's, or a set size - a weekly value shows from its week's last close and holds through the next week, never a week not over"><option value="">as the chart</option><option value="1D">daily</option><option value="1W">weekly</option><option value="1M">monthly</option></select><span class="glbl" style="margin-left:6px">strategy</span><select id="stratType" title="THE STRATEGIES: the things that trade - a swing reader with its stop, re-entry and side, or the buy / sell rules. An indicator is a function of bars to values; a strategy is indicators plus entry and exit logic, and costs belong to it, never to an indicator"><option value="">—</option><option value="swturn">swing turn</option><option value="swbreak">swing break</option><option value="rule" title="buy and sell lines built from the indicators on the chart (an event, conditions, AND / OR / NOT), run on the engine (library/rule_strategy.py)">buy / sell rules</option></select>
       <span id="addCtl" style="display:contents">   <!-- THE CHOSEN DROPDOWN'S OWN CONTROLS (2026-10-02: a swings indicator's inputs came after the strategy dropdown): moved right after the dropdown that chose them (syncAddRow) -->
       <select id="indInput" style="font-size:11px;display:none" title="WHAT THE SWINGS READ (the industry's source input): highs and lows, the closes, or each candle's VWAP (its regular-session minutes, volume-weighted) - part of what the swings chip or the strategy is, chosen when it is added; the chart's view (candles or the close line) only draws the price and changes no swings. On the closes a strategy acts only at the next open: the close is its signal, known only after it."><option value="">swings read: choose</option><option value="hl">swings read: highs and lows</option><option value="cl">swings read: closes</option><option value="vw">swings read: VWAP</option></select>
       <select id="indEntry" style="font-size:11px;display:none" title="HOW IT BUYS (part of what the strategy is - the chart draws it, the engine validates it, a paper book trades it). Resting: the buy rests at its level and fills the moment the price reaches it. Next open: the candle that reached the level is judged at its close and bought at the next open. At the close: judged a minute before the close on the candle so far and bought at the closing auction."><option value="">entry: choose</option><option value="resting">resting buy at the level</option><option value="next_open">buy at the next open</option><option value="at_close">buy at the close, decided a minute before</option></select>
@@ -550,6 +551,7 @@
   </div>
   <div id="stockBody">
     <svg id="qqqChart"></svg>
+    <svg id="spyChart"></svg>
     <svg id="priceChart"></svg>
     <svg id="volChart"></svg>
   </div>
@@ -1622,7 +1624,7 @@ function ruleVocab(spec) {
 }
 function ruleOld(d) { return !!d.rule && ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln)); }   // written before the vocabulary: not converted (no scaffolding) - remove it and add it again
 function ruleChips(a, b) {                           // the indicators on the chart as a rule reads them: {x, spec, why} - why = the chart's reason it cannot be chosen (the engine's own come with its words)
-  return activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; });
+  return activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : (x.on || x.sres) ? "it reads another ticker or candle size: rules for that come next" : spec ? null : "not finished" }; });
 }
 function ruleFamily(id) { const x = activeInds.find(y => y.id === id), v = x ? ruleVocab(indSpec(x, 0, 10)) : null; return v && v.family ? v.family : null; }
 function ruleExecSuffix(d) {                         // THE CHIP'S EXECUTION (2026-10-03): "" for a chip made before chips stated one (the server says to add it again), null while the entry or the exits are not chosen
@@ -1769,7 +1771,11 @@ function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOU
   if (meta.stopped) { lines.push({ name: meta.stopped + (meta.stopped > 1 ? " trades" : " trade") + " held a member that stopped trading - counted at its last close", arr: [], color: d.color, quiet: false }); }   // a cluster's trade (library/basket_strategy.py)
   return false;
 }
-function indSpec(d, a, b) {
+function indSpec(d, a, b) {                          // a chip's spec: its own, and its source when it lives on another (~s: QQQ / SPY, a set candle size - the server computes it there and reads it at the chart's candles)
+  const s = indSpecOwn(d, a, b);
+  return s && (d.on || d.sres) ? s + "~s" + (d.on || "") + (d.sres ? "/" + d.sres : "") : s;
+}
+function indSpecOwn(d, a, b) {
   const u = d.unit === "d" ? "d" : "b";
   if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
   if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
@@ -1867,7 +1873,15 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   let rangePane = null, dvolPane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
+  const bench = {};                                   // AN INDICATOR ON QQQ OR SPY (2026-10-06): what it draws over prices goes to that ticker's pane
+  let prev = null, at0 = null;
+  const route = () => {                               // the previous chip's lines, marks, day-lines, boxes and bands move to its ticker's pane
+    if (!prev || !prev.d || !prev.d.on) { return; }
+    const B = bench[prev.d.on] || (bench[prev.d.on] = { lines: [], markers: [], vlines: [], trades: [], bands: [] });
+    B.lines.push(...lines.splice(at0[0])); B.markers.push(...markers.splice(at0[1])); B.vlines.push(...vlines.splice(at0[2])); B.trades.push(...trades.splice(at0[3])); B.bands.push(...bands.splice(at0[4]));
+  };
   for (const r of reqs) {
+    route(); prev = r; at0 = [lines.length, markers.length, vlines.length, trades.length, bands.length];
     if (r.kind === "events") {                        // earnings / macro: the server's positions on this series (fractional t = the gap before a candle)
       const ev = ((src(r).events || {})[r.spec]) || {};
       if (ev.earn) { earn.push(...ev.earn); earnBars.push(...(ev.bars || [])); }
@@ -2022,7 +2036,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     }
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
-  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands };
+  route();
+  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands, bench };
   _indHeld = { skey: _indSeriesKey(A), specs: holdReqs.map(r => r.spec).join(","), layer };   // landed: this is what holds while the next window loads
   return layer;
 }
@@ -2733,7 +2748,12 @@ function swRngLbl(d) { return d.rng ? " \u00b7 skip ranges " + d.rng.m + "\u00d7
 function swBBLbl(d) { return d.bb ? " \u00b7 outside Bollinger " + d.bb.n + "\u00b7" + d.bb.k + "\u03c3" : ""; }
 function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + (d.lateUnit === "d" ? " days" : " bars") : ""; }
 function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
-function indLabel(d) {                            // chip + pane label
+const SRES_WORDS = { "1D": "daily", "1W": "weekly", "1M": "monthly" };
+function indLabel(d) {                            // chip + pane label: its own, and where it lives when that is another source
+  const s = indLabelOwn(d);
+  return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + d.on : "") + (d.sres ? " \u00b7 " + SRES_WORDS[d.sres] : "") : s;
+}
+function indLabelOwn(d) {
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
   if (d.key === "hull") { return "Hull · span/8"; }
   if (d.key === "rvwap") { return "range VWAP"; }
@@ -2786,7 +2806,7 @@ function indUsesW(d) {                            // does this indicator's timin
   return false;
 }
 function populateSigPick() {                      // the signal picker lists only zero-centered oscillators (a ">0" rule makes sense); poly is causal, so deriv chains off it are backtest-safe
-  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key));   // the buy / sell rules too (2026-10-05): the engine runs them for the test as for the chart   // cmf is zero-centered, so a ">0" rule makes sense; streak/swbreak/swtrail are already +1/-1 state
+  const cands = activeInds.filter(d => ["macd", "fmacd", "frate", "deriv", "cmf", "streak", "swbreak", "swturn", "rule"].includes(d.key) && !(d.on || d.sres));   // a test trades the chart's own series: an indicator on another source is not its signal   // the buy / sell rules too (2026-10-05): the engine runs them for the test as for the chart   // cmf is zero-centered, so a ">0" rule makes sense; streak/swbreak/swtrail are already +1/-1 state
   $("sigPick").innerHTML = '<option value="">off</option>' +
     cands.map(d => `<option value="${d.id}">${indLabel(d)}</option>`).join("");
   $("sigPick").value = signalIndId == null ? "" : String(signalIndId);
@@ -2819,10 +2839,11 @@ $("ddSplit").addEventListener("mousedown", e => {            // strategy panel: 
   const onUp = () => { document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); };
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 });
-function _paneDef(key) { return key === "price" ? 4 : key === "vol" ? 1 : key === "qqq" ? 1.5 : 2; }
+function _paneDef(key) { return key === "price" ? 4 : key === "vol" ? 1 : (key === "qqq" || key === "spy") ? 1.5 : 2; }
 function _paneList() {                            // chart panes top-to-bottom with their weight keys
   const list = [];
   if ($("qqqChart").style.display !== "none") { list.push({ el: $("qqqChart"), key: "qqq" }); }
+  if ($("spyChart").style.display !== "none") { list.push({ el: $("spyChart"), key: "spy" }); }
   list.push({ el: $("priceChart"), key: "price" }, { el: $("volChart"), key: "vol" });
   $("stockBody").querySelectorAll(".subpane").forEach(el => list.push({ el, key: el.dataset.wkey }));
   return list;
@@ -3082,7 +3103,7 @@ function drawSectorPanes(a, b) {
   $("stockTk").innerHTML = `SECTOR ROTATION <span style="color:#6b7480">· 11 SPDR ETFs vs SPY · best → worst</span>`;
   $("stockTk").title = "";
   $("watchAdd").style.display = "none"; $("stockFollow").innerHTML = "";
-  $("qqqChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
+  $("qqqChart").style.display = "none"; $("spyChart").style.display = "none"; $("priceChart").style.display = "none"; $("volChart").style.display = "none";
   $("stockBody").querySelectorAll(".subpane").forEach(el => el.remove());
   let stack = $("secStack");
   if (!stack) {
@@ -3224,6 +3245,7 @@ $("sectorsBtn").addEventListener("click", () => {
 });
 const BENCH_PANES = [
   { box: "showNdq", el: "qqqChart", tk: "QQQ", color: "#c9a1ff" },
+  { box: "showSpy", el: "spyChart", tk: "SPY", color: "#9ad1ff" },
 ];
 // THE ONE render path (this pass: candles + volume only). Draw a barsView (bv, from /candles at ANY
 // resolution) into the price + volume panes — resolution-blind. `inst` = instFromBv(bv, INSTR[t]):
@@ -3329,8 +3351,13 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     const idx = new Map(st.candles.map((c, j) => [keyOf(c), j]));
     const O = new Array(bv.n).fill(null), H = O.slice(), L = O.slice(), C = O.slice();
     for (let k = 0; k < bv.n; k++) { const j = idx.get(keyOf(bv.candles[k])); if (j != null) { const c = st.candles[j]; O[k] = c.o; H[k] = c.h; L[k] = c.l; C[k] = c.c; } }
-    const bopts = useCandle ? { lines: [{ name: p.tk + " (own scale)", arr: [], color: p.color, w: 1 }], candles: { o: O, h: H, l: L, c: C }, hollow: vm === "hollow", gapless: vm === "gapless" }
-                          : { lines: [{ name: p.tk + " (own scale)", arr: C, color: p.color, w: 1.2 }] };
+    const BI = (ind && ind.bench && ind.bench[p.tk]) || null;   // the indicators that live on this ticker (2026-10-06): the server's arrays, already on the chart's candles
+    const bopts = useCandle ? { lines: [{ name: p.tk + " (own scale)", arr: [], color: p.color, w: 1 }].concat(BI ? BI.lines : []), candles: { o: O, h: H, l: L, c: C }, hollow: vm === "hollow", gapless: vm === "gapless" }
+                          : { lines: [{ name: p.tk + " (own scale)", arr: C, color: p.color, w: 1.2 }].concat(BI ? BI.lines : []) };
+    if (BI && BI.markers.length) { bopts.markers = BI.markers; }
+    if (BI && BI.vlines.length) { bopts.vlines = BI.vlines; }
+    if (BI && BI.trades.length) { bopts.trades = BI.trades; }
+    if (BI && BI.bands.length) { bopts.bands = BI.bands; }
     bopts.xlabels = labelArr; bopts.pinSpan = pinSpan; bopts.onBarClick = pinCb; bopts.rGutter = priceOpts.rGutter;   // the profile column is the frame's: the companion keeps it too
     _subxs.push({ svg: el, x: plotPane(el, a, b, bopts) });   // companions share the bar space: the crosshair rides through
   }
@@ -3376,7 +3403,7 @@ function drawStock(t, i, a, b, legs, adds) {
   const vm = $("viewMode").value;                // interval: "1D" = daily bars; "1h"/"15m"/"5m" = aggregated intraday (read above, with the lens)
   $("stockPeriod").style.opacity = ""; $("stockPeriod").style.pointerEvents = "";   // period buttons are always active — they auto-pair the bar size (1M→2h intraday, 3M+→daily), so they switch modes freely
   if (yLock && yLock.tk !== t) { yLock = null; $("yLockBtn").classList.remove("on"); }   // a frozen range only makes sense on the stock it was frozen for
-  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showNdq").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, panelOpen, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
+  const key = [t, sa, sb, $("priceChart").clientWidth, $("priceChart").clientHeight, $("strategy").value, $("stratWindow").value, $("ownMode").value, JSON.stringify(activeInds), signalIndId, _sigStock, (yLock ? yLock.lo + "~" + yLock.hi : ""), (legs || []).map(L => L.inIdx + ">" + L.outIdx).join(","), $("showNdq").checked, $("showSpy").checked, vm, $("showVP").checked, $("vpSrc").value, $("vpBars").value, interval, $("showEarn").checked, $("showMacro").checked, (adds || []).length, $("showConsol").checked, $("showAbsorb").checked, $("showWallSig").checked, $("showWallSig2").checked, $("showTrend").checked, vpGutW, panelOpen, (interval !== "1D" && _intra ? _intra.view.a + "-" + _intra.view.b : "")].join("|");
   if (key !== _stockKey) {                    // redraw only on change; cursor moves every render
     // THE one render path: every resolution (1m..4h intraday, 1D/1W/1M daily-family) fetches /candles
     // and draws whatever comes back. Resolution differences live in the fetch bookkeeping, never in rendering.
@@ -3437,6 +3464,11 @@ function renderChips() {
 }
 function addType() { return $("stratType").value || $("indType").value; }   // THE CHOSEN TYPE (2026-09-26): the strategy pick when there is one, else the indicator pick - one source for the rows, the add and the chips
 const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as a strategy chip, added from the strategy dropdown
+const SRC_NOT = ["ratio", "deriv", "sweff"].concat(STRATEGY_KEYS);   // what reads its chips or trades the chart's own series: no source of its own
+function srcCtl() {
+  const on = !SRC_NOT.includes(addType());
+  for (const id of ["indOnLbl", "indOn", "indSresLbl", "indSres"]) { $(id).style.display = on ? "" : "none"; }
+}
 function ratioCtl() {
   const on = addType() === "ratio";
   for (const id of ["indRatA", "indRatLbl", "indRatB"]) { $(id).style.display = on ? "" : "none"; }
@@ -3487,6 +3519,10 @@ $("indAdd").addEventListener("click", async () => {
   if ((key === "swings" || key === "swbreak" || key === "swturn") && d.unit === "wig" && !swUnitSel().auto && $("indWinOn").checked) { d.win = Math.max(2, Math.round(+$("indWin").value || 63)); }
   if (key === "streak") { d.tol = +$("indTol").value; }
   if (["rspy", "rbeta", "rsec", "rsub"].includes(key)) { d.mode = $("indMode").value; }   // ratio (default, parameter-free) or roll %
+  if (!SRC_NOT.includes(key)) {
+    if ($("indOn").value) { d.on = $("indOn").value; const bp = BENCH_PANES.find(x => x.tk === d.on); if (bp) { $(bp.box).checked = true; } }   // its pane turns on with it
+    if ($("indSres").value) { d.sres = $("indSres").value; }
+  }
   if (STRATEGY_KEYS.includes(key) && $("indCosts").checked) {
     d.costs = { ps: Math.max(0, +$("indCostPS").value || 0), min: Math.max(0, +$("indCostMin").value || 0), sh: Math.max(1, Math.round(+$("indCostSh").value || 100)), slip: Math.max(0, (+$("indCostSlip").value || 0)) / 100 };
   }
@@ -3662,6 +3698,7 @@ function syncAddRow() {
   $("indPreset").style.display = (macd || spec) ? "" : "none";
   $("indSource").style.display = deriv ? "" : "none";
   ratioCtl();                                      // the ratio's two pickers
+  srcCtl();                                        // on / candles: an indicator's source
   swSrcCtl();                                      // swing efficiency: its swings picker, and the number box once one is chosen
   if (deriv) { populateIndSource(); }   // list price + every active indicator as a source
 }
@@ -3754,6 +3791,7 @@ $("barLockBtn").addEventListener("click", () => { // freeze / release the bar si
   queueSave();
 });
 $("showNdq").addEventListener("change", () => { _stockKey = ""; render(); });
+$("showSpy").addEventListener("change", () => { _stockKey = ""; render(); });
 $("showEarn").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide earnings-announcement lines
 $("showMacro").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide market-wide event lines (FOMC/OpEx/CPI/jobs)
 $("showConsol").addEventListener("change", () => { _stockKey = ""; render(); });   // show/hide consolidation shading
@@ -4232,7 +4270,7 @@ $("chartLog").addEventListener("change", render);
 
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
-const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
+const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "showSpy", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
   "indType", "stratType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {

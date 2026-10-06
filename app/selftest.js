@@ -2904,6 +2904,42 @@
     log(ok, "strategy chip on a group average, a swing turn: it trades the members together at the next open, says the short side of a cluster is not built, and equals its buy / sell rule twin trade for trade", note);
   });
 
+  await step("indicator on another source: SMA 3 added on SPY at weekly candles through the add row on AAPL's daily chart - the SPY pane turns on and draws it under its name; each day carries the last COMPLETED SPY week's 3-week average (never a week not over), checked from SPY's own weekly candles; the rule editor greys it, saying why", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, spyWas = $("showSpy").checked;
+    const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
+      $("stratType").value = ""; $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
+      const shown = $("indOn").style.display !== "none" && $("indSres").style.display !== "none";
+      $("indOn").value = "SPY"; $("indSres").value = "1W"; $("indPeriod").value = "3"; $("indUnit").value = "b";
+      $("indAdd").click();
+      const d = activeInds[activeInds.length - 1];
+      const named = d.key === "sma" && d.on === "SPY" && d.sres === "1W" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 weekly") && $("showSpy").checked;
+      const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
+      const sp = indSpec(d, 0, 10);
+      const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()),
+                                             fetch("/candles?ticker=SPY&res=1W").then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      if (r.error) { throw new Error(r.error); }
+      const W = wk.candles, D = dl.candles, got = r.cols[sp], lastStart = W[W.length - 1].dateStart;
+      let bad = 0, n = 0;
+      for (let i = 0; i < D.length; i++) {
+        if (D[i].date >= lastStart) { break; }                  // the last week may not be over: its days are not judged here
+        let j = -1; while (j + 1 < W.length && W[j + 1].date <= D[i].date) { j++; }   // the last week whose last session has passed by this day
+        const want = j >= 2 ? (W[j].c + W[j - 1].c + W[j - 2].c) / 3 : null;
+        n++;
+        if (!((want == null && got[i] == null) || (want != null && got[i] != null && Math.abs(got[i] - want) < 1e-9 * want))) { bad++; }
+      }
+      const rc = ruleChips(0, 10).find(x => x.x === d), greyed = !!rc && /another ticker or candle size/.test(rc.why || "");
+      ok = shown && named && drawn && n > 1000 && bad === 0 && greyed && sp.endsWith("~sSPY/1W");
+      note = "on / candles shown for an SMA=" + shown + " | " + indLabel(d) + ", the SPY pane on=" + named + " | drawn on the SPY pane=" + drawn + " | " + n + " days: each the last completed week's average, mismatches " + bad + " | rule editor greyed=" + greyed + " (" + (rc && rc.why) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "indicator on another source: SMA 3 on SPY at weekly candles, added through the add row, drawn on the SPY pane, each day the last completed week's average, greyed in the rule editor", note);
+  });
+
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
   await step("strategy chip, a swing's state: no event, in while the swings are in an up-swing and out while in a down-swing, at the next open - built in the editor, its trades ARE the swing turn's at the next open, trade for trade with their numbers; the swings offer exactly their two states as conditions", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;

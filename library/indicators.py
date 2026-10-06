@@ -1359,22 +1359,102 @@ NEEDS_FLOW = {"cmffine", "offex"}   # needs the minute-attributed per-candle sum
 WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the client DISPLAYS — computed over cands[i0..i1] (the client names its visible bar range; the server does the arithmetic) and returned as a constant column over that range, null elsewhere
 
 
+def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth="0", own=None):
+    """The candles an indicator is computed on: a group's line (candles.group_candles), or a security's (its own-moves lens)."""
+    if group is not None:
+        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"])
+    return _c.candles(ticker, res, start, end, eth, own=own)
+
+
+_SOURCE = re.compile(r"~s([A-Z][A-Z0-9.\-]*)?(?:/(1D|1W|1M))?(?=~|$)")
+
+
+def split_source(spec):
+    """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
+    'sma:200b~sSPY/1W' -> ('sma:200b', 'SPY', '1W') - computed on SPY's weekly candles, read at the chart's; '~s/1W' = this series at
+    weekly candles; '~sQQQ' = QQQ at the chart's size. No source -> (spec, None, None)."""
+    m = _SOURCE.search(spec)
+    if not m or not (m.group(1) or m.group(2)):
+        return spec, None, None
+    return spec[:m.start()] + spec[m.end():], m.group(1), m.group(2)
+
+
+def _place_on(sub, base, spec_in, K, n):
+    """A source's outputs for `base` placed on the chart's n candles (pure): K = candles.known_index - each chart candle carries what
+    the source had completed by its end; a mark, a line or a box lands on the chart candle at which its source candle completed."""
+    first, nxt = {}, 0
+    for i, k in enumerate(K):
+        while k is not None and nxt <= k:
+            first[nxt] = i
+            nxt += 1
+    at = first.get
+    out = {"cols": {}, "marks": {}, "vlines": {}, "rects": {}, "ghosts": {}}
+    for key, arr in (sub.get("cols") or {}).items():
+        if key == base or key.startswith(base + ":"):
+            out["cols"][spec_in + key[len(base):]] = [arr[K[i]] if K[i] is not None and K[i] < len(arr) else None for i in range(n)]
+    for kind in ("marks", "vlines"):
+        lst = (sub.get(kind) or {}).get(base)
+        if lst is not None:
+            out[kind][spec_in] = [dict(m, t=at(int(m["t"]))) for m in lst if at(int(m["t"])) is not None]
+    for kind in ("rects", "ghosts"):
+        lst = (sub.get(kind) or {}).get(base)
+        if lst is not None:
+            out[kind][spec_in] = [dict(x, a=at(x["a"]), b=at(x["b"])) for x in lst if at(x["a"]) is not None and at(x["b"]) is not None]
+    return out
+
+
+def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start, end, eth, i0, i1, own):
+    """`base` computed on its source - another ticker (at the chart's candle size, or a set one), or this series at a set size - and
+    placed on the chart's candles (candles.known_index, _place_on). A strategy, a ratio and the tape's window shapes read the chart's
+    own series."""
+    name = parse_spec(split_deriv(base)[0])[0] if not base.startswith("rule:") and RATIO_SEP not in base else None
+    if name is None or _rd.is_name(name) or name in WINDOW_FN or name in FIGURES or name in EVENT_FN:
+        raise ValueError("%s reads the chart's own series at the chart's candles" % base)
+    s_res_ = s_res or res
+    if s_tk:
+        src = {"ticker": s_tk, "group": None, "own": None}
+        sa, sb = (start, end) if s_res_ not in _c.DAILY_RES else (None, end)        # a daily-family source: its whole history up to the chart's end
+    else:
+        src = {"ticker": ticker, "group": group, "own": own}
+        sa, sb = start, end
+    scands = series_candles(src["ticker"], src["group"], s_res_, sa, sb, eth, src["own"])
+    K = _c.known_index(scands, s_res_, cands, res)
+    pick = lambda i: (K[int(i)] if 0 <= int(i) < len(K) else None) if i is not None else None
+    sub = indicators([base], ticker=src["ticker"], group=src["group"], res=s_res_, start=sa, end=sb, eth=eth, i0=pick(i0), i1=pick(i1), own=src["own"])
+    sm = (sub.get("meta") or {}).get(base) or {}
+    if sm.get("error"):
+        raise ValueError(sm["error"])
+    out = _place_on(sub, base, spec_in, K, len(cands))
+    out["meta"] = dict(sm, source={"ticker": s_tk, "res": s_res})
+    return out
+
+
 def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None, progress=None, own=None):
     """Compute `specs` for the SAME candles /candles returns for these arguments (same function, same
     inputs -> aligned by construction; `own` = the series' own-moves lens, forwarded to candles.candles so
     an indicator over an own chart is computed over the own closes). Returns {"n", "cols": {spec[:fan]:
     [values]}}. i0/i1: the client's visible bar range, for WINDOWED specs."""
     ds = dq._load()
-    if group is not None:
-        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"])
-    else:
-        cands = _c.candles(ticker, res, start, end, eth, own=own)
+    cands = series_candles(ticker, group, res, start, end, eth, own)
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
     shades, rays, ribbon, events = {}, {}, {}, {}
     sessions = None
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
+        base_s, s_tk, s_res = split_source(spec_in)
+        if base_s != spec_in:                                    # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): computed there, read at the chart's candles
+            try:
+                got = _read_on_source(spec_in, base_s, s_tk, s_res, cands, ticker, group, res, start, end, eth, i0, i1, own)
+            except ValueError as ex_:
+                meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex_)}, [], [], []
+                continue
+            cols.update(got["cols"])
+            for dst, kind in ((marks, "marks"), (vlines, "vlines"), (rects, "rects"), (ghosts, "ghosts")):
+                if spec_in in got[kind]:
+                    dst[spec_in] = got[kind][spec_in]
+            meta[spec_in] = got["meta"]
+            continue
         if spec_in.startswith("rule:"):
             import engine_chart as _ec
             import matcher as _mt
@@ -1759,6 +1839,17 @@ def _selftest():
         and SERIES_FN["swingswig"] is _sw.chip and _raises(lambda: SERIES_FN["swturnwig"]) and _raises(lambda: SERIES_FN["ema"]) and SERIES_GRAMMAR.startswith(_sw.GRAMMAR))
     base_sp, cm = split_costs("swturnwig:2,0.5b~c0.005/1/100/0.05")
     chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swturnwig:2,0.5b" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20b") == ("ema:20b", None))
+    # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): the tag, and the source's outputs placed on the chart's candles
+    chk("the source tag: another ticker at a set size, this series at a set size, another ticker at the chart's size; a derivative chain stays on the source; none",
+        split_source("sma:200b~sSPY/1W") == ("sma:200b", "SPY", "1W") and split_source("swingsclwig20:2b~s/1W") == ("swingsclwig20:2b", None, "1W")
+        and split_source("macd:12,26,9b~sQQQ") == ("macd:12,26,9b", "QQQ", None) and split_source("sma:20b~sSPY/1W~d") == ("sma:20b~d", "SPY", "1W")
+        and split_source("sma:20b") == ("sma:20b", None, None))
+    K = [None, None, 0, 0, 1, 1, 3]                                   # a chart of 7 candles reading a source of 4: the source's candle 2 completes inside chart candle 6 with candle 3
+    sub = {"cols": {"sw:2b:zig": [10, 12, 14, 16], "other:1b": [1, 2, 3, 4]}, "marks": {"sw:2b": [{"t": 1, "v": 5}, {"t": 2, "v": 6}]}, "rects": {"sw:2b": [{"a": 0, "b": 3, "pct": 1.0}]}}
+    pl = _place_on(sub, "sw:2b", "sw:2b~sSPY/1W", K, 7)
+    chk("placed on the chart's candles: each carries what the source had completed by its end (nothing before the first); a mark lands where its source candle completed - candle 2 completed inside chart candle 6; a box likewise; another spec's columns are not taken",
+        pl["cols"] == {"sw:2b~sSPY/1W:zig": [None, None, 10, 10, 12, 12, 16]} and pl["marks"]["sw:2b~sSPY/1W"] == [{"t": 4, "v": 5}, {"t": 6, "v": 6}]
+        and pl["rects"]["sw:2b~sSPY/1W"] == [{"a": 2, "b": 6, "pct": 1.0}], pl)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
