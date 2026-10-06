@@ -744,7 +744,7 @@
   // rows keep their space when a strategy ignores them), so the equity chart / drawdowns / trades sit at the
   // same pixel before, during and after the switch, whatever each strategy's readout looks like.
   await step("strategy switch: the panel keeps its result and its pixels", async () => {
-    const wasSk = $("strategy").value, wasRight = _dockActiveRight;
+    const wasSk = $("strategy").value, wasRight = dockActiveWith("strategy");
     if (!panelOpen) { click($("dockStrat")); }
     _dockFocusPanel = "strategy"; _dockKey = ""; paint();
     const top = id => $(id).getBoundingClientRect().top;
@@ -755,7 +755,7 @@
     const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker;
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const ok0 = await until(settled, 90000);
-    const p0 = pos(), nodes0 = $("chart").childElementCount;
+    const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape();
     const md = { key: "macd", id: _indSeq++, color: pickIndColor() };                // the panel's other strategy: a Signal test of MACD against zero on the charted stock (the two the panel keeps, 2026-10-02)
     activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = "AAPL"; }
     $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
@@ -764,28 +764,28 @@
     const named = /computing .*still .*Net-flow follow/.test(busy);                           // names what is computing AND whose numbers still show
     const p1 = pos();
     const ok1 = await until(settled, 90000);
-    const p2 = pos();
+    const p2 = pos(), dock2 = dockShape();
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
     activeInds.splice(n0); signalIndId = sigWas; selectedTicker = tkWas;
     if (wasRight) { _dockFocusPanel = wasRight; _dockKey = ""; }
     paint();
     const still = same(p0, p1) && same(p1, p2);
     log(ok0 && ok1 && still && (inflight ? (kept && named) : true), "strategy switch: the panel keeps its result and its pixels",
-        (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)}`)
+        (still ? `chart/drawdowns/trades at ${fmt(p0)}px before, during and after` : `MOVED: ${fmt(p0)} -> ${fmt(p1)} -> ${fmt(p2)} · dock ${dock0} -> ${dock2}`)
         + (inflight ? (kept ? " · previous result kept" : " · previous result WIPED") + (named ? ` · named: "${busy.slice(0, 60)}…"` : ` · NOT named: "${busy.slice(0, 60)}"`) : " · (landed from cache: no in-flight state to read)"));
   });
 
   // closed opened the chart, the dock rebuilt by parking and re-homing every panel, and the ledger jumped to the
   // top). A dock rebuild must give every scrolled box its position back.
   await step("a dock rebuild keeps every panel's scroll", async () => {
-    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight; let before = 0, after = 0, rebuilt = false, rows = 0;
+    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"); let before = 0, after = 0, rebuilt = false, rows = 0;
     if (!panelOpen) { click($("dockStrat")); }
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a REAL served ledger on screen (tall enough to scroll, and durable across renders — a filler div would be wiped by the panel's own blank states)
     _panelList = "ledger"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();          // the strategy tab active in the right stack, so the ledger box is laid out
     await until(() => document.querySelectorAll("#tradesList .trow").length > 50, 30000);
     rows = document.querySelectorAll("#tradesList .trow").length;
     sc.scrollTop = 300; before = sc.scrollTop;
-    const key0 = _dockKey; _dockOpen.events = !_dockOpen.events; paint();            // any open-set change -> dockSync rebuilds the tree
+    const key0 = _dockDrawn; _dockOpen.events = !_dockOpen.events; paint();          // any open-set change -> dockSync redraws the dock (a new layout version)
     rebuilt = _dockKey !== key0; after = sc.scrollTop;
     _dockOpen.events = !_dockOpen.events; _panelList = wasList; _listKey = "";
     $("strategy").value = wasSk; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
@@ -2971,7 +2971,7 @@
       const same = A.length >= 5 && A.length === B.length && A.every((x, i) => inWeek(D[x.a].date, B[i].a) && inWeek(D[x.b].date, B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
       const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
       ok = shown && placed && drawn && same && held && sp.endsWith("~sQQQ/1W");
-      note = "on / candles shown for a swing turn=" + shown + " | the turn and its swings on QQQ weekly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ weekly chart's " + B.length + ", same weeks and %=" + same + " | held buy day .. day before the sale=" + held;
+      note = "on / candles shown for a swing turn=" + shown + " | the turn and its swings on QQQ weekly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ weekly chart's " + B.length + ", same weeks and %=" + same + " | held buy day .. day before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy on another source: a swing turn on QQQ weekly added through the add row on a daily chart, drawn on the QQQ pane, its trades the QQQ weekly chart's (same weeks, same %), held from its buy day", note);
@@ -2996,7 +2996,7 @@
       const early = R.length > 0 && R[0].a < 63;                                  // a trade within the chart's first three months: the warm-up was QQQ's own history
       const piled = mk.filter(m => m.t === 0).length;
       ok = drawn && early && piled === 0 && mk.length > 0;
-      note = "drawn on the QQQ pane=" + drawn + " | " + R.length + " trades, the first from chart candle " + (R[0] ? R[0].a : "-") + " (within the first 3 months=" + early + ") | " + mk.length + " swing marks, " + piled + " on the first candle";
+      note = "drawn on the QQQ pane=" + drawn + " | " + R.length + " trades, the first from chart candle " + (R[0] ? R[0].a : "-") + " (within the first 3 months=" + early + ") | " + mk.length + " swing marks, " + piled + " on the first candle" + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "on another source beside a cluster: QQQ's weekly swing turn reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
@@ -3147,7 +3147,7 @@
       const same = A.length >= 3 && A.length === B.length && A.every((x, i) => inHour(D[x.a], B[i].a) && inHour(D[x.b], B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
       const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
       ok = placed && drawn && same && held && sp.endsWith("~sQQQ/1h");
-      note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held;
+      note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy on another source at an intraday size: QQQ's hourly swing turn on AAPL's 15-minute chart has QQQ's 1-hour chart's trades, same hours and %", note);
@@ -3668,7 +3668,7 @@
   });
 
   await step("trade row click: the chart moves to the trade at the current span and bar size; the backtest window, the scrubber, the list's scroll stay; no back button; the ⟨ button returns", async () => {
-    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = _dockActiveRight, tkWas = selectedTicker, chartWas = _dockOpen.chart;
+    const sc = $("sideTrades"), wasSk = $("strategy").value, wasList = _panelList, wasRight = dockActiveWith("strategy"), tkWas = selectedTicker, chartWas = _dockOpen.chart;
     let ok = false, note = "";
     try {
       if (!panelOpen) { click($("dockStrat")); }
@@ -4173,8 +4173,68 @@
   // report: the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
   // gained — not on class names alone; and the flag must reach the save payload (the fund lesson:
   // a persisted key that doesn't round-trip silently undoes itself on every refresh).
+  await step("dock: the layout's moves by hand (a pane beside another, at the window's edge, taken out with its home, a split of one collapsing); then the Chart tab dragged onto the treemap's right edge sits beside it, the layout saved; the chart closed and reopened comes back there; reset layout restores the treemap above the chart", async () => {
+    const treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      const S = (...p) => ({ t: "stack", active: 0, panels: p }), T = () => ({ t: "row", sizes: [0.76, 0.24], kids: [{ t: "col", sizes: [0.5, 0.5], kids: [S("map"), S("chart", "fund")] }, S("rank", "events")] });
+      const shape = n => n.t === "stack" ? n.panels.join("+") : n.t + "(" + n.kids.map(shape).join(",") + ")";
+      const sz = n => n.sizes.map(x => Math.round(x * 100)).join("/");
+      const a1 = dockIn(T(), "books", { pid: "map", zone: "right" });
+      const o1 = dockOut(dockIn(T(), "books", { pid: "map", zone: "right" }), "books");
+      const a2 = dockIn(T(), "books", { edge: "left" });
+      const o2 = dockOut(T(), "map");
+      const o3 = dockOut(T(), "chart");
+      const a3 = dockIn(T(), "books", { pid: "rank", zone: "right" });
+      const C = () => ({ t: "row", sizes: [0.28, 0.5, 0.22], kids: [S("comove"), { t: "col", sizes: [0.5, 0.5], kids: [S("map"), S("chart")] }, S("rank")] });
+      const O = (...p) => Object.fromEntries(p.map(x => [x, true]));
+      const cv = dockVisible(C(), O("map", "chart", "rank")), cw = dockVisible(C(), O("comove", "map", "chart", "rank"));   // the clustering hidden, then shown again
+      const lay = { t: "row", sizes: [0.76, 0.24], kids: [{ t: "col", sizes: [0.5, 0.5], kids: [S("map"), S("chart")] }, S("rank", "events")] };
+      const v1 = dockVisible(lay, O("rank", "events")), v2 = dockVisible(lay, O("chart", "rank", "events")), v3 = dockVisible(lay, O("map", "chart", "rank", "events"));   // the chart closed, the treemap closed, the chart back, the treemap back
+      const nm = dockPlace(S("rank", "events"), "chart", O("rank", "events"));   // placed for the first time, the treemap closed: where the default layout puts the chart
+      const byHand = shape(a1) === "row(col(row(map,books),chart+fund),rank+events)"
+        && shape(o1.tree) === shape(T()) && o1.home.pid === "map" && o1.home.zone === "right"
+        && shape(a2) === "row(books,col(map,chart+fund),rank+events)" && sz(a2) === "25/57/18"
+        && shape(o2.tree) === "row(chart+fund,rank+events)" && sz(o2.tree) === "76/24" && o2.home.pid === "chart" && o2.home.zone === "top"
+        && shape(o3.tree) === "row(col(map,fund),rank+events)" && o3.home.pid === "fund" && o3.home.zone === "center"
+        && shape(a3) === "row(col(map,chart+fund),rank+events,books)" && sz(a3) === "76/12/12"
+        && shape(cv) === "row(col(map,chart),rank)" && sz(cv) === "69/31" && shape(cw) === "row(comove,col(map,chart),rank)" && sz(cw) === "28/50/22"
+        && shape(v1) === "rank+events" && shape(v2) === "row(chart,rank+events)" && sz(v2) === "76/24" && shape(v3) === "row(col(map,chart),rank+events)" && sz(v3) === "76/24"
+        && shape(nm) === "row(chart,rank+events)" && sz(nm) === "76/24";   // the main area beside the lists, never a strip at the window's edge   // a pane beside a whole group comes back beside the group, at its own share, however often
+      // the real drag: the default layout, then the Chart tab onto the treemap's right edge
+      _dockOpen.map = true; selectedTicker = "AAPL"; _dockTree = null; _dockVer++; _stockKey = ""; render();
+      await until(() => { paint(); return !!dockFind(_dockTree, "chart") && $("stockpane").offsetParent != null && $("mappane").offsetParent != null; }, 20000);
+      const stacked = (() => { const f = dockFind(_dockTree, "map"); return f && f.parent && f.parent.t === "col"; })();
+      const tab = [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Chart")), tr = tab.getBoundingClientRect();
+      const mr = $("mappane").closest(".dstack").getBoundingClientRect(), tx = mr.right - mr.width * 0.1, ty = mr.top + mr.height / 2;
+      tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: tr.left + 10, clientY: tr.top + 5 }));
+      document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: tr.left + 40, clientY: tr.top + 30 }));
+      document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: tx, clientY: ty }));
+      const ghost = $("dockGhost").style.display === "block";
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: tx, clientY: ty }));
+      paint();
+      const besides = () => { const fm = dockFind(_dockTree, "map"), fc = dockFind(_dockTree, "chart"); return !!fm && !!fc && fm.parent === fc.parent && fm.parent.t === "row" && fc.i === fm.i + 1; };
+      const side = besides(), m = $("mappane").getBoundingClientRect(), c = $("stockpane").getBoundingClientRect(), drawnSide = c.left > m.left + 50 && Math.abs(c.top - m.top) < 40;
+      await new Promise(r => setTimeout(r, 700));                  // let queueSave's 500ms debounce flush
+      let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY))._dockTree; } catch (e) {}
+      const savedOk = !!saved && JSON.stringify(saved) === JSON.stringify(_dockTree);
+      [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Chart")).querySelector(".dx").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      paint();
+      const closed = !!dockFind(_dockTree, "chart") && !dockPids(_dockShown).includes("chart");   // hidden in its place: still in the layout, not drawn
+      selectedTicker = "AAPL"; $("dockChart").click(); paint();
+      const back = besides();
+      $("dockReset").click(); paint();
+      const reset = (() => { const fm = dockFind(_dockTree, "map"), fc = dockFind(_dockTree, "chart"); return !!fm && !!fc && fm.parent === fc.parent && fm.parent.t === "col" && fc.i === fm.i + 1; })();
+      ok = byHand && stacked && ghost && side && drawnSide && savedOk && closed && back && reset;
+      note = "by hand=" + byHand + " (" + [shape(a1), shape(o1.tree), shape(a2) + " " + sz(a2), shape(o2.tree), shape(o3.tree), shape(a3) + " " + sz(a3), "clustering hidden " + shape(cv) + " " + sz(cv) + ", shown " + shape(cw) + " " + sz(cw), "chart, treemap closed, reopened in the other order: " + shape(v2) + " " + sz(v2) + " -> " + shape(v3) + " " + sz(v3), "the chart with no home, the treemap closed: " + shape(nm) + " " + sz(nm)].join(" | ") + ") | default: treemap above chart=" + stacked
+           + " | drag: the preview shown=" + ghost + ", beside in the tree=" + side + ", drawn side by side=" + drawnSide + " | saved=" + savedOk + " | closed, hidden in its place=" + closed + " | reopened there=" + back + " | reset to the default=" + reset;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { _dockTree = treeWas; Object.assign(_dockOpen, openWas); selectedTicker = tkWas; _dockVer++; _stockKey = ""; render(); queueSave(); }
+    log(ok, "dock: a pane's tab drags beside another, the layout is saved, a closed pane reopens where it was, reset restores the default", note);
+  });
+
   await step("folded panes: the fold on the Chart tab hides the chart's second control row (its first stays) and the chart's panes gain the height; on the Treemap tab the time controls alone stay and the map gains; both persist; in a short chart QQQ's pane keeps a readable height (110 px), the body scrolling", async () => {
-    const dockWas = { ..._dockOpen }, tkWas = selectedTicker, foldWas = { ..._paneFold }, qqqWas = $("showNdq").checked, sizesWas = _dockSizes.mapChart.slice();
+    const dockWas = { ..._dockOpen }, tkWas = selectedTicker, foldWas = { ..._paneFold }, qqqWas = $("showNdq").checked, treeWas = JSON.parse(JSON.stringify(_dockTree));
     let ok = false, note = "";
     try {
       _dockOpen.map = true; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
@@ -4192,7 +4252,8 @@
       const m1 = $("map").getBoundingClientRect().height;
       await new Promise(r => setTimeout(r, 700));                  // let queueSave's 500ms debounce flush
       let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY))._paneFold; } catch (e) {}
-      _dockSizes.mapChart = [0.8, 0.2]; _dockKey = "";             // a short chart
+      const fc = dockFind(_dockTree, "chart");                    // a short chart: its split with the treemap 80 / 20
+      if (fc && fc.parent) { fc.parent.sizes = fc.parent.kids.map((k, j) => j === fc.i ? 0.2 : 0.8 / (fc.parent.kids.length - 1)); } _dockVer++;
       $("showNdq").checked = true; $("showNdq").dispatchEvent(new Event("change"));
       _stockKey = ""; render();
       await until(() => { paint(); return $("qqqChart").style.display !== "none"; }, 20000);
@@ -4200,7 +4261,7 @@
       ok = shown0 && chartFolded && h1 > h0 + 20 && mapFolded && m1 > m0 + 20 && saved && saved.chart === true && saved.map === true && qh >= 109 && ph >= 159;
       note = "unfolded at the start=" + shown0 + " | chart folded, its first row kept=" + chartFolded + ", the chart's panes " + Math.round(h0) + " -> " + Math.round(h1) + " px | treemap folded to its time controls=" + mapFolded + ", map " + Math.round(m0) + " -> " + Math.round(m1) + " px | saved=" + JSON.stringify(saved) + " | in a short chart QQQ " + Math.round(qh) + " px, price " + Math.round(ph) + " px";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { Object.assign(_paneFold, foldWas); applyFolds(); _dockSizes.mapChart = sizesWas; Object.assign(_dockOpen, dockWas); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockKey = ""; _stockKey = ""; render(); queueSave(); }
+    finally { Object.assign(_paneFold, foldWas); applyFolds(); _dockTree = treeWas; _dockVer++; Object.assign(_dockOpen, dockWas); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockKey = ""; _stockKey = ""; render(); queueSave(); }
     log(ok, "folded panes: the chart keeps its first row, the treemap its time controls, the pictures gain the height, it persists; QQQ keeps a readable height in a short chart", note);
   });
 

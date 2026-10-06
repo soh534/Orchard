@@ -111,6 +111,8 @@
   .dtab .dx { opacity: .5; font-size: 12px; line-height: 1; cursor: pointer; }
   /* FOLDED PANES (a laptop: the treemap and the chart stacked left the pictures no height): the fold on a pane's
      tab bar hides its controls - the treemap keeps its time controls, the clustering its cursor, the chart its first row */
+  #dockGhost { position: fixed; z-index: 50; pointer-events: none; background: rgba(34, 211, 238, .16); border: 2px solid #22d3ee; border-radius: 3px; display: none; }
+  body.dockdrag, body.dockdrag * { cursor: grabbing !important; }
   .dfold { margin-left: auto; display: flex; align-items: center; padding: 0 9px; font-size: 11px; color: #6b7480; cursor: pointer; user-select: none; }
   .dfold:hover { color: #e6e6e6; }
   #mappane.fold #mapBar > .grp:not(.transport):not(.foldkeep) { display: none; }
@@ -225,7 +227,7 @@
   </div>
   <div class="grp sep">
     <label>view</label>
-    <span id="dockBar" title="dock panels — click to open/close each area. Treemap / Rank / Events share one tabbed stack on the left; Chart docks beside them."><button id="dockMap" class="on">Treemap</button><button id="dockComove">Clustering</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockBooks" title="THE BOOKS (2026-09-24): every book the trader runs - a rule on a list with a capital and a mode (sim / ibkr-paper / ibkr-live) - its state replayed from its own ledger; pause / resume / remove are commands the trader acts on at its next cycle. This pane computes nothing.">Books</button><button id="dockFund">Fundamentals</button><button id="dockStrat">Strategy</button></span>
+    <span id="dockBar" title="dock panels — click to open/close each area; drag a pane's tab to move it: onto another pane's middle (a tab there) or its edge (beside it), or to the edge of the window (a whole side)"><button id="dockMap" class="on">Treemap</button><button id="dockComove">Clustering</button><button id="dockChart">Chart</button><button id="dockRank">List</button><button id="dockEvents">Events</button><button id="dockPort">Portfolio</button><button id="dockBooks" title="THE BOOKS (2026-09-24): every book the trader runs - a rule on a list with a capital and a mode (sim / ibkr-paper / ibkr-live) - its state replayed from its own ledger; pause / resume / remove are commands the trader acts on at its next cycle. This pane computes nothing.">Books</button><button id="dockFund">Fundamentals</button><button id="dockStrat">Strategy</button><button id="dockReset" title="the default layout: the treemap above the chart, the lists on the right (panes dragged by their tabs go back)">reset layout</button></span>
   </div>
   <div class="grp sep">
     <label>find</label>
@@ -240,6 +242,7 @@
 <div id="stage">
 <div id="dock"></div>
 <div id="dockPark">
+<div id="dockGhost"></div>
 <div id="mappane"><!-- the treemap's controls live ON the treemap tab ("treemap-related ui should go into the treemap tab") -->
 <div id="mapBar">
   <div class="grp transport">
@@ -4295,7 +4298,7 @@ function saveView() {
   const v = { _at: Date.now() };
   _viewStamp = v._at;
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
-  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
+  v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockTree = _dockTree; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
   v._paneFold = _paneFold;                                     // and each pane's fold
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
@@ -4357,12 +4360,7 @@ function loadView() {
   if ("signalExec" in v) { signalExec = v.signalExec; }
   if ("signalSide" in v) { signalSide = v.signalSide; }
   if (v._dockOpen && typeof v._dockOpen === "object") { _dockOpen = { map: v._dockOpen.map !== false, comove: !!v._dockOpen.comove, chart: !!v._dockOpen.chart, rank: !!v._dockOpen.rank, events: !!v._dockOpen.events, portfolio: !!v._dockOpen.portfolio, books: !!v._dockOpen.books, fund: !!v._dockOpen.fund }; }   // every persisted panel key must be restored here — fund was missing (added after this whitelist), so a saved-open Fundamentals tab silently closed on every refresh
-  if (v._dockSizes && typeof v._dockSizes === "object") {
-    if (Array.isArray(v._dockSizes.mapChart) && v._dockSizes.mapChart.length === 2) { _dockSizes.mapChart = v._dockSizes.mapChart.map(Number); }
-    if (Array.isArray(v._dockSizes.main) && v._dockSizes.main.length === 2) { _dockSizes.main = v._dockSizes.main.map(Number); }
-    if (Array.isArray(v._dockSizes.mainCm2) && v._dockSizes.mainCm2.length === 2) { _dockSizes.mainCm2 = v._dockSizes.mainCm2.map(Number); }
-    if (Array.isArray(v._dockSizes.mainCm3) && v._dockSizes.mainCm3.length === 3) { _dockSizes.mainCm3 = v._dockSizes.mainCm3.map(Number); }
-  }
+  if (v._dockTree && dockValid(v._dockTree, new Set())) { _dockTree = v._dockTree; }
   if (typeof v.vpGutW === "number") { vpGutW = v.vpGutW; }
   if (v.yLock && typeof v.yLock.lo === "number" && v.yLock.tk) { yLock = v.yLock; $("yLockBtn").classList.add("on"); }
   if (v.barLock === true) { barLock = true; $("barLockBtn").classList.add("on"); }
@@ -5093,67 +5091,170 @@ let _dockOpen = { map: true, comove: false, chart: false, rank: false, events: f
 const FOLDS = { map: "mappane", comove: "comovepane", chart: "stockpane" };   // the panes whose controls fold (2026-10-07)
 let _paneFold = { map: false, comove: false, chart: false };
 function applyFolds() { for (const pid in FOLDS) { const el = $(FOLDS[pid]); if (el) { el.classList.toggle("fold", !!_paneFold[pid]); } } }
-let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
-let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
-let _dockActiveLeft = null;                        // same memory for the LEFT stack (Treemap): a rebuild mid-scrub must not snap the stack back (Graph/chart -> rebuild — without this the stack snapped back to Treemap and the graph vanished mid-use
-let _dockActiveChart = null;                       // same memory for the CHART stack (chart/fundamentals tabs)
-let _dockSizes = { mapChart: [0.5, 0.5], main: [0.76, 0.24], mainCm2: [0.34, 0.66], mainCm3: [0.28, 0.5, 0.22] };   // remembered split proportions, reapplied when panels open/close
-let dockLayout = null, _dockKey = "";
+// stacks ({t: "row" | "col", sizes, kids} | {t: "stack", panels, active}) holding EVERY PANE EVER PLACED - a pane that closes keeps its
+// place, hidden (dockVisible draws the open ones: a split of one is its child, a hidden pane's share goes to its siblings for as long
+// as it is hidden), and reopens exactly there, whatever opened or closed meanwhile (the order cannot matter - nothing is recomputed).
+// A pane's tab drags onto another pane's middle (a tab there) or its edge (beside it), or onto the dock's own edge (a whole side). A
+// pane placed for the first time goes where the default layout would put it - beside the same neighbours, at the same share
+// (dockDefault, the rules that placed panes before: the starting layout and "reset layout"). The moves are pure (dockOut, dockIn,
+// dockNorm, dockVisible), rigged in the suite; _dockLog records every change.
+let _dockTree = null;                              // the layout, every placed pane (null: the default, built at the next sync)
+let _dockShown = null;                             // the layout drawn: the open panes (dockVisible), each split carrying its stored node and the stored places of its kids
+let _dockFocusPanel = null;                        // a pane to front at the next sync (a view button, a strategy opening)
+let _dockKey = "", _dockVer = 0, _dockDrawn = -1;  // what the dock DOM was drawn from: "" / a new version redraws it
 function panelHasContent(id) {                    // false -> show a placeholder instead of the (empty) panel
   if (id === "chart") { if (sectorsMode) { return true; } return chartable(selectedTicker || _shownStock); }
   return true;                                    // map always draws; strategy is only ever present when it has a backtest
 }
-function dockBuild(open) {                         // canonical tree from which panels are open (Phase 1; drag makes it free-form in Phase 2)
+function dockDefault(open) {                       // THE DEFAULT LAYOUT (the Phase 1 rules): clustering a full-height column at the left, the treemap above the chart, the lists on the right
   const left = [];
-  const leftTabs = ["map"].filter(k => open[k]);            // the left stack: the treemap (the graph view that shared it was removed 2026-08-19)
-  let viewsNode = null;
-  if (leftTabs.length) {
-    let lx = _dockFocusPanel ? leftTabs.indexOf(_dockFocusPanel) : -1;
-    if (lx < 0 && _dockActiveLeft) { lx = leftTabs.indexOf(_dockActiveLeft); }   // rebuilds keep the view you were on
-    if (lx < 0) { lx = 0; }
-    _dockActiveLeft = leftTabs[lx];
-    viewsNode = { t: "stack", active: lx, panels: leftTabs };
-  }
-  if (viewsNode) { left.push(viewsNode); }
-  const chartTabs = ["chart", "fund"].filter(k => open[k]);
-  if (chartTabs.length) {
-    let cx = _dockFocusPanel ? chartTabs.indexOf(_dockFocusPanel) : -1;
-    if (cx < 0 && _dockActiveChart) { cx = chartTabs.indexOf(_dockActiveChart); }
-    if (cx < 0) { cx = 0; }
-    _dockActiveChart = chartTabs[cx];
-    left.push({ t: "stack", active: cx, panels: chartTabs });
-  }
-  const leftNode = left.length === 2 ? { t: "col", slot: "mapChart", sizes: _dockSizes.mapChart.slice(), kids: left } : (left[0] || null);
+  if (open.map) { left.push({ t: "stack", active: 0, panels: ["map"] }); }
+  const chartTabs = ["chart", "fund"].filter(k => open[k]);   // Fundamentals is a tab of the chart area: same stock, two lenses
+  if (chartTabs.length) { left.push({ t: "stack", active: 0, panels: chartTabs }); }
   const kids = [];
-  if (open.comove) { kids.push({ t: "stack", active: 0, panels: ["comove"] }); }   // co-move = a full-height COLUMN at the far left — a vertical slice of the monitor, never cut short by the chart below
-  if (leftNode) { kids.push(leftNode); }
-  const rightTabs = ["rank", "events", "portfolio", "books", "strategy"].filter(k => open[k]);   // List / Events / Portfolio / Strategy share the RIGHT column as tabs — narrow list content, no wasted width (Fundamentals lives in the CHART stack, not here)
-  if (rightTabs.length) {
-    let ix = _dockFocusPanel ? rightTabs.indexOf(_dockFocusPanel) : -1;
-    if (ix < 0 && _dockActiveRight) { ix = rightTabs.indexOf(_dockActiveRight); }   // rebuilds keep the tab you were on
-    if (ix < 0) { ix = 0; }
-    _dockActiveRight = rightTabs[ix];
-    kids.push({ t: "stack", active: ix, panels: rightTabs });
-  }
-  _dockFocusPanel = null;
-  if (kids.length === 0) { return { t: "row", sizes: [1], kids: [{ t: "stack", active: 0, panels: [], empty: "all panels closed — reopen with the view buttons" }] }; }
-  if (kids.length === 1) { return { t: "row", sizes: [1], kids: [kids[0]] }; }
-  const slot = open.comove ? "mainCm" + kids.length : "main";   // the split ratios are remembered PER LAYOUT SHAPE — a 3-way row's saved sizes must not be forced onto a 2-way one
-  const sizes = (Array.isArray(_dockSizes[slot]) && _dockSizes[slot].length === kids.length) ? _dockSizes[slot].slice()
-              : kids.length === 3 ? [0.28, 0.5, 0.22] : [0.34, 0.66];
-  return { t: "row", slot, sizes, kids };
+  if (open.comove) { kids.push({ t: "stack", active: 0, panels: ["comove"] }); }
+  if (left.length === 2) { kids.push({ t: "col", sizes: [0.5, 0.5], kids: left }); } else if (left.length) { kids.push(left[0]); }
+  const rightTabs = ["rank", "events", "portfolio", "books", "strategy"].filter(k => open[k]);   // the narrow lists share the right column as tabs
+  if (rightTabs.length) { kids.push({ t: "stack", active: 0, panels: rightTabs }); }
+  if (!kids.length) { return null; }
+  const sizes = kids.length === 1 ? [1] : kids.length === 3 ? [0.28, 0.5, 0.22] : open.comove ? [0.34, 0.66] : [0.76, 0.24];
+  return dockNorm({ t: "row", sizes, kids });
 }
-function dockSync(open) {                          // rebuild the DOM tree when the set of open panels changes OR the chart gains/loses content (placeholder <-> live)
-  const key = [open.map, open.comove, open.chart, open.strategy, open.rank, open.events, open.portfolio, open.books, open.fund, open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");   // focus is NOT in the key (opening a panel changes the open-set; the rebuild uses the focus once — keying focus would rebuild AGAIN next render and snap the tab back); fetch state IS keyed so the placeholder text updates live. EVERY new panel joins this key — comove was invisible until keyed (the fund lesson, third occurrence)
-  if (key === _dockKey && dockLayout) { return; }
-  _dockKey = key; dockLayout = dockBuild(open); renderDock();
+function dockVisible(node, open) {                 // the layout drawn: the closed panes left out, a split of one its child, the shown kids' stored shares rescaled
+  if (!node) { return null; }
+  if (node.t === "stack") {
+    const panels = node.panels.filter(x => open[x]);
+    if (!panels.length) { return null; }
+    const cur = node.panels[node.active];
+    return { t: "stack", src: node, panels, active: Math.max(0, panels.indexOf(open[cur] ? cur : panels[0])) };
+  }
+  const kids = [], sizes = [], idx = [];
+  node.kids.forEach((k, j) => { const v = dockVisible(k, open); if (v) { kids.push(v); sizes.push(node.sizes[j]); idx.push(j); } });
+  if (!kids.length) { return null; }
+  if (kids.length === 1) { return kids[0]; }
+  const tot = sizes.reduce((a, b) => a + b, 0) || 1;
+  return { t: node.t, src: node, idx, sizes: sizes.map(x => x / tot), kids };
+}
+function dockShape(node = _dockShown) {           // the layout in one line, for a log or a suite note: row(col(map 50,chart 50) 76,strategy+rank* 24) - * the tab showing
+  if (!node) { return "-"; }
+  if (node.t === "stack") { return node.panels.map((x, k) => x + (node.panels.length > 1 && k === node.active ? "*" : "")).join("+"); }
+  return node.t + "(" + node.kids.map((k, j) => dockShape(k) + " " + Math.round(node.sizes[j] * 100)).join(",") + ")";
+}
+function dockPids(node) { return !node ? [] : node.t === "stack" ? node.panels.slice() : node.kids.flatMap(dockPids); }
+function dockFind(node, pid, parent = null, i = -1) {   // the stack holding pid, its parent and its place there
+  if (!node) { return null; }
+  if (node.t === "stack") { return node.panels.includes(pid) ? { stack: node, parent, i } : null; }
+  for (let k = 0; k < node.kids.length; k++) { const f = dockFind(node.kids[k], pid, node, k); if (f) { return f; } }
+  return null;
+}
+function dockPath(node, pid, parent = null, i = -1) {   // the nodes from the root down to pid's stack, each with its parent and its place there
+  if (!node) { return null; }
+  const here = { node, parent, i };
+  if (node.t === "stack") { return node.panels.includes(pid) ? [here] : null; }
+  for (let k = 0; k < node.kids.length; k++) { const q = dockPath(node.kids[k], pid, node, k); if (q) { return [here, ...q]; } }
+  return null;
+}
+function dockAnchor(tree, at) {                    // the node a placement stands beside: the smallest one holding the open panes of the group it stood beside (at.with), else at.pid's stack
+  const paths = (at.with || [at.pid]).map(x => dockPath(tree, x)).filter(Boolean);
+  if (!paths.length) { return null; }
+  let k = 0;
+  while (paths.every(q => q[k + 1] && q[k + 1].node === paths[0][k + 1].node)) { k++; }
+  return paths[0][k];
+}
+function dockActiveWith(pid) { const f = dockFind(_dockTree, pid); return f ? f.stack.panels[f.stack.active] : null; }   // the pane showing in pid's stack
+function dockNorm(node) {                          // empty stacks gone, a split of one is its child, a split inside one of its own direction merged, sizes summing to 1
+  if (!node) { return null; }
+  if (node.t === "stack") { if (!node.panels.length) { return null; } node.active = Math.max(0, Math.min(node.panels.length - 1, node.active | 0)); return node; }
+  const kids = [], sizes = [];
+  node.kids.forEach((k, idx) => {
+    const n = dockNorm(k), sz = node.sizes[idx] > 0 ? node.sizes[idx] : 1 / node.kids.length;
+    if (!n) { return; }
+    if (n.t === node.t) { const tot = n.sizes.reduce((a, b) => a + b, 0) || 1; n.kids.forEach((g, j) => { kids.push(g); sizes.push(sz * n.sizes[j] / tot); }); }
+    else { kids.push(n); sizes.push(sz); }
+  });
+  if (!kids.length) { return null; }
+  if (kids.length === 1) { return kids[0]; }
+  const tot = sizes.reduce((a, b) => a + b, 0) || 1;
+  return { t: node.t, sizes: sizes.map(x => x / tot), kids };
+}
+function dockOut(tree, pid) {                      // pid taken out of the tree: {tree, home} - home = the place that puts it back
+  const f = dockFind(tree, pid);
+  if (!f) { return { tree, home: null }; }
+  let home = null;
+  const others = f.stack.panels.filter(x => x !== pid);
+  if (others.length) { home = { pid: others[0], zone: "center" }; }
+  else if (f.parent) {
+    const horiz = f.parent.t === "row", nb = f.parent.kids[f.i + 1] || f.parent.kids[f.i - 1], after = !!f.parent.kids[f.i + 1];
+    const np = dockPids(nb);
+    if (np.length) { home = { pid: np[0], with: np, zone: after ? (horiz ? "left" : "top") : (horiz ? "right" : "bottom"), size: f.parent.sizes[f.i] }; }   // beside the whole group next to it, at its own share
+  }
+  const k = f.stack.panels.indexOf(pid), wasActive = f.stack.active === k;
+  f.stack.panels.splice(k, 1);
+  if (f.stack.active > k || (wasActive && f.stack.active >= f.stack.panels.length)) { f.stack.active = Math.max(0, f.stack.active - 1); }
+  return { tree: dockNorm(tree), home };
+}
+function dockIn(tree, pid, at) {                   // pid placed at {pid: an open pane, zone: center | left | right | top | bottom} or {edge: left | right | top | bottom} (the dock's own side)
+  const leaf = { t: "stack", active: 0, panels: [pid] };
+  if (!tree) { return leaf; }
+  const dirOf = z => (z === "left" || z === "right") ? "row" : "col", first = z => z === "left" || z === "top";
+  if (at && at.edge) {
+    const d = dirOf(at.edge);
+    if (tree.t === d) { const sizes = tree.sizes.map(x => x * 0.75); if (first(at.edge)) { tree.kids.unshift(leaf); sizes.unshift(0.25); } else { tree.kids.push(leaf); sizes.push(0.25); } tree.sizes = sizes; return dockNorm(tree); }
+    return dockNorm({ t: d, sizes: first(at.edge) ? [0.25, 0.75] : [0.75, 0.25], kids: first(at.edge) ? [leaf, tree] : [tree, leaf] });
+  }
+  if (at && at.zone === "center") {
+    const f = dockFind(tree, at.pid);
+    if (!f) { return dockIn(tree, pid, { edge: "right" }); }
+    f.stack.panels.push(pid); f.stack.active = f.stack.panels.length - 1; return tree;
+  }
+  const A = at ? dockAnchor(tree, at) : null;
+  if (!A) { return dockIn(tree, pid, { edge: "right" }); }
+  const d = dirOf(at.zone), P = A.parent;
+  if (P && P.t === d) {                            // into the split beside it: a home takes its own share back from the whole split (the others keep their proportions); a drop, half the anchor's
+    const k = first(at.zone) ? A.i : A.i + 1;
+    if (at.size) { const take = Math.min(0.8, Math.max(0.05, at.size)); P.sizes = P.sizes.map(x => x * (1 - take)); P.kids.splice(k, 0, leaf); P.sizes.splice(k, 0, take); }
+    else { const half = P.sizes[A.i] / 2; P.sizes[A.i] = half; P.kids.splice(k, 0, leaf); P.sizes.splice(k, 0, half); }
+    return dockNorm(tree);
+  }
+  const q = at.size ? Math.min(0.95, Math.max(0.05, at.size)) : 0.5;   // a split rebuilt: the share it had in it
+  const pair = { t: d, sizes: first(at.zone) ? [q, 1 - q] : [1 - q, q], kids: first(at.zone) ? [leaf, A.node] : [A.node, leaf] };
+  if (!P) { return dockNorm(pair); }
+  P.kids[A.i] = pair;
+  return dockNorm(tree);
+}
+function dockPlace(tree, pid, open) {              // a pane placed for the first time: where the default layout would put it - beside the same neighbours, at the same share
+  const all = { ...open }; all[pid] = true;
+  const d = dockOut(dockDefault(all), pid);
+  return dockIn(tree, pid, d.home || { edge: "right" });
+}
+function dockValid(node, seen) {                  // a saved layout read back: known panes, each once, sizes per kid
+  if (!node || typeof node !== "object") { return false; }
+  if (node.t === "stack") { return Array.isArray(node.panels) && node.panels.length > 0 && node.panels.every(p => DOCK_PANELS[p] && !seen.has(p) && seen.add(p)) && Number.isInteger(node.active); }
+  return (node.t === "row" || node.t === "col") && Array.isArray(node.kids) && node.kids.length > 0 && Array.isArray(node.sizes) && node.sizes.length === node.kids.length
+         && node.sizes.every(x => typeof x === "number" && x > 0) && node.kids.every(k => dockValid(k, seen));
+}
+const _dockLog = [];                               // THE DOCK'S FLIGHT RECORDER: every change of the layout - what happened and the layout after it (the last 300)
+function dockNote(what, open) { _dockLog.push(new Date().toISOString().slice(11, 19) + " " + what + " -> " + dockShape(open ? dockVisible(_dockTree, open) : _dockShown)); if (_dockLog.length > 300) { _dockLog.shift(); } }
+function dockSync(open) {                          // a pane opening for the first time is placed; the open ones drawn, the closed ones hidden in their places; redrawn when the layout, the open set or the chart's content changed
+  if (!_dockTree) { _dockTree = dockDefault(open); _dockVer++; dockNote("default", open); }
+  for (const pid of Object.keys(open)) { if (open[pid] && !dockFind(_dockTree, pid)) { _dockTree = dockPlace(_dockTree, pid, open); _dockVer++; dockNote("place " + pid, open); } }
+  if (_dockFocusPanel) {
+    const f = dockFind(_dockTree, _dockFocusPanel);
+    if (f && open[_dockFocusPanel]) { const k = f.stack.panels.indexOf(_dockFocusPanel); if (f.stack.active !== k) { f.stack.active = k; _dockVer++; } }
+    _dockFocusPanel = null;
+  }
+  const key = [Object.keys(open).filter(k => open[k]).join(","), open.chart && panelHasContent("chart"), _fetchWant, _fetchErr].join("|");
+  if (key !== _dockKey || _dockVer !== _dockDrawn) {
+    if (key.split("|")[0] !== _dockKey.split("|")[0]) { dockNote("shown " + key.split("|")[0], open); }
+    _dockKey = key; _dockDrawn = _dockVer; _dockShown = dockVisible(_dockTree, open); renderDock();
+  }
 }
 function renderDock() {
-  const scrolled = [];                             // WHERE YOU WERE IN A LIST IS PANEL STATE: moving a node loses its scroll position (a browser fact), so every scrolled box is recorded before parking and restored after re-homing (2026-08-20: a ledger click that opened the chart rebuilt the dock and threw the ledger back to the top)
+  const scrolled = [];                             // WHERE YOU WERE IN A LIST IS PANEL STATE: moving a node loses its scroll position (a browser fact), so every scrolled box is recorded before parking and restored after re-homing
   for (const el of $("dock").querySelectorAll("*")) { if (el.scrollTop > 0 || el.scrollLeft > 0) { scrolled.push([el, el.scrollTop, el.scrollLeft]); } }
   for (const id in DOCK_EL) { const el = DOCK_EL[id](); if (el) { $("dockPark").appendChild(el); } }   // park every panel, then re-home the live ones (moving preserves their state + handlers)
   const dock = $("dock"); dock.innerHTML = "";
-  dock.appendChild(dockNode(dockLayout));
+  dock.appendChild(_dockShown ? dockNode(_dockShown) : dockStack({ t: "stack", active: 0, panels: [], empty: "all panels closed — reopen with the view buttons" }));
   applyFolds();
   for (const [el, t, l] of scrolled) { el.scrollTop = t; el.scrollLeft = l; }
 }
@@ -5166,19 +5267,60 @@ function dockNode(node) {
   });
   return box;
 }
+function dockZone(x, y) {                          // what a drop at (x, y) means: {at, rect} - a pane's middle or edge, or the dock's own edge; null: nowhere
+  const dr = $("dock").getBoundingClientRect(), E = 18;
+  if (x < dr.left || x > dr.right || y < dr.top || y > dr.bottom) { return null; }
+  const edge = x - dr.left < E ? "left" : dr.right - x < E ? "right" : y - dr.top < E ? "top" : dr.bottom - y < E ? "bottom" : null;
+  if (edge) {
+    const w = dr.width * 0.25, h = dr.height * 0.25;
+    return { at: { edge }, rect: edge === "left" ? [dr.left, dr.top, w, dr.height] : edge === "right" ? [dr.right - w, dr.top, w, dr.height] : edge === "top" ? [dr.left, dr.top, dr.width, h] : [dr.left, dr.bottom - h, dr.width, h] };
+  }
+  const el = document.elementFromPoint(x, y), st = el && el.closest(".dstack");
+  if (!st || !st._dockPids || !st._dockPids.length) { return null; }
+  const r = st.getBoundingClientRect(), rx = (x - r.left) / r.width, ry = (y - r.top) / r.height;
+  const d = { left: rx, right: 1 - rx, top: ry, bottom: 1 - ry }, near = Object.keys(d).reduce((a, b) => d[a] <= d[b] ? a : b);
+  const zone = d[near] < 0.25 ? near : "center";
+  const rect = zone === "center" ? [r.left, r.top, r.width, r.height] : zone === "left" ? [r.left, r.top, r.width / 2, r.height] : zone === "right" ? [r.left + r.width / 2, r.top, r.width / 2, r.height]
+             : zone === "top" ? [r.left, r.top, r.width, r.height / 2] : [r.left, r.top + r.height / 2, r.width, r.height / 2];
+  return { at: { pid: st._dockPids[0], zone }, rect, pids: st._dockPids };
+}
+function dockDrag(pid, e0) {                       // a tab pressed: a click activates it (already done), a drag of more than 6 px moves the pane
+  let on = false, z = null;
+  const ghost = $("dockGhost");
+  const move = e => {
+    if (!on && Math.hypot(e.clientX - e0.clientX, e.clientY - e0.clientY) < 6) { return; }
+    if (!on) { on = true; document.body.classList.add("dockdrag"); }
+    z = dockZone(e.clientX, e.clientY);
+    const own = z && z.pids && z.pids.includes(pid) && (z.at.zone === "center" || z.pids.length === 1);   // onto its own stack: nothing moves
+    if (own) { z = null; }
+    if (z) { const [l, t, w, h] = z.rect; Object.assign(ghost.style, { display: "block", left: l + "px", top: t + "px", width: w + "px", height: h + "px" }); } else { ghost.style.display = "none"; }
+  };
+  const up = () => {
+    document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+    ghost.style.display = "none"; document.body.classList.remove("dockdrag");
+    if (on && z) { dockMove(pid, z.at); }
+  };
+  document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+}
+function dockMove(pid, at) {                       // the drop: out of its place, into the new one, fronted there
+  const o = dockOut(_dockTree, pid);
+  _dockTree = dockIn(o.tree, pid, (at.pid && at.pid === pid) ? { edge: "right" } : at);
+  const f = dockFind(_dockTree, pid); if (f) { f.stack.active = f.stack.panels.indexOf(pid); }
+  _dockVer++; _dockKey = ""; _stockKey = ""; render(); dockNote("move " + pid + " to " + JSON.stringify(at)); queueSave();
+}
 function dockStack(node) {
   const stack = document.createElement("div"); stack.className = "dstack";
+  stack._dockPids = node.panels.slice();
   const tabs = document.createElement("div"); tabs.className = "dtabs";
   node.panels.forEach((pid, k) => {
     const tab = document.createElement("div"); tab.className = "dtab" + (k === node.active ? " act" : "");
     tab.appendChild(document.createTextNode(DOCK_PANELS[pid].title));
-    tab.addEventListener("mousedown", () => { if (node.active !== k) {
-      node.active = k;
-      const pid = node.panels[k];
-      if (pid === "map") { _dockActiveLeft = pid; }                       // remember each stack's choice across rebuilds (comove is its own side-split pane, not a member here)
-      else if (pid === "chart" || pid === "fund") { _dockActiveChart = pid; }
-      else { _dockActiveRight = pid; }
-      renderDock(); render(); } });
+    tab.addEventListener("mousedown", e => {
+      if (e.button !== 0) { return; }
+      e.preventDefault();
+      dockDrag(pid, e);
+      if (node.active !== k) { node.active = k; if (node.src) { node.src.active = node.src.panels.indexOf(pid); } _dockVer++; render(); queueSave(); }
+    });
     const x = document.createElement("span"); x.className = "dx"; x.textContent = "✕";
     x.addEventListener("mousedown", e => { e.stopPropagation(); closePanel(pid); });
     tab.appendChild(x); tabs.appendChild(tab);
@@ -5234,10 +5376,11 @@ function dockSplit(node, idx, box) {               // draggable splitter between
       node.sizes[idx] = a; node.sizes[idx + 1] = b;
       if (kidsEls[idx]) { kidsEls[idx].style.flex = a + " 1 0"; }
       if (kidsEls[idx + 1]) { kidsEls[idx + 1].style.flex = b + " 1 0"; }
-      if (node.slot) { _dockSizes[node.slot] = node.sizes.slice(); }
       if (!raf) { raf = requestAnimationFrame(() => { raf = null; dragStretch(); }); }
     };
-    const onUp = () => { _dockDragging = false; document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); queueSave(); };   // flag OFF before the release render: that render is the one true re-fit
+    const onUp = () => {
+      if (node.src && node.idx) { const st = node.src, vis = node.idx.reduce((a, j) => a + st.sizes[j], 0); node.idx.forEach((j, k) => { st.sizes[j] = node.sizes[k] * vis; }); }
+      _dockDragging = false; document.removeEventListener("mousemove", onMove); document.removeEventListener("mouseup", onUp); render(); queueSave(); };   // flag OFF before the release render: that render is the one true re-fit
     document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
   });
   return sp;
@@ -5262,6 +5405,7 @@ $("dockEvents").addEventListener("click", () => { _dockOpen.events = !_dockOpen.
 $("dockPort").addEventListener("click", () => { _dockOpen.portfolio = !_dockOpen.portfolio; if (_dockOpen.portfolio) { _dockFocusPanel = "portfolio"; } render(); queueSave(); });
 $("dockBooks").addEventListener("click", () => { _dockOpen.books = !_dockOpen.books; if (_dockOpen.books) { _dockFocusPanel = "books"; } render(); queueSave(); });
 $("booksRefresh").addEventListener("click", () => fetchBooks(true));
+$("dockReset").addEventListener("click", () => { _dockTree = null; _dockVer++; _stockKey = ""; render(); queueSave(); });   // the default layout again
 setInterval(() => { if (_dockOpen.books && !document.hidden) { fetchBooks(true); } }, 30000);
 $("dockFund").addEventListener("click", () => { _dockOpen.fund = !_dockOpen.fund; if (_dockOpen.fund) { _dockFocusPanel = "fund"; } render(); queueSave(); });
 $("hdrClps").addEventListener("click", () => {     // compact header: charts get the height (see the CSS block for the why)
