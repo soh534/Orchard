@@ -2957,7 +2957,8 @@
       $("indInput").value = "cl"; await execCtl();
       $("indOn").value = "QQQ"; $("indSres").value = "1W";
       $("indAdd").click();
-      const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
+      const d = activeInds.slice(n0).find(x => x.key === "swturn");
+      const sw = activeInds.find(x => x.key === "swings" && x.on === "QQQ" && x.sres === "1W" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);   // brought along, or one already on the chart (a restored layout)
       const placed = !!d && d.on === "QQQ" && d.sres === "1W" && !!sw && sw.on === "QQQ" && sw.sres === "1W" && $("showNdq").checked;
       const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
       const sp = indSpec(d, 0, 10), base = sp.replace("~sQQQ/1W", "");
@@ -2973,6 +2974,31 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy on another source: a swing turn on QQQ weekly added through the add row on a daily chart, drawn on the QQQ pane, its trades the QQQ weekly chart's (same weeks, same %), held from its buy day", note);
+  });
+
+  await step("on another source beside a cluster: on a group average that begins mid-history, QQQ's weekly swing turn reads QQQ from its start (its trades show from the chart's first months) and QQQ's weekly swings put nothing from before the chart on its first candle", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const key = "\u2300rig beside";
+      chartGroupAvg("rig beside", ["MRNA", "PFE", "GILD", "REGN", "VRTX"], "suite", { atIdx: dates.findIndex(d => d >= "2022-06-14") });
+      $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 2, unit: "wig", win: 20, on: "QQQ", sres: "1W" };
+      const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" }, on: "QQQ", sres: "1W" };
+      activeInds.push(sw, st); $("showNdq").checked = true; renderChips(); _stockKey = ""; render();
+      const drawn = await until(() => { paint(); return selectedTicker === key && /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
+      const s1 = indSpec(sw, 0, 10), s2 = indSpec(st, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));
+      const r = await fetch("/indicators?" + addr + "&ind=" + [s1, s2].map(encodeURIComponent).join(",")).then(x => x.json());
+      if (r.error) { throw new Error(r.error); }
+      const mk = (r.marks || {})[s1] || [], R = (r.rects || {})[s2] || [];
+      const early = R.length > 0 && R[0].a < 63;                                  // a trade within the chart's first three months: the warm-up was QQQ's own history
+      const piled = mk.filter(m => m.t === 0).length;
+      ok = drawn && early && piled === 0 && mk.length > 0;
+      note = "drawn on the QQQ pane=" + drawn + " | " + R.length + " trades, the first from chart candle " + (R[0] ? R[0].a : "-") + " (within the first 3 months=" + early + ") | " + mk.length + " swing marks, " + piled + " on the first candle";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "on another source beside a cluster: QQQ's weekly swing turn reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
   });
 
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.

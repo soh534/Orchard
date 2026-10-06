@@ -86,6 +86,29 @@ def candle_end(c, res, cal=None):
     return int(c["tEnd"] // 60000)
 
 
+def candle_start(c, res, cal=None):
+    """The instant a candle begins (whole minutes since the epoch): a day, week or month at the open of its first session; an intraday
+    candle at its start."""
+    if res in DAILY_RES:
+        cal = cal or _cal()
+        return cal.open(c.get("dateStart") or c["date"])
+    return int(c["t"] // 60000)
+
+
+def known_before(src, src_res, dst, dst_res):
+    """The index of the last candle of `src` complete before the first candle of `dst` begins (-1: none) - what lies before the chart."""
+    if not dst:
+        return -1
+    cal = _cal()
+    t0 = candle_start(dst[0], dst_res, cal)
+    j = -1
+    for k, c in enumerate(src):
+        if candle_end(c, src_res, cal) > t0:
+            break
+        j = k
+    return j
+
+
 def known_index(src, src_res, dst, dst_res):
     """READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the
     chart): for each candle of `dst`, the index of the last candle of `src` complete by the end of it - None while none is. The one rule:
