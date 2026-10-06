@@ -3934,6 +3934,36 @@
   // has data; (b) the REAL control — a click on a mass's header <text> under the `clusters` grouping must
   // land a "⌀… clusters" chart, and the watchlist button must hide (a synthetic name must
   // never be offered a path into watchlist.txt).
+  await step("ranked baskets: the group option cuts the names by rank on the measure, highest first, every 20 one box (the last what is left); each box's names all rank above the next box's; the basket size box reshapes it; a header charts the basket's members", async () => {
+    const gWas = $("mapGroup").value, nWas = $("rankN").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, sliderWas = $("slider").value;
+    let ok = false, note = "";
+    try {
+      _dockOpen.map = true; _dockKey = ""; $("slider").value = dates.length - 60;
+      $("mapGroup").value = "rank"; $("mapGroup").dispatchEvent(new Event("input"));
+      $("rankN").value = "20"; $("rankN").dispatchEvent(new Event("input"));
+      const drawn = () => d3.select("#map").selectAll("text.sector-label").data().filter(d2 => d2 && d2.data && d2.data.rank);
+      await until(() => { paint(); return !!_mapRanked && _mapRanked.n === 20 && drawn().length > 3; }, 60000);
+      const shown = $("rankNGrp").style.display !== "none";
+      const B = _mapRanked.baskets, sizes = B.map(b => b.rows.length), vals = B.map(b => b.rows.map(r => r.sz));
+      const N = sizes.reduce((x, y) => x + y, 0), cut20 = sizes.slice(0, -1).every(z => z === 20) && sizes[sizes.length - 1] === (N % 20 || 20) && B.length === Math.ceil(N / 20);
+      const ranked = vals.every((v, k) => k === 0 || Math.min(...vals[k - 1]) >= Math.max(...v));
+      const named = B[0].name.startsWith("#1\u201320 ") && B[1].name.startsWith("#21\u201340 ");
+      const cap = /ranked baskets · \d+ names by .*highest first/.test($("legClu").textContent);
+      $("rankN").value = "50"; $("rankN").dispatchEvent(new Event("input"));
+      await until(() => { paint(); return !!_mapRanked && _mapRanked.n === 50; }, 30000);
+      const reshaped = _mapRanked.baskets.length === Math.ceil(N / 50) && _mapRanked.baskets[0].rows.length === 50;
+      const top = _mapRanked.baskets[0], mem = top.rows.map(r => r.s.t).sort().join();
+      const lbl = [...$("map").querySelectorAll("text.sector-label")].find(t2 => { const d2 = d3.select(t2).datum(); return d2 && d2.data && d2.data.rank && d2.data.ord === 0; });
+      lbl.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
+      const key = "\u2300" + top.name, inst = INSTR[key];
+      const charted = !!inst && inst.members.slice().sort().join() === mem && /ranked by /.test(inst.name);
+      ok = shown && cut20 && ranked && named && cap && reshaped && charted;
+      note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("mapGroup").value = gWas; $("rankN").value = nWas; $("slider").value = sliderWas; Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
+    log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
+  });
+
   await step("treemap headers: click charts the ⌀ group average", async () => {
     const selWas = selectedTicker, chartWas = _dockOpen.chart;
     // (a) The index itself is SERVER-computed now (candles.group_index — its rigged construction, 100→120→120
