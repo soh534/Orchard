@@ -176,10 +176,9 @@ def closes_candles(dates, levels, res, start=None, end=None, vols=None):
         d = dates[di]
         if (start and d < start) or (end and d > end):
             continue
-        bars.append({"date": d, "di": di, "o": lvl, "h": lvl, "l": lvl, "c": lvl, "v": None, "vw": lvl})   # o/h/l = level ONLY so the bucketer can group them (it skips null O/H/L/C); nulled below
-    out = bars if res == "1D" else period_candles(bars, res)
+        bars.append({"date": d, "di": di, "o": None, "h": None, "l": None, "c": lvl, "v": None, "vw": None})
+    out = bars if res == "1D" else period_candles(bars, res, closes_only=True)   # THE ONE PERIOD ASSEMBLER, for a closes-only series
     for c in out:
-        c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
         if vols is not None:
             vs = [vols[i] for i in range(c.get("diStart", c["di"]), c["di"] + 1) if vols[i] is not None]
             c["v"] = float(sum(vs)) if vs else None
@@ -504,12 +503,16 @@ class Running:
         return {"o": a["o"], "h": a["h"], "l": a["l"], "c": a["c"], "v": a["vol"], "vw": (a["vwv"] / a["vv"] if a["vv"] > 0 else None)}
 
 
-def period_candles(bars, res):
+def period_candles(bars, res, closes_only=False):
     """THE ONE PERIOD ASSEMBLER (2026-10-02 - the chart and the engine both): daily bars (chronological, each with its date and, from
     the dataset, its index di) -> week or month candles keyed by exchange_time.period, each {key, dateStart, date (its LAST session),
-    diStart, di, o, h, l, c, v, vw} through THE ONE REDUCER."""
+    diStart, di, o, h, l, c, v, vw} through THE ONE REDUCER. `closes_only` (2026-10-06): a series that has its closes alone (a group
+    average, an own-moves path - an open, a high, a low, a VWAP and a volume it does not have are unknown): each candle the last close
+    of its period, everything else None."""
     if not bars:
         return []
+    if closes_only:
+        bars = [dict(b, o=b["c"], h=b["c"], l=b["c"]) for b in bars if b.get("c") is not None]   # the reducer groups complete bars: the close stands in for the grouping alone, blanked below
     spans = {}
     for b in bars:
         k = XT.period(b["date"], res)
@@ -522,6 +525,8 @@ def period_candles(bars, res):
     for c in out:
         sp = spans[c["key"]]
         c["dateStart"], c["date"], c["diStart"], c["di"] = sp[0], sp[1], sp[2], sp[3]
+        if closes_only:
+            c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
     return out
 
 

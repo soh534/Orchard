@@ -2842,29 +2842,39 @@
     log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words alone; an RSI in days is greyed with the engine's reason", note);
   });
 
-  // A STRATEGY'S RUN IS SAID (2026-10-05, after a buy / sell strategy on a group average showed only "no trades here"): the engine's refusal reaches the legend.
-  await step("strategy chip on a group average: the engine refuses it (a strategy trades a security) and the chart's legend says so, naming why; the same strategy on a stock trades and says no refusal", async () => {
+  // A CLUSTER TRADED (2026-10-06, library/basket_strategy.py): a buy / sell strategy on a group average buys its members together at the next open and sells them together.
+  await step("strategy chip on a group average: its members are bought together at the next open and sold together - a trade's % is the members' average open-to-open move, checked by hand from their own candles; a rule reading highs and lows is refused, saying why; on a stock the same strategy trades with no refusal", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" };
+      const mem = ["AAPL", "MSFT", "NVDA"], key = "\u2300rig strategy";
+      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, at = { key: "atr", id: _indSeq++, color: "#b07cff", period: 14 };
       const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
-      chartGroupAvg("rig strategy", ["AAPL", "MSFT", "NVDA"], "suite", { atIdx: dates.length - 600 });
+      const d2 = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [{ chip: at.id, what: "above", obj: { num: 1 }, not: false }] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
+      chartGroupAvg("rig strategy", mem, "suite", { atIdx: dates.length - 600 });
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
-      activeInds.push(mc, d); renderChips(); _stockKey = ""; render();
-      const said = "not drawn: a strategy trades a security";
+      activeInds.push(mc, at, d, d2); renderChips(); _stockKey = ""; render();
       const legend = () => $("priceChart").textContent;   // the price pane's legend: its lines are the pane's SVG text
-      const onGroup = await until(() => { paint(); return selectedTicker === "\u2300rig strategy" && legend().includes(said); }, 30000);
+      const refusedSaid = "not drawn: a cluster's line has its closes alone: atr:14b reads highs, lows or volume";
+      const onGroup = await until(() => { paint(); return selectedTicker === key && legend().includes(refusedSaid) && /[+\-\u2212]\d+\.\d%/.test(legend()) && !legend().includes("a strategy trades a security"); }, 30000);
+      const sp = indSpec(d, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));   // the chart's own address: its averaging included
+      const [r, line] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json())]);
+      if (r.error || line.error) { throw new Error(r.error || line.error); }
+      const R = (r.rects || {})[sp] || [], x = R.find(t => t.why !== "open");
+      const day = {};
+      for (const t of mem) { day[t] = {}; for (const c of (await fetch("/candles?ticker=" + t + "&res=1D").then(y => y.json())).candles) { day[t][c.date] = c; } }
+      const L = line.candles, dec = x ? L[x.a - 1].date : null, ea = x ? L[x.a].date : null, eb = x ? L[x.b].date : null;
+      const traded = x ? mem.filter(t => day[t][dec]) : [];
+      const hand = x ? traded.reduce((v, t) => v + (1 / traded.length) * day[t][eb].o / day[t][ea].o, 0) - 1 : null;
+      const pctOk = !!x && R.length >= 5 && traded.length === 3 && Math.abs(hand * 100 - x.pct) < 1e-6;
       selectedTicker = "AAPL"; _stockKey = ""; render();
-      const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === "AAPL" && !legend().includes(said) && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);   // drawn, not merely not yet refused: the strategy's trades carry their % labels in the pane
-      const sp = indSpec(d, 0, 10), r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json());
-      const trades = ((r.rects || {})[sp] || []).length, refused = !!(((r.meta || {})[sp] || {}).error);
-      ok = onGroup && onStock && trades > 10 && !refused;
-      note = "group average: the legend says '" + said + "...'=" + onGroup + " | AAPL: its trades drawn with no refusal in the legend=" + onStock + ", the server's run " + trades + " trades, refused=" + refused;
+      const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === "AAPL" && !legend().includes("not drawn: a strategy") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
+      ok = onGroup && pctOk && onStock;
+      note = "group average: trades drawn, the rule reading ATR refused saying why, no 'trades a security' refusal=" + onGroup + " | " + R.length + " trades; the first, decided " + dec + ": the members bought at " + ea + "'s open and sold at " + eb + "'s, by hand " + (hand == null ? "-" : (hand * 100).toFixed(4)) + " %, the box " + (x ? x.pct.toFixed(4) : "-") + " %: " + pctOk + " | AAPL: its trades drawn with no refusal=" + onStock;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
-    log(ok, "strategy chip on a group average: the engine's refusal is said in the legend, naming why; on a stock the same strategy trades with no refusal", note);
+    log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % the members' average open-to-open move by hand; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
   });
 
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.

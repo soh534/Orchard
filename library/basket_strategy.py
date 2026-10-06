@@ -1,0 +1,258 @@
+"""A CLUSTER TRADED ON THE ENGINE (2026-10-06): a buy / sell rule (library/rule_strategy.py, unchanged) reads the cluster's line as if it were one security's closes; this
+strategy turns its buy into a buy of every member and its sell into the sale of every member held. The engine fills each member on
+its own candles (simulate.run_many, the matcher).
+
+  THE LINE. The cluster's line as the chart draws it (candles.group_candles - the one definition), served beside the members by
+  LineSource as a series with its closes alone. The rule reads it through the door like any closes: indicators that read closes
+  (indicators.REGISTRY kind "c") and swings on the closes; anything reading highs, lows or volume is refused by name (the line has none).
+  THE ORDERS. The line is known at its close, so its members are bought and sold at the next open (any other execution is refused). A
+  buy is one unit split equally over the members that traded at the decision's session (matcher value orders: each member's share of
+  the unit, its quantity set at its open); a member that did not trade that session is not bought - its share stays cash. A sell sells
+  what the trade bought of every member that traded at the decision's session.
+  A MEMBER THAT STOPS TRADING (2026-10-06: kept at its last close, as the line keeps it): a held member with no session at the
+  sell, or no open at the sell's session, is valued at its last close; nothing sells it, and its shares never join another trade.
+  A TRADE'S RESULT is the members' real fills: worth 1 at the entry (the unit), at its exit the sales plus the stopped members at their
+  last close plus the cash no member took; its path each session the same sum at that session's closes (trade_path).
+
+Run: python basket_strategy.py"""
+import sys
+
+import indicators as I
+import matcher as M
+import rule_strategy as RS
+import rules as RL
+import simulate as S
+import swings as _sw
+import timeline as TL
+import exchange_time as XT
+
+NEXT_OPEN_ONLY = "a cluster's line is known at its close: its members are bought and sold at the next open"
+LINE = "\u2300cluster"                                          # the line's name beside the members in a run's data
+
+
+class LineSource(TL.Source):
+    """The members' data with the cluster's line beside them under the name `line`: its daily rows (date and close; nothing else)."""
+
+    def __init__(self, inner, line, rows):
+        self._in, self.line, self._rows = inner, line, list(rows)
+
+    def daily(self, name):
+        return self._rows if name == self.line else self._in.daily(name)
+
+    def sessions(self, name):
+        return [r["date"] for r in self._rows] if name == self.line else self._in.sessions(name)
+
+    def minutes(self, name, date):
+        return None if name == self.line else self._in.minutes(name, date)
+
+    def horizon(self):
+        return self._in.horizon()
+
+    def closes_only(self, name):
+        return name == self.line or self._in.closes_only(name)
+
+
+def refusal(rule):
+    """Why a rule cannot read a cluster's line (None: it can): everything it reads must be closes alone."""
+    for c in RS._clauses(rule):
+        if RL.family(c["src"]) == "swings":
+            if _sw.parse(I.parse_spec(c["src"])[0])["basis"] != "cl":
+                return "a cluster's line has its closes alone: read the swings on the closes (%s reads highs and lows)" % c["src"]
+            continue
+        for src, _col in RS._value_keys(c):
+            parts = [I._OPERAND.match(p.strip()).group(1) for p in src.split(I.RATIO_SEP)] if I.RATIO_SEP in src else [src]
+            for sp in parts:
+                if (I.REGISTRY.get(I.parse_spec(sp)[0]) or (None, None))[1] != "c":
+                    return "a cluster's line has its closes alone: %s reads highs, lows or volume" % sp
+    return None
+
+
+class Basket(S.Strategy):
+    """The rule over the cluster's line `line`, trading `members` (see the module head)."""
+
+    def __init__(self, line, members, rule, execution, res="1D"):
+        if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
+            raise ValueError(NEXT_OPEN_ONLY)
+        why = refusal(rule)
+        if why:
+            raise ValueError(why)
+        self.inner = RS.Rule(line, rule, execution, res)
+        self.ex = self.inner.ex
+        self.line, self.members = line, list(members)
+
+    def times(self, cal, date):
+        return self.inner.times(cal, date)
+
+    def initial_state(self):
+        self._seen = {}                                    # member -> the fills of its book already taken
+        self._vfills = []                                  # the cluster's own fills, as the rule sees them: entry at 1 (the unit), exit at its value
+        self._vpos = 0.0
+        self._cur = None                                   # the trade under way
+        self.trades = []                                   # every trade: {entry, exit, owned, cash, value, stopped}
+        return self.inner.initial_state()
+
+    def _session_after(self, cal, t):
+        return cal.dates[cal.first_open_after(t)]
+
+    def _take(self, n, f):
+        tr = self._cur
+        if tr is None:
+            return
+        if f["side"] == "BUY":
+            tr["owned"][n] = tr["owned"].get(n, 0.0) + f["qty"]
+            tr["spent"] += f["qty"] * f["price"]
+        else:
+            tr["sold"][n] = tr["sold"].get(n, 0.0) + f["qty"]
+            tr["proceeds"] += f["qty"] * f["price"]
+
+    def _last_close(self, door, n):
+        v = door.candles(n, "1D")
+        return v.last()["c"] if len(v) else None
+
+    def decide(self, door, books, state):
+        cal = door.calendar()
+        now = door.now()
+        today = cal.dates[cal.last_opened(now)]
+        for n in self.members:                             # the members' fills since the last decision
+            fl = books[n].fills
+            k0 = self._seen.get(n, 0)
+            if len(fl) > k0:
+                for f in fl[k0:]:
+                    self._take(n, f)
+                self._seen[n] = len(fl)
+        tr = self._cur
+        if tr is not None and tr["phase"] == "buying":   # the buys' session has closed: the entry happened, or no member took a share
+            if tr["owned"]:
+                tr["cash"] = 1.0 - tr["spent"]
+                tr["phase"] = "held"
+                self._vfills.append({"side": "BUY", "price": 1.0, "qty": 1.0, "session": tr["entry"], "t": cal.open(tr["entry"])})
+                self._vpos = 1.0
+            else:
+                self._cur = tr = None
+        elif tr is not None and tr["phase"] == "selling":   # the sales' session has closed: the stopped members count at their last close
+            stopped = {n: q - tr["sold"].get(n, 0.0) for n, q in tr["owned"].items() if q - tr["sold"].get(n, 0.0) > 1e-15}
+            value = tr["cash"] + tr["proceeds"] + sum(q * self._last_close(door, n) for n, q in stopped.items())
+            self.trades.append({"entry": tr["entry"], "exit": tr["exit"], "owned": dict(tr["owned"]), "cash": tr["cash"], "value": value,
+                                "stopped": sorted(stopped)})
+            self._vfills.append({"side": "SELL", "price": value, "qty": 1.0, "session": tr["exit"], "t": cal.open(tr["exit"])})
+            self._vpos = 0.0
+            self._cur = tr = None
+        vbook = M.Book(self._vpos, 1.0 if self._vpos else None, [], list(self._vfills))
+        d = self.inner.decide(door, vbook, state)
+        place = []
+        for od in d.place:
+            traded = [n for n in self.members if (lambda v: len(v) and v.last()["date"] == today)(door.candles(n, "1D"))]
+            nxt = self._session_after(cal, now)
+            if od.side == "BUY":
+                if traded:
+                    self._cur = {"phase": "buying", "entry": nxt, "exit": None, "owned": {}, "sold": {}, "spent": 0.0, "proceeds": 0.0, "cash": 1.0}
+                    for n in traded:
+                        place.append((n, M.Order("BUY", "MOO", value=1.0 / len(traded), why=od.why)))
+            elif tr is not None:
+                tr["phase"], tr["exit"] = "selling", nxt
+                for n in traded:
+                    q = tr["owned"].get(n, 0.0)
+                    if q > 1e-15:
+                        place.append((n, M.Order("SELL", "MOO", qty=q, why=od.why)))
+        return S.Decision(place=tuple(place), cancel=True, state=d.state)
+
+    def open_trade(self):
+        """The trade still held at the run's end: {entry, owned, cash} - or None."""
+        tr = self._cur
+        if tr is None or tr["phase"] == "buying":
+            return None
+        return {"entry": tr["entry"], "exit": None, "owned": dict(tr["owned"]), "cash": tr["cash"]}
+
+
+def trade_path(trade, closes, sessions):
+    """A trade's value at each session's close (its path): the cash plus every member it bought at its last close by then. `closes` =
+    {member: {date: close}} - a member with no close by a session counts at its last one."""
+    out = []
+    last = {}
+    for d in sessions:
+        v = trade["cash"]
+        for n, q in trade["owned"].items():
+            c = (closes.get(n) or {}).get(d)
+            if c is not None:
+                last[n] = c
+            if n in last:
+                v += q * last[n]
+        out.append(v)
+    return out
+
+
+def run_basket(line, members, rule, source, cal=None, execution=None, res="1D", start=None, end=None, mode="auto"):
+    """The rule over a cluster's line, trading its members: {"result": simulate.ManyResult, "trades": [...], "open": the trade still held or
+    None, "strategy": the Basket (its inner rule's cols and fills: the line's position at each candle)}."""
+    stg = Basket(line, members, rule, execution, res)
+    res_ = S.run_many(stg, members, source, cal, start=start, end=end, mode=mode, unclear=stg.ex.matcher_unclear)
+    return {"result": res_, "trades": list(stg.trades), "open": stg.open_trade(), "strategy": stg}
+
+
+def _selftest():
+    import execution as E
+    fails = []
+
+    def chk(name, cond, note=""):
+        print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  " + str(note)))
+        if not cond:
+            fails.append(name)
+    cal = XT.Calendar.xnys()
+    days = [d for d in cal.dates if d >= "2025-03-03"][:12]
+    line = [100, 100, 100, 104, 108, 103, 99, 101, 106, 107, 102, 98]   # the price crosses SMA(2) up on day 3 and day 7, down on day 5 and day 10
+    opens = {"A": [10, 10, 10, 10, 10, 10, 11, 11, 12, 12, 12, 12.6], "B": [20, 20, 20, 20, 20, 20, 19, 19, 19, 19, 19, 19], "C": [50, 50, 50, 50, 50, 52, 55, 58, 60, 64, 0, 0]}
+    closes = {"A": [10, 10, 10, 10, 10, 10.5, 11, 11.5, 12, 12.2, 12.4, 12.6], "B": [20, 20, 20, 20, 20, 19.5, 19, 19, 19, 19, 19, 19], "C": [50, 50, 50, 50, 51, 54, 57, 59, 62, 66, 0, 0]}
+    gone = {"B": {days[7]}, "C": {days[10], days[11]}}   # B does not trade on day 7 (the second buy's decision); C stops after day 9
+    daily = {}
+    for n in ("A", "B", "C"):
+        rows = []
+        for k, d in enumerate(days):
+            if d in gone.get(n, ()):
+                continue
+            o, c = opens[n][k], closes[n][k]
+            rows.append({"date": d, "o": o, "h": max(o, c) + 0.5, "l": min(o, c) - 0.5, "c": c, "v": 1000, "vw": c})
+        daily[n] = rows
+    L = "⌀test"
+    daily[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
+    src = TL.TapeSource(daily, closes_only=(L,))
+    rule = {"buy": [{"when": {"src": "sma:2b", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2b", "what": "price_cross_down"}}]}
+    NN = E.Execution("next_open", "next_open")
+    out = run_basket(L, ["A", "B", "C"], rule, src, cal, NN, start=days[0], end=days[-1])
+    tr = out["trades"]
+    got = [(t["entry"], t["exit"], round(t["value"] - 1, 10), t["stopped"]) for t in tr]
+    want = [(days[4], days[6], round((1.1 + 0.95 + 1.1) / 3 - 1, 10), []), (days[8], days[11], round(0.5 * 1.05 + 0.5 * 66 / 60 - 1, 10), ["C"])]
+    chk("by hand: the line's cross up on day 3 buys A, B and C at day 4's open, a third of the unit each; the cross down on day 5 sells them at day 6's open: (11/10 + 19/20 + 55/50) / 3 - 1 = +5 %",
+        got[:1] == want[:1], got)
+    chk("...the cross up on day 7 buys only the members that traded that day (B did not: its third stays out, the unit split over A and C); the cross down on day 10 sells A at day 11's open, C stopped trading after day 9 and counts at its last close 66: 0.5 x 12.6/12 + 0.5 x 66/60 - 1 = +7.5 %",
+        got[1:] == want[1:] and set(tr[1]["owned"]) == {"A", "C"} and abs(tr[1]["cash"]) < 1e-12, (got, tr[1:]))
+    fa = [(f["session"], f["side"], f["price"], round(f["qty"], 12)) for f in out["result"].fills.get("A", [])]
+    chk("the members' own fills: A bought a third of the unit at 10 (1/30 share) and sold it at 11, then half the unit at 12 (1/24) sold at 12.6",
+        fa == [(days[4], "BUY", 10, round(1 / 30, 12)), (days[6], "SELL", 11, round(1 / 30, 12)), (days[8], "BUY", 12, round(1 / 24, 12)), (days[11], "SELL", 12.6, round(1 / 24, 12))], fa)
+    sessions = days[8:12]
+    path = trade_path(tr[1], {n: {r["date"]: r["c"] for r in daily[n]} for n in ("A", "C")}, sessions)
+    chk("a trade's path: its value at each close - A's and C's shares at their closes, C held at 66 once it stops",
+        [round(v, 10) for v in path] == [round(0.5 * a / 12 + 0.5 * c / 60, 10) for a, c in ((12, 62), (12.2, 66), (12.4, 66), (12.6, 66))], path)
+    door = TL.Door(TL.Clock(cal.close(days[-1])), src, cal)
+    wk = list(door.candles(L, "1W"))
+    chk("the line's weeks are its closes alone: each week the last close, no open, high or low (the third week, two sessions in, has not closed)",
+        [(c["date"], c["c"], c["o"], c["h"]) for c in wk] == [(days[4], 108.0, None, None), (days[9], 107.0, None, None)], wk)
+    bad = []
+    for rr, ex in ((rule, E.Execution("resting", "resting")),
+                   ({"buy": [{"when": {"src": "swings:10b", "what": "upturn"}}], "sell": rule["sell"]}, NN),
+                   ({"buy": [{"while": [{"src": "atr:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
+                   ({"buy": [{"while": [{"src": "sma:5b~/~adx:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN)):
+        try:
+            Basket(L, ["A"], rr, ex)
+            bad.append(None)
+        except ValueError as e:
+            bad.append(str(e))
+    chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side",
+        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "atr:14b" in bad[2] and bad[3] and "adx:14b" in bad[3], bad)
+    sw_ok = Basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10b", "what": "downturn"}}]}, NN)
+    chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9b", "what": "above_signal"}, {"src": "rsi:14b", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
+    print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
+    return not fails
+
+
+if __name__ == "__main__":
+    sys.exit(0 if _selftest() else 1)
