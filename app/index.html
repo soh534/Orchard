@@ -109,6 +109,13 @@
   .dtab { display: flex; align-items: center; gap: 6px; padding: 2px 9px; font-size: 11px; color: #9aa3ad; cursor: grab; border-right: 1px solid #262b33; user-select: none; white-space: nowrap; }
   .dtab.act { color: #e6e6e6; background: #15181d; box-shadow: inset 0 -2px 0 #22d3ee; }
   .dtab .dx { opacity: .5; font-size: 12px; line-height: 1; cursor: pointer; }
+  /* FOLDED PANES (a laptop: the treemap and the chart stacked left the pictures no height): the fold on a pane's
+     tab bar hides its controls - the treemap keeps its time controls, the clustering its cursor, the chart its first row */
+  .dfold { margin-left: auto; display: flex; align-items: center; padding: 0 9px; font-size: 11px; color: #6b7480; cursor: pointer; user-select: none; }
+  .dfold:hover { color: #e6e6e6; }
+  #mappane.fold #mapBar > .grp:not(.transport):not(.foldkeep) { display: none; }
+  #comovepane.fold #cmBar > .grp:not(#cmCursorGrp) { display: none; }
+  #stockpane.fold #stockHead > .hrow ~ .hrow { display: none; }
   .dtab .dx:hover { opacity: 1; color: #f0455a; }
   .dbody { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; overflow: hidden; display: flex; }
   .dbody > * { flex: 1 1 auto; min-width: 0; min-height: 0; width: 100%; height: 100%; }
@@ -154,7 +161,7 @@
   #stockHead .chip.off { opacity: .38; }   /* hidden indicator: chip stays (click to unhide), its drawings are off the panes */
   #stockHead .cx { cursor: pointer; opacity: .7; }
   #stockHead .x { margin-left: auto; cursor: pointer; }
-  #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  #stockBody { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }   /* the panes keep a readable height (2026-10-07): when they outgrow a short chart the body scrolls */
   #secStack { display: none; flex: 1 1 auto; min-height: 0; overflow-y: auto; }   /* SECTOR ROTATION stack: SPY + 11 sector ETFs, price+volume each, scrollable */
   .secpane { border-bottom: 1px solid #262c35; }
   .sechdr { font-size: 11px; color: #9aa3ad; padding: 3px 6px 1px; }
@@ -163,10 +170,10 @@
   .secvol { width: 100%; height: 38px; display: block; }
   .secgrip { height: 5px; cursor: ns-resize; }
   .secgrip:hover { background: #2a3140; }
-  #qqqChart, #spyChart { flex: 1.5 1 0; min-height: 0; width: 100%; display: none; }   /* the index companion pane above the price chart (the QQQ checkbox) */
-  #priceChart { flex: 4 1 0; min-height: 0; width: 100%; display: block; }
+  #qqqChart, #spyChart { flex: 1.5 1 0; min-height: 110px; width: 100%; display: none; }   /* the index companion pane above the price chart (the QQQ checkbox) */
+  #priceChart { flex: 4 1 0; min-height: 160px; width: 100%; display: block; }
   #volChart { flex: 1 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
-  .subpane { flex: 2 1 0; min-height: 0; width: 100%; display: block; border-top: 1px solid #20242b; }
+  .subpane { flex: 2 1 0; min-height: 110px; width: 100%; display: block; border-top: 1px solid #20242b; }
   .hsplit { flex: 0 0 5px; height: 5px; cursor: row-resize; background: #1b1f25; }
   #stockPeriod, #stockStep { font-size: 11px; color: #9aa3ad; display: inline-flex; gap: 2px; align-items: center; }
   #stockPeriod button, #stockStep button, #yLockBtn, #barLockBtn, #sectorsBtn { background: #1b1f25; color: #9aa3ad; border: 1px solid #2a3038; border-radius: 3px; padding: 1px 5px; font-size: 11px; cursor: pointer; }
@@ -242,7 +249,7 @@
     <input id="slider" type="range" min="0" value="0">
     <span id="date">—</span>
   </div>
-  <div class="grp">
+  <div class="grp foldkeep">
     <label>step</label>
     <select id="step">
       <option value="1" selected>1 day</option>
@@ -4290,6 +4297,7 @@ function saveView() {
   for (const id of VIEW_IDS) { const el = $(id); if (!el) { continue; } v[id] = el.type === "checkbox" ? el.checked : el.value; }
   v._stripMerge = _stripMerge; v.activeInds = activeInds; v.selectedTicker = selectedTicker; v.signalIndId = signalIndId; v._sigStock = _sigStock; v.signalExec = signalExec; v.signalSide = signalSide; v.panelOpen = panelOpen; v._ledCap = _ledCap; v.vpGutW = vpGutW; v.yLock = yLock; v.barLock = barLock; v._dockOpen = _dockOpen; v._dockSizes = _dockSizes; v._impactInv = _impactInv; v._impactLog = _impactLog; v.sectorsMode = sectorsMode; v._secH = _secH;
   v.hdrCompact = document.body.classList.contains("hdrc");     // compact header survives the refresh
+  v._paneFold = _paneFold;                                     // and each pane's fold
   v.cmAtEnd = +$("cmSlider").value >= cursorRange("pane").hi;   // the co-move pane's cursor follows new sessions when it was parked at its legal edge
   v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
   v.sliderAtEnd = +$("slider").value >= cursorRange("map").hi;   // was the treemap cursor on its legal edge? -> follow new sessions on reload
@@ -4361,6 +4369,7 @@ function loadView() {
   if (typeof v._impactInv === "boolean") { _impactInv = v._impactInv; }
   if (typeof v._stripMerge === "boolean") { _stripMerge = v._stripMerge; }
   if (typeof v._impactLog === "boolean") { _impactLog = v._impactLog; }
+  if (v._paneFold && typeof v._paneFold === "object") { for (const pid in FOLDS) { _paneFold[pid] = v._paneFold[pid] === true; } applyFolds(); }
   if (v.hdrCompact === true) { document.body.classList.add("hdrc"); $("hdrClps").textContent = "⌄"; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
   if (typeof v.sectorsMode === "boolean") { sectorsMode = v.sectorsMode; $("sectorsBtn").classList.toggle("on", sectorsMode); }
   if (v._secH && typeof v._secH === "object") { _secH = v._secH; }
@@ -5081,6 +5090,9 @@ const DOCK_PANELS = { map: { title: "Treemap", empty: "" }, comove: { title: "Cl
                       fund: { title: "Fundamentals", empty: "click a stock, then Fund — quarterly net-income anatomy" } };
 const DOCK_EL = { map: () => $("mappane"), comove: () => $("comovepane"), chart: () => $("stockpane"), strategy: () => $("side"), rank: () => $("rankpane"), events: () => $("eventspane"), portfolio: () => $("portpane"), books: () => $("bookspane"), fund: () => $("fundpane") };   // map/comove park their whole PANE (control strip + svg travel together)
 let _dockOpen = { map: true, comove: false, chart: false, rank: false, events: false, portfolio: false, books: false, fund: false };     // presence of the dockable panels (strategy presence = showSide); persisted
+const FOLDS = { map: "mappane", comove: "comovepane", chart: "stockpane" };   // the panes whose controls fold (2026-10-07)
+let _paneFold = { map: false, comove: false, chart: false };
+function applyFolds() { for (const pid in FOLDS) { const el = $(FOLDS[pid]); if (el) { el.classList.toggle("fold", !!_paneFold[pid]); } } }
 let _dockFocusPanel = null;                        // which left-stack tab to activate on the next rebuild (set when a dock button opens a panel)
 let _dockActiveRight = null;                       // last user-chosen RIGHT-stack tab: a dock rebuild mid-scrub (strategy presence / fetch-state flips the key) must not snap the stack back to its first tab ("suddenly I'm on List")
 let _dockActiveLeft = null;                        // same memory for the LEFT stack (Treemap): a rebuild mid-scrub must not snap the stack back (Graph/chart -> rebuild — without this the stack snapped back to Treemap and the graph vanished mid-use
@@ -5142,6 +5154,7 @@ function renderDock() {
   for (const id in DOCK_EL) { const el = DOCK_EL[id](); if (el) { $("dockPark").appendChild(el); } }   // park every panel, then re-home the live ones (moving preserves their state + handlers)
   const dock = $("dock"); dock.innerHTML = "";
   dock.appendChild(dockNode(dockLayout));
+  applyFolds();
   for (const [el, t, l] of scrolled) { el.scrollTop = t; el.scrollLeft = l; }
 }
 function dockNode(node) {
@@ -5170,6 +5183,14 @@ function dockStack(node) {
     x.addEventListener("mousedown", e => { e.stopPropagation(); closePanel(pid); });
     tab.appendChild(x); tabs.appendChild(tab);
   });
+  const fpid = node.panels[node.active];
+  if (fpid && FOLDS[fpid]) {                          // the fold: this pane's controls behind one click, the picture gets the height
+    const f = document.createElement("span"); f.className = "dfold"; f.dataset.p = fpid;
+    const word = () => { f.textContent = _paneFold[fpid] ? "\u2304 controls" : "\u2303"; f.title = _paneFold[fpid] ? "show this pane's controls" : "fold this pane's controls - the picture gets the height (the treemap keeps its time controls, the chart its first row)"; };
+    word();
+    f.addEventListener("click", () => { _paneFold[fpid] = !_paneFold[fpid]; applyFolds(); word(); _stockKey = ""; render(); queueSave(); });
+    tabs.appendChild(f);
+  }
   stack.appendChild(tabs);
   const body = document.createElement("div"); body.className = "dbody";
   const pid = node.panels[node.active];
