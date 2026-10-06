@@ -261,18 +261,18 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
     return {"cols": {k: v for k, v in out_cols.items() if v is not None}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
-def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, run_res=None):
+def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, run_res=None, cl=None, whole=False):
     """THE STRATEGY CHIP'S RUN on the chart's candles (2026-10-03, library/rule_strategy.py), as of the visible end - drawn as a swing
     strategy's is: the position at each close, a mark per fill, the trades."""
     import json as _json
     import rule_strategy as RS
     cal = cal or XT.Calendar.xnys()
     got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, eres, since, end: RS.run_rule(ticker, rule, src, cal_, execution=ex, res=eres, start=since, end=end, since=since),
-                cands, res, i1, source, cal, run_res)
+                cands, res, i1, source, cal, run_res, whole)
     if got is None:
         return _empty({"engine": True, "rule": True})
     runs, eres, nmin, hi = got
-    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex)
+    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=bool(run_res) and _engine_res(run_res) != eres)
     halted = [r["result"].halted for r in runs if r["result"].halted]
     meta = {"engine": True, "rule": True, "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
             "trades": sum(1 for x in rects if x["why"] != "open"), "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted]}

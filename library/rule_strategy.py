@@ -36,6 +36,7 @@ import execution as E
 import indicators as I
 import matcher as M
 import rules as RL
+import candles as _cnd
 import simulate as S
 import stepwise as SW
 import swings as _sw
@@ -181,6 +182,45 @@ class ValueWords:
         return v.get(self.col) if isinstance(v, dict) else v
 
 
+def _sourced(spec):
+    """An indicator on another source (another ticker, a set candle size - the ~s tag, indicators.split_source)."""
+    return I.split_source(spec)[0] != spec
+
+
+class Sourced:
+    """AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06: the market filter): its
+    own reader (SwingWords / ValueWords on the base spec) fed that source's candles - another ticker's, at a set candle size or the
+    rule's - through the door, each once it is complete by the end of the rule's candle (candles.candle_end: a week at its last
+    session's close, never inside the week): the one rule the chart draws by (candles.known_index), so the rule reads what the chart
+    shows at that candle. The source's own close rides along: "the price" of a price line on SPY is SPY's."""
+
+    def __init__(self, spec, col=None, rule_res="1D"):
+        base, tk, sres = I.split_source(spec)
+        self.tk, self.sres = tk, sres or rule_res
+        if self.sres not in CS.PERIODS:
+            raise ValueError("a rule reads another source at a session or longer: %r" % spec)
+        self.swing = RL.family(base) == "swings"
+        self.m = SwingWords(base) if self.swing else ValueWords(base, col)
+        self.n, self.value, self.close, self.side, self.ev = 0, None, None, None, {}
+
+    def advance(self, door, name, t_end):
+        """Feed the source's candles complete by `t_end` (the rule candle's end); the swing events they made are that candle's."""
+        cal = door.calendar()
+        v = door.candles(self.tk or name, self.sres)
+        self.ev = {}
+        while self.n < len(v):
+            c = v[self.n]
+            if _cnd.candle_end(c, self.sres, cal) > t_end:
+                break
+            self.n += 1
+            self.close = c.get("c")
+            if self.swing:
+                self.ev.update(self.m.step(c))
+                self.side = self.m.side
+            else:
+                self.value = self.m.step(c)
+
+
 def _value_keys(c):
     """The values a clause reads: [(spec, column)] - MACD's line and signal, any other indicator's one (a swings indicator's state is its
     structure's, SwingWords.side)."""
@@ -213,10 +253,14 @@ def vocabulary(spec):
     if v is None:
         return None
     try:
-        if v["family"] == "swings":
-            SwingWords(spec)
-        for s_, col in _value_keys({"src": spec}):
-            ValueWords(s_, col)
+        if _sourced(spec):
+            for s_, col in (_value_keys({"src": spec}) or [(spec, None)]):
+                Sourced(s_, col)
+        else:
+            if v["family"] == "swings":
+                SwingWords(spec)
+            for s_, col in _value_keys({"src": spec}):
+                ValueWords(s_, col)
     except ValueError as e:
         return {"refused": str(e)}
     return v
@@ -228,10 +272,13 @@ def facts(rule):
     line). Every source it names is read here, so a bad one fails now."""
     RL.check(rule)
     swing, value = _sources(rule)
-    ws = [SwingWords(s) for s in swing]
+    ws = [SwingWords(s) for s in swing if not _sourced(s)]
+    for s in swing:
+        if _sourced(s):
+            Sourced(s)
     for s, col in value:
-        ValueWords(s, col)
-    rests = lambda part: all(ln.get("when") is not None and RL.family(ln["when"]["src"]) == "swings" for ln in rule[part])
+        Sourced(s, col) if _sourced(s) else ValueWords(s, col)
+    rests = lambda part: all(ln.get("when") is not None and RL.family(ln["when"]["src"]) == "swings" and not _sourced(ln["when"]["src"]) for ln in rule[part])   # a swing event on another source has no level in this name's prices
     return (any(w.closes for w in ws), rests("buy"), rests("sell"))
 
 
@@ -253,8 +300,12 @@ class Rule(CS.CandleStrategy):
 
     def initial_state(self):
         self._begin()
-        self._sw = {s: SwingWords(s) for s in self.swing_src}
-        self._val = {k: ValueWords(*k) for k in self.value_src}
+        self._sw = {s: SwingWords(s) for s in self.swing_src if not _sourced(s)}
+        self._val = {k: ValueWords(*k) for k in self.value_src if not _sourced(k[0])}
+        self._ext = {(s, None): Sourced(s, None, self.res) for s in self.swing_src if _sourced(s)}
+        self._ext.update({k: Sourced(k[0], k[1], self.res) for k in self.value_src if _sourced(k[0])})
+        self._phist = {k[0]: [] for k in self._ext}                 # each source's own close at the last three closes, likewise
+        self._door = None
         self._hist = {k: [] for k in self.value_src}                # each value at the last three closes, the newest last
         self._chist = []                                            # the closes, likewise
         self._shist = {s: [] for s in self.swing_src}               # each swings indicator's state, likewise
@@ -277,22 +328,35 @@ class Rule(CS.CandleStrategy):
             h = self._hist[k]
             h.append(v.step(c))
             del h[:-3]
+        closes = {}
+        for k, x in self._ext.items():                              # an indicator on another source: what it completed by this candle's end
+            x.advance(self._door, self.name, c["t_end"])
+            closes[k[0]] = x.close
+            h = self._shist[k[0]] if x.swing else self._hist[k]
+            h.append(x.side if x.swing else x.value)
+            del h[:-3]
+            if x.swing:
+                ev[k[0]] = dict(x.ev)
+        for s_, cl_ in closes.items():
+            h = self._phist[s_]
+            h.append(cl_)
+            del h[:-3]
         self._chist.append(c.get("c"))
         del self._chist[:-3]
         self._ev = ev
         return {"i": self._i, "date": c.get("date"), "t": c.get("t"), "t_end": c.get("t_end"), "t_close": c.get("t_close", c.get("t_end"))}
 
     def _words(self):
-        return (self._sw, self._val, self._hist, self._chist, self._shist, self._ev, self._i)
+        return (self._sw, self._val, self._ext, self._hist, self._chist, self._phist, self._shist, self._ev, self._i)
 
     def _set_words(self, w):
-        self._sw, self._val, self._hist, self._chist, self._shist, self._ev, self._i = w
+        self._sw, self._val, self._ext, self._hist, self._chist, self._phist, self._shist, self._ev, self._i = w
 
     def _at(self, x, back):
         """A value `back` closes before the last (0 = the last): a number is itself, "price" the close, (spec, column) the indicator's."""
         if _num(x):
             return x
-        h = self._chist if x == "price" else self._hist[x]
+        h = self._chist if x == "price" else self._phist[x[1]] if x[0] == "price@" else self._hist[x]
         return h[-1 - back] if len(h) > back else None
 
     def _says(self, c, t):
@@ -309,7 +373,8 @@ class Rule(CS.CandleStrategy):
                     "above_signal": ("gt", L, G), "below_signal": ("lt", L, G), "above_zero": ("gt", L, 0.0), "below_zero": ("lt", L, 0.0)}[w]
         elif f == "price_line":
             X = (c["src"], None)
-            form = {"price_cross_up": ("xup", "price", X), "price_cross_down": ("xdn", "price", X), "price_above": ("gt", "price", X), "price_below": ("lt", "price", X)}[w]
+            P = ("price@", c["src"]) if _sourced(c["src"]) else "price"     # a line on another source is compared with that source's own price
+            form = {"price_cross_up": ("xup", P, X), "price_cross_down": ("xdn", P, X), "price_above": ("gt", P, X), "price_below": ("lt", P, X)}[w]
         else:
             V = (c["src"], None)
             n = (c.get("obj") or {}).get("num")
@@ -387,6 +452,7 @@ class Rule(CS.CandleStrategy):
     # ---- the decision
     def decide(self, door, book, state):
         self._open(door)
+        self._door = door                                           # the run's door: an indicator on another source reads through it
         st = dict(state)
         fills = book.fills[st["nf"]:]
         st["nf"] = len(book.fills)
@@ -662,6 +728,21 @@ def _selftest():
     chk("the editor's words are what the engine reads: MACD, a price line, a level and swings speak their family's words; periods in days, an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
         [vs[k]["family"] for k in ("macd:3,6,3b", "sma:20b", "rsi:14b", "swings:10b")] == ["macd", "price_line", "level", "swings"]
         and "not days" in vs["rsi:14d"]["refused"] and "auto k" in vs["swings:0b"]["refused"] and "benchmark" in vs["beta:63b"]["refused"] and vs["boll:20,2b"] is None, vs)
+    # AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06): S's weekly line read on T's daily candles - never inside S's week
+    wd = [d for d in cal.dates if "2025-03-03" <= d <= "2025-04-04"]                  # five whole weeks, Mon .. Fri
+    s_close = {0: 10.0, 1: 12.0, 2: 11.0, 3: 13.0, 4: 13.0}
+    wk_of = {d: k // 5 for k, d in enumerate(wd)}
+    tape2 = {"T": [{"date": d, "o": 50.0, "h": 50.0, "l": 50.0, "c": 50.0, "v": 1000, "vw": 50.0} for d in wd],
+             "S": [{"date": d, "o": s_close[wk_of[d]], "h": s_close[wk_of[d]], "l": s_close[wk_of[d]], "c": s_close[wk_of[d]], "v": 1000, "vw": s_close[wk_of[d]]} for d in wd]}
+    src2 = TL.TapeSource(tape2, {(n, d): [{"t": cal.open(d), "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": 1000, "vw": r["c"]}] for n in tape2 for d, r in ((r["date"], r) for r in tape2[n])})
+    rs = {"buy": [{"while": [W("sma:2b~sS/1W", "price_above")]}], "sell": [{"while": [W("sma:2b~sS/1W", "price_below")]}]}
+    r2 = run_rule("T", rs, src2, cal, execution=E.Execution("next_open", "next_open"), start=wd[0], end=wd[-1])[0]
+    got2 = [(wd[b], a) for b, a, px, _w in r2["fills"]]
+    chk("A RULE READS ANOTHER SOURCE ONLY WHERE IT IS COMPLETE: S's weekly close against its 2-week SMA (week 2: 12 > 11, week 3: 11 < 11.5, week 4: 13 > 12) read on T's days - bought at the open after week 2's last close, sold after week 3's, bought again after week 4's; never inside a week, though S's days in week 2 already read 12 from Monday",
+        got2 == [(wd[10], "in"), (wd[15], "out"), (wd[20], "in")], got2)
+    vs_ = vocabulary("swingsclwig20:2b~sSPY/1W")
+    chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source",
+        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"], vs_)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

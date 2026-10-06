@@ -1624,7 +1624,7 @@ function ruleVocab(spec) {
 }
 function ruleOld(d) { return !!d.rule && ["buy", "sell"].some(k => (d.rule[k] || []).some(ln => "on" in ln || "if" in ln)); }   // written before the vocabulary: not converted (no scaffolding) - remove it and add it again
 function ruleChips(a, b) {                           // the indicators on the chart as a rule reads them: {x, spec, why} - why = the chart's reason it cannot be chosen (the engine's own come with its words)
-  return activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : (x.on || x.sres) ? "it reads another ticker or candle size: rules for that come next" : spec ? null : "not finished" }; });
+  return activeInds.filter(x => x.key !== "rule").map(x => { const spec = indSpec(x, a, b); return { x, spec, why: x.key === "hull" ? "its length follows the view" : spec ? null : "not finished" }; });   // an indicator on another source reads there, as known at each of the rule's closes (2026-10-06)
 }
 function ruleFamily(id) { const x = activeInds.find(y => y.id === id), v = x ? ruleVocab(indSpec(x, 0, 10)) : null; return v && v.family ? v.family : null; }
 function ruleExecSuffix(d) {                         // THE CHIP'S EXECUTION (2026-10-03): "" for a chip made before chips stated one (the server says to add it again), null while the entry or the exits are not chosen
@@ -1692,7 +1692,8 @@ function ruleWords(c, part) {                        // one clause in words: its
   const w = v && v[part] ? v[part].find(e => e[0] === c.what) : null;
   const t = w ? w[1] : v === undefined ? "..." : "(choose)";
   const ob = !c.obj ? "" : " " + (c.obj.num == null ? "(a number)" : c.obj.num);
-  return (/\bit\b/.test(t) ? t.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t) + ob;
+  const t2 = x && x.on ? t.replace("the price", x.on + "'s price") : t;   // a line on another ticker is compared with that ticker's own price
+  return (/\bit\b/.test(t2) ? t2.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t2) + ob;
 }
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
   const R = d.rule; if (!R) { return "(no rule)"; }
@@ -3464,7 +3465,7 @@ function renderChips() {
 }
 function addType() { return $("stratType").value || $("indType").value; }   // THE CHOSEN TYPE (2026-09-26): the strategy pick when there is one, else the indicator pick - one source for the rows, the add and the chips
 const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as a strategy chip, added from the strategy dropdown
-const SRC_NOT = ["ratio", "deriv", "sweff", "rule"];   // what reads other chips has no source of its own (the buy / sell rules: theirs comes with rules reading another ticker); a swing strategy has: on QQQ / SPY, at a set candle size (2026-10-06)
+const SRC_NOT = ["ratio", "deriv", "sweff"];   // what reads other chips has no source of its own; a strategy has (2026-10-06): on QQQ / SPY, at a set candle size - the buy / sell rules too, each word reading its own indicator's source
 function srcCtl() {
   const on = !SRC_NOT.includes(addType());
   for (const id of ["indOnLbl", "indOn", "indSresLbl", "indSres"]) { $(id).style.display = on ? "" : "none"; }
