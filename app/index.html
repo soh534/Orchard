@@ -3289,7 +3289,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   for (const d of activeInds) {
     if (d.hide) { continue; }
     if (d.key === "trades" && d.auto && panelOpen) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (STRATEGIES[$("strategy").value] || {}).label || $("strategy").value), col: d.color }); }
-    else if (d.key === "swbreak" || d.key === "swturn" || d.key === "rule") { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color }); }
+    else if ((d.key === "swbreak" || d.key === "swturn" || d.key === "rule") && !d.on) { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color }); }   // a strategy on QQQ / SPY draws its trades on that pane
   }
   if (trs.length || rowsOf.length) {
     priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge; priceOpts.tradeRows = rowsOf;
@@ -3464,7 +3464,7 @@ function renderChips() {
 }
 function addType() { return $("stratType").value || $("indType").value; }   // THE CHOSEN TYPE (2026-09-26): the strategy pick when there is one, else the indicator pick - one source for the rows, the add and the chips
 const STRATEGY_KEYS = ["swturn", "swbreak", "rule"];   // what trades: drawn as a strategy chip, added from the strategy dropdown
-const SRC_NOT = ["ratio", "deriv", "sweff"].concat(STRATEGY_KEYS);   // what reads its chips or trades the chart's own series: no source of its own
+const SRC_NOT = ["ratio", "deriv", "sweff", "rule"];   // what reads other chips has no source of its own (the buy / sell rules: theirs comes with rules reading another ticker); a swing strategy has: on QQQ / SPY, at a set candle size (2026-10-06)
 function srcCtl() {
   const on = !SRC_NOT.includes(addType());
   for (const id of ["indOnLbl", "indOn", "indSresLbl", "indSres"]) { $(id).style.display = on ? "" : "none"; }
@@ -3506,7 +3506,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "deriv") { const v = $("indSource").value; d.src = v === "price" ? "price" : +v; }
   else if (key === "rspec") { d.bench = $("indPreset").value || "rsec"; }   // the spectrum's horizons are a fixed ladder — its one choice is the opponent
   else if (key === "sweff") { /* its two inputs were read above: the swings chip and the pivots back */ }
-  else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [] }] } : { buy: [], sell: [] }; d.exec = {}; _ruleEdId = d.id; }
+  else if (key === "rule") { const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres); d.rule = sw0 ? { buy: [{ when: { chip: sw0.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw0.id, what: "downturn", obj: null }, while: [] }] } : { buy: [], sell: [] }; d.exec = {}; _ruleEdId = d.id; }
   else if (key === "ratio") { const pick = v => v === "price" ? "price" : +v; d.a = pick($("indRatA").value); d.b = pick($("indRatB").value); }
   else if (key === "wiggle") { /* the lifetime median takes no parameter */ }
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
@@ -3552,8 +3552,9 @@ $("indAdd").addEventListener("click", async () => {
     if (key === "swturn" && $("indMemo").checked) { d.memo = true; }
     if ($("indAlb").checked) { d.alb = true; }
     if ($("indSm").checked && !d.autoK) { const sk = +$("indSmK").value, se = $("indSmE").checked, sr = $("indSmR").checked && !!d.reenter; if (se || sr) { d.small = { k: sk > 0 ? Math.round(sk * 100) / 100 : 1, e: se, r: sr }; } }   // THE SMALL SWING: its size and which of its two rules are on; a small swing with no rule changes no trade and is not recorded   // RE-ENTRY: after a stop-out, a resting entry at the stop-out price until the next turn
-    if (!activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && (x.win || null) === (d.win || null) && x.period === d.period)) { const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period, input: d.input }; if (d.win) { sd.win = d.win; } if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } activeInds.push(sd); }
-    if (d.small && !activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && x.period === d.small.k)) { const ss = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.small.k, input: d.input }; if (d.unit) { ss.unit = d.unit; } activeInds.push(ss); }   // the reader brings the small swings chip too: both zigzags on the chart
+    const sameSrc = x => (x.on || null) === (d.on || null) && (x.sres || null) === (d.sres || null);   // the swings it reads live where it lives (2026-10-06): on its ticker, at its candles
+    if (!activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && (x.win || null) === (d.win || null) && x.period === d.period && sameSrc(x))) { const sd = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.period, input: d.input }; if (d.win) { sd.win = d.win; } if (d.unit) { sd.unit = d.unit; } if (d.autoK) { sd.autoK = true; } if (d.on) { sd.on = d.on; } if (d.sres) { sd.sres = d.sres; } activeInds.push(sd); }
+    if (d.small && !activeInds.some(x => x.key === "swings" && x.input === d.input && (x.unit || "pct") === (d.unit || "pct") && x.period === d.small.k && sameSrc(x))) { const ss = { key: "swings", id: _indSeq++, color: pickIndColor(), period: d.small.k, input: d.input }; if (d.unit) { ss.unit = d.unit; } if (d.on) { ss.on = d.on; } if (d.sres) { ss.sres = d.sres; } activeInds.push(ss); }   // the reader brings the small swings chip too: both zigzags on the chart
   }
   activeInds.push(d); renderChips(); _stockKey = ""; render();
   if (key === "rule") { ruleEdRender(); }
