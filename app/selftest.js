@@ -4173,6 +4173,37 @@
   // report: the header ate a third of the screen). Asserts in the unit the user sees — dock pixels
   // gained — not on class names alone; and the flag must reach the save payload (the fund lesson:
   // a persisted key that doesn't round-trip silently undoes itself on every refresh).
+  await step("folded panes: the fold on the Chart tab hides the chart's second control row (its first stays) and the chart's panes gain the height; on the Treemap tab the time controls alone stay and the map gains; both persist; in a short chart QQQ's pane keeps a readable height (110 px), the body scrolling", async () => {
+    const dockWas = { ..._dockOpen }, tkWas = selectedTicker, foldWas = { ..._paneFold }, qqqWas = $("showNdq").checked, sizesWas = _dockSizes.mapChart.slice();
+    let ok = false, note = "";
+    try {
+      _dockOpen.map = true; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      for (const k in _paneFold) { _paneFold[k] = false; }
+      $("showNdq").checked = false; $("showNdq").dispatchEvent(new Event("change"));
+      _stockKey = ""; render();
+      await until(() => { paint(); return !!document.querySelector('.dfold[data-p="chart"]') && $("priceChart").getBoundingClientRect().height > 50; }, 20000);
+      const row2 = $("stockHead").querySelectorAll(".hrow")[1];
+      const h0 = $("stockBody").getBoundingClientRect().height, m0 = $("map").getBoundingClientRect().height, shown0 = row2.offsetParent != null && $("sizeMetric").offsetParent != null;
+      document.querySelector('.dfold[data-p="chart"]').click(); paint();
+      const chartFolded = row2.offsetParent == null && $("stockTk").offsetParent != null && $("stockPeriod").offsetParent != null;
+      const h1 = $("stockBody").getBoundingClientRect().height;   // the chart's panes get the room (each pane's share of it is its own)
+      document.querySelector('.dfold[data-p="map"]').click(); paint();
+      const mapFolded = $("slider").offsetParent != null && $("step").offsetParent != null && $("sizeMetric").offsetParent == null && $("legend").offsetParent == null;
+      const m1 = $("map").getBoundingClientRect().height;
+      await new Promise(r => setTimeout(r, 700));                  // let queueSave's 500ms debounce flush
+      let saved = null; try { saved = JSON.parse(localStorage.getItem(VIEWKEY))._paneFold; } catch (e) {}
+      _dockSizes.mapChart = [0.8, 0.2]; _dockKey = "";             // a short chart
+      $("showNdq").checked = true; $("showNdq").dispatchEvent(new Event("change"));
+      _stockKey = ""; render();
+      await until(() => { paint(); return $("qqqChart").style.display !== "none"; }, 20000);
+      const qh = $("qqqChart").getBoundingClientRect().height, ph = $("priceChart").getBoundingClientRect().height;
+      ok = shown0 && chartFolded && h1 > h0 + 20 && mapFolded && m1 > m0 + 20 && saved && saved.chart === true && saved.map === true && qh >= 109 && ph >= 159;
+      note = "unfolded at the start=" + shown0 + " | chart folded, its first row kept=" + chartFolded + ", the chart's panes " + Math.round(h0) + " -> " + Math.round(h1) + " px | treemap folded to its time controls=" + mapFolded + ", map " + Math.round(m0) + " -> " + Math.round(m1) + " px | saved=" + JSON.stringify(saved) + " | in a short chart QQQ " + Math.round(qh) + " px, price " + Math.round(ph) + " px";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { Object.assign(_paneFold, foldWas); applyFolds(); _dockSizes.mapChart = sizesWas; Object.assign(_dockOpen, dockWas); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockKey = ""; _stockKey = ""; render(); queueSave(); }
+    log(ok, "folded panes: the chart keeps its first row, the treemap its time controls, the pictures gain the height, it persists; QQQ keeps a readable height in a short chart", note);
+  });
+
   await step("compact header: collapses, charts gain height, persists", async () => {
     const wasOn = document.body.classList.contains("hdrc");
     if (wasOn) { click($("hdrClps")); paint(); }                 // start expanded whatever the saved state
