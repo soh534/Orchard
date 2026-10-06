@@ -3199,6 +3199,41 @@
     log(ok, "rule reading another source at an intraday size: in while SPY's price is above its own 3-hour SMA on AAPL's 15-minute chart, every trade where SPY's last completed hour said so", note);
   });
 
+  await step("rule rows switched off: every row of the editor has an on / off checkbox, ticked by default; unticking a condition runs the rule exactly as the rule written without it (the same spec), unticking a line's WHEN row takes the whole line out, ticking back restores it; the rows stay, greyed; the sentence says what runs; every buy line off asks nothing of the server, saying why", async () => {
+    const keep = activeInds.filter(d => !d.auto), edWas = _ruleEdId, tkWas = selectedTicker;
+    let ok = false, note = "";
+    try {
+      selectedTicker = "AAPL";
+      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, s20 = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20, unit: "b" };
+      const W = (chip, what) => ({ chip, what, obj: null, not: false }), cp = x => JSON.parse(JSON.stringify(x));
+      const mk = rule => ({ key: "rule", id: _indSeq++, color: pickIndColor(), rule, exec: { entry: "next_open", exit: "next_open" } });
+      const full = mk({ buy: [{ when: W(mc.id, "cross_up_signal"), while: [W(s20.id, "price_above")] }], sell: [{ when: W(mc.id, "cross_down_signal"), while: [] }, { when: null, while: [W(s20.id, "price_below")] }] });
+      const noCond = mk({ buy: [{ when: W(mc.id, "cross_up_signal"), while: [] }], sell: cp(full.rule.sell) });
+      const oneSell = mk({ buy: cp(full.rule.buy), sell: [cp(full.rule.sell[0])] });
+      activeInds.push(mc, s20, full, noCond, oneSell); renderChips();
+      await until(() => [mc, s20].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      _ruleEdId = full.id; ruleEdRender();
+      const ed = $("ruleEd"), onBox = p2 => ed.querySelector('input[data-p="' + p2 + '"][data-f="on"]');
+      const toggle = (p2, v) => { const e2 = onBox(p2); e2.checked = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      const spec0 = indSpec(full, 0, 10), rows = ["buy.0", "buy.0.while.0", "sell.0", "sell.1", "sell.1.while.0"], ticked = rows.every(p2 => onBox(p2) && onBox(p2).checked);
+      toggle("buy.0.while.0", false);
+      const condOff = indSpec(full, 0, 10) === indSpec(noCond, 0, 10) && onBox("buy.0.while.0").closest(".rline").classList.contains("roff") && !ruleText(full).split("sell:")[0].includes(indLabel(s20));
+      toggle("buy.0.while.0", true);
+      const back = indSpec(full, 0, 10) === spec0;
+      toggle("sell.1", false);
+      const lineOff = indSpec(full, 0, 10) === indSpec(oneSell, 0, 10) && onBox("sell.1").closest(".rblk").classList.contains("roff") && !!onBox("sell.1.while.0");
+      toggle("sell.1", true);
+      toggle("buy.0", false);
+      const noneAsked = indSpec(full, 0, 10) === null && /every buy line is switched off/.test(ed.textContent) && /\(every line switched off\)/.test(ruleText(full));
+      toggle("buy.0", true);
+      const restored = indSpec(full, 0, 10) === spec0 && ed.querySelectorAll(".roff").length === 0;
+      ok = !!spec0 && ticked && condOff && back && lineOff && noneAsked && restored;
+      note = "every row ticked at first=" + ticked + " | a condition off = the rule without it, greyed, unsaid=" + condOff + " | ticked back=" + back + " | a line off = the rule without that line, greyed=" + lineOff + " | every buy line off: nothing asked, said=" + noneAsked + " | all back=" + restored;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); _ruleEdId = edWas; ruleEdRender(); selectedTicker = tkWas; renderChips(); _stockKey = ""; paint(); }
+    log(ok, "rule rows switched off: a condition or a whole line off runs the rule as if it were not written; the rows stay, greyed; back on restores it", note);
+  });
+
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
   await step("strategy chip, a swing's state: no event, in while the swings are in an up-swing and out while in a down-swing, at the next open - built in the editor, its trades ARE the swing turn's at the next open, trade for trade with their numbers; the swings offer exactly their two states as conditions", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
