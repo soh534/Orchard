@@ -296,12 +296,13 @@ class Rule(CS.CandleStrategy):
         return h[-1 - back] if len(h) > back else None
 
     def _says(self, c, t):
-        """A clause's word at the close `t` closes before the last: True, False, or None when a value it reads is not known yet."""
+        """A clause's word at the close `t` closes before the last: True, False, or None when a value it reads is not known yet - Python's
+        own True and False whatever numbers it compares (a numpy comparison answers numpy's, which `is True` does not take)."""
         f, w = RL.family(c["src"]), c["what"]
         if f == "swings":
             h = self._shist[c["src"]]
             side = h[-1 - t] if len(h) > t else None
-            return None if side is None else (side > 0 if w == "up_swing" else side < 0)
+            return None if side is None else bool(side > 0 if w == "up_swing" else side < 0)
         if f == "macd":
             L, G = (c["src"], "line"), (c["src"], "sig")
             form = {"cross_up_signal": ("xup", L, G), "cross_down_signal": ("xdn", L, G), "cross_up_zero": ("xup", L, 0.0), "cross_down_zero": ("xdn", L, 0.0),
@@ -316,11 +317,11 @@ class Rule(CS.CandleStrategy):
         op, a, b = form
         a0, b0 = self._at(a, t), self._at(b, t)
         if op in ("gt", "lt"):
-            return None if a0 is None or b0 is None else (a0 > b0 if op == "gt" else a0 < b0)
+            return None if a0 is None or b0 is None else bool(a0 > b0 if op == "gt" else a0 < b0)
         a1, b1 = self._at(a, t + 1), self._at(b, t + 1)
         if None in (a0, a1, b0, b1):
             return None
-        return (a1 <= b1 and a0 > b0) if op == "xup" else (a1 >= b1 and a0 < b0)
+        return bool((a1 <= b1 and a0 > b0) if op == "xup" else (a1 >= b1 and a0 < b0))
 
     def _holds(self, c, t, efacts, st):
         """One condition read at the close `t` closes before the last. Unknown = not satisfied, negated or not."""
@@ -629,6 +630,10 @@ def _selftest():
     rx = run_({"buy": [{"when": W("sma:3b", "price_cross_up")}], "sell": [{"when": W("sma:3b", "price_cross_down")}]}, hx, *NN)
     chk("a price line's cross, by hand (closes 10 10 10 12 9 13, SMA(3) 10, 10.67, 10.33, 11.33): the price crosses above on bar 3 (10 <= 10, 12 > 10.67) -> in at bar 4's open 9; below on bar 4 (9 < 10.33) -> out at bar 5's open 13; above again on bar 5 -> in at bar 6's open 13",
         rx == [(4, "in", 9.0), (5, "out", 13.0), (6, "in", 13.0)], rx)
+    import numpy as _np
+    rxn = run_({"buy": [{"when": W("sma:3b", "price_cross_up")}], "sell": [{"when": W("sma:3b", "price_cross_down")}]},
+               [{k: _np.float64(v) for k, v in c.items()} for c in hx], *NN)
+    chk("the same prices as numpy numbers (a cluster's line is one) make the same trades: every word answers Python's True or False", rxn == rx, rxn)
     mv = [(ValueWords("macd:3,6,3b", "line"), ValueWords("macd:3,6,3b", "sig"))]
     ms = [tuple(v.step(c) for v in mv[0]) for c in tape]
     mup = {i for i in range(1, len(ms)) if None not in ms[i][:2] + ms[i - 1][:2] and ms[i - 1][0] <= ms[i - 1][1] and ms[i][0] > ms[i][1]}

@@ -50,13 +50,23 @@ class Source:
         """The last instant the data reaches (None: all of it)."""
         return None
 
+    def closes_only(self, name):
+        """True for a series that has its closes alone (a cluster's line - library/basket_strategy.py): its weeks and months are
+        assembled from the closes (candles.period_candles closes_only)."""
+        return False
+
 
 class TapeSource(Source):
-    """Hand-built data: daily = {name: [candle, ...]}, minutes = {(name, date): [minute, ...]} (a minute's t = its first instant)."""
+    """Hand-built data: daily = {name: [candle, ...]}, minutes = {(name, date): [minute, ...]} (a minute's t = its first instant);
+    closes_only = the names that have their closes alone."""
 
-    def __init__(self, daily=None, minutes=None):
+    def __init__(self, daily=None, minutes=None, closes_only=()):
         self._d = daily or {}
         self._m = minutes or {}
+        self._co = set(closes_only)
+
+    def closes_only(self, name):
+        return name in self._co
 
     def daily(self, name):
         return self._d.get(name, [])
@@ -115,6 +125,9 @@ class Truncated(Source):
 
     def horizon(self):
         return self._cut
+
+    def closes_only(self, name):
+        return self._s.closes_only(name)
 
     def minutes(self, name, date):
         if self._cal.open(date) >= self._cut:
@@ -237,7 +250,7 @@ class Door:
             if (name, res) not in self._periods:
                 import candles as _c
                 rows, _ = self._daily_of(name)
-                out = _c.period_candles(rows, res)            # THE ONE PERIOD ASSEMBLER - the chart's weeks and months (dateStart .. date)
+                out = _c.period_candles(rows, res, closes_only=self._src.closes_only(name))   # THE ONE PERIOD ASSEMBLER - the chart's weeks and months (dateStart .. date)
                 known = [self._cal.close(self._cal.period_last(c["date"], res)) for c in out]   # a week exists at the close of the calendar's last session of it, not of the name's last bar
                 self._periods[(name, res)] = (out, known)
             out, known = self._periods[(name, res)]

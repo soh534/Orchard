@@ -1765,6 +1765,7 @@ function stratNotes(d, meta, lines) {               // WHAT THE ENGINE SAID ABOU
   if (meta.error) { lines.push({ name: "not drawn: " + meta.error, arr: [], color: d.color, quiet: false }); return true; }   // a refusal - true: nothing of it is drawn
   for (const h of meta.halted || []) { lines.push({ name: "the run stopped at " + h.at + ": " + h.why, arr: [], color: "#ff4dd2", quiet: false }); }   // no minutes where the market could not otherwise be told: nothing after it is drawn
   if (meta.assumed) { lines.push({ name: meta.assumed + " fills in an unclear minute (" + EXEC_WORDS.unclear[(d.exec || {}).unclear] + ")", arr: [], color: d.color, quiet: false }); }
+  if (meta.stopped) { lines.push({ name: meta.stopped + (meta.stopped > 1 ? " trades" : " trade") + " held a member that stopped trading - counted at its last close", arr: [], color: d.color, quiet: false }); }   // a cluster's trade (library/basket_strategy.py)
   return false;
 }
 function indSpec(d, a, b) {

@@ -77,6 +77,8 @@ class Order:
     pct: float = None               # TRAIL: the distance from the peak, a fraction
     peak: float = None              # TRAIL: the best price since it went live (a SELL's highest, a BUY's lowest)
     floor: float = None             # TRAIL: the line never below it (a SELL), never above it (a BUY)
+    value: float = None             # A VALUE ORDER (2026-10-06, a basket's equal weights): its size is a value - a fraction of one unit -
+                                    # and its quantity is set at its fill, the value / the fill price (qty then holds it)
 
 
 def trig(od):
@@ -135,7 +137,7 @@ class Book:
         r = lambda v: None if v is None else round(v, 9)
         return (r(self.pos), r(self.avg), tuple((o.side, o.kind, r(o.level), r(o.qty), o.why, o.tif, o.oca, o.session,
                                                  tuple((c.side, c.kind, r(c.level), r(c.pct), r(c.floor), c.why, c.oca, c.tif) for c in o.children),
-                                                 r(o.pct), r(o.peak), r(o.floor)) for o in self.orders))
+                                                 r(o.pct), r(o.peak), r(o.floor), r(o.value)) for o in self.orders))
 
 
 def _adds(od, pos):
@@ -145,6 +147,8 @@ def _adds(od, pos):
 
 def _apply(b, od, px, ctx, at_open):
     """A fill: the position, the one-cancels-all group, the attached orders born live, the record."""
+    if od.value is not None:
+        od.qty = od.value / px                                    # a value order's quantity is known at its fill (its attached orders take it)
     q = od.qty if od.side == "BUY" else -od.qty
     new = b.pos + q
     if abs(new) < 1e-12:
@@ -568,6 +572,11 @@ def _selftest():
     chk("limits: a buy at 95 fills at 95 when reached, at the open 94 when the day opens below it; a sell at 105 fills at 105, at the open 106 above it",
         px(one(Order("BUY", "LMT", 95), C(96, 97, 94, 96))) == [("BUY", 95, "")] and px(one(Order("BUY", "LMT", 95), C(94, 96, 93, 95))) == [("BUY", 94, "")]
         and px(one(Order("SELL", "LMT", 105), C(104, 106, 103, 105), 1, 100)) == [("SELL", 105, "")] and px(one(Order("SELL", "LMT", 105), C(106, 107, 104, 106), 1, 100)) == [("SELL", 106, "")])
+    vo = one(Order("BUY", "MOO", value=0.25, children=(Child("SELL", "STP", pct=0.05, why="stop"),)), C(40, 41, 39.5, 40.5), cx=ctx)
+    vb = vo[1] if vo[0] == "ok" else None
+    chk("a value order: a quarter of a unit bought at the open 40 is 0.00625 shares - the fill, the position and its attached stop (at 38) all carry that quantity",
+        vb is not None and abs(vo[2][0]["qty"] - 0.25 / 40) < 1e-15 and abs(vb.pos - 0.25 / 40) < 1e-15 and vo[2][0]["price"] == 40
+        and len(vb.orders) == 1 and abs(vb.orders[0].qty - 0.25 / 40) < 1e-15 and abs(vb.orders[0].level - 38.0) < 1e-9, vo)
     b = Book(1, 100)
     b.seq = 1
     b.orders.append(Order("SELL", "MOC", qty=1, why="close", session=D, id=1))

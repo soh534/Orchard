@@ -256,6 +256,86 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None):
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
+_LINES = OrderedDict()                                         # a cluster's line beside its members: one data source per cluster (a run's cache key holds it)
+
+
+def _line_source(group, start, source):
+    """The members' data with the cluster's line beside them - the line the chart draws (candles.group_candles, daily), its closes alone."""
+    import candles as _c
+    import dataset_query as dq
+    import basket_strategy as BS
+    ds = dq._load()
+    key = (tuple(group["tickers"]), group["set"], float(group["floor"]), bool(group["hold"]), start, ds["mtime"], id(source) if source is not None else None)
+    ls = _LINES.get(key)
+    if ls is None:
+        rows = [{"date": c["date"], "o": None, "h": None, "l": None, "c": c["c"], "v": None, "vw": None}
+                for c in _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", start, None, hold=group["hold"]) if c.get("c") is not None]
+        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, rows)
+        _LINES[key] = ls
+        while len(_LINES) > 8:
+            _LINES.popitem(last=False)
+    else:
+        _LINES.move_to_end(key)
+    return ls
+
+
+def chart_basket(group, start, rule, ex, cands, res, i1, source=None, cal=None):
+    """A BUY / SELL RULE ON A CLUSTER CHART (2026-10-06, library/basket_strategy.py): the members bought and sold together at the next open,
+    the run cut at the visible end like any strategy's, drawn on the line - a mark at each entry (at the line's close it was decided on) and
+    exit, a box per trade whose numbers are the members' real fills (its value path, worth 1 at the entry, scaled to the line there)."""
+    import json as _json
+    import basket_strategy as BS
+    cal = cal or XT.Calendar.xnys()
+    src = _line_source(group, start, source)
+    members = list(group["tickers"])
+    got = _runs(BS.LINE, ("basket", _json.dumps(rule, sort_keys=True), text(ex), tuple(members), group["set"], float(group["floor"]), bool(group["hold"]), start),
+                lambda src_, cal_, eres, since, end: BS.run_basket(BS.LINE, members, rule, src_, cal_, ex, eres, start=since, end=end),
+                cands, res, i1, src, cal)
+    if got is None:
+        return _empty({"engine": True, "rule": True, "basket": len(members)})
+    out, eres, nmin, hi = got
+    N = len(cands)
+    bar_of = {_key_of_bar(cands[k], eres, nmin): k for k in range(hi + 1)}
+    inner = out["strategy"].inner
+    pos = [None] * N
+    for k in range(hi + 1):
+        pos[k] = 0
+    for d, p in zip(inner.cols["date"], inner.cols["pos"]):
+        k = bar_of.get(_key_of_date(d, eres))
+        if k is not None and p:
+            pos[k] = p
+    line = [c.get("c") for c in cands[:hi + 1]]
+    dates = [c["date"] for c in cands[:hi + 1]]
+    cl = list(line)
+    closes = {n: {r["date"]: r["c"] for r in src.daily(n)} for n in members}
+    fills, marks, stopped = [], [], 0
+    for t in list(out["trades"]) + ([out["open"]] if out["open"] else []):
+        a = bar_of.get(_key_of_date(t["entry"], eres))
+        if a is None:
+            continue                                           # entered after the visible end
+        b = bar_of.get(_key_of_date(t["exit"], eres)) if t.get("exit") else None   # an exit after the visible end: held there
+        L0 = line[a - 1] if a > 0 and line[a - 1] is not None else line[a]
+        end_k = b if b is not None else hi
+        ses = cal.dates[cal.index(t["entry"]):cal.index(dates[end_k]) + 1]
+        pv = dict(zip(ses, BS.trade_path(t, closes, ses)))
+        for k in range(a + 1, end_k):
+            cl[k] = L0 * pv[dates[k]]
+        fills.append((a, "in", L0, "entry"))
+        marks.append({"t": a, "v": L0, "dir": "up"})
+        if b is not None:
+            fills.append((b, "out", L0 * t["value"], "signal"))
+            marks.append({"t": b, "v": line[b - 1] if b > 0 and line[b - 1] is not None else line[b], "dir": "down"})
+            stopped += 1 if t["stopped"] else 0
+        else:
+            cl[hi] = L0 * pv[dates[hi]]                        # still held: marked at the last visible close
+    rects = _rd.rects_metrics(cl, fills, {})
+    halted = out["result"].halted
+    meta = {"engine": True, "rule": True, "basket": len(members), "execution": ex.words(), "reads": ex.reads(),
+            "trades": sum(1 for x in rects if x["why"] != "open"), "stopped": stopped,
+            "halted": [{"at": XT.wall(halted["at"]), "why": halted["why"]}] if halted else []}
+    return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
+
+
 def split_rule(spec):
     """'rule:<base64>b~xnext_open/resting' -> (the rule, its Execution checked against the rule's own facts). A strategy chip states its
     execution beside the rule; one made before (no suffix) is not converted - it says to add it again."""

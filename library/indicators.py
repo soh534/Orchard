@@ -1380,10 +1380,13 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             import matcher as _mt
             import timeline as _tl
             try:
-                if group is not None or own:
-                    raise ValueError("a strategy trades a security: a group average or an own-moves lens has no orders an engine can fill")
+                if own:
+                    raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
                 rule_, ex_ = _ec.split_rule(spec_in)
-                r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
+                if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
+                    r = _ec.chart_basket(group, start, rule_, ex_, cands, res, i1)
+                else:
+                    r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex2:
                 meta[spec_in], marks[spec_in], vlines[spec_in], rects[spec_in] = {"error": str(ex2)}, [], [], []
                 continue
