@@ -329,8 +329,8 @@ def _engine_strategy(spec):
 
 def _res_of(res):
     """The pane's candle size as the engine names it: 1D, 1W, 1M or <n>m (the chart's 1h is 60m)."""
-    import engine_chart as _ec
-    return _ec._engine_res(res or "1D")
+    import candle_strategy as _cs
+    return _cs.engine_res(res or "1D")
 
 
 def _signal_runs(cfg, src, cal, end):

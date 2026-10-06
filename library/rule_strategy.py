@@ -36,7 +36,6 @@ import execution as E
 import indicators as I
 import matcher as M
 import rules as RL
-import candles as _cnd
 import simulate as S
 import stepwise as SW
 import swings as _sw
@@ -189,42 +188,36 @@ def _sourced(spec):
 
 class Sourced:
     """AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06: the market filter): its
-    own reader (SwingWords / ValueWords on the base spec) fed that source's candles - another ticker's, at a set candle size or the
-    rule's - through the door, each once it is complete by the end of the rule's candle (candles.candle_end: a week at its last
-    session's close, never inside the week): the one rule the chart draws by (candles.known_index), so the rule reads what the chart
-    shows at that candle. The source's own close rides along: "the price" of a price line on SPY is SPY's."""
+    own reader (SwingWords / ValueWords on the base spec) fed that source's candles - another ticker's, at a set candle size (a session
+    or longer, or intraday: 2026-10-07) or the rule's - through the door, each once it is complete by the end of the rule's candle
+    (candle_strategy.Closed, the one reading of a series: a week at its last session's close, an hour at its end, never one not over):
+    the one rule the chart draws by (candles.known_index), so the rule reads what the chart shows at that candle. An intraday source is
+    read from the session of the rule's first candle, as the chart computes it there. The source's own close rides along: "the price"
+    of a price line on SPY is SPY's."""
 
     def __init__(self, spec, col=None, rule_res="1D"):
         base, tk, sres = I.split_source(spec)
-        self.tk, self.sres = tk, sres or rule_res
-        if self.sres not in CS.PERIODS:
-            raise ValueError("a rule reads another source at a session or longer: %r" % spec)
+        self.tk, self.sres = tk, CS.engine_res(sres) if sres else rule_res
         self.swing = RL.family(base) == "swings"
         self.m = SwingWords(base) if self.swing else ValueWords(base, col)
-        self.n, self.value, self.close, self.side, self.ev = 0, None, None, None, {}
+        self.feed, self.value, self.close, self.side, self.ev = None, None, None, None, {}
 
     def advance(self, door, name, t, t_end):
         """Feed the source's candles complete by `t_end` (the rule candle's end); the swing events of those that completed inside it
         (after `t`, its start) are that candle's - what completed before it is history: on a rule's first candle (a chart that begins
         after its source) the source's past is stepped through, never read as an event now."""
-        cal = door.calendar()
-        v = door.candles(self.tk or name, self.sres)
+        if self.feed is None:
+            self.feed = CS.Closed(self.tk or name, self.sres, None if self.sres in CS.PERIODS else XT.wall(t)[:10])
         self.ev = {}
-        while self.n < len(v):
-            c = v[self.n]
-            end = _cnd.candle_end(c, self.sres, cal)
-            if end > t_end:
-                break
-            self.n += 1
+        for c in self.feed.upto(door, t_end):
             self.close = c.get("c")
             if self.swing:
                 e = self.m.step(c)
-                if end > t:
+                if c["t_end"] > t:
                     self.ev.update(e)
                 self.side = self.m.side
             else:
                 self.value = self.m.step(c)
-
 
 def _value_keys(c):
     """The values a clause reads: [(spec, column)] - MACD's line and signal, any other indicator's one (a swings indicator's state is its
@@ -317,7 +310,7 @@ class Rule(CS.CandleStrategy):
         self._ev = {}
         self._i = -1
         self._bars = []
-        self.cols = {"date": [], "t": [], "pos": []}
+        self.cols = {"date": [], "t": [], "t_end": [], "pos": []}
         self.fl = []                                                # the fills in the chart's words: (bar, in | out, price, why)
         return {"inpos": False, "entry_px": None, "last": None, "nf": 0, "pending": False, "exit_pending": False}
 
@@ -475,6 +468,7 @@ class Rule(CS.CandleStrategy):
                 st["exit_pending"] = st["inpos"] and self._fires(self.rule["sell"], st)
             self.cols["date"].append(bar["date"])
             self.cols["t"].append(bar["t"])
+            self.cols["t_end"].append(bar["t_end"])
             self.cols["pos"].append(1 if st["inpos"] else 0)
         for f in fills[k:]:
             self._fill(st, f, self._i + 1)
@@ -758,9 +752,26 @@ def _selftest():
     got3 = [(tape3["T"][b]["date"], a) for b, a, px, _w in r3["fills"]]
     chk("A SOURCE'S EVENT IS THE CANDLE'S IN WHICH IT HAPPENS: S turns up on day 2 and on day 7 (its own reader), T trades from day 5 - \"buy when S's swings turn up\" buys T at day 8's open; the turn of day 2 (and the down-turn of day 4) are S's past on T's first day, never read as events then",
         ups == [2, 7] and got3 == [(dd[8], "in")], (ups, got3))
+    # ...AT AN INTRADAY SIZE (2026-10-07): S's hourly SMA 2 read on T's days. At the close the day's last hour (15:30 - 16:00) is over;
+    # a decision a minute before the close (15:49) sees the hours through 15:30 alone
+    hd = [d for d in cal.dates if d >= "2025-03-03"][:7]
+    s_last = {3: 12.0, 5: 8.0}                                            # S's last hour of day 3 closes at 12, of day 5 at 8; every other hour at 10
+    hv = lambda n, k, b: (s_last.get(k, 10.0) if b == 6 else 10.0) if n == "S" else 50.0
+    tape4 = {n: [{"date": d, "o": hv(n, k, 0), "h": max(hv(n, k, b) for b in range(7)), "l": min(hv(n, k, b) for b in range(7)), "c": hv(n, k, 6), "v": 7000, "vw": hv(n, k, 6)}
+                 for k, d in enumerate(hd)] for n in ("S", "T")}
+    min4 = {(n, d): [{"t": cal.open(d) + 60 * b, "o": hv(n, k, b), "h": hv(n, k, b), "l": hv(n, k, b), "c": hv(n, k, b), "v": 1000, "vw": hv(n, k, b)} for b in range(7)]
+            for n in ("S", "T") for k, d in enumerate(hd)}
+    src4 = TL.TapeSource(tape4, min4)
+    rs4 = {"buy": [{"while": [W("sma:2b~sS/1h", "price_above")]}], "sell": [{"while": [W("sma:2b~sS/1h", "price_below")]}]}
+    got4 = [(hd[b], a) for b, a, px, _w in run_rule("T", rs4, src4, cal, execution=E.Execution("next_open", "next_open"), start=hd[0], end=hd[-1])[0]["fills"]]
+    got5 = [(hd[b], a) for b, a, px, _w in run_rule("T", rs4, src4, cal, execution=E.Execution("at_close", "at_close"), start=hd[0], end=hd[-1])[0]["fills"]]
+    chk("A RULE READS AN INTRADAY SOURCE AS IT STOOD: at day 3's close S's last hour (12) is above its 2-hour average (11) - bought at day 4's open; at day 5's close its last hour (8) is below (9) - sold at day 6's open",
+        got4 == [(hd[4], "in"), (hd[6], "out")], got4)
+    chk("...and a decision a minute before the close (15:49) sees S's hours through 15:30 alone: the last hour, not over, is never read - no trade",
+        got5 == [], got5)
     vs_ = vocabulary("swingsclwig20:2b~sSPY/1W")
-    chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source",
-        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"], vs_)
+    chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source - at an intraday size too",
+        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3b~sSPY/1h") or {}).get("family") == "price_line", vs_)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

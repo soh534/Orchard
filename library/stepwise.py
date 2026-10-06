@@ -1,7 +1,7 @@
 """THE SWING INDICATORS, ONE CLOSED CANDLE AT A TIME (2026-09-30, step 2 part 1 of the engine core). What a strategy on the engine
-computes its levels from, fed only with candles the door has let out (Feed): nothing here can see a candle that has not closed.
+computes its levels from, fed only with candles the door has let out (candle_strategy.Closed): nothing here can see a candle that has
+not closed.
 
-  Feed      the candles of a series that closed since the last call, read through the door.
   AtrUnit   the trailing ATR as a fraction of price (swings.trail_atr_pct, value for value).
   WiggleUnit  the stock's own wiggle, the median true range / close over the whole history so far (swings.wiggle_pct, value for value).
   ZigZag    the swing structure: the same walk as swings.pivots - a bar judged against the running extreme as of the previous bar and the
@@ -15,19 +15,6 @@ Run: python stepwise.py"""
 import bisect
 import sys
 from collections import deque
-
-
-class Feed:
-    """The candles of one series that closed since the last call - read through the door, so only what has closed."""
-
-    def __init__(self, door, name, res="1D"):
-        self.door, self.name, self.res, self.n = door, name, res, 0
-
-    def new(self):
-        v = self.door.candles(self.name, self.res)
-        out = v[self.n:len(v)]
-        self.n = len(v)
-        return out
 
 
 def _hlc(c):
@@ -171,8 +158,6 @@ class Band:
 def _selftest():
     import random
     import swings as _sw
-    import exchange_time as XT
-    import timeline as TL
     fails = []
 
     def chk(name, cond, note=""):
@@ -249,17 +234,6 @@ def _selftest():
                 ok_b = ok_b and ((ref is None and got is None) or (ref is not None and got is not None and all(abs(a - b) < 1e-9 for a, b in zip(ref, got))))
                 bd.update(C[i])
     chk("the band as known at the previous close equals the mean +- k sd of the n closes before it, at every bar", ok_b)
-    cal = XT.Calendar.xnys()
-    k0 = cal.index("2024-01-02")
-    daily = [dict(b, date=cal.dates[k0 + i]) for i, b in enumerate(tapes[0][:60]) if b["c"] is not None]
-    clock = TL.Clock(cal.close(daily[0]["date"]) - 1)
-    door = TL.Door(clock, TL.TapeSource({"T": daily}, {}), cal)
-    feed = Feed(door, "T")
-    got = []
-    for d in daily:
-        clock.advance(cal.close(d["date"]))
-        got += [x["date"] for x in feed.new()]
-    chk("the feed hands each closed candle once, in order, only after its close", got == [d["date"] for d in daily] and feed.new() == [])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

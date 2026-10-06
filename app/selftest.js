@@ -2832,7 +2832,8 @@
       const known = (...v) => v.every(x => x != null);
       const up = e => known(L[e - 1], G[e - 1], L[e], G[e]) && L[e - 1] <= G[e - 1] && L[e] > G[e];
       const dn = e => known(L[e - 1], G[e - 1], L[e], G[e]) && L[e - 1] >= G[e - 1] && L[e] < G[e];
-      const want = []; for (let e = 1; e < N - 1; e++) { if (up(e) && known(C[e - 1], S[e - 1]) && C[e - 1] > S[e - 1]) { want.push(e); } }   // the condition is read at the close before the cross's candle
+      const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle: an entry at a forming candle's open (a cross at the last close, during a session) is not in it yet
+      const want = []; for (let e = 1; e < N - 1 && e + 1 <= settled; e++) { if (up(e) && known(C[e - 1], S[e - 1]) && C[e - 1] > S[e - 1]) { want.push(e); } }   // the condition is read at the close before the cross's candle
       const ins = R.map(x => x.a - 1), outsOk = R.filter(x => x.why !== "open").every(x => dn(x.b - 1));
       const insOk = C.length === N && R.length > 10 && ins.join() === want.join();
       ok = words && empty && greyed && priceOnly && textOk && !!spec && spec.endsWith("~xnext_open/next_open") && insOk && outsOk;
@@ -3037,7 +3038,8 @@
       const spyAbove = i => { const j = lastWeek(i); return j >= 2 && W[j].c > (W[j].c + W[j - 1].c + W[j - 2].c) / 3; };
       const up = e => L[e - 1] != null && G[e - 1] != null && L[e] != null && G[e] != null && L[e - 1] <= G[e - 1] && L[e] > G[e];
       const lastStart = W[W.length - 1].dateStart, want = [];
-      for (let e = 2; e < N - 1; e++) { if (D[e - 1].date < lastStart && up(e) && spyAbove(e - 1)) { want.push(e + 1); } }   // the condition is read at the close before the cross's candle
+      const settled = D.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle: an entry at a forming candle's open is not in it yet
+      for (let e = 2; e < N - 1 && e + 1 <= settled; e++) { if (D[e - 1].date < lastStart && up(e) && spyAbove(e - 1)) { want.push(e + 1); } }   // the condition is read at the close before the cross's candle
       const ins = R.map(x => x.a).filter(a => D[a - 2].date < lastStart);
       const same = R.length > 10 && ins.join() === want.join();
       ok = words && offered && same && text.includes(indLabel(sm)) && sp.startsWith("rule:");
@@ -3078,6 +3080,123 @@
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "rule on a cluster reading QQQ: buy when QQQ's swings turn up, sell when they turn down - drawn, and its trades are the same rule's on QQQ's own chart, day for day", note);
+  });
+
+  // each candle from its end. Judged over the last sessions before today (today's candles may still be forming).
+  await step("indicator on another source at an intraday size: SMA 3 added on SPY at 1-hour candles through the add row on AAPL's 15-minute chart - offered beside daily / weekly / monthly, named, the SPY pane on; each 15-minute candle carries SPY's last COMPLETED regular-session hour's 3-hour average (never an hour not over), checked from SPY's own hourly candles; offered to the rule editor", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, spyWas = $("showSpy").checked;
+    const ctl = ["indType", "stratType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      setView({ anchor: "live", span: 5, res: "15m" });
+      $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
+      $("stratType").value = ""; $("stratType").dispatchEvent(new Event("change")); $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
+      const sizes = [...$("indSres").options].map(o => o.value).join() === ",1D,1W,1M,4h,2h,1h,15m,5m,1m";
+      $("indOn").value = "SPY"; $("indSres").value = "1h"; $("indPeriod").value = "3"; $("indUnit").value = "b";
+      $("indAdd").click();
+      const d = activeInds[activeInds.length - 1];
+      const named = d.key === "sma" && d.on === "SPY" && d.sres === "1h" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
+      const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
+      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0";
+      const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
+                                             fetch("/candles?ticker=SPY&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=AAPL&res=15m" + q).then(x => x.json())]);
+      if (r.error) { throw new Error(r.error); }
+      const H = hr.candles, D = qd.candles, got = r.cols[sp], today = D[D.length - 1].date;
+      let bad = 0, n = 0, j = -1;
+      for (let i = 0; i < D.length && D[i].date < today; i++) {
+        while (j + 1 < H.length && H[j + 1].tEnd <= D[i].tEnd) { j++; }   // SPY's last hour over by this candle's end
+        const want = j >= 2 ? (H[j].c + H[j - 1].c + H[j - 2].c) / 3 : null;
+        n++;
+        if (!((want == null && got[i] == null) || (want != null && got[i] != null && Math.abs(got[i] - want) < 1e-9 * want))) { bad++; }
+      }
+      const rc = ruleChips(0, 10).find(x => x.x === d), offered = !!rc && !rc.why;
+      ok = sizes && named && drawn && n > 100 && bad === 0 && offered && sp.endsWith("~sSPY/1h");
+      note = "the intraday sizes offered=" + sizes + " | " + indLabel(d) + ", the SPY pane on=" + named + " | drawn on the SPY pane=" + drawn + " | " + n + " fifteen-minute candles: each SPY's last completed hour's average, mismatches " + bad + " | offered to the rule editor=" + offered + " (" + (rc && rc.why) + ")";
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; $("showSpy").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "indicator on another source at an intraday size: SMA 3 on SPY at 1-hour candles on AAPL's 15-minute chart, each candle SPY's last completed hour's average", note);
+  });
+
+  await step("strategy on another source at an intraday size: a swing turn on QQQ at 1-hour candles, added through the add row on AAPL's 15-minute chart - it brings its swings onto QQQ hourly too, and every trade is the same strategy's on QQQ's 1-hour chart from the same day: bought and sold inside the same hours, the same %; held from the candle bought to the one before the sale", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
+    const ctl = ["indType", "stratType", "indOn", "indSres", "indPeriod", "indUnit", "indInput", "indStop", "indWin"].map(id => [id, $(id).value]), winOnWas = $("indWinOn").checked;
+    const n0 = activeInds.length;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      setView({ anchor: "live", span: 5, res: "15m" });
+      $("stratType").value = "swturn"; $("stratType").dispatchEvent(new Event("change"));
+      $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
+      $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
+      $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change")); $("indWin").value = "20";
+      $("indInput").value = "cl"; await execCtl();
+      $("indOn").value = "QQQ"; $("indSres").value = "1h";
+      $("indAdd").click();
+      const d = activeInds.slice(n0).find(x => x.key === "swturn");
+      const sw = activeInds.find(x => x.key === "swings" && x.on === "QQQ" && x.sres === "1h" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
+      const placed = !!d && d.on === "QQQ" && d.sres === "1h" && !!sw && $("showNdq").checked;
+      const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 60000);
+      const sp = indSpec(d, 0, 10), base = sp.replace("~sQQQ/1h", ""), q = "&start=" + dates[dates.length - 15] + "&eth=0";
+      const [r, rh, hr, qd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=QQQ&res=1h" + q + "&ind=" + encodeURIComponent(base)).then(x => x.json()),
+                                                 fetch("/candles?ticker=QQQ&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=AAPL&res=15m" + q).then(x => x.json())]);
+      if (r.error || rh.error) { throw new Error(r.error || rh.error); }
+      const D = qd.candles, H = hr.candles, today = D[D.length - 1].date;
+      const A = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today), B = ((rh.rects || {})[base] || []).filter(x => x.why !== "open" && H[x.b].date < today);
+      const inHour = (c, h) => c.t >= H[h].t && c.t < H[h].tEnd;
+      const same = A.length >= 3 && A.length === B.length && A.every((x, i) => inHour(D[x.a], B[i].a) && inHour(D[x.b], B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
+      const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
+      ok = placed && drawn && same && held && sp.endsWith("~sQQQ/1h");
+      note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "strategy on another source at an intraday size: QQQ's hourly swing turn on AAPL's 15-minute chart has QQQ's 1-hour chart's trades, same hours and %", note);
+  });
+
+  await step("rule reading another source at an intraday size: on AAPL's 15-minute chart, in while SPY's price is above its own 3-hour SMA (an SMA on SPY at 1-hour candles), out while below, built in the editor - every trade is where SPY's last COMPLETED hour said so, checked from SPY's own hourly candles: bought on the candle after the one that saw it above, sold on the candle after the one that saw it below", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, edWas = _ruleEdId, spyWas = $("showSpy").checked;
+    const ctl = ["indType", "stratType", "indOn", "indSres"].map(id => [id, $(id).value]);
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      setView({ anchor: "live", span: 5, res: "15m" });
+      const sm = { key: "sma", id: _indSeq++, color: "#4cc9f0", period: 3, unit: "b", on: "SPY", sres: "1h" };
+      activeInds.push(sm); renderChips();
+      $("indOn").value = ""; $("indSres").value = "";
+      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+      const words = await until(() => ruleVocab(indSpec(sm, 0, 10)) !== undefined, 15000);
+      ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sm.id)); set("buy.0.while.0", "what", "price_above");
+      click("addc", "sell.0"); set("sell.0.while.0", "chip", String(sm.id)); set("sell.0.while.0", "what", "price_below");
+      set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
+      const text = ruleText(d), legend = () => $("priceChart").textContent;
+      const drawn = await until(() => { paint(); return !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 60000);
+      const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0";
+      const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
+                                             fetch("/candles?ticker=SPY&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=AAPL&res=15m" + q).then(x => x.json())]);
+      if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
+      const H = hr.candles, D = qd.candles, today = D[D.length - 1].date, want = [];
+      let pos = 0, a0 = null, j = -1;
+      for (let i = 0; i + 1 < D.length && D[i + 1].date < today; i++) {
+        while (j + 1 < H.length && H[j + 1].tEnd <= D[i].tEnd) { j++; }   // SPY's last hour over by this candle's end
+        if (j < 2) { continue; }
+        const m = (H[j].c + H[j - 1].c + H[j - 2].c) / 3;
+        if (!pos && H[j].c > m) { pos = 1; a0 = i + 1; } else if (pos && H[j].c < m) { pos = 0; want.push(a0 + ">" + (i + 1)); }
+      }
+      const got = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today).map(x => x.a + ">" + x.b);
+      const same = want.length >= 5 && got.join() === want.join();
+      ok = words && drawn && same && sp.startsWith("rule:");
+      note = text + " | drawn, no refusal=" + drawn + " | AAPL: " + got.length + " trades; by hand from SPY's hours " + want.length + ", the same candles: " + same + (same ? "" : " | got " + got.slice(0, 5) + " want " + want.slice(0, 5));
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; $("showSpy").dispatchEvent(new Event("change")); _ruleEdId = edWas; ruleEdRender(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "rule reading another source at an intraday size: in while SPY's price is above its own 3-hour SMA on AAPL's 15-minute chart, every trade where SPY's last completed hour said so", note);
   });
 
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.

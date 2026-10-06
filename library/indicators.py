@@ -1366,13 +1366,14 @@ def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth=
     return _c.candles(ticker, res, start, end, eth, own=own)
 
 
-_SOURCE = re.compile(r"~s([A-Z][A-Z0-9.\-]*)?(?:/(1D|1W|1M))?(?=~|$)")
+_SOURCE = re.compile(r"~s([A-Z][A-Z0-9.\-]*)?(?:/(%s))?(?=~|$)" % "|".join(_c.DAILY_RES + _c.INTRA_RES))   # the chart's sizes, the one list
 
 
 def split_source(spec):
     """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
     'sma:200b~sSPY/1W' -> ('sma:200b', 'SPY', '1W') - computed on SPY's weekly candles, read at the chart's; '~s/1W' = this series at
-    weekly candles; '~sQQQ' = QQQ at the chart's size. No source -> (spec, None, None)."""
+    weekly candles; '~sQQQ' = QQQ at the chart's size; '~sSPY/1h' = SPY's hours (2026-10-07: 4h, 2h, 1h, 15m, 5m, 1m - the chart's
+    sizes). No source -> (spec, None, None)."""
     m = _SOURCE.search(spec)
     if not m or not (m.group(1) or m.group(2)):
         return spec, None, None
@@ -1413,12 +1414,15 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
     if name is None or _rd.is_name(name) or name in WINDOW_FN or name in FIGURES or name in EVENT_FN:
         raise ValueError("%s reads the chart's own series at the chart's candles" % base)
     s_res_ = s_res or res
+    intra = s_res_ not in _c.DAILY_RES
+    eth = "0" if intra else eth
+    first = XT.wall(_c.candle_start(cands[0], res))[:10] if cands else start   # the session of the chart's first candle: an intraday source is read from it, as a rule's run reads it
     if s_tk:
         src = {"ticker": s_tk, "group": None, "own": None}
-        sa, sb = (start, end) if s_res_ not in _c.DAILY_RES else (None, end)        # a daily-family source: its whole history up to the chart's end
+        sa, sb = (first, end) if intra else (None, end)          # a daily-family source: its whole history up to the chart's end
     else:
         src = {"ticker": ticker, "group": group, "own": own}
-        sa, sb = start, end
+        sa, sb = (first, end) if intra else (start, end)
     scands = series_candles(src["ticker"], src["group"], s_res_, sa, sb, eth, src["own"])
     K = _c.known_index(scands, s_res_, cands, res)
     pick = lambda i: (K[int(i)] if 0 <= int(i) < len(K) else None) if i is not None else None
@@ -1434,8 +1438,8 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
 def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end, eth, i1):
     """A SWING STRATEGY ON ITS SOURCE (2026-10-06: the weekly swing turn on QQQ / SPY for reading the market): run on another
     ticker's candles, or deciding at a set candle size, and drawn on the chart's candles by its fills' real sessions (engine_chart: its
-    position held between its decisions; a trade's path its own prices). The buy / sell rules read the chart's indicators - their own
-    source comes with the rules reading another ticker."""
+    position held between its decisions; a trade's path its own prices) - the buy / sell rules too (2026-10-06), at a session or longer
+    or intraday (2026-10-07)."""
     import engine_chart as _ec
     pspec, cost_model = split_costs(base)
     if pspec.startswith("rule:"):                                # the buy / sell rules (2026-10-06): their own source like a swing strategy's

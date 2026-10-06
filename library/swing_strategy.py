@@ -92,7 +92,7 @@ class Swing(CS.CandleStrategy):
         self._brokenU = self._brokenD = None                      # the break events' bookkeeping (swings.break_events)
         self._i = -1
         self._bars = []                                           # every closed candle: {i, date, t, t_end, last} - where a fill belongs
-        self.cols = {"date": [], "t": [], "pos": [], "stop": [], "wait": []}
+        self.cols = {"date": [], "t": [], "t_end": [], "pos": [], "stop": [], "wait": []}
         self.fl = []                                              # the fills in the chart's words: (bar, in | out, price, why)
         return {"inpos": False, "entry_px": None, "entry_i": None, "entry_t": None, "entry_how": None, "entry_date": None, "best": None, "lvl": None,
                 "re_pos": False, "floor": None, "prev_buy": None, "rest": None, "lost": False, "pending": None, "exit_pending": None,
@@ -302,6 +302,7 @@ class Swing(CS.CandleStrategy):
             st["exit_pending"] = why
         self.cols["date"].append(bar["date"])
         self.cols["t"].append(bar["t"])
+        self.cols["t_end"].append(bar["t_end"])
         self.cols["pos"].append(sgn if st["inpos"] else 0)
         self.cols["stop"].append(stop_col)
         self.cols["wait"].append(wait_col)
