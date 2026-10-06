@@ -76,6 +76,31 @@ def _cal():
     return XT.Calendar.xnys()
 
 
+def candle_end(c, res, cal=None):
+    """The instant a candle is complete (whole minutes since the epoch): a day at its session's close; a week or a month at the close of
+    the CALENDAR's last session of it (not of its last bar - a week is not known until it is over); an intraday candle at its end."""
+    if res in DAILY_RES:
+        cal = cal or _cal()
+        d = c["date"]
+        return cal.close(cal.period_last(d, res) if res in ("1W", "1M") else d)
+    return int(c["tEnd"] // 60000)
+
+
+def known_index(src, src_res, dst, dst_res):
+    """READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the
+    chart): for each candle of `dst`, the index of the last candle of `src` complete by the end of it - None while none is. The one rule:
+    a weekly value is known from the close of its week's last session, never inside the week; a daily one at its close."""
+    cal = _cal()
+    ends = [candle_end(c, src_res, cal) for c in src]
+    out, j = [], -1
+    for c in dst:
+        e = candle_end(c, dst_res, cal)
+        while j + 1 < len(ends) and ends[j + 1] <= e:
+            j += 1
+        out.append(j if j >= 0 else None)
+    return out
+
+
 def _intra_label(t_ms):
     et = XT.at_ms(t_ms)
     return f"{et.month:02d}-{et.day:02d} {et.hour:02d}:{et.minute:02d}"
@@ -749,6 +774,17 @@ def _selftest():
         pm.month_bars = real_mb
     chk("THE REGULAR SESSION IS THE CALENDAR'S: 09:30 and 15:59 kept, 09:29 and 16:00 dropped; on the early close 12:59 kept, 13:00 and 15:30 (after-hours) dropped",
         kept == ["2025-11-26 09:30", "2025-11-26 15:59", "2025-11-28 12:59"])
+    # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
+    cal_ = _cal()
+    wk1 = [d for d in cal_.dates if "2025-11-17" <= d <= "2025-11-21"]                  # Mon .. Fri
+    wk2 = [d for d in cal_.dates if "2025-11-24" <= d <= "2025-11-28"]                  # Thanksgiving week: Mon, Tue, Wed, (Thu shut), Fri half day
+    days_ = [{"date": d} for d in wk1 + wk2]
+    weeks_ = [{"date": wk1[-1]}, {"date": wk2[-1]}]
+    chk("known_index: a weekly value is known from its week's last close - Mon..Thu read nothing of a week not over, Friday reads its own week; the next week's days read the week before until its own last session (the half-day Friday)",
+        known_index(weeks_, "1W", days_, "1D") == [None, None, None, None, 0, 0, 0, 0, 1])
+    hours_ = [{"t": cal_.open(wk1[0]) * 60000, "tEnd": (cal_.open(wk1[0]) + 60) * 60000}, {"t": (cal_.close(wk1[0]) - 30) * 60000, "tEnd": cal_.close(wk1[0]) * 60000}]
+    chk("known_index: an hour candle reads the day before until the session's last candle, which ends at its close and reads its own day",
+        known_index(days_[:2], "1D", hours_, "60m") == [None, 0])
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
