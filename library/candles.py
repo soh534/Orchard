@@ -19,6 +19,8 @@ import bisect
 import datetime as dt
 import math
 import sys
+import threading
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -130,7 +132,59 @@ def _intra_label(t_ms):
     return f"{et.month:02d}-{et.day:02d} {et.hour:02d}:{et.minute:02d}"
 
 
+_INTRA = OrderedDict()                            # (ticker, res, start, settled end, eth) -> (the minutes' version, the candles): finished sessions' candles kept
+_INTRA_MAX = 600_000                               # candles kept across the entries (a 15-minute series of eight years is ~57,000)
+_INTRA_LOCK = threading.Lock()
+
+
+def _intra_version(ticker, start, end):
+    """What a finished window's candles are built from, as stamps: the dataset's (its splits and labels) and every month of minutes behind
+    it (the minute store's write time under the label the security carried) - a month written again, a split recorded: another version."""
+    ds = dq._load()
+    v = [ds.get("mtime")]
+    for lab, a, b in label_stretches(ticker, start, end, ds):
+        y, m = int(a[:4]), int(a[5:7])
+        while (y, m) <= (int(b[:4]), int(b[5:7])):
+            v.append(pm._mstore.segment_mtime(lab, y, m))
+            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return tuple(v)
+
+
 def intraday_candles(ticker, res, start, end, eth="0", progress=None):
+    """A security's intraday candles over [start, end]: the FINISHED sessions' candles kept between requests (2026-10-07: an hourly SPY
+    read across eight years was built from 860,000 minutes on every request, twice) - rebuilt when the minutes behind them or the dataset
+    changed (_intra_version) - and the session under way built fresh each time. Candles never cross a session, so the two parts join
+    exactly (rigged)."""
+    cal = _cal()
+    k = bisect.bisect_left(cal.dates, XT.today()) - 1
+    settled = min(end, cal.dates[k]) if k >= 0 else None
+    out = []
+    if settled is not None and start <= settled:
+        key = (ticker, res, start, settled, eth)
+        with _INTRA_LOCK:
+            hit = _INTRA.get(key)
+        if hit is not None and hit[0] == _intra_version(ticker, start, settled):
+            with _INTRA_LOCK:
+                if key in _INTRA:
+                    _INTRA.move_to_end(key)
+            built = hit[1]
+        else:
+            built = _intraday_build(ticker, res, start, settled, eth, progress)
+            ver = _intra_version(ticker, start, settled)    # after the build: a month it fetched is part of what it was built from
+            with _INTRA_LOCK:
+                _INTRA[key] = (ver, built)
+                while len(_INTRA) > 1 and sum(len(v[1]) for v in _INTRA.values()) > _INTRA_MAX:
+                    _INTRA.popitem(last=False)
+        out = [dict(c) for c in built]                     # the caller's own copies: the kept candles are never handed out to be changed
+    if settled is None or end > settled:
+        k2 = bisect.bisect_right(cal.dates, settled) if settled is not None else 0
+        tail_start = max(start, cal.dates[k2]) if k2 < len(cal.dates) else start
+        if tail_start <= end:
+            out += _intraday_build(ticker, res, tail_start, end, eth, progress)
+    return out
+
+
+def _intraday_build(ticker, res, start, end, eth="0", progress=None):
     """im-minute session-aligned candles from raw minutes (the minute store via bars_range), bucketed by the
     ONE bucket_ohlc. eth mirrors the browser's ethMode: "0"=RTH only, "1"=extended hours, "collapse"=
     extended pooled into PRE/POST per day. Each candle carries t (its first minute's epoch-ms) + label.
@@ -143,15 +197,15 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
     rth = (eth == "0")
     collapse = (eth == "collapse")
     rows = minutes(ticker, start, end, rth=rth, progress=progress)   # THE SECURITY's minutes: by the label it carried each day, its splits applied
+    keyed = minute_keys([int(b["t"] // 60000) for b in rows], im, collapse)   # THE ONE CUT, once per minute: the flow below and the assembler share it
     flow = {}
-    for b in rows:
-        k = minute_key(int(b["t"] // 60000), im, collapse)
+    for b, k in zip(rows, keyed[0]):
         h, l, c, v = b.get("h"), b.get("l"), b.get("c"), b.get("v")   # the bucket's MINUTE-attributed money flow (CMF fine): Σ mfm_min·vol_min and Σ vol_min — the same pass that buckets the candle
         if h is not None and l is not None and c is not None and v is not None and v > 0 and h > l:
             f = flow.setdefault(k, [0.0, 0.0])
             f[0] += ((c - l) - (h - c)) / (h - l) * v
             f[1] += v
-    out = minute_candles(rows, im, collapse)          # THE ONE MINUTE ASSEMBLER (the engine's too)
+    out = minute_candles(rows, im, collapse, keyed=keyed)   # THE ONE MINUTE ASSEMBLER (the engine's too)
     for c in out:
         c["t"], c["tEnd"] = c["t"] * 60000, c.pop("t_end") * 60000   # THE CANDLE IS ITS CUT, in the browser's epoch-ms
         c["label"] = _intra_label(c["t"])
@@ -589,7 +643,7 @@ def today_minutes(ticker):
     return [] if m["t"] != m["label"] else pm.today_rows(m["label"])
 
 
-def bucket_ohlc(bars, key_fn):
+def bucket_ohlc(bars, key_fn, keys=None):
     """THE OHLC bucketer: fold chronological raw bars (agg dicts with o/h/l/c/v/vw) into candles keyed by
     key_fn(bar) -> sortable key. Each candle = first open, max high, min low, last close, Σvol, and the
     volume-weighted vw (Σ(vw·vol)/Σvol over its bars with a VWAP and volume; None when it has none -
@@ -605,10 +659,10 @@ def bucket_ohlc(bars, key_fn):
     in chronological order (bars_range and the dataset columns already are). A bar with any null O/H/L/C
     is skipped (a survivorship gap / missing session); a bucket whose every bar is null yields no candle."""
     acc, order = {}, []
-    for b in bars:
+    for j, b in enumerate(bars):
         if b.get("o") is None or b.get("h") is None or b.get("l") is None or b.get("c") is None:
             continue
-        k = key_fn(b)
+        k = keys[j] if keys is not None else key_fn(b)   # `keys`: the bars' keys computed once beside them
         r = acc.get(k)
         if r is None:
             r = acc[k] = Running()
@@ -696,6 +750,30 @@ def minute_key(t, n, collapse=False):
     return f"{date}#{c[0] if c else t}"
 
 
+def minute_keys(minutes, n, collapse=False):
+    """THE ONE CUT's keys and spans for chronological minutes, a session at a time (2026-10-07): inside a session a minute's candle is
+    its open + n x ((minute - open) // n), ending n later or at the close - minute_key's own rule, worked out once per session instead of
+    a calendar lookup per minute; a minute outside a session goes to minute_key. Returns (keys, {key: (start, end)}) - equal to minute_key
+    and _minute_span (rigged)."""
+    cal = _cal()
+    keys, spans, cur = [], {}, None
+    for m in minutes:
+        if cur is None or not (cur[0] <= m < cur[1]):
+            k = cal.session_at(m)
+            cur = (cal.open(cal.dates[k]), cal.close(cal.dates[k]), cal.dates[k]) if k is not None else None
+        if cur is not None:
+            st = cur[0] + n * ((m - cur[0]) // n)
+            key = f"{cur[2]}#{st}"
+            if key not in spans:
+                spans[key] = (st, min(st + n, cur[1]))
+        else:
+            key = minute_key(m, n, collapse)
+            if key not in spans:
+                spans[key] = _minute_span(key, m, n)
+        keys.append(key)
+    return keys, spans
+
+
 def _minute_span(key, first, n):
     """A minute candle's start and end (whole minutes) from its key: the cut's bounds; a PRE / POST pool spans its whole part of the day."""
     cal = _cal()
@@ -707,20 +785,17 @@ def _minute_span(key, first, n):
     return (first, first + n) if c is None else c
 
 
-def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000), closes_only=False):
+def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000), closes_only=False, keyed=None):
     """THE ONE MINUTE ASSEMBLER (2026-10-02 - the chart and the engine both): 1-minute bars (chronological; `minute_of` reads a bar's
     whole minute - Polygon's epoch-ms by default, the engine passes its own) -> n-minute candles by THE ONE CUT and THE ONE REDUCER,
     each {key, date (its day), t (its start), t_end (its end) - whole minutes -, o, h, l, c, v, vw}. `closes_only` (2026-10-07, a basket's
     minutes): each candle its last close, everything else None - as the period assembler's."""
     if closes_only:
         rows = [dict(r, o=r["c"], h=r["c"], l=r["c"]) for r in rows if r.get("c") is not None]   # the reducer groups complete bars: the close stands in for the grouping alone, blanked below
-    keyf = lambda r: minute_key(minute_of(r), n, collapse)
-    first = {}
-    for r in rows:
-        first.setdefault(keyf(r), minute_of(r))
-    out = bucket_ohlc(rows, keyf)
+    keys, spans = keyed if keyed is not None else minute_keys([minute_of(r) for r in rows], n, collapse)   # THE ONE CUT, once per minute (or as the caller computed it)
+    out = bucket_ohlc(rows, None, keys=keys)
     for c in out:
-        c["t"], c["t_end"] = _minute_span(c["key"], first[c["key"]], n)
+        c["t"], c["t_end"] = spans[c["key"]]
         c["date"] = c["key"].split("#")[0]
         if closes_only:
             c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
@@ -879,7 +954,7 @@ def _selftest():
     real_br = globals()["minutes"]
     globals()["minutes"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= XT.wall(int(r["t"] // 60000))[:10] <= b]
     try:
-        h1 = intraday_candles("T", "1h", "2024-03-04", "2024-03-05")
+        h1 = _intraday_build("T", "1h", "2024-03-04", "2024-03-05")   # the assembly itself (the kept candles are rigged below)
         w = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
         day = lambda d: [r for r in rows_ if XT.wall(int(r["t"] // 60000))[:10] == d]
         chk("THE CHART'S HOUR CANDLES ARE THE ONE CUT: 7 a session, 09:30-10:30 first (t its start, tEnd its end), 15:30-16:00 last; their keys are the cut's",
@@ -934,6 +1009,48 @@ def _selftest():
     cm = minute_candles([{"t": m * 60000, "c": float(v)} for m, v in zip(range(cal_.open(wk1[0]), cal_.open(wk1[0]) + 30), range(30))], 15, closes_only=True)
     chk("the one minute assembler, closes only: two 15-minute candles, each its last minute's close, no open, high, low or volume",
         [(c_["c"], c_["o"], c_["h"], c_["v"]) for c_ in cm] == [(14.0, None, None, None), (29.0, None, None, None)])
+    # THE CUT A SESSION AT A TIME (2026-10-07): every minute from 04:00 to 20:00 of a full session, Thanksgiving's early close and the
+    # day before, at every candle size - the keys and spans equal minute_key's and _minute_span's, minute for minute; the regular session's
+    # rows equal the per-minute calendar test
+    days3 = ["2025-11-26", "2025-11-28", "2025-12-01"]
+    mins_ = [m for d in days3 for m in range(cal_.parts(d)[0], cal_.parts(d)[3])]
+    okk = True
+    for n_ in (1, 5, 15, 60, 120, 240):
+        ks_, sp_ = minute_keys(mins_, n_)
+        firsts = {}
+        for k, m in zip(ks_, mins_):
+            firsts.setdefault(k, m)
+        okk = okk and ks_ == [minute_key(m, n_) for m in mins_] and all(sp_[k] == _minute_span(k, firsts[k], n_) for k in firsts)
+    chk("the one cut a session at a time: every minute of three days (pre-market to after-hours, an early close) keyed and spanned as minute_key and _minute_span, at 1, 5, 15, 60, 120 and 240 minutes", okk)
+    rows_ = [{"t": m * 60000} for m in mins_]
+    want_ = [r for r in rows_ if cal_.session_at(r["t"] // 60000) is not None and days3[0] <= XT.at_ms(r["t"]).date().isoformat() <= days3[1]]
+    chk("the regular session's rows walked a session at a time are the per-minute calendar test's, the window's last day bounding them (Thanksgiving's early close at 13:00)",
+        pm.rth_rows(rows_, days3[0], days3[1]) == want_ and len(want_) == 390 + 210)
+    # FINISHED SESSIONS KEPT (2026-10-07): three sessions of minutes, "today" the third - the kept part and today's joined equal one build of
+    # the whole window; asked again, nothing is built for the finished part; a month written again (another version) builds it again
+    real = (globals()["minutes"], globals()["_intra_version"], XT.today)
+    builds, ver = [], ["v1"]
+    try:
+        globals()["minutes"] = lambda t, a, b, rth=True, progress=None: (builds.append((a, b)) or [{"t": m * 60000, "o": 1.0, "h": 2.0, "l": 0.5, "c": 1.5, "v": 10.0, "vw": 1.2}
+                                                                                                 for d in days3 if a <= d <= b for m in range(cal_.open(d), cal_.close(d), 7)])
+        globals()["_intra_version"] = lambda t, a, b: (ver[0],)
+        XT.today = lambda: days3[2]
+        _INTRA.clear()
+        whole = _intraday_build("RIG", "1h", days3[0], days3[2])
+        first = intraday_candles("RIG", "1h", days3[0], days3[2])
+        b1 = list(builds); builds.clear()
+        again = intraday_candles("RIG", "1h", days3[0], days3[2])
+        b2 = list(builds); builds.clear()
+        ver[0] = "v2"
+        intraday_candles("RIG", "1h", days3[0], days3[2])
+        b3 = list(builds)
+        chk("finished sessions kept: the kept part and today's built fresh join into one build of the whole window, candle for candle",
+            first == whole and again == whole and len(whole) > 10)
+        chk("...the first ask builds the finished part and today; asked again only today is built; the minutes written again (another version) build the finished part again",
+            b1[1:] == [(days3[0], days3[1]), (days3[2], days3[2])] and b2 == [(days3[2], days3[2])] and b3 == [(days3[0], days3[1]), (days3[2], days3[2])])
+    finally:
+        globals()["minutes"], globals()["_intra_version"], XT.today = real
+        _INTRA.clear()
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
