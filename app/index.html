@@ -1547,7 +1547,7 @@ function lazyStore(urlOf, land, onLand, opts) {
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
 function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the daily-family series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
-  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (s.from != null ? "&start=" + dates[s.from] : "") + (b ? "&end=" + b : "") + (own === "hold" ? "&avg=hold" : ""); }
+  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (s.from != null ? "&from=" + dates[s.from] : "") + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (own === "hold" ? "&avg=hold" : ""); }
   return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "") + (own ? "&own=" + own : "");
 }
 // THE SERIES ADDRESS = six slots (tk, res, start, end, eth, own), always passed in their positions so a
@@ -3006,7 +3006,8 @@ function intradayFetchArgs(t, interval) {          // the ONE window computation
   const baseBack = Math.max(_intraDays ? Math.ceil(_intraDays) : 0, INTRA_BASE[interval] * (_intraEnd == null ? 1 : 3));
   const daysBack = baseBack + _intraExt.extra;
   const sa = Math.max(0, sb - daysBack + 1);
-  return { sa, sb, args: [t, interval, dates[sa], _intraEnd == null ? null : dates[sb], ethSrv()] };   // LIVE = NO right-hand bound: the server answers through the latest bar it has (today's 15-min-delayed minutes included). The address stays stable all day, so the 60s candleTick refreshes IN PLACE and new bars follow the pinned edge. An anchored view keeps its explicit end.
+  const gl = groupLens(t);                          // a group's averaging rides the lens slot, intraday too (2026-10-07)
+  return { sa, sb, args: [t, interval, dates[sa], _intraEnd == null ? null : dates[sb], ethSrv()].concat(gl ? [gl] : []) };   // LIVE = NO right-hand bound: the server answers through the latest bar it has (today's 15-min-delayed minutes included). The address stays stable all day, so the 60s candleTick refreshes IN PLACE and new bars follow the pinned edge. An anchored view keeps its explicit end.
 }
 function barIndexOfT(bv, ts) {                     // last bar whose start-timestamp <= ts (0 if before the first) — the bar containing ts
   let lo = 0, hi = bv.n - 1, res = 0;
@@ -3399,7 +3400,6 @@ function drawStock(t, i, a, b, legs, adds) {
   const _st = $("secStack"); if (_st) { _st.style.display = "none"; }
   $("priceChart").style.display = "block"; $("volChart").style.display = "block";      // undo the sector stack's hiding on the way back
   const inst = INSTR[t]; if (!inst || !chartable(t)) { return; }   // metadata (name/sector/earn/eps); the CANDLES the panes draw come only from /candles via renderCandles — raw, or through the chart's own-moves lens (the SERVER divides the tide out; the entry carries the lens's metadata)
-  if (inst.synth && isIntraday()) { $("stockInterval").value = "1D"; $("status").textContent = t + ": a group average is built from daily closes — intraday bars n/a (weekly/monthly aggregation works)"; }   // loud reset, never a silent fetch-and-fail for "⌀…" minutes
   if (_quiz && t !== _quiz.t) { _quiz = null; quizBar(); }                    // charting a different name ends the quiz
   const own = chartOwn(t), interval = $("stockInterval").value;    // the lens on the series address (null = raw): the select's pick, on a daily-family view of a stock
   const ownE = own ? ensureCandles(t, interval, undefined, undefined, undefined, own) : null;   // the whole-history own entry (the same one dailyFamilyCandles draws): its .own = the badge's facts
@@ -3894,7 +3894,7 @@ const OWN_LABEL = { rspy: "SPY", rpair: "pairwise" };
 function ownLabel(kind) { return OWN_LABEL[kind] || kind; }
 function groupLens(t) {                            // a GROUP's averaging on its series address (2026-10-04): bought and held rides the lens slot ("hold"); rebalanced daily is the plain address
   const s = INSTR[t];
-  return (s && s.synth && !isIntraday() && $("groupAvg").value === "hold") ? "hold" : null;
+  return (s && s.synth && $("groupAvg").value === "hold") ? "hold" : null;   // at every candle size (2026-10-07: a group's intraday line)
 }
 function chartOwn(t) {                             // the lens the chart's series address carries for tk: the select's pick, on a DAILY-FAMILY view of a stock — a ⌀ group has no lens (its candles are a server composite), intraday has none (a residual has no intrabar truth: the server refuses it, and the header says so instead of asking)
   const kind = ownModeKind(), s = INSTR[t];

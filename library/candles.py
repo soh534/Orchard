@@ -15,6 +15,7 @@ Two raw sources feed one bucketer (bucket_ohlc, here):
 Cached to dataset.bin's mtime (daily) the same way dataset_query / derivations invalidate.
 """
 
+import bisect
 import datetime as dt
 import math
 import sys
@@ -210,6 +211,86 @@ def group_index(ds, tickers, set_kind="sp500", floor=dq.FLOOR, hold=False, start
     return out
 
 
+def basket_session(names, ref, mins, m0, m1, lvl_prev=None, base=None, close_level=None):
+    """ONE SESSION OF A BASKET, MINUTE BY MINUTE (pure, 2026-10-07: the cluster line at intraday sizes): [(minute, value)] over the
+    session's minutes m0 .. m1 (m1 its last). A member's price at a minute is its last trade by then - `mins[member]` = [(minute, close)]
+    chronological - and before its first trade of the session `ref[member]` (its last price before the session). Equal-weight (`base` None):
+    `lvl_prev` (the line at the previous close) x the mean of price / ref over the members with a ref - fewer than 2: no value, the daily
+    rule; bought and held (`base` = {member: its purchase price}): 100 x the mean of price / base over them. Nothing after a minute is read for
+    it. The values end at the last minute a member traded (a session under way has nothing after now); `close_level` (the daily point: the
+    members' official closes by the daily rule, known at the close) is the session's last minute when given."""
+    names = [n for n in names if ref.get(n) is not None and ref[n] > 0]
+    if (base is None and (len(names) < 2 or lvl_prev is None)) or (base is not None and not names):
+        return []
+    px = {n: ref[n] for n in names}
+    seq = sorted((m, n, c) for n in names for (m, c) in mins.get(n, []) if m0 <= m <= m1 and c is not None and c > 0)
+    top = m1 if close_level is not None else (seq[-1][0] if seq else None)
+    if top is None:
+        return []
+    out, j = [], 0
+    for m in range(m0, top + 1):
+        while j < len(seq) and seq[j][0] <= m:
+            px[seq[j][1]] = seq[j][2]
+            j += 1
+        if base is None:
+            out.append((m, lvl_prev * sum(px[n] / ref[n] for n in names) / len(names)))
+        else:
+            out.append((m, 100.0 * sum(px[n] / base[n] for n in names) / len(names)))
+    if close_level is not None:
+        out[-1] = (m1, close_level)
+    return out
+
+
+def group_minute_rows(ds, tickers, set_kind, floor, base, start, end, hold=False):
+    """THE BASKET'S VALUE EACH MINUTE (2026-10-07): [{t (epoch-ms), c}] over the regular sessions from `start` to `end` after the group's base
+    close, on its daily line's own scale (group_candles from `base`): each session by basket_session - equal-weight from the previous
+    close's level over the members priced (and in the universe) that close, bought and held over the members bought at the base close (each
+    from its last close before the session) - every member's minutes read once (candles.minutes: the security's, its splits applied, the
+    regular session), the session's last minute its daily point."""
+    cal = _cal()
+    dates = ds["dates"]
+    daily = group_candles(ds, tickers, set_kind, floor, "1D", hold=hold, base=base)   # the daily line: its levels are the scale, its first close the base
+    if not daily:
+        return []
+    lv = {c["date"]: c["c"] for c in daily if c.get("c") is not None}
+    first = daily[0]["date"]
+    sess = [d for d in cal.dates if d > first and start <= d <= end]
+    if not sess:
+        return []
+    di = {d: k for k, d in enumerate(dates)}
+    prev_di = lambda d: (lambda k: k if k >= 0 else None)(bisect.bisect_left(dates, d) - 1)   # the last dataset session before d
+    mins = {t: {} for t in tickers}
+    for t in tickers:
+        for r in minutes(t, sess[0], sess[-1], rth=True):
+            m = int(r["t"] // 60000)
+            k = cal.session_at(m)
+            if k is not None:
+                mins[t].setdefault(cal.dates[k], []).append((m, r.get("c")))
+    if hold:
+        hb = _held_basket(ds, tickers, set_kind, floor, base)
+        if hb is None:
+            return []
+        _t0, bought, basepx, own = hb
+    else:
+        inside = dq.member_closes(ds, tickers, set_kind, floor)
+    out = []
+    for d in sess:
+        p = prev_di(d)
+        if p is None:
+            continue
+        if hold:
+            ref = {}
+            for t in bought:
+                ks = [k for k in range(p, -1, -1) if own[t][k] > 0][:1]
+                ref[t] = float(own[t][ks[0]]) if ks else None
+            vals = basket_session(bought, ref, {t: mins[t].get(d, []) for t in bought}, cal.open(d), cal.close(d) - 1, base=basepx, close_level=lv.get(d) if d in di else None)
+        else:
+            ref = {t: float(inside[t][p]) for t in tickers if inside[t][p] > 0}
+            vals = basket_session(list(ref), ref, {t: mins[t].get(d, []) for t in ref}, cal.open(d), cal.close(d) - 1, lvl_prev=lv.get(dates[p]), close_level=lv.get(d) if d in di else None)
+        out += [{"t": m * 60000, "c": v} for m, v in vals]
+    return out
+
+
 def closes_candles(dates, levels, res, start=None, end=None, vols=None):
     """CLOSES-ONLY candles for a derived daily series (a group index, an own-moves residual path): levels =
     [(di, level)] on the dataset calendar. A derived close has no open, high, low or VWAP — those are
@@ -233,21 +314,27 @@ def closes_candles(dates, levels, res, start=None, end=None, vols=None):
     return out
 
 
-def _held_index(ds, tickers, set_kind, floor, start):
-    """The bought-and-held basket (group_index's `hold`): [(di, level)] from its purchase day."""
+def _held_basket(ds, tickers, set_kind, floor, start):
+    """THE BOUGHT-AND-HELD PURCHASE (one definition - the daily line and its minutes): (t0 - the purchase session's index, the members
+    bought - priced and in the universe that day, their purchase closes, every member's own closes after it) or None."""
     D = len(ds["dates"])
     inside = dq.member_closes(ds, tickers, set_kind, floor)          # who is in the universe, priced, on the purchase day
     own = dq.member_closes(ds, tickers, "full", floor)               # every member's own closes after it (held whatever the universe does)
     k0 = 0 if start is None else next((k for k, d in enumerate(ds["dates"]) if d >= start), D)
-    t0 = bought = None
     for k in range(k0, D):
         priced = [t for t, px in inside.items() if px[k] > 0]
         if len(priced) >= 2:
-            t0, bought = k, priced
-            break
-    if t0 is None:
+            return k, priced, {t: inside[t][k] for t in priced}, own
+    return None
+
+
+def _held_index(ds, tickers, set_kind, floor, start):
+    """The bought-and-held basket (group_index's `hold`): [(di, level)] from its purchase day."""
+    D = len(ds["dates"])
+    hb = _held_basket(ds, tickers, set_kind, floor, start)
+    if hb is None:
         return []
-    base = {t: inside[t][t0] for t in bought}
+    t0, bought, base, own = hb
     last = dict(base)
     out = []
     for k in range(t0, D):
@@ -259,19 +346,32 @@ def _held_index(ds, tickers, set_kind, floor, start):
     return out
 
 
-def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None, hold=False):
-    """Candles for a group index at a daily-family res: closes only (closes_candles). With a `start` the series is RE-BASED at
-    100 on its first served bar (a cluster chart begins the day after its clustering window, the first
-    day the membership was knowable - 100 marks that day). `hold`: the bought-and-held basket (group_index), bought on that day.
-    An intraday size is refused by name (2026-10-07: asked for 1h it served months)."""
+def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None, hold=False, base=None):
+    """Candles for a group index, closes only. With a `base` (the group's own first day: a cluster chart begins the
+    day after its clustering window, the first day the membership was knowable) the series is RE-BASED at 100 on that day's close, where the
+    bought-and-held basket (`hold`) is bought; `start` / `end` are the window, as for a stock. A session or longer: closes_candles. Intraday
+    (2026-10-07): the basket's value each minute (group_minute_rows) through THE ONE MINUTE ASSEMBLER, closes only - its last
+    candle of a session is the daily point - from the session after the base (nothing exists before its close)."""
+    if res in INTRA_RES:
+        if not start:
+            raise ValueError("intraday candles need an explicit start")
+        rows = group_minute_rows(ds, tickers, set_kind, floor, base, start, end or XT.today(), hold)
+        out = minute_candles(rows, INTRA_IM[res], closes_only=True)
+        for c in out:
+            c["t"], c["tEnd"] = c["t"] * 60000, c.pop("t_end") * 60000   # THE CANDLE IS ITS CUT, in the browser's epoch-ms
+            c["label"] = _intra_label(c["t"])
+            c["mfv"] = c["lit"] = None
+        return out
     if res not in DAILY_RES:
-        raise ValueError("a cluster's line is daily: its candles are a session or longer, not %s" % res)
-    out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor, hold=hold, start=start), res, start, end)
-    if start and out and out[0].get("c"):
+        raise ValueError(f"group candles: unknown res {res!r}")
+    out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor, hold=hold, start=base), res, base, end)
+    if base and out and out[0].get("c"):
         first = out[0]["c"]
         for c in out:
             if c.get("c") is not None:
                 c["c"] = 100.0 * (c["c"] / first)                   # the base bar is 100 EXACTLY: x / x is 1.0 in floating point, where x / (x / 100) landed an ulp off (99.99999999999999 on the suite's group rig, 2026-09-28)
+    if start:
+        out = [c for c in out if c["date"] >= start]          # the window, after the rebase: the base close stays 100 whatever is served
     return out
 
 
@@ -607,10 +707,13 @@ def _minute_span(key, first, n):
     return (first, first + n) if c is None else c
 
 
-def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000)):
+def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000), closes_only=False):
     """THE ONE MINUTE ASSEMBLER (2026-10-02 - the chart and the engine both): 1-minute bars (chronological; `minute_of` reads a bar's
     whole minute - Polygon's epoch-ms by default, the engine passes its own) -> n-minute candles by THE ONE CUT and THE ONE REDUCER,
-    each {key, date (its day), t (its start), t_end (its end) - whole minutes -, o, h, l, c, v, vw}."""
+    each {key, date (its day), t (its start), t_end (its end) - whole minutes -, o, h, l, c, v, vw}. `closes_only` (2026-10-07, a basket's
+    minutes): each candle its last close, everything else None - as the period assembler's."""
+    if closes_only:
+        rows = [dict(r, o=r["c"], h=r["c"], l=r["c"]) for r in rows if r.get("c") is not None]   # the reducer groups complete bars: the close stands in for the grouping alone, blanked below
     keyf = lambda r: minute_key(minute_of(r), n, collapse)
     first = {}
     for r in rows:
@@ -619,6 +722,8 @@ def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60
     for c in out:
         c["t"], c["t_end"] = _minute_span(c["key"], first[c["key"]], n)
         c["date"] = c["key"].split("#")[0]
+        if closes_only:
+            c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
     return out
 
 
@@ -692,11 +797,14 @@ def _selftest():
         ds = {"dates": [f"d{i}" for i in range(6)], "null": -1, "scales": {"px": 1},
               "recs": [rec("A", 0, [171, 353, 328, 116, 239, 359]), rec("B", 0, [292, 370, 347, 83, 360, 56])]}
         lv = dict(group_index(ds, ["A", "B"], "sp500", 0))
-        cs = group_candles(ds, ["A", "B"], "sp500", 0, "1D", start="d5")
-        c3 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", start="d3")
+        cs = group_candles(ds, ["A", "B"], "sp500", 0, "1D", base="d5")
+        c3 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", base="d3")
+        cw4 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", start="d4", base="d3")
         chk("a group charted from a start date: its first served bar is 100.0 exactly, the bars after it the levels' ratios to that day's",
             lv[5] / (lv[5] / 100.0) != 100.0 and cs and cs[0]["date"] == "d5" and cs[0]["c"] == 100.0
             and [c_["date"] for c_ in c3] == ["d3", "d4", "d5"] and c3[0]["c"] == 100.0 and all(abs(c_["c"] - 100.0 * lv[i] / lv[3]) < 1e-9 for i, c_ in zip(range(3, 6), c3)))
+        chk("the window apart from the base: from d4 the bars of the line based at d3 - the same levels, d3's 100 not served",
+            [(c_["date"], c_["c"]) for c_ in cw4] == [(c_["date"], c_["c"]) for c_ in c3[1:]])
         # (d) BOUGHT AND HELD (2026-10-04): A doubles and returns, B flat, C leaves the universe on d2 and triples, D stops trading after d2
         # at half, E lists on d3 - held from d0: 100, 125, 137.5, 137.5, 137.5; the daily-rebalanced index on d2 reads 125 x (1 + (-0.5 + 0
         # - 0.5) / 3): C is out of the universe on d2, so its tripling never enters the daily average
@@ -711,7 +819,7 @@ def _selftest():
             [round(held[k], 9) for k in range(5)] == [100.0, 125.0, 137.5, 137.5, 137.5])
         chk("the daily-rebalanced index is a different line on the same members: 125 on d1, 125 x (1 + (-0.5 + 0 - 0.5) / 3) on d2",
             abs(daily[1] - 125.0) < 1e-9 and abs(daily[2] - 125.0 * (1 - 1.0 / 3)) < 1e-9)
-        h1 = group_candles(ds, ["A", "B", "C", "D", "E"], "sp500", 0, "1D", start="d1", hold=True)
+        h1 = group_candles(ds, ["A", "B", "C", "D", "E"], "sp500", 0, "1D", base="d1", hold=True)
         chk("bought on the line's first day: from d1 the basket is bought at d1's closes - 100, 125, 125, 125",
             [(c_["date"], round(c_["c"], 9)) for c_ in h1] == [("d1", 100.0), ("d2", 125.0), ("d3", 125.0), ("d4", 125.0)])
     finally:
@@ -811,6 +919,21 @@ def _selftest():
     hours_ = [{"t": cal_.open(wk1[0]) * 60000, "tEnd": (cal_.open(wk1[0]) + 60) * 60000}, {"t": (cal_.close(wk1[0]) - 30) * 60000, "tEnd": cal_.close(wk1[0]) * 60000}]
     chk("known_index: an hour candle reads the day before until the session's last candle, which ends at its close and reads its own day",
         known_index(days_[:2], "1D", hours_, "60m") == [None, 0])
+    # ONE SESSION OF A BASKET, MINUTE BY MINUTE (2026-10-07): minutes 0..5; A from 10, B from 20 (their last prices before the session)
+    mA, mB = [(1, 11.0), (4, 9.0)], [(2, 22.0), (3, 24.0)]
+    ew = basket_session(["A", "B"], {"A": 10.0, "B": 20.0}, {"A": mA, "B": mB}, 0, 5, lvl_prev=200.0)
+    chk("a basket's minute, equal-weight: 200 x the mean of price / its last close - 200, 210, 220, 230, 210 - ending at the last minute a member traded (4), nothing past it",
+        [(m, round(v, 9)) for m, v in ew] == [(0, 200.0), (1, 210.0), (2, 220.0), (3, 230.0), (4, 210.0)])
+    ew2 = basket_session(["A", "B"], {"A": 10.0, "B": 20.0}, {"A": mA, "B": mB + [(5, 99.0)]}, 0, 5, lvl_prev=200.0)
+    chk("...nothing after a minute reaches it: B's price at minute 5 changes minute 5 alone", ew2[:5] == ew and len(ew2) == 6)
+    ho = basket_session(["A", "B"], {"A": 10.0, "B": 20.0}, {"A": mA, "B": mB}, 0, 5, base={"A": 5.0, "B": 40.0}, close_level=123.0)
+    chk("bought and held: 100 x the mean of price / purchase price (A bought at 5, B at 40) - 125, 135, 137.5, 140, 120 - and the session's last minute the daily point, given",
+        [(m, round(v, 9)) for m, v in ho] == [(0, 125.0), (1, 135.0), (2, 137.5), (3, 140.0), (4, 120.0), (5, 123.0)])
+    chk("equal-weight with fewer than 2 members priced at the last close: no value (the daily rule)",
+        basket_session(["A", "B"], {"A": 10.0}, {"A": mA}, 0, 5, lvl_prev=200.0) == [])
+    cm = minute_candles([{"t": m * 60000, "c": float(v)} for m, v in zip(range(cal_.open(wk1[0]), cal_.open(wk1[0]) + 30), range(30))], 15, closes_only=True)
+    chk("the one minute assembler, closes only: two 15-minute candles, each its last minute's close, no open, high, low or volume",
+        [(c_["c"], c_["o"], c_["h"], c_["v"]) for c_ in cm] == [(14.0, None, None, None), (29.0, None, None, None)])
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

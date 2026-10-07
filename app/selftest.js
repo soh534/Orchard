@@ -3964,6 +3964,46 @@
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
   });
 
+  await step("basket line at intraday sizes: a group average charted at 15 minutes draws closes only; bought and held, every 15-minute close is 100 x the mean of each member's own 15-minute close by then / its close on the group's first day (by hand); each session's last 15-minute close is that day's daily point", async () => {
+    const tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, avgWas = $("groupAvg").value;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const mem = ["AAPL", "MSFT", "NVDA"], key = "\u2300rig intraday";
+      chartGroupAvg("rig intraday", mem, "suite", { atIdx: dates.length - 40 });
+      $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
+      setView({ anchor: "live", span: 5, res: "15m" });
+      const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && _intra && _intra.bv && _intra.bv.n > 20; }, 60000);
+      const s0 = dates[dates.length - 6], base = dates[INSTR[key].from];
+      const addr = seriesQuery(key, "15m", s0, undefined, undefined, "hold");
+      const [g, gd, ...ms] = await Promise.all([fetch("/candles?" + addr).then(x => x.json()), fetch("/candles?" + seriesQuery(key, "1D", undefined, undefined, undefined, "hold")).then(x => x.json()),
+        ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&start=" + s0 + "&eth=0").then(x => x.json())), ...mem.map(t => fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()))]);
+      if (g.error) { throw new Error(g.error); }
+      const G = g.candles, today = G[G.length - 1].date, M15 = ms.slice(0, mem.length).map(x => x.candles), MD = ms.slice(mem.length).map(x => x.candles);
+      const bp = MD.map(D => (D.find(c => c.date === base) || {}).c);
+      const closesOnly = G.length > 20 && G.every(c => c.o == null && c.h == null && c.l == null && c.c != null);
+      let n = 0, bad = 0;
+      const lastOf = new Map();
+      for (const c of G) {
+        if (c.date >= today) { continue; }
+        lastOf.set(c.date, c);
+        const nxt = G.find(x => x.date === c.date && x.t > c.t);
+        if (!nxt) { continue; }                          // the session's last candle: the daily point (below), the members' official closes
+        const px = M15.map(C => { let v = null; for (const x of C) { if (x.t <= c.t) { v = x.c; } } return v; });   // each member's last 15-minute close by this candle (its own close when it traded in it)
+        if (px.some(v => v == null) || bp.some(v => v == null)) { continue; }
+        const want = 100 * px.reduce((acc, v, i) => acc + v / bp[i], 0) / mem.length;
+        n++;
+        if (Math.abs(c.c - want) > 1e-6 * want) { bad++; }
+      }
+      const daily = new Map(gd.candles.map(c => [c.date, c.c]));
+      const seam = [...lastOf.values()].every(c => daily.has(c.date) && Math.abs(c.c - daily.get(c.date)) < 1e-9) && lastOf.size >= 3;
+      ok = drawn && closesOnly && n > 50 && bad === 0 && seam;
+      note = "drawn at 15 minutes=" + drawn + " | closes only=" + closesOnly + " | " + n + " mid-session closes by hand from the members' own 15-minute closes, mismatches " + bad + " | each of " + lastOf.size + " sessions' last close = its daily point=" + seam;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); _stockKey = ""; paint(); }
+    log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own, each session's last close its daily point", note);
+  });
+
   await step("treemap headers: click charts the ⌀ group average", async () => {
     const selWas = selectedTicker, chartWas = _dockOpen.chart;
     // (a) The index itself is SERVER-computed now (candles.group_index — its rigged construction, 100→120→120
@@ -3979,7 +4019,7 @@
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
     const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
-    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries && gc[0].date === dates[dates.length - 300 + 1] && seriesQuery("⌀rig grp", "1D").includes("start=" + dates[dates.length - 300 + 1]);   // base bar 100 ON THE FIRST HONEST DAY (the day after the cursor); closes only (o/v null = unknown, not zero); no client series; the series is addressed from that day, so no earlier bar can be asked for
+    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries && gc[0].date === dates[dates.length - 300 + 1] && seriesQuery("⌀rig grp", "1D").includes("from=" + dates[dates.length - 300 + 1]);   // base bar 100 ON THE FIRST HONEST DAY (the day after the cursor); closes only (o/v null = unknown, not zero); no client series; the series is addressed from that day, so no earlier bar can be asked for
     $("slider").value = sliderWas;
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none";
