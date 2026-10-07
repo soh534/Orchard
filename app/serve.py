@@ -31,6 +31,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library. app may import library; library may never import app.
 import procs                                          # noqa: E402  (library/procs.py: the machine's process facts)
+import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
 _VERIFY = "--verify" in sys.argv
 if _VERIFY:                                         # the sim standing in for every IBKR book, no data worker - dev/staging on the laptop, the suite's target in the supervisor's gate
@@ -103,7 +104,7 @@ def _books_remote():
     if not p.exists():
         return None
     try:
-        return json.loads(p.read_text(encoding="utf-8")).get("url", "").rstrip("/") or None
+        return fileio.read_json(p).get("url", "").rstrip("/") or None
     except Exception:
         return None
 
@@ -177,7 +178,7 @@ def _supervisor_status():
     sp = _p.STATE / "supervisor" / "status.json"
     if not sp.exists():
         return None, None
-    return json.loads(sp.read_text(encoding="utf-8")), round(time.time() - sp.stat().st_mtime)
+    return fileio.read_json(sp), round(time.time() - fileio.stat(sp).st_mtime)
 
 
 def _alerts():
@@ -306,7 +307,7 @@ def _relaunch():
         flag.unlink()
     pid = None
     try:
-        pid = int((sup / "supervisor.pid").read_text().strip())
+        pid = int(fileio.read_text(sup / "supervisor.pid").strip())
     except Exception:
         pass
     subprocess.Popen(["cmd", "/c", "start", "Orchard", "/D", str(root), str(root / "app" / "launch.bat")],
@@ -416,7 +417,7 @@ def _oauth_ready():
     if not cf.exists():
         return None
     try:
-        cfg = json.loads(cf.read_text(encoding="utf-8"))
+        cfg = fileio.read_json(cf)
     except Exception:
         return None
     if cfg.get("consumer_key") and cfg.get("access_token") and cfg.get("access_token_secret"):
@@ -1549,7 +1550,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             cf = HERE / ".events_cache.json"
             today = XT.today()                               # the exchange calendar's today (a fixed UTC-4 was an hour off half the year)
             try:
-                cached = json.loads(cf.read_text()) if cf.exists() else None
+                cached = fileio.read_json(cf) if cf.exists() else None
                 if not cached or cached.get("date") != today or "earnings" not in cached:
                     key = pf.key()
 

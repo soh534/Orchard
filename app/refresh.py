@@ -257,7 +257,7 @@ def status(now=None, store=None, through=_UNSET, facts=None, edgar=None):
         d["note"] = (f"the store is missing {missing} session(s) ({', '.join(holes)}{'…' if missing > len(holes) else ''}); the dataset cannot rebuild until they land"
                      if missing else f"{target} not posted by Polygon yet")
     try:
-        a = _json.loads(AUDIT.read_text())
+        a = fileio.read_json(AUDIT)
         d["audit"] = {"fails": a.get("fails"), "warns": a.get("warns")}
     except (OSError, ValueError):
         d["audit"] = None
@@ -375,7 +375,7 @@ def _selftest():
         # the status file itself: JSON, atomic write, has the derived keys
         _w["error"] = None
         write_status()
-        j = _json.loads(STATUS.read_text())
+        j = fileio.read_json(STATUS)
         for k in ("state", "through", "target", "checked", "store", "activity", "progress", "error", "retry_s", "note"):
             if k not in j:
                 fails.append(f"status file lacks {k}")

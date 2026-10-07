@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 import strategy as engine                       # noqa: E402  (library/strategy.py: universe(), raw_rec()) -- a sibling now
 import dataset_query as dq                      # noqa: E402
+import fileio                                   # noqa: E402
 import derivations                              # noqa: E402  (spy drawdown bands)
 import dataset_meta as dm                       # noqa: E402  (the watchlist)
 
@@ -59,8 +60,8 @@ def _drawdowns():
 def fingerprint():
     """(short hash, built-at) of the dataset snapshot: the manifest's sha256 (dates + every record's offsets and
     metadata — a rebuild always changes it) and the blob's mtime."""
-    h = hashlib.sha256(dq.MAN.read_bytes()).hexdigest()[:12]
-    mt = dt.datetime.fromtimestamp(dq.BIN.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    h = hashlib.sha256(fileio.read_bytes(dq.MAN)).hexdigest()[:12]
+    mt = dt.datetime.fromtimestamp(fileio.stat(dq.BIN).st_mtime).strftime("%Y-%m-%d %H:%M")
     return h, mt
 
 

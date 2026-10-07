@@ -26,7 +26,7 @@ def norm(tk):
 
 def _lines(path):
     p = Path(path or PATH)
-    return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+    return fileio.read_text(p).splitlines() if p.exists() else []
 
 
 def names(path=None):

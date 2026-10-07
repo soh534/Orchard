@@ -5,6 +5,7 @@ PermissionError for milliseconds (2026-09-22: 11 of 24,384 identity-ledger repla
 seconds; after that it is a real failure and raises. The temp name carries the process and the thread, so two writers never share one.
 
   replace(tmp, dest)            the commit
+  open_read / read_bytes / read_text / read_json / stat - the read side: a file another process replaces whole, met mid-replace, tried again
   write_text(path, text)        text, utf-8
   write_json(path, obj, **kw)   JSON (json.dumps keywords pass through)
   write_bytes(path, data)
@@ -27,6 +28,40 @@ def replace(tmp, dest):
             if attempt == 19:
                 raise
             time.sleep(0.1)
+
+
+def _again(fn):
+    """A READ OF A FILE ANOTHER PROCESS REPLACES WHOLE (2026-10-07: a reader of the minute store's manifest met the live server's replace -
+    reproduced, 32 PermissionErrors in 6 s of reads beside a writer): on Windows the reader meets the replace for milliseconds - tried again
+    for up to two seconds, as the replace itself is; after that it is a real failure and raises."""
+    for attempt in range(20):
+        try:
+            return fn()
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
+
+
+def open_read(path):
+    """The file opened to read, in bytes, for a reader of a part of it (the caller closes it): the open is the moment a replace is met."""
+    return _again(lambda: open(path, "rb"))
+
+
+def read_bytes(path):
+    return _again(lambda: Path(path).read_bytes())
+
+
+def read_text(path, encoding="utf-8"):
+    return _again(lambda: Path(path).read_text(encoding=encoding))
+
+
+def read_json(path):
+    return json.loads(read_text(path))
+
+
+def stat(path):
+    return _again(lambda: Path(path).stat())
 
 
 def _tmp(path):
@@ -98,6 +133,47 @@ def _selftest():
         append_line(lg, "line %d" % k, limit=100)
     if not (lg.with_suffix(".log.1").exists() and lg.stat().st_size <= 100 + 10 and lg.read_text(encoding="utf-8").splitlines()[-1] == "line 29"):
         fails.append("a rolling log: past its limit it becomes .1 and the next line starts a new one")
+    # THE READ SIDE (2026-10-07): a read refused for a moment is tried again and returns; refused past two seconds it raises
+    tries = []
+
+    def _refused(k):
+        def fn():
+            tries.append(1)
+            if len(tries) <= k:
+                raise PermissionError("rigged")
+            return "read"
+        return fn
+    if _again(_refused(3)) != "read" or len(tries) != 4:
+        fails.append("a read refused three times is tried again and returns")
+    tries.clear()
+    try:
+        _again(_refused(99))
+        fails.append("a read refused past two seconds raises")
+    except PermissionError:
+        if len(tries) != 20:
+            fails.append("a read refused for good is tried 20 times, then raises")
+    # ...and against a real writer: another process replacing the file whole for two seconds while it is read here - the plain reads
+    # meet the replace (counted, to show the race was real), the read side never does
+    import subprocess
+    race = d / "race.json"
+    write_json(race, {"k": -1})
+    code = ("import sys, time; sys.path.insert(0, %r); import fileio; e = time.time() + 2.0; k = 0\n"
+            "while time.time() < e:\n    fileio.write_json(%r, {'k': k, 'pad': 'x' * 20000}); k += 1") % (str(Path(__file__).resolve().parent), str(race))
+    plain = 0
+    w = subprocess.Popen([sys.executable, "-c", code])
+    t_end = time.time() + 1.8
+    while time.time() < t_end:
+        try:
+            race.stat(); json.loads(race.read_text(encoding="utf-8"))
+        except PermissionError:
+            plain += 1
+        try:
+            stat(race); read_json(race)
+        except PermissionError:
+            fails.append("a read beside a writer replacing the file met the replace")
+            break
+    w.wait()
+    print("  race: plain reads refused %d times beside the writer; the read side 0" % plain)
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 

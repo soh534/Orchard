@@ -33,7 +33,7 @@ def read(path=None):
     """The fact as the owner last wrote it, with its age in seconds; None when there is none or it cannot be read."""
     p = Path(path) if path else FILE
     try:
-        f = json.loads(p.read_text(encoding="utf-8"))
+        f = fileio.read_json(p)
     except Exception:
         return None
     if not isinstance(f, dict):

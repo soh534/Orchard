@@ -138,7 +138,7 @@ def latest_expected_session(now_utc=None):
 # ---------------------------------------------------------------- the store's sidecars ------------------------
 def _read_json(p, default):
     try:
-        return json.loads(Path(p).read_text(encoding="utf-8"))
+        return fileio.read_json(p)
     except (OSError, ValueError):
         return default
 
@@ -304,7 +304,7 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
     for t in tickers:                                                 # once per pass: every stamp (the status never does this)
         if t in present:
             try:
-                r = json.loads(fact_file(ref, t).read_text())
+                r = fileio.read_json(fact_file(ref, t))
             except (OSError, ValueError):
                 stale.append(t)                                       # unreadable -> re-fetch
                 continue

@@ -129,13 +129,13 @@ class Ibkr(Broker):
             self.store = IBKR_DIR / ("book_%s.json" % stem)
         self.mem = {"conids": {}, "orders": {}, "seen": []}
         if self.store.exists():
-            self.mem.update(json.loads(self.store.read_text(encoding="utf-8")))
+            self.mem.update(fileio.read_json(self.store))
         self.by_t = {}
 
     # ---- the session -------------------------------------------------------------------------------------------------------
     def _cfg(self):
         if self.cfg_path.exists():
-            return json.loads(self.cfg_path.read_text(encoding="utf-8"))
+            return fileio.read_json(self.cfg_path)
         return {"gateway": True, "port": 5000}
 
     def client(self):

@@ -27,6 +27,8 @@ import json
 import sys
 from pathlib import Path
 
+import fileio
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = ROOT / "app" / ".data_audit.json"
@@ -133,7 +135,7 @@ def run():
     fin_files = [f for f in QUARTERS.glob("*.json") if not f.name.startswith("_")]   # the folder's _checked.json is bookkeeping, not a record (2026-09-08)
     for f in fin_files:
         try:
-            rows = json.loads(f.read_text()).get("q", [])
+            rows = fileio.read_json(f).get("q", [])
         except Exception:
             bad_eps.append(f"{f.stem}:unreadable")
             continue
@@ -152,7 +154,7 @@ def run():
     mixed = []
     for f in fin_files:
         try:
-            rows = json.loads(f.read_text()).get("q", [])[:4]
+            rows = fileio.read_json(f).get("q", [])[:4]
         except Exception:
             continue
         imp = [abs(x["ni"] / x["eps"]) for x in rows
@@ -170,7 +172,7 @@ def run():
         if f.stem not in eps_names:
             continue
         try:
-            newest = max((x.get("end") or "" for x in json.loads(f.read_text()).get("q", [])), default="")
+            newest = max((x.get("end") or "" for x in fileio.read_json(f).get("q", [])), default="")
         except Exception:
             continue
         if newest and (today - dt.date.fromisoformat(newest)).days > 140:

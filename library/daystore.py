@@ -94,7 +94,7 @@ def write_day(date, tickers, mat, fetched=None, source="grouped", root=None):
 def read_day(date, root=None):
     """-> (header dict, tickers list, int64 [n, F] array). Raises FileNotFoundError / ValueError."""
     p = Path(root or DAYS) / f"{date}.bin"
-    buf = p.read_bytes()
+    buf = fileio.read_bytes(p)
     return _decode(buf, p)
 
 
@@ -118,7 +118,7 @@ def sessions_present(root=None):
     root = Path(root or DAYS)
     out = []
     for p in root.glob("????-??-??.bin"):
-        with open(p, "rb") as f:
+        with fileio.open_read(p) as f:
             if f.read(8) == MAGIC:
                 out.append(p.stem)
     return sorted(out)

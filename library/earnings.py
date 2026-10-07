@@ -15,6 +15,7 @@ SEC rules: identifying User-Agent, <10 req/s.
 """
 
 import sec                                     # THE SEC CLIENT (library/sec.py, 2026-10-03)
+import fileio
 import json
 import os
 import time
@@ -35,7 +36,7 @@ def cik_of(ticker):
     if not f.exists():
         return None
     try:
-        c = json.loads(f.read_text()).get("cik")
+        c = fileio.read_json(f).get("cik")
         return int(c) if c else None
     except (ValueError, TypeError, OSError):
         return None
@@ -44,7 +45,7 @@ def cik_of(ticker):
 def latest_announcement(tk):
     """Newest earnings-announcement date from the EARN store ('' when unknown)."""
     try:
-        return max((e.get("d") or "" for e in json.loads(fact_file(EARN, tk).read_text()).get("events", [])), default="")
+        return max((e.get("d") or "" for e in fileio.read_json(fact_file(EARN, tk)).get("events", [])), default="")
     except Exception:
         return ""
 
@@ -143,7 +144,7 @@ def _is_current(ticker):
     if not p.exists():
         return False
     try:
-        o = json.loads(p.read_text())
+        o = fileio.read_json(p)
         if not (isinstance(o, dict) and "events" in o):     # old date-list format -> refetch
             return False
         if fs.is_absent(o):                                 # EDGAR will never serve this filer: the absence IS the answer (factstore) - never re-asked

@@ -1314,7 +1314,7 @@ def _world_tree_build(U, wa, wb, key):
     fpath = CACHE_DIR / ("wtree_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
-            out = json.loads(fpath.read_text(encoding="utf-8"))
+            out = fileio.read_json(fpath)
             if len(_WTREE) >= 4:
                 _WTREE.pop(next(iter(_WTREE)))
             _WTREE[key] = out
@@ -1450,7 +1450,7 @@ def _chain_aliases(U, L):
     fpath = CACHE_DIR / ("chains_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
-            out = json.loads(fpath.read_text(encoding="utf-8"))
+            out = fileio.read_json(fpath)
         except Exception:
             out = {}
     _CHAIN_ALIAS[key] = out
@@ -1584,7 +1584,7 @@ def cluster_names(U, wa, wb, prev_wb=None):
     fpath = CACHE_DIR / ("names_" + hashlib.sha1(key.encode()).hexdigest()[:16] + ".json")
     if DISK_CACHE and fpath.exists():
         try:
-            out = json.loads(fpath.read_text(encoding="utf-8"))
+            out = fileio.read_json(fpath)
             _NAMES[key] = out
             return out
         except Exception:
@@ -1614,7 +1614,7 @@ def cluster_names(U, wa, wb, prev_wb=None):
             pf = CACHE_DIR / ("names_" + hashlib.sha1(pkey.encode()).hexdigest()[:16] + ".json")
             if pf.exists():
                 try:
-                    prev_names = json.loads(pf.read_text(encoding="utf-8"))
+                    prev_names = fileio.read_json(pf)
                 except Exception:
                     prev_names = {}
         if prev_names:
