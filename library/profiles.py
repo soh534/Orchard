@@ -356,7 +356,7 @@ def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, 
     if group is not None:
         import dataset_query as dq
         ds = dq._load()
-        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"])
+        cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"], base=group.get("from"))
     else:
         cands = _c.candles(ticker, res, start, end, eth)
     if not cands:

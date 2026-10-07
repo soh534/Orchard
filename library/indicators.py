@@ -1362,7 +1362,7 @@ WINDOWED = {"rvwap"}   # window-relative indicators: ONE value over the bars the
 def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth="0", own=None):
     """The candles an indicator is computed on: a group's line (candles.group_candles), or a security's (its own-moves lens)."""
     if group is not None:
-        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"])
+        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"], base=group.get("from"))
     return _c.candles(ticker, res, start, end, eth, own=own)
 
 
@@ -1460,7 +1460,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
     elif group is not None:
         if cost_model is not None:
             raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
-        r = _ec.chart_basket(group, start, what, execution_, cands, res, i1, run_res=s_res)
+        r = _ec.chart_basket(group, what, execution_, cands, res, i1, run_res=s_res)
     else:
         r = run(ticker)
     if cost_model is not None:
@@ -1517,7 +1517,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                     raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
                 rule_, ex_ = _ec.split_rule(spec_in)
                 if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
-                    r = _ec.chart_basket(group, start, ("rule", rule_), ex_, cands, res, i1)
+                    r = _ec.chart_basket(group, ("rule", rule_), ex_, cands, res, i1)
                 else:
                     r = _ec.chart_rule(ticker, rule_, ex_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex2:
@@ -1570,7 +1570,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
                 if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
                     if cost_model is not None:
                         raise ValueError("a cluster's trading costs are not figured yet: take the costs off this strategy")
-                    r = _ec.chart_basket(group, start, ("swing", name, tuple(ps)), execution_, cands, res, i1)
+                    r = _ec.chart_basket(group, ("swing", name, tuple(ps)), execution_, cands, res, i1)
                 else:
                     r = _ec.chart(ticker, name, ps, execution_, cands, res, i1)
             except (ValueError, _tl.NoData, _mt.Halt) as ex_:

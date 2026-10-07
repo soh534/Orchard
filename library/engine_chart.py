@@ -274,17 +274,18 @@ def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, run_res=
 _LINES = OrderedDict()                                         # a cluster's line beside its members: one data source per cluster (a run's cache key holds it)
 
 
-def _line_source(group, start, source):
+def _line_source(group, source):
     """The members' data with the cluster's line beside them - the line the chart draws (candles.group_candles, daily), its closes alone."""
     import candles as _c
     import dataset_query as dq
     import basket_strategy as BS
     ds = dq._load()
+    start = group.get("from")
     key = (tuple(group["tickers"]), group["set"], float(group["floor"]), bool(group["hold"]), start, ds["mtime"], id(source) if source is not None else None)
     ls = _LINES.get(key)
     if ls is None:
         rows = [{"date": c["date"], "o": None, "h": None, "l": None, "c": c["c"], "v": None, "vw": None}
-                for c in _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", start, None, hold=group["hold"]) if c.get("c") is not None]
+                for c in _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"], base=start) if c.get("c") is not None]
         ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, rows)
         _LINES[key] = ls
         while len(_LINES) > 8:
@@ -294,7 +295,7 @@ def _line_source(group, start, source):
     return ls
 
 
-def chart_basket(group, start, what, ex, cands, res, i1, source=None, cal=None, run_res=None):
+def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res=None):
     """A STRATEGY ON A CLUSTER CHART (2026-10-06, library/basket_strategy.py) - `what` = ("rule", the rule) or ("swing", its name, its
     parameters): the members bought and sold together at the next open, the run cut at the visible end like any strategy's, drawn on the
     line - a mark at each entry (at the line's close it was decided on) and exit, a box per trade whose numbers are the members' real
@@ -302,7 +303,8 @@ def chart_basket(group, start, what, ex, cands, res, i1, source=None, cal=None, 
     import json as _json
     import basket_strategy as BS
     cal = cal or XT.Calendar.xnys()
-    src = _line_source(group, start, source)
+    start = group.get("from")                         # the group's own first day: its line is bought / 100 at that close
+    src = _line_source(group, source)
     members = list(group["tickers"])
     notes = []
     if what[0] == "rule":

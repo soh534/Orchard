@@ -1012,10 +1012,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
                     set_kind = (q.get("set") or ["sp500"])[0]
                     floor = float((q.get("floor") or ["50000000"])[0])
-                    if res not in _candles.DAILY_RES:
-                        raise RuntimeError("a group average is built from daily closes — daily-family resolutions only")
                     import dataset_query
-                    rows = _candles.group_candles(dataset_query._load(), tickers, set_kind, floor, res, a, b, hold=_group_hold(q))
+                    rows = _candles.group_candles(dataset_query._load(), tickers, set_kind, floor, res, a, b, hold=_group_hold(q), base=(q.get("from") or [None])[0])   # from = the group's own first day (bought / 100 at its close); start / end = the window, as for a stock
                     self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
                     return
                 if not tk:
@@ -1078,7 +1076,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     raise RuntimeError("no indicator specs (ind=)")
                 if group is not None:
                     g = {"tickers": [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()],
-                         "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0]), "hold": _group_hold(q)}
+                         "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0]), "hold": _group_hold(q), "from": (q.get("from") or [None])[0]}
                     out = _ind.indicators(specs, group=g, res=res, start=a, end=b, i0=i0, i1=i1, progress=prog)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
@@ -1116,7 +1114,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if group is not None:
-                    g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000")), "hold": _group_hold(q)}
+                    g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000")), "hold": _group_hold(q), "from": g1("from")}
                     out = _prof.profile(src, gran, group=g, res=res, start=a, end=b, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
