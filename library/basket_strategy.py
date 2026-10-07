@@ -81,7 +81,8 @@ def refusal(rule):
 
 
 def rule_basket(line, members, rule, execution, res="1D"):
-    """A buy / sell rule over the cluster's line, trading its members."""
+    """A buy / sell rule over the cluster's line, trading its members - on a chart of `res` candles (what a word without a source reads);
+    it decides at the closes of the candles its words read (rule_strategy.decision_res)."""
     if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
         raise ValueError(NEXT_OPEN_ONLY)
     why = refusal(rule)

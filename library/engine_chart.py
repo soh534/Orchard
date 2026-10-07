@@ -253,21 +253,25 @@ def chart(ticker, name, ps, ex, cands, res, i1, source=None, cal=None, run_res=N
     return {"cols": {k: v for k, v in out_cols.items() if v is not None}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
-def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, run_res=None, cl=None, whole=False):
+def chart_rule(ticker, rule, ex, cands, res, i1, source=None, cal=None, cl=None, whole=False):
     """THE STRATEGY CHIP'S RUN on the chart's candles (2026-10-03, library/rule_strategy.py), as of the visible end - drawn as a swing
-    strategy's is: the position at each close, a mark per fill, the trades."""
+    strategy's is: the position at each close, a mark per fill, the trades. It decides at the closes of the candles its words read
+    (rule_strategy.decision_res, 2026-10-07): finer than the chart's, it is drawn by its fills' real moments."""
     import json as _json
     import rule_strategy as RS
     cal = cal or XT.Calendar.xnys()
-    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, eres, since, end: RS.run_rule(ticker, rule, src, cal_, execution=ex, res=eres, start=since, end=end, since=since),
+    run_res = RS.decision_res(rule, res)
+    got = _runs(ticker, ("rule", _json.dumps(rule, sort_keys=True), text(ex)), lambda src, cal_, _rres, since, end: RS.run_rule(ticker, rule, src, cal_, execution=ex, res=res, start=since, end=end, since=since),
                 cands, res, i1, source, cal, run_res, whole)
     if got is None:
         return _empty({"engine": True, "rule": True})
     runs, eres, nmin, hi = got
-    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=bool(run_res) and CS.engine_res(run_res) != eres)
+    pos, _stop, _wait, marks, rects, tagged = _draw(runs, cands, eres, nmin, hi, cal, ex, cl, by_fills=run_res != eres)
     halted = [r["result"].halted for r in runs if r["result"].halted]
+    note = RS.checks_note(rule, res)
     meta = {"engine": True, "rule": True, "execution": ex.words(), "reads": ex.reads(), "assumed": sum(1 for x in tagged if x[7]),
-            "trades": sum(1 for x in rects if x["why"] != "open"), "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted]}
+            "trades": sum(1 for x in rects if x["why"] != "open"), "halted": [{"at": XT.wall(h["at"]), "why": h["why"]} for h in halted],
+            "decides": run_res, "notes": [note] if note else []}
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
@@ -322,8 +326,15 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     members = list(group["tickers"])
     notes = []
     if what[0] == "rule":
+        import rule_strategy as RS
+        if run_res:
+            raise ValueError(RS.NO_RULE_SIZE)
+        run_res = RS.decision_res(what[1], res)                   # it decides at the closes of the candles its words read
         wkey = ("rule", _json.dumps(what[1], sort_keys=True))
-        make = lambda eres: BS.rule_basket(BS.LINE, members, what[1], ex, eres)
+        make = lambda _rres: BS.rule_basket(BS.LINE, members, what[1], ex, res)
+        note = RS.checks_note(what[1], res)
+        if note:
+            notes.append(note)
     else:
         wkey = ("swing", what[1], tuple(what[2]))
         make = lambda eres: BS.swing_basket(BS.LINE, members, what[1], list(what[2]), ex, eres)
@@ -389,16 +400,17 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     return {"cols": {"sig": pos}, "marks": marks, "vlines": [], "rects": rects, "meta": meta}
 
 
-def split_rule(spec):
-    """'rule:<base64>b~xnext_open/resting' -> (the rule, its Execution checked against the rule's own facts). A strategy chip states its
-    execution beside the rule; one made before (no suffix) is not converted - it says to add it again."""
+def split_rule(spec, chart_res):
+    """'rule:<base64>b~xnext_open/resting' -> (the rule, its Execution checked against the rule's own facts on a chart of `chart_res`
+    candles - which words it reads on its own candles decides what can rest). A strategy chip states its execution beside the rule; one made
+    before (no suffix) is not converted - it says to add it again."""
     import rules as RL
     import rule_strategy as RS
     if SUFFIX not in spec:
         raise ValueError("this strategy chip was made before strategy chips stated their entry and exits - remove it and add it again")
     base, _, tail = spec.rpartition(SUFFIX)
     rule = RL.decode(base)
-    end_input, rest_entry, rest_exit = RS.facts(rule)
+    end_input, rest_entry, rest_exit = RS.facts(rule, chart_res)
     return rule, E.parse(tail).check(trail=False, end_input=end_input, rest_entry=rest_entry, rest_exit=rest_exit)
 
 

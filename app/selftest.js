@@ -3163,7 +3163,9 @@
       const sm = { key: "sma", id: _indSeq++, color: "#4cc9f0", period: 3, unit: "b", on: "SPY", sres: "1h" };
       activeInds.push(sm); renderChips();
       $("indOn").value = ""; $("indSres").value = "";
-      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
+      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change"));
+      const noSize = $("indSres").style.display === "none" && $("indSresLbl").style.display === "none" && $("indOn").style.display !== "none";   // a rule has no candle size of its own (2026-10-07): "on" stays
+      $("indAdd").click();
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const words = await until(() => ruleVocab(indSpec(sm, 0, 10)) !== undefined, 15000);
       ruleEdRender();
@@ -3192,11 +3194,12 @@
       }
       const got = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today).map(x => x.a + ">" + x.b);
       const same = want.length >= 5 && got.join() === want.join();
-      ok = words && drawn && same && sp.startsWith("rule:");
-      note = text + " | drawn, no refusal=" + drawn + " | AAPL: " + got.length + " trades; by hand from SPY's hours " + want.length + ", the same candles: " + same + (same ? "" : " | got " + got.slice(0, 5) + " want " + want.slice(0, 5));
+      const decides = r.meta[sp].decides === "60m" && legend().includes("decides each line at the close of the candles it reads (1 hour)");   // it reads SPY's hours alone: it decides at each hour's close, and says so
+      ok = words && drawn && same && sp.startsWith("rule:") && noSize && decides;
+      note = text + " | no candle size of its own: " + noSize + " | decides at each hour's close, said in the legend: " + decides + " (" + r.meta[sp].decides + ") | drawn, no refusal=" + drawn + " | AAPL: " + got.length + " trades; by hand from SPY's hours " + want.length + ", the same candles: " + same + (same ? "" : " | got " + got.slice(0, 5) + " want " + want.slice(0, 5));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("stratType").dispatchEvent(new Event("change")); $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; $("showSpy").dispatchEvent(new Event("change")); _ruleEdId = edWas; ruleEdRender(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
-    log(ok, "rule reading another source at an intraday size: in while SPY's price is above its own 3-hour SMA on AAPL's 15-minute chart, every trade where SPY's last completed hour said so", note);
+    log(ok, "rule reading another source at an intraday size: in while SPY's price is above its own 3-hour SMA on AAPL's 15-minute chart, every trade where SPY's last completed hour said so - deciding at each hour's close, no candle size of its own, said in the legend", note);
   });
 
   await step("rule rows switched off: every row of the editor has an on / off checkbox, ticked by default; unticking a condition runs the rule exactly as the rule written without it (the same spec), unticking a line's WHEN row takes the whole line out, ticking back restores it; the rows stay, greyed; the sentence says what runs; every buy line off asks nothing of the server, saying why", async () => {
