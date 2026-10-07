@@ -93,15 +93,20 @@ def _seg_key(ticker, y, m):
 
 
 def _load_man():
-    """The manifest, cached and reloaded when the file changes on disk. Under the store lock: no reader holds
-    the file open while the writer swaps it."""
+    """The manifest, cached and reloaded when the file changes on disk. Its write time is looked at OUTSIDE the store lock (2026-10-07:
+    every reader queued behind the lock for two disk checks); the file is read and the cache replaced under it, so no reader holds the
+    file open while the writer swaps it. A loaded manifest is never changed afterwards - a writer reloads its own under the lock before
+    adding to it - so a look handed out (Index) stays what it was."""
     global _man, _man_mtime
+    try:
+        mt = fileio.stat(MAN).st_mtime
+    except FileNotFoundError:
+        mt = None
     with _WLOCK:
-        if not MAN.exists():
+        if mt is None:
             if _man is None:
                 _man = dict(_FORMAT, segments={})
             return _man
-        mt = fileio.stat(MAN).st_mtime
         if _man is None or _man_mtime != mt:
             man = fileio.read_json(MAN)
             if {k: man.get(k) for k in _FORMAT} != _FORMAT:
@@ -132,21 +137,36 @@ def _encode_col(field, rows):
     return np.where(np.isnan(scaled), NULL, scaled).astype(np.int64)
 
 
-def has_segment(ticker, y, m):
-    return _seg_key(ticker, y, m) in _load_man()["segments"]
+class Index:
+    """ONE LOOK AT THE STORE'S INDEX (2026-10-07): a job that reads many months asks the index once and reads them all through the look.
+    A chart reading SPY's hours over eight years asked it ~600 times per request (twice a month, three candle sizes, each ask two disk
+    checks under the store lock) and queued behind the live server's writes of the months its browsing fetched - 11 s a treemap step on
+    the live server, 2 s on a quiet one. A look is the manifest as loaded, never changed afterwards (_load_man), so it answers as of the
+    moment it was taken; the blob only grows, so every segment it names stays readable."""
+    def __init__(self, man):
+        self._segments = man["segments"]
+
+    def has(self, ticker, y, m):
+        return _seg_key(ticker, y, m) in self._segments
+
+    def mtime(self, ticker, y, m):
+        """The write epoch (time.time at write) of a stored segment, or None — the freshness rule
+        (complete-by-write-time) lives in the caller, exactly as the old JSON stat().st_mtime did."""
+        seg = self._segments.get(_seg_key(ticker, y, m))
+        return seg["mtime"] if seg else None
+
+    def read(self, ticker, y, m):
+        """Decode a stored (ticker,month) segment -> list of raw bar dicts {t,o,h,l,c,vw,v} in REAL units
+        (same shape polygon_minute returns), chronological. None if not stored."""
+        return _decode(self._segments.get(_seg_key(ticker, y, m)))
 
 
-def segment_mtime(ticker, y, m):
-    """The write epoch (time.time at write) of a stored segment, or None — the freshness rule
-    (complete-by-write-time) lives in the caller, exactly as the old JSON stat().st_mtime did."""
-    seg = _load_man()["segments"].get(_seg_key(ticker, y, m))
-    return seg["mtime"] if seg else None
+def index():
+    """The store's index as of now: one look (Index) for a whole job."""
+    return Index(_load_man())
 
 
-def read_month(ticker, y, m):
-    """Decode a stored (ticker,month) segment -> list of raw bar dicts {t,o,h,l,c,vw,v} in REAL units
-    (same shape polygon_minute returns), chronological. None if not stored."""
-    seg = _load_man()["segments"].get(_seg_key(ticker, y, m))
+def _decode(seg):
     if seg is None:
         return None
     with open(BIN, "rb") as fh:
@@ -208,21 +228,32 @@ if __name__ == "__main__":   # rigged round trip in a scratch folder: Polygon's 
         write_month("AAA", 2025, 10, a, 1.0)
         write_month("AAA", 2025, 11, b, 2.0)
         write_month("BBB", 2025, 10, [], 3.0)
-        if read_month("AAA", 2025, 10) != a or read_month("AAA", 2025, 11) != b or read_month("BBB", 2025, 10) != []:
-            fails.append(f"round trip not exact: {read_month('AAA', 2025, 10)}")
-        if read_month("CCC", 2025, 10) is not None:
+        ix = index()
+        if ix.read("AAA", 2025, 10) != a or ix.read("AAA", 2025, 11) != b or ix.read("BBB", 2025, 10) != []:
+            fails.append(f"round trip not exact: {ix.read('AAA', 2025, 10)}")
+        if ix.read("CCC", 2025, 10) is not None or ix.mtime("CCC", 2025, 10) is not None:
             fails.append("an absent month read as present")
+        if ix.mtime("AAA", 2025, 11) != 2.0:
+            fails.append("a month's write time is the one it was written with")
+        c = [{"t": 1759325400000, "o": 2.0, "h": 2.0, "l": 2.0, "c": 2.0, "vw": 2.0, "v": 1.0}]
+        write_month("AAA", 2025, 10, c, 5.0)                     # written again after the look
+        if ix.read("AAA", 2025, 10) != a or ix.mtime("AAA", 2025, 10) != 1.0 or ix.has("EEE", 2025, 10):
+            fails.append("a look taken before a write answers as before it (its own segment, still readable in the grown blob)")
+        write_month("EEE", 2025, 10, c, 6.0)
+        ix2 = index()
+        if ix2.read("AAA", 2025, 10) != c or ix2.mtime("AAA", 2025, 10) != 5.0 or not ix2.has("EEE", 2025, 10) or ix.has("EEE", 2025, 10):
+            fails.append("a new look sees the writes; the old one still does not")
         try:
             write_month("DDD", 2025, 10, [{"t": 1, "o": 1e13, "h": 1.0, "l": 1.0, "c": 1.0, "vw": 1.0, "v": 1.0}], 4.0)
             fails.append("a value past the cell was stored")
         except ValueError:
             pass
-        if has_segment("DDD", 2025, 10):
+        if index().has("DDD", 2025, 10):
             fails.append("a refused month was indexed")
         MAN.write_text(json.dumps({"cell": "<i4", "scales": {"o": 1000}, "segments": {}}))
         _man = None
         try:
-            read_month("AAA", 2025, 10)
+            index()
             fails.append("a manifest in another format was read")
         except StoreFormat:
             pass

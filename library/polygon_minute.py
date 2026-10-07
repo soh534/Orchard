@@ -50,7 +50,7 @@ def _fetch_month(ticker, y, m, key):
     return rows
 
 
-def month_bars(ticker, y, m, key=None):
+def month_bars(ticker, y, m, key, ix):
     """Cached minute bars for (ticker, year, month), complete-by-WRITE-TIME rather than by
     calendar position: a file is trusted only if it was written AFTER the last close it is
     supposed to contain. ET-anchored, because a local-date rule breaks from Japan (a cache
@@ -68,15 +68,21 @@ def month_bars(ticker, y, m, key=None):
     month JSON cache is retired. Only the STORAGE changed; the complete-by-write-time freshness RULE
     is byte-for-byte the same (a segment is trusted only if it was WRITTEN after the last close it
     must contain), reading the segment's stored write-epoch instead of a file's st_mtime."""
-    seg_mt = _mstore.segment_mtime(ticker, y, m)
-    if seg_mt is not None:
-        # "Complete" = written after the after-hours end of the month's last session that has finished by now, PLUS the feed's delay
-        # (a segment written 20:05 was once trusted forever while missing the 19:45-20:00 tail). The calendar's sessions, early closes
-        # and holidays included (2026-10-02: the old rule used 20:30 on every calendar day, its own Eastern-time offset of today).
-        need = _settled_need(y, m)
-        if need is None or int(seg_mt // 60) >= need:  # nothing settled in the month yet, or written after all it should hold (intra-session growth comes from /live)
-            return _mstore.read_month(ticker, y, m)
-    return _fetch_shared(ticker, y, m, key or pf.key())
+    if _complete(ix, ticker, y, m):                  # read through the job's one look at the store (minute_store.Index)
+        return ix.read(ticker, y, m)
+    return _fetch_shared(ticker, y, m, key)
+
+
+def _complete(ix, ticker, y, m):
+    """A stored month is complete when it was written after the after-hours end of the month's last session that has finished by now,
+    PLUS the feed's delay (a segment written 20:05 was once trusted forever while missing the 19:45-20:00 tail) - the calendar's
+    sessions, early closes and holidays included (2026-10-02: the old rule used 20:30 on every calendar day, its own Eastern-time offset
+    of today). Nothing settled in the month yet: complete (intra-session growth comes from /live)."""
+    seg_mt = ix.mtime(ticker, y, m)
+    if seg_mt is None:
+        return False
+    need = _settled_need(y, m)
+    return need is None or int(seg_mt // 60) >= need
 
 
 _INFLIGHT, _INFLIGHT_GUARD = {}, threading.Lock()   # (ticker, y, m) -> the Future of the one fetch in flight: whoever needs that month waits on IT, never on another request's other months (2026-09-26)
@@ -94,6 +100,11 @@ def _fetch_shared(ticker, y, m, key):
     if not mine:
         return fut.result()
     try:
+        now = _mstore.index()                                                # the store as of now: a month another request wrote since this job's look is read, never downloaded again
+        if _complete(now, ticker, y, m):
+            rows = now.read(ticker, y, m)
+            fut.set_result(rows)
+            return rows
         rows = _fetch_month(ticker, y, m, key)
         _mstore.write_month(ticker, y, m, rows, time.time())                 # the store is safe across processes (its file lock): every instance keeps what it fetched
         fut.set_result(rows)
@@ -107,21 +118,32 @@ def _fetch_shared(ticker, y, m, key):
 
 
 def _selftest():
-    """The in-flight sharing, rigged: eight threads want the same month at once -> one download; a second month is its own."""
+    """The in-flight sharing, rigged: eight threads want the same month at once -> one download; a second month is its own. A month
+    another request wrote after a job's look is read from the store, not downloaded again."""
     import time as _t
     calls = []
     store = {}
-    orig = (globals()["_fetch_month"], _mstore.write_month, _mstore.read_month, _mstore.segment_mtime)
+
+    class Look:                                                      # a look at the rig's store: what it held when taken
+        def __init__(self):
+            self.held = dict(store)
+
+        def mtime(self, ticker, y, m):
+            return self.held[(ticker, y, m)][0] if (ticker, y, m) in self.held else None
+
+        def read(self, ticker, y, m):
+            return self.held[(ticker, y, m)][1]
+    orig = (globals()["_fetch_month"], _mstore.write_month, _mstore.index)
     def fake_fetch(ticker, y, m, key):
         calls.append((ticker, y, m)); _t.sleep(0.2); return [{"t": y * 100 + m}]
     globals()["_fetch_month"] = fake_fetch
-    _mstore.write_month = lambda ticker, y, m, rows, mtime: store.__setitem__((ticker, y, m), rows)
-    _mstore.read_month = lambda ticker, y, m: store[(ticker, y, m)]
-    _mstore.segment_mtime = lambda ticker, y, m: None
+    _mstore.write_month = lambda ticker, y, m, rows, mtime: store.__setitem__((ticker, y, m), (mtime, rows))
+    _mstore.index = Look
     try:
         out = {}
+        early = Look()                                               # a job's look, taken before anything was stored
         def want(i, m):
-            out[i] = month_bars("RIG", 2025, m, key="k")
+            out[i] = month_bars("RIG", 2025, m, "k", early)
         ths = [threading.Thread(target=want, args=(i, 1 if i < 8 else 2)) for i in range(9)]
         for th in ths:
             th.start()
@@ -131,10 +153,14 @@ def _selftest():
         print(("PASS " if ok1 else "FAIL ") + "eight requests for one month = one download, all served; another month is its own download", calls)
         ok2 = not _INFLIGHT
         print(("PASS " if ok2 else "FAIL ") + "the registry is empty afterwards")
-        print("RESULT:", "ALL PASS" if ok1 and ok2 else "FAILURES")
-        return ok1 and ok2
+        n0 = len(calls)
+        again = month_bars("RIG", 2025, 1, "k", early)               # the job's look predates the write: the store is asked again before a download
+        ok3 = again == [{"t": 202501}] and len(calls) == n0
+        print(("PASS " if ok3 else "FAIL ") + "a month another request stored after this job's look is read from the store, not downloaded again")
+        print("RESULT:", "ALL PASS" if ok1 and ok2 and ok3 else "FAILURES")
+        return ok1 and ok2 and ok3
     finally:
-        globals()["_fetch_month"], _mstore.write_month, _mstore.read_month, _mstore.segment_mtime = orig
+        globals()["_fetch_month"], _mstore.write_month, _mstore.index = orig
 
 
 FEED_DELAY = 30    # minutes: Polygon's minute feed trails the market (~15 min); a minute exists in the feed this long after it happened
@@ -238,9 +264,10 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     parts_by_ym = {}
     if progress is not None:
         progress(0, N)
+    ix = _mstore.index()                                            # ONE look at the store for the whole window (minute_store.Index)
     ex = ThreadPoolExecutor(max_workers=min(8, N))                   # months are I/O-bound; fetch concurrently (each caches its own file)
     try:
-        futs = {ex.submit(month_bars, ticker, ym[0], ym[1], key): ym for ym in list(reversed(months))}   # newest first: a shorter window's months land first
+        futs = {ex.submit(month_bars, ticker, ym[0], ym[1], key, ix): ym for ym in list(reversed(months))}   # newest first: a shorter window's months land first
         done = 0
         for fut in as_completed(futs):
             parts_by_ym[futs[fut]] = fut.result()
