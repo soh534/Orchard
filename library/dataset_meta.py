@@ -8,6 +8,7 @@ retired (the browser queries the server), the aggs with it; only these helpers w
 """
 
 import bisect
+import fileio
 import json
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +35,7 @@ def _eps_ttm(t):
     f = QUARTERS / f"{t}.json"
     if not f.exists():
         return None
-    rows = json.loads(f.read_text()).get("q", [])[:4]
+    rows = fileio.read_json(f).get("q", [])[:4]
     q = []
     for x in rows:
         if x.get("eps") is None:
@@ -161,7 +162,7 @@ def _earn_pos(t, dates):
     ef = fact_file(EARN, t)
     if not ef.exists():
         return []
-    obj = json.loads(ef.read_text())
+    obj = fileio.read_json(ef)
     events = obj.get("events", []) if isinstance(obj, dict) else []
     out = []
     for ev in events:

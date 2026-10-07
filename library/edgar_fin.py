@@ -17,6 +17,7 @@ SEC etiquette: identifying User-Agent, <10 req/s.
 """
 
 import sec                                     # THE SEC CLIENT (library/sec.py, 2026-10-03)
+import fileio
 import json
 import urllib.request
 
@@ -63,7 +64,7 @@ def ensure_quarters(tk, now=None, flush=True):
     from paths import QUARTERS, fact_file
     import earnings
     f = fact_file(QUARTERS, tk)
-    cur = json.loads(f.read_text()) if f.exists() else None
+    cur = fileio.read_json(f) if f.exists() else None
     if fs.is_absent(cur):                                       # EDGAR will never serve this filer (merged / dissolved / a fund): the absence IS the answer
         return cur, False
     stale = cur is None

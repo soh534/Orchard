@@ -4,6 +4,7 @@ freshness — ONE place, used by /fin, /fundamentals, /guidance, the events laye
 last announced; a store whose newest quarter predates the newest announcement by more than a reporting lag is
 stale BY DEFINITION (re-check daily until the quarter lands) — no per-store mtime guessing."""
 
+import fileio
 import json
 import sys
 from pathlib import Path
@@ -30,4 +31,4 @@ def guidance(tk):
     """{filed_date: {action, ...}} — the read-only guidance cache (populated offline by researchv2/guidance.py);
     {} = never extracted for this name."""
     gf = CACHE_ROOT / "guid" / f"{tk}.json"
-    return json.loads(gf.read_text()) if tk and gf.exists() else {}
+    return fileio.read_json(gf) if tk and gf.exists() else {}

@@ -101,9 +101,9 @@ def _load_man():
             if _man is None:
                 _man = dict(_FORMAT, segments={})
             return _man
-        mt = MAN.stat().st_mtime
+        mt = fileio.stat(MAN).st_mtime
         if _man is None or _man_mtime != mt:
-            man = json.loads(MAN.read_text())
+            man = fileio.read_json(MAN)
             if {k: man.get(k) for k in _FORMAT} != _FORMAT:
                 raise StoreFormat(f"{MAN} states cells {man.get('cell')} scales {man.get('scales')}, not this store's {_FORMAT}")
             _man = man
@@ -115,7 +115,7 @@ def _write_man(man):
     global _man, _man_mtime
     fileio.write_json(MAN, man)                         # atomic manifest swap
     _man = man
-    _man_mtime = MAN.stat().st_mtime
+    _man_mtime = fileio.stat(MAN).st_mtime
 
 
 def _encode_col(field, rows):

@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 
+import fileio
 from books import BookState, Position
 
 try:
@@ -55,11 +56,10 @@ def read(root, name):
     if not p.exists():
         return []
     out = []
-    with open(p, encoding="utf-8") as f:
-        for ln in f:
-            ln = ln.strip()
-            if ln:
-                out.append(json.loads(ln))
+    for ln in fileio.read_text(p).splitlines():        # whole: the account layer's repair replaces a book's ledger
+        ln = ln.strip()
+        if ln:
+            out.append(json.loads(ln))
     return out
 
 
@@ -222,8 +222,7 @@ def read_snapshot(root, name):
     p = Path(root) / name / "state.json"
     if not p.exists():
         return None
-    with open(p, encoding="utf-8") as f:
-        snap = json.load(f)
+    snap = fileio.read_json(p)
     return snap.get("state") if isinstance(snap, dict) and "schema" in snap else snap
 
 
@@ -236,8 +235,7 @@ def load_state(root, name, capital, log=None):
     st = replay(name, capital, recs)
     p = Path(root) / name / "state.json"
     if p.exists():
-        with open(p, encoding="utf-8") as f:
-            snap = json.load(f)
+        snap = fileio.read_json(p)
         if not (isinstance(snap, dict) and snap.get("schema") == schema()):
             if log:
                 log("book %s: the snapshot's shape (%s) is not the code's (%s) - rebuilt from the ledger" % (name, (snap.get("schema") if isinstance(snap, dict) else None) or "no schema", schema()))

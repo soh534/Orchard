@@ -67,7 +67,7 @@ def _ck_path(folder):
 def _ck_disk(folder):
     p = _ck_path(folder)
     try:
-        return json.loads(p.read_text(encoding="utf-8")), p.stat().st_mtime
+        return fileio.read_json(p), fileio.stat(p).st_mtime
     except (OSError, ValueError):
         return None, None
 
@@ -80,7 +80,7 @@ def _ck_migrate(folder):
             if not name.endswith(".json") or name.startswith("_"):
                 continue
             try:
-                st = json.loads((folder / name).read_text()).get("fetched")
+                st = fileio.read_json(folder / name).get("fetched")
             except (OSError, ValueError, AttributeError):
                 continue
             if st:
@@ -105,8 +105,8 @@ def _ck(folder):
             _CK[key] = ent
         return ent
     try:
-        disk_m = _ck_path(folder).stat().st_mtime
-    except OSError:
+        disk_m = fileio.stat(_ck_path(folder)).st_mtime
+    except FileNotFoundError:                                    # no index yet; met mid-replace it is read again (fileio), any other failure raises
         disk_m = None
     if disk_m is not None and disk_m != ent["mtime"]:       # another process wrote the index: take it, keep our unflushed entries
         m, disk_m2 = _ck_disk(folder)
@@ -129,8 +129,8 @@ def _ck_flush(folder):
     fileio.replace(tmp, p)
     ent["dirty"] = set()
     try:
-        ent["mtime"] = p.stat().st_mtime
-    except OSError:
+        ent["mtime"] = fileio.stat(p).st_mtime
+    except FileNotFoundError:
         ent["mtime"] = None
 
 
@@ -204,7 +204,7 @@ def read(folder, ticker):
     if not f.exists():
         return None
     try:
-        return json.loads(f.read_text())
+        return fileio.read_json(f)
     except (OSError, ValueError):
         return None
 

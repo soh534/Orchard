@@ -13,6 +13,7 @@ cells) is read from the manifest, never assumed: a dataset without it was writte
 """
 
 import bisect
+import fileio
 import json
 import struct
 import sys
@@ -55,13 +56,13 @@ def _load():
     two replacements (or on a foreign/partial pair) fails the length check and is retried briefly —
     never cached, so a torn moment can't become a permanently wrong dataset in memory."""
     global _ds
-    mt = BIN.stat().st_mtime
+    mt = fileio.stat(BIN).st_mtime
     if _ds.get("mtime") == mt:
         return _ds
     for attempt in range(10):
-        man = json.loads(MAN.read_text())
-        buf = BIN.read_bytes()
-        mt = BIN.stat().st_mtime
+        man = fileio.read_json(MAN)
+        buf = fileio.read_bytes(BIN)
+        mt = fileio.stat(BIN).st_mtime
         if man.get("blob_len") == len(buf):
             break
         time.sleep(0.2)                                          # the builder is mid-commit: manifest replaced, blob not yet

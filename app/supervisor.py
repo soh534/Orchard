@@ -83,7 +83,7 @@ def kept_read(path, empty, log):
     if not path.exists():
         return empty
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return fileio.read_json(path)
     except Exception as ex:
         os.replace(path, path.with_suffix(path.suffix + ".bad"))
         log.write("supervisor: %s could not be read (%s) - moved aside, started empty" % (path.name, ex))
@@ -172,7 +172,7 @@ def tail(path, n):
     if not p.exists():
         return []
     try:
-        with open(p, "rb") as h:
+        with fileio.open_read(p) as h:
             h.seek(0, 2)
             size = h.tell()
             h.seek(max(0, size - 524288))
@@ -340,7 +340,7 @@ def trader_round():
     loop that is stuck."""
     p = paths.round_file(LOCAL)
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
+        d = fileio.read_json(p)
     except Exception:
         return None
     d["age_s"] = round(time.time() - float(d.get("epoch") or 0))
@@ -650,7 +650,7 @@ class Notifier:
     def config(self):
         p = Path(self.cfg_path) if self.cfg_path else sup_dir() / "notify.json"
         try:
-            return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+            return fileio.read_json(p) if p.exists() else None
         except Exception:
             return None
 
@@ -772,13 +772,13 @@ class Supervisor:
                 if not p.exists():
                     continue
                 try:
-                    st = json.loads(p.read_text(encoding="utf-8"))
+                    st = fileio.read_json(p)
                     st = st.get("state", st) if isinstance(st, dict) and "schema" in st else st   # the snapshot carries its shape (ledger.snapshot, 2026-09-28)
                     row = {"name": d.name, "status": st.get("status"), "reason": st.get("reason", ""), "last_t": st.get("last_t"),
                            "positions": {k: (v.get("qty") if isinstance(v, dict) else v) for k, v in (st.get("positions") or {}).items()}}
                     tp = d / "trouble.json"                        # the trader's word on a ledger that cannot be replayed (trader.trouble, 2026-09-28): louder than the last good snapshot
                     if tp.exists():
-                        tr = json.loads(tp.read_text(encoding="utf-8"))
+                        tr = fileio.read_json(tp)
                         row["status"] = "in trouble"; row["reason"] = "%s (since %s)" % (tr.get("reason", ""), tr.get("at", "?"))
                     books.append(row)
                 except Exception as ex:
@@ -1091,7 +1091,7 @@ def stop():
     """End the running supervisor and everything under it (there is no window to close): the pid file names it."""
     pidf = sup_dir() / "supervisor.pid"
     try:
-        pid = int(pidf.read_text().strip())
+        pid = int(fileio.read_text(pidf).strip())
     except Exception:
         print("no supervisor pid file at", pidf); return
     if not pid_alive(pid):
@@ -1105,7 +1105,7 @@ def run(port=PORT, server_port=SERVER_PORT, trader=True):
     sup_dir().mkdir(parents=True, exist_ok=True)
     pidf = sup_dir() / "supervisor.pid"
     try:
-        other = int(pidf.read_text().strip())
+        other = int(fileio.read_text(pidf).strip())
     except Exception:
         other = None
     if other and other != os.getpid() and pid_alive(other):

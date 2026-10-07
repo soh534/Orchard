@@ -206,7 +206,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
         #                                  count); its eps / earnings are keyed by the label and are the living company's: null
         if living:
             rf = fact_file(REF, t)
-            ref = json.loads(rf.read_text()) if rf.exists() else None
+            ref = fileio.read_json(rf) if rf.exists() else None
             if ref is None:
                 missing_ref += 1
                 ref = {}
@@ -285,7 +285,7 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
                 fails.append(f"{t}: an ended security carries the living label's eps / earnings / gics")
             continue
         rf = fact_file(REF, t)
-        ref = json.loads(rf.read_text()) if rf.exists() else {}
+        ref = fileio.read_json(rf) if rf.exists() else {}
         cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
         want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
                 "shares": float(cs) if cs else None, "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None}
