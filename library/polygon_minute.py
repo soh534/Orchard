@@ -201,6 +201,24 @@ def today_rows(ticker, key=None):
     return rows
 
 
+def rth_rows(rows, start, end, cal=None):
+    """THE REGULAR SESSION'S ROWS (the calendar's: its open to its close, early closes included) of chronological minute rows, for the
+    sessions dated start .. end: the sessions walked in order beside the rows, one comparison a row (2026-10-07: a per-row calendar lookup
+    and date conversion cost ~1 s a month of a liquid name)."""
+    import bisect as _bs
+    cal = cal or XT.Calendar.xnys()
+    k0, k1 = _bs.bisect_left(cal.dates, start), _bs.bisect_right(cal.dates, end)
+    spans = [(cal.open(d), cal.close(d)) for d in cal.dates[k0:k1]]
+    res, j, J = [], 0, len(spans)
+    for r in rows:
+        m = int(r.get("t", 0) // 60000)
+        while j < J and spans[j][1] <= m:
+            j += 1
+        if j < J and spans[j][0] <= m:
+            res.append(r)
+    return res
+
+
 def bars_range(ticker, start, end, key=None, rth=True, progress=None):
     """Minute bars (Polygon agg dicts: t, o, h, l, c, v, ...) for [start, end] inclusive,
     assembled from the per-month cache (fetching only months not yet cached). rth=True keeps
@@ -243,10 +261,10 @@ def bars_range(ticker, start, end, key=None, rth=True, progress=None):
             while n > 0 and out[n - 1]["t"] >= t0:                  # cut any cached overlap of today's coverage (idempotent: today_rows covers from today's first bar)
                 n -= 1
             out = out[:n] + tr                                      # today's rows pass through the same session filter below as cached ones
+    if rth:
+        return rth_rows(out, start, end)
     res = []
     cal = None
-    if rth:
-        cal = XT.Calendar.xnys()
     for r in out:
         et = XT.at_ms(r.get("t", 0))
         if not (s <= et.date() <= e):
