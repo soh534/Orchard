@@ -33,6 +33,7 @@ The supervisor's own code changes only by an explicit restart: the status says w
   python app/supervisor.py --install-service   one Startup shortcut for launch.bat (one console for everything); the old trader/server shortcuts removed
   python app/supervisor.py --stop              end the running supervisor and everything under it
   python app/supervisor.py --set-notify        smtp host, port, user, password, to -> .local/supervisor/notify.json (never in git)
+  python app/supervisor.py --set-dev PATH      the dev server's checkout -> .local/supervisor/dev.json (never in git); --set-dev none: no dev server
   python app/supervisor.py --selftest          the rigs: a constructed origin and live clone, fake children, the status server
   options: --port N (status, default 8700)  --server-port N (the app server, default 8770)  --no-trader (a machine that serves but does not trade)
 """
@@ -58,6 +59,7 @@ import paths
 LOCAL = paths.STATE                                   # the instance's state root (the rig points this at a temp dir)
 PORT = 8700                                           # the status page (8771/8772 are the app server's compute children - never those)
 SERVER_PORT = 8770
+DEV_PORT = 8790                                       # THE DEV SERVER (2026-10-08): the dev checkout's code, reloaded on every change - untested, beside the gated live one
 FETCH_EVERY = 60.0
 CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
@@ -105,7 +107,7 @@ def now_s():
 
 def log_files():
     """Every log the status page can show: the supervisor's captures and the two the processes write themselves."""
-    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision")}
+    d = {n: logs_dir() / (n + ".log") for n in ("supervisor", "server", "trader", "gate", "provision", "dev")}
     d["gateway"] = logs_dir() / "gateway.log"            # the session owner's narration (app/gateway.py --own, the supervisor's child)
     d["gateway-java"] = LOCAL / "ibkr" / "gateway-java.log"   # the Java's console, written by the owner
     d["trader-own"] = LOCAL / "state" / "trader.log"
@@ -401,6 +403,42 @@ def gateway_child(live):
     return Child("gateway", [PY, app / "gateway.py", "--own"], cwd=live, probe=lambda: session_fresh(live), probe_every=60.0, probe_misses=5)
 
 
+def dev_child(live, sup_pid):
+    """THE DEV SERVER (2026-10-08: the gate takes a quarter of an hour; the dev server we had before was the working copy's
+    own serve.py, reloading on every code change): the dev checkout named in .local/supervisor/dev.json (--set-dev) served on DEV_PORT the
+    way the live server is - serve.py --worker, whose reload watch exits 3 on a code change and the supervisor starts it again on the new
+    code - as a verify instance (no broker, no trader, no data worker of its own: its own state beside the dev checkout, the live machine's
+    price data, the live checkout's Polygon key, as the gate's instance). None without the file - a machine with no dev checkout."""
+    cfg = kept_read(sup_dir() / "dev.json", None, None)
+    if not cfg or not cfg.get("path"):
+        return None
+    dev, port = Path(cfg["path"]), int(cfg.get("port") or DEV_PORT)
+    env = {"ORCHARD_SUP_PID": str(sup_pid), "ORCHARD_LOCAL": str(paths.LOCAL), "ORCHARD_STATE": str(paths.verify_state(dev))}
+    import polygon_fetch as _pf
+    k_ = _pf.key_in(Path(live) / ".env")
+    if k_:
+        env["POLYGON_API_KEY"] = k_
+    return Child("dev", [PY, dev / "app" / "serve.py", str(port), "--worker", "--verify"], cwd=dev / "app", env=env,
+                 blocked=lambda: ("the dev checkout %s is not there (--set-dev)" % dev) if not (dev / "app" / "serve.py").exists()
+                 else ("port %d is answered by a server the supervisor did not start - close it" % port) if port_answers(port) else None)
+
+
+def set_dev(arg):
+    """--set-dev PATH: the dev server serves that checkout from the supervisor's next start; --set-dev none: no dev server."""
+    p = sup_dir() / "dev.json"
+    if arg.lower() == "none":
+        if p.exists():
+            p.unlink()
+        print("no dev server from the next start")
+        return
+    dev = Path(arg).resolve()
+    if not (dev / "app" / "serve.py").exists():
+        raise SystemExit("%s is not an Orchard checkout (no app/serve.py)" % dev)
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    fileio.write_json(p, {"path": str(dev), "port": DEV_PORT})
+    print("the dev server serves %s on port %d from the supervisor's next start (POST /restart, or the page's button)" % (dev, DEV_PORT))
+
+
 def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     app = Path(live) / "app"
     kids = [Child("server", [PY, app / "serve.py", str(server_port), "--worker"], cwd=app, env={"ORCHARD_SUP_PID": str(sup_pid)},
@@ -411,6 +449,9 @@ def default_children(live, sup_pid, server_port=SERVER_PORT, trader=True):
     gw = gateway_child(live)
     if gw is not None:
         kids.append(gw)
+    dv = dev_child(live, sup_pid)
+    if dv is not None:
+        kids.append(dv)
     return kids
 
 
@@ -1244,6 +1285,25 @@ def _selftest():
           landed and code.head == sha_direct and g(origin, "rev-parse", "main").stdout.strip() == sha_direct and code.promote["why"] == "diverged"
           and code.promote["sha"] == sha_nine and "promotion failing" in ev_, (landed, (code.head or "")[:7], code.promote, list(ev_)))
 
+    # (a2) THE DEV SERVER (2026-10-08): none without its file; with it, the dev checkout's serve.py as the live server is run (a worker
+    # that exits 3 on a code change), a verify instance on the live price data with its own state beside the dev checkout; a checkout
+    # that is not there waits, saying so
+    no_dev = dev_child(A, 4242) is None
+    devco = tmp / "devco"
+    (devco / "app").mkdir(parents=True)
+    (devco / "app" / "serve.py").write_text("# rig\n")
+    sup_dir().mkdir(parents=True, exist_ok=True)
+    fileio.write_json(sup_dir() / "dev.json", {"path": str(devco), "port": DEV_PORT})
+    dvc = dev_child(A, 4242)
+    argv_ok = dvc is not None and dvc.name == "dev" and dvc.argv[1:] == [str(devco / "app" / "serve.py"), str(DEV_PORT), "--worker", "--verify"] and dvc.cwd == str(devco / "app")
+    env_ok = dvc is not None and dvc.env.get("ORCHARD_LOCAL") == str(paths.LOCAL) and dvc.env.get("ORCHARD_STATE") == str(paths.verify_state(devco)) and dvc.env.get("ORCHARD_SUP_PID") == "4242"
+    free = dvc is not None and (dvc.blocked() is None or "answered" in dvc.blocked())
+    fileio.write_json(sup_dir() / "dev.json", {"path": str(tmp / "nowhere"), "port": DEV_PORT})
+    gone = dev_child(A, 4242).blocked()
+    (sup_dir() / "dev.json").unlink()
+    check("the dev server: none without dev.json; with it, the dev checkout's serve.py --worker --verify on its port, the live price data, its own state beside the dev checkout; a checkout that is not there waits, saying so",
+          no_dev and argv_ok and env_ok and free and gone is not None and "not there" in gone and dev_child(A, 4242) is None, (no_dev, dvc.argv if dvc else None, dvc.env if dvc else None, gone))
+
     # (b) children: the restart discipline
     CRASH_WAIT, STORM_WINDOW = 0.05, 60.0
     c1 = Child("c1", [py, "-c", "import sys,time; print('hi', flush=True); time.sleep(0.2); sys.exit(3)"], cwd=tmp)
@@ -1386,6 +1446,8 @@ if __name__ == "__main__":
         sys.exit(0 if _selftest() else 1)
     if "--set-notify" in sys.argv:
         set_notify(); sys.exit(0)
+    if "--set-dev" in sys.argv:
+        set_dev(sys.argv[sys.argv.index("--set-dev") + 1]); sys.exit(0)
     if "--follow" in sys.argv:
         follow(sys.argv[sys.argv.index("--follow") + 1] if len(sys.argv) > sys.argv.index("--follow") + 1 else "127.0.0.1"); sys.exit(0)
     if "--stop" in sys.argv:
