@@ -30,7 +30,11 @@
   const stExec = async () => { $("indInput").value = "hl"; $("indEntry").value = "next_open"; $("indExit").value = "resting"; $("indStopForm").value = "replaced"; await execCtl(); };   // EVERY STRATEGY STATES ITS EXECUTION (2026-10-01): the steps below test what the chart drew before - bought at the next open, exits resting, a trailing stop replaced after each close; no unclear minute can happen there, so none is stated
   const click = el => { if (!el) { throw new Error("element missing"); } el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); };
   const key = (k, alt) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, altKey: !!alt, bubbles: true, cancelable: true }));
-  const paint = () => { _stockKey = ""; render(); };   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
+  const paint = () => { _stockKey = ""; render(); };
+  const groupLanded = async (key, ms) => (await until(() => !!(INSTR[key] && INSTR[key].members), ms || 60000)) ? INSTR[key].members : null;   // a group's members, once the server's reply carried them   // background tabs freeze rAF-coalesced repaints; force a synchronous frame so assertions see current state
+  // A RIG BASKET (2026-10-08: a group is its RECIPE - the page never hands over names): the S&P 500's names ranked lo..hi by market cap
+  // as of a close; the server computes them and its reply carries them onto the group's record (INSTR[key].members, .born, .from - dates)
+  const rigRecipe = (atIdx, lo, hi) => ({ kind: "rank", set: "sp500", as_of: dates[atIdx], measure: "marketcap", window: 21, lo, hi });
   const until = async (f, ms) => { const s = Date.now(); while (Date.now() - s < ms) { try { if (f()) { return true; } } catch (e) {} await new Promise(r => setTimeout(r, 250)); paint(); } return false; };
   const frameNo = token => window[token] || 0;      // server-fed panes bump a frame counter (window.__mapFrame / __rankFrame) each time a RESOLVED frame draws — read to prove a redraw actually happened
   const awaitFrame = (predicate, ms) => until(predicate, ms || 8000);   // wait until a server-fed pane's data-* STAMP matches the intended frame (right metric/date/focus/live-ness). The stamp is written ONLY on a resolved draw, so this is never satisfied by the kept stale frame or a "computing…" placeholder; a draw that never lands times out (fail-loud) instead of passing on the old picture. Pair with frameNo() when a check must also prove the redraw was not a no-op.
@@ -534,19 +538,18 @@
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();
       await until(() => _shownBv && _shownBv.t === "AAPL", 20000); paint();
       const hiddenForStock = $("groupAvg").style.display === "none";
-      const mem = ["AAPL", "MSFT", "NVDA", "XOM"].filter(t => INSTR[t]);
-      chartGroupAvg("suite basket", mem, "suite", { atIdx: dates.length - 260 });
       const key = "\u2300suite basket";
+      chartGroupAvg("suite basket", rigRecipe(dates.length - 260, 1, 4), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); paint();
       await until(() => _shownBv && _shownBv.t === key && _shownBv.src && _shownBv.src._args && _shownBv.src._args[5] === "hold" && _shownBv.n > 100, 30000); paint();
       const shownForGroup = $("groupAvg").style.display !== "none";
-      const bv = _shownBv, first = dates[INSTR[key].from], lastDate = bv.candles[bv.n - 1].date;
+      const mem = await groupLanded(key), bv = _shownBv, first = INSTR[key].from, lastDate = bv.candles[bv.n - 1].date, k0 = bv.candles.findIndex(c => c.date === first);   // bought at the first session after the close it was chosen at; its past before it
       const own = {};
       for (const t of mem) { const d = await (await fetch("/candles?ticker=" + t + "&res=1D")).json(); own[t] = new Map(d.candles.map(c => [c.date, c.c])); }
       const want = 100 * mem.reduce((m, t) => m + own[t].get(lastDate) / own[t].get(first), 0) / mem.length, got = bv.c[bv.n - 1];
       const daily = await (await fetch("/candles?" + seriesQuery(key, "1D"))).json(), dLast = daily.candles[daily.candles.length - 1].c;
-      ok = hiddenForStock && shownForGroup && mem.length === 4 && bv.candles[0].date === first && Math.abs(bv.c[0] - 100) < 1e-9 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
-      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 bought " + first + ": the drawn line ends " + lastDate + " at " + got.toFixed(4)
+      ok = hiddenForStock && shownForGroup && mem.length === 4 && k0 > 0 && Math.abs(bv.c[k0] - 100) < 1e-9 && Math.abs(got - want) < 1e-9 * want && Math.abs(dLast - got) > 1e-6;
+      note = "switch hidden on a stock=" + hiddenForStock + ", shown on the group=" + shownForGroup + " \u00b7 " + (mem || []).join(" ") + " bought " + first + " (" + k0 + " candles of its past before it): the drawn line ends " + lastDate + " at " + got.toFixed(4)
         + ", the members' own closes say " + want.toFixed(4) + " \u00b7 the daily-rebalanced line ends at " + dLast.toFixed(4);
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; _stockKey = ""; paint(); }
@@ -568,19 +571,20 @@
     try {
       _dockOpen.chart = true; _dockKey = "";
       const key = "\u2300rig same name";
-      chartGroupAvg("rig same name", ["AAPL", "AMZN", "GOOG", "GOOGL", "MSFT"], "suite", { atIdx: dates.length - 900 });
+      chartGroupAvg("rig same name", rigRecipe(dates.length - 900, 1, 5), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change")); $("indPeriod").value = "20"; $("indUnit").value = "b"; $("indAdd").click();
-      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && x.sma.length === x.bv.n; }, 30000);
-      const first = drawn(), nA = first.bv.n;
-      chartGroupAvg("rig same name", ["AAPL", "META", "NVDA"], "suite", { atIdx: dates.length - 1300 });   // the same name, other members, another first day
-      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && x.bv.n !== nA && x.sma.length === x.bv.n; }, 30000);
-      const second = drawn(), bv = second.bv, k = 100;
-      const hand = bv.c.slice(k - 19, k + 1).reduce((m, v) => m + v, 0) / 20;
-      const own = second.sma.length === bv.n && Math.abs(second.sma[k] - hand) < 1e-9 * hand;
+      const k = 100, handOf = x => x.bv.c.slice(k - 19, k + 1).reduce((m, v) => m + v, 0) / 20, ownOf = x => Math.abs(x.sma[k] - handOf(x)) < 1e-9 * handOf(x);
+      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && INSTR[key].members && x.sma.length === x.bv.n && ownOf(x); }, 30000);
+      const first = drawn(), nA = first.bv.n, memA = INSTR[key].members.join(" ");
+      chartGroupAvg("rig same name", rigRecipe(dates.length - 1300, 6, 8), "suite");   // the same name, other members, another close (its address is its recipe: the entries part by it)
+      await until(() => { paint(); const x = drawn(); return x && x.bv.t === key && INSTR[key].members && x.sma.length === x.bv.n && ownOf(x) && Math.abs(first.sma[k] - x.sma[k]) > 1e-6; }, 30000);
+      const second = drawn(), bv = second.bv;
+      const hand = handOf(second);
+      const own = second.sma.length === bv.n && ownOf(second) && (INSTR[key].members || []).join(" ") !== memA;
       const other = Math.abs(first.sma[k] - second.sma[k]) > 1e-6;   // the test can tell the two baskets apart
       ok = nA > 0 && own && other;
-      note = "first basket: " + nA + " candles · second (same name): " + bv.n + " candles from " + bv.candles[0].date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
+      note = "first basket (" + memA + "): " + nA + " candles · second (same name, " + (INSTR[key].members || []).join(" ") + "): " + bv.n + " candles from " + bv.candles[0].date + ", its drawn SMA " + second.sma.length + " values, at its 100th day " + second.sma[k].toFixed(4) + " = the mean of its own 20 closes " + hand.toFixed(4) + ": " + own + " (the first basket's there: " + (first.sma[k] == null ? "none" : first.sma[k].toFixed(4)) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "two group averages with one name: the second basket's chart draws its own SMA 20, never the first basket's", note);
@@ -2230,25 +2234,6 @@
     log(ok, "swing readers: the side select conjures with a reader; bidirectional composes into the spec and the label; the server answers a position of both sides with long and short rects, a short's gain the fall; the short boxes are hatched on the chart", note);
   });
 
-  // basket's numbers - every member at its close on the entry bar, every member at its close on the exit bar, averaged - and the
-  // box says how many names; checked against the members' own candles.
-  await step("group average: a reader's boxes carry the members' own numbers, bought and sold at the close - the percentage equals the members' average close-to-close move", async () => {
-    let ok = false, note = "";
-    try {
-      const mem = ["AAPL", "MSFT", "GOOGL"], spec = "swturnwig:2b~xnext_open/resting";
-      const r = await fetch("/indicators?group=" + encodeURIComponent("rig3") + "&tickers=" + mem.join(",") + "&set=sp500&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
-      const rects = ((r.rects || {})[spec] || []).filter(x => x.why !== "open" && x.members === 3);
-      const gc = await fetch("/candles?group=" + encodeURIComponent("rig3") + "&tickers=" + mem.join(",") + "&set=sp500&res=1D").then(x => x.json());
-      const px = {};
-      for (const t of mem) { const c = await fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()); px[t] = new Map(c.candles.map(k => [k.date, k.c])); }
-      const last = rects.slice(-5);
-      const checks = last.map(x => { const da = gc.candles[x.a].date, db = gc.candles[x.b].date; const mv = mem.map(t => px[t].get(db) / px[t].get(da) - 1); const want = (mv.reduce((s2, v) => s2 + v, 0) / mv.length) * 100 * (x.side === "short" ? -1 : 1); return Math.abs(x.pct - want) < 1e-6; });
-      ok = rects.length > 10 && last.length === 5 && checks.every(Boolean) && /names/.test(String(last[0].members) + " names");
-      note = rects.length + " rects with 3 members \u00b7 the last five percentages equal the members' average close-to-close move: " + checks.join(",");
-    } catch (e) { note = "THREW: " + (e && e.message || e); }
-    log(ok, "group average: a reader's boxes carry the members' own numbers, bought and sold at the close - the percentage equals the members' average close-to-close move", note);
-  });
-
   // restored on load, the indicator's boxes re-conjured for the restored choice.
   await step("the add row reopens as left: indicator, unit, k, stop, side and the max delay ride with the saved layout and re-conjure on load; the unit comes before the number", async () => {
     const ids = ["indType", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indSide", "indLateOn", "indLate"], was = {};
@@ -2282,7 +2267,7 @@
     let ok = false, note = "";
     try {
       $("slider").value = dates.length - 300;
-      chartGroupAvg("rig win", ["AAPL", "MSFT"], null); paint();
+      chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
       const a0 = view.anchor, want0 = dates.length - 300 + 1 + view.span - 1;   // the window STARTS on the first honest day (the day after the cursor)
       chartAtCursor("AAPL"); paint(); const a1 = view.anchor, t1 = selectedTicker;
       chartAtCursor("MSFT"); paint(); const a1b = view.anchor;
@@ -2854,11 +2839,11 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const mem = ["AAPL", "MSFT", "NVDA"], key = "\u2300rig strategy";
+      const key = "\u2300rig strategy";
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, at = { key: "atr", id: _indSeq++, color: "#b07cff", period: 14 };
       const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
       const d2 = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [{ chip: at.id, what: "above", obj: { num: 1 }, not: false }] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
-      chartGroupAvg("rig strategy", mem, "suite", { atIdx: dates.length - 600 });
+      chartGroupAvg("rig strategy", rigRecipe(dates.length - 600, 1, 3), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       activeInds.push(mc, at, d, d2); renderChips(); _stockKey = ""; render();
       const legend = () => $("priceChart").textContent;   // the price pane's legend: its lines are the pane's SVG text
@@ -2867,7 +2852,8 @@
       const sp = indSpec(d, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));   // the chart's own address: its averaging included
       const [r, line] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json())]);
       if (r.error || line.error) { throw new Error(r.error || line.error); }
-      const R = (r.rects || {})[sp] || [], x = R.find(t => t.why !== "open");
+      const R = (r.rects || {})[sp] || [], x = R.find(t => t.why !== "open"), mem = INSTR[key].members || [], born = INSTR[key].born;
+      const afterBorn = R.length > 0 && R.every(t => line.candles[t.a].date > born);   // THE ENGINE REFUSES THE BASKET BEFORE IT EXISTS (2026-10-08): its line's past is drawn, never traded
       const day = {};
       for (const t of mem) { day[t] = {}; for (const c of (await fetch("/candles?ticker=" + t + "&res=1D").then(y => y.json())).candles) { day[t][c.date] = c; } }
       const L = line.candles, dec = x ? L[x.a - 1].date : null, ea = x ? L[x.a].date : null, eb = x ? L[x.b].date : null;
@@ -2876,8 +2862,9 @@
       const pctOk = !!x && R.length >= 5 && traded.length === 3 && Math.abs(hand * 100 - x.pct) < 1e-6;
       selectedTicker = "AAPL"; _stockKey = ""; render();
       const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === "AAPL" && !legend().includes("not drawn: a strategy") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
-      ok = onGroup && pctOk && onStock;
+      ok = onGroup && pctOk && afterBorn && onStock;
       note = "group average: trades drawn, the rule reading ATR refused saying why, no 'trades a security' refusal=" + onGroup + " | " + R.length + " trades; the first, decided " + dec + ": the members bought at " + ea + "'s open and sold at " + eb + "'s, by hand " + (hand == null ? "-" : (hand * 100).toFixed(4)) + " %, the box " + (x ? x.pct.toFixed(4) : "-") + " %: " + pctOk + " | AAPL: its trades drawn with no refusal=" + onStock;
+      note += " | members " + mem.join(" ") + ", chosen at " + born + "'s close; the line from " + line.candles[0].date + ", every trade bought after that close=" + afterBorn;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
     log(ok, "strategy chip on a group average: the members bought and sold together at the next open, a trade's % the members' average open-to-open move by hand; a rule reading highs and lows refused, saying why; on a stock it trades as before", note);
@@ -2893,7 +2880,7 @@
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 2, unit: "wig", win: 20 };
       const st = { key: "swturn", side: "both", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" } };
       const tw = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
-      chartGroupAvg("rig swing", ["AAPL", "MSFT", "NVDA", "AMZN"], "suite", { atIdx: dates.length - 700 });
+      chartGroupAvg("rig swing", rigRecipe(dates.length - 700, 1, 4), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       activeInds.push(sw, st, tw); renderChips(); _stockKey = ""; render();
       const legend = () => $("priceChart").textContent;
@@ -2982,13 +2969,14 @@
     log(ok, "strategy on another source: a swing turn on QQQ weekly added through the add row on a daily chart, drawn on the QQQ pane, its trades the QQQ weekly chart's (same weeks, same %), held from its buy day", note);
   });
 
-  await step("on another source beside a cluster: on a group average that begins mid-history, QQQ's weekly swing turn reads QQQ from its start (its trades show from the chart's first months) and QQQ's weekly swings put nothing from before the chart on its first candle", async () => {
+  // started in 2022). Since 2026-10-08 a basket's line carries its past, so the chart that begins after its source is a young name: GE Vernova, listed 2024-04.
+  await step("on another source beside a chart that begins mid-history: on GEV (listed 2024-04), QQQ's weekly swing turn reads QQQ from its start (its trades show from the chart's first months) and QQQ's weekly swings put nothing from before the chart on its first candle", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view }, qqqWas = $("showNdq").checked;
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "\u2300rig beside";
-      chartGroupAvg("rig beside", ["MRNA", "PFE", "GILD", "REGN", "VRTX"], "suite", { atIdx: dates.findIndex(d => d >= "2022-06-14") });
+      const key = "GEV";
+      chartAtCursor(key, undefined, undefined, dates.length - 1);   // the window at the live edge: GEV's own months
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 2, unit: "wig", win: 20, on: "QQQ", sres: "1W" };
       const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" }, on: "QQQ", sres: "1W" };
@@ -3004,7 +2992,7 @@
       note = "drawn on the QQQ pane=" + drawn + " | " + R.length + " trades, the first from chart candle " + (R[0] ? R[0].a : "-") + " (within the first 3 months=" + early + ") | " + mk.length + " swing marks, " + piled + " on the first candle" + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
-    log(ok, "on another source beside a cluster: QQQ's weekly swing turn reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
+    log(ok, "on another source beside a chart that begins mid-history: QQQ's weekly swing turn reads QQQ from its start, and nothing from before the chart lands on its first candle", note);
   });
 
   await step("rule reading another source: MACD's cross on AAPL while SPY is above its own 3-week SMA (an SMA added on SPY at weekly candles), built in the editor - every entry is the open after an up-cross whose close before had SPY's last COMPLETED week above its 3-week average, checked from SPY's own weekly candles; every such cross has its entry", async () => {
@@ -3054,13 +3042,13 @@
     log(ok, "rule reading another source: MACD's cross while SPY is above its own 3-week SMA, built in the editor, entries exactly where SPY's last completed week was above it", note);
   });
 
-  await step("rule on a cluster reading QQQ: on a group average that begins mid-2022, buy when QQQ's daily swings turn up and sell when they turn down - drawn with no refusal, and its trades ARE the same rule's on QQQ's own chart (entry and exit days), none from QQQ's past on the cluster's first day", async () => {
+  await step("rule on a cluster reading QQQ: on a group average chosen at a mid-2022 close, buy when QQQ's daily swings turn up and sell when they turn down - drawn with no refusal, and its trades ARE the same rule's on QQQ's own chart entered from the session after that close (entry and exit days), none before it", async () => {
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
       const key = "\u2300rig qqq rule";
-      chartGroupAvg("rig qqq rule", ["QCOM", "AVGO", "TXN", "ADI"], "suite", { atIdx: dates.findIndex(d => d >= "2022-06-14") });
+      chartGroupAvg("rig qqq rule", rigRecipe(dates.findIndex(d => d >= "2022-06-14"), 5, 8), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20, on: "QQQ", sres: "1D" };
       const turns = s2 => ({ buy: [{ when: { chip: s2.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: s2.id, what: "downturn", obj: null }, while: [] }] });
@@ -3076,15 +3064,15 @@
       const [r, line, rq, qq] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
                                                   fetch("/indicators?ticker=QQQ&res=1D&ind=" + encodeURIComponent(sq)).then(x => x.json()), fetch("/candles?ticker=QQQ&res=1D").then(x => x.json())]);
       for (const x of [r, line, rq, qq]) { if (x.error) { throw new Error(x.error); } }
-      const L = line.candles, Q = qq.candles, first = L[0].date;
+      const L = line.candles, Q = qq.candles, first = line.from;   // the first session after the close the members were chosen at: nothing is traded before it
       const A = ((r.rects || {})[sp] || []).map(x => L[x.a].date + ">" + L[x.b].date);
-      const B = ((rq.rects || {})[sq] || []).filter(x => Q[x.a].date > first).map(x => Q[x.a].date + ">" + Q[x.b].date);   // QQQ's own trades entered after the cluster's first day
+      const B = ((rq.rects || {})[sq] || []).filter(x => Q[x.a].date >= first).map(x => Q[x.a].date + ">" + Q[x.b].date);   // QQQ's own trades entered from the cluster's first session
       const same = A.length >= 5 && A.join() === B.join();
       ok = drawn && same && sp.startsWith("rule:");
       note = "drawn, no refusal=" + drawn + " | the cluster from " + first + ": " + A.length + " trades, the first " + (A[0] || "-") + " | the same rule on QQQ's own chart: " + B.length + " entered after it, the first " + (B[0] || "-") + " | equal day for day: " + same + (same ? "" : " | cluster " + A.slice(0, 4) + " | QQQ " + B.slice(0, 4));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
-    log(ok, "rule on a cluster reading QQQ: buy when QQQ's swings turn up, sell when they turn down - drawn, and its trades are the same rule's on QQQ's own chart, day for day", note);
+    log(ok, "rule on a cluster reading QQQ: buy when QQQ's swings turn up, sell when they turn down - drawn, and its trades are the same rule's on QQQ's own chart from the session after the close it was chosen at, day for day", note);
   });
 
   // each candle from its end. Judged over the last sessions before today (today's candles may still be forming).
@@ -3999,17 +3987,25 @@
   // land a "⌀… clusters" chart, and the watchlist button must hide (a synthetic name must
   // never be offered a path into watchlist.txt).
   await step("ranked baskets: the group option cuts the names by rank on the measure, highest first, every 20 one box (the last what is left); each box's names all rank above the next box's; the basket size box reshapes it; a header charts the basket's members", async () => {
-    const gWas = $("mapGroup").value, nWas = $("rankN").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, sliderWas = $("slider").value;
+    const gWas = $("mapGroup").value, nWas = $("rankN").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, sliderWas = $("slider").value, sizeWas = $("sizeMetric").value;
     let ok = false, note = "";
     try {
       _dockOpen.map = true; _dockKey = ""; $("slider").value = dates.length - 60;
+      $("sizeMetric").value = "beta"; $("sizeMetric").dispatchEvent(new Event("input"));
       $("mapGroup").value = "rank"; $("mapGroup").dispatchEvent(new Event("input"));
       $("rankN").value = "20"; $("rankN").dispatchEvent(new Event("input"));
       const drawn = () => d3.select("#map").selectAll("text.sector-label").data().filter(d2 => d2 && d2.data && d2.data.rank);
       await until(() => { paint(); return !!_mapRanked && _mapRanked.n === 20 && drawn().length > 3; }, 60000);
       const shown = $("rankNGrp").style.display !== "none";
       const B = _mapRanked.baskets, sizes = B.map(b => b.rows.length), vals = B.map(b => b.rows.map(r => r.sz));
-      const N = sizes.reduce((x, y) => x + y, 0), cut20 = sizes.slice(0, -1).every(z => z === 20) && sizes[sizes.length - 1] === (N % 20 || 20) && B.length === Math.ceil(N / 20);
+      const N = sizes.reduce((x, y) => x + y, 0), cut20 = sizes.slice(0, -1).every(z => z === 20) && sizes[sizes.length - 1] === (N % 20 || 20) && B.length === Math.ceil(N / 20)
+        && _mapRanked.hidden === 0 && N === _mapRanked.names && B.every((b, k) => b.recipe && b.recipe.lo === 20 * k + 1 && b.recipe.hi === 20 * k + b.rows.length && b.recipe.as_of === dates[dates.length - 60]);
+      // THE SEAM (2026-10-08): the boxes are the server's ranking AS OF the close; the map's other groupings size the same tiles by /derive over the
+      // whole dataset - for a measure not in price units (beta) both must order the day's names the same, value for value
+      const iC = dates.length - 60, wC = mapWinDays();
+      await until(() => !!deriveGet("beta", "sp500", iC, wC, "suite-seam"), 60000);
+      const dv = deriveGet("beta", "sp500", iC, wC, "suite-seam"), byDerive = (setMembers("sp500", iC) || stocks).map(s2 => s2.t).filter(t => dv[t] != null).sort((x, y) => dv[y] - dv[x]);   // the day's names as the map's other groupings draw them
+      const flat = B.flatMap(b => b.rows), seamOk = byDerive.length === flat.length && flat.every((r, k) => r.s.t === byDerive[k] || dv[r.s.t] === dv[byDerive[k]]) && flat.every(r => Math.abs(r.sz - dv[r.s.t]) < 1e-9);
       const ranked = vals.every((v, k) => k === 0 || Math.min(...vals[k - 1]) >= Math.max(...v));
       const named = B[0].name.startsWith("#1\u201320 ") && B[1].name.startsWith("#21\u201340 ");
       const cap = /ranked baskets · \d+ names by .*highest first/.test($("legClu").textContent);
@@ -4019,12 +4015,13 @@
       const top = _mapRanked.baskets[0], mem = top.rows.map(r => r.s.t).sort().join();
       const lbl = [...$("map").querySelectorAll("text.sector-label")].find(t2 => { const d2 = d3.select(t2).datum(); return d2 && d2.data && d2.data.rank && d2.data.ord === 0; });
       lbl.dispatchEvent(new MouseEvent("click", { bubbles: true })); paint();
-      const key = "\u2300" + top.name, inst = INSTR[key];
-      const charted = !!inst && inst.members.slice().sort().join() === mem && /ranked by /.test(inst.name);
-      ok = shown && cut20 && ranked && named && cap && reshaped && charted;
+      const key = "\u2300" + top.name, landed = await groupLanded(key), inst = INSTR[key];
+      const charted = !!landed && landed.slice().sort().join() === mem && /ranked by /.test(inst.name) && inst.born === dates[dates.length - 60] && seriesQuery(key, "1D").includes("recipe=") && !seriesQuery(key, "1D").includes("tickers=");   // what the box holds is what its header charts: the server's members of the box's recipe
+      ok = shown && cut20 && ranked && named && cap && reshaped && seamOk && charted;
       note = "the basket size box shown=" + shown + " | " + N + " names in " + B.length + " boxes of " + sizes.slice(0, 3).join(",") + " .. " + sizes[sizes.length - 1] + "=" + cut20 + " | each box above the next=" + ranked + " | named=" + named + " (" + B[0].name + ") | caption=" + cap + " | size 50 -> " + _mapRanked.baskets.length + " boxes=" + reshaped + " | the top header charts its 50 members=" + charted;
+      note += " | the server's ranking as of " + dates[iC] + " = the map's own beta ordering, value for value: " + seamOk + " (" + flat.length + " / " + byDerive.length + ") | the header charted the box's own members, chosen at " + (inst && inst.born) + ": " + charted;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("mapGroup").value = gWas; $("rankN").value = nWas; $("slider").value = sliderWas; Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
+    finally { $("mapGroup").value = gWas; $("rankN").value = nWas; $("slider").value = sliderWas; $("sizeMetric").value = sizeWas; $("sizeMetric").dispatchEvent(new Event("input")); Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; $("mapGroup").dispatchEvent(new Event("input")); paint(); }
     log(ok, "ranked baskets: every 20 names by the measure one box, highest first, the size box reshapes it, a header charts the basket", note);
   });
 
@@ -4033,12 +4030,12 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const mem = ["AAPL", "MSFT", "NVDA"], key = "\u2300rig intraday";
-      chartGroupAvg("rig intraday", mem, "suite", { atIdx: dates.length - 40 });
+      const key = "\u2300rig intraday";
+      chartGroupAvg("rig intraday", rigRecipe(dates.length - 40, 1, 3), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
       setView({ anchor: "live", span: 5, res: "15m" });
       const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && _intra && _intra.bv && _intra.bv.n > 20; }, 60000);
-      const s0 = dates[dates.length - 6], base = dates[INSTR[key].from];
+      const mem = await groupLanded(key), s0 = dates[dates.length - 6], base = INSTR[key].from;
       const addr = seriesQuery(key, "15m", s0, undefined, undefined, "hold");
       const [g, gd, ...ms] = await Promise.all([fetch("/candles?" + addr).then(x => x.json()), fetch("/candles?" + seriesQuery(key, "1D", undefined, undefined, undefined, "hold")).then(x => x.json()),
         ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&start=" + s0 + "&eth=0").then(x => x.json())), ...mem.map(t => fetch("/candles?ticker=" + t + "&res=1D").then(x => x.json()))]);
@@ -4073,15 +4070,15 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const mem = ["AAPL", "MSFT", "NVDA"], key = "\u2300rig 15m trade";
-      chartGroupAvg("rig 15m trade", mem, "suite", { atIdx: dates.length - 30 });
+      const key = "\u2300rig 15m trade";
+      chartGroupAvg("rig 15m trade", rigRecipe(dates.length - 30, 1, 3), "suite");
       setView({ anchor: "live", span: 5, res: "15m" });
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" };
       const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
       activeInds.push(mc, d); renderChips(); _stockKey = ""; render();
       const legend = () => $("priceChart").textContent;
       const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 90000);
-      const s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", s0, undefined, undefined, groupLens(key));
+      const mem = INSTR[key].members || [], s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", s0, undefined, undefined, groupLens(key));
       const [r, line, ...mc15] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
         ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&start=" + s0 + "&eth=0").then(x => x.json()))]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
@@ -4113,16 +4110,18 @@
     // with a null where only one member has data, is `python viz/candles.py --test`). Here: a real 2-member
     // group through the real path must land server candles whose base bar is exactly 100 and whose header
     // says "group avg" — the browser holds only the group's identity, never a series.
-    const two = ["AAPL", "MSFT"];                   // two names in the S&P 500 through the whole calendar (a whole-calendar record can still have LEFT the index - the server masks each by the universe per day, and a group after the cut needs both priced there)
     const ivWas = $("stockInterval").value;         // THE RIG READS DAILY BARS (2026-09-04: a saved view in weekly candles made the first bar a week's close, 101.38, not the base day's 100 - the rig's assumption, not the app's defect): pin the candle size for the measurement, restore after
     $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("input")); paint();
     const sliderWas = $("slider").value; $("slider").value = dates.length - 300;   // THE IMPOSSIBLE PERIOD (2026-09-15): the group begins the day after the cursor, so the cursor must sit before the live edge to chart anything
-    chartGroupAvg("rig grp", two, null); paint();
+    chartGroupAvg("rig grp", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
     const gk = Object.keys(_candleS.map).find(k => { const e = _candleS.map[k]; return !!(e && e._args && e._args[0] === "⌀rig grp"); });
     await until(() => { const e = gk && _candleS.map[gk]; return e && !e.loading && e.candles && e.candles.length; }, 15000); paint();
     const ge = gk && _candleS.map[gk], gc = ge && ge.candles ? ge.candles : [];
     const noSeries = ["px", "c", "o", "h", "l", "vol", "vw", "mfm"].every(k => !(k in (INSTR["⌀rig grp"] || {})));   // the group is IDENTITY only in the browser (name, members, universe): no series key of any kind
-    const rigOk = gc.length > 2 && gc[0].c === 100 && gc[0].o == null && gc[0].v == null && noSeries && gc[0].date === dates[dates.length - 300 + 1] && seriesQuery("⌀rig grp", "1D").includes("from=" + dates[dates.length - 300 + 1]);   // base bar 100 ON THE FIRST HONEST DAY (the day after the cursor); closes only (o/v null = unknown, not zero); no client series; the series is addressed from that day, so no earlier bar can be asked for
+    await groupLanded("⌀rig grp");
+    const fromD = dates[dates.length - 300 + 1], g0 = gc.findIndex(c => c.date === fromD);
+    const rigOk = gc.length > 2 && g0 > 0 && gc[g0].c === 100 && gc[g0].o == null && gc[g0].v == null && noSeries && gc[0].date < fromD && INSTR["⌀rig grp"].from === fromD
+      && seriesQuery("⌀rig grp", "1D").includes("recipe=") && !seriesQuery("⌀rig grp", "1D").includes("tickers=");   // 100 ON THE FIRST SESSION AFTER THE CLOSE IT WAS CHOSEN AT, its past before it (2026-10-08); closes only (o/v null = unknown, not zero); no client series; the address is the recipe, never the names
     $("slider").value = sliderWas;
     const rigShown = $("stockTk").textContent.startsWith("⌀rig grp") && $("stockTk").textContent.includes("group avg");
     const watchHid = $("watchAdd").style.display === "none";
@@ -4156,15 +4155,17 @@
         return false;
       } finally { box.style.pointerEvents = ""; }
     };
-    const clickDepth = sel => {
+    const clickDepth = async sel => {
       if (!hitClick(grpTexts(sel))) { return { ok: false, note: sel + ": no header hit-testable (pointer-events?)" }; }
       paint();
-      const key = selectedTicker || "", ci = INSTR[key];
+      const key = selectedTicker || "";
+      await groupLanded(key, 120000);                 // the members arrive with the server's reply to the group's recipe
+      const ci = INSTR[key];
       const ok = key.startsWith("⌀") && ci && ci.synth && ci.members && ci.members.length >= 2 && ci.name.includes("clusters");   // the mass's FULL membership, named for the window it was cut over
       if (ci) { delete INSTR[key]; }
       return { ok, note: key + " (" + (ci && ci.members ? ci.members.length : "?") + ")" };
     };
-    const d1 = clickDepth("text.sector-label"), d2 = clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
+    const d1 = await clickDepth("text.sector-label"), d2 = await clickDepth("text.sub-label");   // a root mass's header, then a sub-mass's header inside one
     delete INSTR["⌀rig grp"];
     $("mapGroup").value = "sector"; $("mapGroup").dispatchEvent(new Event("input"));
     Object.assign(_dockOpen, dockWas); panelOpen = panelWas; _dockKey = "";   // the user's dock layout back exactly as inherited
@@ -4172,6 +4173,36 @@
     log(rigOk && rigShown && watchHid && d1.ok && d2.ok, "treemap headers: click charts the ⌀ group average",
         (rigOk ? "server group candles: base 100, closes-only, no client series" : "group candles " + (gc.length ? "base " + gc[0].c + " o=" + gc[0].o + " v=" + gc[0].v : "NOT LANDED") + " clientSeries=" + !noSeries) +
         " · shown=" + rigShown + " watchHidden=" + watchHid + " · root mass " + d1.note + " · sub-mass " + d2.note);
+  });
+
+  // THE PANE'S MASS IS A RECIPE TOO (2026-10-08): a still click on a mass of the co-move pane charts the node of the tree the pane shows, its
+  // window ending at that tree's close - the server's members equal the mass's own, and the group is born at that close.
+  await step("co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", async () => {
+    const dockWas = { ..._dockOpen }, selWas = selectedTicker, uniWas = cmUniverse();
+    let ok = false, note = "";
+    try {
+      _dockOpen.comove = true; _dockKey = "";
+      if (cmUniverse() !== "sp500") { $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); }
+      const el = $("comovemap");
+      const target = () => {                          // a mass whose centre hit-tests to itself (the pane's own pick rule: the nearest hit within its radius)
+        const z = paneZ(), H = _cmw.hit || [];
+        for (const q of H.filter(q2 => q2 && q2.nd).sort((a, b) => b.cnt - a.cnt)) {
+          let best = -1, bd = 1e9;
+          for (const h of H) { const d = Math.hypot(q.x - h.x, q.y - h.y); if (d <= h.r + 3 / z.k && d < bd) { bd = d; best = h.k; } }
+          if (best === q.k) { return q; }
+        }
+        return null;
+      };
+      await until(() => { drawComoveView(); return _cmw.uni === "sp500" && el.clientWidth > 0 && !!target(); }, 400000);
+      const q = target(), z = paneZ(), r = el.getBoundingClientRect(), want = _cmwMembers(q.nd).slice().sort().join(), wb = _cmw.wb;
+      const at = { clientX: r.left + q.x * z.k + z.tx, clientY: r.top + q.y * z.k + z.ty, bubbles: true };
+      el.dispatchEvent(new MouseEvent("mousedown", at)); el.dispatchEvent(new MouseEvent("mouseup", at));
+      const key = selectedTicker || "", got = await groupLanded(key, 120000), inst = INSTR[key] || {};
+      ok = key.startsWith("⌀") && !!got && got.slice().sort().join() === want && inst.born === dates[wb];
+      note = "clicked the mass " + q.nm + " (" + q.cnt + ") -> " + key + " | the server's members = the mass's own " + (got ? got.length : "-") + ": " + (!!got && got.slice().sort().join() === want) + " | born " + inst.born + " = the pane's tree close " + dates[wb];
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); } Object.assign(_dockOpen, dockWas); selectedTicker = selWas; _dockKey = ""; _stockKey = ""; paint(); }
+    log(ok, "co-move pane: a click on a mass charts its recipe - the server's members equal the mass's whole membership, born at the close the pane's tree ends on", note);
   });
 
   // 15L — ego treemap: the charted stock's own neighbourhood, as of the CURSOR date. Pins the three

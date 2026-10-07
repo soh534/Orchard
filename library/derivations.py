@@ -1005,6 +1005,7 @@ def _leadage(ds, kind, floor, i, w, job=None):
         PX[k2] = _real_full(ds, m, mask, "px")
     ages = np.zeros(N, np.int64)
     alive = np.ones(N, bool)
+    known = np.zeros(N, bool)                                  # a name with no return in the newest block is UNKNOWN, never 0 (2026-10-08: the pool holds every name ever in the universe - a later member, or one not yet listed, read 0 at a date before it)
     for b in range(24):                                        # cap at ~two years of streak — beyond that the story is told
         e = i - 21 * b
         s = e - 21
@@ -1016,12 +1017,14 @@ def _leadage(ds, kind, floor, i, w, job=None):
         if valid.sum() < 25:
             break
         cut = np.nanpercentile(r[valid], 80)                   # the block's top-quintile threshold among names that EXIST there
+        if b == 0:
+            known = valid
         top = valid & (r >= cut)
         ages[alive & top] += 1
         alive &= top
         if not alive.any():
             break
-    return {m["t"]: int(ages[k2]) for k2, (m, _) in enumerate(pool)}
+    return {m["t"]: (int(ages[k2]) if known[k2] else None) for k2, (m, _) in enumerate(pool)}
 
 
 def _composite(ds, kind, floor, i, w, job=None):

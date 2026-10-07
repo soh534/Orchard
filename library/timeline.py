@@ -50,6 +50,13 @@ class Source:
         """The last instant the data reaches (None: all of it)."""
         return None
 
+    def born(self, name):
+        """THE MOMENT THE SERIES EXISTS (2026-10-08: model the world, then make wrong impossible): the instant from which
+        `name` is information at all - a basket chosen at a close exists from that close (library/selection.py: its members are a
+        fact born there); None: always. The door refuses it before then, as it refuses a candle not closed; the run loop decides only
+        from then (simulate). Its past, read from then on, is ordinary history."""
+        return None
+
     def closes_only(self, name):
         """True for a series that has its closes alone (a cluster's line - library/basket_strategy.py): its weeks and months are
         assembled from the closes (candles.period_candles closes_only)."""
@@ -60,13 +67,17 @@ class TapeSource(Source):
     """Hand-built data: daily = {name: [candle, ...]}, minutes = {(name, date): [minute, ...]} (a minute's t = its first instant);
     closes_only = the names that have their closes alone."""
 
-    def __init__(self, daily=None, minutes=None, closes_only=()):
+    def __init__(self, daily=None, minutes=None, closes_only=(), born=None):
         self._d = daily or {}
         self._m = minutes or {}
         self._co = set(closes_only)
+        self._born = dict(born or {})                      # name -> the instant it exists from
 
     def closes_only(self, name):
         return name in self._co
+
+    def born(self, name):
+        return self._born.get(name)
 
     def daily(self, name):
         return self._d.get(name, [])
@@ -128,6 +139,9 @@ class Truncated(Source):
 
     def closes_only(self, name):
         return self._s.closes_only(name)
+
+    def born(self, name):
+        return self._s.born(name)
 
     def minutes(self, name, date):
         if self._cal.open(date) >= self._cut:
@@ -243,6 +257,9 @@ class Door:
 
     def candles(self, name, res="1D", day=None):
         now = self._clock.now
+        b = self._src.born(name)
+        if b is not None and now < b:
+            raise LookAhead("%s does not exist yet at %s: it exists from %s (the close its members were chosen at)" % (name, XT.wall(now), XT.wall(b)))
         if res == "1D":
             rows, known = self._daily_of(name)
             return CandleView(rows, bisect.bisect_right(known, now), "%s 1D" % name, self._known_date)

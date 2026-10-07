@@ -12,5 +12,3 @@ memo after a loss
 sit out after a loss
 swing break: the outside-band gate conjures its window and sigma boxes
 auto k: auto is a choice of the unit dropdown
-# A GROUP AVERAGE IS NOT A SECURITY: no orders an engine can fill; a strategy on a group chart waits for a basket design:
-group average: a reader's boxes carry the members' own numbers

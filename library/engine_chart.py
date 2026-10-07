@@ -285,7 +285,7 @@ def _line_source(group, source):
     import basket_strategy as BS
     ds = dq._load()
     start = group.get("from")
-    key = (tuple(group["tickers"]), group["set"], float(group["floor"]), bool(group["hold"]), start, ds["mtime"], id(source) if source is not None else None)
+    key = (tuple(group["tickers"]), group["set"], float(group["floor"]), bool(group["hold"]), start, group.get("born"), ds["mtime"], id(source) if source is not None else None)
     ls = _LINES.get(key)
     if ls is None:
         rows = [{"date": c["date"], "o": None, "h": None, "l": None, "c": c["c"], "v": None, "vw": None}
@@ -303,7 +303,8 @@ def _line_source(group, source):
                     by.setdefault(XT.wall(m)[:10], []).append({"t": m, "o": None, "h": None, "l": None, "c": r["c"], "v": None, "vw": None})
                 mcache[mk] = by
             return mcache[mk].get(day)
-        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, rows, minutes_of=mins)
+        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, rows, minutes_of=mins,
+                           born=XT.Calendar.xnys().close(group["born"]) if group.get("born") else None)   # the line exists from the close its members were chosen at (selection.born): the engine refuses it before
         _LINES[key] = ls
         while len(_LINES) > 8:
             _LINES.popitem(last=False)

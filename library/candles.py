@@ -325,19 +325,19 @@ def group_minute_rows(ds, tickers, set_kind, floor, base, start, end, hold=False
             k = cal.session_at(m)
             if k is not None:
                 mins[t].setdefault(cal.dates[k], []).append((m, r.get("c")))
+    hb = None
     if hold:
         hb = _held_basket(ds, tickers, set_kind, floor, base)
         if hb is None:
             return []
         _t0, bought, basepx, own = hb
-    else:
-        inside = dq.member_closes(ds, tickers, set_kind, floor)
+    inside = dq.member_closes(ds, tickers, set_kind, floor)
     out = []
     for d in sess:
         p = prev_di(d)
         if p is None:
             continue
-        if hold:
+        if hold and base and d > base:                    # held from the base close on; before it the past's equal-weight rule (group_levels)
             ref = {}
             for t in bought:
                 ks = [k for k in range(p, -1, -1) if own[t][k] > 0][:1]
@@ -423,15 +423,33 @@ def group_candles(ds, tickers, set_kind, floor, res, start=None, end=None, hold=
         return out
     if res not in DAILY_RES:
         raise ValueError(f"group candles: unknown res {res!r}")
-    out = closes_candles(ds["dates"], group_index(ds, tickers, set_kind, floor, hold=hold, start=base), res, base, end)
-    if base and out and out[0].get("c"):
-        first = out[0]["c"]
-        for c in out:
-            if c.get("c") is not None:
-                c["c"] = 100.0 * (c["c"] / first)                   # the base bar is 100 EXACTLY: x / x is 1.0 in floating point, where x / (x / 100) landed an ulp off (99.99999999999999 on the suite's group rig, 2026-09-28)
+    out = closes_candles(ds["dates"], group_levels(ds, tickers, set_kind, floor, hold, base), res, None, end)
     if start:
         out = [c for c in out if c["date"] >= start]          # the window, after the rebase: the base close stays 100 whatever is served
     return out
+
+
+def group_levels(ds, tickers, set_kind, floor, hold=False, base=None):
+    """A GROUP'S DAILY LINE WITH ITS PAST (2026-10-08: the prices and swings before a basket existed are not forward-looking -
+    only trading there would be): [(di, level)] over the whole calendar - the equal-weight index of the members' moves - re-based at 100
+    on `base`'s close; bought and held (`hold`) from that close on, the past before it the equal-weight index meeting it at 100. Nothing
+    of the past is traded: the engine refuses the group before the close its members were chosen at (timeline.Source.born)."""
+    eq = group_index(ds, tickers, set_kind, floor, hold=False)
+    if not base:
+        return eq
+    dates = ds["dates"]
+    k0 = bisect.bisect_left(dates, base)
+    if hold:
+        held = group_index(ds, tickers, set_kind, floor, hold=True, start=base)
+        if not held:
+            return []
+        ref = dict(eq).get(held[0][0])
+        past = [(di, v * 100.0 / ref) for di, v in eq if di < held[0][0]] if ref else []
+        return past + held
+    at = next(((di, v) for di, v in eq if di >= k0), None)
+    if at is None:
+        return eq
+    return [(di, 100.0 if di == at[0] else 100.0 * (v / at[1])) for di, v in eq]   # the base bar is 100 EXACTLY (x / x is 1.0; x / (x / 100) landed an ulp off, 2026-10)
 
 
 def _attach_flow(candles_list, daily_bars_list, keyf, ticker, start, end, progress=None):
@@ -880,11 +898,12 @@ def _selftest():
         cs = group_candles(ds, ["A", "B"], "sp500", 0, "1D", base="d5")
         c3 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", base="d3")
         cw4 = group_candles(ds, ["A", "B"], "sp500", 0, "1D", start="d4", base="d3")
-        chk("a group charted from a start date: its first served bar is 100.0 exactly, the bars after it the levels' ratios to that day's",
-            lv[5] / (lv[5] / 100.0) != 100.0 and cs and cs[0]["date"] == "d5" and cs[0]["c"] == 100.0
-            and [c_["date"] for c_ in c3] == ["d3", "d4", "d5"] and c3[0]["c"] == 100.0 and all(abs(c_["c"] - 100.0 * lv[i] / lv[3]) < 1e-9 for i, c_ in zip(range(3, 6), c3)))
-        chk("the window apart from the base: from d4 the bars of the line based at d3 - the same levels, d3's 100 not served",
-            [(c_["date"], c_["c"]) for c_ in cw4] == [(c_["date"], c_["c"]) for c_ in c3[1:]])
+        chk("a group's line carries its past and is 100.0 EXACTLY on its base close (2026-10-08: the past is read, never traded): based at d5 the bars d0 .. d5, d5 100.0, every bar the levels' ratio to d5's; based at d3 the same past, d3 100.0",
+            lv[5] / (lv[5] / 100.0) != 100.0 and [c_["date"] for c_ in cs] == ["d0", "d1", "d2", "d3", "d4", "d5"] and cs[5]["c"] == 100.0
+            and all(abs(c_["c"] - 100.0 * lv[i] / lv[5]) < 1e-9 for i, c_ in enumerate(cs))
+            and [c_["date"] for c_ in c3] == ["d0", "d1", "d2", "d3", "d4", "d5"] and c3[3]["c"] == 100.0 and all(abs(c_["c"] - 100.0 * lv[i] / lv[3]) < 1e-9 for i, c_ in enumerate(c3)))
+        chk("the window apart from the base: from d4 the bars of the line based at d3 - the same levels",
+            [(c_["date"], c_["c"]) for c_ in cw4] == [(c_["date"], c_["c"]) for c_ in c3[4:]])
         # (d) BOUGHT AND HELD (2026-10-04): A doubles and returns, B flat, C leaves the universe on d2 and triples, D stops trading after d2
         # at half, E lists on d3 - held from d0: 100, 125, 137.5, 137.5, 137.5; the daily-rebalanced index on d2 reads 125 x (1 + (-0.5 + 0
         # - 0.5) / 3): C is out of the universe on d2, so its tripling never enters the daily average
@@ -900,8 +919,8 @@ def _selftest():
         chk("the daily-rebalanced index is a different line on the same members: 125 on d1, 125 x (1 + (-0.5 + 0 - 0.5) / 3) on d2",
             abs(daily[1] - 125.0) < 1e-9 and abs(daily[2] - 125.0 * (1 - 1.0 / 3)) < 1e-9)
         h1 = group_candles(ds, ["A", "B", "C", "D", "E"], "sp500", 0, "1D", base="d1", hold=True)
-        chk("bought on the line's first day: from d1 the basket is bought at d1's closes - 100, 125, 125, 125",
-            [(c_["date"], round(c_["c"], 9)) for c_ in h1] == [("d1", 100.0), ("d2", 125.0), ("d3", 125.0), ("d4", 125.0)])
+        chk("bought on the line's first day: from d1 the basket is bought at d1's closes - 100, 125, 125, 125; before it its past, the equal-weight index meeting it at 100 (d0: 100 x 100 / 125 = 80)",
+            [(c_["date"], round(c_["c"], 9)) for c_ in h1] == [("d0", 80.0), ("d1", 100.0), ("d2", 125.0), ("d3", 125.0), ("d4", 125.0)])
     finally:
         dq._ints, dq.umask = orig_ints, orig_umask
     # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last

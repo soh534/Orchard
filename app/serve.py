@@ -649,6 +649,17 @@ def _wire(msg):
     sys.stderr.flush()
 
 
+def _group_of(q):
+    """A GROUP FROM ITS ADDRESS (2026-10-08: model the world, then make wrong impossible): recipe= (library/selection.py,
+    url-safe base64 of its JSON) - the server computes its members as of its date's close and its dates; the page never hands over names.
+    The line prices the members' own closes (set "full": the basket is those names, whatever index they were in that day)."""
+    import selection as _sel
+    import dataset_query
+    r = _sel.decode((q.get("recipe") or [""])[0])
+    return {"recipe": r, "tickers": _sel.members(r), "set": "full", "floor": dataset_query.FLOOR, "hold": _group_hold(q),
+            "born": _sel.born(r), "from": _sel.first_day(r)}
+
+
 def _group_hold(q):
     """A group's averaging on its series address (avg=): daily (rebalanced each day, the default address) or hold (bought on the
     line's first day and held). Anything else is refused."""
@@ -892,7 +903,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if _WORLD_PORT and (self.path.startswith("/world") or self.path.startswith("/wderive") or self.path.startswith("/predict") or _tree_scores(self.path)):   # the world family gets its OWN child (2026-09-02): its tree builds are the heaviest jobs in the app and must never sit on the clustering family's GIL; every consumer of a world tree lives here (2026-09-06: the tree-kind territory scores joined - they were building the tree in the compute child)
             self._proxy(_WORLD_PORT)
             return
-        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
+        if _COMPUTE_PORT and (self.path.startswith("/derive") or self.path.startswith("/ranking") or self.path.startswith("/setups") or self.path.startswith("/gderive") or self.path.startswith("/comove") or self.path.startswith("/world") or self.path.startswith("/wderive")) and not self.path.startswith("/derivelive"):   # /gderive + /comove joined the heavy family 2026-08-30: a fresh clustering / territory-score compute is seconds of GIL — on the main worker it overflowed the accept backlog under load (ERR_CONNECTION_REFUSED storms), the exact one-GIL problem the split exists for; /world+/wderive fall through here only when the world child is off
             self._proxy(_COMPUTE_PORT)
             return
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
@@ -1010,12 +1021,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "own": _cmv.own_meta(tk, own)}).encode(), code=200)
                     return
                 if group is not None:
-                    tickers = [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()]
-                    set_kind = (q.get("set") or ["sp500"])[0]
-                    floor = float((q.get("floor") or ["50000000"])[0])
                     import dataset_query
-                    rows = _candles.group_candles(dataset_query._load(), tickers, set_kind, floor, res, a, b, hold=_group_hold(q), base=(q.get("from") or [None])[0])   # from = the group's own first day (bought / 100 at its close); start / end = the window, as for a stock
-                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows}).encode(), code=200)
+                    g = _group_of(q)
+                    rows = _candles.group_candles(dataset_query._load(), g["tickers"], g["set"], g["floor"], res, a, b, hold=g["hold"], base=g["from"])   # its past, 100 on its first day's close (bought there when held)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "members": g["tickers"], "born": g["born"], "from": g["from"], "recipe": (q.get("recipe") or [""])[0]}).encode(), code=200)
                     return
                 if not tk:
                     raise RuntimeError("no ticker")
@@ -1076,9 +1085,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if not specs:
                     raise RuntimeError("no indicator specs (ind=)")
                 if group is not None:
-                    g = {"tickers": [t for t in (q.get("tickers") or [""])[0].split(",") if t.strip()],
-                         "set": (q.get("set") or ["sp500"])[0], "floor": float((q.get("floor") or ["50000000"])[0]), "hold": _group_hold(q), "from": (q.get("from") or [None])[0]}
-                    out = _ind.indicators(specs, group=g, res=res, start=a, end=b, i0=i0, i1=i1, progress=prog)
+                    out = _ind.indicators(specs, group=_group_of(q), res=res, start=a, end=b, i0=i0, i1=i1, progress=prog)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
                 if not tk:
@@ -1115,8 +1122,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             prog = (lambda d, t: derivations._prog(job, d, t)) if job else None; derivations.bind(job)
             try:
                 if group is not None:
-                    g = {"tickers": [t for t in g1("tickers", "").split(",") if t.strip()], "set": g1("set", "sp500"), "floor": float(g1("floor", "50000000")), "hold": _group_hold(q), "from": g1("from")}
-                    out = _prof.profile(src, gran, group=g, res=res, start=a, end=b, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
+                    out = _prof.profile(src, gran, group=_group_of(q), res=res, start=a, end=b, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, daily2=daily2)
                     self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
                     return
                 if not tk:
@@ -1359,6 +1365,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
         # single-source on the server, cached + versioned to the dataset. The browser consumes;
         # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
+        if self.path.startswith("/ranking"):               # THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): the universe's names on a close, by a measure, highest first - computed as of that close (library/selection.py); the treemap's ranked boxes are this list
+            from urllib.parse import urlparse, parse_qs
+            import selection as _sel
+            q = parse_qs(urlparse(self.path).query)
+            g = lambda k, d=None: (q.get(k) or [d])[0]
+            try:
+                cw = g("cw")
+                rk = _sel.ranking(g("set", "sp500"), g("as_of"), g("measure"), int(g("window", "0")), int(cw) if cw else None)
+                self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk], "values": [v for _t, v in rk]}).encode(), code=200)
+            except ValueError as e:
+                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            except Exception as e:
+                self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
+            return
         if self.path.startswith("/derive"):
             from urllib.parse import urlparse, parse_qs
             import derivations
