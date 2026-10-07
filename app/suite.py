@@ -32,6 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library (the key step and the warm-up both import from it)
 KNOWN = HERE / "suite_known.txt"
 
 
@@ -78,7 +79,6 @@ WARM = ("SPY", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "BRK-B",
 def warm(log=print):
     """The minute months the suite's intraday steps will need, fetched into the shared store now rather than inside a timed step."""
     import datetime as dt
-    sys.path.insert(0, str(ROOT / "library"))
     import candles as _cndl
     end = dt.date.today(); start = end - dt.timedelta(days=210)
     t0 = time.time()
