@@ -138,14 +138,19 @@ _INTRA_LOCK = threading.Lock()
 
 
 def _intra_version(ticker, start, end):
-    """What a finished window's candles are built from, as stamps: the dataset's (its splits and labels) and every month of minutes behind
-    it (the minute store's write time under the label the security carried) - a month written again, a split recorded: another version."""
+    """What a finished window's candles are built from, as stamps: the two dataset facts its minutes read - the labels the security
+    carried over the window and its splits (label_stretches, _split_marks: minutes()) - and the write time of every month of minutes
+    behind them, from ONE look at the minute store's index. A label changed, a split recorded, a month written again: another version.
+    (2026-10-07: the dataset FILE's write time stood for its facts, and the dataset is rebuilt several times a day - four on the 7th,
+    nothing a minute reads changed - so every kept candle was thrown away and the next chart rebuilt eight years of hours.)"""
     ds = dq._load()
-    v = [ds.get("mtime")]
-    for lab, a, b in label_stretches(ticker, start, end, ds):
+    stretches = label_stretches(ticker, start, end, ds)
+    ix = pm._mstore.index()
+    v = [tuple(stretches), tuple(_split_marks(ticker, ds))]
+    for lab, a, b in stretches:
         y, m = int(a[:4]), int(a[5:7])
         while (y, m) <= (int(b[:4]), int(b[5:7])):
-            v.append(pm._mstore.segment_mtime(lab, y, m))
+            v.append(ix.mtime(lab, y, m))
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return tuple(v)
 
@@ -971,7 +976,7 @@ def _selftest():
         len(wk_) == 1 and abs(wk_[0]["vw"] - (10.2 * 2 + 11.4 * 6) / 8) < 1e-12)
     # THE REGULAR SESSION IS THE EXCHANGE'S: on an early close (2025-11-28, 13:00) the minutes from 13:00 are after-hours, not session
     real_mb = pm.month_bars
-    def fake_mb(ticker, y, m, key):
+    def fake_mb(ticker, y, m, key, ix):
         out = []
         for d, hhmm in (("2025-11-26", "09:29"), ("2025-11-26", "09:30"), ("2025-11-26", "15:59"), ("2025-11-26", "16:00"), ("2025-11-28", "12:59"), ("2025-11-28", "13:00"), ("2025-11-28", "15:30")):
             out.append({"t": XT.et(d, hhmm) * 60000, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1})
@@ -1051,6 +1056,31 @@ def _selftest():
     finally:
         globals()["minutes"], globals()["_intra_version"], XT.today = real
         _INTRA.clear()
+    # THE KEPT CANDLES' STAMP IS WHAT THEY ARE BUILT FROM (2026-10-07): the dataset rebuilt with the same facts keeps it; a split recorded,
+    # a label changed, a month of minutes written again each make another version; the month stamps come from one look at the store
+    real_v = (dq._load, pm._mstore.index)
+    rec_ = {"t": "RIG", "label": "RIG", "labels": [["RIG", "2024-01-02", "2026-12-31"]], "splits": []}
+    stamps_, looks_ = {("RIG", 2025, 1): 10.0, ("RIG", 2025, 2): 11.0}, []
+
+    class _Look:
+        def __init__(self):
+            looks_.append(1)
+
+        def mtime(self, t, y, m):
+            return stamps_.get((t, y, m))
+    try:
+        pm._mstore.index = _Look
+        vs_ = []
+        for mt_, r_ in ((1.0, rec_), (2.0, dict(rec_)), (3.0, dict(rec_, splits=[["2025-02-03", 2.0]])),
+                        (4.0, dict(rec_, labels=[["OLD", "2024-01-02", "2025-01-31"], ["RIG", "2025-02-03", "2026-12-31"]])), (5.0, rec_)):
+            dq._load = lambda r_=r_, mt_=mt_: {"by_t": {"RIG": r_}, "mtime": mt_}
+            if mt_ == 5.0:
+                stamps_[("RIG", 2025, 2)] = 12.0
+            vs_.append(_intra_version("RIG", "2025-01-02", "2025-02-28"))
+    finally:
+        dq._load, pm._mstore.index = real_v
+    chk("THE KEPT CANDLES' STAMP IS WHAT THEY ARE BUILT FROM: the dataset rebuilt with the same facts keeps it; a split recorded, a label changed, a month written again each change it; one look at the store per stamp",
+        vs_[0] == vs_[1] and len({vs_[0], vs_[2], vs_[3], vs_[4]}) == 4 and len(looks_) == 5)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
