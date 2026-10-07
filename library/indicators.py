@@ -1380,6 +1380,38 @@ def split_source(spec):
     return spec[:m.start()] + spec[m.end():], m.group(1), m.group(2)
 
 
+POLY_COLS = (":zig", ":tail")                     # the swings' lines from turn to turn: drawn as straight legs between their corners (_polyline)
+
+
+def _polyline(arr, first, K, n):
+    """A source's line from corner to corner (the swings' zigzag and its unconfirmed leg) on the chart's n candles (2026-10-08:
+    the weekly swings came out as a staircase on a daily chart - every line from a larger candle is held flat until its next candle
+    completes, which is right for a value like a weekly average and wrong for a drawing of straight legs): straight between its corners -
+    where the line starts, ends or turns - each corner on the chart candle at which its source candle completed (first[j], where the
+    turn's mark lands); a leg that began before the chart starts at the chart's first candle with the value it had there (arr[K[0]]);
+    nothing past the last completed source candle. Pure."""
+    m = len(arr)
+    known = lambda j: 0 <= j < m and arr[j] is not None
+    turns = lambda j: abs((arr[j] - arr[j - 1]) - (arr[j + 1] - arr[j])) > 1e-9 * max(1.0, abs(arr[j]))
+    corners = [j for j in range(m) if known(j) and (not known(j - 1) or not known(j + 1) or turns(j))]
+    k0 = K[0] if n and K[0] is not None else None
+    pts = [(k0, 0)] if k0 is not None and known(k0) else []    # (source index, chart index)
+    pts += [(j, first[j]) for j in corners if (k0 is None or j > k0) and j in first]
+    out = [None] * n
+    for (j1, x1), (j2, x2) in zip(pts, pts[1:]):
+        if not all(known(j) for j in range(j1, j2 + 1)):
+            continue                                              # a gap in the source line: no leg across it
+        v1, v2 = arr[j1], arr[j2]
+        if x2 == x1:
+            out[x2] = v2
+            continue
+        for x in range(x1, x2 + 1):
+            out[x] = v1 + (v2 - v1) * (x - x1) / (x2 - x1)
+    if len(pts) == 1:
+        out[pts[0][1]] = arr[pts[0][0]]
+    return out
+
+
 def _place_on(sub, base, spec_in, K, n, before=-1):
     """A source's outputs for `base` placed on the chart's n candles (pure): K = candles.known_index - each chart candle carries what
     the source had completed by its end; a mark, a line or a box lands on the chart candle at which its source candle completed. What
@@ -1394,7 +1426,8 @@ def _place_on(sub, base, spec_in, K, n, before=-1):
     out = {"cols": {}, "marks": {}, "vlines": {}, "rects": {}, "ghosts": {}}
     for key, arr in (sub.get("cols") or {}).items():
         if key == base or key.startswith(base + ":"):
-            out["cols"][spec_in + key[len(base):]] = [arr[K[i]] if K[i] is not None and K[i] < len(arr) else None for i in range(n)]
+            out["cols"][spec_in + key[len(base):]] = (_polyline(arr, first, K, n) if key[len(base):] in POLY_COLS
+                                                      else [arr[K[i]] if K[i] is not None and K[i] < len(arr) else None for i in range(n)])
     for kind in ("marks", "vlines"):
         lst = (sub.get(kind) or {}).get(base)
         if lst is not None:
@@ -1904,7 +1937,7 @@ def _selftest():
     sub = {"cols": {"sw:2b:zig": [10, 12, 14, 16], "other:1b": [1, 2, 3, 4]}, "marks": {"sw:2b": [{"t": 1, "v": 5}, {"t": 2, "v": 6}]}, "rects": {"sw:2b": [{"a": 0, "b": 3, "pct": 1.0}]}}
     pl = _place_on(sub, "sw:2b", "sw:2b~sSPY/1W", K, 7)
     chk("placed on the chart's candles: each carries what the source had completed by its end (nothing before the first); a mark lands where its source candle completed - candle 2 completed inside chart candle 6; a box likewise; another spec's columns are not taken",
-        pl["cols"] == {"sw:2b~sSPY/1W:zig": [None, None, 10, 10, 12, 12, 16]} and pl["marks"]["sw:2b~sSPY/1W"] == [{"t": 4, "v": 5}, {"t": 6, "v": 6}]
+        pl["cols"] == {"sw:2b~sSPY/1W:zig": [None, None, 10, 11.5, 13, 14.5, 16]} and pl["marks"]["sw:2b~sSPY/1W"] == [{"t": 4, "v": 5}, {"t": 6, "v": 6}]
         and pl["rects"]["sw:2b~sSPY/1W"] == [{"a": 2, "b": 6, "pct": 1.0}], pl)
     K2 = [1, 1, 2, 3]                                                 # a chart that begins after the source's candles 0 and 1 completed
     sub2 = {"cols": {"sw:2b": [1, 2, 3, 4]}, "marks": {"sw:2b": [{"t": 0, "v": 1}, {"t": 1, "v": 2}, {"t": 3, "v": 4}]},
@@ -1912,6 +1945,18 @@ def _selftest():
     pl2 = _place_on(sub2, "sw:2b", "sw:2b~sQQQ/1W", K2, 4, before=1)
     chk("what completed before the chart began is not on it: its marks are left out (never piled on the first candle), a box that ended there is left out, one that began there is cut at the first candle",
         pl2["marks"]["sw:2b~sQQQ/1W"] == [{"t": 3, "v": 4}] and pl2["rects"]["sw:2b~sQQQ/1W"] == [{"a": 0, "b": 3}, {"a": 2, "b": 3}] and pl2["cols"]["sw:2b~sQQQ/1W"] == [2, 2, 3, 4], pl2)
+    # THE ZIGZAG FROM A LARGER CANDLE IS STRAIGHT LEGS (2026-10-08): a source line up 10 -> 16 (turn at 3), down to 10 (turn at 6), a gap,
+    # then a leg 20 -> 22; a chart of two candles per source candle that begins inside the first leg
+    zz = [10, 12, 14, 16, 14, 12, 10, None, 20, 22]
+    Kz = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9]      # the chart begins after source candles 0 and 1 completed
+    fz = {}
+    for i_, k_ in enumerate(Kz):
+        for j_ in range(k_ + 1):
+            fz.setdefault(j_, i_)
+    got_z = _polyline(zz, fz, Kz, len(Kz))
+    want_z = [12.0, 13.0, 14.0, 15.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, None, None, None, 20.0, 21.0, 22.0, None]
+    chk("the zigzag from a larger candle is straight legs: from the chart's first candle (the value the leg had there) to the turn at 16 on the candle its source candle completed, straight down to the turn at 10, nothing across the gap, the next leg 20 -> 22 straight; a held line stays held",
+        [None if v is None else round(v, 9) for v in got_z] == want_z and _place_on({"cols": {"sw:2b:ph": [1, 2, 3, 4]}}, "sw:2b", "x", [None, 0, 0, 1], 4)["cols"]["x:ph"] == [None, 1, 1, 2], got_z)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 
