@@ -286,7 +286,20 @@ def _line_source(group, source):
     if ls is None:
         rows = [{"date": c["date"], "o": None, "h": None, "l": None, "c": c["c"], "v": None, "vw": None}
                 for c in _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"], base=start) if c.get("c") is not None]
-        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, rows)
+        mcache = {}
+
+        def mins(day):                                 # the line's minutes (2026-10-07): candles.group_minute_rows, a month at a time
+            mk = day[:7]
+            if mk not in mcache:
+                import calendar as _cl
+                y, mo = int(mk[:4]), int(mk[5:7])
+                by = {}
+                for r in _c.group_minute_rows(ds, group["tickers"], group["set"], group["floor"], start, mk + "-01", "%s-%02d" % (mk, _cl.monthrange(y, mo)[1]), group["hold"]):
+                    m = int(r["t"] // 60000)
+                    by.setdefault(XT.wall(m)[:10], []).append({"t": m, "o": None, "h": None, "l": None, "c": r["c"], "v": None, "vw": None})
+                mcache[mk] = by
+            return mcache[mk].get(day)
+        ls = BS.LineSource(source or TL.StoreSource(), BS.LINE, rows, minutes_of=mins)
         _LINES[key] = ls
         while len(_LINES) > 8:
             _LINES.popitem(last=False)
@@ -302,6 +315,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     fills (its value path, worth 1 at the entry, scaled to the line there)."""
     import json as _json
     import basket_strategy as BS
+    import candles as _c
     cal = cal or XT.Calendar.xnys()
     start = group.get("from")                         # the group's own first day: its line is bought / 100 at that close
     src = _line_source(group, source)
@@ -323,32 +337,42 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
     out, eres, nmin, hi = got
     N = len(cands)
     bar_of = {_key_of_bar(cands[k], eres, nmin): k for k in range(hi + 1)}
+    keys = [_key_of_bar(cands[k], eres, nmin) for k in range(hi + 1)]
+    at_bar = lambda d, t: bar_of.get(XT.cut(cal, min(t, cal.close(d) - 1), nmin)[0] if nmin else _key_of_date(d, eres))   # the chart's candle a fill falls in: its minute on an intraday chart, its session on a longer one
     pos = [None] * N
     for k in range(hi + 1):
         pos[k] = 0
-    for t in list(out["trades"]) + ([out["open"]] if out["open"] else []):   # held from the session the members were bought, flat from the one they were sold
-        a = bar_of.get(_key_of_date(t["entry"], eres))
+    for t in list(out["trades"]) + ([out["open"]] if out["open"] else []):   # held from the candle the members were bought, flat from the one they were sold
+        a = at_bar(t["entry"], t["entry_t"])
         if a is None:
             continue
-        b = bar_of.get(_key_of_date(t["exit"], eres)) if t.get("exit") else None
+        b = at_bar(t["exit"], t["exit_t"]) if t.get("exit") else None
         for k in range(a, (b if b is not None else hi + 1)):
             pos[k] = 1
     line = [c.get("c") for c in cands[:hi + 1]]
-    dates = [c["date"] for c in cands[:hi + 1]]
     cl = list(line)
-    closes = {n: {r["date"]: r["c"] for r in src.daily(n)} for n in members}
+    if nmin:                                                  # the members' closes at the chart's candles: an intraday chart's own blocks of their minutes
+        closes = {n: {} for n in members}
+        for dd in sorted({c["date"] for c in cands[:hi + 1]}):
+            for n in members:
+                rows = src.minutes(n, dd) or []
+                for blk in _c.minute_candles(rows, nmin, minute_of=lambda r: r["t"]):
+                    closes[n][blk["t"]] = blk["c"]
+    else:
+        closes = {n: {r["date"]: r["c"] for r in src.daily(n)} for n in members}
+        keys = [c["date"] for c in cands[:hi + 1]]
     fills, marks, stopped = [], [], 0
     for t in list(out["trades"]) + ([out["open"]] if out["open"] else []):
-        a = bar_of.get(_key_of_date(t["entry"], eres))
+        a = at_bar(t["entry"], t["entry_t"])
         if a is None:
             continue                                           # entered after the visible end
-        b = bar_of.get(_key_of_date(t["exit"], eres)) if t.get("exit") else None   # an exit after the visible end: held there
+        b = at_bar(t["exit"], t["exit_t"]) if t.get("exit") else None   # an exit after the visible end: held there
         L0 = t["L0"]                                           # the line's close the entry was decided on
         end_k = b if b is not None else hi
-        ses = cal.dates[cal.index(t["entry"]):cal.index(dates[end_k]) + 1]
+        ses = cal.dates[cal.index(t["entry"]):cal.index(keys[end_k]) + 1] if not nmin else keys[a:end_k + 1]
         pv = dict(zip(ses, BS.trade_path(t, closes, ses)))
         for k in range(a + 1, end_k):
-            cl[k] = L0 * pv[dates[k]]
+            cl[k] = L0 * pv[keys[k]]
         fills.append((a, "in", L0, "entry"))
         marks.append({"t": a, "v": L0, "dir": "up"})
         if b is not None:
@@ -356,7 +380,7 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
             marks.append({"t": b, "v": line[b - 1] if b > 0 and line[b - 1] is not None else line[b], "dir": "down"})
             stopped += 1 if t["stopped"] else 0
         else:
-            cl[hi] = L0 * pv[dates[hi]]                        # still held: marked at the last visible close
+            cl[hi] = L0 * pv[keys[hi]]                         # still held: marked at the last visible close
     rects = _rd.rects_metrics(cl, fills, {})
     halted = out["result"].halted
     meta = {"engine": True, "rule": what[0] == "rule", "basket": len(members), "execution": ex.words(), "reads": ex.reads(),

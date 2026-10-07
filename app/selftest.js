@@ -4004,6 +4004,45 @@
     log(ok, "basket line at intraday sizes: closes only, every 15-minute close by hand from the members' own, each session's last close its daily point", note);
   });
 
+  await step("basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes - drawn, no refusal; every entry is the candle after an up-cross of the served MACD on the line, every exit after a down-cross; a trade's % is the members' average move from the entry candle's open to the exit candle's open, by hand from their own 15-minute candles", async () => {
+    const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = _dockOpen.chart, viewWas = { ...view };
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = "";
+      const mem = ["AAPL", "MSFT", "NVDA"], key = "\u2300rig 15m trade";
+      chartGroupAvg("rig 15m trade", mem, "suite", { atIdx: dates.length - 30 });
+      setView({ anchor: "live", span: 5, res: "15m" });
+      const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" };
+      const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
+      activeInds.push(mc, d); renderChips(); _stockKey = ""; render();
+      const legend = () => $("priceChart").textContent;
+      const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 90000);
+      const s0 = dates[dates.length - 11], sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), addr = seriesQuery(key, "15m", s0, undefined, undefined, groupLens(key));
+      const [r, line, ...mc15] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
+        ...mem.map(t => fetch("/candles?ticker=" + t + "&res=15m&start=" + s0 + "&eth=0").then(x => x.json()))]);
+      if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
+      const Lc = line.candles, today = Lc[Lc.length - 1].date, M = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], R = (r.rects || {})[sp] || [];
+      const known = (...v) => v.every(x => x != null);
+      const up = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] <= G[e - 1] && M[e] > G[e];
+      const dn = e => known(M[e - 1], G[e - 1], M[e], G[e]) && M[e - 1] >= G[e - 1] && M[e] < G[e];
+      const done = R.filter(x => x.why !== "open" && Lc[x.b].date < today);
+      const entriesOk = R.filter(x => Lc[x.a].date < today).every(x => up(x.a - 1)), exitsOk = done.every(x => dn(x.b - 1));
+      const openAt = mc15.map(x => new Map(x.candles.map(c => [c.t, c.o])));
+      let n = 0, bad = 0;
+      for (const x of done) {
+        const ta = Lc[x.a].t, tb = Lc[x.b].t, ea = openAt.map(m => m.get(ta)), eb = openAt.map(m => m.get(tb));
+        if (ea.some(v => v == null) || eb.some(v => v == null)) { continue; }   // a member with no trade in the candle's block: not this check's case
+        const want = 100 * (ea.reduce((acc, v, i) => acc + eb[i] / v, 0) / mem.length - 1);
+        n++;
+        if (Math.abs(x.pct - want) > 1e-6) { bad++; }
+      }
+      ok = drawn && R.length >= 3 && entriesOk && exitsOk && n >= 2 && bad === 0 && sp.startsWith("rule:");
+      note = "drawn at 15 minutes, no refusal=" + drawn + " | " + R.length + " trades: every entry after an up-cross=" + entriesOk + ", every exit after a down-cross=" + exitsOk + " | " + n + " trades' % by hand from the members' own 15-minute opens, mismatches " + bad;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
+    log(ok, "basket traded at an intraday size: a MACD cross rule on a group average at 15 minutes, entries after up-crosses, each trade's % by hand from the members' own 15-minute opens", note);
+  });
+
   await step("treemap headers: click charts the ⌀ group average", async () => {
     const selWas = selectedTicker, chartWas = _dockOpen.chart;
     // (a) The index itself is SERVER-computed now (candles.group_index — its rigged construction, 100→120→120

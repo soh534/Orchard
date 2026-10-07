@@ -270,7 +270,7 @@ class Door:
                 blocks = [dict(r, t_end=r["t"] + 1) for r in rows]
             else:
                 import candles as _c
-                blocks = _c.minute_candles(rows, n_min, minute_of=lambda r: r["t"])   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
+                blocks = _c.minute_candles(rows, n_min, minute_of=lambda r: r["t"], closes_only=self._src.closes_only(name))   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
             self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
         blocks, known = self._blocks[key]
         return CandleView(blocks, bisect.bisect_right(known, now), "%s %s %s" % (name, res, day))
