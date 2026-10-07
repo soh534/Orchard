@@ -3237,6 +3237,62 @@
     log(ok, "rule rows switched off: a condition or a whole line off runs the rule as if it were not written; the rows stay, greyed; back on restores it", note);
   });
 
+  await step("every drawing follows its box: the price pane drawn while the rule editor stands under it, the editor closed - drawn again at its new size by itself (with its watcher off, the same moves leave it stretched)", async () => {
+    const keep = activeInds.slice(), edWas = _ruleEdId, mapWas = _dockOpen.map, tkWas = selectedTicker, typeWas = $("indType").value;
+    let ok = false, note = "";
+    const settle = async (f, ms) => { const s0 = Date.now(); while (Date.now() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
+    try {
+      _dockOpen.map = false; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      setView({ anchor: "live", span: 126, res: "1D" });
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 4, unit: "wig", win: 20 };
+      activeInds.push(sw); renderChips();
+      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], pc = $("priceChart"), vb = () => pc.viewBox.baseVal;
+      await until(() => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return vb().height > 0 && e && e.textContent !== "working…"; }, 60000);   // the run landed: nothing else redraws the chart while the check waits
+      const run = async () => {                    // the editor opened, the chart drawn while it stands, the editor closed
+        _ruleEdId = d.id; ruleEdRender(); await new Promise(r => setTimeout(r, 400));
+        _stockKey = ""; render(); await new Promise(r => setTimeout(r, 400));
+        const openH = pc.clientHeight, drawnOpen = vb().height;
+        _ruleEdId = null; ruleEdRender();
+        const fixed = await settle(() => vb().height === pc.clientHeight && vb().width === pc.clientWidth, 3000);
+        return { openH, drawnOpen, closedH: pc.clientHeight, drawnClosed: vb().height, fixed };
+      };
+      _dockDragging = true;
+      const c = await run();
+      _dockDragging = false; _stockKey = ""; render(); await new Promise(r => setTimeout(r, 400));
+      const f = await run();
+      const control = c.closedH !== c.openH && !c.fixed && c.drawnClosed === c.drawnOpen;
+      ok = control && f.closedH !== f.openH && f.fixed;
+      note = "control (watcher off): box " + c.openH + " -> " + c.closedH + "px, drawing stayed " + c.drawnClosed + "px (stretched: " + control + ") | watcher on: box " + f.openH + " -> " + f.closedH + "px, drawn again at " + f.drawnClosed + "px by itself: " + f.fixed;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { _dockDragging = false; activeInds = keep.slice(); _ruleEdId = edWas; ruleEdRender(); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); _dockOpen.map = mapWas; _dockKey = ""; selectedTicker = tkWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "every drawing follows its box: after the rule editor closes the price pane is drawn again at its new size by itself; with its watcher off the same moves leave it stretched", note);
+  });
+
+  // landed says "working..." on its row, then its total once it lands
+  await step("the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", async () => {
+    const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, typeWas = $("indType").value;
+    let ok = false, note = "";
+    try {
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      setView({ anchor: "live", span: 252, res: "1D" });
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 3.7, unit: "wig", win: 20 };
+      activeInds.push(sw); renderChips();
+      $("stratType").value = "rule"; $("stratType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1];
+      d.rule = { buy: [{ when: { chip: sw.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: sw.id, what: "downturn", obj: null }, while: [] }] }; d.exec = { entry: "next_open", exit: "next_open" };
+      _ruleEdId = null; ruleEdRender(); _stockKey = ""; render();
+      const tot = () => { const e = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d.id + '"]'); return e ? e.textContent : null; };
+      const first = tot();
+      const landed = await until(() => tot() && tot() !== "working\u2026", 60000);
+      const last = tot();
+      ok = first === "working\u2026" && landed && (last.startsWith("\u03a3") || last === "no trades here");
+      note = "while on its way: " + JSON.stringify(first) + " | landed: " + JSON.stringify(last);
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds = keep.slice(); _ruleEdId = edWas; ruleEdRender(); $("stratType").value = ""; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); selectedTicker = tkWas; renderChips(); _stockKey = ""; render(); }
+    log(ok, "the trade strip says working while a strategy's run is on its way, never no trades here; its total once it lands", note);
+  });
+
   // A SWING'S STATE (2026-10-05): in while in an up-swing, out while in a down-swing - built in the editor, held to the swing turn chip at the next open.
   await step("strategy chip, a swing's state: no event, in while the swings are in an up-swing and out while in a down-swing, at the next open - built in the editor, its trades ARE the swing turn's at the next open, trade for trade with their numbers; the swings offer exactly their two states as conditions", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;

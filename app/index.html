@@ -1293,10 +1293,31 @@ function renderHoldings(bt, i) {                  // basket: the current holding
   $("tradesList").innerHTML = html;
 }
 
+// EVERY DRAWING FOLLOWS ITS BOX (2026-10-07, after the price pane came out stretched once the rule editor closed: it had been drawn at
+// 1264x160 while the editor stood under it, and nothing drew it again at 1279x279). A drawing is fitted to its box when it is made (a
+// viewBox stretched to the box, or a layout computed from its size) and only a window resize drew it again - so an editor opened or closed,
+// a pane folded, a legend that wrapped onto another line or a pane shown left the old picture stretched or misplaced. Each drawing records
+// the size it was made at (drawnAt); ONE ResizeObserver watches those boxes and, when one no longer has that size, draws again in the next
+// frame through the one redraw (render) - whatever moved it. A divider drag keeps its own per-frame stretch and its release redraw.
+const _drawnAt = new WeakMap();
+let _sizeRaf = 0;
+const _sizeObs = new ResizeObserver(entries => {
+  for (const e of entries) {
+    if (!e.target.isConnected) { _sizeObs.unobserve(e.target); _drawnAt.delete(e.target); continue; }   // a drawing replaced by another: no longer watched
+    const d = _drawnAt.get(e.target);
+    if (!d || _dockDragging || _sizeRaf) { continue; }
+    if (e.target.clientWidth !== d.w || e.target.clientHeight !== d.h) { _sizeRaf = requestAnimationFrame(() => { _sizeRaf = 0; render(); }); }
+  }
+});
+function drawnAt(el, w, h) {                         // a drawing made at w x h: drawn again when its box has another size
+  if (!_drawnAt.has(el)) { _sizeObs.observe(el); }
+  _drawnAt.set(el, { w, h });
+}
 let _chartKey = "", _chartCtx = null;
 function drawChart(bt, i, logY) {            // equity (+ SPY) over [a,b]; cursor at current date
   const svg = d3.select("#chart"), node = svg.node();
   const W0 = node.clientWidth || 256, H0 = node.clientHeight || 130, pad = 6, a = bt.a, b = bt.b;
+  drawnAt(node, node.clientWidth, node.clientHeight);
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none");
   const x = d3.scaleLinear().domain([a, b]).range([pad, W0 - pad]);
   const key = _btKeyNow + "|" + logY + "|" + W0 + "|" + H0;
@@ -1890,6 +1911,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   }
   reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
+  const landed = new Map();                           // strategy chip id -> "ok" | "refused": the runs this layer holds (a chip absent from it is still being worked out)
   let rangePane = null, dvolPane = null, betaPane = null, ratioPane = null;             // range % and wiggle SHARE one pane (one unit: the comparison is the point); every ratio shares one pane around 1 (2026-09-22)
   let cmfPane = null;                                 // conventional + fine CMF SHARE one pane (direct sign-flip comparison), fixed high-contrast colors
   const heat = new Map();                             // rspec chip id -> its heat pane (rows accumulate across the seven horizon specs)
@@ -1927,8 +1949,9 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
       continue;
     }
     if (d.key === "rule") {                           // THE STRATEGY CHIP draws as a swing chip does: a mark at every fill, a box per trade, its own strip row and sum - all from the server (library/rules.py)
-      const S = src(r);
-      if (stratNotes(d, (S.meta || {})[r.spec] || {}, lines)) { continue; }   // refused: said, nothing drawn, the other chips unharmed
+      const S = src(r), mr = (S.meta || {})[r.spec];
+      if (mr) { landed.set(d.id, mr.error ? "refused" : "ok"); }   // its run is in this layer (the trade strip's row says "working" until it is)
+      if (stratNotes(d, mr || {}, lines)) { continue; }   // refused: said, nothing drawn, the other chips unharmed
       for (const m of (S.marks || {})[r.spec] || []) { markers.push({ t: m.t, v: m.v, dir: m.dir, color: m.dir === "up" ? "#22d3ee" : "#ff4dd2", ind: d.id }); }
       for (const tr of (S.rects || {})[r.spec] || []) { trades.push({ ...tr, ind: d.id, src: name, col: d.color }); }
       continue;
@@ -1957,6 +1980,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         continue;
       }
       const cUp = "#22d3ee", cDn = "#ff4dd2";
+      landed.set(d.id, meta.error ? "refused" : "ok");
       if (stratNotes(d, meta, lines)) { continue; }   // refused: said, nothing drawn, the other chips unharmed
       if (meta.reads) { lines.push({ name: indLabel(d).replace(/^swing (turn|break) /, "") + " \u00b7 " + meta.reads, arr: [], color: d.color, quiet: false }); }
       if (C[r.spec + ":wait"]) { lines.push({ name: "resting entry", arr: C[r.spec + ":wait"] || [], color: d.color, w: 1.2, dash: "2,3", step: true }); }
@@ -2057,7 +2081,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     else { panes.push({ d, opts: { lines: [{ name, arr: C[r.spec] || [], color: d.color, w: 1.2 }] } }); }
   }
   route();
-  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands, bench };
+  const layer = { lines, panes, markers, vlines, trades, shades, rays, shelves, ribbon, earn, earnBars, macro, vol, bands, bench, landed };
   _indHeld = { skey: _indSeriesKey(A), specs: holdReqs.map(r => r.spec).join(","), layer };   // landed: this is what holds while the next window loads
   return layer;
 }
@@ -2210,6 +2234,7 @@ function candleColUp(C, O, t) {                    // is bar t "up" per the acti
 function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / refs / vol); draws axes + legend + cursor
   const lines = opts.lines || [], hist = opts.hist, refs = opts.refs, bars = opts.bars, yfmt = opts.yfmt || fmtNum;
   const svg = d3.select(svgEl), W0 = svgEl.clientWidth || 256, H0 = svgEl.clientHeight || 80;
+  drawnAt(svgEl, svgEl.clientWidth, svgEl.clientHeight);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
   const pt = 14, pb = 14, pl = 44, pr = 30;        // pr gives the last candle real breathing room off the monitor edge (mirrors the left label gutter's air)
   svg.attr("viewBox", "0 0 " + W0 + " " + H0).attr("preserveAspectRatio", "none").selectAll("*").remove();
   const vals = [];
@@ -2312,7 +2337,7 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
   const _stripLbls = [];                           // the strip's numbers: laid with the bands, drawn on the top layer
   if (opts.trades) {
     const groups = new Map(), rowsIn = opts.tradeRows || [];
-    for (let k = rowsIn.length - 1; k >= 0; k--) { const g0 = []; g0.src = rowsIn[k].src; g0.col = rowsIn[k].col; groups.set(rowsIn[k].key, g0); }
+    for (let k = rowsIn.length - 1; k >= 0; k--) { const g0 = []; g0.src = rowsIn[k].src; g0.col = rowsIn[k].col; g0.state = rowsIn[k].state || "ok"; groups.set(rowsIn[k].key, g0); }
     for (const tr of opts.trades) {
       const a2 = Math.max(a, tr.a), b2 = Math.min(b, tr.b);
       if (a2 > b2 || tr.p0 == null || tr.p1 == null || !tr.p0 || tr.watched || tr.pct == null) { continue; }   // a watched trade was not taken: no band, no part in the total; a trade with no known gain lays none either
@@ -2333,9 +2358,9 @@ function plotPane(svgEl, a, b, opts) {            // lines[] (+ optional hist / 
           .attr("fill", st.pct >= 0 ? "#13c08a" : "#f0455a").attr("opacity", 0.5 + 0.5 * Math.abs(st.pct) / mx).append("title").text(list0.src);
         _stripLbls.push({ key, pct: st.pct, cx: bx + bw / 2, y: by - 2, w: bw });   // drawn on the top layer below, where the band is wide enough for the text
       }
-      if (R) {
-        const none = R.total == null, tot = R.total;
-        const totTxt = none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
+      if (R || list0.state !== "ok") {
+        const known = list0.state === "ok", tot = known ? R.total : null, none = tot == null;
+        const totTxt = list0.state === "working" ? "working\u2026" : list0.state === "refused" ? "not drawn (see the legend)" : none ? "no trades here" : "\u03a3 " + (tot >= 0 ? "+" : "") + tot.toFixed(1) + "%";
         _stripLbls.push({ key, pct: tot, total: true, none, txt: totTxt, src: list0.src, col: list0.col, x: W0 - 3, left: W0 - 3 - totTxt.length * 6.2 - 12, y: base - pitch * row - 2 });
       }
       row += 1;
@@ -3310,7 +3335,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   for (const d of activeInds) {
     if (d.hide) { continue; }
     if (d.key === "trades" && d.auto && panelOpen) { const sd = activeInds.find(x => x.id === signalIndId); rowsOf.push({ key: "strategy", src: "trades \u00b7 " + ($("strategy").value === "signal" ? "signal test of " + (sd ? indLabel(sd) : "(no signal)") : (STRATEGIES[$("strategy").value] || {}).label || $("strategy").value), col: d.color }); }
-    else if ((d.key === "swbreak" || d.key === "swturn" || d.key === "rule") && !d.on) { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color }); }   // a strategy on QQQ / SPY draws its trades on that pane
+    else if ((d.key === "swbreak" || d.key === "swturn" || d.key === "rule") && !d.on) { rowsOf.push({ key: "chip" + d.id, src: indLabel(d), col: d.color, state: (!ind || ind.pending || !ind.landed) ? "working" : (ind.landed.get(d.id) || "working") }); }   // UNKNOWN IS NOT ZERO (2026-10-07): a run not landed yet (or held from the last window while the next one loads) is "working", never "no trades here"   // a strategy on QQQ / SPY draws its trades on that pane
   }
   if (trs.length || rowsOf.length) {
     priceOpts.trades = trs; priceOpts.stripMerge = _stripMerge; priceOpts.tradeRows = rowsOf;
@@ -6085,6 +6110,7 @@ function drawWorldView(el, W, H) {
       .attr("cx", d => d.x).attr("cy", d => d.y).attr("r", 2.4 / Z.k).attr("fill", d => WT_FAMC[d.f]).attr("stroke", "#0d0f12").attr("stroke-width", 0.6 / Z.k).attr("opacity", d => Math.min(1, d.alpha));
   }
   window.__worldVis = { k: Z.k, accounted: vis.accounted, root: _cmwCnt(_cmw.tree.root), dots: vis.dots.length, rings: vis.rings.length, edges: vis.edges.length, links: (vis.links || []).length, layout: _cmw.lay.kind || "nested", atoms: vis.dots.filter(d => d.atom).length, mode: vis.mode, continued: Object.keys(_cmw.tree.lineage || {}).length, prevWb: _cmw.tree.prevWb };   // frame facts for the selftest: the camera's cut PARTITIONS the measured atoms
+  drawnAt(document.getElementById("comovemap"), W, H);   // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
   _cmvShown = { sig: frameSig, pos: _shownAcc, w: W, h: H, wlbl: _cmw.wlbl, date: dates[cmFrozen() ? Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value)) : _cmw.wb] || "" };   // frozen: the frame's date is the colours' cursor (the structure's date is in wlbl)
   _cmwPrevLay = { wb: _cmw.wb, items: _cmw.lay.items, kind: _cmw.lay.kind || "nested" };   // what the NEXT window inherits from: this painted frame's layout (the server matches against this window; the client only looks positions up)
   cmAtSync();
@@ -6576,6 +6602,7 @@ function render() {
   if (svg.node().style.transform) { svg.node().style.transform = ""; }   // a real draw replaces any divider-drag stretch
   const W0 = svg.node().clientWidth, H0 = svg.node().clientHeight;
   _mapShownWH = { w: W0, h: H0 };                  // the drawn size: the divider drag stretches FROM this (projection-only live feedback)
+  drawnAt(svg.node(), W0, H0);                     // drawn again when its box changes (EVERY DRAWING FOLLOWS ITS BOX)
   const root = d3.hierarchy(hier).sum(d => d.value).sort((a, b) => {
     const A = a.data, B = b.data;
     if (!A.row && !B.row) {
