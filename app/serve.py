@@ -1236,7 +1236,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 if g("rule"):                                  # THE STRATEGY CHIP (2026-10-03): its facts come from the rule itself - a swings source on the closes, a side with a line of conditions alone
                     import rules as _rl, rule_strategy as _rs
-                    end_, re_, rx_ = _rs.facts(_rl.decode(g("rule")))
+                    end_, re_, rx_ = _rs.facts(_rl.decode(g("rule")), g("res"))   # on the chart's candles: which words the rule reads on its own decides what can rest
                     body_ = _exe.panel(end_, g("entry"), g("exit"), False, "", rest_entry=re_, rest_exit=rx_)
                 else:
                     body_ = _exe.panel(g("end") == "1", g("entry"), g("exit"), g("trail") == "1", g("form"))

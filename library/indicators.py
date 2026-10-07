@@ -1442,10 +1442,13 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
     or intraday (2026-10-07)."""
     import engine_chart as _ec
     pspec, cost_model = split_costs(base)
-    if pspec.startswith("rule:"):                                # the buy / sell rules (2026-10-06): their own source like a swing strategy's
-        rule_, execution_ = _ec.split_rule(pspec)
+    if pspec.startswith("rule:"):                                # the buy / sell rules (2026-10-06): on another ticker like a swing strategy - never at a candle size of their own (2026-10-07: they decide at their words')
+        import rule_strategy as _rs
+        if s_res:
+            raise ValueError(_rs.NO_RULE_SIZE)
+        rule_, execution_ = _ec.split_rule(pspec, res)
         what = ("rule", rule_)
-        run = lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, run_res=s_res, **kw)
+        run = lambda tk, **kw: _ec.chart_rule(tk, rule_, execution_, cands, res, i1, **kw)
     else:
         pspec, execution_ = _ec.split_execution(pspec)
         if execution_ is None:
@@ -1515,7 +1518,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             try:
                 if own:
                     raise ValueError("a strategy trades a security: an own-moves lens has no orders an engine can fill")
-                rule_, ex_ = _ec.split_rule(spec_in)
+                rule_, ex_ = _ec.split_rule(spec_in, res)
                 if group is not None:                          # A CLUSTER (2026-10-06): its members bought and sold together (library/basket_strategy.py)
                     r = _ec.chart_basket(group, ("rule", rule_), ex_, cands, res, i1)
                 else:

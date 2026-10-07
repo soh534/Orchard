@@ -347,7 +347,7 @@ def _signal_runs(cfg, src, cal, end):
         raise ValueError("an intraday Signal test starts where the chart's series starts - none was named")
     if spec.startswith("rule:"):
         import rule_strategy as RS
-        rule, ex = _ec.split_rule(spec)
+        rule, ex = _ec.split_rule(spec, res)
         runs = RS.run_rule(tk, rule, src, cal, execution=ex, res=res, start=since, end=end, since=since)
     elif _engine_strategy(spec):
         import swing_strategy as SS

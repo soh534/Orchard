@@ -23,6 +23,39 @@ def res_minutes(res):
     return None
 
 
+def ends(res, cal, date):
+    """The closes of `res` candles in the session `date` (epoch minutes): a day's at the session's close; a week's or a month's at the
+    close of its last session only; n-minute candles every n minutes from the open, the close ending the last one (the one cut)."""
+    cl = cal.close(date)
+    if res == "1D":
+        return [cl]
+    if res in ("1W", "1M"):
+        return [cl] if cal.period_last(date, res) == date else []
+    out, t, n = [], cal.open(date) + res_minutes(res), res_minutes(res)
+    while t < cl:
+        out.append(t)
+        t += n
+    return out + [cl]
+
+
+def ends_at(res, cal, t):
+    """Does a `res` candle close at the minute `t`? (ends, asked of one minute)"""
+    k = cal.session_at(t - 1)
+    if k is None:
+        return False
+    d = cal.dates[k]
+    cl, n = cal.close(d), res_minutes(res)
+    if t == cl:
+        return res == "1D" or n is not None or cal.period_last(d, res) == d
+    return n is not None and t < cl and (t - cal.open(d)) % n == 0
+
+
+def rank(res):
+    """A candle size's place from the finest: minutes first, then the day, the week, the month."""
+    n = res_minutes(engine_res(res))
+    return n if n is not None else {"1D": 10 ** 6, "1W": 2 * 10 ** 6, "1M": 3 * 10 ** 6}[engine_res(res)]
+
+
 def engine_res(res):
     """A candle size as the engine names it: 1D, 1W, 1M or <n>m - the chart's 1h, 2h and 4h are 60m, 120m and 240m."""
     if res in PERIODS or res_minutes(res):
@@ -100,16 +133,7 @@ class CandleStrategy(S.Strategy):
 
     # ---- when it decides
     def _ends(self, cal, date):
-        cl = cal.close(date)
-        if self.res == "1D":
-            return [cl]
-        if self.res in ("1W", "1M"):
-            return [cl] if cal.period_last(date, self.res) == date else []
-        out, t = [], cal.open(date) + self.nmin
-        while t < cl:
-            out.append(t)
-            t += self.nmin
-        return out + [cl]
+        return ends(self.res, cal, date)
 
     def times(self, cal, date):
         return [E.decision_time(cal, date, t, self.ex.before_close) for t in self._ends(cal, date)]
@@ -179,6 +203,13 @@ def _selftest():
     except ValueError:
         pass
     cal = XT.Calendar.xnys()
+    # A SIZE'S CLOSES, ASKED OF ONE MINUTE (2026-10-07): ends_at agrees with ends at every minute of a week holding Thanksgiving's early
+    # close, for every size; the ranks run minutes, day, week, month
+    wk_ = [d for d in cal.dates if "2025-11-24" <= d <= "2025-11-28"]
+    agree = all((m in set(ends(r, cal, d))) == ends_at(r, cal, m) for r in ("1m", "5m", "15m", "60m", "120m", "240m", "1D", "1W", "1M")
+                for d in wk_ for m in range(cal.open(d) + 1, cal.close(d) + 1))
+    if not agree or not (rank("1m") < rank("15m") < rank("1h") < rank("4h") < rank("1D") < rank("1W") < rank("1M")) or ends_at("1D", cal, cal.open(wk_[0])):
+        fails.append("ends_at asked of every minute of Thanksgiving's week agrees with ends at every size; the ranks")
     ex = E.Execution("next_open", "next_open").check(trail=False)
     cs = CandleStrategy("X", "1W", None, ex)
     wk = [d for d in cal.dates if "2026-09-21" <= d <= "2026-09-25"]
