@@ -7,17 +7,29 @@ of truth; the browser is a pure consumer that asks for a universe and receives e
 that slice — a name's prices are present only on the days it belongs to the requested
 universe (whole-universe slice, never per-ticker).
 
+THE DATASET AS IT STOOD AT A DATE'S CLOSE (2026-10-08: model the world, then make wrong impossible): inside
+`with as_of(date):` every load of the dataset - so every read, every universe, every measure and clustering built on it - is the
+world of that close: its calendar ends there, a security listed later does not exist, each record's cells end there (its window and
+its stored runs cut, so a read past the close finds nothing), only the splits, ticker labels and earnings days known by then apply,
+and the one-tile-per-issuer choice is made from what had traded by then. A fact derived inside the block cannot have seen what came
+after - not checked, impossible. The facts the store holds without a date (shares, the GICS sector, the latest EPS) are today's: the
+dataset has no history of them. Each world keeps its own caches.
+
 Wire format of a slice: [uint32 manifest-length][manifest JSON][concatenated bins in the manifest's cell],
 i.e. the dataset's own encoding, restricted + universe-masked. The cell (int64 since 2026-10-02: the day store's exact
 cells) is read from the manifest, never assumed: a dataset without it was written by an older build and is refused.
 """
 
 import bisect
+import contextvars
 import fileio
 import json
 import struct
 import sys
+import threading
 import time
+from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -32,9 +44,15 @@ LOOK = 63          # trailing sessions for the dollar-volume median
 MIN_OBS = 30       # need this many observed sessions to judge liquidity
 
 _ds = {"mtime": None}
-_slice_cache = {}   # (kind, floor) -> slice bytes, valid for the loaded dataset mtime
-_mask_cache = {}    # (ticker, floor) -> the EXPANDED per-window bool mask, valid for the loaded dataset mtime
-_members_cache = {}  # ("members", kind, floor, i) -> the metadata JSON bytes, valid for the loaded dataset mtime
+_AS_OF = contextvars.ContextVar("orchard_dataset_as_of", default=None)   # the close a block of code sees the world as of (as_of)
+_WORLDS = OrderedDict()                            # (dataset mtime, date) -> the world as of that close (a few kept)
+_WORLDS_MAX = 6
+_WORLDS_LOCK = threading.Lock()
+
+
+def _cache(ds, name):
+    """A world's own cache (slices, masks, membership answers): a rebuilt dataset or a world as of another close starts empty."""
+    return ds.setdefault("_" + name, {})
 
 WORLD_WRAPPERS = {"BIL", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "FXY", "FXE", "FXB", "IBIT"}   # rates ladder + credit + currencies + spot BTC: atoms by necessity (world_hierarchy.md)
 WORLD_EXCLUDE = {"DBA", "DBB", "DBC", "PDBC", "IAU"}   # multi-asset baskets + the duplicate gold trust: the aggregate must FORM, never be imported
@@ -51,7 +69,88 @@ META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_
 
 
 def _load():
-    """Load (or reload on change) the dataset; a change drops all filter caches. The builder commits
+    """The dataset this code may see: the whole of it, or - inside `with as_of(date):` - the world as it stood at that close."""
+    full = _load_full()
+    d = _AS_OF.get()
+    return full if d is None else _world_as_of(full, d)
+
+
+@contextmanager
+def as_of(date):
+    """Everything inside the block sees the dataset as it stood at `date`'s close (the last session on or before it): yields that
+    world. A thread the block starts does not carry it - the code that derives a fact as of a date runs in the block's thread."""
+    tok = _AS_OF.set(date)
+    try:
+        yield _load()
+    finally:
+        _AS_OF.reset(tok)
+
+
+def _world_as_of(full, date):
+    key = (full["mtime"], date)
+    with _WORLDS_LOCK:
+        w = _WORLDS.get(key)
+        if w is not None:
+            _WORLDS.move_to_end(key)
+            return w
+    w = _cut(full, date)
+    with _WORLDS_LOCK:
+        _WORLDS[key] = w
+        while len(_WORLDS) > _WORLDS_MAX:
+            _WORLDS.popitem(last=False)
+    return w
+
+
+def _cut(full, date):
+    """The world as of `date`'s close (see the module head) - pure."""
+    dates = full["dates"]
+    H = bisect.bisect_right(dates, date) - 1
+    if H < 0:
+        raise ValueError("no session on or before %s: the dataset holds nothing as of then" % date)
+    dH = dates[H]
+    recs = []
+    for m in full["recs"]:
+        if m["first"] > H:
+            continue                                         # listed later: it does not exist yet
+        last = min(m["last"], H)
+        n = last - m["first"] + 1
+        c = {k: v for k, v in m.items() if k not in ("off", "issuer_primary")}
+        c["last"] = last
+        c["off"] = {f: [o, min(ln, n)] for f, (o, ln) in m["off"].items()}   # each stored run (one cell a day) ends at the close
+        c["splits"] = [sp for sp in (m.get("splits") or []) if sp[0] <= dH]
+        later = 1.0                                          # the splits after the close: the undated per-share facts (today's) in that day's units
+        for first, factor in (m.get("splits") or []):
+            if first > dH:
+                later *= factor
+        if later != 1.0:
+            for k in ("shares", "class_shares"):
+                if c.get(k) is not None:
+                    c[k] = c[k] * later
+            if c.get("eps") is not None:
+                c["eps"] = c["eps"] / later
+        if m.get("labels"):
+            labs = [list(l) for l in m["labels"] if l[1] <= dH]
+            if labs:
+                labs[-1][2] = min(labs[-1][2], dH)
+                c["labels"], c["label"] = labs, labs[-1][0]
+        c["earn"] = [e for e in (m.get("earn") or []) if e <= H]
+        recs.append(c)
+    world = {k: v for k, v in full.items() if not k.startswith("_")}   # no cache of the whole dataset carries over
+    world.update(mtime=(full["mtime"], "as of", dH), dates=dates[:H + 1], recs=recs, by_t={m["t"]: m for m in recs}, as_of=dH)
+    liq = {}
+    for cik, ms in _dm.issuer_groups(recs).items():
+        for m in ms:
+            px = series(world, m, "px"); vol = series(world, m, "vol")
+            ok = ~np.isnan(px) & ~np.isnan(vol)
+            liq[m["t"]] = float(np.sum(px[ok] * vol[ok])) if ok.any() else 0.0
+    prim = _dm.issuer_primaries(recs, liq)
+    for m in recs:
+        m["issuer_primary"] = prim.get(m["t"])
+    return world
+
+
+def _load_full():
+    """Load (or reload on change) the dataset; a change starts every cache afresh (each world keeps its own). The builder commits
     manifest-then-blob atomically and stamps blob_len in the manifest; a read that lands between the
     two replacements (or on a foreign/partial pair) fails the length check and is retried briefly —
     never cached, so a torn moment can't become a permanently wrong dataset in memory."""
@@ -81,9 +180,6 @@ def _load():
     prim = _dm.issuer_primaries(man["members"], liq)             # ONE tile per issuer: which listing carries the company's market cap (the others are classes of it)
     for m in man["members"]:
         m["issuer_primary"] = prim.get(m["t"])
-    _slice_cache.clear()
-    _mask_cache.clear()
-    _members_cache.clear()
     _ds = fresh                                                  # ATOMIC swap (2026-08-30, found as an intermittent KeyError:'buf' 500 under the threaded child during a rebuild commit): the old `_ds.clear(); _ds.update(...)` left a WINDOW where a concurrent reader saw an empty dict. Rebinding the name is atomic — every reader holds either the complete old dataset or the complete new one, never a torn middle.
     return _ds
 
@@ -201,6 +297,7 @@ def umask(ds, m, kind, floor):
     # instrumented progress loop, so the "computing" bar sits frozen through it. Cache per dataset
     # version (cleared in _load on mtime change) so the median is paid once, then reused as a dict hit.
     ck = (m["t"], float(floor), kind == "world")
+    _mask_cache = _cache(ds, "masks")
     hit = _mask_cache.get(ck)
     if hit is not None:
         return hit
@@ -261,6 +358,7 @@ def slice_universe(kind="sp500", floor=FLOOR, progress=None):
     so this module stays pure slicing; serve.py binds it to the /progress registry."""
     ds = _load()
     ckey = (kind, float(floor))
+    _slice_cache = _cache(ds, "slices")
     if ckey in _slice_cache:
         return _slice_cache[ckey]
     items = []
@@ -305,6 +403,7 @@ def members(kind="sp500", floor=FLOOR, i=None):
     umask at i — the SAME membership every server derivation uses at that cursor). Cached per dataset."""
     ds = _load()
     key = ("members", kind, float(floor), None if i is None else int(i))
+    _members_cache = _cache(ds, "members")
     hit = _members_cache.get(key)
     if hit is not None:
         return hit
@@ -401,6 +500,35 @@ def _selftest():
             fails.append(f"the wire carries series' values, masked days NaN, 8-aligned: {man.get('cell')} {got}")
     finally:
         umask = real_umask
+    # THE WORLD AS OF A CLOSE (2026-10-08): A cut at d2 - its calendar d0..d2, A's cells end at d2, the split of d3 not yet known (only
+    # the d1 split's x100 before d1), its label and earnings as of then; C, listed at d3, does not exist; every load inside the block is
+    # that world, outside it the whole dataset; each world keeps its own caches
+    recs[0].update(labels=[["OLDA", "d0", "d2"], ["A", "d3", "d4"]], label="A", earn=[1.5, 3.5])
+    cC = {"t": "C", "first": 3, "last": 4, "splits": [], "off": {f: list(recs[1]["off"][f]) for f in F}}
+    full = dict(ds, mtime=1.0, recs=recs + [cC], by_t={m["t"]: m for m in recs + [cC]})
+    w2 = _cut(full, "d2")
+    a2 = series(w2, w2["by_t"]["A"], "px")
+    ok_cut = (w2["dates"] == ["d0", "d1", "d2"] and "C" not in w2["by_t"] and len(a2) == 3 and abs(a2[0] - 0.31 * 100) < 1e-9
+              and abs(a2[1] - 0.45) < 1e-12 and np.isnan(a2[2]) and value(w2, w2["by_t"]["A"], "px", 3) is None
+              and w2["by_t"]["A"]["label"] == "OLDA" and w2["by_t"]["A"]["earn"] == [1.5] and w2["mtime"] != full["mtime"]
+              and np.array_equal(series(w2, w2["by_t"]["B"], "px"), np.array([10.0, 11.0, 12.0])))
+    if not ok_cut:
+        fails.append(f"the world as of d2: calendar, cells, splits known by then, a later listing absent, labels and earnings cut: {a2} {w2['by_t']['A'].get('label')}")
+    global _load_full
+    real_full = _load_full
+    try:
+        _load_full = lambda: full
+        with as_of("d2") as w:
+            inside = _load()
+            ok_ctx = inside is w and inside["dates"][-1] == "d2" and _load()["by_t"]["A"]["last"] == 2
+        ok_ctx = ok_ctx and _load() is full
+        _cache(inside, "masks")["x"] = 1
+        ok_ctx = ok_ctx and "x" not in _cache(full, "masks")
+    finally:
+        _load_full = real_full
+        _WORLDS.clear()
+    if not ok_ctx:
+        fails.append("inside as_of every load is that world, outside it the whole dataset; each world keeps its own caches")
     print("dataset_query selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 

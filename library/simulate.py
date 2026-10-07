@@ -42,6 +42,10 @@ class Strategy:
     def times(self, cal, date):
         return [cal.close(date)]
 
+    def reads(self, names):
+        """The series the strategy decides from (default: the names it trades) - the run decides only once every one exists (Source.born)."""
+        return list(names)
+
     def initial_state(self):
         return None
 
@@ -60,6 +64,12 @@ class Result:
     settled: dict = field(default_factory=dict)     # session parts settled by the daily candle ("by_day") and walked in minutes ("by_minutes")
 
 
+def _born(strategy, names, source):
+    """The first instant the strategy may decide at: when every series it decides from exists (Source.born) - None: always."""
+    bs = [b for b in (source.born(n) for n in strategy.reads(names)) if b is not None]
+    return max(bs) if bs else None
+
+
 def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unclear="stopped", until=None):
     """The strategy over one name, decision instant by decision instant (see the module head); with `until`, the book carried from the
     last decision to that instant by the matcher alone (no decision in between - the data must reach it). Returns a Result."""
@@ -67,7 +77,8 @@ def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unc
     days = {r["date"]: r for r in source.daily(name)}
     sessions = [d for d in source.sessions(name) if (start is None or d >= start) and (end is None or d <= end)]
     hz = source.horizon()
-    instants = sorted({t for d in sessions for t in strategy.times(cal, d) if hz is None or t <= hz})   # the schedule: the sessions the name trades in, never past the data
+    b0 = _born(strategy, [name], source)
+    instants = sorted({t for d in sessions for t in strategy.times(cal, d) if (hz is None or t <= hz) and (b0 is None or t >= b0)})   # the schedule: the sessions the name trades in, from the moment what it decides from exists, never past the data
     res = Result(name)
     book = M.Book()
     state = _copy.deepcopy(strategy.initial_state())
@@ -156,7 +167,8 @@ def run_many(strategy, names, source, cal=None, start=None, end=None, mode="auto
     names = list(names)
     hz = source.horizon()
     sessions = sorted({d for n in names for d in source.sessions(n) if (start is None or d >= start) and (end is None or d <= end)})
-    instants = sorted({t for d in sessions for t in strategy.times(cal, d) if hz is None or t <= hz})
+    b0 = _born(strategy, names, source)
+    instants = sorted({t for d in sessions for t in strategy.times(cal, d) if (hz is None or t <= hz) and (b0 is None or t >= b0)})
     res = ManyResult()
     books = {n: M.Book() for n in names}
     days = {}

@@ -40,8 +40,12 @@ class LineSource(TL.Source):
     """The members' data with the cluster's line beside them under the name `line`: its daily rows (date and close; nothing else) and,
     given `minutes_of(day)` (2026-10-07: candles.group_minute_rows - its value each minute), its minutes (closes alone)."""
 
-    def __init__(self, inner, line, rows, minutes_of=None):
+    def __init__(self, inner, line, rows, minutes_of=None, born=None):
         self._in, self.line, self._rows, self._mins = inner, line, list(rows), minutes_of
+        self._born = born                                  # the instant the line exists from: the close its members were chosen at (selection.born)
+
+    def born(self, name):
+        return self._born if name == self.line else self._in.born(name)
 
     def daily(self, name):
         return self._rows if name == self.line else self._in.daily(name)
@@ -119,6 +123,9 @@ class Basket(S.Strategy):
 
     def times(self, cal, date):
         return self.inner.times(cal, date)
+
+    def reads(self, names):
+        return [self.line]                                 # it decides from the cluster's line
 
     def initial_state(self):
         self._seen = {}                                    # member -> the fills of its book already taken
@@ -352,6 +359,26 @@ def _selftest():
         "the next hour closes at 95, below (100) - sold at 12:30's open (11, 19): (11/10 + 19/20) / 2 - 1 = +2.5 %, the trade's minutes recorded",
         len(ti) == 1 and (ti[0]["entry_t"] - op, ti[0]["exit_t"] - op) == (120, 180) and abs(ti[0]["value"] - 1.025) < 1e-12
         and fa_ == [(120, "BUY", 10.0), (180, "SELL", 11.0), (120, "BUY", 20.0), (180, "SELL", 19.0)], (ti, fa_))
+    # a steadily rising line and a rule that wants in once the price is above its 4-day average. Without a birth it buys at day 4's open
+    # (the average exists from day 3). Born at day 5's close it reads the line's past at its first decision - the average already has its
+    # four days - and buys at day 6's open, never before; the door refuses the line at day 3 (the same refusal as a candle not closed)
+    up = [100.0 + k for k in range(len(days))]
+    dailyB = dict(daily)
+    dailyB[L] = [{"date": d, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for d, v in zip(days, up)]
+    inn = {"buy": [{"while": [{"src": "sma:4b", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:4b", "what": "price_below"}]}]}
+    first_buy = lambda o_: min((f["t"] for n in ("A", "B", "C") for f in o_["result"].fills.get(n, []) if f["side"] == "BUY"), default=None)
+    b5 = cal.close(days[5])
+    oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), TL.TapeSource(dailyB, closes_only=(L,)), cal, start=days[0], end=days[-1])
+    ob = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), TL.TapeSource(dailyB, closes_only=(L,), born={L: b5}), cal, start=days[0], end=days[-1])
+    door_ = TL.Door(TL.Clock(cal.close(days[3])), TL.TapeSource(dailyB, closes_only=(L,), born={L: b5}), cal)
+    try:
+        door_.candles(L)
+        refused = False
+    except TL.LookAhead:
+        refused = True
+    seen = TL.Door(TL.Clock(b5), TL.TapeSource(dailyB, closes_only=(L,), born={L: b5}), cal).candles(L)
+    chk("A BASKET EXISTS FROM THE CLOSE ITS MEMBERS WERE CHOSEN AT: without a birth the rule buys at day 4's open; born at day 5's close it reads the line's past (its 4-day average whole) and buys at day 6's open, never before; the door refuses the line at day 3 and shows all six days at day 5's close",
+        first_buy(oc) == cal.open(days[4]) and first_buy(ob) == cal.open(days[6]) and refused and len(seen) == 6, (first_buy(oc), first_buy(ob), refused))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

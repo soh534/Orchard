@@ -895,6 +895,33 @@ function deriveGet(name, set, i, w, chan, cw) {    // -> {ticker: value|{v,c}} o
   }
   return null;
 }
+const _basketRankCache = {}, _basketRankFlight = { k: null, ctrl: null };
+let _basketRankSettle = 0, _basketRankDefer = null;
+function rankingGet(set, i, measure, w, cw) {     // THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): /ranking - the universe's names on the close with the measure, highest first, computed AS OF that close (library/selection.py) -> {names, vals: {t: value}} | {err, names: [], vals: {}} once landed, else null (the frame holds). A scrub asks once the cursor settles (deriveGet's rule)
+  const k = [set, i, measure, w, cw || 0].join("|"), hit = _basketRankCache[k];
+  if (hit && !(hit.retryAt && performance.now() > hit.retryAt)) { return hit; }
+  if (_basketRankFlight.k === k) { return null; }
+  if (_basketRankFlight.ctrl) { _basketRankFlight.ctrl.abort(); _basketRankFlight.k = null; _basketRankFlight.ctrl = null; _basketRankSettle = performance.now(); }   // newest wins: a moved cursor supersedes the ranking in flight
+  if (performance.now() - _basketRankSettle < 180) {
+    if (!_basketRankDefer) { _basketRankDefer = setTimeout(() => { _basketRankDefer = null; render(); }, 190); }
+    return null;
+  }
+  const ctrl = new AbortController();
+  _basketRankFlight.k = k; _basketRankFlight.ctrl = ctrl;
+  fetch(`/ranking?set=${set}&as_of=${dates[i]}&measure=${encodeURIComponent(measure)}&window=${w}${cw ? "&cw=" + cw : ""}`, { signal: ctrl.signal })
+    .then(r => r.json()).then(d => {
+      if (_basketRankFlight.k === k) { _basketRankFlight.k = null; _basketRankFlight.ctrl = null; }
+      _basketRankCache[k] = d.error ? { err: d.error, names: [], vals: {} } : { names: d.names, vals: Object.fromEntries(d.names.map((t, j) => [t, d.values[j]])) };
+      render();
+    })
+    .catch(e => {
+      if (ctrl.signal.aborted) { return; }       // superseded: not a failure
+      if (_basketRankFlight.k === k) { _basketRankFlight.k = null; _basketRankFlight.ctrl = null; }
+      _basketRankCache[k] = { err: "the ranking did not arrive (" + String(e && e.message || e) + ")", names: [], vals: {}, retryAt: performance.now() + 4000 };   // said, and asked again after 4 s
+      render();
+    });
+  return null;
+}
 function deriveSpy(name, set, i, w) { const v = _deriveSpy[name + "|" + set + "|" + i + "|" + w]; return v == null ? null : v; }   // the SERVED "SPY over the same window" beside the return metric (null until that reply lands, or when the server has none)
 const _egoSrvCache = {}, _egoSrvBusy = {};
 function egoGet(ticker, set, i, look) {            // server-computed ego neighbourhood (the crowd engine, single-source with rscrowd) -> {focus,at,list:[{t,c}]} once loaded, else null. look = the conjured crowd window
@@ -1569,14 +1596,14 @@ function lazyStore(urlOf, land, onLand, opts) {
 // "fetch /candles at res, draw it". Daily full-history is one small fetch per ticker (cached, scrub-free).
 function seriesQuery(tk, res, a, b, eth, own) {     // the ONE addressing of a series on the server, shared by /candles, /indicators, /profile and the Signal test so their rows align by construction: daily family = whole history (or truncated at end); intraday = a day window; a ⌀ group = its members + universe; own = the own-moves lens (rspy|rall|rclu|rpair) the daily-family series is seen through — the server divides the tide out (viz/comove.py) and every consumer of the address reads the SAME own closes
   const s = INSTR[tk];
-  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&tickers=" + s.members.map(encodeURIComponent).join(",") + "&set=" + encodeURIComponent(s.set || "sp500") + "&res=" + res + (s.from != null ? "&from=" + dates[s.from] : "") + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (own === "hold" ? "&avg=hold" : ""); }
+  if (s && s.synth) { return "group=" + encodeURIComponent(tk) + "&recipe=" + s.recipe + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (own === "hold" ? "&avg=hold" : ""); }   // a ⌀ group is its RECIPE (library/selection.py, 2026-10-08): the server computes its members as of its close, its past and its first session - the page never hands over names
   return "ticker=" + encodeURIComponent(tk) + "&res=" + res + (a ? "&start=" + a : "") + (b ? "&end=" + b : "") + (eth ? "&eth=" + eth : "") + (own ? "&own=" + own : "");
 }
 // THE SERIES ADDRESS = six slots (tk, res, start, end, eth, own), always passed in their positions so a
 // dependent request (indicators for THESE candles) mirrors the candle entry's `_args` slot for slot.
 const _candleS = lazyStore(                           // THE candle source: daily family asks (tk,res[,,,,own]) = whole history; intraday asks (tk,res,start,end,eth) = a day window; a synthetic group (⌀…) asks by its members and universe — the server computes the equal-weight index. An own-moves entry carries the lens's served metadata under .own (betas / peers / vintages for the header badge and the crosshair; .own.none = the lens is undefined for this name, and why)
   (tk, res, a, b, eth, own) => "/candles?" + seriesQuery(tk, res, a, b, eth, own),
-  d => ({ ticker: d.ticker, res: d.res, candles: d.candles || [], own: d.own || null }),
+  d => { const g = INSTR[d.ticker]; if (g && g.synth && d.recipe === g.recipe) { g.members = d.members || []; g.born = d.born || null; g.from = d.from || null; } return { ticker: d.ticker, res: d.res, candles: d.candles || [], own: d.own || null }; },   // a ⌀ group's reply carries what the server computed from its recipe (its members, the close it was chosen at, its first session) onto its record; a reply for an older recipe of the same name is not its
   (tk, res, a, b, eth, own) => {                       // re-render when candles land (or a background refresh brings newer bars)
     _stockKey = ""; redrawStock();
     if (_startPending === tk && chartFloor(tk) != null) { _startPending = null; stepToStart(); }   // "start" was pressed before this stock's first bar was known: land it now, at the true first bar
@@ -3431,9 +3458,9 @@ function drawStock(t, i, a, b, legs, adds) {
   const ownE = own ? ensureCandles(t, interval, undefined, undefined, undefined, own) : null;   // the whole-history own entry (the same one dailyFamilyCandles draws): its .own = the badge's facts
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
-    : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced daily, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Membership snapshot at click time; hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+    : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced daily, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.members ? "\n" + inst.members.join(" ") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (inst.members ? inst.members.length + " members as of " + inst.born + "'s close" + (inst.from ? ", traded from " + inst.from : " - no session after it yet, nothing traded") + ":\n" + inst.members.join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   $("groupAvg").style.display = inst.synth ? "" : "none";   // the group's averaging switch: only beside a group average (the conjuring law)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
@@ -4960,7 +4987,7 @@ let _mapClu = { key: "", wa: 0, wb: 0, wlbl: "", inflight: "" };   // the MAP gr
 let _mapTree = { key: "", wa: 0, wb: 0, wlbl: "", set: "", prev: undefined, inflight: "", lastErr: null };
 let _mapPrevPos = new Map();                       // the previous frame's tile places by ticker ("t:AAPL") - the slide starts there
 let _mapUnheld = new Set();
-let _mapRanked = null;                             // THE RANKED BASKETS THIS FRAME (2026-10-07): {n, names, baskets: [{name, rows}]} - the caption reads it, and the suite
+let _mapRanked = null;                             // THE RANKED BASKETS THIS FRAME (2026-10-07): {n, names, hidden, err, baskets: [{name, recipe, rows}]} - the caption reads it, and the suite
 const _lblCtx = document.createElement("canvas").getContext("2d");   // the header fit's ruler: text widths measured off-DOM (clipLabels) - never a layout for a measurement                        // the drawn frame's names not in the tree (the search says "hidden by the checkbox" instead of "not on the map" when the container is unchecked)   // the MAP grouping's own adopted tree: its window into ITS cursor, its universe (mapUniverse) - the pane adopts its own from the same store
 function mapTree() {
   const w = comoveWindow("map"), set = $("mapUniverse").value;
@@ -5091,7 +5118,7 @@ function drawComoveView() {
           const ci = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
           const q2 = (_cmw.hit || [])[k];
           if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t, 0, false, ci, true); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
-          else if (q2 && q2.nd) { chartGroupAvg(q2.nm + " \u00b7 " + q2.cnt, _cmwMembers(q2.nd), cmUniverseLabel() + " " + (_cmw.wlbl || ""), { set: _cmw.uni || cmUniverse(), atIdx: ci }); }   // a MASS charts its equal-weight composite, masked by the pane's universe
+          else if (q2 && q2.nd) { chartGroupAvg(q2.nm + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: dates[_cmw.wb], window: _cmw.wb - _cmw.wa + 1, node: q2.nd.id, own: false }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows, its window ending at that tree's close
         }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
       }
     });
@@ -6280,11 +6307,13 @@ function render() {
   let _coShown = null;                             // the lead-lag frame: {want, used, at} — what offset was asked, what applied (0 past the live edge), and the session the color is FROM; the legend prints it
   let _bandMark = null;                            // this frame's legBands EXTREME cohorts ({top:Set, bot:Set} of tickers — the top-20% and bottom-20% bands) — the tile highlight's one source, written by the readout
   let priceVals = null;                            // the SERVED price per name for the tile's "$ price" line (the price metric at this cursor / live last) — requested only when that label is on
+  const rankMode = $("mapGroup").value === "rank" && sizeKey !== "cmw" && !liveWin;   // RANKED BASKETS (2026-10-08): the boxes AND the tile sizes are the server's ranking as of the cursor's close - the very list a basket's recipe is cut from, so what a box holds is what its header charts. today · LIVE is no close yet: there the boxes are a view of the snapshot, never a recipe (their headers chart nothing, as before)
+  const rankR = rankMode && !expWait ? rankingGet(uset, i, sizeKey, sizeW, sizeKey === "rscrowd" ? +$("tileCrowdWin").value : 0) : null;
   const egoSized = sizeKey === "cmw";              // co-move weight is NOT a metric of the universe: no /derive (a round-trip for a constant would keep the previous size metric's frame on screen until it landed); rows enter at 1 and the ego block below sets each tile's weight from the SERVER ego frame
   if (expWait) { /* the universe's membership is landing: no values are asked for the wrong set */ }
   else if (liveWin) {                              // today · LIVE: the SERVER computes .live from the /snapshot feed (viz/derivations.live), market-state-aware; the browser looks them up
     _coShown = { want: _coSel, used: 0, live: true };   // today·LIVE serves the snapshot's intraday values: the color's own window (past or future) applies only at a historical cursor — the legend says so
-    const sizeVals = egoSized ? null : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : liveGet(sizeKey, uset), colorVals = liveGet(colorKey, uset);
     if (showPrice) { priceVals = liveGet("price", uset); }
     mapColorVals = colorVals;
     if ((!egoSized && !sizeVals) || !colorVals) { mapLoading = true; }   // snapshot not ready / fetch in flight
@@ -6292,16 +6321,16 @@ function render() {
       for (const s of _uni) {
         let sz = egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
         const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's live P/E value for the label — never recomputed on the client
-        if (sizeKey === "pe") { sz = sz ? sz.v : null; }
+        if (sizeKey === "pe" && !rankMode) { sz = sz ? sz.v : null; }
         if (colorKey === "pe") { cl = cl ? cl.c : null; }
-        if (sz == null || cl == null || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;   // the same law as the historical frame: equal tiles draw every valued name; area drops a non-positive unsigned value unless zero is declared real
+        if (sz == null || (cl == null && !rankMode) || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;   // the same law as the historical frame: equal tiles draw every valued name; area drops a non-positive unsigned value unless zero is declared real
         rows.push({ s, sz, cl, peV });
       }
     }
   } else {                                         // historical: the SERVER computes both metrics (viz/derivations.py) — the browser only looks them up
     const wantCo = _coSel;
     _coShown = { want: wantCo, used: co, at: i + Math.max(0, co), since: _sinceF ? _mfz.date : null, sessions: _sinceF ? Math.max(0, i - _mfz.wb) : null };   // at = the color's evaluation cursor (a trailing own-window evaluates AT the cursor)
-    const sizeVals = egoSized ? null : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? +$("tileCrowdWin").value : 0),
+    const sizeVals = egoSized ? null : rankMode ? (rankR && rankR.vals) : deriveGet(sizeKey, uset, i, sizeW, "size", sizeKey === "rscrowd" ? +$("tileCrowdWin").value : 0),
           colorVals = _since0 ? Object.fromEntries(_uni.map(s2 => [s2.t, 0])) : deriveGet(colorKey, uset, i + Math.max(0, co), coW, "color", colorKey === "rscrowd" ? +$("colCrowdWin").value : 0);   // each axis hands ITS OWN conjured crowd window to the server (rscrowd only); on the freeze date itself "since freeze" is 0 sessions: every return is exactly 0, nothing to ask
     if (showPrice) { priceVals = deriveGet("price", uset, i, sizeW, "price"); }
     mapColorVals = colorVals;
@@ -6314,9 +6343,9 @@ function render() {
       for (const s of _uni) {
         let sz = egoSized ? 1 : sizeVals[s.t], cl = colorVals[s.t];
         const peV = (colorKey === "pe" && cl) ? cl.v : null;      // the SERVER's P/E value for the label (captured before cl is narrowed to its color) — the client never recomputes px/eps
-        if (sizeKey === "pe") { sz = sz ? sz.v : null; }          // pe serves {v,c}: value = v, color = the sector-relative log-ratio c
+        if (sizeKey === "pe" && !rankMode) { sz = sz ? sz.v : null; }          // pe serves {v,c}: value = v, color = the sector-relative log-ratio c
         if (colorKey === "pe") { cl = cl ? cl.c : null; }
-        if (sz == null || cl == null || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;
+        if (sz == null || (cl == null && !rankMode) || (sz <= 0 && !evenSize && !sizeM.signed && !sizeM.zeroOk)) continue;
         rows.push({ s, sz, cl, peV });
       }
       if (colorKey === "pe") {                                    // recover per-sector median P/E from the served {v,c}: med = v / 2^c (exact for every member) — presentation algebra on served data, the labels need it
@@ -6422,6 +6451,7 @@ function render() {
   }                                                 // drawn as 100:1 — dramatic and false. Raw weights make the ratio you SEE the ratio that IS.
 
   // --- COLOR scale (diverging around 0, or min-max), red->yellow->green ---
+  const tileFill = v => v == null ? "#59616b" : color(v);   // a ranked basket's member with no colour value draws GREY (unknown is not zero) - it is in the basket, so it is drawn
   let color = null;                                // built on RESOLVED frames only — a held frame never draws, so it needs no scale
   if (!mapLoading) {
   const cv = rows.map(r => r.cl);
@@ -6554,12 +6584,16 @@ function render() {
   };
   _mapRanked = null;
   const rankTop = () => {
-    const n = Math.max(2, Math.round(+$("rankN").value) || 20), srt = [...rows].sort((a, b) => b.sz - a.sz), out = [];
-    for (let k = 0; k < srt.length; k += n) {
-      const part = srt.slice(k, k + n);
-      out.push({ name: "#" + (k + 1) + "\u2013" + (k + part.length) + " " + (sizeM.label || sizeKey), rank: true, ord: out.length, children: part.map(r => ({ value: r.area, row: r })) });
+    const n = Math.max(2, Math.round(+$("rankN").value) || 20), out = [];
+    const names = rankR ? rankR.names : liveWin ? [...rows].sort((a, b) => b.sz - a.sz).map(r => r.s.t) : [];   // today · LIVE: the snapshot's values, highest first - a view, no basket is chosen until a close
+    let drawn = 0;
+    for (let k = 0; k < names.length; k += n) {
+      const part = names.slice(k, k + n), rs = part.map(t => rowOf.get(t)).filter(Boolean);
+      drawn += rs.length;
+      out.push({ name: "#" + (k + 1) + "\u2013" + (k + part.length) + " " + (sizeM.label || sizeKey), rank: true, ord: out.length, children: rs.map(r => ({ value: r.area, row: r })),
+                 recipe: liveWin ? null : Object.assign({ kind: "rank", set: uset, as_of: dates[i], measure: sizeKey, window: sizeW, lo: k + 1, hi: k + part.length }, sizeKey === "rscrowd" ? { cw: +$("tileCrowdWin").value } : {}) });
     }
-    _mapRanked = { n, names: srt.length, baskets: out.map(b => ({ name: b.name, rows: b.children.map(c => c.row) })) };
+    _mapRanked = { n, live: liveWin, names: names.length, hidden: names.length - drawn, err: (rankR && rankR.err) || null, baskets: out.map(b => ({ name: b.name, recipe: b.recipe, rows: b.children.map(c => c.row) })) };
     return out;
   };
   const withContainers = kids => {                 // the two CONTAINERS, after the groups: "other" (the root's own atoms - joined no mass) and "not in the tree" (the day's names the window never held); not instruments: never scored, never charted, labelled with their fact
@@ -6584,7 +6618,7 @@ function render() {
       ? [{ name: "", flat: true, children: rows.map(r => ({ value: r.area, row: r })) }]
     : (gmode === "tree" && mT) ? treeTop()
     : (gmode === "flat" && mT) ? flatTop()          // ALL CLUSTERS: every circle a peer box of its own atoms
-      : [...bySector].map(([name, rs]) => ({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(r => ({ value: r.area, row: r })) })) };   // sectors in GICS order (their own order), alphabetical on request   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
+      : [...bySector].map(([name, rs]) => ({ name, ord: (k3 => k3 >= 0 ? k3 : 99)(GICS_ORDER.indexOf(name)), children: rs.map(r => ({ value: r.area, row: r })), recipe: { kind: "sector", set: uset, as_of: dates[i], name } })) };   // sectors in GICS order (their own order), alphabetical on request   // sectors - also the still-clustering fallback, where the territories ARE sectors until the tree lands
   // INSTRUMENT AREAS (the law, both depths): at each sibling level the SCORED territories divide their
   // COLLECTIVE area budget by min-max-remapped score — the same remap law the tiles live under — the
   // budget being their member-leaf total, so "other"/unscored keeps meaning POPULATION while scored
@@ -6718,9 +6752,9 @@ function render() {
                       : v > 0 ? "#13c08a" : "#f0455a";
   const hdrAvg = d => {                            // header click -> chart the group's equal-weight average. A MASS charts its FULL membership (the economic object, sub-masses included); a sector charts its leaves as displayed; "other" and the unnamed loose blocks are containers, never averaged
     const nm = d.data.name; if (d.data.container || (d.data && d.data.flat)) { return; }
-    if (d.data.rank) { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), "ranked by " + (sizeM.label || sizeKey) + " as of " + dates[+$("slider").value]); return; }   // a ranked basket: its members as drawn, chosen as of the cursor (the chart begins the day after)
-    if (d.data.nd) { chartGroupAvg(nm, d.data.own ? (d.data.nd.atoms || []).slice() : _cmwMembers(d.data.nd), "clusters " + ((mT && mT.wlbl) || ""), { set: (mT && mT.set) || $("mapUniverse").value }); }   // all clusters: the box's OWN atoms (what is drawn is what is charted); the tree: the mass's full membership
-    else { chartGroupAvg(nm, d.leaves().map(L => L.data.row.s.t), null); }
+    if (d.data.rank && !d.data.recipe) { $("status").textContent = "⌀ " + nm + ": a basket is chosen at a close - today's session has not closed; move the cursor off today · LIVE to chart it"; return; }
+    if (d.data.recipe) { chartGroupAvg(nm, d.data.recipe, d.data.rank ? "ranked by " + (sizeM.label || sizeKey) : uniLabel(d.data.recipe.set) + " · GICS sector"); return; }   // a ranked basket or a sector: the recipe its box was built from (its close, its universe)
+    if (d.data.nd && mT) { chartGroupAvg(nm, { kind: "cluster", set: mT.set, as_of: dates[mT.wb], window: mT.wb - mT.wa + 1, node: d.data.nd.id, own: !!d.data.own }, "clusters " + (mT.wlbl || "")); }   // all clusters: the box's OWN atoms; the tree: the mass's whole membership - as that window's tree computes them
   };
   // with room for its children opens and shows them; one without draws as ONE tile wearing its composite return and its name.
   // Both are cuts of the same tree, so the pane and the map agree by construction when their windows match.
@@ -6863,7 +6897,7 @@ function render() {
     } else if (gmode === "rank" && _mapRanked) {
       const R = _mapRanked;
       el.style.display = ""; el.style.color = "";
-      el.textContent = "ranked baskets · " + R.names + " names by " + (sizeM.label || sizeKey) + ", highest first, as of " + dates[+$("slider").value] + " · " + R.baskets.length + " baskets of " + R.n + (R.names % R.n ? " (the last " + (R.names % R.n) + ")" : "") + " · a header charts its basket";
+      el.textContent = R.err ? "ranked baskets: " + R.err : "ranked baskets · " + R.names + " names by " + (sizeM.label || sizeKey) + ", highest first, " + (R.live ? "today · LIVE (a view of the snapshot: a basket is chosen at a close, so these headers chart nothing)" : "as of " + dates[i] + "'s close (computed as of that close)") + " · " + R.baskets.length + " baskets of " + R.n + (R.names % R.n ? " (the last " + (R.names % R.n) + ")" : "") + (R.hidden ? " · " + R.hidden + " ranked names have no tile" : "") + (R.live ? "" : " · a header charts its basket");
     } else { el.style.display = "none"; }
   }
   $("unheldGrp").style.display = ((gmode === "tree" || gmode === "flat") && unheldN > 0) ? "" : "none";
@@ -6880,7 +6914,7 @@ function render() {
                                                                                     // with mapGroup persisted: reloading in ego mode with no selection bricked it
   leaf.append("rect")
      .attr("width", d => { const p2 = slide && prevPos.get("t:" + d.data.row.s.t); return Math.max(0, p2 ? p2.w : d.x1 - d.x0); }).attr("height", d => { const p2 = slide && prevPos.get("t:" + d.data.row.s.t); return Math.max(0, p2 ? p2.h : d.y1 - d.y0); })
-     .attr("fill", d => color(d.data.row.cl))
+     .attr("fill", d => tileFill(d.data.row.cl))
      .on("mousemove", (e, d) => {
         const r = d.data.row;
         tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name || "(no reference record)"}${r.s.issuer_primary && r.s.issuer_primary !== r.s.t ? ` <span class="muted">(a share class of ${r.s.issuer_primary} — the company's cap sits on that tile)</span>` : ""}<br>` +
@@ -6955,7 +6989,7 @@ function render() {
   const fs = d => smallOf(d) ? gfsOf(d) : Math.max(9, Math.min(cwOf(d) / 4.5, chOf(d) / 2.4, 22));
   const vfs = d => smallOf(d) ? gvfsOf(d) : Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
   const name = labeled.append("text")
-     .attr("fill", d => textColor(color(d.data.row.cl)))
+     .attr("fill", d => textColor(tileFill(d.data.row.cl)))
      .text(d => d.data.row.s.t)
      .attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
      .attr("text-anchor", d => smallOf(d) ? "middle" : null)
@@ -6967,7 +7001,7 @@ function render() {
      .attr("class", "val").attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
      .attr("text-anchor", d => smallOf(d) ? "middle" : null)
      .attr("y", d => fs(d) + vfs(d) + 2).attr("font-size", d => vfs(d))
-     .attr("fill", d => textColor(color(d.data.row.cl)))
+     .attr("fill", d => textColor(tileFill(d.data.row.cl)))
      .text(d => {
        const r0 = d.data.row;
        if (colorKey === "pe" && r0.peV != null) {   // the SERVER's P/E value + the server's sector ratio (2^c). NEVER recompute px/eps here: the client's eps is null for expanded-universe names, which showed the log-ratio ("0.0x") as a fake P/E - and the xsec multiplier is cross-sectional, which only the server can compute
@@ -6982,7 +7016,7 @@ function render() {
        .attr("class", "val").attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
        .attr("text-anchor", d => smallOf(d) ? "middle" : null)
        .attr("y", d => fs(d) + 2 * vfs(d) + 3).attr("font-size", d => vfs(d))
-       .attr("fill", d => textColor(color(d.data.row.cl)))
+       .attr("fill", d => textColor(tileFill(d.data.row.cl)))
        .text(d => { const p = priceVals ? priceVals[d.data.row.s.t] : null; return p != null ? "$" + p.toFixed(2) : ""; });   // the SERVED price at this cursor (the price metric / live last); blank until it lands
   }
   }   // end else (rows present)
@@ -7315,18 +7349,13 @@ $("wallCase").addEventListener("click", e => { e.currentTarget.blur(); wallCaseJ
 
 // --- ticker search: flash the box on the map, pin any loaded name, or load any dataset name on demand ---
 let _fetchWant = null, _fetchErr = null;           // in-flight /members?names= query: the chart pane shows a LOUD "fetching…" placeholder, and a stale fetch can never steal the selection from a stock you clicked afterwards
-function chartGroupAvg(name, mem, srcLbl, opts) {   // opts {set, atIdx}: the WORLD pane passes set:"world" (its members live outside the S&P records - the server masks them by the world universe) and its own cursor        // a treemap group header -> a chartable synthetic instrument: the equal-weight average of the members' closes (daily-rebalanced index, base 100), COMPUTED ON THE SERVER (candles.group_candles over the universe-masked member series — the same PIT membership the treemap reads; <2 contributors is an honest null gap, never a 1-stock "average"). The browser holds only the group's IDENTITY (name, members, universe); its candles come from /candles?group= like any other candles. No volume, no real OHLC (o=h=l=c): the intrabar of an average is unknowable.
-  mem = (opts && opts.set) ? (mem || []).slice() : (mem || []).filter(t => INSTR[t] && !INSTR[t].synth);   // a caller naming its own universe vouches for its members; the server's per-day mask is the truth there
-  if (mem.length < 2) { $("status").textContent = "⌀ " + name + ": fewer than 2 members with data"; return; }
-  const key = "⌀" + name;                     // membership is a SNAPSHOT at click time — re-clicking the header after a window change rebuilds it
-  const set = (opts && opts.set) || $("mapUniverse").value;   // the universe whose per-day membership masks the members' series on the server
-  const at = (opts && opts.atIdx != null) ? opts.atIdx : +$("slider").value, from = at + 1;
-  if (from > dates.length - 1) { $("status").textContent = "⌀ " + name + ": the cluster is known as of " + dates[at] + " - no session after it yet, nothing honest to chart"; return; }
-  INSTR[key] = { t: key, name: "equal-weight avg · " + mem.length + " members" + (srcLbl ? " · " + srcLbl : " · GICS") + " · from " + dates[from] + " (the day after the clustering window; 100 that day)",
-                 sector: srcLbl ? "clusters" : name, earn: [], extra: true, synth: true, members: mem.slice(), set, from };
+function chartGroupAvg(name, recipe, srcLbl) {
+  const key = "⌀" + name, at = dates.indexOf(recipe.as_of);
+  INSTR[key] = { t: key, name: "equal-weight avg · " + srcLbl + " · chosen at the close of " + recipe.as_of, sector: recipe.kind === "sector" ? recipe.name : "clusters",
+                 earn: [], extra: true, synth: true, recipe: b64url(JSON.stringify(recipe)), members: null, born: null, from: null };
   _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
-  chartAtCursor(key, undefined, undefined, Math.min(dates.length - 1, from + (typeof view.span === "number" ? view.span : DEFAULT_SPAN) - 1));   // the chart opens with its window STARTING on the first honest day
-  $("status").textContent = "⌀ " + name + " — equal-weight avg of " + mem.length + ": " + mem.join(" ");
+  chartAtCursor(key, undefined, undefined, Math.min(dates.length - 1, at + 1 + (typeof view.span === "number" ? view.span : DEFAULT_SPAN) - 1));   // the chart opens with its window STARTING on the first session after the close it was chosen at; its past is to the left
+  $("status").textContent = "⌀ " + name + " — its members as of " + recipe.as_of + "'s close, computed on the server";
 }
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
   _fetchWant = q; _fetchErr = null;
