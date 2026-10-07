@@ -211,7 +211,7 @@ def decision_res(rule, chart_res):
     return sizes[0]
 
 
-NO_RULE_SIZE = "a rule decides at the closes of the candles its words read (2026-10-07) - its own candle size is gone: remove it and add it again"
+NO_RULE_SIZE = "this strategy was saved with its own candle size, which strategies no longer have (each line now checks at the candles it reads) - remove it (✕) and add it again"
 
 
 def _size_words(r):
