@@ -10,6 +10,11 @@ WHEN A FACT IS KNOWN: a frame records the stretch asked for and when it was aske
 session's data ended (the calendar's after-hours end) plus the feed's delay (FEED_DELAY) - one rule at every size. A session the
 frame's stretch covers with no candles in it (the name did not trade) is held with none.
 
+ASKED AGAIN (2026-10-08: Polygon revises candles after the fact - AAPL, HCA, KHC's minutes of 2026-09-30 changed days later -
+so the data is checked periodically): a reply whose settled sessions say exactly what the archive already holds for them is kept as a
+CONFIRMATION - a frame with no body ("same"), only what was asked and when - so the archive knows when each session was last asked
+(asked()) without storing the candles twice; a reply that says anything new is a frame.
+
 Frame:  b"OCA1" | uint32 header_len | uint32 body_len | header JSON (utf-8) | body = gzip(page_1 + page_2 + ...)
 Header: {"size", "scope", "url", "asked": {"from", "to"}, "asked_at", "got_at", "pages": [byte length of each page], "n", "crc"}
 A torn tail (a crash mid-append) fails its length or crc: readers stop before it, the next writer cuts it under the pack's lock.
@@ -18,7 +23,8 @@ This module is the format only - no network; the asking is polygon_fetch.candles
   add(reply)                 a reply kept (False: the newest frame for the same stretch already says the same)
   frames(size, scope)        [(header, offset)] in the order added
   pages(size, scope, f)      a frame's pages, the bytes as sent
-  held(size, scope)          {session: frame index} - the newest frame holding each session settled
+  held(size, scope)          {session: frame index} - the newest frame holding each session settled (confirmations hold nothing)
+  asked(size, scope)         {session: when it was last asked settled} - frames and confirmations alike
   read(size, scope, a, b)    the candles of the sessions a..b, each session's from the frame that holds it (Polygon's dicts)
   scopes(size)               the scopes the archive holds for a size
 
@@ -120,10 +126,34 @@ def _results(pgs):
     return out
 
 
-def add(reply, root=None):
-    """KEEP A REPLY (polygon_fetch.candles' shape). Under the pack's lock: a torn tail is cut, then the frame is appended - unless the
-    newest frame asked for the same stretch already holds the same candles (an hourly re-ask of a settled session adds nothing).
-    Returns whether a frame was added."""
+def _settled(head, cal):
+    """The sessions a frame holds settled: those of its stretch whose data had ended (plus the feed's delay) when it was asked."""
+    import bisect
+    asked_min = int(head["asked_at"] // 60)
+    a, b = head["asked"]["from"], head["asked"]["to"]
+    return [d for d in cal.dates[bisect.bisect_left(cal.dates, a):bisect.bisect_right(cal.dates, b)] if settled_at(d, cal) <= asked_min]
+
+
+def _by_session(results, head, days):
+    """{session: its candles (as sent, in order)} for the sessions `days` of a frame - a frame asked for one session holds its candles alone."""
+    a = head["asked"]
+    if a["from"] == a["to"]:
+        return {a["from"]: sorted(results, key=lambda c: (c.get("t", 0), c.get("T", "")))} if a["from"] in days else {}
+    out = {d: [] for d in days}
+    for c in results:
+        d = XT.at_ms(c["t"]).date().isoformat()
+        if d in out:
+            out[d].append(c)
+    for d in out:
+        out[d].sort(key=lambda c: (c.get("t", 0), c.get("T", "")))
+    return out
+
+
+def add(reply, root=None, cal=None):
+    """KEEP A REPLY (polygon_fetch.candles' shape). Under the pack's lock: a torn tail is cut; then, when every session the reply holds
+    settled is already held and its candles are exactly the archive's, a CONFIRMATION is appended (what was asked and when, no body);
+    otherwise the frame. Returns whether the reply said anything new (a frame was added)."""
+    cal = cal or XT.Calendar.xnys()
     size, scope = reply["size"], reply["scope"]
     path = path_of(size, scope, root)
     raw = b"".join(reply["pages"])
@@ -147,20 +177,36 @@ def add(reply, root=None):
             with open(path, "r+b") as fh:
                 fh.truncate(0)
             _SCAN.pop(str(path), None)
-        same = [f for f in whole if f[0]["asked"] == reply["asked"]]
-        if same:
-            last = same[-1]
-            if _results(pages(size, scope, (last[0], last[1]), root)) == new_results:
-                return False
-        head = {"size": size, "scope": scope, "url": reply["url"], "asked": reply["asked"], "asked_at": reply["asked_at"],
-                "got_at": reply["got_at"], "pages": [len(b) for b in reply["pages"]], "n": len(new_results), "crc": zlib.crc32(body)}
+        days = _settled(reply, cal)
+        new = days and whole and _same_as_held(size, scope, root, cal, reply, new_results, days)
+        head = {"size": size, "scope": scope, "url": reply["url"], "asked": reply["asked"], "asked_at": reply["asked_at"], "got_at": reply["got_at"]}
+        if new:
+            body = b""
+            head.update(same=True, pages=[], n=0)
+        else:
+            head.update(pages=[len(b) for b in reply["pages"]], n=len(new_results))
+        head["crc"] = zlib.crc32(body)
         hb = json.dumps(head, separators=(",", ":")).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "ab") as fh:
             fh.write(_HEAD.pack(MAGIC, len(hb), len(body)) + hb + body)
             fh.flush()
             os.fsync(fh.fileno())
-    return True
+    return not new
+
+
+def _same_as_held(size, scope, root, cal, reply, new_results, days):
+    """Whether every session `days` of the reply is held and its candles are exactly the held ones."""
+    h = held(size, scope, root, cal)
+    if any(d not in h for d in days):
+        return False
+    fr = frames(size, scope, root)
+    have = {}
+    for i in sorted({h[d] for d in days}):
+        mine = [d for d in days if h[d] == i]
+        have.update(_by_session(_results(pages(size, scope, fr[i], root)), fr[i][0], set(mine)))
+    got = _by_session(new_results, reply, set(days))
+    return all(have.get(d, []) == got.get(d, []) for d in days)
 
 
 def settled_at(session, cal=None):
@@ -170,16 +216,26 @@ def settled_at(session, cal=None):
 
 
 def held(size, scope, root=None, cal=None):
-    """{session: index into frames()} - for every session some frame held settled, the newest such frame."""
+    """{session: index into frames()} - for every session some frame held settled, the newest such frame (a confirmation holds nothing:
+    it said the same as the frame already holding)."""
     cal = cal or XT.Calendar.xnys()
-    import bisect
     out = {}
     for i, (h, _off, _e) in enumerate(_scan(path_of(size, scope, root))):
-        asked_min = int(h["asked_at"] // 60)
-        a, b = h["asked"]["from"], h["asked"]["to"]
-        for d in cal.dates[bisect.bisect_left(cal.dates, a):bisect.bisect_right(cal.dates, b)]:
-            if settled_at(d, cal) <= asked_min:
-                out[d] = i
+        if h.get("same"):
+            continue
+        for d in _settled(h, cal):
+            out[d] = i
+    return out
+
+
+def asked(size, scope, root=None, cal=None):
+    """{session: the epoch second it was last asked and held settled} - by a frame or a confirmation."""
+    cal = cal or XT.Calendar.xnys()
+    out = {}
+    for h, _off, _e in _scan(path_of(size, scope, root)):
+        for d in _settled(h, cal):
+            if h["asked_at"] > out.get(d, -1):
+                out[d] = h["asked_at"]
     return out
 
 
@@ -196,11 +252,8 @@ def read(size, scope, start, end, root=None, cal=None):
         by_frame.setdefault(i, set()).add(d)
     out = []
     for i, days in by_frame.items():
-        a = fr[i][0]["asked"]
-        whole = a["from"] == a["to"]                            # a reply asked for one session holds that session's candles alone
-        for c in _results(pages(size, scope, fr[i], root)):
-            if whole or XT.at_ms(c["t"]).date().isoformat() in days:
-                out.append(c)
+        for cs in _by_session(_results(pages(size, scope, fr[i], root)), fr[i][0], days).values():
+            out += cs
     out.sort(key=lambda c: (c.get("t", 0), c.get("T", "")))
     return out
 
@@ -248,14 +301,21 @@ def _selftest():
     chk("a reply is kept", add(r1, root))
     fr = frames("1minute", "RIG", root)
     chk("its pages come back exactly as sent, byte for byte", len(fr) == 1 and pages("1minute", "RIG", fr[0], root) == [p1, p2])
-    chk("asking the same stretch again with the same candles adds nothing", add(reply("RIG", d1, d3, [p1, p2], after + 60), root) is False and len(frames("1minute", "RIG", root)) == 1)
+    said = add(reply("RIG", d1, d3, [p1, p2], after + 60), root)
+    fr2 = frames("1minute", "RIG", root)
+    chk("asked again with the same candles: a confirmation - no body, the candles not stored twice, the session's last ask moved; still read from the first frame",
+        said is False and len(fr2) == 2 and fr2[1][0].get("same") is True and fr2[1][0]["pages"] == [] and held("1minute", "RIG", root) == {d1: 0, d2: 0, d3: 0}
+        and asked("1minute", "RIG", root)[d2] == after + 60 and pages("1minute", "RIG", fr2[1], root) == [])
+    p2b = page([bar(d2, "09:30", 11.0), bar(d3, "09:31", 12.0, v=36371.557158)])
+    said2 = add(reply("RIG", d2, d3, [p2b], after + 90), root)
+    chk("...asked again over a different stretch, saying the same: a confirmation too (the comparison is session by session)", said2 is False and frames("1minute", "RIG", root)[-1][0].get("same") is True)
     got = read("1minute", "RIG", d1, d3, root)
     chk("read: every candle of the stretch, every field, numbers exact (fractional shares, six-decimal VWAPs)",
         [c["c"] for c in got] == [10.0, 10.5, 11.0, 12.0] and got[3]["v"] == 36371.557158 and got[0]["vw"] == 10.000001 and got[0]["n"] == 7 and got[0]["otc"] is False)
     chk("held: each session of the stretch, by that frame", held("1minute", "RIG", root) == {d1: 0, d2: 0, d3: 0})
     # a correction: Polygon changes d2 later -> a newer frame beside the old; d2 is read from it, d1 / d3 from the frame that still holds them newest
     p3 = page([bar(d2, "09:30", 11.25)])
-    chk("a correction is a newer frame, the old one kept", add(reply("RIG", d2, d2, [p3], after + 120), root) and len(frames("1minute", "RIG", root)) == 2)
+    chk("a correction is a newer frame, the old one kept", add(reply("RIG", d2, d2, [p3], after + 120), root) and len(frames("1minute", "RIG", root)) == 4 and frames("1minute", "RIG", root)[-1][0].get("same") is None)
     chk("...and the newest frame holding a session is the one read", [c["c"] for c in read("1minute", "RIG", d1, d3, root)] == [10.0, 10.5, 11.25, 12.0]
         and pages("1minute", "RIG", frames("1minute", "RIG", root)[0], root) == [p1, p2])
     # WHEN A FACT IS KNOWN: a frame asked in the middle of d3's session does not hold d3; asked after d3 settled it does
@@ -273,12 +333,13 @@ def _selftest():
     # a torn tail: readers stop before it; the next writer cuts it
     pk = path_of("1minute", "RIG", root)
     good = os.path.getsize(pk)
+    nfr = len(frames("1minute", "RIG", root))
     with open(pk, "ab") as fh:
         fh.write(_HEAD.pack(MAGIC, 50, 10_000) + b"{" * 20)
     _SCAN.clear()
-    chk("a torn tail: readers see only the whole frames", len(frames("1minute", "RIG", root)) == 2 and [c["c"] for c in read("1minute", "RIG", d1, d3, root)] == [10.0, 10.5, 11.25, 12.0])
+    chk("a torn tail: readers see only the whole frames", len(frames("1minute", "RIG", root)) == nfr and [c["c"] for c in read("1minute", "RIG", d1, d3, root)] == [10.0, 10.5, 11.25, 12.0])
     add(reply("RIG", d1, d1, [page([bar(d1, "09:30", 10.0), bar(d1, "15:59", 10.75)])], after + 300), root)
-    chk("...the next writer cuts it and appends a whole frame", len(frames("1minute", "RIG", root)) == 3 and os.path.getsize(pk) > good
+    chk("...the next writer cuts it and appends a whole frame", len(frames("1minute", "RIG", root)) == nfr + 1 and os.path.getsize(pk) > good
         and [c["c"] for c in read("1minute", "RIG", d1, d1, root)] == [10.0, 10.75])
     # a frame damaged in the middle of a pack (not a torn tail): it is still listed, and reading it says so - never wrong candles
     add(reply("QUIET", d3, d3, [page([bar(d3, "11:00", 3.5)])], after), root)     # a second frame: the damaged one is in the middle

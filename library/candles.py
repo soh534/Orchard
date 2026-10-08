@@ -610,14 +610,15 @@ def _take(cols, mask):
 
 def _held(size, scope, a, b, progress=None):
     """THE ON-DEMAND ASK (2026-10-08): the sessions a..b of `scope` the archive does not hold settled, asked of Polygon now and kept as
-    sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing."""
+    sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing. Only what is
+    MISSING: asking again (the periodic check) is the data worker's, never a reader's wait."""
     import ingest
     with _ASKING_GUARD:
         lk = _ASKING.setdefault((size, scope), threading.Lock())
     with lk:
-        if ingest.candle_work(size, [(scope, a, b)]):
+        if ingest.candle_work(size, [(scope, a, b)], kinds=("missing",)):
             prog = (lambda k, n, ph: progress(k, n)) if progress is not None else None
-            ingest.sync_candles(size, [(scope, a, b)], progress=prog, budget=10 ** 9)
+            ingest.sync_candles(size, [(scope, a, b)], progress=prog, budget=10 ** 9, kinds=("missing",))
 
 
 def _forming_cols(label):
@@ -1098,6 +1099,17 @@ def _selftest():
         globals()["_held"] = real3[1]
     chk("THE REGULAR SESSION IS THE CALENDAR'S: 09:30 and 15:59 kept, 09:29 and 16:00 dropped; on the early close 12:59 kept, 13:00 and 15:30 (after-hours) dropped; extended hours keep all seven",
         kept == ["2025-11-26 09:30", "2025-11-26 15:59", "2025-11-28 12:59"] and len(allk) == 7)
+    # A READER ASKS ONLY WHAT IS MISSING (2026-10-08): asking again is the data worker's - a chart never waits on a periodic check
+    import ingest as _ing
+    seen_k = []
+    real_cw, real_sc = _ing.candle_work, _ing.sync_candles
+    try:
+        _ing.candle_work = lambda size, st, *a, **k: seen_k.append(k.get("kinds")) or [("X", "2025-01-02", "2025-01-02")]
+        _ing.sync_candles = lambda size, st, **k: seen_k.append(k.get("kinds")) or {}
+        _held("1minute", "X", "2025-01-02", "2025-01-03")
+    finally:
+        _ing.candle_work, _ing.sync_candles = real_cw, real_sc
+    chk("a reader asks only what is missing: the on-demand ask names the missing kind alone, never the periodic re-check", seen_k == [("missing",), ("missing",)])
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
     cal_ = _cal()
     wk1 = [d for d in cal_.dates if "2025-11-17" <= d <= "2025-11-21"]                  # Mon .. Fri

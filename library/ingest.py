@@ -58,6 +58,9 @@ RESETTLE_COOLDOWN = 3600                        # s: hourly re-check catches the
 SPLITS_COOLDOWN = 3600                          # s: the splits feed is asked hourly
 SPLITS_MARGIN_DAYS = 3                          # re-ask a little behind the cursor: Polygon can post a split record late
 CANDLE_PARALLEL = 16                           # candle asks in flight (measured 2026-10-08: ~5.6 a second at 16, the plan has no cap)
+RECHECK_RECENT = 7                             # the newest sessions asked again every RECHECK_RECENT_S (Polygon revises late prints for a day or two, and later still)
+RECHECK_RECENT_S = 3600
+RECHECK_DAYS = 30                              # every older month (a session for the whole market) asked again once this many days since its last ask
 CANDLE_PASS_BUDGET = 600                       # s: a pass asks for candles at most this long - the daily sync is never held behind a long fill; the next pass derives the rest again
 ABORT_AFTER = 5                                 # consecutive fetch failures that end this pass (network down: don't hammer 2,000 calls)
 FACTS_REFRESH_DAYS = 30                         # an ACTIVE name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
@@ -484,6 +487,21 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
         if not errs:
             fileio.write_json(root / "settle.json", {"last": now.isoformat(timespec="seconds"), "window": RESETTLE_WINDOW})
 
+    #     more than RECHECK_DAYS ago is asked again (candle_work's OLD kind, one ask a session); an answer that says the same is kept as a
+    #     confirmation, a changed one rewrites its day file. The newest sessions are the hourly re-settle's (step 3).
+    if not rep["aborted"]:
+        have = set(ds.sessions_present(root))
+        due = [w[1] for w in candle_work("1day", [(pf.MARKET, START, max(have))], arch, kinds=("old",)) if w[1] in have] if have else []
+        if due:
+            with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
+                for f in as_completed([ex.submit(_resettle_day, fetch, d, root, now, arch) for d in due]):
+                    try:
+                        if f.result():
+                            rep["changed"] = True
+                    except Exception as e:
+                        rep["errors"].append(f"asked again: {str(e)[:120]}")
+            rep["rechecked"] = len(due)
+
     # 4. THE SPLIT FEED: every split the market executed since START, a plain fact the build applies by identity (the store is raw).
     if not rep["aborted"]:
         try:
@@ -568,37 +586,57 @@ def _resettle_day(fetch, date, root, now, arch):
 SIZE_WORDS = {"1minute": "1-minute", "1day": "1-day"}
 
 
-def candle_work(size, stretches, arch=None, now_min=None, cal=None):
-    """WHAT MUST BE ASKED (2026-10-08, the contract the sessions have: expected - present = the work): for each (scope, first, last)
-    stretch - a security as Polygon names it and the dates it carried that name - the sessions from max(first, START) to last whose data
-    has ended (candles_archive.settled_at) and that no reply in the archive holds settled, one ask per scope and month (the month's first
-    missing session to its last), newest months first."""
+def candle_work(size, stretches, arch=None, now_min=None, cal=None, now_s=None, kinds=("missing", "recent", "old")):
+    """WHAT MUST BE ASKED (2026-10-08, the contract the sessions have: expected - present = the work; and candles are checked
+    periodically and updated): for each (scope, first, last) stretch - a security as Polygon names it (or the whole market) and the dates
+    it carried that name - over its sessions from max(first, START) to last whose data has ended (candles_archive.settled_at):
+      1. MISSING - the sessions no reply holds settled, newest months first;
+      2. RECENT - the newest RECHECK_RECENT sessions of the calendar, last asked more than RECHECK_RECENT_S ago, asked again as one;
+      3. OLD - a month whose sessions were last asked more than RECHECK_DAYS days ago, asked again, the longest unasked first.
+    One ask per scope and month (the whole market: per session, its endpoint's unit). An answer that says nothing new is kept as a
+    confirmation (candles_archive.add), so the next pass knows it was asked. `kinds` picks among the three."""
     import bisect
     cal = cal or XT.Calendar.xnys()
     now_min = XT.inst(XT.now()) if now_min is None else now_min
+    now_s = time.time() if now_s is None else now_s
     arch = Path(arch) if arch is not None else ARCHIVE
-    work = []
+    k_last = bisect.bisect_right([arc.settled_at(d, cal) for d in cal.dates[-400:]], now_min) - 1 + len(cal.dates) - 400
+    recent_from = cal.dates[max(0, k_last - RECHECK_RECENT + 1)] if k_last >= 0 else None
+    missing, recent, old = [], [], []
     for scope, a, b in stretches:
         days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):bisect.bisect_right(cal.dates, b)] if arc.settled_at(d, cal) <= now_min]
         if not days:
             continue
         held = arc.held(size, scope, arch, cal)
-        by = {}
+        last = arc.asked(size, scope, arch, cal)
+        unit = (lambda d: d) if scope == pf.MARKET else (lambda d: d[:7])
+        miss, rec, by = {}, [], {}
         for d in days:
             if d not in held:
-                by.setdefault(d[:7], []).append(d)
-        work += [(scope, v[0], v[-1]) for v in by.values()]
-    work.sort(key=lambda w: (w[1][:7], w[0]), reverse=True)
-    return work
+                miss.setdefault(unit(d), []).append(d)
+            elif recent_from is not None and d >= recent_from and now_s - last.get(d, 0) > RECHECK_RECENT_S:
+                rec.append(d)
+            else:
+                by.setdefault(unit(d), []).append(d)
+        missing += [(scope, v[0], v[-1]) for v in miss.values()]
+        if rec:
+            recent += [(scope, d, d) for d in rec] if scope == pf.MARKET else [(scope, rec[0], rec[-1])]
+        for u, v in by.items():
+            seen = min(last.get(d, 0) for d in v)
+            if u not in miss and now_s - seen > RECHECK_DAYS * 86400:
+                old.append((seen, (scope, v[0], v[-1])))
+    missing.sort(key=lambda w: (w[1][:7], w[0]), reverse=True)
+    old.sort(key=lambda x: x[0])
+    return (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
 
 
-def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_min=None):
+def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_min=None, now_s=None, kinds=("missing", "recent", "old")):
     """THE CANDLES THAT MUST EXIST, ASKED (2026-10-08): candle_work's asks, CANDLE_PARALLEL at a time, each reply kept in the candle
     archive as sent; asks stop being started once `budget` seconds have passed (the rest is derived again next pass). Consecutive
     failures end the pass (the network is down). progress(done, total, phase). Returns the report."""
     fetch = fetch or Polygon()
     arch = Path(arch) if arch is not None else ARCHIVE
-    work = candle_work(size, stretches, arch, now_min)
+    work = candle_work(size, stretches, arch, now_min, now_s=now_s, kinds=kinds)
     rep = {"size": size, "work": len(work), "asked": 0, "kept": 0, "errors": [], "aborted": False, "budget_spent": False}
     phase = "months of %s candles" % SIZE_WORDS.get(size, size)
     if progress is not None and work:
@@ -697,6 +735,7 @@ class _Fake:
         self.post_split = {}                                          # ticker -> {"from", "factor"}: the bars from the split day on trade at the new scale (RAW, as a real split looks in the store)
         self.n_grouped = 0
         self.asked_at = None                                          # candle asks: when the fake says it was asked (None = now)
+        self.bump_candles = 0.0                                       # candle asks: a revision - every price this much higher
 
     def bar(self, t, d, raw=False):
         """The world's bar for (t, d), AS TRADED (the store is raw); `raw` = before any rigged split."""
@@ -732,7 +771,7 @@ class _Fake:
         import bisect
         bars = []
         for d in cal.dates[bisect.bisect_left(cal.dates, frm):bisect.bisect_right(cal.dates, to)]:
-            for m, px in ((cal.open(d), 10.0), (cal.close(d) - 1, 10.5)):
+            for m, px in ((cal.open(d), 10.0 + self.bump_candles), (cal.close(d) - 1, 10.5 + self.bump_candles)):
                 bars.append({"t": m * 60000, "o": px, "h": px, "l": px, "c": px, "v": 100.25, "vw": px, "n": 3})
         t = time.time() if self.asked_at is None else self.asked_at
         return {"size": size, "scope": scope, "url": "fake/%s/%s/%s/%s" % (size, scope, frm, to), "asked": {"from": frm, "to": to}, "asked_at": t, "got_at": t,
@@ -844,7 +883,7 @@ def _selftest():
         v = mat[tk.index("AAA"), ds.FIELDS.index("vol")]
         if rep["resettled"] != 1 or v != round((1000 * 1 * (S.index(S[-3]) + 1) + 5000) * 1e6) or not rep["changed"]:   # millionths of a share
             fails.append(f"settle: resettled={rep['resettled']} AAA vol int={v}")
-        fr_e = arc.frames("1day", pf.MARKET, arch)
+        fr_e = [f for f in arc.frames("1day", pf.MARKET, arch) if not f[0].get("same")]          # the frames with candles (re-asks that said the same are confirmations)
         if len(fr_e) != 13 or fr_e[-1][0]["asked"] != {"from": S[-3], "to": S[-3]} or arc.read("1day", pf.MARKET, S[-3], S[-3], arch)[0]["v"] != fk.bar("AAA", S[-3])["v"]:
             fails.append(f"a revised session is one newer frame in the archive, read in place of the old: {len(fr_e)} frames")
         # (f) day-file round trip on this market incl. NULL vw for CCC
@@ -947,6 +986,42 @@ def _selftest():
         rep = sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk)
         if [c[2:] for c in fk.calls if c[0] == "candles"] != [("CCC", S2[-1], S2[-1])]:
             fails.append(f"a session asked inside its hours was not asked again once its data ended: {[c[2:] for c in fk.calls if c[0] == 'candles']}")
+        #     unchanged answers kept as confirmations (no candles stored twice) and nothing asked the next pass; the newest sessions of the
+        #     calendar are asked again as one ask once an hour has passed, a changed answer kept as a frame
+        t_now = time.time()
+        fk.calls.clear()
+        fk.asked_at = t_now + 31 * 86400
+        rep = sync_candles("1minute", stretches, arch=arch2, fetch=fk, now_s=t_now + 31 * 86400)
+        asked_m = sorted(c[2:] for c in fk.calls if c[0] == "candles")
+        nbody = len([f for f in arc.frames("1minute", "AAA", arch2) if not f[0].get("same")])
+        fk.calls.clear()
+        rep2 = sync_candles("1minute", stretches, arch=arch2, fetch=fk, now_s=t_now + 31 * 86400 + 60)
+        if asked_m != [("AAA", jan[0], jan[-1]), ("AAA", S2[0], S2[-1]), ("BBB.C", S[3], S[5])] or rep["kept"] != 0 or nbody != 2 or [c for c in fk.calls if c[0] == "candles"]:
+            fails.append(f"31 days on: asked {asked_m}, new frames {rep['kept']}, AAA frames with candles {nbody}")
+        calx = XT.Calendar.xnys()
+        kl = max(k for k, d in enumerate(calx.dates) if arc.settled_at(d, calx) <= XT.inst(XT.now()))
+        rs = [("RCN", calx.dates[kl - 20], calx.dates[kl])]
+        fk.asked_at = None
+        sync_candles("1minute", rs, arch=arch2, fetch=fk)                    # the stretch filled
+        fk.calls.clear()
+        fk.asked_at = t_now + 2 * 3600
+        rep = sync_candles("1minute", rs, arch=arch2, fetch=fk, now_s=t_now + 2 * 3600)
+        asked_r = [c[2:] for c in fk.calls if c[0] == "candles"]
+        fk.calls.clear()
+        sync_candles("1minute", rs, arch=arch2, fetch=fk, now_s=t_now + 2 * 3600 + 60)
+        again_r = [c for c in fk.calls if c[0] == "candles"]
+        if asked_r != [("RCN", calx.dates[kl - RECHECK_RECENT + 1], calx.dates[kl])] or rep["kept"] != 0 or again_r:
+            fails.append(f"the newest sessions an hour on: asked {asked_r}, new frames {rep['kept']}, asked again {again_r}")
+        fk.bump_candles = 1.0                                                 # Polygon revises: the same sessions answer differently
+        fk.asked_at = t_now + 4 * 3600
+        rep = sync_candles("1minute", rs, arch=arch2, fetch=fk, now_s=t_now + 4 * 3600)
+        if rep["kept"] != 1 or arc.read("1minute", "RCN", calx.dates[kl], calx.dates[kl], arch2)[0]["c"] != 11.0:
+            fails.append(f"a revised answer was not kept as a frame and read: kept {rep['kept']}")
+        fk.bump_candles = 0.0
+        fk.asked_at = None
+        mk_old = candle_work("1day", [(pf.MARKET, S[0], S[-1])], arch, now_s=t_now + 31 * 86400, kinds=("old",))
+        if mk_old != [(pf.MARKET, d, d) for d in S] or candle_work("1day", [(pf.MARKET, S[0], S[-1])], arch, kinds=("old",)):
+            fails.append(f"the whole market's older sessions 31 days on: {mk_old[:3]}")
         many = [("M%02d" % k, S[0], S[-1]) for k in range(40)]
         rep = sync_candles("1minute", many, arch=arch2, fetch=fk, budget=0)
         if rep["asked"] != CANDLE_PARALLEL or rep["left"] != 40 - CANDLE_PARALLEL or not rep["budget_spent"] or len(candle_work("1minute", many, arch2)) != 40 - CANDLE_PARALLEL:
