@@ -47,7 +47,8 @@ import daystore as ds
 import exchange_time as XT
 import factstore as fs
 import polygon_fetch as pf
-from paths import DAYS, REF, MEMBERS, fact_file, fact_ticker
+import candles_archive as arc
+from paths import ARCHIVE, DAYS, REF, MEMBERS, fact_file, fact_ticker
 
 START = "2018-01-01"
 PARALLEL = 8                                    # grouped-daily calls in flight (the paid plan has no cap; be civil)
@@ -56,6 +57,8 @@ RESETTLE_WINDOW = 7                             # sessions of tail to re-pull & 
 RESETTLE_COOLDOWN = 3600                        # s: hourly re-check catches the settle without re-hitting Polygon every page load
 SPLITS_COOLDOWN = 3600                          # s: the splits feed is asked hourly
 SPLITS_MARGIN_DAYS = 3                          # re-ask a little behind the cursor: Polygon can post a split record late
+CANDLE_PARALLEL = 16                           # candle asks in flight (measured 2026-10-08: ~5.6 a second at 16, the plan has no cap)
+CANDLE_PASS_BUDGET = 600                       # s: a pass asks for candles at most this long - the daily sync is never held behind a long fill; the next pass derives the rest again
 ABORT_AFTER = 5                                 # consecutive fetch failures that end this pass (network down: don't hammer 2,000 calls)
 FACTS_REFRESH_DAYS = 30                         # an ACTIVE name's reference record is re-fetched after this long (share counts move on buybacks/offerings; Polygon updates from filings)
 
@@ -79,9 +82,13 @@ class Polygon:
         return rows
 
     def grouped(self, date):
-        """The whole US market for one session (grouped daily, RAW - as traded); [] if not posted."""
-        d = pf.get(f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{date}?adjusted=false", self.key)   # RAW, as traded (2026-09-22): the build adjusts, by identity
-        return d.get("results", []) or []
+        """The whole US market's 1-day candles of one session - the REPLY as sent (polygon_fetch.candles: RAW, as traded - the build
+        adjusts, by identity); its results are empty while Polygon has not posted the session."""
+        return pf.candles("1day", pf.MARKET, date, date, self.key)
+
+    def candles(self, size, scope, frm, to):
+        """One security's candles of a size over a stretch - the REPLY as sent (polygon_fetch.candles)."""
+        return pf.candles(size, scope, frm, to, self.key)
 
     def splits(self, since):
         """Split records with execution_date >= since: [{ticker, execution_date, split_from, split_to, id}]."""
@@ -370,14 +377,15 @@ def sync(progress=None, root=None, fetch=None, now=None, target=None, ref=None):
         return {"busy": True}
     try:
         root = Path(root or DAYS)
+        arch = ARCHIVE if root == Path(DAYS) else root.parent / "candles_archive"
         if ref is None:                                             # the reference store lives beside the day store: <local>/days <-> <local>/cache/ref (a rig's temp root gets its own)
             ref = REF if root == Path(DAYS) else root.parent / "cache" / "ref"
-        return _sync(progress, root, fetch, now or dt.datetime.now(), target or latest_expected_session(), Path(ref))
+        return _sync(progress, root, fetch, now or dt.datetime.now(), target or latest_expected_session(), Path(ref), Path(arch))
     finally:
         _lock.release()
 
 
-def _sync(progress, root, fetch, now, target, ref_root):
+def _sync(progress, root, fetch, now, target, ref_root, arch):
     root.mkdir(parents=True, exist_ok=True)
     fetch = fetch or Polygon()
     rep = {"target": str(target), "fetched": 0, "unposted": [], "errors": [], "resettled": 0, "splits": [],
@@ -402,7 +410,7 @@ def _sync(progress, root, fetch, now, target, ref_root):
     if todo:
         consecutive = 0
         with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-            futs = {ex.submit(_fetch_day, fetch, d, root, now): d for d in todo}
+            futs = {ex.submit(_fetch_day, fetch, d, root, now, arch): d for d in todo}
             for f in as_completed(futs):
                 d = futs[f]
                 try:
@@ -426,6 +434,36 @@ def _sync(progress, root, fetch, now, target, ref_root):
                     progress(done, total, "sessions")
         rep["unposted"].sort()
 
+    # 2b. THE ARCHIVE'S HISTORY (2026-10-08): every session the store holds whose reply the candle archive does not hold settled is
+    #     asked again and kept as sent - on the first pass the whole history (~2,200 sessions), after that the newest session once its
+    #     data has ended; the day file is rewritten only when a cell changed (the dataset does not rebuild for an identical session).
+    if not rep["aborted"]:
+        cal = XT.Calendar.xnys()
+        now_min = XT.inst(XT.now())
+        held = arc.held("1day", pf.MARKET, arch, cal)
+        back = [d for d in sorted(set(ds.sessions_present(root)) - fresh) if d not in held and arc.settled_at(d, cal) <= now_min]
+        if back:
+            done, consecutive = 0, 0
+            if progress is not None:
+                progress(0, len(back), "whole-market days archived")
+            with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
+                futs = {ex.submit(_resettle_day, fetch, d, root, now, arch): d for d in back}
+                for f in as_completed(futs):
+                    try:
+                        if f.result():
+                            rep["changed"] = True                         # a session Polygon has revised since the store took it
+                        consecutive = 0
+                    except Exception as e:
+                        rep["errors"].append(f"archive {futs[f]}: {str(e)[:120]}")
+                        consecutive += 1
+                        if consecutive >= ABORT_AFTER and not rep["aborted"]:
+                            rep["aborted"] = True
+                            for g in futs:
+                                g.cancel()
+                    done += 1
+                    if progress is not None:
+                        progress(done, len(back), "whole-market days archived")
+
     # 3. RE-SETTLE the recent tail (hourly): late off-exchange prints revise a session's volume upward for
     #    ~1-2 days after its close; the file is overwritten only when a cell actually changed.
     settle = _read_json(root / "settle.json", {})
@@ -434,7 +472,7 @@ def _sync(progress, root, fetch, now, target, ref_root):
     if recent and not rep["aborted"] and _due(settle.get("last"), now, RESETTLE_COOLDOWN):
         errs = 0
         with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-            futs = {ex.submit(_resettle_day, fetch, d, root, now): d for d in recent}
+            futs = {ex.submit(_resettle_day, fetch, d, root, now, arch): d for d in recent}
             for f in as_completed(futs):
                 try:
                     if f.result():
@@ -494,21 +532,27 @@ def _sync(progress, root, fetch, now, target, ref_root):
     return rep
 
 
-def _fetch_day(fetch, date, root, now):
-    """One session: grouped -> encode -> atomic file. False when Polygon has no bars for it yet."""
-    bars = fetch.grouped(date)
+def _fetch_day(fetch, date, root, now, arch):
+    """One session: grouped -> the reply kept in the candle archive as sent -> encode -> atomic file. False when Polygon has no bars for
+    it yet (an empty reply for a whole market is a session not posted, never a session without trades: it is not kept)."""
+    reply = fetch.grouped(date)
+    bars = pf.results(reply)
     if not bars:
         return False
+    arc.add(reply, arch)
     tk, mat = ds.encode_bars(bars)
     ds.write_day(date, tk, mat, fetched=now.isoformat(timespec="seconds"), root=root)
     return True
 
 
-def _resettle_day(fetch, date, root, now):
-    """Re-pull one recent session; overwrite the file only if a cell changed. Returns whether it did."""
-    bars = fetch.grouped(date)
+def _resettle_day(fetch, date, root, now, arch):
+    """Re-pull one session: the reply kept in the candle archive (a frame only when Polygon's answer changed); the file overwritten only
+    if a cell changed. Returns whether it was."""
+    reply = fetch.grouped(date)
+    bars = pf.results(reply)
     if not bars:
         return False
+    arc.add(reply, arch)
     tk, mat = ds.encode_bars(bars)
     try:
         _, tk0, mat0 = ds.read_day(date, root)
@@ -518,6 +562,84 @@ def _resettle_day(fetch, date, root, now):
         pass
     ds.write_day(date, tk, mat, fetched=now.isoformat(timespec="seconds"), root=root)
     return True
+
+
+# ---------------------------------------------------------------- the candles that must exist --------------------
+SIZE_WORDS = {"1minute": "1-minute", "1day": "1-day"}
+
+
+def candle_work(size, stretches, arch=None, now_min=None, cal=None):
+    """WHAT MUST BE ASKED (2026-10-08, the contract the sessions have: expected - present = the work): for each (scope, first, last)
+    stretch - a security as Polygon names it and the dates it carried that name - the sessions from max(first, START) to last whose data
+    has ended (candles_archive.settled_at) and that no reply in the archive holds settled, one ask per scope and month (the month's first
+    missing session to its last), newest months first."""
+    import bisect
+    cal = cal or XT.Calendar.xnys()
+    now_min = XT.inst(XT.now()) if now_min is None else now_min
+    arch = Path(arch) if arch is not None else ARCHIVE
+    work = []
+    for scope, a, b in stretches:
+        days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):bisect.bisect_right(cal.dates, b)] if arc.settled_at(d, cal) <= now_min]
+        if not days:
+            continue
+        held = arc.held(size, scope, arch, cal)
+        by = {}
+        for d in days:
+            if d not in held:
+                by.setdefault(d[:7], []).append(d)
+        work += [(scope, v[0], v[-1]) for v in by.values()]
+    work.sort(key=lambda w: (w[1][:7], w[0]), reverse=True)
+    return work
+
+
+def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_min=None):
+    """THE CANDLES THAT MUST EXIST, ASKED (2026-10-08): candle_work's asks, CANDLE_PARALLEL at a time, each reply kept in the candle
+    archive as sent; asks stop being started once `budget` seconds have passed (the rest is derived again next pass). Consecutive
+    failures end the pass (the network is down). progress(done, total, phase). Returns the report."""
+    fetch = fetch or Polygon()
+    arch = Path(arch) if arch is not None else ARCHIVE
+    work = candle_work(size, stretches, arch, now_min)
+    rep = {"size": size, "work": len(work), "asked": 0, "kept": 0, "errors": [], "aborted": False, "budget_spent": False}
+    phase = "months of %s candles" % SIZE_WORDS.get(size, size)
+    if progress is not None and work:
+        progress(0, len(work), phase)
+    t0 = time.time()
+    consecutive = 0
+    with ThreadPoolExecutor(max_workers=CANDLE_PARALLEL) as ex:
+        it = iter(work)
+        live = {}
+
+        def start():
+            for w in it:
+                live[ex.submit(lambda w=w: arc.add(fetch.candles(size, *w), arch))] = w
+                return True
+            return False
+        for _ in range(CANDLE_PARALLEL):
+            if not start():
+                break
+        while live:
+            f = next(as_completed(list(live)))
+            w = live.pop(f)
+            rep["asked"] += 1
+            try:
+                if f.result():
+                    rep["kept"] += 1
+                consecutive = 0
+            except Exception as e:
+                rep["errors"].append(f"{w[0]} {w[1]}..{w[2]}: {str(e)[:120]}")
+                consecutive += 1
+                if consecutive >= ABORT_AFTER:
+                    rep["aborted"] = True
+            if progress is not None:
+                progress(rep["asked"], len(work), phase)
+            if rep["aborted"]:
+                continue                                                    # let the asks in flight finish, start no more
+            if time.time() - t0 > budget:
+                rep["budget_spent"] = True
+                continue
+            start()
+    rep["left"] = len(work) - rep["asked"]
+    return rep
 
 
 # ---------------------------------------------------------------- the split feed ---------------------------------
@@ -574,6 +696,7 @@ class _Fake:
         self.split_list = []                                          # split records
         self.post_split = {}                                          # ticker -> {"from", "factor"}: the bars from the split day on trade at the new scale (RAW, as a real split looks in the store)
         self.n_grouped = 0
+        self.asked_at = None                                          # candle asks: when the fake says it was asked (None = now)
 
     def bar(self, t, d, raw=False):
         """The world's bar for (t, d), AS TRADED (the store is raw); `raw` = before any rigged split."""
@@ -595,9 +718,25 @@ class _Fake:
         self.n_grouped += 1
         if self.fail_after is not None and self.n_grouped > self.fail_after:
             raise RuntimeError("network down (rigged)")
-        if date in self.unposted:
-            return []
-        return [self.bar(t, date) for t in self.tickers]
+        bars = [] if date in self.unposted else [self.bar(t, date) for t in self.tickers]
+        t = time.time()
+        return {"size": "1day", "scope": pf.MARKET, "url": "fake/grouped/%s" % date, "asked": {"from": date, "to": date}, "asked_at": t, "got_at": t,
+                "pages": [json.dumps({"status": "OK", "resultsCount": len(bars), "results": bars}).encode()]}
+
+    def candles(self, size, scope, frm, to):
+        """A security's 1-minute candles: two a session (the open and the last minute), the security's index in the price."""
+        self.calls.append(("candles", size, scope, frm, to))
+        if self.fail_after is not None and len([c for c in self.calls if c[0] == "candles"]) > self.fail_after:
+            raise RuntimeError("network down (rigged)")
+        cal = XT.Calendar.xnys()
+        import bisect
+        bars = []
+        for d in cal.dates[bisect.bisect_left(cal.dates, frm):bisect.bisect_right(cal.dates, to)]:
+            for m, px in ((cal.open(d), 10.0), (cal.close(d) - 1, 10.5)):
+                bars.append({"t": m * 60000, "o": px, "h": px, "l": px, "c": px, "v": 100.25, "vw": px, "n": 3})
+        t = time.time() if self.asked_at is None else self.asked_at
+        return {"size": size, "scope": scope, "url": "fake/%s/%s/%s/%s" % (size, scope, frm, to), "asked": {"from": frm, "to": to}, "asked_at": t, "got_at": t,
+                "pages": [json.dumps({"status": "OK", "results": bars}).encode()]}
 
     def splits(self, since):
         self.calls.append(("splits", since))
@@ -642,6 +781,11 @@ def _selftest():
         st = store_status(root, tgt)
         if st["missing"] or st["present"] != 12 or st["expected"] != 12:
             fails.append(f"store_status after cold sync: {st}")
+        arch = td / "candles_archive"                                 # THE CANDLE ARCHIVE beside the rig's store (2026-10-08)
+        held_a = arc.held("1day", pf.MARKET, arch)
+        fr_a = arc.frames("1day", pf.MARKET, arch)
+        if sorted(held_a) != S or len(fr_a) != 12 or any(arc.read("1day", pf.MARKET, d, d, arch) != [fk.bar(t, d) for t in fk.tickers] for d in S):
+            fails.append(f"the cold sync did not keep every session's reply as sent: held {sorted(held_a)}, {len(fr_a)} frames")
         # settle marker was written on the cold pass? recent had no non-fresh sessions -> no settle; second sync now: settle due -> re-requests the last 7 that exist
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=1), target=tgt)
@@ -700,6 +844,9 @@ def _selftest():
         v = mat[tk.index("AAA"), ds.FIELDS.index("vol")]
         if rep["resettled"] != 1 or v != round((1000 * 1 * (S.index(S[-3]) + 1) + 5000) * 1e6) or not rep["changed"]:   # millionths of a share
             fails.append(f"settle: resettled={rep['resettled']} AAA vol int={v}")
+        fr_e = arc.frames("1day", pf.MARKET, arch)
+        if len(fr_e) != 13 or fr_e[-1][0]["asked"] != {"from": S[-3], "to": S[-3]} or arc.read("1day", pf.MARKET, S[-3], S[-3], arch)[0]["v"] != fk.bar("AAA", S[-3])["v"]:
+            fails.append(f"a revised session is one newer frame in the archive, read in place of the old: {len(fr_e)} frames")
         # (f) day-file round trip on this market incl. NULL vw for CCC
         _, tk, mat = ds.read_day(S[0], root)
         tk2, mat2 = ds.encode_bars([fk.bar(t, S[0]) for t in fk.tickers])
@@ -762,6 +909,48 @@ def _selftest():
                 fails.append("a concurrent sync did not report busy")
         finally:
             _lock.release()
+
+        # (k) THE ARCHIVE'S HISTORY: a store complete but an archive empty -> exactly the store's sessions are asked, every reply kept, no day
+        #     file rewritten (the cells are the same) and the dataset not marked changed
+        sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN + 1), target=tgt)   # the store complete again ((i) took S[4] away)
+        shutil.rmtree(arch)
+        mt0 = {d: (root / f"{d}.bin").stat().st_mtime_ns for d in ds.sessions_present(root)}
+        fk.calls.clear()
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=6 * RESETTLE_COOLDOWN), target=tgt)
+        asked_k = sorted(c[1] for c in fk.calls if c[0] == "grouped")
+        if sorted(arc.held("1day", pf.MARKET, arch)) != sorted(mt0) or any((root / f"{d}.bin").stat().st_mtime_ns != mt0[d] for d in mt0) or rep["changed"] or sorted(set(asked_k)) != sorted(mt0):
+            fails.append(f"the archive's history: asked {asked_k}, held {sorted(arc.held('1day', pf.MARKET, arch))}, changed={rep['changed']}")
+        # (l) THE CANDLES THAT MUST EXIST: each stretch's settled sessions no reply holds, one ask per scope and month; a second pass asks
+        #     nothing; a reply asked inside a session's hours does not hold it - it is asked again once its data has ended; a pass stops
+        #     starting asks once its budget is spent and the rest is still the work
+        S2 = [f"2020-02-{d:02d}" for d in (3, 4, 5, 6, 7)]
+        stretches = [("AAA", S[0], S2[-1]), ("BBB.C", S[3], S[5])]
+        fk = _Fake(S)
+        arch2 = td / "candles_archive_l"
+        rep = sync_candles("1minute", stretches, arch=arch2, fetch=fk)
+        asked = sorted(c[2:] for c in fk.calls if c[0] == "candles")
+        jan = [d for d in XT.Calendar.xnys().dates if d.startswith("2020-01")]
+        if asked != [("AAA", jan[0], jan[-1]), ("AAA", S2[0], S2[-1]), ("BBB.C", S[3], S[5])] or rep["kept"] != 3 or rep["left"] != 0:
+            fails.append(f"candle asks: {asked} kept={rep['kept']}")
+        if [c["t"] for c in arc.read("1minute", "BBB.C", S[3], S[5], arch2)] != sorted(m * 60000 for d in S[3:6] for m in (XT.Calendar.xnys().open(d), XT.Calendar.xnys().close(d) - 1)):
+            fails.append("the kept 1-minute candles are not the ones sent")
+        fk.calls.clear()
+        rep = sync_candles("1minute", stretches, arch=arch2, fetch=fk)
+        if [c for c in fk.calls if c[0] == "candles"] or rep["work"] != 0:
+            fails.append("a second pass asked for candles the archive holds")
+        cal_l = XT.Calendar.xnys()
+        mid = (cal_l.open(S2[-1]) + 60) * 60                             # asked an hour into the last session
+        fk.asked_at = mid
+        sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk, now_min=int(mid // 60) + 10)
+        fk.asked_at = None
+        fk.calls.clear()
+        rep = sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk)
+        if [c[2:] for c in fk.calls if c[0] == "candles"] != [("CCC", S2[-1], S2[-1])]:
+            fails.append(f"a session asked inside its hours was not asked again once its data ended: {[c[2:] for c in fk.calls if c[0] == 'candles']}")
+        many = [("M%02d" % k, S[0], S[-1]) for k in range(40)]
+        rep = sync_candles("1minute", many, arch=arch2, fetch=fk, budget=0)
+        if rep["asked"] != CANDLE_PARALLEL or rep["left"] != 40 - CANDLE_PARALLEL or not rep["budget_spent"] or len(candle_work("1minute", many, arch2)) != 40 - CANDLE_PARALLEL:
+            fails.append(f"a spent budget: asked {rep['asked']}, left {rep['left']}")
 
         # ---- THE FACTS (the reference store under the same contract) — a fresh root, sessions first
         td2 = Path(tempfile.mkdtemp(prefix="orchard-ingest-facts-"))   # its OWN local root: rigs a-j already filled td/cache/ref

@@ -52,6 +52,7 @@ DERIVED = LOCAL / "derived"    # REBUILT FROM THE STORE, NEVER A SOURCE: the dat
 DATASET_BIN = DERIVED / "dataset_exact.bin"          # the dataset in the day store's exact 64-bit cells (2026-10-02; the 32-bit dataset.bin before it is removed by hand)
 DATASET_MAN = DERIVED / "dataset_exact_manifest.json"
 MEMBERS = CACHE_ROOT / "members"  # the curated S&P membership + GICS CSVs (git: data/sp500_*.csv), MIRRORED into the store by the ingest (sha-stamped) so every reader reads the store, never the repo file
+ARCHIVE = LOCAL / "candles_archive"   # THE CANDLE ARCHIVE (2026-10-08): every candle reply Polygon sent, any size, kept as sent (candles_archive.py) - what every derived form is rebuilt from
 DAYS = LOCAL / "days_exact"    # THE DAY STORE: the whole US market, one binary file per session ({date}.bin, see daystore.py: exact 64-bit cells) — the ONE price source the dataset is built from; owned by ingest.py
 for _d in (REF, MINUTE, EARN, QUARTERS, DAYS, DERIVED, MEMBERS):
     _d.mkdir(parents=True, exist_ok=True)

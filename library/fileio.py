@@ -9,6 +9,7 @@ seconds; after that it is a real failure and raises. The temp name carries the p
   write_text(path, text)        text, utf-8
   write_json(path, obj, **kw)   JSON (json.dumps keywords pass through)
   write_bytes(path, data)
+  FileLock(path)                one writer across processes: a lock file held for a block (the candle archive's appends, the minute store's)
 
 Run: python fileio.py"""
 import json
@@ -87,6 +88,47 @@ def write_json(path, obj, **kw):
     write_text(path, json.dumps(obj, **kw))
 
 
+class FileLock:
+    """ONE WRITER ACROSS PROCESSES (2026-09-28 in the minute store; 2026-10-08 the one lock, the candle archive's too): a lock file beside
+    what it guards, held for a block - the live server, a verify instance (the gate's suite) and a fill share the price data. Windows:
+    msvcrt.locking on the first byte, retried until held (up to a minute: a guarded write takes milliseconds)."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.fh = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fh = open(self.path, "a+b")
+        if os.name == "nt":
+            import msvcrt
+            for _ in range(600):
+                try:
+                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                self.fh.close()
+                raise RuntimeError("the lock %s was not released in a minute" % self.path)
+        else:
+            import fcntl
+            fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.fh.close()
+        return False
+
+
 ROLL_AT = 5_000_000                                           # bytes: a rolling log keeps one previous file of about this size
 
 
@@ -133,6 +175,19 @@ def _selftest():
         append_line(lg, "line %d" % k, limit=100)
     if not (lg.with_suffix(".log.1").exists() and lg.stat().st_size <= 100 + 10 and lg.read_text(encoding="utf-8").splitlines()[-1] == "line 29"):
         fails.append("a rolling log: past its limit it becomes .1 and the next line starts a new one")
+    # ONE WRITER ACROSS PROCESSES (2026-10-08): another process holds the lock for 0.6 s; this one's block starts only after it let go
+    import subprocess as _sp
+    lk = d / "x.lock"
+    holder = _sp.Popen([sys.executable, "-c", ("import sys, time; sys.path.insert(0, %r); import fileio\n"
+                                                "with fileio.FileLock(%r):\n    print('held', flush=True); time.sleep(0.6)") % (str(Path(__file__).resolve().parent), str(lk))],
+                       stdout=_sp.PIPE, text=True)
+    holder.stdout.readline()
+    t0 = time.time()
+    with FileLock(lk):
+        waited = time.time() - t0
+    holder.wait()
+    if waited < 0.3:
+        fails.append("a lock another process holds is waited for (waited %.2fs)" % waited)
     # THE READ SIDE (2026-10-07): a read refused for a moment is tried again and returns; refused past two seconds it raises
     tries = []
 
