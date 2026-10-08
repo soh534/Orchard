@@ -25,17 +25,18 @@ from books import Fill, Order
 import exchange_time as XT
 import ledger as L
 import matcher as M
+import timeline as TL
 
 
 class _Src:
-    """The matcher's source over the trader's minutes: a session's rows, or None when the name has none."""
+    """The matcher's source over the trader's minutes: a session's timeline.Bars, or None when the name has none."""
 
     def __init__(self, minutes_of):
         self.minutes_of = minutes_of
 
     def minutes(self, name, date):
-        rows = self.minutes_of(name, date) if self.minutes_of else None
-        return rows or None
+        bars = self.minutes_of(name, date) if self.minutes_of else None
+        return bars if bars is not None and len(bars) else None
 
 
 def view_of(positions, rows):
@@ -145,10 +146,10 @@ class Sim(Broker):
             return None
         if final:
             return self.cal.close(t)
-        rows = self.src.minutes(tk, t)
-        if not rows:
+        bars = self.src.minutes(tk, t)
+        if bars is None:
             return None
-        return min(rows[-1]["t"] + 1, self.cal.close(t))
+        return min(int(bars.t[-1]) + 1, self.cal.close(t))
 
     def _carry(self, tk, target):
         """Name tk's book carried to `target`, every placement up to it applied at its own moment, in order. Returns the new fills."""
@@ -256,6 +257,7 @@ class Sim(Broker):
 def _selftest():
     import tempfile
     fails = []
+    _bars = lambda rows: TL.Bars.from_rows(rows) if rows else None   # a rig's hand-made minutes, as the trader hands them (timeline.Bars)
 
     def chk(nm, cond, note=""):
         if not cond:
@@ -273,7 +275,7 @@ def _selftest():
         days = days or {}
         mins = mins or {}
         cut = cut if cut is not None else {}
-        return Sim(costs=costs, day_of=lambda tk, d: days.get((tk, d)), minutes_of=lambda tk, d: mins.get((tk, d), [])[:cut.get(tk, 10 ** 6)], cal=cal)
+        return Sim(costs=costs, day_of=lambda tk, d: days.get((tk, d)), minutes_of=lambda tk, d: _bars(mins.get((tk, d), [])[:cut.get(tk, 10 ** 6)]), cal=cal)
 
     buy = Order(ticker="T", side="BUY", type="MOO", level=None, qty=10, why="turn", coid="b_T_20260925_turn")
     dayD = {"o": 99.0, "h": 101.0, "l": 97.5, "c": 100.0}
@@ -323,7 +325,7 @@ def _selftest():
         L.append(td, "rb", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(buy)]})
         L.append(td, "rb", {"t": D, "kind": "fill", "ticker": "T", "side": "BUY", "price": 99.0, "qty": 10, "why": "turn", "coid": buy.coid, "fee": 0.0, "at": "20260928-09:30:00"})
         recs = L.read(td, "rb")
-        s5 = Sim.from_ledger(recs, "rb", 10000.0, minutes_of=lambda tk, d: rows if (tk, d) == ("T", D) else [], cal=cal)
+        s5 = Sim.from_ledger(recs, "rb", 10000.0, minutes_of=lambda tk, d: _bars(rows) if (tk, d) == ("T", D) else None, cal=cal)
         f5 = s5.settle(D, final=False)
         chk("a restart mid-session: rebuilt from the ledger, the walk passes 09:30 again - the buy the ledger holds is carried (held 10 @ 99), not reported again",
             f5 == [] and s5.positions() == {"T": (10, 99.0)}, str((f5, s5.positions())))
@@ -370,12 +372,12 @@ def _selftest():
         except M.Halt:
             chk("a stop reached inside the day with no minutes for it: the run stops (matcher.Halt), never a guessed price", True)
         rowsS = [m(D, "09:30", 99.0, 99.4, 98.9, 99.1), m(D, "09:31", 98.0, 98.2, 96.9, 97.2), m(D, "09:32", 97.2, 98.0, 96.5, 98.0)]
-        s10 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, minutes_of=lambda tk, d: rowsS if (tk, d) == ("T", D) else [], cal=cal)
+        s10 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, minutes_of=lambda tk, d: _bars(rowsS) if (tk, d) == ("T", D) else None, cal=cal)
         f10 = s10.settle(D)
         chk("with its minutes: the stop fills at its level 97.0 in the 09:31 minute that reached it", [(x.side, x.price, x.at) for x in f10] == [("SELL", 97.0, "20260928-09:31:00")] and s10.positions() == {},
             str([(x.price, x.at) for x in f10]))
         rowsG = [m(D, "09:30", 99.0, 99.4, 98.9, 99.1), m(D, "09:31", 96.8, 97.5, 96.5, 97.2), m(D, "09:32", 97.2, 98.0, 96.5, 98.0)]
-        s11 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, minutes_of=lambda tk, d: rowsG if (tk, d) == ("T", D) else [], cal=cal)
+        s11 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, minutes_of=lambda tk, d: _bars(rowsG) if (tk, d) == ("T", D) else None, cal=cal)
         chk("a minute that opens through the stop fills it at that minute's open 96.8", [(x.price, x.at) for x in s11.settle(D)] == [(96.8, "20260928-09:31:00")])
     # I. view, cancel
     s12 = sim(days={})

@@ -98,9 +98,9 @@ def _broker_names(ids, t):
 
 
 def minutes_of(tk, t):
-    """THE FINEST BARS for a sim (2026-09-29; the matcher's form 2026-10-02): exchange date t's regular-session minutes from the candle
-    layer - the settled months, and today's not-yet-settled tail (Polygon's 15-minute-delayed feed) - each {t: the minute's instant,
-    o, h, l, c}. A feed error is no minutes this round, said once per name and date."""
+    """THE FINEST BARS for a sim (2026-09-29; the matcher's form 2026-10-02; timeline.Bars 2026-10-08): exchange date t's regular-session
+    minutes from the candle layer - the settled months, and today's not-yet-settled tail (Polygon's 15-minute-delayed feed) - as columns,
+    t the minute's instant. A feed error is no minutes this round, said once per name and date."""
     import candles as _cndl
     import dataset_query as dq
     try:
@@ -112,10 +112,10 @@ def minutes_of(tk, t):
         if _MINUTES_SAID.get((tk, t)) != str(ex)[:80]:
             _MINUTES_SAID[(tk, t)] = str(ex)[:80]
             say("[minutes] %s %s: %s: %s - no minutes this round" % (tk, t, type(ex).__name__, str(ex)[:120]))
-        return []
-    nn = lambda x: None if x != x else x
-    return [{"t": int(t // 60000), "o": nn(o), "h": nn(h), "l": nn(l), "c": c}
-            for t, o, h, l, c in zip(cols["t"].tolist(), cols["o"].tolist(), cols["h"].tolist(), cols["l"].tolist(), cols["c"].tolist()) if c == c]
+        return None
+    import timeline as TL
+    keep = cols["c"] == cols["c"]                                  # a minute with no close is no candle
+    return TL.Bars(cols["t"][keep] // 60000, *(cols[f][keep] for f in ("o", "h", "l", "c", "v", "vw")))
 
 
 def real_bars_of(tk, t):
@@ -765,8 +765,9 @@ def replay_from(books_, root, start, log=say):
 
 
 def _selftest():
+    import timeline as TL
     _cmd_at = lambda d: XT.stamp(XT.moment(XT.et(d, "08:00")))   # a rig's command acts at 08:00 of its date: after the last close, before the next open
-    _no_minutes = lambda tk, d: []                                # a rig's tapes have daily candles only: a day that needs its minutes stops the run (matcher.Halt)
+    _no_minutes = lambda tk, d: None                              # a rig's tapes have daily candles only: a day that needs its minutes stops the run (matcher.Halt)
     _at = lambda d: XT.stamp(XT.moment(XT.et(d, "16:00")))   # a rig's orders go to the broker at its date's 16:00
     globals()["_broker_names"] = lambda ids, t: list(ids)          # the rig's books name its tapes, already in the broker's words (the dataset's ids are not the rig's subject; this process ends with the rig)
     import math, random, tempfile, shutil
@@ -1251,7 +1252,7 @@ def _selftest():
     def boM(bk):
         if bk.name not in brokersM:
             recs = L.read(rootM, bk.name)
-            brokersM[bk.name] = Sim.from_ledger(recs, bk.name, bk.capital, costs=bk.costs, day_of=lambda tk, d: None, minutes_of=lambda tk, t: dayM[:cutM[0]] if t == DM else [])
+            brokersM[bk.name] = Sim.from_ledger(recs, bk.name, bk.capital, costs=bk.costs, day_of=lambda tk, d: None, minutes_of=lambda tk, t: (TL.Bars.from_rows(dayM[:cutM[0]]) if dayM[:cutM[0]] else None) if t == DM else None)
         return brokersM[bk.name]
     saidM = []
     o1 = intraday([bpm, mm], {}, rootM, t=DM, at=XT.stamp(XT.moment(XT.et(DM, "15:59"))), broker_of=boM, log=saidM.append, gw=False)

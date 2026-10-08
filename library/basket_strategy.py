@@ -55,7 +55,8 @@ class LineSource(TL.Source):
 
     def minutes(self, name, date):
         if name == self.line:
-            return self._mins(date) if self._mins else None
+            rows = self._mins(date) if self._mins else None
+            return TL.Bars.from_rows(rows) if rows else None
         return self._in.minutes(name, date)
 
     def horizon(self):

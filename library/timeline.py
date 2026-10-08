@@ -19,6 +19,8 @@ import datetime as dt
 import functools
 import sys
 
+import numpy as np
+
 import exchange_time as XT
 
 class LookAhead(Exception):
@@ -33,6 +35,55 @@ class NoData(Exception):
     """Data the engine or a strategy needs does not exist in the source."""
 
 
+_BAR_FIELDS = ("o", "h", "l", "c", "v", "vw")
+
+
+class Bars:
+    """A STRETCH OF CANDLES AS COLUMNS (2026-10-08, step 4 - the engine on the one read): t (whole minutes since the epoch, each candle's
+    first instant), o h l c v vw (float64; NaN = no value) - the candle layer's own columns (candles.bars), sliced, never a Python object per
+    candle. A source hands a session's 1-minute candles this way; the matcher reads a block's extremes from slices and makes a row only for
+    a candle it resolves alone (row); the door assembles larger candles from them by the one assembler (candles.assemble)."""
+    __slots__ = ("t",) + _BAR_FIELDS
+
+    def __init__(self, t, o, h, l, c, v=None, vw=None):
+        n = len(t)
+        self.t = np.asarray(t, dtype=np.int64)
+        col = lambda x: np.full(n, np.nan) if x is None else np.asarray(x, dtype=np.float64)
+        self.o, self.h, self.l, self.c, self.v, self.vw = (col(x) for x in (o, h, l, c, v, vw))
+
+    @classmethod
+    def from_rows(cls, rows):
+        """Rows of {t, o, h, l, c[, v, vw]} (a tape, a basket's line, a rig) as columns; None is NaN."""
+        f = lambda k: np.array([np.nan if r.get(k) is None else float(r[k]) for r in rows], dtype=np.float64)
+        return cls([int(r["t"]) for r in rows], f("o"), f("h"), f("l"), f("c"), f("v"), f("vw"))
+
+    def __len__(self):
+        return len(self.t)
+
+    def take(self, i, j):
+        """The candles i..j-1 (views of the same columns)."""
+        b = Bars.__new__(Bars)
+        b.t = self.t[i:j]
+        for k in _BAR_FIELDS:
+            setattr(b, k, getattr(self, k)[i:j])
+        return b
+
+    def between(self, lo, hi):
+        """The 1-minute candles that begin at or after lo and end by hi (whole minutes: a candle at t ends at t + 1)."""
+        i = int(np.searchsorted(self.t, lo, side="left"))
+        j = int(np.searchsorted(self.t, hi - 1, side="right"))
+        return self.take(i, max(i, j))
+
+    def row(self, i):
+        """One candle as a dict (None = no value) - made only where one candle is resolved alone."""
+        nn = lambda x: None if x != x else float(x)
+        return {"t": int(self.t[i]), "o": nn(self.o[i]), "h": nn(self.h[i]), "l": nn(self.l[i]), "c": nn(self.c[i]), "v": nn(self.v[i]), "vw": nn(self.vw[i])}
+
+    def cols_ms(self):
+        """The candle layer's column form (t in epoch-ms): candles.assemble's input."""
+        return {"t": self.t * 60000, **{k: getattr(self, k) for k in _BAR_FIELDS}}
+
+
 class Source:
     """The full data - the engine's own, never handed to a strategy."""
 
@@ -40,6 +91,8 @@ class Source:
         raise NotImplementedError
 
     def minutes(self, name, date):
+        """The session's regular 1-minute candles as Bars (in time order); None when the name has none that session - absent data,
+        never an empty session."""
         raise NotImplementedError
 
     def sessions(self, name):
@@ -70,6 +123,7 @@ class TapeSource(Source):
     def __init__(self, daily=None, minutes=None, closes_only=(), born=None):
         self._d = daily or {}
         self._m = minutes or {}
+        self._mb = {}                                      # (name, date) -> the session's rows as Bars, made once
         self._co = set(closes_only)
         self._born = dict(born or {})                      # name -> the instant it exists from
 
@@ -83,7 +137,11 @@ class TapeSource(Source):
         return self._d.get(name, [])
 
     def minutes(self, name, date):
-        return self._m.get((name, date))
+        k = (name, date)
+        if k not in self._mb:
+            rows = self._m.get(k)
+            self._mb[k] = Bars.from_rows(rows) if rows else None
+        return self._mb[k]
 
 
 class StoreSource(Source):
@@ -104,21 +162,23 @@ class StoreSource(Source):
         return self._d[name]
 
     def minutes(self, name, date):
-        key = (name, date[:7])
+        key = (name, date[:4])
         if key not in self._m:
-            import calendar as _cal
             import candles as _c
-            y, m = int(date[:4]), int(date[5:7])
-            cols = _c.bars(name, "1minute", "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1]), rth=True)   # THE SECURITY's minutes - the candle layer's one read (identity, splits)
+            y = date[:4]
+            cols = _c.bars(name, "1minute", y + "-01-01", y + "-12-31", rth=True)   # THE SECURITY's minutes - the candle layer's one read, a year at a time (identity, splits)
+            cal = XT.Calendar.xnys()
+            t = cols["t"] // 60000
             by = {}
-            ks = XT.cut_many(XT.Calendar.xnys(), cols["t"] // 60000, 1)[2]
-            dates = XT.Calendar.xnys().dates
-            nn = lambda x: None if x != x else x
-            for t, k, o, h, l, c, v, vw in zip((cols["t"] // 60000).tolist(), ks.tolist(), *(cols[f].tolist() for f in ("o", "h", "l", "c", "v", "vw"))):
-                by.setdefault(dates[k], []).append({"t": t, "o": nn(o), "h": nn(h), "l": nn(l), "c": nn(c), "v": nn(v), "vw": nn(vw)})
+            if len(t):
+                ks = XT.cut_many(cal, t, 1)[2]
+                whole = Bars(t, cols["o"], cols["h"], cols["l"], cols["c"], cols["v"], cols["vw"])
+                starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+                for a, b in zip(starts.tolist(), np.r_[starts[1:], len(t)].tolist()):
+                    if ks[a] >= 0:
+                        by[cal.dates[ks[a]]] = whole.take(a, b)   # a session: a slice of the year's columns
             self._m[key] = by
-        rows = self._m[key].get(date)
-        return rows if rows else None
+        return self._m[key].get(date)
 
 
 class Truncated(Source):
@@ -147,11 +207,11 @@ class Truncated(Source):
     def minutes(self, name, date):
         if self._cal.open(date) >= self._cut:
             return None
-        rows = self._s.minutes(name, date)
-        if rows is None:
+        bars = self._s.minutes(name, date)
+        if bars is None:
             return None
-        rows = [r for r in rows if r["t"] + 1 <= self._cut]
-        return rows or None
+        bars = bars.take(0, int(np.searchsorted(bars.t, self._cut - 1, side="right")))   # the minutes ended by the cut
+        return bars if len(bars) else None
 
 
 class Clock:
@@ -281,14 +341,14 @@ class Door:
             raise LookAhead("%s %s: the session of %s has not begun at %s" % (name, res, day, XT.wall(now)))
         key = (name, res, day)
         if key not in self._blocks:
-            rows = self._src.minutes(name, day)
-            if rows is None:
+            bars = self._src.minutes(name, day)
+            if bars is None:
                 raise NoData("%s: no minutes for %s" % (name, day))
             if n_min == 1:
-                blocks = [dict(r, t_end=r["t"] + 1) for r in rows]
+                blocks = [dict(bars.row(i), t_end=int(bars.t[i]) + 1) for i in range(len(bars))]
             else:
                 import candles as _c
-                blocks = _c.minute_candles(rows, n_min, minute_of=lambda r: r["t"], closes_only=self._src.closes_only(name))   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
+                blocks = _c.assemble(bars.cols_ms(), n_min, closes_only=self._src.closes_only(name))   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
             self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
         blocks, known = self._blocks[key]
         return CandleView(blocks, bisect.bisect_right(known, now), "%s %s %s" % (name, res, day))

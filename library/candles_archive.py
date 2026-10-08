@@ -238,28 +238,37 @@ def settled_at(session, cal=None):
     return cal.close(session) + FEED_DELAY
 
 
+_INDEX = {}                                             # pack path -> (its frame count, held, asked): a pure function of an append-only file
+
+
+def _index(size, scope, root, cal):
+    """(held, asked) of a pack, worked out again only when frames were added (2026-10-08, step 4: a reader asked "what is missing" once per
+    month read, and every frame's sessions were settled again each time - 415,000 settle times in one chart's run)."""
+    fr = _scan(path_of(size, scope, root))
+    k = str(path_of(size, scope, root))
+    hit = _INDEX.get(k)
+    if hit is not None and hit[0] == len(fr):
+        return hit[1], hit[2]
+    hld, ask = {}, {}
+    for i, (h, _off, _e) in enumerate(fr):
+        for d in _settled(h, cal):
+            if not h.get("same"):
+                hld[d] = i
+            if h["asked_at"] > ask.get(d, -1):
+                ask[d] = h["asked_at"]
+    _INDEX[k] = (len(fr), hld, ask)
+    return hld, ask
+
+
 def held(size, scope, root=None, cal=None):
     """{session: index into frames()} - for every session some frame held settled, the newest such frame (a confirmation holds nothing:
-    it said the same as the frame already holding)."""
-    cal = cal or XT.Calendar.xnys()
-    out = {}
-    for i, (h, _off, _e) in enumerate(_scan(path_of(size, scope, root))):
-        if h.get("same"):
-            continue
-        for d in _settled(h, cal):
-            out[d] = i
-    return out
+    it said the same as the frame already holding). A copy: the caller may keep it."""
+    return dict(_index(size, scope, root, cal or XT.Calendar.xnys())[0])
 
 
 def asked(size, scope, root=None, cal=None):
-    """{session: the epoch second it was last asked and held settled} - by a frame or a confirmation."""
-    cal = cal or XT.Calendar.xnys()
-    out = {}
-    for h, _off, _e in _scan(path_of(size, scope, root)):
-        for d in _settled(h, cal):
-            if h["asked_at"] > out.get(d, -1):
-                out[d] = h["asked_at"]
-    return out
+    """{session: the epoch second it was last asked and held settled} - by a frame or a confirmation. A copy."""
+    return dict(_index(size, scope, root, cal or XT.Calendar.xnys())[1])
 
 
 def read(size, scope, start, end, root=None, cal=None):

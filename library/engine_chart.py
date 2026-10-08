@@ -367,8 +367,8 @@ def chart_basket(group, what, ex, cands, res, i1, source=None, cal=None, run_res
         closes = {n: {} for n in members}
         for dd in sorted({c["date"] for c in cands[:hi + 1]}):
             for n in members:
-                rows = src.minutes(n, dd) or []
-                for blk in _c.minute_candles(rows, nmin, minute_of=lambda r: r["t"]):
+                bars = src.minutes(n, dd)
+                for blk in (_c.assemble(bars.cols_ms(), nmin) if bars is not None else []):
                     closes[n][blk["t"]] = blk["c"]
     else:
         closes = {n: {r["date"]: r["c"] for r in src.daily(n)} for n in members}
