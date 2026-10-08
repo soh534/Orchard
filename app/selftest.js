@@ -2788,7 +2788,7 @@
   });
 
   // THE INDICATORS' OWN WORDS (2026-10-05): a MACD cross with the price above a moving average, built through the editor's controls, held to the chart's own served MACD, SMA and closes.
-  await step("strategy chip, the indicators' own words: buy when MACD's line crosses above its signal while the price is above SMA 20, sell when it crosses below, at the next open - every entry is the open after a candle where the served MACD line went from at or below its signal to above it with the close before above the served SMA 20, every such candle has its entry, every exit follows a cross below; a moving average offers the price's words alone; a beta (it reads a benchmark) is greyed with the engine's reason", async () => {
+  await step("strategy chip, the indicators' own words: buy when MACD's line crosses above its signal while the price is above SMA 20, sell when it crosses below, at the next open - every entry is the open after a candle where the served MACD line went from at or below its signal to above it with the close before above the served SMA 20, every such candle has its entry, every exit follows a cross below; a moving average offers the price's words and another line's, never a number; a beta (it reads a benchmark) is greyed with the engine's reason", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId;
     let ok = false, note = "";
     try {
@@ -2813,7 +2813,7 @@
       set("sell.0.when", "chip", String(mc.id)); set("sell.0.when", "what", "cross_down_signal");
       click("addc", "buy.0"); set("buy.0.while.0", "chip", String(s20.id));
       const whats = [...el("buy.0.while.0", "what").options].map(o => o.value).filter(Boolean).join();
-      const priceOnly = whats === "price_above,price_below" && !el("buy.0.while.0", "num");   // a moving average speaks of the price alone: no other line, no rising / falling, no box
+      const priceOnly = whats === "price_above,price_below,above,below" && !el("buy.0.while.0", "num");   // a moving average speaks of the price and of another line (2026-10-09): no rising / falling, no number box
       set("buy.0.while.0", "what", "price_above");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d);
@@ -2833,7 +2833,61 @@
       note = "words asked=" + words + " | opens as the turn or empty=" + empty + " | a beta greyed with the engine's reason=" + greyed + " | SMA 20's conditions: " + whats + " =" + priceOnly + " | text=" + textOk + " (" + text + ") | VOO: " + R.length + " trades; entries = the " + want.length + " candles with an up-cross and the close before above SMA 20: " + insOk + " | every exit after a down-cross: " + outsOk + (insOk ? "" : " | entries " + ins.slice(0, 6) + " want " + want.slice(0, 6));
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
-    log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words alone; a beta (it reads a benchmark) is greyed with the engine's reason", note);
+    log(ok, "strategy chip, the indicators' own words: a MACD cross with the price above SMA 20, built in the editor, enters exactly after the served MACD's up-crosses with the close before above SMA 20 and exits after its down-crosses; a moving average offers the price's words and another line's, never a number; a beta (it reads a benchmark) is greyed with the engine's reason", note);
+  });
+
+  await step("a line against another line: EMA 50 crossing above / below SMA 200, built in the editor - its line menu offers only the lines that measure the same (this chart's price lines at any candle size: SMA 200, its weekly EMA 20 - never RSI 14 or SPY's EMA 50); every entry is the open after the served EMA 50 went from at or below the served SMA 200 to above it, every exit after the reverse; switched to the weekly EMA 20, the same against the served weekly line; RSI 14 offers a number and says no line on the chart measures the same", async () => {
+    const n0 = activeInds.length, typeWas = $("indType").value, edWas = _ruleEdId, tk0 = selectedTicker;
+    let ok = false, note = "";
+    try {
+      const e50 = { key: "ema", id: _indSeq++, color: "#4cc9f0", period: 50 }, s200 = { key: "sma", id: _indSeq++, color: "#ffd166", period: 200 };
+      const e20w = { key: "ema", id: _indSeq++, color: "#13c08a", period: 20, sres: "1W" }, r14 = { key: "rsi", id: _indSeq++, color: "#b07cff", period: 14 };
+      const spyE = { key: "ema", id: _indSeq++, color: "#f0455a", period: 50, on: ID.SPY };
+      activeInds.push(e50, s200, e20w, r14, spyE); renderChips();
+      $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
+      const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
+      const words = await until(() => [e50, s200, e20w, r14, spyE].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);
+      _ruleEdId = d.id; ruleEdRender();
+      const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
+      const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
+      const set = (p2, f, v) => { const e2 = el(p2, f); e2.value = v; e2.dispatchEvent(new Event("change", { bubbles: true })); };
+      while (d.rule.buy.length) { click("dell", "buy.0"); }
+      while (d.rule.sell.length) { click("dell", "sell.0"); }
+      click("addl", "buy"); click("addl", "sell");
+      set("buy.0.when", "chip", String(e50.id)); set("buy.0.when", "what", "cross_up");
+      const offIds = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled).map(o => +o.value), offered = offIds.join();
+      const PL = ["sma", "ema", "kama", "vwema", "wma", "hull"];   // the chart may hold other indicators (a restored layout): every one offered must be this chart's price line
+      const offeredOk = offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && !offIds.includes(e50.id)
+        && offIds.every(id => { const x = activeInds.find(y => y.id === id); return !!x && PL.includes(x.key) && (!x.on || x.on === tk0); });
+      set("buy.0.when", "obj", String(s200.id));
+      set("sell.0.when", "chip", String(e50.id)); set("sell.0.when", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
+      set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
+      const text = ruleText(d), textOk = text === "buy: when " + indLabel(e50) + " crosses above " + indLabel(s200) + "   \u00b7   sell: when " + indLabel(e50) + " crosses below " + indLabel(s200);
+      const cj = await fetch("/candles?ticker=" + encodeURIComponent(tk0) + "&res=1D").then(x => x.json());
+      const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle
+      const judge = async other => {                 // the rule's trades against the served lines: entries the open after an up-cross, exits after a down-cross
+        const spec = indSpec(d, 0, 10), a = indSpec(e50, 0, 10), b = indSpec(other, 0, 10);
+        const r = await fetch("/indicators?ticker=" + encodeURIComponent(tk0) + "&res=1D&ind=" + [spec, a, b].map(encodeURIComponent).join(",")).then(x => x.json());
+        if (r.error) { throw new Error(r.error); }
+        const A = r.cols[a], B = r.cols[b], R = r.rects[spec] || [], N = A.length;
+        const known = (...v) => v.every(x => x != null);
+        const up = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] <= B[e - 1] && A[e] > B[e];
+        const dn = e => known(A[e - 1], B[e - 1], A[e], B[e]) && A[e - 1] >= B[e - 1] && A[e] < B[e];
+        const want = []; let pos = false;
+        for (let e = 1; e < N - 1 && e + 1 <= settled; e++) { if (!pos && up(e)) { want.push(e + 1); pos = true; } else if (pos && dn(e)) { pos = false; } }
+        const ins = R.map(x => x.a), outsOk = R.filter(x => x.why !== "open").every(x => dn(x.b - 1));
+        return { n: R.length, ok: R.length >= 3 && ins.join() === want.join() && outsOk, ins: ins.slice(0, 5), want: want.slice(0, 5), spec };
+      };
+      const daily = await judge(s200);
+      set("buy.0.when", "obj", String(e20w.id)); set("sell.0.when", "obj", String(e20w.id));
+      const weekly = await judge(e20w);
+      set("buy.0.when", "chip", String(r14.id)); set("buy.0.when", "what", "cross_up");
+      const ro = [...el("buy.0.when", "obj").options], rsiOk = ro[0].value === "num" && ro.filter(o => o.value && o.value !== "num").length === 0 && ro.some(o => o.disabled && /no line on the chart measures the same/.test(o.textContent)) && !!el("buy.0.when", "num");
+      ok = words && offeredOk && textOk && daily.ok && weekly.ok && rsiOk;
+      note = "words asked=" + words + " | the line menu offers SMA 200 and the weekly EMA 20, never RSI or SPY's EMA, only this chart's price lines=" + offeredOk + " (" + offered + ") | text=" + textOk + " (" + text + ") | against SMA 200: " + daily.n + " trades, entries after up-crosses, exits after down-crosses=" + daily.ok + (daily.ok ? "" : " " + daily.ins + " want " + daily.want) + " | against the weekly EMA 20: " + weekly.n + " trades=" + weekly.ok + (weekly.ok ? "" : " " + weekly.ins + " want " + weekly.want) + " | RSI 14: a number, no line measures the same=" + rsiOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
+    log(ok, "a line against another line: EMA 50 crossing SMA 200, built in the editor, trades exactly at the served lines' crosses; its line menu offers only this chart's price lines (SMA 200, the weekly EMA 20 - never RSI or SPY's EMA); against the weekly EMA 20 it trades at the served weekly line's crosses; RSI offers a number and says no line measures the same", note);
   });
 
   // A CLUSTER TRADED (2026-10-06, library/basket_strategy.py): a buy / sell strategy on a group average buys its members together at the next open and sells them together.

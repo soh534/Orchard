@@ -1251,7 +1251,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import rule_strategy as _rs
             q = parse_qs(urlparse(self.path).query)
             try:
-                self._reply(json.dumps({"words": _rs.vocabulary((q.get("s") or [""])[0])}).encode(), code=200)
+                self._reply(json.dumps({"words": _rs.vocabulary((q.get("s") or [""])[0], (q.get("chart") or [None])[0])}).encode(), code=200)   # chart = the chart's security: what a line measures there
             except Exception as e:
                 self._reply(json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), code=500)
             return

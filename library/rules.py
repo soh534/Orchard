@@ -7,7 +7,9 @@ they hold".
 
   rule   = {"buy": [line, ...], "sell": [line, ...]}
   line   = {"when": clause, "while": [cond, ...]}                    either part may be left out, not both
-  clause = {"src": <an indicator's spec>, "what": <a word of its family>, "obj": {"num": x}}  obj only where the word takes a number
+  clause = {"src": <an indicator's spec>, "what": <a word of its family>, "obj": {"num": x} | {"src": <another line's spec>}}
+                                                                     obj only where the word takes one: a number, or a line comparable
+                                                                     with it (comparable)
   cond   = clause + {"not": bool}
          | {"fact": "lost" | "paid", "not": bool}                    the strategy's own last closed trade
          | {"fact": "delay", "op": "<=" | ">=", "r": n, "not": bool} the swing event's delay in candles (a line whose when is a swing event)
@@ -18,10 +20,16 @@ THE VOCABULARY - each indicator family's own words (WORDS), the one list the edi
               down-swing (the reverse) - none before the first turn is confirmed
   macd        when: the line crosses above / below the signal, above / below zero; while: the line above / below the signal, above /
               below zero
-  price line  (sma, ema, kama, vwema, wma, hull) when: the price crosses above / below it; while: the price above / below it
+  price line  (sma, ema, kama, vwema, wma, hull) when: the price crosses above / below it, it crosses above / below another price
+              line; while: the price above / below it, it above / below another price line
   level       (rsi, adx, chop, cmf, atr, range %, $ volume, beta, wiggle, a ratio of two indicators) when: crosses above / below a
-              number; while: above / below a number
-  Not words (2026-10-05): a line against another line, and rising / falling - nothing has measured them.
+              number or another line of its kind; while: above / below a number or another line of its kind
+  A LINE AGAINST ANOTHER LINE (2026-10-09): two
+  lines are COMPARABLE when they measure the same thing (measures) - price lines of the same security (the chart's own, or the same
+  ticker's on another source: SPY's lines with SPY's, never with AAPL's price), a level with its own kind (RSI 14 with RSI 28 - a level in
+  its security's price, the ATR, only on the same security); each read at its own candles as known at the rule's close (EMA 50 daily
+  against EMA 20 weekly: the week as of its last completed one), the rule checking at the finest of them. Not words (2026-10-05, the
+  call): rising / falling - nothing has measured them.
 WHAT THE WORDS MEAN, at a candle's close t, from values known at that close (the candle before t is t-1): crosses above = at or below at
 t-1 and above at t; above = above at t; the price = the candle's close. A value not known yet satisfies nothing, negated or not. Only the
 swing events have a price level before the candle trades, so only they can rest as orders.
@@ -47,13 +55,17 @@ WORDS = {
                       "cross_up_zero": ("line crosses above zero", None), "cross_down_zero": ("line crosses below zero", None)},
              "while": {"above_signal": ("line above the signal", None), "below_signal": ("line below the signal", None),
                        "above_zero": ("line above zero", None), "below_zero": ("line below zero", None)}},
-    "price_line": {"when": {"price_cross_up": ("the price crosses above it", None), "price_cross_down": ("the price crosses below it", None)},
-                   "while": {"price_above": ("the price above it", None), "price_below": ("the price below it", None)}},
-    "level": {"when": {"cross_up": ("crosses above", "number"), "cross_down": ("crosses below", "number")},
-              "while": {"above": ("above", "number"), "below": ("below", "number")}},
+    "price_line": {"when": {"price_cross_up": ("the price crosses above it", None), "price_cross_down": ("the price crosses below it", None),
+                            "cross_up": ("crosses above", "line"), "cross_down": ("crosses below", "line")},
+                   "while": {"price_above": ("the price above it", None), "price_below": ("the price below it", None),
+                             "above": ("above", "line"), "below": ("below", "line")}},
+    "level": {"when": {"cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
+              "while": {"above": ("above", "number|line"), "below": ("below", "number|line")}},
 }
+OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be: "number", "line" or "number|line"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
 LEVELS = ("rsi", "adx", "chop", "cmf", "atr", "rangepct", "dvol", "beta", "wiggle")
+PRICED_LEVELS = ("atr",)                             # a level measured in its security's price: compared only on the same security
 RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a ratio of two indicators is a level
 
 
@@ -77,6 +89,36 @@ def family(spec):
     return None
 
 
+def measures(spec, chart=None):
+    """WHAT A LINE MEASURES (2026-10-09): two lines are comparable when they measure the same thing. ("price", security) - a price line:
+    its security's price, its source's (~s) or the chart's; (name, security) - a level in its security's price (PRICED_LEVELS); (name,) - a
+    level that is its own kind of number (RSI is RSI on any security); None - a line nothing compares with (a ratio: its units are its
+    operands'; swings, MACD). `chart` = the chart's security; None when not known (a line with no source then measures the chart's,
+    whichever that is)."""
+    import indicators as _ind
+    f = family(spec)
+    if f not in ("price_line", "level") or RATIO_SEP in spec:
+        return None
+    base, tk, _res = _ind.split_source(spec)
+    sec = tk or chart
+    if f == "price_line":
+        return ("price", sec)
+    name = _ind.spec_name(base)
+    return (name, sec) if name in PRICED_LEVELS else (name,)
+
+
+def comparable(a, b, chart=None):
+    """May a rule compare line `a` with line `b` (crosses above, above ...)? Two different lines that measure the same thing (measures).
+    With the chart not known, a line with no source may be any security's: only the chart's engine (rule_strategy.facts with the chart)
+    can refuse it."""
+    if a == b:
+        return False
+    ma, mb = measures(a, chart), measures(b, chart)
+    if ma is None or mb is None or ma[0] != mb[0]:
+        return False
+    return len(ma) == 1 or ma[1] is None or mb[1] is None or ma[1] == mb[1]
+
+
 def vocabulary(spec):
     """What the editor offers for an indicator: {"family", "when": [[what, words, obj]], "while": [...]} - or None when it speaks none."""
     f = family(spec)
@@ -85,7 +127,7 @@ def vocabulary(spec):
     return {"family": f, "when": [[w, t, o] for w, (t, o) in WORDS[f]["when"].items()], "while": [[w, t, o] for w, (t, o) in WORDS[f]["while"].items()]}
 
 
-def _clause_ok(c, part, negatable):
+def _clause_ok(c, part, negatable, chart=None):
     allowed = {"src", "what", "obj"} | ({"not"} if negatable else set())
     if not isinstance(c, dict) or set(c) - allowed or "src" not in c or "what" not in c:
         return "a %s is an indicator, one of its words and its object: %r" % (part, c)
@@ -95,17 +137,22 @@ def _clause_ok(c, part, negatable):
     w = WORDS[f][part].get(c["what"])
     if w is None:
         return "%r is not a %s of %s (%s)" % (c["what"], part, c["src"], ", ".join(WORDS[f][part]) or "it has none")
-    need = w[1]
+    kinds = w[1].split("|") if w[1] else []
     obj = c.get("obj")
-    if need is None and obj is not None:
-        return "%r takes no object: %r" % (c["what"], c)
-    if need == "number" and not (isinstance(obj, dict) and set(obj) == {"num"} and isinstance(obj["num"], (int, float)) and not isinstance(obj["num"], bool)):
-        return "%r takes a number: %r" % (c["what"], c)
+    if not kinds:
+        return None if obj is None else "%r takes no object: %r" % (c["what"], c)
+    num = "number" in kinds and isinstance(obj, dict) and set(obj) == {"num"} and isinstance(obj["num"], (int, float)) and not isinstance(obj["num"], bool)
+    line = "line" in kinds and isinstance(obj, dict) and set(obj) == {"src"} and isinstance(obj["src"], str)
+    if not (num or line):
+        return "%r takes %s: %r" % (c["what"], " or ".join(OBJECTS[k] for k in kinds), c)
+    if line and not comparable(c["src"], obj["src"], chart):
+        return "%s and %s do not measure the same thing - a line is compared only with a line it is comparable with (the same security's price; a level of its own kind)" % (c["src"], obj["src"])
     return None
 
 
-def check(rule):
-    """Loud on anything the language does not say - a silently ignored condition is a lie."""
+def check(rule, chart=None):
+    """Loud on anything the language does not say - a silently ignored condition is a lie. `chart` = the chart's security, when known
+    (two lines compared: comparable)."""
     if not isinstance(rule, dict) or set(rule) - {"buy", "sell"}:
         raise ValueError("a rule is its buy and sell lines - its execution is stated beside it (entry and exits): %r" % (sorted(rule) if isinstance(rule, dict) else rule))
     for part in ("buy", "sell"):
@@ -119,7 +166,7 @@ def check(rule):
                 raise ValueError("bad line %r: a when, conditions, or both" % (ln,))
             wh = ln.get("when")
             if wh is not None:
-                bad = _clause_ok(wh, "when", False)
+                bad = _clause_ok(wh, "when", False, chart)
                 if bad:
                     raise ValueError(bad)
             swing_when = wh is not None and family(wh["src"]) == "swings"
@@ -134,7 +181,7 @@ def check(rule):
                     if not ok:
                         raise ValueError("bad fact %r (the last trade lost / paid; the delay only on a line whose when is a swing event)" % (c,))
                 else:
-                    bad = _clause_ok(c, "while", True)
+                    bad = _clause_ok(c, "while", True, chart)
                     if bad:
                         raise ValueError(bad)
     return rule
@@ -178,10 +225,35 @@ def _selftest():
     v = vocabulary("macd:12,26,9")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
         v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
-    chk("no family says rising / falling or compares a line with another line; a price line speaks of the price alone; swings have their two states",
-        not any(w in ("rising", "falling", "hist_rising", "hist_falling") or o_ == "line" for f_ in WORDS.values() for part_ in f_.values() for w, (_t, o_) in part_.items())
-        and [w[0] for w in vocabulary("sma:200")["while"]] == ["price_above", "price_below"] and [w[0] for w in vocabulary("sma:200")["when"]] == ["price_cross_up", "price_cross_down"]
+    chk("no family says rising / falling; a price line speaks of the price and of another line; a level of a number or another line; swings have their two states",
+        not any(w in ("rising", "falling", "hist_rising", "hist_falling") for f_ in WORDS.values() for part_ in f_.values() for w in part_)
+        and vocabulary("sma:200")["while"] == [["price_above", "the price above it", None], ["price_below", "the price below it", None], ["above", "above", "line"], ["below", "below", "line"]]
+        and [w[0] for w in vocabulary("sma:200")["when"]] == ["price_cross_up", "price_cross_down", "cross_up", "cross_down"]
+        and vocabulary("rsi:14")["when"] == [["cross_up", "crosses above", "number|line"], ["cross_down", "crosses below", "number|line"]]
         and [w[0] for w in vocabulary(SW)["while"]] == ["up_swing", "down_swing"])
+    A, S1, S2 = "AAPL@2018-01-02", "~sSPY@2018-01-02/1W", "~sSPY@2018-01-02"
+    pairs = [("ema:50", "sma:200", A, True), ("ema:50", "ema:20~s/1W", A, True), ("ema:50", "ema:20" + S1, A, False), ("ema:50", "ema:20" + S1, "SPY@2018-01-02", True),
+             ("ema:50" + S2, "sma:200" + S1, A, True), ("rsi:14", "rsi:28", A, True), ("rsi:14", "rsi:14" + S1, A, True), ("rsi:14", "adx:14", A, False),
+             ("atr:14", "atr:28", A, True), ("atr:14", "atr:14" + S1, A, False), ("ema:50", "rsi:14", A, False), ("ema:50", "ema:50", A, False),
+             ("rangepct:21~/~wiggle", "rangepct:63~/~wiggle", A, False), ("macd:12,26,9", "macd:5,35,5", A, False), ("ema:50", "ema:20" + S1, None, True)]
+    got = [comparable(a, b, ch) for a, b, ch, _ in pairs]
+    chk("comparable: price lines of the same security (the chart's own at any candle size; SPY's with SPY's - and on SPY's own chart a line with no source is SPY's), a level with its own kind on any security (RSI 14 with SPY's weekly RSI), the ATR only on its own security; never a price line with a level, a line with itself, a ratio or MACD; with the chart not known a line with no source may be any security's",
+        got == [x[3] for x in pairs], [(a, b, g) for (a, b, _c, w), g in zip(pairs, got) if g != w])
+    two = {"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"src": "sma:200"}}, "while": [{"src": "rsi:14", "what": "above", "obj": {"src": "rsi:28"}}]}],
+           "sell": [{"when": {"src": "ema:50", "what": "cross_down", "obj": {"src": "sma:200"}}}]}
+    chk("a rule comparing lines is accepted: EMA 50 crossing above SMA 200 while RSI 14 is above RSI 28", check(two, A) is two)
+    loud2 = []
+    for rr, ch in (({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"src": "rsi:14"}}}], "sell": [dn]}, A),
+                   ({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"src": "ema:20" + S1}}}], "sell": [dn]}, A),
+                   ({"buy": [{"when": {"src": "ema:50", "what": "cross_up", "obj": {"num": 100}}}], "sell": [dn]}, A),
+                   ({"buy": [{"when": {"src": "ema:50", "what": "cross_up"}}], "sell": [dn]}, A),
+                   ({"buy": [{"when": {"src": "rsi:14", "what": "cross_up", "obj": {"src": "rsi:28", "num": 3}}}], "sell": [dn]}, A)):
+        try:
+            check(rr, ch)
+        except ValueError as e:
+            loud2.append(str(e))
+    chk("loud: a price line against a level; against another security's price; a price line's cross given a number; given nothing; an object with both a line and a number - each an error naming why",
+        len(loud2) == 5 and "do not measure the same thing" in loud2[0] and "do not measure the same thing" in loud2[1] and "a line it is comparable with" in loud2[2], loud2)
     good = {"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal"}, "while": [{"src": "sma:200", "what": "price_above"}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}, "not": True}]},
                     {"while": [{"src": SW, "what": "up_swing"}, {"src": "ema:20", "what": "price_above"}]}],
             "sell": [{"when": {"src": "rsi:14", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"fact": "lost", "not": True}]})]}
@@ -192,7 +264,7 @@ def _selftest():
                {"buy": [{"when": {"src": SW, "what": "sideways"}}], "sell": [dn]},
                {"buy": [{"while": []}], "sell": [dn]},
                {"buy": [{"when": {"src": "rsi:14", "what": "cross_up"}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "sma:50"}}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "rsi:14"}}}], "sell": [dn]},
                {"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal", "obj": {"num": 1}}}], "sell": [dn]},
                {"buy": [{"when": {"src": "boll:20,2", "what": "rising"}}], "sell": [dn]},
                {"buy": [{"when": {"src": SW, "what": "up_swing"}}], "sell": [dn]},
@@ -204,7 +276,7 @@ def _selftest():
             check(rr)
         except ValueError as e:
             bad.append(str(e))
-    chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing another line (not a word); MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution inside the rule; rising (not a word) - each an error",
+    chk("loud: no sell side; a word the swings do not say; an empty line; a level's cross with no number; a price line crossing a line it is not comparable with; MACD's cross given an object; an indicator with no words; a while used as a when (in an up-swing); a delay on a line whose when is not a swing event; a rule written before the vocabulary; an execution inside the rule; rising (not a word) - each an error",
         len(bad) == 12 and "before the rules' vocabulary" in bad[9], bad)
     print("RESULT: " + ("ALL PASS" if not fails else "%d FAILURES: %s" % (len(fails), fails)))
     return not fails

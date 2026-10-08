@@ -11,6 +11,10 @@ them. Nothing here prices a fill.
   swings indicator's STATE (the swing its structure is in: up from the close that confirms an up-turn to the close that confirms the next
   down-turn, down the reverse, none before its first turn); the close. Each value's last three closes are kept: a cross read at the close
   before an event compares it with the close before that. A value not known yet makes a word neither true nor false: it satisfies nothing, negated or not.
+  A LINE AGAINST ANOTHER LINE (2026-10-09): a word's object may be another line comparable with it (rules.comparable, judged
+  against the chart's security) - read as any value is, at its own candles (another size or source through Sourced), so EMA 50 daily
+  crosses above SMA 200 daily when it was at or below it at the last close and above it at this one; the rule checks at the finest of the
+  two lines' sizes (both are its words' sizes).
   ITS EXECUTION (library/execution.py, stated as a swing strategy states it - entry and exits, the unclear minute where one can happen):
     resting    a line's event rests as an order at its level from the decision before (a buy: a stop on the way up, a limit on the
                way down; a sell the other way) while the line's conditions hold at that close - only where every line of that side
@@ -190,6 +194,12 @@ def _sourced(spec):
     return I.split_source(spec)[0] != spec
 
 
+def _reads(c):
+    """The lines a clause reads: its indicator and, where its object is another line, that line."""
+    o = c.get("obj") or {}
+    return [c["src"]] + ([o["src"]] if "src" in o else [])
+
+
 def word_res(src, chart_res):
     """The candle size a word reads, as the engine names it: its source's (~s<T>/<RES>) or, without one, the chart's."""
     return CS.engine_res(I.split_source(src)[2] or chart_res)
@@ -198,7 +208,7 @@ def word_res(src, chart_res):
 def decision_res(rule, chart_res):
     """The candle size a rule steps at (see the module head): the finest any of its words reads - the chart's when it has none. Sizes
     whose closes are not all among the finest's (minutes that do not divide each other) are refused."""
-    sizes = sorted({word_res(c["src"], chart_res) for c in _clauses(rule)} or {CS.engine_res(chart_res)}, key=CS.rank)
+    sizes = sorted({word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)} or {CS.engine_res(chart_res)}, key=CS.rank)
     n0 = CS.res_minutes(sizes[0])
     for r in sizes[1:]:
         n = CS.res_minutes(r)
@@ -221,7 +231,7 @@ def _size_words(r):
 
 def checks_note(rule, chart_res):
     """What the chart says about when a rule decides, where it is not simply at each of the chart's candles: the sizes its words read."""
-    sizes = sorted({word_res(c["src"], chart_res) for c in _clauses(rule)}, key=CS.rank)
+    sizes = sorted({word_res(s_, chart_res) for c in _clauses(rule) for s_ in _reads(c)}, key=CS.rank)
     if not sizes or sizes == [CS.engine_res(chart_res)]:
         return None
     return "decides each line at the close of the candles it reads (" + ", ".join(_size_words(r) for r in sizes) + ") and acts at the next open"
@@ -266,10 +276,10 @@ class Sourced:
                 self.value = self.m.step(c)
 
 def _value_keys(c):
-    """The values a clause reads: [(spec, column)] - MACD's line and signal, any other indicator's one (a swings indicator's state is its
-    structure's, SwingWords.side)."""
+    """The values a clause reads: [(spec, column)] - MACD's line and signal, any other indicator's one and the line its word compares it
+    with (a swings indicator's state is its structure's, SwingWords.side)."""
     f = RL.family(c["src"])
-    return [(c["src"], col) for col in ("line", "sig")] if f == "macd" else [(c["src"], None)] if f in ("price_line", "level") else []
+    return [(c["src"], col) for col in ("line", "sig")] if f == "macd" else [(s_, None) for s_ in _reads(c)] if f in ("price_line", "level") else []
 
 
 def _clauses(rule):
@@ -289,13 +299,15 @@ def _sources(rule):
     return swing, value
 
 
-def vocabulary(spec):
+def vocabulary(spec, chart=None):
     """What a rule can say with an indicator, as the engine reads it (2026-10-05) - the one list the editor offers: its family's words
-    (rules.vocabulary), {"refused": why} when the engine cannot read it (periods in days, an automatic turn size, a benchmark beside the
-    stock - each said by the reader that refuses it), or None when it speaks no words."""
+    (rules.vocabulary) and what it measures on the chart `chart` (rules.measures: the editor offers as a word's line the other indicators
+    that measure the same), {"refused": why} when the engine cannot read it (an automatic turn size, a benchmark beside the stock - each said
+    by the reader that refuses it), or None when it speaks no words."""
     v = RL.vocabulary(spec)
     if v is None:
         return None
+    v["measures"] = RL.measures(spec, chart)
     try:
         if _sourced(spec):
             for s_, col in (_value_keys({"src": spec}) or [(spec, None)]):
@@ -310,12 +322,12 @@ def vocabulary(spec):
     return v
 
 
-def facts(rule, chart_res="1D"):
+def facts(rule, chart_res="1D", chart=None):
     """What the execution check needs from a rule on a chart of `chart_res` candles: (end_input - a swings indicator it reads on its own
     candles is on the closes or the VWAP; rest_entry - every buy line's when is a swing event on the rule's own candles, the only words with
     a price level before the candle trades; rest_exit - likewise every sell line). Every source it names is read here, so a bad one fails
-    now."""
-    RL.check(rule)
+    now; `chart` = the chart's security, against which two lines compared are judged comparable (rules.comparable)."""
+    RL.check(rule, chart)
     res = decision_res(rule, chart_res)
     ext = lambda s_: _external(s_, res, chart_res)
     swing, value = _sources(rule)
@@ -339,12 +351,12 @@ class Rule(CS.CandleStrategy):
     def __init__(self, name, rule, execution, chart_res="1D", since=None):
         if execution is None:
             raise ValueError("a strategy chip states its entry and exits (execution.Execution)")
-        end_input, rest_entry, rest_exit = facts(rule, chart_res)
+        end_input, rest_entry, rest_exit = facts(rule, chart_res, name)
         ex = execution.check(trail=False, end_input=end_input, rest_entry=rest_entry, rest_exit=rest_exit)
         CS.CandleStrategy.__init__(self, name, decision_res(rule, chart_res), since, ex)
         self.rule, self.cres = rule, CS.engine_res(chart_res)
         self.swing_src, self.value_src = _sources(rule)
-        self._sizes = {part: [{word_res(c["src"], chart_res) for c in ([ln["when"]] if ln.get("when") is not None else []) + [c for c in ln.get("while") or [] if "src" in c]}
+        self._sizes = {part: [{word_res(s_, chart_res) for c in ([ln["when"]] if ln.get("when") is not None else []) + [c for c in ln.get("while") or [] if "src" in c] for s_ in _reads(c)}
                               for ln in rule[part]] for part in ("buy", "sell")}   # each line's words' candle sizes: the closes it is read at
 
     def _ext(self, src):
@@ -425,14 +437,14 @@ class Rule(CS.CandleStrategy):
             L, G = (c["src"], "line"), (c["src"], "sig")
             form = {"cross_up_signal": ("xup", L, G), "cross_down_signal": ("xdn", L, G), "cross_up_zero": ("xup", L, 0.0), "cross_down_zero": ("xdn", L, 0.0),
                     "above_signal": ("gt", L, G), "below_signal": ("lt", L, G), "above_zero": ("gt", L, 0.0), "below_zero": ("lt", L, 0.0)}[w]
-        elif f == "price_line":
-            X = (c["src"], None)
-            P = ("price@", c["src"]) if self._ext(c["src"]) else "price"     # a line read through Sourced is compared with its source's own price
-            form = {"price_cross_up": ("xup", P, X), "price_cross_down": ("xdn", P, X), "price_above": ("gt", P, X), "price_below": ("lt", P, X)}[w]
         else:
-            V = (c["src"], None)
-            n = (c.get("obj") or {}).get("num")
-            form = {"cross_up": ("xup", V, n), "cross_down": ("xdn", V, n), "above": ("gt", V, n), "below": ("lt", V, n)}[w]
+            X, o = (c["src"], None), c.get("obj") or {}
+            Y = (o["src"], None) if "src" in o else o.get("num")                # the object: another line (comparable - rules.check) or a level's number
+            if w.startswith("price_"):
+                P = ("price@", c["src"]) if self._ext(c["src"]) else "price"     # a line read through Sourced is compared with its source's own price
+                form = {"price_cross_up": ("xup", P, X), "price_cross_down": ("xdn", P, X), "price_above": ("gt", P, X), "price_below": ("lt", P, X)}[w]
+            else:
+                form = {"cross_up": ("xup", X, Y), "cross_down": ("xdn", X, Y), "above": ("gt", X, Y), "below": ("lt", X, Y)}[w]
         op, a, b = form
         a0, b0 = self._at(a, t), self._at(b, t)
         if op in ("gt", "lt"):
@@ -863,6 +875,46 @@ def _selftest():
     vs_ = vocabulary("swingsclwig20:2~sSPY/1W")
     chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source - at an intraday size too",
         vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3~sSPY/1h") or {}).get("family") == "price_line", vs_)
+    cl_ = [c["c"] for c in tape]
+    sma_ = lambda n, k: sum(cl_[k - n + 1:k + 1]) / n if k >= n - 1 else None
+    xs = {"up": set(), "dn": set()}
+    for k in range(1, len(cl_)):
+        a0, b0, a1, b1 = sma_(3, k), sma_(8, k), sma_(3, k - 1), sma_(8, k - 1)
+        if None not in (a0, b0, a1, b1):
+            if a1 <= b1 and a0 > b0:
+                xs["up"].add(k)
+            if a1 >= b1 and a0 < b0:
+                xs["dn"].add(k)
+    exp_, pos_ = [], False
+    for k in range(len(cl_) - 1):
+        if not pos_ and k in xs["up"]:
+            exp_.append((k + 1, "in")); pos_ = True
+        elif pos_ and k in xs["dn"]:
+            exp_.append((k + 1, "out")); pos_ = False
+    gx = run_({"buy": [{"when": W("sma:3", "cross_up", {"src": "sma:8"})}], "sell": [{"when": W("sma:3", "cross_down", {"src": "sma:8"})}]}, tape, *NN)
+    chk("TWO LINES CROSSING, by hand: SMA 3 crossing above SMA 8 buys at the next open, crossing below sells - every fill the open after a cross worked out from the closes (%d fills)" % len(gx),
+        len(gx) >= 6 and [(f[0], f[1]) for f in gx] == exp_ and all(f[2] == round(tape[f[0]]["o"], 4) for f in gx), (gx[:6], exp_[:6]))
+    m3, m6 = ValueWords("rsi:3"), ValueWords("rsi:6")
+    r36 = [(m3.step(c), m6.step(c)) for c in tape]
+    lup = {k for k in range(1, len(r36)) if None not in r36[k] + r36[k - 1] and r36[k - 1][0] <= r36[k - 1][1] and r36[k][0] > r36[k][1]}
+    rl = run_({"buy": [{"when": W("rsi:3", "cross_up", {"src": "rsi:6"})}], "sell": [{"when": W("rsi:3", "cross_down", {"src": "rsi:6"})}]}, tape, *NN)
+    chk("A LEVEL AGAINST ITS OWN KIND: RSI 3 crossing above RSI 6, against each RSI's own machine - every entry the open after an up-cross, the first after the first (%d fills)" % len(rl),
+        len(rl) >= 4 and all((f[0] - 1) in lup for f in rl if f[1] == "in") and rl[0][0] - 1 == min(lup), (rl[:4], sorted(lup)[:4]))
+    wcl = [50, 52, 55, 53, 51, 48, 46, 49, 54, 58, 60, 57, 53, 50, 47, 45, 48, 52, 56, 59, 61, 58, 54, 50, 47]   # T's closes over five whole weeks
+    tape6 = {"T": [row(d, v) for d, v in zip(wd, wcl)]}
+    src6 = TL.TapeSource(tape6, {("T", r["date"]): [{"t": cal.open(r["date"]), "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": 1000, "vw": r["c"]}] for r in tape6["T"]})
+    rs6 = {"buy": [{"when": W("sma:2", "cross_up", {"src": "sma:2~s/1W"})}], "sell": [{"when": W("sma:2", "cross_down", {"src": "sma:2~s/1W"})}]}
+    r6 = run_rule("T", rs6, src6, cal, execution=E.Execution("next_open", "next_open"), start=wd[0], end=wd[-1])[0]
+    got7 = [(b, a, px) for b, a, px, _w in r6["fills"]]
+    chk("A DAILY LINE AGAINST A WEEKLY ONE, by hand: T's 2-day average against its own 2-week average (weekly closes 51, 58, 47, 59, 47 - each week counted once its Friday has closed: 54.5 from day 9, 52.5 from day 14, 53 from day 19). Day 17 (50) is at or below 52.5, day 18 (54) above it - an up-cross, bought at day 19's open (59); day 22 (56) above 53, day 23 (52) below - sold at day 24's open (47). The rule decides daily (the finer of the two)",
+        got7 == [(19, "in", 59.0), (24, "out", 47.0)] and r6["strategy"].res == "1D", got7)
+    bad7 = refused({"buy": [{"when": W("sma:2", "cross_up", {"src": "sma:2~sS/1W"})}], "sell": [{"when": W("sma:2", "cross_down", {"src": "sma:2~sS/1W"})}]}, "next_open", "next_open")
+    ok7 = refused({"buy": [{"when": W("sma:2~sS", "cross_up", {"src": "sma:2~sS/1W"})}], "sell": [{"when": W("sma:2~sS", "cross_down", {"src": "sma:2~sS/1W"})}]}, "next_open", "next_open")
+    chk("the engine judges two lines against the chart's security: T's line against S's weekly one is refused, saying they do not measure the same thing; S's daily line against S's weekly one is a rule",
+        bad7 is not None and "do not measure the same thing" in bad7 and ok7 is None, (bad7, ok7))
+    mv_ = [(sp_, (vocabulary(sp_, "T") or {}).get("measures")) for sp_ in ("sma:20", "ema:5~sS/1W", "rsi:14", "atr:14", "macd:3,6,3", "swings:10")]
+    chk("the editor learns what each line measures on the chart: a price line its security's price (the chart's, or its source's), RSI its own kind, the ATR in its security's price; MACD and swings nothing to compare",
+        mv_ == [("sma:20", ("price", "T")), ("ema:5~sS/1W", ("price", "S")), ("rsi:14", ("rsi",)), ("atr:14", ("atr", "T")), ("macd:3,6,3", None), ("swings:10", None)], mv_)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
