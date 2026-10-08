@@ -593,7 +593,6 @@ def ego_neighbors(kind, floor, ticker, i, look=None):
     shared sessions, sorted by corr desc — the exact set ÷pairwise / the ego treemap use. `look` = the
     map's conjured crowd window; the CHART's ÷pairwise lens keeps its own standing definition."""
     ds = dq._load()
-    ticker = ticker.upper().replace(".", "-")
     eg = _ego_setup(ds, kind, float(floor), int(i), look)
     if eg is None:
         return {"focus": ticker, "list": []}
@@ -779,7 +778,7 @@ def _pool(ds, kind, floor, names=None):
     umask — the same membership the /universe slice serves) or an explicit `names` set (the watchlist:
     the name's own full raw series, unmasked). Built up front so /progress has a real total. names=None
     = the universe; names=[] = an explicit EMPTY list (an empty watchlist) -> an empty pool, never the universe."""
-    want = {t.upper().replace(".", "-") for t in names} if names is not None else None
+    want = set(names) if names is not None else None
     pool = []
     for m in ds["recs"]:
         if want is not None:

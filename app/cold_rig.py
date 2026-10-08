@@ -102,7 +102,7 @@ def main():
     # ---------------------------------------------------------------- B. prices, no facts
     print("\nB. prices complete, NOT ONE reference fact (the configuration that shipped green)")
     fk = ingest._Fake(S)
-    rep = ingest.sync(root=paths.DAYS, fetch=fk, now=now, target=tgt)
+    rep = ingest.sync(root=paths.INGEST, fetch=fk, now=now, target=tgt)
     check(rep["missing"] == 0 and rep["present"] == len(S), "the fake store completed", f"{rep['present']} sessions")
     shutil.rmtree(paths.REF, ignore_errors=True)                 # the sync's facts step fetched them from the fake: take them away again - THIS is the cold-machine shape
     paths.REF.mkdir(parents=True, exist_ok=True)
@@ -140,7 +140,7 @@ def main():
 
     # ---------------------------------------------------------------- C. the facts land
     print("\nC. the facts land (so A and B were testing absence, not a broken rig)")
-    ingest.sync(root=paths.DAYS, fetch=fk, now=now + dt.timedelta(seconds=ingest.UNPOSTED_COOLDOWN + 1), target=tgt)
+    ingest.sync(root=paths.INGEST, fetch=fk, now=now + dt.timedelta(seconds=ingest.UNPOSTED_COOLDOWN + 1), target=tgt)
     check(ingest.facts_status()["missing"] == 0, "the facts store completes")
     _fresh_modules()
     build_dataset.build()

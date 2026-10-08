@@ -49,7 +49,7 @@ def cik_for(ticker):
     """The SEC filer id of a name from ITS REFERENCE RECORD (ref/, Polygon) — the one road (the SEC ticker map is not
     read); None when the record is absent or carries no CIK."""
     import earnings
-    return earnings.cik_of(ticker.upper().replace(".", "-"))
+    return earnings.cik_of(ticker)
 
 
 def ensure_quarters(tk, now=None, flush=True):

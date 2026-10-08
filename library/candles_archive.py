@@ -6,9 +6,11 @@ security's 1-minute candles over a stretch (scope = the ticker as Polygon names 
 makes later is a newer frame beside the old one, and a reader takes the newest frame that held the session settled. Every derived form
 (the dataset, the fast form the app reads) is rebuilt from here, on this machine.
 
-WHEN A FACT IS KNOWN: a frame records the stretch asked for and when it was asked. A session is HELD SETTLED by a frame asked after the
-session's data ended (the calendar's after-hours end) plus the feed's delay (FEED_DELAY) - one rule at every size. A session the
-frame's stretch covers with no candles in it (the name did not trade) is held with none.
+WHEN A FACT IS KNOWN: a frame records the stretch asked for and when it was asked. A session is HELD by a frame asked after its regular
+trading ended (the calendar's close, an early one included) plus the feed's delay (FEED_DELAY) - one rule at every size: the day's open,
+high, low and close are final then, as are the session's minutes. What comes after - the after-hours candles, the day's growing volume,
+late prints - reaches the archive through the hourly re-check of the newest sessions (ingest.candle_work's RECENT kind), as the day
+store's hourly re-settle did. A session the frame's stretch covers with no candles in it (the name did not trade) is held with none.
 
 ASKED AGAIN (2026-10-08: Polygon revises candles after the fact - AAPL, HCA, KHC's minutes of 2026-09-30 changed days later -
 so the data is checked periodically): a reply whose settled sessions say exactly what the archive already holds for them is kept as a
@@ -42,6 +44,7 @@ import fileio
 import paths
 
 MAGIC = b"OCA1"
+WHOLE_MARKET = ("1day",)   # the sizes Polygon serves for the whole market in one reply (grouped daily): the archive keeps them so, every security's taken from there
 FEED_DELAY = 30            # minutes: Polygon's feed trails the market (~15 min); a candle exists in the feed this long after its stretch ended
 _HEAD = struct.Struct("<4sII")
 _LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
@@ -52,11 +55,30 @@ def _root(root):
     return Path(root) if root is not None else paths.ARCHIVE
 
 
-def _name(scope):
-    """A scope's file name: kept as Polygon names it, behind a prefix that no Windows device name (CON, PRN, AUX, NUL, COM1 ..) can take."""
-    if not scope or any(c in scope for c in '\\/:*?"<>|'):
+def stem(scope):
+    """A scope's file name without its ending: as Polygon names it, behind a prefix no Windows device name (CON, PRN, AUX, NUL, COM1 ..)
+    can take, every lowercase letter marked with "_" before it (2026-10-08: Windows does not tell DDw from DDW - a when-issued ticker and
+    a ticker - nor SACHpA, a preferred share, from SACHPA). No ticker has an "_"."""
+    if not scope or any(c in scope for c in '\\/:*?"<>|_'):
         raise ValueError("not a scope a file can carry: %r" % scope)
-    return "s~" + scope + ".pack"
+    return "s~" + "".join("_" + c if c.islower() else c for c in scope)
+
+
+def scope_of(stem_):
+    """stem()'s inverse."""
+    out, k, rest = [], 0, stem_[2:]
+    while k < len(rest):
+        if rest[k] == "_":
+            out.append(rest[k + 1])
+            k += 2
+        else:
+            out.append(rest[k])
+            k += 1
+    return "".join(out)
+
+
+def _name(scope):
+    return stem(scope) + ".pack"
 
 
 def path_of(size, scope, root=None):
@@ -210,9 +232,10 @@ def _same_as_held(size, scope, root, cal, reply, new_results, days):
 
 
 def settled_at(session, cal=None):
-    """The instant (exchange minutes, XT.inst) from which a session's candles are all in the feed: its after-hours end plus the delay."""
+    """The instant (exchange minutes, XT.inst) from which a reply holds a session: its regular trading's end plus the feed's delay (what
+    comes later arrives through the re-check of the newest sessions)."""
     cal = cal or XT.Calendar.xnys()
-    return cal.parts(session)[3] + FEED_DELAY
+    return cal.close(session) + FEED_DELAY
 
 
 def held(size, scope, root=None, cal=None):
@@ -262,7 +285,7 @@ def scopes(size, root=None):
     d = _root(root) / size
     if not d.exists():
         return []
-    return sorted(p.name[2:-5] for p in d.glob("s~*.pack"))
+    return sorted(scope_of(p.name[:-5]) for p in d.glob("s~*.pack"))
 
 
 def _selftest():
@@ -375,6 +398,8 @@ def _selftest():
         chk("a scope no file can carry is refused", False)
     except ValueError:
         chk("a scope no file can carry is refused", True)
+    chk("case kept in a file name Windows reads without case: DDw and DDW, SACHpA and SACHPA are four files; every name read back",
+        len({stem(x).lower() for x in ("DDw", "DDW", "SACHpA", "SACHPA")}) == 4 and all(scope_of(stem(x)) == x for x in ("DDw", "DDW", "SACHpA", "BRK.B", "@market")))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

@@ -248,7 +248,7 @@ def member_closes(ds, tickers, set_kind, floor):
     the universe mask per day (point in time). THE one member read of every group computation (the group index, the composite
     returns, the basket)."""
     D = len(ds["dates"])
-    want = {t.upper().replace(".", "-") for t in tickers}
+    want = set(tickers)
     out = {}
     for m in ds["recs"]:
         if m["t"] not in want:
@@ -379,7 +379,7 @@ def slice_names(tickers):
     """Compact wire for specific tickers, UNMASKED (raw full-window series) — benchmarks (SPY, RSP)
     and on-demand names. Raw facts, served straight from the dataset; NOT part of any universe."""
     ds = _load()
-    want = {t.upper().replace(".", "-") for t in tickers}
+    want = set(tickers)
     items = []
     for m in ds["recs"]:
         if m["t"] in want:
@@ -423,11 +423,24 @@ def members(kind="sp500", floor=FLOOR, i=None):
     return body
 
 
+def resolve(text):
+    """THE TYPED NAME (2026-10-08): a ticker is exact everywhere inside - Polygon's are case-sensitive (a lowercase letter
+    marks a class: CpN is Citigroup's preferred N, CPN was Calpine; w a warrant, r a right) - so text a person types becomes a ticker HERE
+    and nowhere else: the record whose ticker it is exactly, else the one whose ticker is its upper case ("aapl" is AAPL, "cpn" Calpine,
+    "CpN" Citigroup's); None when neither exists. A dot is Polygon's form of the dataset's dash (BRK.B is BRK-B)."""
+    ds = _load()
+    t = str(text).strip().replace(".", "-")
+    for c in (t, t.upper()):
+        if c and c in ds["by_t"]:
+            return c
+    return None
+
+
 def members_named(tickers):
     """Metadata records for specific tickers (benchmarks, watchlist names, any-name search) —
     the dataset's identity facts about a name, no universe. A name the dataset lacks is simply absent."""
     ds = _load()
-    want = {t.upper().replace(".", "-") for t in tickers}
+    want = set(tickers)
     return json.dumps({"members": [_meta(m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
 
 
@@ -435,7 +448,7 @@ def close_asof(ticker, date):
     """A name's last close on or before `date` (real $, the security's splits applied) - the mark a broker gives a position on a day it
     did not trade; None when the name has no close by then (unknown, never a stand-in). The raw record, no universe mask."""
     ds = _load()
-    m = ds["by_t"].get(ticker.upper().replace(".", "-"))
+    m = ds["by_t"].get(ticker)
     if m is None:
         return None
     i = min(bisect.bisect_right(ds["dates"], date) - 1, m["last"])
@@ -488,9 +501,11 @@ def _selftest():
     real_umask = umask
     try:
         umask = lambda ds_, m, kind, floor: np.array([True, True, True, False, True]) if m["t"] == "B" else np.ones(5, dtype=bool)
-        mc = member_closes(ds, ["b", "a", "zz"], "sp500", 0)
+        mc = member_closes(ds, ["B", "A", "zz"], "sp500", 0)
         if list(mc) != ["A", "B"] or not np.isnan(mc["B"][3]) or mc["B"][4] != 14.0 or mc["A"][4] != 6.0:
             fails.append(f"member_closes: record order, the universe mask per day: {mc}")
+        if member_closes(ds, ["b", "a"], "sp500", 0):
+            fails.append("member_closes: a ticker is exact - b is not B")
         w = _build_wire(ds, [(recs[0], np.array([True, True, True, True, False]))])
         ml = struct.unpack("<I", w[:4])[0]
         man = json.loads(w[4:4 + ml])
@@ -529,6 +544,16 @@ def _selftest():
         _WORLDS.clear()
     if not ok_ctx:
         fails.append("inside as_of every load is that world, outside it the whole dataset; each world keeps its own caches")
+    # THE TYPED NAME (2026-10-08): exactly, else its upper case, else none - a ticker is exact (CpN is not CPN)
+    real_load = globals()["_load"]
+    try:
+        tw = {"by_t": {"CpN": {}, "CPN": {}, "AAPL": {}, "BRK-B": {}}}
+        globals()["_load"] = lambda: tw
+        got = [resolve(x) for x in ("CpN", "cpn", "CPN", "aapl", "brk.b", " AAPL ", "ZZZZ", "")]
+        if got != ["CpN", "CPN", "CPN", "AAPL", "BRK-B", "AAPL", None, None]:
+            fails.append(f"resolve: exactly, else the upper case, else none: {got}")
+    finally:
+        globals()["_load"] = real_load
     print("dataset_query selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
     return not fails
 

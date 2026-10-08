@@ -24,11 +24,11 @@ stored derivation):
 the SERVER applies every universe filter (S&P via in_sp; $50M via computed dollar-volume; full) at
 QUERY time, so a floor change costs nothing on the data side.
 
-Source: the day store ONLY (library/daystore.py, owned by ingest.py) — one binary session file per
-trading day whose exact int64 cells ARE the dataset's cells (same cell, scales and NULL, encoded once at ingest),
-so this build copies rows, never re-rounds. The store is complete BY CONSTRUCTION: `ingest.sessions()`
-hands over the calendar only when every session file exists and raises StoreIncomplete (naming the
-holes) otherwise — the build refuses honestly instead of reaching for a file that might not be there.
+Source: the candle store's 1-day files ONLY (library/candle_store.py, 2026-10-08 - every security's days, built from the candle
+archive's whole-market replies, the same kind of file its minutes are) whose exact int64 cells ARE the dataset's cells (same cell,
+scales and NULL, encoded once from the reply), so this build copies rows, never re-rounds. The store is complete BY CONSTRUCTION:
+`ingest.sessions()` hands over the calendar only when the archive holds every session and raises StoreIncomplete (naming the holes)
+otherwise — the build refuses honestly instead of reaching for a session that might not be there.
 
 Emits the dataset, paths.DATASET_BIN + its manifest (the store's scaled int64 cells, the manifest stating the cell; windowed per
 name, per-name byte offsets), COMMITTED ATOMICALLY: both written to temp names, then the manifest, then the blob
@@ -54,7 +54,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
         pass
 import pandas as pd
 
-import daystore as ds
+import candle_store as cstore
 import dataset_meta as dm
 import identity as idn
 import ingest
@@ -64,36 +64,40 @@ from paths import REF, fact_file
 ROOT = Path(__file__).resolve().parent.parent
 from paths import DATASET_BIN as BIN, DATASET_MAN as MANOUT   # .local/derived: rebuilt from the store, never a source
 
-FIELDS = ["px", "o", "h", "l", "vol", "vw"]                                    # the dataset's fields (the store also carries n)
-NULL = ds.NULL
-SCALES = {f: ds.SCALES[f] for f in FIELDS}
+FIELDS = ["px", "o", "h", "l", "vol", "vw"]                                    # the dataset's fields (the store also carries t and n)
+_FROM = {"px": "c", "o": "o", "h": "h", "l": "l", "vol": "v", "vw": "vw"}       # the candle store's field each one is copied from
+NULL = cstore.NULL
+CELL = "<i8"
+SCALES = {"px": 1_000_000, "o": 1_000_000, "h": 1_000_000, "l": 1_000_000, "vol": 1_000_000_000_000, "vw": 1_000_000}   # vol in MILLIONS of shares: its cell is millionths of a share, the store's v cell
 COMMODITIES = ["GLD", "IAU", "SLV", "CPER", "PPLT", "PALL", "DBB", "USO", "BNO", "UNG",
                "UGA", "DBA", "CORN", "WEAT", "SOYB", "CANE", "DBC", "PDBC"]
 
 
 def load_store(dates, root=None, log=print):
-    """Read every session file into ONE int64 cube [name, day, field] (NULL where a name has no bar) plus the
-    sorted dash-form name list. Two passes: headers for the ticker union, then rows scattered by index."""
-    root = Path(root or ds.DAYS)
+    """Every security's 1-day candles from the candle store (brought up to the archive first) into ONE int64 cube [name, day, field]
+    (NULL where a name has no candle) plus the sorted dash-form name list. `root` is the ingest's folder (ingest.places)."""
     t0 = time.time()
-    seen = set()
-    for d in dates:
-        _, tk, _ = ds.read_day(d, root)
-        seen.update(tk)
-    poly = sorted(seen)                                                        # Polygon's form (BRK.B); the dataset speaks dash-form (BRK-B)
+    arch, store = ingest.places(root)[:2]
+    cstore.refresh_market("1day", arch, store)
+    poly = cstore.scopes("1day", store)                                        # Polygon's form (BRK.B); the dataset speaks dash-form (BRK-B)
     names = [t.replace(".", "-") for t in poly]
     order = np.argsort(np.array(names))                                        # dash-form sort order (the dataset's record order)
     poly = [poly[i] for i in order]
     names = [names[i] for i in order]
-    pidx = {t: i for i, t in enumerate(poly)}
-    fi = [ds.FIELDS.index(f) for f in FIELDS]
-    cube = np.full((len(names), len(dates), len(FIELDS)), NULL, dtype=ds.CELL)
+    cal = cstore.XT.Calendar.xnys()
+    to_ds = np.full(len(cal.dates), -1, dtype=np.int64)                         # calendar index -> the build's day index
+    ci = {d: k for k, d in enumerate(cal.dates)}
     for j, d in enumerate(dates):
-        _, tk, mat = ds.read_day(d, root)
-        rows = np.fromiter((pidx[t] for t in tk), dtype=np.int64, count=len(tk))
-        cube[rows, j, :] = mat[:, fi]
-        if j % 500 == 0:
-            log(f"  store {j}/{len(dates)} ({time.time() - t0:.0f}s)")
+        to_ds[ci[d]] = j
+    fi = [cstore.FIELDS.index(_FROM[f]) for f in FIELDS]
+    cube = np.full((len(names), len(dates), len(FIELDS)), NULL, dtype=CELL)
+    for i, t in enumerate(poly):
+        rows = cstore.read_ints("1day", t, store)
+        j = to_ds[cstore.day_index(rows[:, 0])]
+        ok = j >= 0
+        cube[i, j[ok], :] = rows[ok][:, fi]
+        if i % 5000 == 0:
+            log(f"  store {i}/{len(poly)} ({time.time() - t0:.0f}s)")
     log(f"  store read: {len(names)} names x {len(dates)} sessions in {time.time() - t0:.0f}s ({cube.nbytes / 1e9:.2f} GB)")
     return names, cube
 
@@ -110,7 +114,7 @@ def record_rows(rec, cube, have, di, D):
     then, cell for cell. The security's splits ride in the record ("splits") and are applied on every read (dataset_query.series) -
     a note on splits: the price changes, the holder's wealth does not; a split-adjusted price of trillions of dollars
     (a serial reverse-splitter's early years) is computed there, never stored."""
-    rows = np.full((D, len(FIELDS)), NULL, dtype=ds.CELL)
+    rows = np.full((D, len(FIELDS)), NULL, dtype=CELL)
     for pc in rec["pieces"]:
         a, b = di[pc["from"]], di[pc["to"]]
         rows[a:b + 1, :] = cube[have[pc["ticker"]], a:b + 1, :]
@@ -118,7 +122,7 @@ def record_rows(rec, cube, have, di, D):
 
 
 def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, ident_root=None, fixes=None, progress=None, split_feed=None):
-    """Build the dataset from the day store at `root` (default paths.DAYS) into out_bin/out_manifest (atomic).
+    """Build the dataset from the candle store beside the ingest's folder `root` (default paths.INGEST) into out_bin/out_manifest (atomic).
     Raises ingest.StoreIncomplete when the store lacks sessions its calendar names, IdentityIncomplete when the ledger could
     not be completed (a source failure: the next pass asks again). `fetch` / `ident_root` / `fixes` inject the rigs' fakes."""
     dates = ingest.sessions(root)                                              # complete by construction, or StoreIncomplete
@@ -245,7 +249,7 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
                 "shares": sum(1 for r in out if r["shares"] is not None), "type": sum(1 for r in out if r["type"] is not None),
                 "gics": sum(1 for r in out if r["gics"] is not None), "sic": sum(1 for r in out if r["sic"] is not None),
                 "eps": sum(1 for r in out if r["eps"] is not None)}
-    mtmp.write_text(json.dumps({"dates": dates, "fields": FIELDS, "cell": ds.CELL, "scales": SCALES, "null": NULL, "blob_len": len(blob),
+    mtmp.write_text(json.dumps({"dates": dates, "fields": FIELDS, "cell": CELL, "scales": SCALES, "null": NULL, "blob_len": len(blob),
                                 "built": time.strftime("%Y-%m-%dT%H:%M:%S"), "coverage": coverage, "members": out}))
     fileio.replace(mtmp, out_manifest)                     # the manifest first, then the blob it states the length of (dataset_query checks it)
     fileio.replace(btmp, out_bin)
@@ -312,7 +316,7 @@ def _rows_selftest():
     traded; the record's splits do not touch the cells (they are applied on the read); a session with no bar stays NULL."""
     D = 6; dts = ["d%d" % j for j in range(D)]; di = {d: j for j, d in enumerate(dts)}
     have = {"OLD": 0, "NEW": 1, "TR": 2}
-    cube = np.full((3, D, len(FIELDS)), NULL, dtype=ds.CELL)
+    cube = np.full((3, D, len(FIELDS)), NULL, dtype=CELL)
     for j in range(3):
         cube[0, j, :] = [1000 + j, 1001, 1002, 999, 50, 1000]      # OLD carried the security on d0..d2
     for j in range(3, 6):

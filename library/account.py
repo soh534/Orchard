@@ -193,12 +193,12 @@ def run_commands(broker_of, books_root, root, t, log=print, books=None):
         append(root, {"t": t, "at": now_s(), "kind": "cmd", "cmd": c})
         try:
             if c.get("cmd") == "flatten" and c.get("book"):
-                bk = str(c["book"]); tk = str(c["ticker"]).upper()
+                bk = str(c["book"]); tk = str(c["ticker"])
                 st = L.replay(bk, 0.0, L.read(books_root, bk))
                 held = st.positions[tk].qty if tk in st.positions else 0
                 out.append(flatten(broker_of(bk), root, tk, t, log, held=held))
             elif c.get("cmd") == "flatten":
-                tk = str(c["ticker"]).upper()
+                tk = str(c["ticker"])
                 owners = [b for b in (books or []) if tk in L.replay(b, 0.0, L.read(books_root, b)).positions]   # THE ACCOUNT'S FLATTEN IS FOR A POSITION NO BOOK HOLDS: a book's position is closed as the book's, under its own id, so its ledger ends whole
                 if owners:
                     raise ValueError("%s is held by book %s - flatten it as that book's (flatten&book=%s&ticker=%s)" % (tk, ", ".join(owners), owners[0], tk))

@@ -325,8 +325,8 @@ def _account_cmd(q):
     import books as B, re as _re
     cmd = (q.get("cmd") or "").strip()
     if cmd == "flatten":
-        tk = (q.get("ticker") or "").strip().upper()
-        if not _re.match(r"^[A-Z0-9.\-]{1,10}$", tk):
+        tk = q.get("ticker") or ""
+        if not _re.match(r"^[A-Za-z0-9.\-]{1,10}$", tk):
             raise ValueError("flatten: a ticker")
         book = (q.get("book") or "").strip()
         if book and not any(b.name == book for b in B.load(str(HERE.parent / "books"))):
@@ -870,8 +870,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/watchlist"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("add") or [""])[0].strip().upper()
-            rm = (q.get("remove") or [""])[0].strip().upper()
+            tk = (q.get("add") or [""])[0]
+            rm = (q.get("remove") or [""])[0]
             import watchlist as _wl                                     # THE WATCHLIST'S ONE READER AND WRITER (library/watchlist.py, 2026-10-03)
             try:
                 if rm:
@@ -950,13 +950,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # day by /derive); &i=<day> -> the tickers whose membership holds
         # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
         # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
+        # ?find=<typed text> -> the record the text names (dataset_query.resolve: exactly, else its upper case; none = absent).
         if self.path.startswith("/members"):
             from urllib.parse import urlparse, parse_qs
             import dataset_query
             q = parse_qs(urlparse(self.path).query)
             names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()]
+            find = (q.get("find") or [""])[0]
             try:
-                if names:
+                if find:
+                    tk = dataset_query.resolve(find)
+                    body = dataset_query.members_named([tk]) if tk else json.dumps({"members": []}).encode("utf-8")
+                elif names:
                     body = dataset_query.members_named(names)
                 else:
                     kind = (q.get("set") or ["sp500"])[0]
@@ -1003,7 +1008,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             import candles as _candles, derivations
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
             a = (q.get("start") or [None])[0]
             b = (q.get("end") or [None])[0]
@@ -1070,7 +1075,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import derivations
             q = parse_qs(urlparse(self.path).query)
             specs = [s for s in _re.split(r",(?=[a-z][a-z0-9]*:)", (q.get("ind") or [""])[0]) if s.strip()]   # a name may carry digits after its first letter (indicators._SPEC: swingswig63:2b); macd:12,26,9b holds commas — split only on commas that start a new name:params token
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
             a = (q.get("start") or [None])[0]
             b = (q.get("end") or [None])[0]
@@ -1111,7 +1116,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import derivations
             q = parse_qs(urlparse(self.path).query)
             g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            tk = (g1("ticker", "")).upper().replace(".", "-").strip()
+            tk = g1("ticker", "")
             res, a, b, eth, group = g1("res", "1D"), g1("start"), g1("end"), g1("eth", "0"), g1("group")
             src, gran = g1("src", "vol"), g1("gran", "session")
             i0, i1 = g1("i0"), g1("i1")
@@ -1148,7 +1153,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 U = _eng.universe()
                 i = int((q.get("i") or [len(U["dates"]) - 1])[0]); W = int((q.get("w") or ["21"])[0])
-                names = [t.strip().upper().replace(".", "-") for t in (q.get("names") or [""])[0].split(",") if t.strip()] or None
+                names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
                 key = ("setups", U["dates"][-1], i, W, tuple(names or []))
                 out = _BT_CACHE.get(key)
                 if out is None:
@@ -1196,7 +1201,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 U = _eng.universe(); N = len(U["dates"])
                 hzn = int((q.get("hzn") or ["21"])[0])
-                tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+                tk = (q.get("ticker") or [""])[0]
                 if tk:                                                              # score
                     cut = int((q.get("cut") or ["0"])[0])
                     rec = _eng.raw_rec(tk)
@@ -1275,7 +1280,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 ds = dataset_query._load()
                 cfg = {"strategy": g1("strategy", "none"), "W": int(g1("W", "21")), "a": int(g1("a", "0")), "b": int(g1("b", str(len(ds["dates"]) - 1))),
-                       "ticker": (g1("ticker", "") or "").upper().replace(".", "-"), "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
+                       "ticker": g1("ticker", "") or "", "spec": g1("spec", ""), "col": g1("col", ""), "signalExec": g1("exec", "open"), "side": g1("side", ""),
                        "res": g1("res", "1D") or "1D", "since": g1("since") or None,     # the chart's candle size, and where an intraday chart's series starts
                        "own": g1("own") or None}
                 if cfg["strategy"] not in _eng.STRATEGIES:
@@ -1641,7 +1646,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/fin"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            tk = (q.get("ticker") or [""])[0]
             try:
                 if not tk:
                     raise RuntimeError("no ticker")
@@ -1659,7 +1664,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/guidance"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            tk = (q.get("ticker") or [""])[0]
             import fundq
             body = json.dumps({"t": tk, "g": fundq.guidance(tk)}).encode()
             self._reply(body, code=200)
@@ -1671,7 +1676,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/fundamentals"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper().replace(".", "-").strip()
+            tk = (q.get("ticker") or [""])[0]
             try:
                 if not tk:
                     raise RuntimeError("no ticker")
@@ -1692,7 +1697,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             import derivations
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0].upper()
+            tk = (q.get("ticker") or [""])[0]
             a, b = (q.get("start") or [""])[0], (q.get("end") or [""])[0]
             eth = (q.get("eth") or ["0"])[0] == "1"
             job = (q.get("job") or [None])[0]                          # client job id: report the cold multi-month minute fetch to /progress so the off-exchange bar fills

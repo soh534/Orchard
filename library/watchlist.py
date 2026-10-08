@@ -17,11 +17,11 @@ import fileio
 import paths
 
 PATH = paths.WATCHLIST
-TICKER = re.compile(r"^[A-Z][A-Z0-9\-]{0,9}$")
+TICKER = re.compile(r"^[A-Z][A-Za-z0-9\-]{0,9}$")     # a ticker as the dataset spells it, case kept (CpN is not CPN)
 
 
 def norm(tk):
-    return str(tk).split("#", 1)[0].strip().upper().replace(".", "-")
+    return str(tk).split("#", 1)[0].strip()             # a line: the ticker exactly as the dataset spells it (BRK-B, CpN), a comment after '#' 
 
 
 def _lines(path):
@@ -56,16 +56,19 @@ def _selftest():
     import tempfile
     fails = []
     p = Path(tempfile.mkdtemp(prefix="orchard-watch-")) / "watchlist.txt"
-    p.write_text("# my names\nAAPL\nbrk.b  # berkshire\n\nMSFT\n", encoding="utf-8")
+    p.write_text("# my names\nAAPL\nBRK-B  # berkshire\n\nMSFT\n", encoding="utf-8")
     if names(p) != ["AAPL", "BRK-B", "MSFT"]:
-        fails.append("read: upper case, a dot as a dash, comments and blanks skipped: %s" % names(p))
-    if add("nvda", p) != ["AAPL", "BRK-B", "MSFT", "NVDA"] or "# my names" not in p.read_text(encoding="utf-8"):
+        fails.append("read: each line's ticker, comments and blanks skipped: %s" % names(p))
+    if add("NVDA", p) != ["AAPL", "BRK-B", "MSFT", "NVDA"] or "# my names" not in p.read_text(encoding="utf-8"):
         fails.append("add: the name in its form, the comments kept")
+    if add("CpN", p) != ["AAPL", "BRK-B", "CpN", "MSFT", "NVDA"] or remove("CPN", p) != ["AAPL", "BRK-B", "CpN", "MSFT", "NVDA"]:
+        fails.append("a ticker is exact: CpN (Citigroup's preferred N) is kept as written and is not CPN (Calpine)")
+    remove("CpN", p)
     before = p.read_text(encoding="utf-8")
-    add("BRK.B", p)
+    add("BRK-B", p)
     if p.read_text(encoding="utf-8") != before:
-        fails.append("add of a name already there (another spelling) rewrites nothing")
-    if remove("brk-b", p) != ["AAPL", "MSFT", "NVDA"] or "berkshire" in p.read_text(encoding="utf-8"):
+        fails.append("add of a name already there rewrites nothing")
+    if remove("BRK-B", p) != ["AAPL", "MSFT", "NVDA"] or "berkshire" in p.read_text(encoding="utf-8"):
         fails.append("remove: the line goes whole, by the name's form")
     try:
         add("not a ticker", p)

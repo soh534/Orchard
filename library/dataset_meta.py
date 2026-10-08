@@ -1,7 +1,7 @@
 """The dataset's METADATA helpers — the per-name facts build_dataset.py attaches to the price rows:
 reused-ticker splice repairs, TTM EPS (with its plausibility gate), the earnings-marker positions, the
 SIC -> sector map, the watchlist reader. Pure disk reads of the fact caches (paths.FIN / EARN); no
-network, no prices (those are the day store's, see daystore.py / ingest.py).
+network, no prices (those are the candle store's, see candle_store.py / ingest.py).
 
 Successor of polygon_build.py, which assembled the browser's data.js from per-ticker aggs — data.js is
 retired (the browser queries the server), the aggs with it; only these helpers were still imported.
