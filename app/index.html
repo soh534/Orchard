@@ -1385,6 +1385,13 @@ $("chart").addEventListener("mousemove", e => {
 $("chart").addEventListener("mouseleave", () => { tip.style.opacity = 0; });
 
 // --- individual-stock inspect chart (price + EMA overlay, MACD sub-pane) ---
+// A SECURITY IS ITS PERMANENT ID (2026-10-08): INSTR, selectedTicker, every key and every request name securities by id
+// (identity.permanent_id: the ticker on its first session @ that session - CPN@2018-01-02 Calpine, CpN@2018-01-02 Citigroup's
+// preferred N). What the page SHOWS is the ticker the security carries (its record's label): tickerOf(id). The tickers the page itself
+// names (its benchmarks, its sector panes) become ids once, at boot, by the server (HELD: /members?held=).
+let HELD = {}, LABELS = {};                        // LABELS: the tickers of securities the page holds no record of (a world tree's members), as the server sent them
+function tickerOf(sid) { const r = sid != null ? INSTR[sid] : null; return (r && r.label) || (sid != null && LABELS[sid]) || (sid == null ? "" : String(sid)); }
+function held(t) { return HELD[t] || null; }
 let selectedTicker = null, stockH = 240, _stockKey = "", _spx = null, _svx = null, _subxs = [], _shownBv = null;   // _shownBv: the barsView the price pane currently draws (bar space); null while loading
 let _endedJump = null;                             // { tk, di } while the pane shows the "history ends before this window" note (dead names searched from a live window): one click jumps the anchor to di — an explicit intent, navPush'd, span/res untouched
 let stockView = null, _ssa = 0, _ssb = 0, _lastStockArgs = null;   // stock-chart zoom: DERIVED window {a,b} (see the view model below) or null=default; last-drawn window + args for a cheap stock-only redraw
@@ -2823,7 +2830,7 @@ function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" 
 const SRES_WORDS = { "1D": "daily", "1W": "weekly", "1M": "monthly", "4h": "4 hours", "2h": "2 hours", "1h": "1 hour", "15m": "15 minutes", "5m": "5 minutes", "1m": "1 minute" };
 function indLabel(d) {                            // chip + pane label: its own, and where it lives when that is another source
   const s = indLabelOwn(d);
-  return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + d.on : "") + (d.sres ? " \u00b7 " + SRES_WORDS[d.sres] : "") : s;
+  return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + SRES_WORDS[d.sres] : "") : s;
 }
 function indLabelOwn(d) {
   if (d.key === "trades") { return "trades"; }    // the backtested strategy's ▲ entries / hollow ▲ adds / ▼ exits + day-lines
@@ -2971,19 +2978,19 @@ function candleTick() {                            // re-ask /candles while new 
   if (!INTRA_BARS.has(interval)) {                 // a DAILY-FAMILY view at the live edge ticks too: the forming bar (today rolled up from its minutes) moves while the session trades. Anchored windows, lensed series (a residual has no live semantics) and sector mode stay settled
     if (sectorsMode || !_shownStock || view.anchor !== "live" || chartOwn(_shownStock)) { return; }
     _candleS.refresh(_shownStock, interval);
-    _candleS.refresh("SPY", "1D");                 // the header gain companion
+    _candleS.refresh(held("SPY"), "1D");           // the header gain companion
     for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, interval); } }
     return;
   }
   if (sectorsMode) {                               // the sector stack: every pane re-asks with the SAME window computation it draws from
     if (_ssb < dates.length - 1) { return; }
-    for (const [tk] of [["SPY"], ...SECTOR_ETFS]) { _candleS.refresh(...secCandleArgs(tk, interval, _ssa, _ssb)); }
+    for (const [t] of [["SPY"], ...SECTOR_ETFS]) { _candleS.refresh(...secCandleArgs(held(t), interval, _ssa, _ssb)); }
     return;
   }
   if (_intraEnd != null || !_shownStock) { return; }
   _candleS.refresh(...intradayFetchArgs(_shownStock, interval).args);
   const N = dates.length, saI = Math.max(0, N - 1 - (INTRA_BASE[interval] + _intraExt.extra) + 1);
-  _candleS.refresh("SPY", interval, dates[saI], null, ethSrv());   // the header's SPY companion stays current the same way (live here by the guard above: unbounded end, same as the stock)
+  _candleS.refresh(held("SPY"), interval, dates[saI], null, ethSrv());   // the header's SPY companion stays current the same way (live here by the guard above: unbounded end, same as the stock)
   const A = intradayFetchArgs(_shownStock, interval).args;         // the companion PANES mirror the stock's series address (ticker swapped) — refresh them the same way while checked
   for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, A[1], A[2], A[3], A[4]); } }
 }
@@ -3232,8 +3239,9 @@ function drawSectorPanes(a, b) {
   stack.style.display = "block";
   const want = [["SPY", "S&P 500"], ...SECTOR_ETFS];
   // pass 1 — each pane's candles from the ONE /candles service at the shared window's bar size, + its window gain
-  const rows = want.map(([tk, name]) => {
-    const r = { tk, name, bv: null, a: 0, b: 0, g: null, fig: null, wait: null, st: null };
+  const rows = want.map(([shown, name]) => {
+    const tk = held(shown);                          // the pane's security: the one holding the ETF's ticker today
+    const r = { tk, shown, name, bv: null, a: 0, b: 0, g: null, fig: null, wait: null, st: null };
     const st = intra ? ensureCandles(...secCandleArgs(tk, interval, sa, sb)) : dailyFamilyCandles(tk, interval, sb);
     r.st = st;                                       // the pane's candle entry (its _args = the series address the macro lines are requested on)
     if (st.err) { r.wait = "candles failed: " + st.err; }
@@ -3251,7 +3259,7 @@ function drawSectorPanes(a, b) {
     return r;
   });
   const spyG = rows[0].g;                          // SPY's own pane's gain over the window
-  for (const r of rows) { r.ex = (r.fig && r.tk !== "SPY") ? r.fig.ex : null; }   // each pane's excess over SPY on the same bars, served
+  for (const r of rows) { r.ex = (r.fig && r.shown !== "SPY") ? r.fig.ex : null; }   // each pane's excess over SPY on the same bars, served
   const ready = rows.filter(r => !!r.bv).length;
   $("stockRange").innerHTML = dates[sa] + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + (intra ? " · " + interval + " bars" : "") + _gainHtml("SPY", spyG)
     + (ready < rows.length ? ` <span style="color:#ffd24a">· loading ${intra ? "minute" : "daily"} bars ${ready}/${rows.length}… (first use fetches each ETF once)</span>` : "");
@@ -3266,16 +3274,16 @@ function drawSectorPanes(a, b) {
   for (const r of [rows[0], ...secRows]) {
     const pane = document.createElement("div"); pane.className = "secpane"; stack.appendChild(pane);
     const hdr = document.createElement("div"); hdr.className = "sechdr";
-    hdr.innerHTML = `<b data-tk="${r.tk}" title="open ${r.tk} as a normal chart">${r.tk}</b> <span style="color:#6b7480">${r.name}</span>`
+    hdr.innerHTML = `<b data-tk="${r.tk}" title="open ${r.shown} as a normal chart">${r.shown}</b> <span style="color:#6b7480">${r.name}</span>`
       + (r.wait ? ` <span style="color:#6b7480">${r.wait}</span>`
-                : _gainHtml(r.tk, r.g) + (r.tk === "SPY" ? "" : _gainHtml("vs SPY", r.ex)));
+                : _gainHtml(r.shown, r.g) + (r.shown === "SPY" ? "" : _gainHtml("vs SPY", r.ex)));
     pane.appendChild(hdr);
     const bv = r.bv;
     const src = bv && { o: bv.o, h: bv.h, l: bv.l, c: bv.c, vw: bv.vw, v: bv.v, a: r.a, b: r.b, xlabels: bvLabels(bv) };
     if (!src) { continue; }
     const pinCb = intra ? null : (t => togglePin({ d0: bv.dateIndexOf(t), d1: bv.dateIndexOf(t), ts: null }));   // day-family panes pin by day (each pane maps through ITS bar space); intraday sector panes skip the pin (bucket sets can differ across ETFs — a misaligned highlight would lie)
     const pinSpan = pinCb ? pinSpanFor(bv) : null;
-    const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.tk === "SPY" ? 150 : 110)));
+    const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.shown === "SPY" ? 150 : 110)));
     const psvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     psvg.style.width = "100%"; psvg.style.height = hpx + "px"; psvg.style.display = "block";
     pane.appendChild(psvg);
@@ -3292,7 +3300,7 @@ function drawSectorPanes(a, b) {
       pane.appendChild(vsvg);
       plotPane(vsvg, src.a, src.b, { bars: { arr: volArr(src.v, src.vw, src.c), name: "", color: "#3a4452", oc: candleFam ? { o: src.o, c: src.c, net: candleNet() } : null }, yfmt: volFmt(), xlabels: src.xlabels, macro: macroB, pinSpan, onBarClick: pinCb });
     }
-    const grip = document.createElement("div"); grip.className = "secgrip"; grip.title = "drag to resize " + r.tk;
+    const grip = document.createElement("div"); grip.className = "secgrip"; grip.title = "drag to resize " + r.shown;
     pane.appendChild(grip);
     grip.addEventListener("mousedown", e => {      // per-pane height, mouse-adjustable; persists with the view
       e.preventDefault();
@@ -3317,8 +3325,8 @@ $("sectorsBtn").addEventListener("click", () => {
   _stockKey = ""; render(); queueSave();
 });
 const BENCH_PANES = [
-  { box: "showNdq", el: "qqqChart", tk: "QQQ", color: "#c9a1ff" },
-  { box: "showSpy", el: "spyChart", tk: "SPY", color: "#9ad1ff" },
+  { box: "showNdq", el: "qqqChart", name: "QQQ", tk: null, color: "#c9a1ff" },   // tk: the id of the security holding the ticker, set at boot (HELD)
+  { box: "showSpy", el: "spyChart", name: "SPY", tk: null, color: "#9ad1ff" },
 ];
 // THE ONE render path (this pass: candles + volume only). Draw a barsView (bv, from /candles at ANY
 // resolution) into the price + volume panes — resolution-blind. `inst` = instFromBv(bv, INSTR[t]):
@@ -3418,7 +3426,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
     const st = _candleS.ensure(p.tk, A[1], A[2], A[3], A[4]);
     if (st.loading || st.err || !st.candles) {
       const s = d3.select(el); s.attr("viewBox", null).selectAll("*").remove();
-      s.append("text").attr("x", 8).attr("y", 16).attr("fill", "#6b7480").attr("font-size", 11).text(st.err ? p.tk + " pane: " + st.err : "fetching " + p.tk + "…");
+      s.append("text").attr("x", 8).attr("y", 16).attr("fill", "#6b7480").attr("font-size", 11).text(st.err ? p.name + " pane: " + st.err : "fetching " + p.name + "…");
       continue;
     }
     const idx = new Map(st.candles.map((c, j) => [keyOf(c), j]));
@@ -3457,9 +3465,9 @@ function drawStock(t, i, a, b, legs, adds) {
   const ownE = own ? ensureCandles(t, interval, undefined, undefined, undefined, own) : null;   // the whole-history own entry (the same one dailyFamilyCandles draws): its .own = the badge's facts
   $("stockTk").innerHTML = (_quiz && !_quiz.revealed)
     ? `<span style="color:#ffd24a" title="quiz — name hidden until you answer">???</span>`
-    : t + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced daily, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
+    : tickerOf(t) + (inst.name ? "  " + inst.name : "") + (inst.synth ? ` <span class="wbadge" title="synthetic group average — equal-weight, base 100: rebalanced daily, or bought and held (the switch beside the name). Closes only: no volume, no real OHLC. Its members are chosen at the close named beside it, computed on the server as of that close - nothing after it can reach them; the line before that close is history, and a strategy trades it only from the next session. Hover the name for the member list.">group avg</span>` : inst.extra ? ` <span class="wbadge">not in S&amp;P 500</span>` : "")
       + ownBadgeHtml(t, own, ownE);
-  $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : t + (inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (inst.members ? inst.members.length + " members as of " + inst.born + "'s close" + (inst.from ? ", traded from " + inst.from : " - no session after it yet, nothing traded") + ":\n" + inst.members.join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
+  $("stockTk").title = (_quiz && !_quiz.revealed) ? "" : tickerOf(t) + (inst.name ? " — " + inst.name : "") + (inst.synth ? "\n" + (inst.members ? inst.members.length + " members as of " + inst.born + "'s close" + (inst.from ? ", traded from " + inst.from : " - no session after it yet, nothing traded") + ":\n" + inst.members.map(tickerOf).join(" ") : "its members: computing on the server…") : "");   // the slot is fixed-width; long names ellipsize, hover shows the full name (+ a ⌀ average's member list)
   $("groupAvg").style.display = inst.synth ? "" : "none";   // the group's averaging switch: only beside a group average (the conjuring law)
   const _persisted = _permWatch.has(t);              // one store: watchlist.txt (S&P members included)
   const _canWatch = !(_quiz && !_quiz.revealed) && !inst.synth;   // the button now TOGGLES: ☆ add when off the list, ★ remove when on it (chips have no delete — misclick-safe; this is the only remove). Synthetics never reach watchlist.txt — "⌀…" is not a ticker any server can resolve
@@ -3504,14 +3512,14 @@ function drawStock(t, i, a, b, legs, adds) {
       const bv = _intra.bv, va = Math.max(0, _intra.view.a), vb = Math.min(bv.n - 1, _intra.view.b);
       const fig = windowFig(_intra.src, va, vb, true);   // THE WINDOW'S GAIN, served: the first bar's open -> the last close, and SPY's over the same bars (matched by the server's candle keys)
       const liveTail = bv.dateIndexOf(bv.n - 1) == null;   // bars past the settled calendar are on screen: today, still filling in (feed 15-min delayed)
-      $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(_shownStock, fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
+      $("stockRange").innerHTML = _etParts(bv.candles[va].t).date + " → " + bv.labelAt(vb) + " · " + (vb - va + 1) + " bars" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
         + (liveTail ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
     } else { $("stockRange").textContent = "loading…"; }
   } else {
     let fig = null;                                                    // THE WINDOW'S GAIN, served: the bars the pane draws over the window, first -> last close, and SPY's over the same bars (a just-selected stock whose candles are still landing shows none rather than the previous stock's)
     if (_shownBv && _shownBv.n && _shownBv.t === _shownStock) { const w = windowToBars(_shownBv, sa, sb); fig = windowFig(_shownBv.src, Math.max(0, w.a), w.b, false); }
     const liveT = _shownBv && _shownBv.n && _shownBv.t === _shownStock && sb >= dates.length - 1 && _shownBv.dateIndexOf(_shownBv.n - 1) == null;   // the drawn series ends in a forming bar: the window's true right edge is TODAY
-    $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + (liveT ? _shownBv.candles[_shownBv.n - 1].date : dates[sb]) + " · " + (sb - sa + 1) + "d" + _gainHtml(_shownStock, fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
+    $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + (liveT ? _shownBv.candles[_shownBv.n - 1].date : dates[sb]) + " · " + (sb - sa + 1) + "d" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
       + (liveT ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
   }
   const ci = Math.max(sa, Math.min(sb, i)), cb = _shownBv ? barIndexOf(_shownBv, ci, false) : -1;   // the cursor's DAY -> the shown BAR (bar space ≠ day space: a name listed after dates[0] has bar 0 at its own first day)
@@ -3926,7 +3934,7 @@ $("stockPeriod").addEventListener("click", e => {                            // 
   const d = +btn.dataset.d;
   setView({ anchor: "live", span: d === 0 ? "max" : d, res: "auto" });
   const lim = quizMax(), fl = dataFloor(), avail = lim - fl + 1;             // a click must never be MUTE: when the preset exceeds the stock's whole life the window can't change — say why, or the button feels dead (the VCX report: 6M on a 78d-old name)
-  if (!isIntraday() && d !== 0 && Math.ceil(d) >= avail) { $("status").textContent = selectedTicker + " listed " + dates[fl] + " — only " + avail + "d of data, so " + btn.textContent + " shows its whole history (= Max)"; }
+  if (!isIntraday() && d !== 0 && Math.ceil(d) >= avail) { $("status").textContent = tickerOf(selectedTicker) + " listed " + dates[fl] + " — only " + avail + "d of data, so " + btn.textContent + " shows its whole history (= Max)"; }
 });
 const STEP_DAYS = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126, "1Y": 252 };   // time-machine stride in trading days ("page" = one full visible span) — the SAME rungs as the treemap/co-move window selects (126 = their "6 months"), so every view's time controls speak one ladder
 let _startPending = null;                          // "start" pressed before the stock's candles landed: land it the moment they do (the candle store's landing hook), at the TRUE first bar. INSTR NULLS members outside their S&P membership window (survivorship-free — the treemap/ranks/strategies MUST keep that); the chart shows the STOCK's whole life because its candles come from /candles UNMASKED (the TSLA report: "start" once landed on 2020-10-12, TSLA's PIT snapshot entry, presented as its first-ever candle) — so the stock's first bar is read from the candle store, never from INSTR.
@@ -3960,7 +3968,7 @@ function ownBadgeHtml(t, own, e) {                 // the header's ÷ badge for 
     if (INSTR[t] && INSTR[t].synth) { return ` <span ${M} title="a ⌀ group average is a server composite — the ÷ lenses divide one stock's path; the pick applies again on a stock">÷ ${ownLabel(kind)} · n/a on a group</span>`; }
     return ` <span ${M} title="own-moves are daily-family only: a residual has no intrabar truth, so the server refuses to divide minute bars. The lens applies again on 1D/1W/1M bars — nothing is being hidden">÷ ${ownLabel(kind)} · off intraday (raw bars)</span>`;
   }
-  if (!e || e.loading) { return ` <span ${S} title="the server is computing ${t}'s own moves under this lens">÷ ${ownLabel(own)} · computing…</span>`; }
+  if (!e || e.loading) { return ` <span ${S} title="the server is computing ${tickerOf(t)}'s own moves under this lens">÷ ${ownLabel(own)} · computing…</span>`; }
   if (e.err) { return ` <span style="color:#f0455a" title="${e.err}">÷ ${ownLabel(own)} · error: ${e.err}</span>`; }
   const o = e.own || {};
   if (o.none) { return ` <span ${S} title="the lens is UNDEFINED for this name — ${o.none}. Nothing is drawn in its place (no raw closes in a ÷ costume).">÷ ${ownLabel(own)} · undefined — ${o.none}</span>`; }
@@ -4065,7 +4073,7 @@ function stepChart(dir) {                        // ◀ / ▶ (and ← / →): s
 function stepToStart() {                         // jump to the FIRST BAR OF DATA — placed at the RIGHT EDGE of the window (ledger-at-birth: step ▶ from here and watch it build) — the mirror of "now". ONE meaning at EVERY bar size: an intraday view switches to daily bars at the birth (minute history is a ~2y scroll-back window and can't reach most births — "start = left edge of whatever minutes were loaded" made the button mean something different on intraday, the XBI report). Wheel-in from the birth view for minutes where they exist.
   if (chartFloor(selectedTicker) == null) {                                  // the stock's candles haven't landed — its first bar is not known yet; land the moment they do (the candle store's landing hook re-runs this), at the TRUE first bar
     _startPending = selectedTicker;
-    $("status").textContent = selectedTicker + ": loading price history… start will land at the true first bar";
+    $("status").textContent = tickerOf(selectedTicker) + ": loading price history… start will land at the true first bar";
     return;
   }
   navPush();                                                                 // "start" is a jump -> remember where we were
@@ -4461,7 +4469,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
   const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric === "rsred" ? "rsd" : metric;
   rows = rows.filter(r => r[key] != null).sort((x, y) => (dir === "top" ? y[key] - x[key] : x[key] - y[key]) || y.dvol - x.dvol).map((r, k) => ({ ...r, rk: k + 1 }));   // dvol tiebreak: the liquid names first
   const q = $("rankFind").value.trim().toUpperCase();
-  if (q) { rows = rows.filter(r => r.t.toUpperCase().includes(q)); }   // a find over the rows, any case (the rows keep their tickers exactly)   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
+  if (q) { rows = rows.filter(r => (r.label || tickerOf(r.t)).toUpperCase().includes(q)); }   // a find over the rows, any case (the rows keep their tickers exactly)   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
   rows = rows.slice(0, 30);
   $("rankInfo").textContent = info + (mapLive() ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "");
   const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
@@ -4478,9 +4486,9 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
                 : metric === "impact" ? r.impact.toFixed(2) : fmtNum(r.depth);
   const vw2 = (metric === "setup" || metric === "rsred") ? 190 : ["vsurge", "dsurge", "vshift", "dshift"].includes(metric) ? 150 : metric === "offex" ? 100 : 82;   // the setup tag / RS pair / spike & shift triples / near-EMA dist+RSI need room; off-exchange shows "42.3% off-exch"
   $("rankBody").innerHTML = rows.map(r =>
-    `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.t}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
+    `<div class="rrow" data-tk="${r.t}"${r.span ? ` data-span="${r.span}"` : ""} title="${r.name || r.label || tickerOf(r.t)}${r.extra ? " — watchlist (not in the S&P)" : ""} — click to chart${r.span ? " at the setup's own scale" : ""}">` +
     `<span style="color:#6b7480;width:30px;display:inline-block;text-align:right">${r.rk}</span>` +
-    `<b style="width:56px;display:inline-block;margin-left:8px;color:${_permWatch.has(r.t) ? "#c8b6ff" : "#e6e6e6"}">${r.t}</b>` +
+    `<b style="width:56px;display:inline-block;margin-left:8px;color:${_permWatch.has(r.t) ? "#c8b6ff" : "#e6e6e6"}">${r.label || tickerOf(r.t)}</b>` +
     `<span style="width:${vw2}px;display:inline-block;text-align:right${metric === "setup" && r.pr === 0 ? ";color:#22d3ee" : ""}">${fmtV(r)}</span>` +
     `<span style="width:66px;display:inline-block;text-align:right;color:${r.ret >= 0 ? "#13c08a" : "#f0455a"}">${(r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1)}%</span>` +
     `<span style="width:84px;display:inline-block;text-align:right;color:#6b7480">$${fmtNum(r.dvol)}M</span></div>`).join("")
@@ -4648,7 +4656,7 @@ function renderFundPanel() {
   if (st.err) { head.textContent = t + " · unavailable (" + st.err + ")"; body.innerHTML = ""; return; }
   const rows = (st.q || []).filter(r => r.oi != null && r.ni != null).slice().reverse();      // chronological; only quarters whose stack can sum (the store keeps eps-only rows for the P/E and the EPS bars)
   if (!rows.length) {                               // foreign 6-K filers file no quarterly income-statement XBRL
-    head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${t}</b> · no quarterly XBRL (foreign 6-K filers file none)` + banner;
+    head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${tickerOf(t)}</b> · no quarterly XBRL (foreign 6-K filers file none)` + banner;
     body.innerHTML = ""; return;
   }
   const hasDA = rows.some(r => r.da != null && r.da !== 0);
@@ -4701,7 +4709,7 @@ function renderFundPanel() {
   }
   const leg = SER.map(([name, col]) => `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:12px"><span style="width:10px;height:10px;border-radius:2px;background:${col};display:inline-block"></span>${name}</span>`).join("")
     + `<span style="display:inline-flex;align-items:center;gap:4px"><span style="width:16px;border-top:2px dashed #e6e6e6;display:inline-block"></span>GAAP net income</span>`;
-  head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${t}</b> · quarterly net-income anatomy · ${mode.note} · every stack sums to the dashed line exactly${banner}<span style="font-size:11px">${leg}</span>`;
+  head.innerHTML = `<b style="color:#e6e6e6;font-size:13px">${tickerOf(t)}</b> · quarterly net-income anatomy · ${mode.note} · every stack sums to the dashed line exactly${banner}<span style="font-size:11px">${leg}</span>`;
   body.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${s}</svg>`;
 }
 function renderEventsPanel() {
@@ -4835,7 +4843,7 @@ function renderBooksPanel() {
     const btn = (label, cmd, on) => `<button ${on ? "" : "disabled"} style="font-size:10px;background:#20242b;color:${on ? "#e6e6e6" : "#566070"};border:1px solid #313842;border-radius:3px;padding:0 6px;cursor:${on ? "pointer" : "default"}" onclick="bookCmd('${b.name}','${cmd}')">${label}</button>`;
     html += `<div class="bookrow" data-book="${b.name}" style="padding:6px 8px;border-bottom:1px solid #1a1e24">
       <div style="display:flex;gap:8px;align-items:center"><b style="color:#e6e6e6">${b.mirror_of ? "mirror of " + b.mirror_of : b.name}</b> ${b.mirror_of ? badge("mirror", "#22d3ee") : badge(b.mode, modeCol[b.mode] || "#9aa3ad")} ${badge(b.status, stCol[b.status] || "#9aa3ad")}
-        <span style="color:#9aa3ad" title="${b.rule}">${b.rule_words}</span> <span style="color:#6b7480">on ${b.list.names ? b.list.names.join(", ") : b.list.rule + " top " + b.list.top + " of " + b.list.universe + ", " + b.repick}</span>
+        <span style="color:#9aa3ad" title="${b.rule}">${b.rule_words}</span> <span style="color:#6b7480">on ${b.list.names ? b.list.names.map(n => (b.list_tickers || {})[n] || n).join(", ") : b.list.rule + " top " + b.list.top + " of " + b.list.universe + ", " + b.repick}</span>
         ${b.mirror_of ? `<span style="margin-left:auto;color:#566070" title="THE MIRROR HAS NO CONTROLS (2026-09-29): pause, resume, remove and capital reach it with the paper book">with its book</span>` : `<span style="margin-left:auto">${btn("pause", "pause", b.status === "running")} ${btn("resume", "resume", b.status === "paused")} ${btn("remove", "remove", b.status !== "removed")}</span>`}</div>
       ${b.reason ? `<div style="color:#f0455a;padding:2px 0">${b.reason}</div>` : ""}
       ${queued(b)}
@@ -4961,12 +4969,12 @@ function worldFind(q) {
   while (!shown.has(vid) && hop && hop.par != null) { hop = _cmw.lay.items.get(hop.par); vid = hop ? hop.id : vid; }
   _cmvPulse(d3.select(el).selectAll("circle.wnode").filter(d => d && d.vid === vid));
   const par = it.par != null ? _cmw.lay.items.get(it.par) : null;
-  $("status").textContent = q + " — on the world map" + (par && par.nd ? " · inside " + cluName(par.nd, _cmw.tree, "all") + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : "");
+  $("status").textContent = tickerOf(q) + " — on the world map" + (par && par.nd ? " · inside " + tickerOf(cluName(par.nd, _cmw.tree, "all")) + " · " + par.cnt : "") + (vid !== q ? " (collapsed at this zoom — its mass flickers)" : "");
   return true;
 }
 function cluName(nd, tree, scope) {
   const r = tree && tree.names && tree.names[nd.id], t = r && (scope === "own" ? r.own : r.all);
-  return t || (nd.medoid || nd.id);
+  return t || (nd.medoid || nd.id);                // the name is a security (its leader, by id) - drawn as the ticker it carries (tickerOf)
 }
 function cluChain(nd, tree) { const r = tree && tree.names && tree.names[nd.id]; return r ? r.chain : null; }   // the lineage's id: a newborn starts one, a continued node inherits it - places and follow hang on it
 function cluEvent(nd, tree) { return (tree && tree.events && tree.events[nd.id]) || null; }   // against the previously shown window: {prev, shared, ofCur, ofPrev, split, merged}; null when nothing was shown before
@@ -5117,7 +5125,7 @@ function drawComoveView() {
           const ci = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
           const q2 = (_cmw.hit || [])[k];
           if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t, 0, false, ci, true); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
-          else if (q2 && q2.nd) { chartGroupAvg(q2.nm + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: dates[_cmw.wb], window: _cmw.wb - _cmw.wa + 1, node: q2.nd.id, own: false }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows, its window ending at that tree's close
+          else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: dates[_cmw.wb], window: _cmw.wb - _cmw.wa + 1, node: q2.nd.id, own: false }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows, its window ending at that tree's close
         }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
       }
     });
@@ -5584,7 +5592,7 @@ function rankWinDays() { return Math.abs(+$("rankWindow").value) || 21; }   // t
 let _cmw = { key: null, tree: null, lay: null, err: null, inflight: null, base: null, vis: null };
 function cmUniverse() { return ($("cmUniverse") || { value: "sp500" }).value; }
 function cmUniverseLabel() { return uniLabel(cmUniverse()); }   // one naming of the universes (S&P 500 | S&P 500 + macro | world)
-const _cmwS = lazyStore((wa, wb, prev, set) => "/world?wa=" + wa + "&wb=" + wb + (prev != null ? "&prev=" + prev : "") + "&set=" + (set || "sp500"), d => d, () => { _cmvRepaint(); });
+const _cmwS = lazyStore((wa, wb, prev, set) => "/world?wa=" + wa + "&wb=" + wb + (prev != null ? "&prev=" + prev : "") + "&set=" + (set || "sp500"), d => { if (d && d.labels) { Object.assign(LABELS, d.labels); } return d; }, () => { _cmvRepaint(); });
 let _cmwPrevLay = null;                            // the last PAINTED world frame's layout {wb, items}: what an inherited position is inherited FROM. Presentation memory only - the matching itself is the server's
 let _predMeta = null;                              // the ledgers on this machine (/predict?meta=1 at boot): none -> the prediction controls are not conjured
 const _predV = lazyStore((wa, wb, h, set, run) => "/predict?wa=" + wa + "&wb=" + wb + "&h=" + h + "&set=" + (set || "world") + (run ? "&run=" + run : ""), d => d, () => { render(); });   // the net's answers for a frame's nodes at horizon h: {values: {nodeId: {p, y}}, ...}; the land repaints whichever pane asked
@@ -6106,8 +6114,8 @@ function drawWorldView(el, W, H) {
   }
   { const ringLbl = vis.rings.filter(d => d.alpha > 0.35);
     const dotLbl = vis.dots.filter(d => d.alpha > 0.5 && (PR(d) * Z.k >= 13 || (d.atom && PR(d) * Z.k >= 8) || (d.atom && fam[d.vid] && PR(d) * Z.k >= 3)));   // a macro atom earns its name as soon as it is drawn at all
-    const data = ringLbl.map(d => ({ key: "r" + d.it.lkey, x: PX(d), y: PY(d) - vis.prr(d.it) - 3 / Z.k, txt: d.nm + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha }))
-      .concat(dotLbl.map(d => ({ key: "d" + d.it.lkey, x: PX(d), y: PY(d) - Math.max(PR(d), 3 / Z.k) - 3 / Z.k, txt: d.atom ? d.nm : d.nm + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha, fam: (d.atom && fam[d.vid]) || null })));
+    const data = ringLbl.map(d => ({ key: "r" + d.it.lkey, x: PX(d), y: PY(d) - vis.prr(d.it) - 3 / Z.k, txt: tickerOf(d.nm) + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha }))
+      .concat(dotLbl.map(d => ({ key: "d" + d.it.lkey, x: PX(d), y: PY(d) - Math.max(PR(d), 3 / Z.k) - 3 / Z.k, txt: d.atom ? tickerOf(d.nm) : tickerOf(d.nm) + (d.cnt > 1 ? " · " + d.cnt : ""), alpha: d.alpha, fam: (d.atom && fam[d.vid]) || null })));
     const sel = lg.selectAll("text.wlbl").data(data, d => d.key);
     sel.exit().remove();
     const ent = sel.enter().append("text").attr("class", "wlbl").attr("text-anchor", "middle").style("pointer-events", "none")
@@ -6144,7 +6152,7 @@ function drawWorldView(el, W, H) {
     const q = _cmw.hit[hov], v = (c.vals || {})[q.vid];
     const tx = Math.min(Z.tx + Z.k * q.x + 14, W - 300), ty = Math.max(26, Math.min(H - 26, Z.ty + Z.k * q.y - 10));
     const g2 = hg.append("g");
-    const htxt = q.nm + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, _cmw.tree, "all") : "");
+    const htxt = tickerOf(q.nm) + " · " + q.cnt + (q.cnt > 1 ? " names" : " name") + ((typeof v === "number" && isFinite(v)) ? " · " + (v >= 0 ? "+" : "") + (100 * v).toFixed(1) + "%" : "") + (q.nd && !q.atom ? cluHover(q.nd, _cmw.tree, "all") : "");
     g2.append("rect").attr("x", tx - 6).attr("y", ty - 15).attr("width", Math.max(296, htxt.length * 6.3 + 12)).attr("height", 22).attr("fill", "#0d0f12").attr("stroke", "#3a4250").attr("rx", 5);
     g2.append("text").attr("x", tx).attr("y", ty).attr("fill", "#e6e6e6").attr("font-size", 11)
       .text(htxt);
@@ -6276,7 +6284,7 @@ function render() {
   _shownStock = stockT;                          // remember what's on the chart so turning on a signal can pin it
   const showStock = chartable(stockT);
   $("stockFollow").innerHTML = (stratActive && selectedTicker && typeof heldNow === "string" && heldNow !== CASH && selectedTicker !== heldNow)   // chart pinned to a stock the strategy isn't in
-    ? `· pinned to <b>${selectedTicker}</b>, strategy holds <span class="flink">${heldNow}</span>` : "";
+    ? `· pinned to <b>${tickerOf(selectedTicker)}</b>, strategy holds <span class="flink">${tickerOf(heldNow)}</span>` : "";
 
   if (dockPresent.rank) {
     const rs = $("rankSlider");
@@ -6750,7 +6758,7 @@ function render() {
                       : (v == null || Math.abs(v) < 0.001) ? "#9aa3ad"
                       : v > 0 ? "#13c08a" : "#f0455a";
   const hdrAvg = d => {                            // header click -> chart the group's equal-weight average. A MASS charts its FULL membership (the economic object, sub-masses included); a sector charts its leaves as displayed; "other" and the unnamed loose blocks are containers, never averaged
-    const nm = d.data.name; if (d.data.container || (d.data && d.data.flat)) { return; }
+    const nm = tickerOf(d.data.name); if (d.data.container || (d.data && d.data.flat)) { return; }   // the group's name as shown (a mass: its leader's ticker)
     if (d.data.rank && !d.data.recipe) { $("status").textContent = "⌀ " + nm + ": a basket is chosen at a close - today's session has not closed; move the cursor off today · LIVE to chart it"; return; }
     if (d.data.recipe) { chartGroupAvg(nm, d.data.recipe, d.data.rank ? "ranked by " + (sizeM.label || sizeKey) : uniLabel(d.data.recipe.set) + " · GICS sector"); return; }   // a ranked basket or a sector: the recipe its box was built from (its close, its universe)
     if (d.data.nd && mT) { chartGroupAvg(nm, { kind: "cluster", set: mT.set, as_of: dates[mT.wb], window: mT.wb - mT.wa + 1, node: d.data.nd.id, own: !!d.data.own }, "clusters " + (mT.wlbl || "")); }   // all clusters: the box's OWN atoms; the tree: the mass's whole membership - as that window's tree computes them
@@ -6795,12 +6803,12 @@ function render() {
        .attr("x", d => solidInner(d).x).attr("y", d => solidInner(d).y).attr("width", d => solidInner(d).w).attr("height", d => solidInner(d).h)
        .attr("fill", d => fillOf(d))
        .attr("stroke", "#0d0f12").attr("stroke-width", 0.6)
-       .on("mousemove", (e, d) => { const v2 = valueOf(d); tip.innerHTML = `<b>${d.data.name}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${labelOf}: ${(v2 == null || !isFinite(v2)) ? "no value" : (predOn || labelOf === (pch && pch.label) ? _pct(v2) : fmt(colorKey, v2))}</span>`; placeTip(e); })
+       .on("mousemove", (e, d) => { const v2 = valueOf(d); tip.innerHTML = `<b>${tickerOf(d.data.name)}</b> &middot; ${d.data.container ? "a container of " + d.leaves().filter(L => L.data && L.data.row).length + " names, not a cluster" : d.data.own ? "a box of " + (d.data.nd.atoms || []).length + " atoms of its own" : "a mass of the tree, " + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms"}<br><span class="muted">${labelOf}: ${(v2 == null || !isFinite(v2)) ? "no value" : (predOn || labelOf === (pch && pch.label) ? _pct(v2) : fmt(colorKey, v2))}</span>`; placeTip(e); })
        .on("mouseleave", () => tip.style.opacity = 0)
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
     solidG.filter(d => (allNames || collapsed.has(d) || single1(d)) && solidInner(d).w > 26 && solidInner(d).h > 11).append("text")   // a box with no header of its own (collapsed, or holding one name) wears its name on its tile; the mirror names every box
        .attr("x", d => solidInner(d).x + 3).attr("y", d => solidInner(d).y + Math.min(12, solidInner(d).h - 2)).attr("font-size", d => Math.max(7, Math.min(10, solidInner(d).w / 4)))
-       .attr("fill", d => textColor(fillOf(d))).text(d => d.data.name + (allNames ? " " + _pct(valueOf(d)) : "")).style("pointer-events", "none");
+       .attr("fill", d => textColor(fillOf(d))).text(d => tickerOf(d.data.name) + (allNames ? " " + _pct(valueOf(d)) : "")).style("pointer-events", "none");
     return boxes;
   };
   if (solidTiles) {
@@ -6821,7 +6829,7 @@ function render() {
      .attr("class", "sector-label").attr("x", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.x + 4 : d.x0 + 4; }).attr("y", d => { const p2 = slide && d.data.chain && prevPos.get("c:" + d.data.chain); return p2 ? p2.y + 11 : d.y0 + 11; })
      .style("cursor", d => d.data.container ? null : "pointer")
      .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
-  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : d.data.name + (d.data.own ? " — a circle of the tree, its own " + (d.data.nd.atoms || []).length + " atoms (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + _cmwCnt(d.data.nd) + " atoms)" : "") + (d.data.nd && (d.data.nd.atoms || []).length ? cluHover(d.data.nd, mT.tree, d.data.own ? "own" : "all") : "") + " — click: chart the group's equal-weight average (⌀)");
+  secG.append("title").text(d => d.data.name === "other" ? "the names that joined no mass over this window: a container, not a group" : d.data.name === "not in the tree" ? "on the day's list, but a member on too few sessions of the clustering window to be measured (the tree's coverage gate): a container, not a group" : tickerOf(d.data.name) + (d.data.own ? " — a circle of the tree, its own " + (d.data.nd.atoms || []).length + " atoms (its sub-circles are boxes of their own)" : d.data.nd ? " — a mass of the tree (" + _cmwCnt(d.data.nd) + " atoms)" : "") + (d.data.nd && (d.data.nd.atoms || []).length ? cluHover(d.data.nd, mT.tree, d.data.own ? "own" : "all") : "") + " — click: chart the group's equal-weight average (⌀)");
   let bareHdrs = 0;                              // headers clipLabels had to empty ENTIRELY - the naming law's yield, counted where the yielding happens
   const clipLabels = sel => {
     const first = sel.nodes()[0]; if (!first) { return; }
@@ -6867,7 +6875,7 @@ function render() {
   };
   secG.each(d => { if (d.data.chain) { _mapPrevPos.set("c:" + d.data.chain, { x: d.x0, y: d.y0 }); } });
   if (slide) { secG.filter(d => !!(d.data.chain && prevPos.get("c:" + d.data.chain))).transition().duration(350).attr("x", d => d.x0 + 4).attr("y", d => d.y0 + 11); }
-  secG.append("tspan").text(d => d.data.name + (d.data.mark ? " " + d.data.mark : ""));
+  secG.append("tspan").text(d => tickerOf(d.data.name) + (d.data.mark ? " " + d.data.mark : ""));
   secG.append("tspan").attr("dx", 6)
      .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d)))
      .text(d => colorKey === "pe" ? (m => m ? "med " + m.toFixed(1) + "x" : "")(_peSecCache.med[d.data.name])   // the sector's own P/E norm — the number every tile's ratio is measured against
@@ -6877,11 +6885,11 @@ function render() {
        .attr("class", "sub-label").attr("x", d => d.x0 + 3).attr("y", d => d.y0 + (d.depth >= 3 ? 8 : 9)).attr("font-size", d => d.depth >= 3 ? 8 : 9).attr("fill", "#8a93a0")
        .style("cursor", "pointer")
        .on("click", (e, d) => { if (e.shiftKey && d.data.nd) { followToggle(d); } else { hdrAvg(d); } });
-    subG.append("tspan").text(d => d.data.name);
+    subG.append("tspan").text(d => tickerOf(d.data.name));
     subG.append("tspan").attr("dx", 5)
        .style("fill", d => secColor(solidTiles ? boxValue(d) : gsAgg(d))).text(d => colorKey === "pe" ? "" : (predOn ? _pct(boxValue(d)) : fmt(colorKey, solidTiles ? boxValue(d) : gsAgg(d))));   // under the cluster tile the number IS the box's colour value (the members' mean)   // the mass's OWN composite outcome (full membership - the hdrAvg precedent)
     clipLabels(subG);
-    subG.append("title").text(d => d.data.name + " — a mass of the tree at depth " + d.depth + " (" + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms): its box holds its sub-masses and its own atoms · measured over " + ((mT && mT.wlbl) || "") + " · click: chart its equal-weight average (⌀)");
+    subG.append("title").text(d => tickerOf(d.data.name) + " — a mass of the tree at depth " + d.depth + " (" + (d.data.nd ? _cmwCnt(d.data.nd) : "?") + " atoms): its box holds its sub-masses and its own atoms · measured over " + ((mT && mT.wlbl) || "") + " · click: chart its equal-weight average (⌀)");
   }
   if (bareHdrs && !$("status")._jobPoll) {         // the naming law's yield, said out loud where the frame is described - never a silent unnamed territory
     _frameLine.text += " \u00b7 " + bareHdrs + " territor" + (bareHdrs === 1 ? "y is" : "ies are") + " too narrow to name at this pane size (widen the pane and every name returns)"; sayFrameLine();
@@ -6916,7 +6924,7 @@ function render() {
      .attr("fill", d => tileFill(d.data.row.cl))
      .on("mousemove", (e, d) => {
         const r = d.data.row;
-        tip.innerHTML = `<b>${r.s.t}</b> &middot; ${r.s.name || "(no reference record)"}${r.s.issuer_primary && r.s.issuer_primary !== r.s.t ? ` <span class="muted">(a share class of ${r.s.issuer_primary} — the company's cap sits on that tile)</span>` : ""}<br>` +
+        tip.innerHTML = `<b>${tickerOf(r.s.t)}</b> &middot; ${r.s.name || "(no reference record)"}${r.s.issuer_primary && r.s.issuer_primary !== r.s.t ? ` <span class="muted">(a share class of ${tickerOf(r.s.issuer_primary)} — the company's cap sits on that tile)</span>` : ""}<br>` +
           `<span class="muted">${r.s.sector}${r.s.sector_src === "sic" ? " (SIC-mapped)" : r.s.sector_src === "none" ? " (no classification)" : ""}${mT ? " · circle: " + (tickerNode.get(r.s.t) || "not in the tree this window") : ""}</span><br>` +
           `${sizeM.label}: ${fmt(sizeKey, r.sz)}<br>${colorM.label}: ${colorKey === "pe" && r.peV != null
             ? r.peV.toFixed(1) + "x · " + (2 ** r.cl).toFixed(2) + "× sector"   // the SERVER's P/E value (the same {v,c} the tile is coloured by) — never px/eps in the client
@@ -6937,7 +6945,7 @@ function render() {
     nodeG.filter(d => (d.x1 - d.x0) > 26 && (d.y1 - d.y0) > 11).append("text")
        .attr("x", 3).attr("y", d => Math.min(12, (d.y1 - d.y0) - 2)).attr("font-size", d => Math.max(7, Math.min(10, (d.x1 - d.x0) / 4)))
        .attr("fill", d => { const v2 = gsAgg(d); return textColor(v2 == null ? "#3a3f47" : color(v2)); })
-       .text(d => d.data.name).style("pointer-events", "none");
+       .text(d => tickerOf(d.data.name)).style("pointer-events", "none");
   }
   if (slide) { leaf.select("rect").filter(d => !!prevPos.get("t:" + d.data.row.s.t)).transition().duration(350).attr("width", d => Math.max(0, d.x1 - d.x0)).attr("height", d => Math.max(0, d.y1 - d.y0)); }
   if (_follow && mT) {                             // FOLLOW: carried forward through the served match, then outlined
@@ -6956,8 +6964,8 @@ function render() {
       _follow.name = hit.data.name;
       svg.append("rect").attr("class", "followbox").attr("x", hit.x0).attr("y", hit.y0).attr("width", Math.max(0, hit.x1 - hit.x0)).attr("height", Math.max(0, hit.y1 - hit.y0))
          .attr("fill", "none").attr("stroke", "#ffd166").attr("stroke-width", 2.5).attr("pointer-events", "none");
-      if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + hit.data.name + "'s cluster" + how + " (shift+click its header to stop)"; }
-    } else if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + _follow.name + ": LOST this frame (last seen " + (dates[_follow.wb] || "?") + (mT.wb !== _follow.wb && mT.tree.prevWb !== _follow.wb ? "; this frame was not matched against that one - step back to it and forward again" : "; no node continues it or absorbed it") + ")"; }
+      if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + tickerOf(hit.data.name) + "'s cluster" + how + " (shift+click its header to stop)"; }
+    } else if (!$("status")._jobPoll) { $("status").textContent += " \u00b7 following " + tickerOf(_follow.name) + ": LOST this frame (last seen " + (dates[_follow.wb] || "?") + (mT.wb !== _follow.wb && mT.tree.prevWb !== _follow.wb ? "; this frame was not matched against that one - step back to it and forward again" : "; no node continues it or absorbed it") + ")"; }
   }
   if (_bandMark) {                                 // the bands readout's EXTREME cohorts, faintly ON the map: top 20% = a light veil + solid hairline, bottom 20% = a dark veil + dashed hairline (the three interior bands stay unmarked — five veil shades would bury the color metric). Opacities stay whisper-quiet so the color METRIC's reading barely shifts; membership comes from the readout's own sort (one source). pointer-events none: the fill rect keeps the tooltip and click
     leaf.filter(d => _bandMark.top.has(d.data.row.s.t)).append("rect")
@@ -6989,7 +6997,7 @@ function render() {
   const vfs = d => smallOf(d) ? gvfsOf(d) : Math.max(9, fs(d) * 0.82);   // value line, a touch smaller
   const name = labeled.append("text")
      .attr("fill", d => textColor(tileFill(d.data.row.cl)))
-     .text(d => d.data.row.s.t)
+     .text(d => tickerOf(d.data.row.s.t))
      .attr("x", d => smallOf(d) ? cwOf(d) / 2 : 4)
      .attr("text-anchor", d => smallOf(d) ? "middle" : null)
      .attr("font-size", d => fs(d))
@@ -7100,7 +7108,7 @@ function render() {
     stockLegs = _btHeldLegs.legs; stockAdds = _btHeldLegs.adds;
   }
   const orphanStack = !showStock && !sectorsMode && $("secStack") && $("secStack").style.display !== "none";   // sectors toggled OFF with nothing selected: no owner would draw the pane and the DEAD sector stack would stay on screen — fall through to a real SPY chart (the stuck-pane bug)
-  if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || "SPY", i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || "SPY", i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
+  if (dockPresent.chart && (showStock || sectorsMode || orphanStack) && $("stockBody").clientWidth > 0) { _lastStockArgs = { t: stockT || held("SPY"), i, a, b: bEnd, legs: stockLegs, adds: stockAdds }; drawStock(stockT || held("SPY"), i, a, bEnd, stockLegs, stockAdds); }   // sectors mode draws with no selected stock (the "SPY" arg is a placeholder — the sector branch ignores it)
   queueSave();
 }
 
@@ -7219,8 +7227,8 @@ function renderWatchlist() {
   const seen = new Set(), items = [];
   for (const t of _permWatch) { if (!seen.has(t)) { seen.add(t); const inst = INSTR[t]; items.push({ t, tip: (inst ? (inst.name || t) : t + " — data loads on click") + (inst && inst.extra ? " — not in the S&P 500" : ""), saved: true }); } }   // the saved watchlist (watchlist.txt): rendered even if the name isn't in the dataset yet (added since the last rebuild) — clicking fetches it
   for (const s of extras) { if (!seen.has(s.t) && s.session) { seen.add(s.t); items.push({ t: s.t, tip: (s.name || s.t) + " — SESSION ONLY, NOT SAVED: click the chart's ☆ to keep it", saved: false }); } }   // session-fetched chips only (s.session) — a baked extra REMOVED from the watchlist must not sneak in as a dashed chip
-  items.sort((a, b) => a.t.localeCompare(b.t));   // alphabetical
-  $("watchlist").innerHTML = items.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${s.t}</span>`).join("");
+  items.sort((a, b) => tickerOf(a.t).localeCompare(tickerOf(b.t)));   // alphabetical, by the tickers shown
+  $("watchlist").innerHTML = items.map(s => `<span class="wchip${s.saved ? "" : " wchip-tmp"}" data-tk="${s.t}" title="${s.tip}">${tickerOf(s.t)}</span>`).join("");
 }
 $("watchlist").addEventListener("click", e => {
   const c = e.target.closest(".wchip");
@@ -7361,19 +7369,20 @@ function fetchTicker(q) {                          // any-name search: the name'
   const chartIt = chartMayOpen();                   // THE PICK LAW (pickName): while the treemap / clustering pane is showing and the Chart dock is closed, a fetched name is loaded and pointed at, never charted
   if (chartIt) { exitSectors(); selectedTicker = q; _stockKey = ""; render(); }   // immediately: chart pane shows the fetching placeholder (no more silent nothing)
   $("status").textContent = q + ": loading from the dataset…";
-  fetch("/members?names=" + encodeURIComponent(q))
+  fetch("/members?find=" + encodeURIComponent(q))   // THE ONE READING OF A NAME (2026-10-08, dataset_query.resolve): an id as itself; a ticker - a broker's symbol, an events row's - the security holding it (exactly, else its upper case), else its last carrier
     .then(r => r.json())
     .then(d => {
       if (d && d.error) { throw new Error(d.error); }
-      const rec = (d.members || []).find(m => m.t === q);
-      if (!rec) { _fetchErr = q + ": not in the dataset (add it to watchlist.txt to be fetched on the next refresh)"; $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
+      const rec = (d.members || [])[0];
+      if (!rec) { _fetchErr = q + ": not in the dataset"; $("status").textContent = _fetchErr; if (_fetchWant === q) { render(); } return; }
       rec.extra = true;
-      INSTR[q] = rec;
+      if (!INSTR[rec.t]) { INSTR[rec.t] = rec; }
+      if (_fetchWant === q && rec.t !== q) { _fetchWant = rec.t; if (selectedTicker === q) { selectedTicker = rec.t; } q = rec.t; }   // the name handed over was a ticker: from here on the security is its id
       if (!extras.some(s => s.t === q)) { rec.session = true; extras.push(rec); renderWatchlist(); }   // session-flagged: renders as a DASHED unsaved chip (unless it's in _permWatch — then the saved chip wins)
       if (_fetchWant === q) {                       // apply ONLY if the user hasn't clicked another stock while this was in flight — a stale fetch must never steal the chart
         _fetchWant = null;
         if (chartIt) { selectedTicker = q; _stockKey = ""; render(); }   // keep the current window/period — the searched stock shows the same dates
-        $("status").textContent = q + " loaded (session only — add to watchlist.txt to keep)" + (chartIt ? "" : " · chart NOT opened — the " + _viewShowing() + " is showing (open Chart to chart it)");
+        $("status").textContent = tickerOf(q) + " loaded (session only — add to watchlist.txt to keep)" + (chartIt ? "" : " · chart NOT opened — the " + _viewShowing() + " is showing (open Chart to chart it)");
         if (!chartIt) { pointAt(q); }
       }
     })
@@ -7426,7 +7435,7 @@ function followToggle(d) {                         // shift+click on a header: f
   _stockKey = ""; render();
 }
 function pulseBox(q) {
-  const hdr = svg.selectAll("text.sector-label, text.sub-label").filter(d => !!(d && d.data && d.data.nd && String(d.data.name) === q));
+  const hdr = svg.selectAll("text.sector-label, text.sub-label").filter(d => !!(d && d.data && d.data.nd && String(d.data.name) === q));   // q: the security searched (its id); a cluster is named by its leader's id
   if (hdr.empty()) { return false; }
   const d = hdr.datum();
   const box = svg.append("rect").attr("class", "pulsebox").attr("x", d.x0).attr("y", d.y0).attr("width", Math.max(0, d.x1 - d.x0)).attr("height", Math.max(0, d.y1 - d.y0))
@@ -7437,7 +7446,7 @@ function pulseBox(q) {
     box.attr("stroke-opacity", 1).transition().duration(320).attr("stroke-opacity", 0).on("end", () => setTimeout(pulse, 60));
   })();
   setTimeout(() => box.remove(), 2500);            // a hidden tab freezes transitions: the outline never outlives its pulse either way
-  if (!$("status")._jobPoll) { $("status").textContent += " · the cluster named " + q + " flashes too (" + ((d.data.nd.atoms || []).length) + " of its own atoms" + (d.data.own ? "" : ", " + _cmwCnt(d.data.nd) + " in its branch") + ")"; }
+  if (!$("status")._jobPoll) { $("status").textContent += " · the cluster named " + tickerOf(q) + " flashes too (" + ((d.data.nd.atoms || []).length) + " of its own atoms" + (d.data.own ? "" : ", " + _cmwCnt(d.data.nd) + " in its branch") + ")"; }
   return true;
 }
 function pointAt(q) {
@@ -7454,7 +7463,7 @@ function mapTileOf(q) {
 function pulseTile(q) {
   const { sel: m2, mass } = mapTileOf(q);
   if (m2.empty()) { return; }
-  if (mass && !$("status")._jobPoll) { $("status").textContent += " · " + q + " sits inside " + mass + ", collapsed at this pane size — its mass flickers (widen the pane and the name opens)"; }   // said, never silent: the pulse lands on a box that does not wear the name
+  if (mass && !$("status")._jobPoll) { $("status").textContent += " · " + tickerOf(q) + " sits inside " + mass + ", collapsed at this pane size — its mass flickers (widen the pane and the name opens)"; }   // said, never silent: the pulse lands on a box that does not wear the name
   m2.raise();
   const rect = m2.select("rect");
   let n = 0;
@@ -7498,13 +7507,17 @@ async function boot() {
     return null;
   };
   _bf("/predict?meta=1").then(m => { _predMeta = m; try { _predShow(); } catch (e) {} });   // the net's ledgers on this machine (none -> the prediction controls stay unconjured)
-  const [uni, bench, dd, subs, stratMeta] = await Promise.all([
+  const [uni, held0, dd, subs, stratMeta] = await Promise.all([
     _bf("/members?set=sp500"),                                     // S&P universe (PIT: everyone in on at least one day) + the date axis — metadata only
-    fetch("/members?names=SPY,RSP").then(r => r.json()).catch(() => ({ members: [] })),   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
+    _bf("/members?held=" + ["SPY", "QQQ", "RSP", ...SECTOR_ETFS.map(x => x[0])].join(",")),   // the tickers THIS PAGE names (benchmarks, sector panes) -> the ids of the securities holding them today
     fetch("/drawdowns").then(r => r.json()).catch(() => ({ drawdowns: [] })),   // SPY drawdown bands (server-computed)
     fetch("subsectors.json?v=" + Date.now()).then(r => r.json()).catch(() => ({ groups: {} })),
     fetch("/strategies").then(r => r.json()).catch(() => ({})),   // the strategy registry's labels / flags / warm-ups (viz/engine.py metadata) — the browser defines none
   ]);
+  HELD = (held0 && held0.held) || {};
+  for (const bp of BENCH_PANES) { bp.tk = held(bp.name); }
+  for (const o of $("indOn").options) { if (o.value) { o.value = held(o.textContent) || ""; } }   // "on QQQ / SPY": the security holding the ticker
+  const bench = await fetch("/members?names=" + ["SPY", "RSP", "QQQ"].map(held).filter(Boolean).map(encodeURIComponent).join(",")).then(r => r.json()).catch(() => ({ members: [] }));   // benchmarks: chartable / searchable records (their candles come from /candles like any name); never treemap boxes
   SUBSECTORS = subs.groups || {}; SUBSEC_OF = {}; for (const g in SUBSECTORS) { for (const t of SUBSECTORS[g]) { SUBSEC_OF[t] = g; } }
   STRATEGIES = Object.assign({ none: { label: "(none)" } }, (stratMeta && !stratMeta.error) ? stratMeta : {});   // one registry, the server's
   populateStrategySelect();

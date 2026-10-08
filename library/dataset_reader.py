@@ -43,7 +43,7 @@ def load(kind="sp500", floor=dq.FLOOR):
         if r is not None:
             r = dict(r, extra=True)
             extras.append(r)
-    spy = engine.raw_rec("SPY")
+    spy = engine.raw_rec(dq.holder_of("SPY"))
     return {"dates": list(u["dates"]), "stocks": stocks, "extras": extras, "watch": watch,
             "spy": spy["px"] if spy else [None] * len(u["dates"]),
             "spyO": spy["o"] if spy else [None] * len(u["dates"]),

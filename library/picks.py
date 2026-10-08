@@ -29,14 +29,18 @@ def _bars_upto(ticker, t):
     return [b for b in _c.candles(ticker, "1D", end=t, forming=False) if b.get("date") <= t]
 
 
-def names_of(spec, t, members_of=None, bars_of=None):
-    """The list as of exchange date t: the members on t ranked by beta (window sessions vs SPY, bars up to t), the top N."""
+def names_of(spec, t, members_of=None, bars_of=None, bench=None):
+    """The list as of exchange date t: the members on t ranked by beta (window sessions vs SPY - `bench`, the security holding SPY
+    today - bars up to t), the top N."""
     if spec.get("rule") != "beta":
         raise ValueError("list rule %r: the provider knows beta" % spec.get("rule"))
     top, window = int(spec["top"]), int(spec.get("window", 252))
     members_of = members_of or _members_asof
     bars_of = bars_of or _bars_upto
-    spy = bars_of("SPY", t)
+    if bench is None:
+        import dataset_query as dq
+        bench = dq.holder_of("SPY")
+    spy = bars_of(bench, t)
     spyc = {b["date"]: b["c"] for b in spy}
     scored = []
     for tk in members_of(spec.get("universe", "sp500"), t):
@@ -78,13 +82,13 @@ def _selftest():
     def members(universe, t):
         return ["A", "B", "C", "D", "E"]
     t = days[300]
-    got = names_of({"rule": "beta", "universe": "sp500", "top": 2, "window": 252}, t, members_of=members, bars_of=bars)
+    got = names_of({"rule": "beta", "universe": "sp500", "top": 2, "window": 252}, t, members_of=members, bars_of=bars, bench="SPY")
     chk("the top 2 by beta 252 vs SPY: the 2x name, then the 1x name (the 0.5x and the inverse rank below; the name without a bar on t is out)", got == ["A", "B"], got)
-    got3 = names_of({"rule": "beta", "universe": "sp500", "top": 4, "window": 252}, t, members_of=members, bars_of=bars)
+    got3 = names_of({"rule": "beta", "universe": "sp500", "top": 4, "window": 252}, t, members_of=members, bars_of=bars, bench="SPY")
     chk("the order is by beta, highest first", got3 == ["A", "B", "C", "D"], got3)
     chk("walk-forward by construction: every bar request carried the pick date as its boundary", all(tt == t for _, tt in asked) and len(asked) >= 6)
     try:
-        names_of({"rule": "size", "top": 2}, t, members_of=members, bars_of=bars); chk("an unknown list rule is refused", False)
+        names_of({"rule": "size", "top": 2}, t, members_of=members, bars_of=bars, bench="SPY"); chk("an unknown list rule is refused", False)
     except ValueError:
         chk("an unknown list rule is refused", True)
     print("RESULT:", "ALL PASS" if ok else "FAILURES")

@@ -193,12 +193,16 @@ def sync(tickers, fetch, calendar, root=None, progress=None, now=None):
 ID_EPOCH = "2018-01-02"                            # THE PERMANENT ID'S ANCHOR (2026-10-08): fixed forever - the first session of the data when the ids were defined; a history fetched further back never moves it
 
 
+_WHEN = re.compile(r"\bwhen[\s\-]+(issued|distributed|i)\b", re.I)
+
+
 def when_issued(ticker, facts):
     """A WHEN-ISSUED LINE (2026-10-08: a separate market - contracts for shares not yet issued, at their own prices - so its
     own security, never joined with the shares it promises, before them or beside them): Polygon marks it two ways, both its own
-    facts - the name says so ("Five Star Senior Living Inc. Common Stock When Issued": the Nasdaq lines FVEVV, AIMCV, ANGIV) or the
-    symbol ends in Polygon's when-issued suffix, a lowercase w (the NYSE lines GEVw, ATUSw, SOLVw; a right when issued, AVKrw)."""
-    return ticker.endswith("w") or "when issued" in ((facts or {}).get("name") or "").lower()
+    facts - the name says so (the Nasdaq lines: "... Common Stock When Issued" FVEVV, "... When-Issued" CEGVV, "... When Distributed"
+    XBITV, a name cut at "... When I" FTAIV - never Ameriprise's "... Inc Wi", its own shares) or the symbol ends in Polygon's
+    when-issued suffix, a lowercase w (the NYSE lines GEVw, ATUSw, SOLVw; a right when issued, AVKrw)."""
+    return ticker.endswith("w") or bool(_WHEN.search((facts or {}).get("name") or ""))
 
 
 def permanent_id(pieces):
@@ -220,7 +224,7 @@ def unique_ids(recs):
     seen = {}
     for r in recs:
         if r["id"] in seen:
-            raise ValueError("two securities share the permanent id %s: %s and %s" % (r["id"], seen[r["id"]]["t"], r["t"]))
+            raise ValueError("two securities share the permanent id %s: %s and %s" % (r["id"], [pc["ticker"] for pc in seen[r["id"]]["pieces"]], [pc["ticker"] for pc in r["pieces"]]))
         seen[r["id"]] = r
 
 
@@ -270,14 +274,15 @@ def pieces(ticker, days, bounds, ratio_of, fixes):
 
 
 def records(tickers, ratio_of=None, fixes=None):
-    """{ticker: (days, segments, boundaries)} -> the RECORDS [{"t": the record's name, "id": its permanent id, "pieces": [...],
-    "facts": the ledger's answer}], one per security: pieces cut by `pieces`, then JOINED ACROSS TICKERS where they are the same
+    """{ticker: (days, segments, boundaries)} -> the RECORDS [{"id": its permanent id - the record's one name, "holder": it carries its
+    last ticker today, "pieces": [...], "facts": the ledger's answer}], one per security: pieces cut by `pieces`, then JOINED ACROSS TICKERS where they are the same
     security id and do not overlap in time (AAXN's history is Axon's; FB's is Meta's) - A RENAME CONTINUES THE LINE THAT TRADED UNTIL
     IT (2026-10-08, after AlerisLife was found glued onto Five Star's three-day when-issued line instead of Five Star): of the records
     holding the id and ended under another label before the piece, the latest-ending; two ending together is undecided - no join; a
-    when-issued line (when_issued) is never joined, either way. THE NAME: the record that carries a ticker last keeps the plain ticker
-    (what you type finds the living company); an earlier security that ended under the same letters is `T~YEAR` of its last session.
-    THE PERMANENT ID: permanent_id, unique_ids."""
+    when-issued line (when_issued) is never joined, either way. THE HOLDER (2026-10-08): the record that carried its last ticker last,
+    by any piece any record holds - what that ticker names today (Polygon's reference facts, the S&P list, IBKR's symbol); a record
+    whose last ticker another security took later is not (Bed Bath & Beyond's BBBY, Beyond's until it became NXH). THE NAME: the
+    permanent id (permanent_id, unique_ids) - nothing else names a record."""
     fixes = fixes if fixes is not None else {}
     ratio_of = ratio_of or (lambda t, a, b: None)
     allp = []
@@ -309,23 +314,13 @@ def records(tickers, ratio_of=None, fixes=None):
                 if not any(x is host for x in held):
                     held.append(host)
     last_of = {}
-    for r in recs:                                                # THE RECORD THAT CARRIED A TICKER LAST keeps it plain - by every piece it holds, not its final one alone (2026-10-08: once Five Star's FVE joined AlerisLife, its 2018-2019 stretch was the latest record ENDING in FVE and took the plain name - and today's reference facts - though Five Star carried FVE until 2022)
+    for r in recs:                                                # THE RECORD THAT CARRIED A TICKER LAST holds it - by every piece it holds, not its final one alone (2026-10-08: once Five Star's FVE joined AlerisLife, its 2018-2019 stretch was the latest record ENDING in FVE and took the plain name - and today's reference facts - though Five Star carried FVE until 2022)
         for pc in r["pieces"]:
             t = pc["ticker"]
             if t not in last_of or pc["to"] > last_of[t][0]:
                 last_of[t] = (pc["to"], r)
-    used = set()
-    for r in sorted(recs, key=lambda r: r["pieces"][-1]["to"]):
-        t = r["pieces"][-1]["ticker"]
-        if last_of[t][1] is r:
-            r["t"] = t
-        else:
-            base = "%s~%s" % (t, r["pieces"][-1]["to"][:4]); name = base; k = 0
-            while name in used:
-                k += 1; name = base + "abcdefghijklmnopqrstuvwxyz"[k - 1]
-            r["t"] = name
-        used.add(r["t"])
     for r in recs:
+        r["holder"] = last_of[r["pieces"][-1]["ticker"]][1] is r
         r["id"] = permanent_id(r["pieces"])
     unique_ids(recs)
     return recs
@@ -561,33 +556,32 @@ def _selftest():
     ratio = {"BK": 1.02, "WL": 34.0, "TR": 13.0}
     fixes = {("TR", days[500]): {"ticker": "TR", "first": days[500], "action": "join", "factor": 13, "source": "rig"}}
     rs = records(led, ratio_of=lambda t, a, b: ratio.get(t), fixes=fixes)
-    shape = {r["t"]: [(pc["ticker"], pc["from"], pc["to"]) for pc in r["pieces"]] for r in rs}
-    chk("ledger -> records: a reused label is two records, the living one keeps the plain ticker and the ended one is T~YEAR",
-        shape.get("GP") == [("GP", days[200], days[-1])] and shape.get("GP~2020") == [("GP", days[0], days[99])], {k: v for k, v in shape.items() if k.startswith("GP")})
-    chk("a rename is JOINED by the security id: AX0's history and AA's later history are one record named AA; the company that carried AA before is AA~YEAR",
-        shape.get("AA") == [("AX0", days[0], days[299]), ("AA", days[300], days[-1])] and shape.get("AA~2020") == [("AA", days[0], days[149])] and "AX0" not in shape, {k: v for k, v in shape.items() if k.startswith("A")})
+    shape = {r["id"]: [(pc["ticker"], pc["from"], pc["to"]) for pc in r["pieces"]] for r in rs}
+    holds = {r["id"]: r["holder"] for r in rs}
+    chk("ledger -> records: a reused label is two securities under two ids - the new Gulf holds GP, the old one does not",
+        shape.get("GP@" + days[200]) == [("GP", days[200], days[-1])] and shape.get("GP@" + days[0]) == [("GP", days[0], days[99])]
+        and holds["GP@" + days[200]] and not holds["GP@" + days[0]], {k: v for k, v in shape.items() if k.startswith("GP")})
+    chk("a rename is JOINED by the security id: AX0's history and AA's later history are one security, named by its FIRST ticker; the company that carried AA before is another, not AA's holder",
+        shape.get("AX0@" + days[0]) == [("AX0", days[0], days[299]), ("AA", days[300], days[-1])] and shape.get("AA@" + days[0]) == [("AA", days[0], days[149])]
+        and holds["AX0@" + days[0]] and not holds["AA@" + days[0]], {k: v for k, v in shape.items() if k.startswith("A")})
     chk("one company, a new id, the price continuous: a reorganisation - ONE record; the same with the price x34: two records; the same with a CONFIRMED 1-for-13 reverse split: one record (its factor is applied with the feed's, by assign_splits)",
-        shape.get("BK") == [("BK", days[0], days[-1])] and shape.get("WL") == [("WL", days[500], days[-1])] and "WL~2021" in shape
-        and shape.get("TR") == [("TR", days[0], days[-1])], shape)   # the factor itself is applied with the feed's facts (assign_splits); here the correction only says "not a cut"
-    ids = {r["t"]: r["id"] for r in rs}
-    chk("THE PERMANENT ID: the ticker on the record's first session @ that session - the reused label's two securities two ids, the renamed one its FIRST ticker's",
-        ids.get("GP~2020") == "GP@" + days[0] and ids.get("GP") == "GP@" + days[200] and ids.get("AA") == "AX0@" + days[0] and ids.get("AA~2020") == "AA@" + days[0]
-        and len(set(ids.values())) == len(rs), ids)
+        shape.get("BK@" + days[0]) == [("BK", days[0], days[-1])] and shape.get("WL@" + days[500]) == [("WL", days[500], days[-1])] and "WL@" + days[0] in shape
+        and shape.get("TR@" + days[0]) == [("TR", days[0], days[-1])], shape)   # the factor itself is applied with the feed's facts (assign_splits); here the correction only says "not a cut"
     chk("the id's anchor is fixed: a piece from before it is named on the anchor's session; a record that ended before it on its own first session",
         permanent_id([{"ticker": "OLD", "from": "2016-03-01", "to": "2019-05-01"}]) == "OLD@" + ID_EPOCH
         and permanent_id([{"ticker": "GONE", "from": "2015-01-05", "to": "2016-02-01"}, {"ticker": "NEW", "from": "2016-02-02", "to": "2017-01-01"}]) == "GONE@2015-01-05")
     try:
-        unique_ids([{"t": "A", "id": "X@2020-01-01"}, {"t": "B", "id": "X@2020-01-01"}])
+        unique_ids([{"id": "X@2020-01-01", "pieces": [{"ticker": "AQ"}]}, {"id": "X@2020-01-01", "pieces": [{"ticker": "BQ"}]}])
         chk("two securities under one id stop the build", False)
     except ValueError as e:
-        chk("two securities under one id stop the build, naming both", "A" in str(e) and "B" in str(e), e)
+        chk("two securities under one id stop the build, naming both", "AQ" in str(e) and "BQ" in str(e), e)
     # WHEN-ISSUED LINES AND THE RENAME'S HOST (2026-10-08), by construction:
     #   FV: Five (F-F) until day 600; FVVV its when-issued line (same id, "... When Issued") days 300..305; AL: F-F from day 601   -> AL joins FV, FVVV alone
     #   GVw: a spin-off's when-issued line (F-G, Polygon's w) days 100..105; GV (F-G) from day 106                                  -> two records
     #   P1, P2: two lines of one id both ending on day 700; PN (same id) from day 701                                               -> undecided: PN alone
     F = {"figi": "F-F", "cik": "60", "name": "Five Star"}; FW = dict(F, name="Five Star Common Stock When Issued"); G = {"figi": "F-G", "cik": "70", "name": "Vernova"}
     P = {"figi": "F-P", "cik": "80", "name": "Pair"}
-    #   XX: Q1 until day 99, another company Q2 from day 100 until 400; Q2 renamed YY from day 401                                -> XX~2020 (Q1), YY (Q2's XX + YY)
+    #   XX: Q1 until day 99, another company Q2 from day 100 until 400; Q2 renamed YY from day 401                                -> Q1 (XX, not its holder), Q2 (XX + YY)
     Q1 = {"figi": "F-Q1", "cik": "90", "name": "Quill"}; Q2 = {"figi": "F-Q2", "cik": "91", "name": "Quest"}
     hist2 = {"FV": [(days[0], F)], "FVVV": [(days[0], FW)], "AL": [(days[0], F)], "GVw": [(days[0], G)], "GV": [(days[0], G)], "P1": [(days[0], P)], "P2": [(days[0], P)], "PN": [(days[0], P)],
              "XX": [(days[0], Q1), (days[100], Q2)], "YY": [(days[0], Q2)]}
@@ -599,17 +593,22 @@ def _selftest():
         sg, bd = segments(dd, lambda d, t_=t_, memo=memo: memo.setdefault(d, answer(f2.identity(t_, d))))
         led2[t_] = (dd, sg, bd)
     rs2 = records(led2)
-    shape2 = {r["t"]: [pc["ticker"] for pc in r["pieces"]] for r in rs2}
+    shape2 = {r["id"]: [pc["ticker"] for pc in r["pieces"]] for r in rs2}
+    holds2 = {r["id"]: r["holder"] for r in rs2}
     chk("a rename continues the line that traded until it: AL joins FV, never the when-issued line that ended earlier under the same id",
-        shape2.get("AL") == ["FV", "AL"] and shape2.get("FVVV") == ["FVVV"], shape2)
+        shape2.get("FV@" + days[0]) == ["FV", "AL"] and shape2.get("FVVV@" + days[300]) == ["FVVV"], shape2)
     chk("a when-issued line is its own security: the spin-off's GVw is not GV's beginning (Polygon's w), FVVV is not Five's (its name)",
-        shape2.get("GVw") == ["GVw"] and shape2.get("GV") == ["GV"] and when_issued("GVw", {}) and when_issued("FVVV", FW) and not when_issued("GV", G), shape2)
-    chk("two lines of one id ending on the same day: which one continues is not a fact - no join", shape2.get("PN") == ["PN"], shape2)
-    chk("the record that carried a ticker last keeps it plain, by any piece it holds: Quest carried XX until day 400 (then renamed YY), so Quill's earlier XX is XX~2020, never the plain XX",
-        shape2.get("YY") == ["XX", "YY"] and shape2.get("XX~2020") == ["XX"] and "XX" not in shape2, shape2)
-    chk("every priced session of every label lands in exactly one record, and the names are unique",
+        shape2.get("GVw@" + days[100]) == ["GVw"] and shape2.get("GV@" + days[106]) == ["GV"] and when_issued("GVw", {}) and when_issued("FVVV", FW) and not when_issued("GV", G), shape2)
+    chk("Polygon's spellings of a when-issued line: When Issued, When-Issued, When issued, When Distributed, a name cut at When I - and Ameriprise's 'Inc Wi' is its own shares",
+        all(when_issued("XV", {"name": n}) for n in ("Constellation Energy Corporation Common Stock When-Issued", "Five Star Common Stock When Issued", "Acme When issued",
+                                                    "XBiotech Inc. Common Stock When Distributed", "Fortress Class A Common Stock Ex-Distribution When I"))
+        and not when_issued("AMP", {"name": "Ameriprise Financial Inc Wi"}) and not when_issued("WHEN", {"name": "When Corp"}))
+    chk("two lines of one id ending on the same day: which one continues is not a fact - no join", shape2.get("PN@" + days[701]) == ["PN"], shape2)
+    chk("the holder of a ticker is the record that carried it last, by any piece it holds: Quest carried XX until day 400 (then renamed YY), so Quill, which carried XX before, does not hold it",
+        shape2.get("XX@" + days[100]) == ["XX", "YY"] and holds2["XX@" + days[100]] and shape2.get("XX@" + days[0]) == ["XX"] and not holds2["XX@" + days[0]], (shape2, holds2))
+    chk("every priced session of every label lands in exactly one record, and the ids are unique",
         sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], lambda t, a, b: ratio.get(t), fixes)])
-        and len({r["t"] for r in rs}) == len(rs), [r["t"] for r in rs])
+        and len({r["id"] for r in rs}) == len(rs), [r["id"] for r in rs])
     # SPLITS BY IDENTITY on a RAW store, by construction: five records, the feed keyed by label
     jr = [{"pieces": [{"ticker": "NX", "from": "2021-01-04", "to": "2022-03-01"}, {"ticker": "LG", "from": "2022-03-02", "to": "2025-05-30"}]},        # 0: renamed NX -> LG, delisted 2025-05, a 1-for-750 after it left
           {"pieces": [{"ticker": "ETH", "from": "2018-01-02", "to": "2021-08-13"}, {"ticker": "ETD", "from": "2021-08-16", "to": "2026-01-02"}]},      # 1: Ethan Allen, ETH then ETD

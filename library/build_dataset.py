@@ -175,15 +175,15 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
     rej = idn.assign_splits.rejected
     if rej:
         log(f"  {len(rej)} split record(s) the raw prices contradict, NOT applied (first: " + ", ".join(f"{t} {d} x{1 / f:.3g} vs a move of x{r:.3g}" for t, d, f, r in rej[:5]) + ")")
-    log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if '~' in r['t'])} ended under a label that lives on, "
+    log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if not r['holder'])} no longer holding their ticker, "
         f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records if r['splits'])} with splits) in {time.time() - t0:.0f}s")
 
     blob = bytearray()
     out = []
     missing_ref = 0                                                            # names without a Polygon reference record (their name/type/shares/sic are null)
     t0 = time.time()
-    for n, R in enumerate(sorted(records, key=lambda r: r["t"])):
-        t = R["t"]; label = R["pieces"][-1]["ticker"]; living = t == label     # the record that carries its label LAST keeps the plain ticker; an ended security is T~YEAR
+    for n, R in enumerate(sorted(records, key=lambda r: r["id"])):
+        t = R["id"]; label = R["pieces"][-1]["ticker"]; holder = R["holder"]   # THE RECORD'S KEY IS ITS PERMANENT ID (2026-10-08); the ticker it carries last is its label, and the facts keyed by that ticker are its own only while it HOLDS it
         rows = record_rows(R, cube, have, di, D)
         px = rows[:, PX]
         nz = np.flatnonzero(px != NULL)
@@ -205,11 +205,11 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
         #                                  are their own kind, not a sector
         #   market cap                  <- NOT stored: shares × close is computed per day, everywhere
         # A missing ref record is a real unknown: every field null, and it is COUNTED (missing_ref), never defaulted.
-        #   AN ENDED SECURITY (T~YEAR)  <- the identity ledger's own as-of answer: the reference store knows only who carries the
-        #                                  label TODAY (L3 Technologies must not wear JX Luxventure's name, sector and share
-        #                                  count); its eps / earnings are keyed by the label and are the living company's: null
-        if living:
-            rf = fact_file(REF, t)
+        #   A SECURITY THAT NO LONGER  <- the identity ledger's own as-of answer: the reference store knows only who carries the
+        #   HOLDS ITS TICKER              ticker TODAY (L3 Technologies must not wear JX Luxventure's name, sector and share
+        #                                  count); its eps / earnings are keyed by the ticker and are the holder's: null
+        if holder:
+            rf = fact_file(REF, label)
             ref = fileio.read_json(rf) if rf.exists() else None
             if ref is None:
                 missing_ref += 1
@@ -218,14 +218,14 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
             idf = R.get("facts") or {}
             ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
         shares = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
-        rec = {"t": t, "id": R["id"], "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
-               "gics": str(meta.at[t, "GICS Sector"]) if (living and t in sp_now) else None,
-               "kind": "commodity" if (living and t in comm) else "stock",
+        rec = {"t": t, "holder": holder, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
+               "gics": str(meta.at[label, "GICS Sector"]) if (holder and label in sp_now) else None,
+               "kind": "commodity" if (holder and label in comm) else "stock",
                "shares": float(shares) if shares else None,                  # COMPANY-LEVEL, derived by dataset_meta.company_shares from the two stored counts
                "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None,
                "label": label, "labels": [[pc["ticker"], pc["from"], pc["to"]] for pc in R["pieces"]], "sec": (R.get("facts") or {}).get("figi"),
                "splits": [[first, float(factor)] for first, factor in R["splits"] if factor != 1.0],   # THE SECURITY'S SPLITS (2026-10-02), each once (identity.assign_splits): every bar dated before `first` x factor (volume / factor) - applied on every read, by dataset_query.series to the days and candles.adjusted to the minutes   # the label it carries last, the labels it carried and when, the security's id
-               "eps": dm._eps_ttm(t) if living else None, "earn": dm._earn_pos(t, dates) if living else [], "first": first, "last": last, "off": {}}
+               "eps": dm._eps_ttm(label) if holder else None, "earn": dm._earn_pos(label, dates) if holder else [], "first": first, "last": last, "off": {}}
         win = np.ascontiguousarray(rows[first:last + 1])
         for k, fld in enumerate(FIELDS):
             rec["off"][fld] = [len(blob), last - first + 1]
@@ -278,17 +278,17 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
     recs = man["members"]
     meta = spu.members_frame().copy(); meta["sym"] = meta["Symbol"].str.replace(".", "-", regex=False); meta = meta.set_index("sym")
     rng = random.Random(7)
-    picks = rng.sample(recs, min(sample, len(recs))) + [r for r in recs if r["t"] in ("AAPL", "SPCX", "BRK-B", "GLD")]
+    picks = rng.sample(recs, min(sample, len(recs))) + [r for r in recs if r["holder"] and r["label"] in ("AAPL", "SPCX", "BRK-B", "GLD")]
     fails = []
     for r in picks:
         t = r["t"]
         if "mcap" in r or "sector" in r:
             fails.append(f"{t}: manifest carries a derived field ({'mcap' if 'mcap' in r else 'sector'})")
-        if r["t"] != r["label"]:                                               # an ended security: its facts are the ledger's, and nothing keyed by the label may have leaked in
+        if not r["holder"]:                                                    # a security that no longer holds its ticker: its facts are the ledger's, and nothing keyed by the ticker may have leaked in
             if r.get("eps") is not None or r.get("earn") or r.get("gics") is not None:
-                fails.append(f"{t}: an ended security carries the living label's eps / earnings / gics")
+                fails.append(f"{t}: a security that no longer holds its ticker carries the holder's eps / earnings / gics")
             continue
-        rf = fact_file(REF, t)
+        rf = fact_file(REF, r["label"])
         ref = fileio.read_json(rf) if rf.exists() else {}
         cs = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
         want = {"name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
@@ -296,7 +296,7 @@ def _provenance_selftest(manifest=MANOUT, sample=400):
         for k, v in want.items():
             if r.get(k) != v:
                 fails.append(f"{t}: {k} = {r.get(k)!r}, ref says {v!r}")
-        g = str(meta.at[t, "GICS Sector"]) if t in meta.index else None
+        g = str(meta.at[r["label"], "GICS Sector"]) if r["label"] in meta.index else None
         if r.get("gics") != g:
             fails.append(f"{t}: gics = {r.get('gics')!r}, CSV says {g!r}")
     cov = man.get("coverage") or {}

@@ -528,20 +528,20 @@ def candles(ticker, res="1D", start=None, end=None, eth="0", offex=False, progre
     raise ValueError(f"candles(): unknown res {res!r}")
 
 
-def label_stretches(ticker, start, end, ds=None):
-    """A dataset record + a date range -> [(the label Polygon knows it by, from, to)], in time order: the record's `labels`
-    (build_dataset: the ticker the security carried, and when) clipped to the range. A LIVING record's last label runs on past
-    the dataset's last session (today's forming bars are its own); an ENDED record's does not. A name with no record is its own
-    label over the whole range (nothing says otherwise)."""
+def label_stretches(sid, start, end, ds=None):
+    """A security (its permanent id) + a date range -> [(the ticker Polygon knows it by, from, to)], in time order: the record's
+    `labels` (build_dataset: the ticker the security carried, and when) clipped to the range. The last label of a security that HOLDS
+    its ticker runs on past the dataset's last session (today's forming bars are its own); one whose ticker another took does not.
+    An id the dataset lacks is refused - a ticker is never read in its place (2026-10-08)."""
     ds = ds or dq._load()
-    m = ds["by_t"].get(ticker)
-    if m is None or "labels" not in m:                           # no record, or a dataset built before the ledger was complete (a machine that has pulled this code serves its old dataset for the hour or two the first identity build takes): the name is its own label
-        return [(ticker, start, end)]
+    m = ds["by_t"].get(sid)
+    if m is None:
+        raise LookupError("%s: no such security in the dataset" % sid)
     out = []
-    labels = m["labels"]; living = m["t"] == m["label"]
+    labels = m["labels"]; holds = bool(m.get("holder"))
     for k, (lab, a, b) in enumerate(labels):
         lo = a if k > 0 else None                                # the first label is open to the left
-        hi = None if (living and k == len(labels) - 1) else b    # a living record's last label is open to the right
+        hi = None if (holds and k == len(labels) - 1) else b     # the holder's last label is open to the right
         s_ = start if (lo is None or (start is not None and start > lo)) else lo
         e_ = end if (hi is None or (end is not None and end < hi)) else hi
         if s_ is not None and e_ is not None and s_ > e_:
@@ -551,14 +551,13 @@ def label_stretches(ticker, start, end, ds=None):
 
 
 # ---------------------------------------------------------------- A SECURITY'S MINUTES - the one door (2026-10-02)
-def _split_marks(ticker, ds=None):
+def _split_marks(sid, ds=None):
     """The security's splits as [(the epoch-ms its first session's day begins, factor)] - from its dataset record (build_dataset).
-    A record built before the build recorded splits does not know them: an error, never raw minutes passed off as the security's (a
-    name with no record at all is its own label with no split known, as label_stretches reads it)."""
-    m = (ds or dq._load())["by_t"].get(ticker)
-    if m is not None and "splits" not in m:
-        raise RuntimeError("%s: the dataset predates the security's split facts - its minutes are read once the current builder has rebuilt it" % ticker)
-    return [(XT.et(first, "00:00") * 60000, float(f)) for first, f in ((m or {}).get("splits") or [])]
+    An id the dataset lacks is refused (label_stretches)."""
+    m = (ds or dq._load())["by_t"].get(sid)
+    if m is None:
+        raise LookupError("%s: no such security in the dataset" % sid)
+    return [(XT.et(first, "00:00") * 60000, float(f)) for first, f in (m.get("splits") or [])]
 
 
 FIELDS = ("o", "h", "l", "c", "v", "vw", "n")
@@ -644,10 +643,9 @@ def bars(ticker, size, start, end, rth=True, progress=None):
         parts.append(candle_store.read(size, scope, XT.et(a, "00:00") * 60000, t1))
     cols = _concat(parts)
     if end >= XT.today():
-        lab = (label_stretches(ticker, end, end, ds) or [(ticker, end, end)])[-1][0]
-        m = ds["by_t"].get(ticker)
-        if m is None or "label" not in m or m["t"] == m["label"]:   # a living security's (an ended one has no session under way)
-            tail = _forming(lab, size)
+        now = dq.ticker_now(ds["by_t"][ticker])
+        if now is not None:                                     # the session under way is the holder's: read under the ticker it carries today (one whose ticker another took has none)
+            tail = _forming(now, size)
             if len(tail["t"]):
                 last = cols["t"][-1] if len(cols["t"]) else -1
                 cols = _concat([cols, _take(tail, tail["t"] > last)])
@@ -790,12 +788,13 @@ def _forming_rows(label):
     return rows
 
 
-def today_minutes(ticker):
-    """Today's forming minutes: a LIVING security's, under the label it carries now (an ended one has none)."""
-    m = dq._load()["by_t"].get(ticker)
-    if m is None or "label" not in m:
-        return _forming_rows(ticker)
-    return [] if m["t"] != m["label"] else _forming_rows(m["label"])
+def today_minutes(sid):
+    """Today's forming minutes of a security that holds its ticker, read under that ticker (one whose ticker another took has none)."""
+    m = dq._load()["by_t"].get(sid)
+    if m is None:
+        raise LookupError("%s: no such security in the dataset" % sid)
+    now = dq.ticker_now(m)
+    return [] if now is None else _forming_rows(now)
 
 
 def bucket_ohlc(bars, key_fn, keys=None):
@@ -922,11 +921,11 @@ def _selftest():
         fails.append(name) if not cond else None
         print(("PASS " if cond else "FAIL "), name)
     # LABEL STRETCHES (2026-09-22): a joined record asks each stretch under the label it carried; an ended one stops at its end
-    fake = {"by_t": {"AA": {"t": "AA", "label": "AA", "labels": [["AX0", "2019-01-02", "2021-01-25"], ["AA", "2021-01-26", "2026-09-18"]]},
-                     "GP~2020": {"t": "GP~2020", "label": "GP", "labels": [["GP", "2018-01-02", "2020-11-25"]]}}}
+    fake = {"by_t": {"AA": {"t": "AA", "label": "AA", "holder": True, "labels": [["AX0", "2019-01-02", "2021-01-25"], ["AA", "2021-01-26", "2026-09-18"]]},
+                     "GP~2020": {"t": "GP~2020", "label": "GP", "holder": False, "labels": [["GP", "2018-01-02", "2020-11-25"]]}}}
     chk("label stretches: a range across a rename is asked in two parts, each under its own label", label_stretches("AA", "2021-01-20", "2021-02-01", fake) == [("AX0", "2021-01-20", "2021-01-25"), ("AA", "2021-01-26", "2021-02-01")])
-    chk("label stretches: a living record's last label runs past the dataset's last session (today's bars are its own)", label_stretches("AA", "2026-09-01", "2026-12-31", fake) == [("AA", "2026-09-01", "2026-12-31")])
-    chk("label stretches: an ended record is asked under its old label and never past its end; a range after its end asks nothing", label_stretches("GP~2020", "2020-11-01", "2021-06-01", fake) == [("GP", "2020-11-01", "2020-11-25")] and label_stretches("GP~2020", "2021-01-01", "2021-06-01", fake) == [])
+    chk("label stretches: the last label of a security that holds its ticker runs past the dataset's last session (today's bars are its own)", label_stretches("AA", "2026-09-01", "2026-12-31", fake) == [("AA", "2026-09-01", "2026-12-31")])
+    chk("label stretches: a security whose ticker another took is asked under its old label and never past its end; a range after its end asks nothing", label_stretches("GP~2020", "2020-11-01", "2021-06-01", fake) == [("GP", "2020-11-01", "2020-11-25")] and label_stretches("GP~2020", "2021-01-01", "2021-06-01", fake) == [])
     # DAILY CANDLES FROM THE ONE READ (2026-10-08; 2026-10-02's rule kept): a priced day carries its open, high, low and volume; a day
     # missing one is not a candle - the read fails naming it; a day with no close is no candle; a day with no trades has no VWAP
     import candle_store as _cs0
@@ -938,8 +937,8 @@ def _selftest():
     real_d = (_cs0.read, dq._load, XT.today)
     try:
         _cs0.read = lambda size, scope, t0, t1, arch=None, root=None: rows_cols([r for r in rowsD if t0 <= r["t"] < t1])
-        byD = {"DD": {"t": "DD", "label": "DD", "labels": [["DD", dd[0], dd[2]]], "first": 0, "last": 2, "splits": []},
-               "DS": {"t": "DS", "label": "DS", "labels": [["DS", dd[0], dd[2]]], "first": 0, "last": 2, "splits": [[dd[2], 1e12]]}}
+        byD = {"DD": {"t": "DD", "label": "DD", "holder": True, "labels": [["DD", dd[0], dd[2]]], "first": 0, "last": 2, "splits": []},
+               "DS": {"t": "DS", "label": "DS", "holder": True, "labels": [["DS", dd[0], dd[2]]], "first": 0, "last": 2, "splits": [[dd[2], 1e12]]}}
         dq._load = lambda: {"dates": dd, "by_t": byD, "recs": list(byD.values())}
         XT.today = lambda: "2026-01-02"
         bD = day_rows("DD")
@@ -963,15 +962,19 @@ def _selftest():
         byscope = {"CpN": [{"t": calD.close(dd[0]) * 60000, "o": 27.6, "h": 27.6, "l": 27.3, "c": 27.47, "v": 97125.0, "vw": 27.45, "n": 9}],
                    "CPN": [{"t": calD.close(dd[0]) * 60000, "o": 15.14, "h": 15.16, "l": 15.12, "c": 15.16, "v": 4019486.0, "vw": 15.15, "n": 9}]}
         _cs0.read = lambda size, scope, t0, t1, arch=None, root=None: rows_cols([r for r in byscope.get(scope, []) if t0 <= r["t"] < t1])
-        recsE = [{"t": "CPN", "label": "CPN", "labels": [["CPN", dd[0], dd[0]]], "first": 0, "last": 0, "splits": []},
-                 {"t": "CpN", "label": "CpN", "labels": [["CpN", dd[0], dd[2]]], "first": 0, "last": 2, "splits": []}]
+        recsE = [{"t": "CPN@" + dd[0], "label": "CPN", "holder": True, "labels": [["CPN", dd[0], dd[0]]], "first": 0, "last": 0, "splits": []},
+                 {"t": "CpN@" + dd[0], "label": "CpN", "holder": True, "labels": [["CpN", dd[0], dd[2]]], "first": 0, "last": 2, "splits": []}]
         dq._load = lambda: {"dates": dd, "recs": recsE, "by_t": {m["t"]: m for m in recsE}}
         XT.today = lambda: "2026-01-02"
-        chk("a ticker is exact: CpN reads Citigroup's preferred N and CPN Calpine - never one for the other",
-            [x["c"] for x in day_rows("CpN")] == [27.47] and [x["c"] for x in day_rows("CPN")] == [15.16] and _rec(dq._load(), "CpN")["t"] == "CpN")
+        chk("a security is its permanent id, its ticker exact: CpN@ reads Citigroup's preferred N and CPN@ Calpine - never one for the other",
+            [x["c"] for x in day_rows("CpN@" + dd[0])] == [27.47] and [x["c"] for x in day_rows("CPN@" + dd[0])] == [15.16] and _rec(dq._load(), "CpN@" + dd[0])["label"] == "CpN")
     finally:
         _cs0.read, dq._load, XT.today = real_e
-    chk("label stretches: a name with no record is its own label", label_stretches("ZZZ", "2020-01-01", "2020-02-01", fake) == [("ZZZ", "2020-01-01", "2020-02-01")])
+    try:
+        label_stretches("ZZZ", "2020-01-01", "2020-02-01", fake)
+        chk("label stretches: an id the dataset lacks is refused - a ticker is never read in its place", False)
+    except LookupError:
+        chk("label stretches: an id the dataset lacks is refused - a ticker is never read in its place", True)
     orig_ints, orig_umask = dq._ints, dq.umask
     try:
         def rec(t, first, vals):
@@ -1038,7 +1041,7 @@ def _selftest():
     stored = [{"t": calF.close("2026-08-18") * 60000, "o": 10.0, "h": 11.0, "l": 9.0, "c": 10.5, "v": 1e6, "vw": 10.4, "n": 1},
               {"t": calF.close("2026-08-19") * 60000, "o": 10.5, "h": 12.0, "l": 10.0, "c": 11.5, "v": 2e6, "vw": 11.2, "n": 1}]
     try:
-        recF = {"t": "RIG", "label": "RIG", "labels": [["RIG", "2026-08-18", "2026-08-19"]], "first": 0, "last": 1, "splits": []}
+        recF = {"t": "RIG", "label": "RIG", "holder": True, "labels": [["RIG", "2026-08-18", "2026-08-19"]], "first": 0, "last": 1, "splits": []}
         dq._load = lambda: {"dates": ["2026-08-18", "2026-08-19"], "by_t": {"RIG": recF}, "recs": [recF]}
         _cs1.read = lambda size, scope, t0, t1, arch=None, root=None: rows_cols([r for r in stored if t0 <= r["t"] < t1])
         XT.now = lambda: _dt.datetime(2026, 8, 20, 13, 0, 0, tzinfo=XT.ET)
@@ -1111,7 +1114,7 @@ def _selftest():
     try:
         _cs.read = lambda size, scope, t0, t1, arch=None, root=None: rows_cols([r for r in rows3 if t0 <= r["t"] < t1])
         globals()["_held"] = lambda size, scope, a, b, progress=None: None
-        dq._load = lambda: {"by_t": {}}
+        dq._load = lambda: {"by_t": {"T": {"t": "T", "label": "T", "holder": True, "labels": [["T", "2025-11-26", "2025-11-28"]], "splits": []}}}
         XT.today = lambda: "2026-01-02"
         kept = [XT.wall(int(t // 60000)) for t in bars("T", "1minute", "2025-11-26", "2025-11-28", rth=True)["t"]]
         allk = [XT.wall(int(t // 60000)) for t in bars("T", "1minute", "2025-11-26", "2025-11-28", rth=False)["t"]]
@@ -1213,7 +1216,7 @@ def _selftest():
     import tempfile
     import paths as _paths
     real_v = (dq._load, _paths.ARCHIVE)
-    rec_ = {"t": "RIG", "label": "RIG", "labels": [["RIG", "2024-01-02", "2026-12-31"]], "splits": []}
+    rec_ = {"t": "RIG", "label": "RIG", "holder": True, "labels": [["RIG", "2024-01-02", "2026-12-31"]], "splits": []}
     try:
         _paths.ARCHIVE = Path(tempfile.mkdtemp(prefix="orchard-stamp-"))
         pk_ = arc.path_of("1minute", "RIG")

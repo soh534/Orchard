@@ -181,11 +181,10 @@ def _bench_px(ds, ticker):
     if key in _bench_cache:
         return _bench_cache[key]
     arr = None
-    for m in ds["recs"]:
-        if m["t"] == ticker:
-            w = m["last"] - m["first"] + 1
-            arr = _real_full(ds, m, np.ones(w, dtype=bool), "px")
-            break
+    m = ds["by_t"].get(dq.holder_of(ticker, ds))                # the benchmark is the security holding its ticker today (an edge: the code names it)
+    if m is not None:
+        w = m["last"] - m["first"] + 1
+        arr = _real_full(ds, m, np.ones(w, dtype=bool), "px")
     _bench_cache[key] = arr
     return arr
 
@@ -1148,7 +1147,7 @@ def _marketrows(ds, i, w, tier=None):
                 continue
         ret = c / c0 - 1.0
         ar = abs(ret)
-        rows.append({"t": m["t"], "name": m.get("name") or m["t"], "ret": ret, "dvol": dv, "volD": v,
+        rows.append({"t": m["t"], "label": m.get("label"), "name": m.get("name") or m.get("label"), "ret": ret, "dvol": dv, "volD": v,
                      "impact": ar / dv * 1e6, "depth": (dv / ar / 1e6) if ar > 1e-4 else None})
     return {"rows": rows, "n": len(rows), "a": ds["dates"][a], "b": ds["dates"][i]}
 
@@ -1227,7 +1226,7 @@ def _offexrows(ds, pool, i, w, job, lock):
                 offEx += max(0.0, dsh - f)                      # off-exchange = consolidated daily minus what the lit minutes captured (clamped on minute>daily quirk days)
         if tot <= 0 or not nv:
             continue
-        rows.append({"t": m["t"], "name": m.get("name") or m["t"], "offex": offEx / tot, "dvol": dv / nv,
+        rows.append({"t": m["t"], "label": m.get("label"), "name": m.get("name") or m.get("label"), "offex": offEx / tot, "dvol": dv / nv,
                      "ret": float(px[i] / px[a] - 1.0)})
     return {"rows": rows, "n": N, "failed": failed, "a": da, "b": db}
 
@@ -1355,11 +1354,11 @@ def live(name, rows, kind="sp500", floor=dq.FLOOR):
     if name == "pe":                                          # live sector medians from live prices (last/eps), >= 5 members
         by = {}
         for m in recs:
-            r, eps = rows.get(m["t"]), m.get("eps")
+            r, eps = rows.get(dq.ticker_now(m)), m.get("eps")
             if r and eps and eps > 0 and r[0] > 0:
                         by.setdefault(m["sector"], []).append(r[0] / eps)
         ctx["pe_med"] = {s: sorted(a)[len(a) // 2] for s, a in by.items() if len(a) >= 5}
-    return {m["t"]: _live_one(name, rows.get(m["t"]), m, ctx) for m in recs}
+    return {m["t"]: _live_one(name, rows.get(dq.ticker_now(m)), m, ctx) for m in recs}   # Polygon's live rows are keyed by the ticker a security carries today
 
 
 if __name__ == "__main__":   # rigged-row LIVE contract self-test — market-state-independent (no live feed)
