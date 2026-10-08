@@ -26,9 +26,8 @@
                    border-radius: 5px; padding: 3px 7px; font: inherit; }
   button { cursor: pointer; }
   #search { background: #20242b; color: #e6e6e6; border: 1px solid #313842;
-            border-radius: 5px; padding: 3px 7px; font: inherit; width: 84px;
-            text-transform: uppercase; }
-  #search::placeholder { text-transform: none; color: #6b7480; }
+            border-radius: 5px; padding: 3px 7px; font: inherit; width: 84px; }
+  #search::placeholder { color: #6b7480; }
   .wchip { display: inline-block; margin-left: 5px; padding: 1px 6px; font-size: 11px; color: #c8b6ff; background: #241f33; border: 1px solid #3a3350; border-radius: 10px; cursor: pointer; }
   .wchip:hover { background: #2e2842; color: #e0d4ff; }
   .wchip-tmp { border-style: dashed; border-color: #5a5470; color: #8f88a3; background: transparent; }   /* session-fetched, NOT saved — dies on refresh unless ☆'d */
@@ -4462,7 +4461,7 @@ function _rankShow(rows, metric, dir, info) {       // shared tail: sort, keep t
   const key = metric === "ret" ? "ret" : metric === "dvol" ? "dvol" : metric === "vol" ? "volD" : metric === "setup" ? "pr" : metric === "rsred" ? "rsd" : metric;
   rows = rows.filter(r => r[key] != null).sort((x, y) => (dir === "top" ? y[key] - x[key] : x[key] - y[key]) || y.dvol - x.dvol).map((r, k) => ({ ...r, rk: k + 1 }));   // dvol tiebreak: the liquid names first
   const q = $("rankFind").value.trim().toUpperCase();
-  if (q) { rows = rows.filter(r => r.t.includes(q)); }   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
+  if (q) { rows = rows.filter(r => r.t.toUpperCase().includes(q)); }   // a find over the rows, any case (the rows keep their tickers exactly)   // find: matches keep their TRUE rank, so "where is CRNX" answers with its actual position
   rows = rows.slice(0, 30);
   $("rankInfo").textContent = info + (mapLive() ? " · ⚠ the List reads COMPLETED sessions — this is the last session (1d), not today's live tape" : "");
   const fmtV = r => metric === "ret" ? (r.ret >= 0 ? "+" : "") + (r.ret * 100).toFixed(1) + "%"
@@ -7404,9 +7403,17 @@ function pickName(tk, where) {                     // ONE pick for the search an
   pointAt(tk);                                     // there it is, and nothing else moves
   return false;
 }
-function highlight() {
-  const q = $("search").value.trim().toUpperCase().replace(/\./g, "-");
-  if (!q) return;
+function highlight() {                             // THE TYPED NAME (2026-10-08): a ticker is exact (CpN is Citigroup's preferred N, CPN was Calpine) - text that names a loaded
+  const typed = $("search").value.trim();           // record exactly is that record; any other text is the server's to read (/members?find=: exactly, else its upper case; a dot as the dataset's dash)
+  if (!typed) { return; }
+  if (INSTR[typed] || !mapTileOf(typed).sel.empty()) { _highlight(typed); return; }
+  fetch("/members?find=" + encodeURIComponent(typed)).then(r => r.json()).then(d => {
+    const rec = (d.members || [])[0];
+    if (!rec) { $("status").textContent = typed + ": not in the dataset"; return; }
+    _highlight(rec.t);
+  }).catch(e => { $("status").textContent = typed + ": " + ((e && e.message) || "the server did not answer"); });
+}
+function _highlight(q) {
   const onMap = !mapTileOf(q).sel.empty();       // its own tile, or the collapsed mass holding it - never a filter over rows the collapsed tiles do not have
   if (!onMap && !(INSTR[q] && !INSTR[q].synth)) { fetchTicker(q); return; }   // unknown symbol -> pull its record from the dataset on demand (charted under the same law)
   const hiddenU = !onMap && _mapSub && !$("mapUnheld").checked && _mapUnheld.has(q);   // on the day's list, in no node, and the container is unchecked: say THAT, never "not on the map"

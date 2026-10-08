@@ -545,7 +545,6 @@ def own_series(U, tk, kind, progress=None):
     where undefined), first, betas, + the lens's metadata (rpair: pair)} — or {kind, t, none: <why>} when the
     lens is UNDEFINED for the name (the browser then shows that reason; nothing is fabricated). Intraday has no
     own-moves: the caller refuses it. Memoized per (universe, ticker, lens)."""
-    tk = tk.upper().replace(".", "-")
     if kind not in OWN_KINDS:
         raise ValueError(f"unknown own-moves lens {kind!r} (rspy|rpair)")
     key = f"{_u_key(U)}|{tk}|{kind}"

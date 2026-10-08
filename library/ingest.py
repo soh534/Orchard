@@ -43,12 +43,12 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
     except (AttributeError, ValueError):
         pass
 
-import daystore as ds
 import exchange_time as XT
 import factstore as fs
 import polygon_fetch as pf
 import candles_archive as arc
-from paths import ARCHIVE, DAYS, REF, MEMBERS, fact_file, fact_ticker
+import candle_store as cstore
+from paths import ARCHIVE, DERIVED, INGEST, REF, MEMBERS, fact_file, fact_ticker
 
 START = "2018-01-01"
 PARALLEL = 8                                    # grouped-daily calls in flight (the paid plan has no cap; be civil)
@@ -159,11 +159,22 @@ def calendar(through=None):
     return [d for d in XT.Calendar.xnys().dates if START <= d <= end]
 
 
+def places(root=None):
+    """Where the ingest's root keeps its parts: (the candle archive, the candle store, the reference facts, the S&P mirror) - the
+    machine's (paths) for the ingest's own folder, beside a rig's temporary root otherwise."""
+    root = Path(root or INGEST)
+    if root == Path(INGEST):
+        return Path(ARCHIVE), Path(DERIVED) / "candles", Path(REF), Path(MEMBERS)
+    return root.parent / "candles_archive", root.parent / "derived" / "candles", root.parent / "cache" / "ref", root.parent / "cache" / "members"
+
+
 def store_status(root=None, target=None):
-    """What IS (derived, never asserted): the calendar's sessions vs present, the AWAITING ones (at the end, the feed said when last asked), the MISSING ones (every other absent session), the store's through-date."""
-    root = Path(root or DAYS)
+    """What IS (derived, never asserted): the calendar's sessions vs the ones the candle archive holds for the whole market, the AWAITING
+    ones (at the end, the feed said "not posted yet" when last asked), the MISSING ones (every other absent
+    session), the store's through-date."""
+    root = Path(root or INGEST)
     sess = calendar(target)
-    present = ds.sessions_present(root)
+    present = sorted(arc.held("1day", pf.MARKET, places(root)[0]))
     pset = set(present)
     last = present[-1] if present else None
     absent = [d for d in sess if d not in pset]
@@ -182,9 +193,9 @@ def sessions(root=None, target=None):
     """The complete, ordered session list a build may rely on (the awaiting ones excluded) - raises StoreIncomplete when it may not."""
     st = store_status(root, target)
     if st["expected"] == 0:
-        raise StoreIncomplete("the day store's calendar is empty", [])
+        raise StoreIncomplete("the calendar is empty", [])
     if st["missing"]:
-        raise StoreIncomplete(f"the day store is missing {len(st['missing'])} of {st['expected']} sessions ({st['missing'][0]}..{st['missing'][-1]})", st["missing"])
+        raise StoreIncomplete(f"the candle archive is missing {len(st['missing'])} of {st['expected']} whole-market sessions ({st['missing'][0]}..{st['missing'][-1]})", st["missing"])
     return [d for d in calendar(target) if d not in st["awaiting"]]
 
 
@@ -197,25 +208,10 @@ class StoreIncomplete(Exception):
 
 
 def _tickers_index(root, fresh=()):
-    """The store's ticker union (DASH form, e.g. BRK-B — the app's/ref's spelling), kept in tickers.json beside the
-    day files and extended incrementally with the sessions that just landed; recomputed from every day file when
-    it is missing or out of step with the store (a converted store, a deleted index)."""
-    root = Path(root or DAYS)
-    present = ds.sessions_present(root)
-    idx = _read_json(root / "tickers.json", {"sessions": 0, "tickers": []})
-    if idx["sessions"] + len(fresh) != len(present) or not idx["tickers"]:
-        tk = {t.replace(".", "-") for t in ds.all_tickers(root, present)}     # the slow path: every header once
-    else:
-        tk = set(idx["tickers"])
-        for d in fresh:
-            try:
-                _, dtk, _ = ds.read_day(d, root)
-                tk.update(t.replace(".", "-") for t in dtk)
-            except FileNotFoundError:
-                pass
-    idx = {"sessions": len(present), "through": present[-1] if present else None, "tickers": sorted(tk)}
-    fileio.write_json(root / "tickers.json", idx)
-    return idx["tickers"]
+    """The store's ticker union (DASH form, e.g. BRK-B — the app's/ref's spelling): every security the candle store holds 1-day candles
+    for, from the whole market's days (candle_store.refresh_market's state)."""
+    st = cstore.market_state("1day", places(root)[1])
+    return sorted(t.replace(".", "-") for t in st["tickers"])
 
 
 def _record(raw, active, now):
@@ -237,9 +233,9 @@ def ensure_members_mirror(root=None):
     payload. Re-copied only when the repo file changed (a refreshed membership list lands with the next pass)."""
     import hashlib
     import shutil
-    root = Path(root or DAYS)
+    root = Path(root or INGEST)
     src = Path(__file__).resolve().parent / "data"
-    dst = root.parent / "cache" / "members" if root != Path(DAYS) else MEMBERS
+    dst = places(root)[3]
     dst.mkdir(parents=True, exist_ok=True)
     meta = _read_json(dst / "meta.json", {})
     changed = False
@@ -287,10 +283,10 @@ def facts_status(root=None, ref=None):
     """What IS for the reference facts (derived): expected = the store's ticker union, present = records on disk,
     missing = the diff. Staleness (active records older than FACTS_REFRESH_DAYS) is judged inside the sync pass,
     where reading every stamp once is cheap; here only the cheap set arithmetic."""
-    root = Path(root or DAYS)
-    ref = Path(ref or REF)
-    idx = _read_json(root / "tickers.json", {"sessions": 0, "tickers": []})
-    return dict(fs.status(Path(ref), idx["tickers"]), index_sessions=idx["sessions"])
+    root = Path(root or INGEST)
+    ref = Path(ref or places(root)[2])
+    st = cstore.market_state("1day", places(root)[1])
+    return dict(fs.status(Path(ref), sorted(t.replace(".", "-") for t in st["tickers"])), index_sessions=len(st["held"]))
 
 
 def _fetch_ref(fetch, t, ref, now):
@@ -379,10 +375,10 @@ def sync(progress=None, root=None, fetch=None, now=None, target=None, ref=None):
     if not _lock.acquire(blocking=False):
         return {"busy": True}
     try:
-        root = Path(root or DAYS)
-        arch = ARCHIVE if root == Path(DAYS) else root.parent / "candles_archive"
-        if ref is None:                                             # the reference store lives beside the day store: <local>/days <-> <local>/cache/ref (a rig's temp root gets its own)
-            ref = REF if root == Path(DAYS) else root.parent / "cache" / "ref"
+        root = Path(root or INGEST)
+        arch = places(root)[0]
+        if ref is None:                                             # the reference store lives beside the ingest's folder (a rig's temp root gets its own)
+            ref = places(root)[2]
         return _sync(progress, root, fetch, now or dt.datetime.now(), target or latest_expected_session(), Path(ref), Path(arch))
     finally:
         _lock.release()
@@ -393,7 +389,7 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     fetch = fetch or Polygon()
     rep = {"target": str(target), "fetched": 0, "unposted": [], "errors": [], "resettled": 0, "splits": [],
            "changed": False, "aborted": False, "started": now.isoformat(timespec="seconds")}
-    ds.clean_temps(root)
+    store = places(root)[1]
     try:
         if ensure_members_mirror(root):
             rep["changed"] = True                                     # a refreshed membership list -> the dataset rebuilds (in_sp / gics)
@@ -401,10 +397,13 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
         rep["errors"].append(f"members mirror: {str(e)[:160]}")
 
     expected = calendar(target)                                       # 1. THE CALENDAR: the exchange's sessions through the target (exchange_time)
+    cal = XT.Calendar.xnys()
+    now_min = XT.inst(XT.now())
 
-    # 2. THE DIFF, then fetch exactly the missing sessions (a few in flight), each an atomic file.
-    present = set(ds.sessions_present(root))
-    todo = [d for d in expected if d not in present and _due(_unposted.get((str(root), d)), now, UNPOSTED_COOLDOWN)]
+    # 2. THE DIFF: the sessions the candle archive holds no reply for, asked once each has held (its regular trading over plus the feed's
+    #    delay), a few in flight, each reply kept as sent.
+    held = arc.held("1day", pf.MARKET, arch, cal)
+    todo = [d for d in expected if d not in held and arc.settled_at(d, cal) <= now_min and _due(_unposted.get((str(root), d)), now, UNPOSTED_COOLDOWN)]
     total = len(todo)
     done = 0
     if progress is not None:
@@ -413,13 +412,12 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     if todo:
         consecutive = 0
         with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-            futs = {ex.submit(_fetch_day, fetch, d, root, now, arch): d for d in todo}
+            futs = {ex.submit(_keep_day, fetch, d, arch): d for d in todo}
             for f in as_completed(futs):
                 d = futs[f]
                 try:
-                    if f.result():
+                    if f.result() is not None:
                         rep["fetched"] += 1
-                        rep["changed"] = True
                         fresh.add(d)
                     else:
                         rep["unposted"].append(d)                # the feed has not posted it yet: awaiting the feed (at the end) or missing (a hole); asked again after the cooldown
@@ -437,70 +435,46 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
                     progress(done, total, "sessions")
         rep["unposted"].sort()
 
-    # 2b. THE ARCHIVE'S HISTORY (2026-10-08): every session the store holds whose reply the candle archive does not hold settled is
-    #     asked again and kept as sent - on the first pass the whole history (~2,200 sessions), after that the newest session once its
-    #     data has ended; the day file is rewritten only when a cell changed (the dataset does not rebuild for an identical session).
-    if not rep["aborted"]:
-        cal = XT.Calendar.xnys()
-        now_min = XT.inst(XT.now())
-        held = arc.held("1day", pf.MARKET, arch, cal)
-        back = [d for d in sorted(set(ds.sessions_present(root)) - fresh) if d not in held and arc.settled_at(d, cal) <= now_min]
-        if back:
-            done, consecutive = 0, 0
-            if progress is not None:
-                progress(0, len(back), "whole-market days archived")
-            with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-                futs = {ex.submit(_resettle_day, fetch, d, root, now, arch): d for d in back}
-                for f in as_completed(futs):
-                    try:
-                        if f.result():
-                            rep["changed"] = True                         # a session Polygon has revised since the store took it
-                        consecutive = 0
-                    except Exception as e:
-                        rep["errors"].append(f"archive {futs[f]}: {str(e)[:120]}")
-                        consecutive += 1
-                        if consecutive >= ABORT_AFTER and not rep["aborted"]:
-                            rep["aborted"] = True
-                            for g in futs:
-                                g.cancel()
-                    done += 1
-                    if progress is not None:
-                        progress(done, len(back), "whole-market days archived")
-
-    # 3. RE-SETTLE the recent tail (hourly): late off-exchange prints revise a session's volume upward for
-    #    ~1-2 days after its close; the file is overwritten only when a cell actually changed.
+    # 3. RE-SETTLE the newest sessions (hourly): late prints and after-hours trades revise a session's volume for ~1-2 days after its
+    #    close; a reply that says the same is a confirmation, a changed one a frame the store takes in.
     settle = _read_json(root / "settle.json", {})
-    present = set(ds.sessions_present(root))
-    recent = [d for d in expected[-RESETTLE_WINDOW:] if d in present and d not in fresh]
+    held = arc.held("1day", pf.MARKET, arch, cal)
+    recent = [d for d in expected[-RESETTLE_WINDOW:] if d in held and d not in fresh]
     if recent and not rep["aborted"] and _due(settle.get("last"), now, RESETTLE_COOLDOWN):
         errs = 0
         with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-            futs = {ex.submit(_resettle_day, fetch, d, root, now, arch): d for d in recent}
+            futs = {ex.submit(_keep_day, fetch, d, arch): d for d in recent}
             for f in as_completed(futs):
                 try:
                     if f.result():
                         rep["resettled"] += 1
-                        rep["changed"] = True
                 except Exception as e:
                     errs += 1
                     rep["errors"].append(f"resettle {futs[f]}: {str(e)[:120]}")
         if not errs:
             fileio.write_json(root / "settle.json", {"last": now.isoformat(timespec="seconds"), "window": RESETTLE_WINDOW})
 
-    #     more than RECHECK_DAYS ago is asked again (candle_work's OLD kind, one ask a session); an answer that says the same is kept as a
-    #     confirmation, a changed one rewrites its day file. The newest sessions are the hourly re-settle's (step 3).
-    if not rep["aborted"]:
-        have = set(ds.sessions_present(root))
-        due = [w[1] for w in candle_work("1day", [(pf.MARKET, START, max(have))], arch, kinds=("old",)) if w[1] in have] if have else []
+    #     more than RECHECK_DAYS ago is asked again (candle_work's OLD kind, one ask a session). The newest are step 3's.
+    if not rep["aborted"] and held:
+        due = [w[1] for w in candle_work("1day", [(pf.MARKET, START, max(held))], arch, kinds=("old",))]
         if due:
             with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-                for f in as_completed([ex.submit(_resettle_day, fetch, d, root, now, arch) for d in due]):
+                for f in as_completed([ex.submit(_keep_day, fetch, d, arch) for d in due]):
                     try:
-                        if f.result():
-                            rep["changed"] = True
+                        f.result()
                     except Exception as e:
                         rep["errors"].append(f"asked again: {str(e)[:120]}")
             rep["rechecked"] = len(due)
+
+    # 3c. THE STORE: every security's 1-day file brought up to the archive (candle_store.refresh_market) - a session newly held or
+    #     corrected changes rows, and the dataset rebuilds.
+    before = cstore.market_state("1day", store).get("changed_at")
+    try:
+        st_m = cstore.refresh_market("1day", arch, store, progress=(lambda k, n: progress(k, n, "sessions into the candle store")) if progress is not None else None)
+        if st_m is not None and st_m.get("changed_at") != before:
+            rep["changed"] = True
+    except Exception as e:
+        rep["errors"].append(f"candle store: {type(e).__name__}: {str(e)[:160]}")
 
     # 4. THE SPLIT FEED: every split the market executed since START, a plain fact the build applies by identity (the store is raw).
     if not rep["aborted"]:
@@ -518,7 +492,7 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     rep["facts"] = None
     rep["earn"] = None
     rep["quarters"] = None
-    if present and not st["missing"] and not rep["aborted"]:
+    if st["present"] and not st["missing"] and not rep["aborted"]:
         try:
             rep["facts"] = _sync_facts(fetch, root, ref_root, now, progress, rep, sorted(fresh))
         except Exception as e:
@@ -527,7 +501,7 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     #    dates, then quarterly filings — after the reference records (they are where the CIK comes from), never
     #    on an aborted pass; each store under the same contract (expected − present = the work, atomic files,
     #    due-driven refresh, consecutive failures abort). Only the real fetcher does this (a rig's fake has no EDGAR).
-    if present and not st["missing"] and not rep["aborted"] and rep["facts"] is not None and isinstance(fetch, Polygon):
+    if st["present"] and not st["missing"] and not rep["aborted"] and rep["facts"] is not None and isinstance(fetch, Polygon):
         try:
             import earnings
             import edgar_fin
@@ -550,36 +524,14 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     return rep
 
 
-def _fetch_day(fetch, date, root, now, arch):
-    """One session: grouped -> the reply kept in the candle archive as sent -> encode -> atomic file. False when Polygon has no bars for
-    it yet (an empty reply for a whole market is a session not posted, never a session without trades: it is not kept)."""
+def _keep_day(fetch, date, arch):
+    """One session of the whole market asked and its reply kept in the candle archive as sent: True when it said something new (a frame),
+    False when it said the same as the archive holds (a confirmation), None when Polygon has not posted the session (an empty reply for a
+    whole market is a session not posted, never a session without trades: it is not kept)."""
     reply = fetch.grouped(date)
-    bars = pf.results(reply)
-    if not bars:
-        return False
-    arc.add(reply, arch)
-    tk, mat = ds.encode_bars(bars)
-    ds.write_day(date, tk, mat, fetched=now.isoformat(timespec="seconds"), root=root)
-    return True
-
-
-def _resettle_day(fetch, date, root, now, arch):
-    """Re-pull one session: the reply kept in the candle archive (a frame only when Polygon's answer changed); the file overwritten only
-    if a cell changed. Returns whether it was."""
-    reply = fetch.grouped(date)
-    bars = pf.results(reply)
-    if not bars:
-        return False
-    arc.add(reply, arch)
-    tk, mat = ds.encode_bars(bars)
-    try:
-        _, tk0, mat0 = ds.read_day(date, root)
-        if tk0 == tk and np.array_equal(mat0, mat):
-            return False
-    except (OSError, ValueError):
-        pass
-    ds.write_day(date, tk, mat, fetched=now.isoformat(timespec="seconds"), root=root)
-    return True
+    if not pf.results(reply):
+        return None
+    return arc.add(reply, arch)
 
 
 # ---------------------------------------------------------------- the candles that must exist --------------------
@@ -714,7 +666,7 @@ def _sync_split_feed(fetch, root, now):
 def split_feed(root=None):
     """{ticker (dash form): [(execution_date, price factor)]} from the store's feed - factor = from / to (a 1-for-20 reverse
     split = 20: the prices before it are multiplied by 20; a 4-for-1 = 0.25). Empty until the feed was read."""
-    led = _read_json(Path(root or DAYS) / "splits_feed.json", {})
+    led = _read_json(Path(root or INGEST) / "splits_feed.json", {})
     return {t: [(x[0], float(x[1]) / float(x[2])) for x in lst if float(x[2])] for t, lst in (led.get("rows") or {}).items()}
 
 
@@ -742,7 +694,7 @@ class _Fake:
         i = self.sessions.index(d) + 1
         j = self.tickers.index(t) + 1
         base = float(j * 10 + i)                                      # e.g. AAA d1 = 11.0
-        b = {"T": t, "o": base, "h": base + 0.5, "l": base - 0.5, "c": base + 0.25, "v": float(1000 * j * i + self.bump.get(d, 0) * (t == "AAA")),
+        b = {"T": t, "t": XT.Calendar.xnys().close(d) * 60000, "o": base, "h": base + 0.5, "l": base - 0.5, "c": base + 0.25, "v": float(1000 * j * i + self.bump.get(d, 0) * (t == "AAA")),
              "vw": None if t == "CCC" else base + 0.1, "n": j * i}
         ps = self.post_split.get(t)                                   # a split: the bars from its day on are at the new scale, the history stays as it traded
         if ps and not raw and d >= ps["from"]:
@@ -802,9 +754,18 @@ def _selftest():
     now = dt.datetime(2020, 1, 17, 18, 0, 0)
     tgt = dt.date(2020, 1, 17)
     td = Path(tempfile.mkdtemp(prefix="orchard-ingest-"))
-    root = td / "days"
+
+    def fresh(name):                                                  # a rig root of its own: the ingest's folder, its archive and its store beside it
+        return td / name / "ingest"
+
+    def days_of(t, root_, field="c"):                                 # the candle store's 1-day column of a security, in the store's units
+        arch_, store_ = places(root_)[:2]
+        return list(cstore.read("1day", t, 0, 2 ** 62, arch_, store_)[field])
+    root = fresh("a")
+    arch = places(root)[0]
     try:
-        # (a) empty store -> exactly the calendar's sessions are requested, all land
+        # (a) empty store -> exactly the calendar's sessions are requested, all land: every reply kept as sent, every security's days in the
+        #     candle store
         fk = _Fake(S)
         prog = []
         rep = sync(progress=lambda d, t, ph: prog.append((d, t)) if ph == "sessions" else None, root=root, fetch=fk, now=now, target=tgt)
@@ -815,92 +776,41 @@ def _selftest():
             fails.append(f"cold report wrong: {rep}")
         if prog[0] != (0, 12) or prog[-1] != (12, 12) or len(prog) != 13:
             fails.append(f"progress counts wrong: {prog[:2]}..{prog[-1]} ({len(prog)} ticks)")
-        if ds.sessions_present(root) != S:
-            fails.append("store != calendar after the cold sync")
         st = store_status(root, tgt)
         if st["missing"] or st["present"] != 12 or st["expected"] != 12:
             fails.append(f"store_status after cold sync: {st}")
-        arch = td / "candles_archive"                                 # THE CANDLE ARCHIVE beside the rig's store (2026-10-08)
         held_a = arc.held("1day", pf.MARKET, arch)
         fr_a = arc.frames("1day", pf.MARKET, arch)
         if sorted(held_a) != S or len(fr_a) != 12 or any(arc.read("1day", pf.MARKET, d, d, arch) != [fk.bar(t, d) for t in fk.tickers] for d in S):
             fails.append(f"the cold sync did not keep every session's reply as sent: held {sorted(held_a)}, {len(fr_a)} frames")
-        # settle marker was written on the cold pass? recent had no non-fresh sessions -> no settle; second sync now: settle due -> re-requests the last 7 that exist
+        bad_days = [t for t in fk.tickers if days_of(t, root) != [fk.bar(t, d)["c"] for d in S]]
+        cc_vw = days_of("CCC", root, "vw")
+        if bad_days or not all(x != x for x in cc_vw) or _tickers_index(root) != sorted(t.replace(".", "-") for t in fk.tickers):
+            fails.append(f"the candle store does not hold every security's days as sent: {bad_days} CCC vw {cc_vw[:2]}")
+        # a second sync now: the re-settle re-requests the last 7, each answer the same - confirmations, nothing changed
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=1), target=tgt)
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if got != S[-RESETTLE_WINDOW:] or rep["resettled"] != 0 or rep["changed"]:
-            fails.append(f"re-settle should re-request exactly the last {RESETTLE_WINDOW} and change nothing: {got} / {rep['resettled']}")
-        # (b) a hole in the middle: only {d3, d7} are requested; the settle is within its cooldown so nothing else is
-        (root / f"{S[2]}.bin").unlink(); (root / f"{S[6]}.bin").unlink()
-        fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=2), target=tgt)
-        got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
-        if got != [S[2], S[6]] or rep["fetched"] != 2:
-            fails.append(f"hole: requested {got}, fetched {rep['fetched']}")
-        # (c) interrupted run: the fetcher dies after 4 grouped calls -> only complete files exist, no temps; the next run asks exactly the rest.
-        # ONE worker for this pass: the abort counts CONSECUTIVE failures in completion order, and with 8 workers the four slow
-        # successes (each writes a file) land at thread-dependent moments among the eight instant failures - a success inside the
-        # run resets the count and the pass ends un-aborted (1 green run in 6 on either version, 2026-09-08). Sequential = submission order.
-        shutil.rmtree(root)
-        fk = _Fake(S); fk.fail_after = 4
-        par = globals()["PARALLEL"]; globals()["PARALLEL"] = 1
-        try:
-            rep = sync(root=root, fetch=fk, now=now, target=tgt)
-        finally:
-            globals()["PARALLEL"] = par
-        have = ds.sessions_present(root)
-        if len(have) != 4 or list(root.glob("*.tmp")) or not rep["errors"] or not rep["aborted"]:
-            fails.append(f"interrupted: {len(have)} files, temps={list(root.glob('*.tmp'))}, errors={len(rep['errors'])}, aborted={rep['aborted']}")
-        for d in have:                                                # every file that exists decodes and is the right session
-            hdr, tk, mat = ds.read_day(d, root)
-            if hdr["date"] != d or tk != sorted(fk.tickers):
-                fails.append(f"interrupted: file {d} is not a complete session")
-        fk.fail_after = None; fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
-        got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
-        if got != [d for d in S if d not in have] or rep["missing"] != 0:
-            fails.append(f"resume requested {got} instead of the {12 - len(have)} remaining")
-        # build may proceed through the session before), re-asked only after the cooldown; a session NOT at the end the feed has not posted is missing
-        shutil.rmtree(root)
-        fk = _Fake(S); fk.unposted = {S[-1]}
-        rep = sync(root=root, fetch=fk, now=now, target=tgt)
-        st_d = store_status(root, tgt)
-        if rep["unposted"] != [S[-1]] or rep["missing"] != 0 or st_d["awaiting"] != [S[-1]] or (root / f"{S[-1]}.bin").exists() or rep["through"] != S[-2] or sessions(root, tgt) != S[:-1]:
-            fails.append(f"an unposted last session is not awaiting the feed: {rep} {st_d}")
-        fk.calls.clear()
-        sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10), target=tgt)
-        if any(c == ("grouped", S[-1]) for c in fk.calls):
-            fails.append("an unposted session was re-asked inside its cooldown")
-        fk.unposted = set(); fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
-        if rep["fetched"] != 1 or rep["missing"] != 0:
-            fails.append(f"unposted session did not land after the cooldown: {rep}")
-        # (e) settle: a bumped volume in the tail is re-pulled and overwritten atomically; the file's ints change exactly there
+            fails.append(f"re-settle should re-request exactly the last {RESETTLE_WINDOW} and change nothing: {got} / {rep['resettled']} / {rep['changed']}")
+        # (e) settle: a bumped volume in the tail is re-pulled - one newer frame in the archive, the store's day replaced in place
         fk.bump = {S[-3]: 5000}; fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=RESETTLE_COOLDOWN + UNPOSTED_COOLDOWN + 2), target=tgt)
-        _, tk, mat = ds.read_day(S[-3], root)
-        v = mat[tk.index("AAA"), ds.FIELDS.index("vol")]
-        if rep["resettled"] != 1 or v != round((1000 * 1 * (S.index(S[-3]) + 1) + 5000) * 1e6) or not rep["changed"]:   # millionths of a share
-            fails.append(f"settle: resettled={rep['resettled']} AAA vol int={v}")
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=RESETTLE_COOLDOWN + 2), target=tgt)
+        v = days_of("AAA", root, "v")[S.index(S[-3])]
+        if rep["resettled"] != 1 or v != 1000 * 1 * (S.index(S[-3]) + 1) + 5000 or not rep["changed"]:
+            fails.append(f"settle: resettled={rep['resettled']} AAA volume={v}")
         fr_e = [f for f in arc.frames("1day", pf.MARKET, arch) if not f[0].get("same")]          # the frames with candles (re-asks that said the same are confirmations)
         if len(fr_e) != 13 or fr_e[-1][0]["asked"] != {"from": S[-3], "to": S[-3]} or arc.read("1day", pf.MARKET, S[-3], S[-3], arch)[0]["v"] != fk.bar("AAA", S[-3])["v"]:
             fails.append(f"a revised session is one newer frame in the archive, read in place of the old: {len(fr_e)} frames")
-        # (f) day-file round trip on this market incl. NULL vw for CCC
-        _, tk, mat = ds.read_day(S[0], root)
-        tk2, mat2 = ds.encode_bars([fk.bar(t, S[0]) for t in fk.tickers])
-        if tk != tk2 or not np.array_equal(mat, mat2) or mat[tk.index("CCC"), ds.FIELDS.index("vw")] != ds.NULL:
-            fails.append("stored day != direct encode of the same bars")
         # (g) THE SPLIT FEED IS A FACT, THE STORE STAYS RAW (2026-09-22): a 2-for-1 on BBB executed on S[10] - the feed records it, no stored
-        #     bar is touched, a second pass inside the cooldown does not re-read the feed, one after it reads only from the cursor
+        #     candle is touched, a second pass inside the cooldown does not re-read the feed, one after it reads only from the cursor
         fk.split_list = [{"id": "SPLIT1", "ticker": "BBB", "execution_date": S[10], "split_from": 1, "split_to": 2}]
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN), target=tgt)
         if rep["splits"] != ["SPLIT1"] or split_feed(root) != {"BBB": [(S[10], 0.5)]}:
             fails.append(f"the split feed was not recorded: {rep['splits']} {split_feed(root)}")
-        _, tk, mat = ds.read_day(S[0], root)
-        if mat[tk.index("BBB"), ds.FIELDS.index("px")] != round(fk.bar("BBB", S[0])["c"] * ds.SCALES["px"]):
-            fails.append("a raw stored bar was altered by a split")
+        if days_of("BBB", root)[0] != fk.bar("BBB", S[0])["c"]:
+            fails.append("a raw stored candle was altered by a split")
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN + 60), target=tgt)
         if any(c[0] == "splits" for c in fk.calls) or rep["splits"]:
@@ -911,15 +821,70 @@ def _selftest():
         asked = [c for c in fk.calls if c[0] == "splits"]
         if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)] or not rep["changed"]:
             fails.append(f"the feed's second read: {rep['splits']} asked={asked} feed={split_feed(root)}")
-        # (h) a session file of another format is not present - the sync fetches that session and overwrites it
-        pth = root / f"{S[3]}.bin"; buf = bytearray(pth.read_bytes()); buf[:8] = b"ORCHDAY2"; pth.write_bytes(bytes(buf))
-        st = store_status(root, tgt)
-        if S[3] not in st["missing"]:
-            fails.append(f"a file of another format counted as present: missing={st['missing']}")
+        # (h) a security's file of another format in the candle store: the store is rebuilt from the archive, nothing asked of Polygon
+        pth = cstore.path_of("1day", "BBB", places(root)[1]); buf = bytearray(pth.read_bytes()); buf[:4] = b"OCS0"; pth.write_bytes(bytes(buf))
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN), target=tgt)
-        if rep["fetched"] != 1 or ("grouped", S[3]) not in fk.calls or S[3] not in ds.sessions_present(root):
-            fails.append(f"the session in another format was not fetched again: fetched={rep['fetched']}")
+        if days_of("BBB", root) != [fk.bar("BBB", d)["c"] for d in S] or [c for c in fk.calls if c[0] == "grouped" and c[1] not in S[-RESETTLE_WINDOW:]]:
+            fails.append(f"a store file of another format was not rebuilt from the archive: {days_of('BBB', root)}")
+        # (j) a busy lock is reported, not queued
+        _lock.acquire()
+        try:
+            if sync(root=root, fetch=fk, now=now, target=tgt) != {"busy": True}:
+                fails.append("a concurrent sync did not report busy")
+        finally:
+            _lock.release()
+        # (b) HOLES: two sessions in the middle the feed has not posted - missing (not awaiting: not at the end), sessions() refuses naming them;
+        #     posted later, exactly those two are asked after the cooldown and the store is complete
+        root = fresh("b")
+        fk = _Fake(S); fk.unposted = {S[2], S[6]}
+        rep = sync(root=root, fetch=fk, now=now, target=tgt)
+        st_b = store_status(root, tgt)
+        try:
+            sessions(root, tgt)
+            refused = None
+        except StoreIncomplete as e:
+            refused = e.missing
+        if st_b["missing"] != [S[2], S[6]] or refused != [S[2], S[6]] or st_b["awaiting"]:
+            fails.append(f"holes: missing {st_b['missing']} refused {refused}")
+        fk.unposted = set(); fk.calls.clear()
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
+        got = sorted(c[1] for c in fk.calls if c[0] == "grouped" and c[1] not in S[-RESETTLE_WINDOW:])
+        if got != [S[2]] or rep["fetched"] != 2 or sessions(root, tgt) != S or days_of("AAA", root) != [fk.bar("AAA", d)["c"] for d in S]:
+            fails.append(f"holes: requested {got}, fetched {rep['fetched']}")
+        # (c) interrupted run: the fetcher dies after 4 grouped calls -> 4 sessions kept, each reply whole; the next run asks exactly the rest.
+        # ONE worker for this pass: the abort counts CONSECUTIVE failures in completion order (with 8 workers a success inside the run resets
+        # the count - 1 green run in 6, 2026-09-08). Sequential = submission order.
+        root = fresh("c")
+        fk = _Fake(S); fk.fail_after = 4
+        par = globals()["PARALLEL"]; globals()["PARALLEL"] = 1
+        try:
+            rep = sync(root=root, fetch=fk, now=now, target=tgt)
+        finally:
+            globals()["PARALLEL"] = par
+        have = sorted(arc.held("1day", pf.MARKET, places(root)[0]))
+        if len(have) != 4 or not rep["errors"] or not rep["aborted"] or any(len(arc.read("1day", pf.MARKET, d, d, places(root)[0])) != len(fk.tickers) for d in have):
+            fails.append(f"interrupted: {len(have)} sessions, errors={len(rep['errors'])}, aborted={rep['aborted']}")
+        fk.fail_after = None; fk.calls.clear()
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
+        got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
+        if [d for d in got if d not in have] != [d for d in S if d not in have] or rep["missing"] != 0:
+            fails.append(f"resume requested {got} instead of the {12 - len(have)} remaining")
+        # build may proceed through the session before), re-asked only after the cooldown
+        root = fresh("d")
+        fk = _Fake(S); fk.unposted = {S[-1]}
+        rep = sync(root=root, fetch=fk, now=now, target=tgt)
+        st_d = store_status(root, tgt)
+        if rep["unposted"] != [S[-1]] or rep["missing"] != 0 or st_d["awaiting"] != [S[-1]] or S[-1] in arc.held("1day", pf.MARKET, places(root)[0]) or rep["through"] != S[-2] or sessions(root, tgt) != S[:-1]:
+            fails.append(f"an unposted last session is not awaiting the feed: {rep} {st_d}")
+        fk.calls.clear()
+        sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=10), target=tgt)
+        if any(c == ("grouped", S[-1]) for c in fk.calls):
+            fails.append("an unposted session was re-asked inside its cooldown")
+        fk.unposted = set(); fk.calls.clear()
+        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=UNPOSTED_COOLDOWN + 1), target=tgt)
+        if rep["fetched"] != 1 or rep["missing"] != 0:
+            fails.append(f"unposted session did not land after the cooldown: {rep}")
         # (t) the target flips to 'today' at 16:00 EASTERN in both DST and standard time
         if latest_expected_session(dt.datetime(2026, 1, 14, 20, 30, tzinfo=dt.timezone.utc)) != dt.date(2026, 1, 13):     # 15:30 EST: still yesterday
             fails.append("target flipped before the close in EST")
@@ -931,34 +896,7 @@ def _selftest():
             fails.append("a holiday was expected as a session")
         if latest_expected_session(dt.datetime(2025, 11, 28, 18, 1, tzinfo=dt.timezone.utc)) != dt.date(2025, 11, 28):    # 13:01 on an early close: today
             fails.append("an early close was not taken at 13:00")
-        # (i) sessions() contract: complete -> the list; a hole -> StoreIncomplete naming it
-        if sessions(root, tgt) != S:
-            fails.append("sessions() != the calendar on a complete store")
-        (root / f"{S[4]}.bin").unlink()
-        try:
-            sessions(root, tgt)
-            fails.append("sessions() did not refuse an incomplete store")
-        except StoreIncomplete as e:
-            if e.missing != [S[4]]:
-                fails.append(f"StoreIncomplete lists {e.missing}")
-        # (j) a busy lock is reported, not queued
-        _lock.acquire()
-        try:
-            if sync(root=root, fetch=fk, now=now, target=tgt) != {"busy": True}:
-                fails.append("a concurrent sync did not report busy")
-        finally:
-            _lock.release()
-
-        # (k) THE ARCHIVE'S HISTORY: a store complete but an archive empty -> exactly the store's sessions are asked, every reply kept, no day
-        #     file rewritten (the cells are the same) and the dataset not marked changed
-        sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=5 * RESETTLE_COOLDOWN + 1), target=tgt)   # the store complete again ((i) took S[4] away)
-        shutil.rmtree(arch)
-        mt0 = {d: (root / f"{d}.bin").stat().st_mtime_ns for d in ds.sessions_present(root)}
-        fk.calls.clear()
-        rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=6 * RESETTLE_COOLDOWN), target=tgt)
-        asked_k = sorted(c[1] for c in fk.calls if c[0] == "grouped")
-        if sorted(arc.held("1day", pf.MARKET, arch)) != sorted(mt0) or any((root / f"{d}.bin").stat().st_mtime_ns != mt0[d] for d in mt0) or rep["changed"] or sorted(set(asked_k)) != sorted(mt0):
-            fails.append(f"the archive's history: asked {asked_k}, held {sorted(arc.held('1day', pf.MARKET, arch))}, changed={rep['changed']}")
+        root = fresh("a")
         # (l) THE CANDLES THAT MUST EXIST: each stretch's settled sessions no reply holds, one ask per scope and month; a second pass asks
         #     nothing; a reply asked inside a session's hours does not hold it - it is asked again once its data has ended; a pass stops
         #     starting asks once its budget is spent and the rest is still the work

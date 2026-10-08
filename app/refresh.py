@@ -86,27 +86,28 @@ def _is_fact_file(name):
 
 
 def _is_store_fact(name):
-    """A session file or the split feed: what the dataset is built from (the store is raw; the build applies
-    the feed's splits, so a new split must rebuild). settle.json is bookkeeping that changes on every pass — a rebuild trigger
-    on it would rebuild every 5 minutes; the feed file is rewritten only when a split is new to it."""
-    return name.endswith(".bin") or name == "splits_feed.json"
+    """The split feed: the dataset applies its splits (the store is raw), so a new split must rebuild. settle.json is bookkeeping that
+    changes on every pass — a rebuild trigger on it would rebuild every 5 minutes; the feed file is rewritten only when a split is new."""
+    return name == "splits_feed.json"
 
 
 def dataset_stale():
-    """The dataset must be rebuilt when: it doesn't exist; its builder changed; the DAY STORE moved past it
-    (a fetched / re-settled / split-patched session file, or the calendar); or a FACT CACHE it bakes in
-    moved past it (earnings dates, EPS, reference metadata). Judged by mtimes so an out-of-band change is
-    caught the same way as one made here."""
+    """The dataset must be rebuilt when: it doesn't exist; its builder changed; THE CANDLE STORE'S DAYS moved past it (a session newly
+    held or corrected in any security's file - candle_store.market_state's changed_at - or a new split in the feed); or a FACT CACHE it
+    bakes in moved past it (earnings dates, EPS, reference metadata). Judged by times so an out-of-band change is caught the same way."""
     if not DS_BIN.exists():
         return True
     bm = DS_BIN.stat().st_mtime
     if DS_BUILDER.stat().st_mtime > bm:
         return True
-    from paths import DAYS, EARN, QUARTERS, REF
+    import candle_store
+    import ingest
+    from paths import EARN, INGEST, QUARTERS, REF
     fixes = paths.CORRECTIONS            # a confirmed split / exchange ratio re-bases a record: the dataset follows the file (identity.py)
     if fixes.exists() and fixes.stat().st_mtime > bm:
         return True
-    return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
+    days = candle_store.market_state("1day", ingest.places()[1]).get("changed_at") or 0.0
+    return max(days, _newest_mtime(INGEST, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
 
 
 CANDLE_SET = "sp500macro"
