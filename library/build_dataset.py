@@ -215,15 +215,15 @@ def build(out_bin=BIN, out_manifest=MANOUT, root=None, log=print, fetch=None, id
                 missing_ref += 1
                 ref = {}
         else:
-            idf = R.get("id") or {}
+            idf = R.get("facts") or {}
             ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
         shares = dm.company_shares(ref.get("weighted_shares"), ref.get("class_shares"))
-        rec = {"t": t, "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
+        rec = {"t": t, "id": R["id"], "name": ref.get("name"), "type": ref.get("type"), "sic": ref.get("sic"), "cik": ref.get("cik"),
                "gics": str(meta.at[t, "GICS Sector"]) if (living and t in sp_now) else None,
                "kind": "commodity" if (living and t in comm) else "stock",
                "shares": float(shares) if shares else None,                  # COMPANY-LEVEL, derived by dataset_meta.company_shares from the two stored counts
                "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None,
-               "label": label, "labels": [[pc["ticker"], pc["from"], pc["to"]] for pc in R["pieces"]], "sec": (R.get("id") or {}).get("figi"),
+               "label": label, "labels": [[pc["ticker"], pc["from"], pc["to"]] for pc in R["pieces"]], "sec": (R.get("facts") or {}).get("figi"),
                "splits": [[first, float(factor)] for first, factor in R["splits"] if factor != 1.0],   # THE SECURITY'S SPLITS (2026-10-02), each once (identity.assign_splits): every bar dated before `first` x factor (volume / factor) - applied on every read, by dataset_query.series to the days and candles.adjusted to the minutes   # the label it carries last, the labels it carried and when, the security's id
                "eps": dm._eps_ttm(t) if living else None, "earn": dm._earn_pos(t, dates) if living else [], "first": first, "last": last, "off": {}}
         win = np.ascontiguousarray(rows[first:last + 1])
