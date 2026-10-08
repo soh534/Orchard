@@ -64,6 +64,28 @@ class Result:
     settled: dict = field(default_factory=dict)     # session parts settled by the daily candle ("by_day") and walked in minutes ("by_minutes")
 
 
+def _live(strategy, source, name, cal, settled):
+    """THE SESSION UNDER WAY IN THE SCHEDULE (2026-10-09: an intraday strategy decided nothing in the session whose candles the
+    chart drew - the schedule held the settled days alone, a day the unit): the name's session under way (Source.under_way: the session
+    and the instant its data reaches) when the strategy decides inside a session - before its close (an intraday size, a decision a minute
+    before the close), judged on the session after the name's last settled one; None otherwise. A strategy deciding at closes alone has
+    nothing to decide there - the close belongs to the settled session - so it never asks (the feed's minutes, per name)."""
+    if settled:
+        k = cal.index(settled[-1]) + 1
+        if k >= len(cal.dates) or not any(t < cal.close(cal.dates[k]) for t in strategy.times(cal, cal.dates[k])):
+            return None
+    u = source.under_way(name)
+    return u if u is not None and (not settled or u[0] > settled[-1]) else None
+
+
+def _reach(source, lives, cal):
+    """The last instant a run may decide at: the data's horizon, and - for each session under way - no later than its data reaches and
+    before its close: the close belongs to the settled session (the day's candle and every candle ending there are judged once the day
+    has settled - a decision at it without them would act on the day before). None: all of it."""
+    hz = [h for h in [source.horizon()] + [min(u[1], cal.close(u[0]) - 1) for u in lives if u is not None] if h is not None]
+    return min(hz) if hz else None
+
+
 def _born(strategy, names, source):
     """The first instant the strategy may decide at: when every series it decides from exists (Source.born) - None: always."""
     bs = [b for b in (source.born(n) for n in strategy.reads(names)) if b is not None]
@@ -75,8 +97,10 @@ def run(strategy, name, source, cal=None, start=None, end=None, mode="auto", unc
     last decision to that instant by the matcher alone (no decision in between - the data must reach it). Returns a Result."""
     cal = cal or XT.Calendar.xnys()
     days = {r["date"]: r for r in source.daily(name)}
-    sessions = [d for d in source.sessions(name) if (start is None or d >= start) and (end is None or d <= end)]
-    hz = source.horizon()
+    settled = source.sessions(name)
+    u = _live(strategy, source, name, cal, settled)
+    sessions = [d for d in settled + ([u[0]] if u else []) if (start is None or d >= start) and (end is None or d <= end)]
+    hz = _reach(source, [u], cal)
     b0 = _born(strategy, [name], source)
     instants = sorted({t for d in sessions for t in strategy.times(cal, d) if (hz is None or t <= hz) and (b0 is None or t >= b0)})   # the schedule: the sessions the name trades in, from the moment what it decides from exists, never past the data
     res = Result(name)
@@ -165,8 +189,10 @@ def run_many(strategy, names, source, cal=None, start=None, end=None, mode="auto
     Returns a ManyResult."""
     cal = cal or XT.Calendar.xnys()
     names = list(names)
-    hz = source.horizon()
-    sessions = sorted({d for n in names for d in source.sessions(n) if (start is None or d >= start) and (end is None or d <= end)})
+    settled = {n: source.sessions(n) for n in names}
+    lives = {n: _live(strategy, source, n, cal, settled[n]) for n in names}
+    hz = _reach(source, lives.values(), cal)
+    sessions = sorted({d for n in names for d in settled[n] + ([lives[n][0]] if lives[n] else []) if (start is None or d >= start) and (end is None or d <= end)})
     b0 = _born(strategy, names, source)
     instants = sorted({t for d in sessions for t in strategy.times(cal, d) if (hz is None or t <= hz) and (b0 is None or t >= b0)})
     res = ManyResult()

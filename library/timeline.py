@@ -96,8 +96,16 @@ class Source:
         raise NotImplementedError
 
     def sessions(self, name):
-        """The sessions the name trades in - the run loop's schedule. The full data: every session with a daily candle."""
+        """The settled sessions the name traded in: every session with a daily candle. The session under way is the run loop's to add
+        (simulate._live: under_way, asked when the strategy decides inside a session)."""
         return [r["date"] for r in self.daily(name)]
+
+    def under_way(self, name):
+        """THE SESSION UNDER WAY (2026-10-09): (its date, the instant the name's data of it reaches - the end of the last minute held) for
+        a session the name has minutes in and no settled day yet; None when everything it holds is settled. Polygon's feed sends a
+        session's minutes in time order, so every minute before the last one held has arrived: a candle of that session is known once
+        it has ended AND the data reaches its end (the door), never a candle the feed has not finished."""
+        return None
 
     def horizon(self):
         """The last instant the data reaches (None: all of it)."""
@@ -124,6 +132,7 @@ class TapeSource(Source):
         self._d = daily or {}
         self._m = minutes or {}
         self._mb = {}                                      # (name, date) -> the session's rows as Bars, made once
+        self._uw = {}                                      # name -> its session under way (under_way), worked out once
         self._co = set(closes_only)
         self._born = dict(born or {})                      # name -> the instant it exists from
 
@@ -143,6 +152,15 @@ class TapeSource(Source):
             self._mb[k] = Bars.from_rows(rows) if rows else None
         return self._mb[k]
 
+    def under_way(self, name):
+        """A session the tape gives minutes and no daily candle, after its last daily candle: the session under way, as far as its minutes
+        go."""
+        if name not in self._uw:
+            ds = [r["date"] for r in self.daily(name)]
+            later = sorted(d for (n, d) in self._m if n == name and self._m[(n, d)] and (not ds or d > ds[-1]))
+            self._uw[name] = (later[-1], int(self.minutes(name, later[-1]).t[-1]) + 1) if later else None
+        return self._uw[name]
+
 
 class StoreSource(Source):
     """The app's stores: the day store's settled daily candles and the security's regular-session 1-minute candles (the one read,
@@ -153,6 +171,7 @@ class StoreSource(Source):
     def __init__(self):
         self._d = {}
         self._m = {}
+        self._uw = {}
 
     def daily(self, name):
         if name not in self._d:
@@ -180,6 +199,21 @@ class StoreSource(Source):
             self._m[key] = by
         return self._m[key].get(date)
 
+    def under_way(self, name):
+        """Today's session when the name has minutes in it (the feed's, candles.bars) and its day has not settled in the store."""
+        if name not in self._uw:                       # as read by this source (one run): the feed's minutes at that moment - the feed alone, never the archive (no month is asked for it)
+            import candles as _c
+            today, cal = XT.today(), XT.Calendar.xnys()
+            ds = self.daily(name)
+            last = None
+            if cal.has(today) and not (ds and ds[-1]["date"] >= today):
+                op, cl = cal.open(today), cal.close(today)
+                ts = [int(r["t"]) // 60000 for r in _c.today_minutes(name) if r.get("t") is not None]
+                ts = [t for t in ts if op <= t < cl]                   # the regular session's minutes, as the source's minutes are
+                last = max(ts) if ts else None
+            self._uw[name] = (today, last + 1) if last is not None else None
+        return self._uw[name]
+
 
 class Truncated(Source):
     """The data as it stood at an instant: daily candles closed by then, minutes ended by then."""
@@ -194,6 +228,14 @@ class Truncated(Source):
         """The sessions the name has traded in by the cut: the one under way at the cut included - its minutes so far are known, its
         daily candle is not."""
         return [r["date"] for r in self._s.daily(name) if self._cal.open(r["date"]) < self._cut]
+
+    def under_way(self, name):
+        """The session under way at the cut: a settled day the cut falls inside (its minutes ended by the cut), or the source's own session
+        under way - its data reaching the earlier of its last minute and the cut."""
+        u = self._s.under_way(name)
+        if u is not None and self._cal.open(u[0]) < self._cut:
+            return u[0], min(u[1], self._cut)
+        return None
 
     def horizon(self):
         return self._cut
@@ -351,7 +393,9 @@ class Door:
                 blocks = _c.assemble(bars.cols_ms(), n_min, closes_only=self._src.closes_only(name))   # THE ONE MINUTE ASSEMBLER - the chart's (the source's minutes are whole minutes)   # THE ONE CUT and THE ONE REDUCER - the chart's
             self._blocks[key] = (blocks, [b["t_end"] for b in blocks])
         blocks, known = self._blocks[key]
-        return CandleView(blocks, bisect.bisect_right(known, now), "%s %s %s" % (name, res, day))
+        u = self._src.under_way(name)
+        lim = min(now, u[1]) if u is not None and u[0] == day else now     # the session under way: a candle is known once the data reaches its end
+        return CandleView(blocks, bisect.bisect_right(known, lim), "%s %s %s" % (name, res, day))
 
 
 def _same(a, b):
@@ -488,6 +532,26 @@ def _selftest():
     seam_m = [pick(a, KH) for a in eng_h] == [pick(b, KH) for b in chart_h] and len(eng_h) == 7
     chk("THE SEAM: on the same bars every week, month and hour candle the engine hands out is the chart's, field for field (one assembly: candles.period_candles / minute_candles); the one still open is the chart's alone",
         seam_p and seam_m, str((seam_p, seam_m, len(eng_h), len(chart_h))))
+    # THE SESSION UNDER WAY (2026-10-09, after an intraday strategy decided nothing in the session whose candles the chart drew): a session
+    # with minutes and no settled day is in the schedule, as far as its data reaches - and the door never reads a candle the data has not finished
+    d7 = dates[7]
+    reach = XT.et(d7, "11:03")                                                    # the feed holds the minutes through 11:02
+    mins_uw = dict(mins)
+    mins_uw[("T", d7)] = [m for m in mins[("T", d7)] if m["t"] < reach]
+    uw = TapeSource({"T": daily[:7]}, mins_uw)
+    tr = Truncated(uw, cal, XT.et(d7, "12:30"))
+    chk("a session with minutes and no settled day is the session under way, its data reaching the end of its last minute (11:03) - beside the settled days, which are the sessions; cut at 12:30 the same, cut at 10:00 the cut; a tape whose every session settled has none",
+        uw.sessions("T") == dates[:7] and uw.under_way("T") == (d7, reach) and tr.under_way("T") == (d7, reach)
+        and Truncated(uw, cal, XT.et(d7, "10:00")).under_way("T") == (d7, XT.et(d7, "10:00")) and TapeSource({"T": daily}, mins).under_way("T") is None
+        and TapeSource({"T": daily}, mins).sessions("T") == dates, (uw.sessions("T")[-2:], uw.under_way("T")))
+
+    class Unaware(Truncated):                                                     # the door as it was: no session under way
+        def under_way(self, name):
+            return None
+    v5 = Door(Clock(XT.et(d7, "12:30")), tr, cal).candles("T", "5m", day=d7)
+    v5u = Door(Clock(XT.et(d7, "12:30")), Unaware(uw, cal, XT.et(d7, "12:30")), cal).candles("T", "5m", day=d7)
+    chk("THE DOOR AT THE DATA'S EDGE: at 12:30 the session under way's 5-minute candles are known through 10:55 - 11:00; the 11:00 candle holds three of its five minutes and is not read (a door blind to the session under way reads it as closed, its close 11:02's)",
+        len(v5) == 18 and v5[-1]["t_end"] == XT.et(d7, "11:00") and len(v5u) == 19 and v5u[-1]["t_end"] == XT.et(d7, "11:05"), (len(v5), len(v5u)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

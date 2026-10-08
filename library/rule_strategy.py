@@ -915,6 +915,42 @@ def _selftest():
     mv_ = [(sp_, (vocabulary(sp_, "T") or {}).get("measures")) for sp_ in ("sma:20", "ema:5~sS/1W", "rsi:14", "atr:14", "macd:3,6,3", "swings:10")]
     chk("the editor learns what each line measures on the chart: a price line its security's price (the chart's, or its source's), RSI its own kind, the ATR in its security's price; MACD and swings nothing to compare",
         mv_ == [("sma:20", ("price", "T")), ("ema:5~sS/1W", ("price", "S")), ("rsi:14", ("rsi",)), ("atr:14", ("atr", "T")), ("macd:3,6,3", None), ("swings:10", None)], mv_)
+    # and the trade stayed open - the schedule held settled days alone): T's 5-minute closes rise all of day A (settled); day B is under way,
+    # its minutes through 10:44 - 200 .. 205, then 150 in the 10:00 - 10:05 candle
+    ub = [d for d in cal.dates if d >= "2025-03-03"][:2]
+    blk = {ub[0]: [100.0 + k for k in range(78)], ub[1]: [200.0, 201.0, 202.0, 203.0, 204.0, 205.0] + [150.0] * 9}
+    mrow = lambda d, k, j, c: {"t": cal.open(d) + 5 * k + j, "o": c, "h": c, "l": c, "c": c, "v": 100, "vw": c}
+    mins_b = {("T", d): [mrow(d, k, j, c) for k, c in enumerate(blk[d]) for j in range(5)] for d in ub}
+    day_a = {"date": ub[0], "o": 100.0, "h": 177.0, "l": 100.0, "c": 177.0, "v": 7800, "vw": 140.0}
+    rb = {"buy": [{"while": [W("sma:2", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}
+
+    class Settled(TL.TapeSource):                                                 # the schedule as it was: settled days alone
+        def under_way(self, name):
+            return None
+    runs_b = [run_rule("T", rb, src_(({"T": [day_a]}), mins_b), cal, execution=E.Execution("next_open", "next_open"), res="5m", start=ub[0], end=ub[1])[0]
+              for src_ in (TL.TapeSource, Settled)]
+    gb, gs = (wall_fills(r_) for r_ in runs_b)
+    last_end = runs_b[0]["strategy"].cols["t_end"][-1]
+    chk("THE SESSION UNDER WAY IS A SESSION: bought at day A's 09:40 open (101 above its 2-candle average at 09:40); day B's 10:00 - 10:05 candle closes at 150, below its average 177.5 - sold at 10:05, inside the session under way; no candle is read past its data (the last stepped ends at 10:45); with the settled days alone the trade stays open",
+        gb == [(ub[0] + " 09:40", "BUY"), (ub[1] + " 10:05", "SELL")] and [f[2] for f in runs_b[0]["fills"]] == [102.0, 150.0] and gs == [(ub[0] + " 09:40", "BUY")]
+        and last_end == cal.open(ub[1]) + 75, (gb, gs, last_end))
+    full_b = dict(mins_b)
+    full_b[("T", ub[1])] = [mrow(ub[1], k, j, (blk[ub[1]] + [150.0] * 78)[k]) for k in range(78) for j in range(5)]   # day B's every minute, through 15:59 - its day not settled
+    r5c = run_rule("T", rb, TL.TapeSource({"T": [day_a]}, full_b), cal, execution=E.Execution("next_open", "next_open"), res="5m", start=ub[0], end=ub[1])[0]
+    r1d = run_rule("T", rb, TL.TapeSource({"T": [day_a]}, full_b), cal, execution=E.Execution("next_open", "next_open"), res="1D", start=ub[0], end=ub[1])[0]
+    chk("THE CLOSE BELONGS TO THE SETTLED SESSION: day B under way with every minute through 15:59 - the 5-minute rule's last decision is the 15:50 - 15:55 candle's (the 15:55 - 16:00 one ends at the close, judged once the day settles), and the daily rule decides at day A's close alone (at B's close it would act on day A's candle)",
+        r5c["strategy"].cols["t_end"][-1] == cal.close(ub[1]) - 5 and r1d["result"].decisions == 1, (r5c["strategy"].cols["t_end"][-1] - cal.open(ub[1]), r1d["result"].decisions))
+    asked = []
+
+    class Counting(TL.TapeSource):                                                # the feed's minutes per name cost an ask: who asks for them
+        def under_way(self, name):
+            asked.append(name)
+            return TL.TapeSource.under_way(self, name)
+    run_rule("T", rb, Counting({"T": [day_a]}, full_b), cal, execution=E.Execution("next_open", "next_open"), res="1D", start=ub[0], end=ub[1])
+    n_daily = len(asked)
+    run_rule("T", rb, Counting({"T": [day_a]}, full_b), cal, execution=E.Execution("next_open", "next_open"), res="5m", start=ub[0], end=ub[1])
+    chk("ONLY A STRATEGY DECIDING INSIDE A SESSION ASKS FOR THE SESSION UNDER WAY: the daily rule (it decides at closes alone) never asks - over hundreds of names the Strategy pane asked each one's minutes and never settled; the 5-minute rule asks",
+        n_daily == 0 and len(asked) > 0, (n_daily, len(asked)))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
