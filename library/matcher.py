@@ -37,6 +37,8 @@ import copy as _copy
 import sys
 from dataclasses import dataclass, field
 
+import numpy as np
+
 import exchange_time as XT
 import timeline as TL
 
@@ -377,26 +379,27 @@ def _choose(outs, c, unclear):
     return (rank[0], rank[-1]) if unclear == "stopped" else (rank[-1], rank[0])
 
 
-def _minutes_walk(book, name, rows, first_row_t, date, mode, unclear):
-    """A day's minutes in time order, coarse to fine: a whole aligned hour or five minutes that no order can reach is cleared in one
-    check; a block an order can reach is opened; a minute is resolved - or, when it cannot say what came first, settled by the `unclear`
-    setting and recorded. Returns (book, [assumption records])."""
-    ts = [r["t"] for r in rows]
+def _minutes_walk(book, name, bars, first_row_t, date, mode, unclear):
+    """A day's minutes (timeline.Bars, in time order), coarse to fine: a whole aligned hour or five minutes that no order can reach is
+    cleared in one check - its extremes read from the columns' slice (2026-10-08, step 4: no Python object per minute); a block an order
+    can reach is opened; a minute is resolved - or, when it cannot say what came first, settled by the `unclear` setting and recorded.
+    Returns (book, [assumption records])."""
+    ts = bars.t
     b = book
     assumed = []
     op = first_row_t
-    i = 0
-    while i < len(rows):
+    i, n = 0, len(ts)
+    while i < n:
         if not b.orders:
             break
         step = 0
         if mode != "ticks":
+            ti = int(ts[i])
             for size in (60, 5):
-                if (rows[i]["t"] - op) % size == 0:
-                    j = bisect.bisect_left(ts, rows[i]["t"] + size)
-                    blk = rows[i:j]
-                    bo, bh, bl = blk[0]["o"], max(r["h"] for r in blk), min(r["l"] for r in blk)
-                    ctx = {"session": date, "first_of_session": rows[i]["t"] == first_row_t}
+                if (ti - op) % size == 0:
+                    j = int(np.searchsorted(ts, ti + size, side="left"))
+                    bo, bh, bl = float(bars.o[i]), float(np.max(bars.h[i:j])), float(np.min(bars.l[i:j]))
+                    ctx = {"session": date, "first_of_session": ti == first_row_t}
                     if not any(_reachable(od, bo, bh, bl, ctx) for od in b.orders):
                         _mark(b, bh)
                         _mark(b, bl)
@@ -405,7 +408,7 @@ def _minutes_walk(book, name, rows, first_row_t, date, mode, unclear):
         if step:
             i += step
             continue
-        r = rows[i]
+        r = bars.row(i)
         ctx = {"t": r["t"], "t_end": r["t"] + 1, "t_open": r["t"], "session": date, "res": "1m", "first_of_session": r["t"] == first_row_t}
         out = resolve(b, r, ctx)
         if out[0] == "ok":
@@ -482,6 +485,10 @@ def advance(book, name, t0, t1, src, cal, days, mode="auto", unclear="stopped", 
 
 
 def _session(b, name, date, op, cl, t0, t1, src, day, mode, unclear, stats=None):
+    if not b.orders:                                              # NOTHING RESTS (2026-10-08, step 4): no candle can fill anything and no order lives to the close - the session is not opened, its minutes never read
+        if stats is not None:
+            stats["idle"] = stats.get("idle", 0) + 1
+        return b, []
     if day is None:
         mins = src.minutes(name, date)
         if mins is None:                                          # the name did not trade this session: nothing fills; its session orders go at the close
@@ -493,8 +500,7 @@ def _session(b, name, date, op, cl, t0, t1, src, day, mode, unclear, stats=None)
             if any(od.kind == "MOC" and od.session == date for od in b.orders):
                 raise Halt("%s %s: no closing price for a market-on-close" % (name, date))
         lo, hi = max(op, t0), min(cl, t1)
-        rows = [r for r in mins if lo <= r["t"] and r["t"] + 1 <= hi]
-        bb, assumed = _minutes_walk(b.clone(), name, rows, mins[0]["t"], date, "ticks" if mode == "ticks" else "minutes", unclear)
+        bb, assumed = _minutes_walk(b.clone(), name, mins.between(lo, hi), int(mins.t[0]), date, "ticks" if mode == "ticks" else "minutes", unclear)
         if cl <= t1:
             bb.orders = [od for od in bb.orders if od.session != date]
         if stats is not None:
@@ -523,8 +529,7 @@ def _session(b, name, date, op, cl, t0, t1, src, day, mode, unclear, stats=None)
             return bb, []
         raise Halt("%s %s: no minute data - this stretch of the day needs its minutes and they do not exist" % (name, date))
     lo, hi = max(op, t0), min(cl, t1)
-    rows = [r for r in mins if lo <= r["t"] and r["t"] + 1 <= hi]
-    bb, assumed = _minutes_walk(b.clone(), name, rows, mins[0]["t"], date, mode, unclear)
+    bb, assumed = _minutes_walk(b.clone(), name, mins.between(lo, hi), int(mins.t[0]), date, mode, unclear)
     if stats is not None:
         stats["by_minutes"] = stats.get("by_minutes", 0) + 1
     if cl <= t1:
@@ -605,7 +610,7 @@ def _selftest():
     mins_b = mk([(99, 100.5, 99, 100.5), (100.5, 103, 100.5, 102), (102, 102, 96, 96.5), (96.5, 101, 96.5, 101)])  # the buy, then the dip
     def via_minutes(mins):
         bb = Book(); bb.seq = 1; od = bracket(); od.id = 1; bb.orders.append(od)
-        return _minutes_walk(bb, "T", mins, mins[0]["t"], D, "minutes", "stopped")
+        return _minutes_walk(bb, "T", TL.Bars.from_rows(mins), mins[0]["t"], D, "minutes", "stopped")
     ra, rb = via_minutes(mins_a), via_minutes(mins_b)
     chk("path A read from its minutes: the dip came before the buy - bought 100, held, nothing assumed", [(f["side"], f["price"]) for f in ra[0].fills] == [("BUY", 100)] and ra[0].pos == 1 and ra[1] == [])
     chk("path B read from its minutes: the dip came after the buy - bought 100, stopped 97 in the minute that crossed it",
@@ -620,7 +625,7 @@ def _selftest():
     def floor_walk(unclear):
         bb = Book(); bb.seq = 1
         od = Order("BUY", "STP", 100, why="entry", children=(Child("SELL", "STP", pct=0.0, why="floor"),)); od.id = 1; bb.orders.append(od)
-        return _minutes_walk(bb, "T", fm1, op, D, "minutes", unclear)
+        return _minutes_walk(bb, "T", TL.Bars.from_rows(fm1), op, D, "minutes", unclear)
     st, hd = floor_walk("stopped"), floor_walk("held")
     try:
         floor_walk("halt"); halted = None
@@ -656,9 +661,9 @@ def _selftest():
             od = Order("BUY", "STP", lvl, children=(Child("SELL", "STP", pct=rng2.uniform(0.001, 0.01), why="stop"), Child("SELL", "STP", level=lvl * (1 - rng2.uniform(0.0, 0.004)), why="exit")))
             od.id = 1; bb.orders.append(od)
             return bb
-        rng2 = random.Random(trial); f1 = _minutes_walk(fresh(), "T", mins, op, D, "minutes", "stopped")
-        rng2 = random.Random(trial); f2 = _minutes_walk(fresh(), "T", mins, op, D, "ticks", "stopped")
-        rng2 = random.Random(trial); f3 = _minutes_walk(fresh(), "T", mins, op, D, "minutes", "held")
+        rng2 = random.Random(trial); f1 = _minutes_walk(fresh(), "T", TL.Bars.from_rows(mins), op, D, "minutes", "stopped")
+        rng2 = random.Random(trial); f2 = _minutes_walk(fresh(), "T", TL.Bars.from_rows(mins), op, D, "ticks", "stopped")
+        rng2 = random.Random(trial); f3 = _minutes_walk(fresh(), "T", TL.Bars.from_rows(mins), op, D, "minutes", "held")
         traded += bool(f1[0].fills); split += len(f1[1]) > 0
         worse_ok = worse_ok and all(a["value"] <= a["value_other"] + 1e-9 for a in f1[1]) and all(a["value"] >= a["value_other"] - 1e-9 for a in f3[1])
         key = lambda out: ([(round(f["price"], 9), f["side"], f["t"], f.get("assumed")) for f in out[0].fills], [a["t"] for a in out[1]])
@@ -686,7 +691,7 @@ def _selftest():
 
     def trail_walk(mins, od, pos=1, avg=90, unclear="stopped"):
         bb = Book(pos, avg); bb.seq = 1; od.id = 1; bb.orders.append(od)
-        return _minutes_walk(bb, "T", mins, mins[0]["t"], D, "minutes", unclear)
+        return _minutes_walk(bb, "T", TL.Bars.from_rows(mins), mins[0]["t"], D, "minutes", unclear)
     seq = [(100, 101, 99.5, 101), (101, 103, 100.8, 102.9), (102.9, 103, 98, 98.5), (98.5, 98.6, 97, 97.2)]
     w1, w2 = trail_walk(mk(seq), tr()), trail_walk(mk(seq[:3] + [(97.5, 97.9, 97, 97.2)]), tr())
     chk("minutes by hand (peak 100, 5 %): 101 lifts the line to 95.95, 103 to 97.85; a minute under the peak dipping to 98 leaves it; the next minute's low 97 sells at the line 97.85 at 09:33, nothing assumed; the same minute opening at 97.5, under the line, sells at that open",
