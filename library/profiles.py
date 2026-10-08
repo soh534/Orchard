@@ -24,9 +24,10 @@ The contract: `src` = WHAT to compute, `gran` = OUT OF WHAT (the bars beneath th
 
 import math
 
+import numpy as np
+
 import candles as _c
 import exchange_time as XT
-import polygon_minute as pm
 
 
 # ---------------------------------------------------------------- the profiles ------------------------
@@ -309,6 +310,11 @@ def _cols(rows):
     return {k: [r.get(k) for r in rows] for k in ("h", "l", "v", "o", "c", "vw")}
 
 
+def _lists(cols, mask=None):
+    """{h,l,v,o,c,vw} column lists out of the one read's columns (candles.bars; NaN -> None)."""
+    return {k: [None if x != x else x for x in (cols[k] if mask is None else cols[k][mask]).tolist()] for k in ("h", "l", "v", "o", "c", "vw")}
+
+
 def _day_of(c):
     """The ET session date a candle belongs to (daily family carries `date`; intraday carries its epoch-ms `t`)."""
     return c["date"] if c.get("date") is not None else XT.at_ms(c["t"]).date().isoformat()
@@ -320,11 +326,11 @@ def _minutes_under(ticker, res, cands, i0, i1, eth, progress=None):
     rth = (eth == "0")
     if res in _c.DAILY_RES:
         start = cands[i0].get("dateStart") or cands[i0]["date"]; end = cands[i1]["date"]
-        return _cols(_c.minutes(ticker, start, end, rth=rth, progress=progress))
+        return _lists(_c.bars(ticker, "1minute", start, end, rth=rth, progress=progress))
     im = _c.INTRA_IM[res]; collapse = (eth == "collapse")
-    keys = {c["key"] for c in cands[i0:i1 + 1]}
-    rows = _c.minutes(ticker, _day_of(cands[i0]), _day_of(cands[i1]), rth=rth, progress=progress)
-    return _cols([r for r in rows if _c.minute_key(int(r["t"] // 60000), im, collapse) in keys])
+    cols = _c.bars(ticker, "1minute", _day_of(cands[i0]), _day_of(cands[i1]), rth=rth, progress=progress)
+    s_ = XT.cut_many(_c._cal(), cols["t"] // 60000, im, pool=collapse)[0]       # THE ONE CUT: each minute's candle, by its start
+    return _lists(cols, np.isin(s_, [int(c["t"] // 60000) for c in cands[i0:i1 + 1]]))
 
 
 def _daily(ticker, group, ds, eth):

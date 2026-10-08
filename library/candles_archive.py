@@ -38,7 +38,7 @@ import paths
 MAGIC = b"OCA1"
 FEED_DELAY = 30            # minutes: Polygon's feed trails the market (~15 min); a candle exists in the feed this long after its stretch ended
 _HEAD = struct.Struct("<4sII")
-_LOCAL = threading.RLock()                       # one appender per process at a time (the pack's FileLock orders the processes)
+_LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
 _SCAN = {}                                       # str(path) -> (size_bytes, [(header, offset, end)]) - a pack is scanned once, then only what was added
 
 
@@ -127,7 +127,11 @@ def add(reply, root=None):
     size, scope = reply["size"], reply["scope"]
     path = path_of(size, scope, root)
     raw = b"".join(reply["pages"])
-    with _LOCAL, fileio.FileLock(path.with_suffix(".lock")):
+    new_results = _results(reply["pages"])
+    body = gzip.compress(raw, 6)                                     # packed before the lock: only the append is one writer at a time
+    with _LOCKS_GUARD:
+        lk = _LOCKS.setdefault(str(path), threading.RLock())
+    with lk, fileio.FileLock(path.with_suffix(".lock")):
         whole = _scan(path)
         if whole:
             try:
@@ -146,11 +150,10 @@ def add(reply, root=None):
         same = [f for f in whole if f[0]["asked"] == reply["asked"]]
         if same:
             last = same[-1]
-            if _results(pages(size, scope, (last[0], last[1]), root)) == _results(reply["pages"]):
+            if _results(pages(size, scope, (last[0], last[1]), root)) == new_results:
                 return False
-        body = gzip.compress(raw, 6)
         head = {"size": size, "scope": scope, "url": reply["url"], "asked": reply["asked"], "asked_at": reply["asked_at"],
-                "got_at": reply["got_at"], "pages": [len(b) for b in reply["pages"]], "n": len(_results(reply["pages"])), "crc": zlib.crc32(body)}
+                "got_at": reply["got_at"], "pages": [len(b) for b in reply["pages"]], "n": len(new_results), "crc": zlib.crc32(body)}
         hb = json.dumps(head, separators=(",", ":")).encode("utf-8")
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "ab") as fh:

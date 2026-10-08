@@ -10,7 +10,8 @@ Two raw sources feed one bucketer (bucket_ohlc, here):
   - DAILY facts from the dataset (viz/dataset_query) — px IS the close; the day store's exact scaled int64 cells.
     res 1D returns them straight; 1W/1M resample them through the bucketer (Monday-week / calendar
     month keys that match the browser's old aggDaily bit-for-bit, so the parity harness passes).
-  - INTRADAY 1-minute bars from researchv2/polygon_minute — res 1m..4h buckets them (added in L0.2).
+  - INTRADAY 1-minute candles through bars() - the candle store, built from the candle archive (2026-10-08) - res 1m..4h assembled
+    from them by assemble().
 
 Cached to dataset.bin's mtime (daily) the same way dataset_query / derivations invalidate.
 """
@@ -19,7 +20,9 @@ import bisect
 import datetime as dt
 import math
 import sys
+import os
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -27,8 +30,9 @@ import numpy as np
 
 import dataset_query as dq
 
-import polygon_minute as pm
+import candles_archive as arc
 import exchange_time as XT
+import polygon_fetch as pf
 
 _EPOCH = dt.date(1970, 1, 1)
 
@@ -139,19 +143,18 @@ _INTRA_LOCK = threading.Lock()
 
 def _intra_version(ticker, start, end):
     """What a finished window's candles are built from, as stamps: the two dataset facts its minutes read - the labels the security
-    carried over the window and its splits (label_stretches, _split_marks: minutes()) - and the write time of every month of minutes
-    behind them, from ONE look at the minute store's index. A label changed, a split recorded, a month written again: another version.
+    carried over the window and its splits (label_stretches, _split_marks: bars()) - and the size of each label's pack in the candle
+    archive (only ever added to: a reply kept since is another version). A label changed, a split recorded, a reply kept: another version.
     (2026-10-07: the dataset FILE's write time stood for its facts, and the dataset is rebuilt several times a day - four on the 7th,
     nothing a minute reads changed - so every kept candle was thrown away and the next chart rebuilt eight years of hours.)"""
     ds = dq._load()
     stretches = label_stretches(ticker, start, end, ds)
-    ix = pm._mstore.index()
     v = [tuple(stretches), tuple(_split_marks(ticker, ds))]
     for lab, a, b in stretches:
-        y, m = int(a[:4]), int(a[5:7])
-        while (y, m) <= (int(b[:4]), int(b[5:7])):
-            v.append(ix.mtime(lab, y, m))
-            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+        try:
+            v.append(os.path.getsize(arc.path_of("1minute", lab.replace("-", "."))))
+        except OSError:
+            v.append(None)
     return tuple(v)
 
 
@@ -190,34 +193,18 @@ def intraday_candles(ticker, res, start, end, eth="0", progress=None):
 
 
 def _intraday_build(ticker, res, start, end, eth="0", progress=None):
-    """im-minute session-aligned candles from raw minutes (the minute store via bars_range), bucketed by the
-    ONE bucket_ohlc. eth mirrors the browser's ethMode: "0"=RTH only, "1"=extended hours, "collapse"=
-    extended pooled into PRE/POST per day. Each candle carries t (its first minute's epoch-ms) + label.
-    A window reaching today includes today's not-yet-settled bars — bars_range overlays them at the
-    minute source; there is no live "mode" anywhere, the response is simply all the candles that
-    exist. v in MILLIONS of shares: the ONE unit the candle service speaks at every resolution
-    (daily-family v comes from dataset.bin in millions; the volume pane must never care which
-    source fed it)."""
-    im = INTRA_IM[res]
-    rth = (eth == "0")
-    collapse = (eth == "collapse")
-    rows = minutes(ticker, start, end, rth=rth, progress=progress)   # THE SECURITY's minutes: by the label it carried each day, its splits applied
-    keyed = minute_keys([int(b["t"] // 60000) for b in rows], im, collapse)   # THE ONE CUT, once per minute: the flow below and the assembler share it
-    flow = {}
-    for b, k in zip(rows, keyed[0]):
-        h, l, c, v = b.get("h"), b.get("l"), b.get("c"), b.get("v")   # the bucket's MINUTE-attributed money flow (CMF fine): Σ mfm_min·vol_min and Σ vol_min — the same pass that buckets the candle
-        if h is not None and l is not None and c is not None and v is not None and v > 0 and h > l:
-            f = flow.setdefault(k, [0.0, 0.0])
-            f[0] += ((c - l) - (h - c)) / (h - l) * v
-            f[1] += v
-    out = minute_candles(rows, im, collapse, keyed=keyed)   # THE ONE MINUTE ASSEMBLER (the engine's too)
+    """im-minute session-aligned candles from the security's 1-minute candles (bars(): the candle store, its labels and splits), by THE
+    ONE MINUTE ASSEMBLER. eth mirrors the browser's ethMode: "0"=RTH only, "1"=extended hours, "collapse"= extended pooled into PRE/POST
+    per day. Each candle carries t (its start, epoch-ms), tEnd and its label, and the minute money flow (mfv, lit). A window reaching
+    today includes the session under way (bars() appends it); there is no live "mode". v in MILLIONS of shares: the ONE unit the candle
+    service speaks at every resolution (daily-family v comes from the dataset in millions; the volume pane never cares which fed it)."""
+    out = assemble(bars(ticker, "1minute", start, end, rth=(eth == "0"), progress=progress), INTRA_IM[res], collapse=(eth == "collapse"), flow=True)
     for c in out:
         c["t"], c["tEnd"] = c["t"] * 60000, c.pop("t_end") * 60000   # THE CANDLE IS ITS CUT, in the browser's epoch-ms
         c["label"] = _intra_label(c["t"])
         c["v"] = c["v"] / 1e6                         # raw shares -> millions (after bucketing; vw weighting is scale-invariant)
-        f = flow.get(c["key"])
-        c["mfv"] = (f[0] / 1e6) if f else None       # minute money-flow volume (millions) — a candle with no valid minute is unknown, not zero
-        c["lit"] = (f[1] / 1e6) if f else None       # minute (lit) volume (millions)
+        c["mfv"] = (c["mfv"] / 1e6) if c["mfv"] is not None else None   # minute money-flow volume (millions) - a candle with no valid minute is unknown, not zero
+        c["lit"] = (c["lit"] / 1e6) if c["lit"] is not None else None   # minute (lit) volume (millions)
     return out
 
 
@@ -320,11 +307,11 @@ def group_minute_rows(ds, tickers, set_kind, floor, base, start, end, hold=False
     prev_di = lambda d: (lambda k: k if k >= 0 else None)(bisect.bisect_left(dates, d) - 1)   # the last dataset session before d
     mins = {t: {} for t in tickers}
     for t in tickers:
-        for r in minutes(t, sess[0], sess[-1], rth=True):
-            m = int(r["t"] // 60000)
-            k = cal.session_at(m)
-            if k is not None:
-                mins[t].setdefault(cal.dates[k], []).append((m, r.get("c")))
+        cols = bars(t, "1minute", sess[0], sess[-1], rth=True)   # the regular session's: every minute is inside one
+        m_ = cols["t"] // 60000
+        k_ = XT.cut_many(cal, m_, 1)[2]
+        for m, k, c in zip(m_.tolist(), k_.tolist(), cols["c"].tolist()):
+            mins[t].setdefault(cal.dates[k], []).append((m, None if c != c else c))
     hb = None
     if hold:
         hb = _held_basket(ds, tickers, set_kind, floor, base)
@@ -601,60 +588,205 @@ def _split_marks(ticker, ds=None):
     return [(XT.et(first, "00:00") * 60000, float(f)) for first, f in ((m or {}).get("splits") or [])]
 
 
-def adjusted(rows, marks):
-    """Raw minutes (as traded) -> the security's, by the dataset's own rule (build_dataset.record_rows): every bar dated before a
-    split's first session has its prices x factor and its volume / factor. A new list; the rows are not touched."""
-    if not marks or not rows:
-        return rows
-    out = []
-    for r in rows:
-        f = 1.0
+FIELDS = ("o", "h", "l", "c", "v", "vw", "n")
+_ASKING = {}                                    # (size, scope) -> the lock its on-demand asks are made under: two requests for one cold name ask once
+_ASKING_GUARD = threading.Lock()
+
+
+def _empty_cols():
+    return {"t": np.empty(0, dtype=np.int64), **{f: np.empty(0) for f in FIELDS}}
+
+
+def _concat(parts):
+    parts = [p for p in parts if len(p["t"])]
+    if not parts:
+        return _empty_cols()
+    return {k: np.concatenate([p[k] for p in parts]) for k in ("t",) + FIELDS}
+
+
+def _take(cols, mask):
+    return {k: v[mask] for k, v in cols.items()}
+
+
+def _held(size, scope, a, b, progress=None):
+    """THE ON-DEMAND ASK (2026-10-08): the sessions a..b of `scope` the archive does not hold settled, asked of Polygon now and kept as
+    sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing."""
+    import ingest
+    with _ASKING_GUARD:
+        lk = _ASKING.setdefault((size, scope), threading.Lock())
+    with lk:
+        if ingest.candle_work(size, [(scope, a, b)]):
+            prog = (lambda k, n, ph: progress(k, n)) if progress is not None else None
+            ingest.sync_candles(size, [(scope, a, b)], progress=prog, budget=10 ** 9)
+
+
+def _forming_cols(label):
+    """The session under way: its 1-minute candles so far, from Polygon's feed (never kept - only a settled session is a fact the archive
+    holds), as columns."""
+    rows = _forming_rows(label)
+    return rows_cols(rows) if rows else _empty_cols()
+
+
+def bars(ticker, size, start, end, rth=True, progress=None):
+    """THE ONE READ OF A SECURITY'S CANDLES (2026-10-08: a candle's size is only a parameter): its `size` candles over the
+    sessions start..end (ISO dates) as columns {t: epoch-ms int64, o h l c v vw n: float64, NaN = no value} - read under the name it
+    carried on each day (label_stretches), from the candle store (built from the archive; a session the archive lacks is asked first),
+    its splits applied (the dataset's rule: before a split's first session, prices x factor, volume / factor), the session under way
+    appended when the window reaches it. rth: the regular sessions only (the calendar's open to its close, early closes included).
+    Every reader of a security's intraday candles reads them here - the chart, the engine, the paper book's mirror, the profiles, the
+    money flow, the baskets."""
+    import candle_store
+    ds = dq._load()
+    parts = []
+    for lab, a, b in label_stretches(ticker, start, end, ds):
+        scope = lab.replace("-", ".")                       # Polygon names BRK-B as BRK.B
+        _held(size, scope, a, b, progress)
+        t1 = XT.et((dt.date.fromisoformat(b) + dt.timedelta(days=1)).isoformat(), "00:00") * 60000
+        parts.append(candle_store.read(size, scope, XT.et(a, "00:00") * 60000, t1))
+    cols = _concat(parts)
+    if end >= XT.today():
+        lab = (label_stretches(ticker, end, end, ds) or [(ticker, end, end)])[-1][0]
+        m = ds["by_t"].get(ticker)
+        if m is None or "label" not in m or m["t"] == m["label"]:   # a living security's (an ended one has no session under way)
+            tail = _forming_cols(lab)
+            if len(tail["t"]):
+                cols = _concat([_take(cols, cols["t"] < tail["t"][0]), tail])
+    marks = _split_marks(ticker, ds)
+    if marks and len(cols["t"]):
+        f = np.ones(len(cols["t"]))
         for t0, fac in marks:
-            if r["t"] < t0:
-                f *= fac
-        if f == 1.0:
-            out.append(r)
-            continue
-        q = dict(r)
+            f[cols["t"] < t0] *= fac
         for k in ("o", "h", "l", "c", "vw"):
-            if q.get(k) is not None:
-                q[k] = q[k] * f
-        if q.get("v") is not None:
-            q["v"] = q["v"] / f
-        out.append(q)
+            cols[k] = cols[k] * f
+        cols["v"] = cols["v"] / f
+    if rth and len(cols["t"]):
+        s_, e_, k_ = XT.cut_many(_cal(), cols["t"] // 60000, 1)
+        op = np.asarray(_cal().opens)
+        cl = np.asarray(_cal().closes)
+        m_ = cols["t"] // 60000
+        kk = np.clip(k_, 0, None)
+        cols = _take(cols, (k_ >= 0) & (m_ >= op[kk]) & (m_ < cl[kk]))
+    return cols
+
+
+def assemble(cols, n, collapse=False, closes_only=False, flow=False):
+    """THE ONE MINUTE ASSEMBLER (2026-10-02 the chart and the engine both; 2026-10-08 on columns): 1-minute candles (bars()'s columns,
+    chronological) -> n-minute candles by THE ONE CUT (exchange_time.cut_many) and THE ONE REDUCER's rule (Running: the first open, the
+    highest high, the lowest low, the last close, the volume summed, the VWAP weighted over the minutes that carry one and volume - none
+    when none does; a minute with no open, high, low or close passed over), each {key, date, t, t_end (whole minutes), o, h, l, c, v, vw}.
+    collapse: the pre-market and the after-hours one candle each. closes_only (a basket's minutes): each candle its last close alone.
+    flow: each candle also carries (mfv, lit) - the money-flow volume and the volume of its minutes with a range and volume."""
+    cal = _cal()
+    t = cols["t"]
+    o, h, l, c, v, vw = (cols[k] for k in ("o", "h", "l", "c", "v", "vw"))
+    if closes_only:
+        o = h = l = c
+    good = ~(np.isnan(o) | np.isnan(h) | np.isnan(l) | np.isnan(c))
+    m = t // 60000
+    s, e, k = XT.cut_many(cal, m, n, pool=collapse)
+    out_rows = np.flatnonzero(good & (k < 0))
+    idx = np.flatnonzero(good & (k >= 0))
+    out = []
+    if len(idx):
+        sv = s[idx]
+        starts = np.flatnonzero(np.r_[True, sv[1:] != sv[:-1]])
+        ends = np.r_[starts[1:], len(idx)] - 1
+        vv = np.nan_to_num(v[idx], nan=0.0)
+        hasw = ~np.isnan(vw[idx]) & (vv > 0)
+        wsum = np.add.reduceat(np.where(hasw, vw[idx] * vv, 0.0), starts)
+        wvol = np.add.reduceat(np.where(hasw, vv, 0.0), starts)
+        O, C = o[idx][starts], c[idx][ends]
+        H, L = np.maximum.reduceat(h[idx], starts), np.minimum.reduceat(l[idx], starts)
+        V = np.add.reduceat(vv, starts)
+        S, E, K = sv[starts], e[idx][starts], k[idx][starts]
+        if flow:
+            fm = good & (k >= 0) & ~np.isnan(v) & (v > 0) & (h > l)
+            fi = np.searchsorted(S, s[fm])
+            mfm = ((c[fm] - l[fm]) - (h[fm] - c[fm])) / (h[fm] - l[fm]) * v[fm]
+            MFV = np.bincount(fi, weights=mfm, minlength=len(S))
+            LIT = np.bincount(fi, weights=v[fm], minlength=len(S))
+            HAS = np.bincount(fi, minlength=len(S)) > 0
+        for j in range(len(S)):
+            kj, st = int(K[j]), int(S[j])
+            d = cal.dates[kj]
+            if collapse and not (cal.opens[kj] <= st < cal.closes[kj]):
+                key = "%s#%s" % (d, "PRE" if st < cal.opens[kj] else "POST")   # the chart's collapse: a part of the day pooled
+            else:
+                key = "%s#%d" % (d, st)
+            cnd = {"key": key, "date": d, "t": st, "t_end": int(E[j]), "o": float(O[j]), "h": float(H[j]), "l": float(L[j]), "c": float(C[j]),
+                   "v": float(V[j]), "vw": float(wsum[j] / wvol[j]) if wvol[j] > 0 else None}
+            if closes_only:
+                cnd["o"] = cnd["h"] = cnd["l"] = cnd["v"] = cnd["vw"] = None
+            if flow:
+                cnd["mfv"], cnd["lit"] = (float(MFV[j]), float(LIT[j])) if HAS[j] else (None, None)
+            out.append(cnd)
+    for j in out_rows:                                        # a minute outside every part of a session day: its own key, the old rule
+        key = minute_key(int(m[j]), n, collapse)
+        cnd = {"key": key, "date": key.split("#")[0], "t": int(m[j]), "t_end": int(m[j]) + n, "o": float(o[j]), "h": float(h[j]), "l": float(l[j]),
+               "c": float(c[j]), "v": float(np.nan_to_num(v[j])), "vw": (float(vw[j]) if not np.isnan(vw[j]) and v[j] > 0 else None)}
+        if closes_only:
+            cnd["o"] = cnd["h"] = cnd["l"] = cnd["v"] = cnd["vw"] = None
+        if flow:
+            cnd["mfv"] = cnd["lit"] = None
+        out.append(cnd)
+    if len(out_rows):
+        out.sort(key=lambda x: x["t"])
     return out
 
 
-def minutes(ticker, start, end, rth=True, progress=None):
-    """A SECURITY's 1-minute bars over [start, end] (ISO dates): fetched by the label it carried each day (label_stretches - the
-    identity ledger), its splits applied (the dataset record's), today's not-yet-settled tail included when the window reaches today.
-    Every reader of minutes reads them here - the chart, the engine, the trader's mirror, the profile, the money flow."""
-    ds = dq._load()
+def rows_cols(rows, minute_of=lambda r: int(r["t"] // 60000)):
+    """Minute dicts (the engine's day rows, a basket's {t, c}) -> bars() columns: t back in epoch-ms."""
+    out = {"t": np.fromiter((minute_of(r) * 60000 for r in rows), dtype=np.int64, count=len(rows))}
+    for f in FIELDS:
+        out[f] = np.fromiter(((np.nan if r.get(f) is None else r[f]) for r in rows), dtype=np.float64, count=len(rows))
+    return out
+
+
+def session_flow(ticker, start, end, rth=True, progress=None):
+    """A SECURITY's per-session 1-minute money flow over [start, end]: for each date, mfv = sum(MFM_min * vol_min) and vol = sum
+    vol_min, MFM = ((c-l)-(h-c))/(h-l) - from its 1-minute candles (bars(): a renamed or split security is one security)."""
+    ck = (ticker, start, end, rth)
+    if ck in _FLOW:
+        return _FLOW[ck]
+    cols = bars(ticker, "1minute", start, end, rth=rth, progress=progress)
+    h, l, c, v = cols["h"], cols["l"], cols["c"], cols["v"]
+    ok = ~(np.isnan(h) | np.isnan(l) | np.isnan(c) | np.isnan(v)) & (v > 0) & (h > l)
+    days = np.array([d.isoformat() for d in (XT.at_ms(int(t)).date() for t in cols["t"][ok])]) if ok.any() else np.array([], dtype=str)
     rows = []
-    for lab, a, b in label_stretches(ticker, start, end, ds):
-        rows += pm.bars_range(lab, a, b, rth=rth, progress=progress)
-    return adjusted(rows, _split_marks(ticker, ds))
+    if len(days):
+        mf = ((c[ok] - l[ok]) - (h[ok] - c[ok])) / (h[ok] - l[ok]) * v[ok]
+        u, inv = np.unique(days, return_inverse=True)
+        mfv, vol = np.bincount(inv, weights=mf), np.bincount(inv, weights=v[ok])
+        rows = [{"d": str(d), "mfv": float(a), "vol": float(b)} for d, a, b in zip(u, mfv, vol)]
+    _FLOW[ck] = rows
+    return rows
 
 
 _FLOW = {}   # (ticker, start, end, rth) -> per-session sums
 
 
-def session_flow(ticker, start, end, rth=True, progress=None):
-    """A SECURITY's per-session 1-minute money flow over [start, end]: for each date, mfv = sum(MFM_min * vol_min) and vol = sum
-    vol_min, MFM = ((c-l)-(h-c))/(h-l) - from its minutes (this module's), so a renamed or split security is one security."""
-    ck = (ticker, start, end, rth)
-    if ck in _FLOW:
-        return _FLOW[ck]
-    by = {}
-    for r in minutes(ticker, start, end, rth=rth, progress=progress):
-        h, l, c, v = r.get("h"), r.get("l"), r.get("c"), r.get("v")
-        if h is None or l is None or c is None or v is None or v <= 0 or h <= l:
-            continue
-        s = by.setdefault(XT.at_ms(r["t"]).date().isoformat(), [0.0, 0.0])
-        s[0] += ((c - l) - (h - c)) / (h - l) * v
-        s[1] += v
-    rows = [{"d": d, "mfv": by[d][0], "vol": by[d][1]} for d in sorted(by)]
-    _FLOW[ck] = rows
+_FORMING = {}       # label -> (fetch epoch, today, rows): the session under way, briefly kept
+_FORMING_TTL = 30.0  # s - the page asks about every 60 s; 30 s stays fresh and caps the asks under concurrent requests
+
+
+def _forming_rows(label):
+    """THE SESSION UNDER WAY: its 1-minute candles so far, from Polygon's feed (15 minutes delayed; polygon_fetch.candles) - never kept
+    (the archive holds a session once it has settled). Asked only in the hours new candles can arrive (a session day's pre-market start to
+    its after-hours end plus the feed's delay), at most every 30 s per name; a feed error keeps the last good rows."""
+    cal = _cal()
+    today = XT.today()
+    now_i = XT.inst(XT.now())
+    if not cal.has(today) or not (cal.parts(today)[0] <= now_i < cal.parts(today)[3] + arc.FEED_DELAY):
+        return []
+    ent = _FORMING.get(label)
+    now = time.time()
+    if ent and ent[1] == today and (now - ent[0]) < _FORMING_TTL:
+        return ent[2]
+    try:
+        rows = pf.results(pf.candles("1minute", label.replace("-", "."), today, today, pf.key()))
+    except Exception:
+        rows = ent[2] if (ent and ent[1] == today) else []
+    _FORMING[label] = (now, today, rows)
     return rows
 
 
@@ -662,8 +794,8 @@ def today_minutes(ticker):
     """Today's forming minutes: a LIVING security's, under the label it carries now (an ended one has none)."""
     m = dq._load()["by_t"].get(ticker)
     if m is None or "label" not in m:
-        return pm.today_rows(ticker)
-    return [] if m["t"] != m["label"] else pm.today_rows(m["label"])
+        return _forming_rows(ticker)
+    return [] if m["t"] != m["label"] else _forming_rows(m["label"])
 
 
 def bucket_ohlc(bars, key_fn, keys=None):
@@ -773,56 +905,10 @@ def minute_key(t, n, collapse=False):
     return f"{date}#{c[0] if c else t}"
 
 
-def minute_keys(minutes, n, collapse=False):
-    """THE ONE CUT's keys and spans for chronological minutes, a session at a time (2026-10-07): inside a session a minute's candle is
-    its open + n x ((minute - open) // n), ending n later or at the close - minute_key's own rule, worked out once per session instead of
-    a calendar lookup per minute; a minute outside a session goes to minute_key. Returns (keys, {key: (start, end)}) - equal to minute_key
-    and _minute_span (rigged)."""
-    cal = _cal()
-    keys, spans, cur = [], {}, None
-    for m in minutes:
-        if cur is None or not (cur[0] <= m < cur[1]):
-            k = cal.session_at(m)
-            cur = (cal.open(cal.dates[k]), cal.close(cal.dates[k]), cal.dates[k]) if k is not None else None
-        if cur is not None:
-            st = cur[0] + n * ((m - cur[0]) // n)
-            key = f"{cur[2]}#{st}"
-            if key not in spans:
-                spans[key] = (st, min(st + n, cur[1]))
-        else:
-            key = minute_key(m, n, collapse)
-            if key not in spans:
-                spans[key] = _minute_span(key, m, n)
-        keys.append(key)
-    return keys, spans
-
-
-def _minute_span(key, first, n):
-    """A minute candle's start and end (whole minutes) from its key: the cut's bounds; a PRE / POST pool spans its whole part of the day."""
-    cal = _cal()
-    date, b = key.split("#")
-    if b in ("PRE", "POST"):
-        pre, op, cl, post = cal.parts(date)
-        return (pre, op) if b == "PRE" else (cl, post)
-    c = XT.cut(cal, first, n)
-    return (first, first + n) if c is None else c
-
-
-def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000), closes_only=False, keyed=None):
-    """THE ONE MINUTE ASSEMBLER (2026-10-02 - the chart and the engine both): 1-minute bars (chronological; `minute_of` reads a bar's
-    whole minute - Polygon's epoch-ms by default, the engine passes its own) -> n-minute candles by THE ONE CUT and THE ONE REDUCER,
-    each {key, date (its day), t (its start), t_end (its end) - whole minutes -, o, h, l, c, v, vw}. `closes_only` (2026-10-07, a basket's
-    minutes): each candle its last close, everything else None - as the period assembler's."""
-    if closes_only:
-        rows = [dict(r, o=r["c"], h=r["c"], l=r["c"]) for r in rows if r.get("c") is not None]   # the reducer groups complete bars: the close stands in for the grouping alone, blanked below
-    keys, spans = keyed if keyed is not None else minute_keys([minute_of(r) for r in rows], n, collapse)   # THE ONE CUT, once per minute (or as the caller computed it)
-    out = bucket_ohlc(rows, None, keys=keys)
-    for c in out:
-        c["t"], c["t_end"] = spans[c["key"]]
-        c["date"] = c["key"].split("#")[0]
-        if closes_only:
-            c["o"] = c["h"] = c["l"] = c["v"] = c["vw"] = None
-    return out
+def minute_candles(rows, n, collapse=False, minute_of=lambda r: int(r["t"] // 60000), closes_only=False):
+    """THE ONE MINUTE ASSEMBLER over minute dicts (the engine's day rows; `minute_of` reads a row's whole minute - Polygon's epoch-ms by
+    default, the engine passes its own): assemble() on their columns - one assembler, every caller."""
+    return assemble(rows_cols(rows, minute_of), n, collapse, closes_only)
 
 
 def _selftest():
@@ -925,7 +1011,7 @@ def _selftest():
         dq._ints, dq.umask = orig_ints, orig_umask
     # ---- THE FORMING BAR, rigged (dataset-independent: "today" is faked to the day after the last
     # settled session, minutes are faked, nothing is fetched or written). Answers by construction.
-    real_now, real_today, real_load = XT.now, pm.today_rows, dq._load
+    real_now, real_today, real_load = XT.now, globals()["_forming_rows"], dq._load
     try:
         dq._load = lambda: {"by_t": {}}                     # NO DATASET HERE (2026-09-29: the gate's worktree has none - this rig failed there and nowhere else): the forming bar's label lookup finds no record and asks the faked minutes by the ticker
         import datetime as _dt
@@ -935,7 +1021,7 @@ def _selftest():
         XT.now = lambda: _dt.datetime(2026, 8, 20, 13, 0, 0, tzinfo=XT.ET)
         base = _dt.datetime(2026, 8, 20, 9, 35) + _dt.timedelta(hours=4)     # 09:35 ET expressed in UTC (EDT = -4)
         ms = lambda k: int((base + _dt.timedelta(minutes=5 * k)).replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
-        pm.today_rows = lambda t, key=None: [
+        globals()["_forming_rows"] = lambda t: [
             {"t": ms(0), "o": 11.6, "h": 11.8, "l": 11.5, "c": 11.7, "v": 1e6, "vw": 11.65},
             {"t": ms(1), "o": 11.7, "h": 12.5, "l": 11.6, "c": 12.4, "v": 3e6, "vw": 12.10}]
         fb = _forming_day("RIG", settled, None)
@@ -951,11 +1037,11 @@ def _selftest():
         chk("forming: folds into ITS OWN week bucket (h=max, c=today's last, di=None)",
             len(wk) == 1 and wk[-1]["h"] == 12.5 and wk[-1]["c"] == 12.4 and wk[-1]["di"] is None
             and wk[-1]["diStart"] == 100 and wk[-1]["date"] == "2026-08-20" and wk[-1].get("forming") is True)
-        pm.today_rows = lambda t, key=None: []
+        globals()["_forming_rows"] = lambda t: []
         chk("forming: no RTH minute yet -> no bar (pre-market / closed)", _forming_day("RIG", settled, None) is None)
         # THE SETTLED READ (2026-10-05): forming=False never asks the feed, mid-session; the default still rolls today up
         asked = []
-        pm.today_rows = lambda t, key=None: asked.append(t) or [{"t": ms(0), "o": 11.6, "h": 11.8, "l": 11.5, "c": 11.7, "v": 1e6, "vw": 11.65}]
+        globals()["_forming_rows"] = lambda t: asked.append(t) or [{"t": ms(0), "o": 11.6, "h": 11.8, "l": 11.5, "c": 11.7, "v": 1e6, "vw": 11.65}]
         real_rec, real_bars = globals()["_rec"], globals()["daily_bars"]
         globals()["_rec"] = lambda ds_, t: {"t": t}
         globals()["daily_bars"] = lambda ds_, m_, s_, e_: [dict(b) for b in settled]
@@ -968,15 +1054,16 @@ def _selftest():
         finally:
             globals()["_rec"], globals()["daily_bars"] = real_rec, real_bars
     finally:
-        XT.now, pm.today_rows, dq._load = real_now, real_today, real_load
+        XT.now, dq._load = real_now, real_load
+        globals()["_forming_rows"] = real_today
     # Tue 2024-03-05), a minute's VWAP and volume varying; the chart's candles cut from the open; the swings' VWAP at 1h, 1D and 1W
     cal = _cal()
     rows_ = []
     for d in ("2024-03-04", "2024-03-05"):
         for j, t in enumerate(range(cal.open(d), cal.close(d))):
             rows_.append({"t": t * 60000, "o": 50 + j * 0.01, "h": 50.4 + j * 0.01, "l": 49.6 + j * 0.01, "c": 50.1 + j * 0.01, "v": 10 + (j % 4) * 5, "vw": 50.05 + j * 0.01})
-    real_br = globals()["minutes"]
-    globals()["minutes"] = lambda ticker, a, b, rth=True, progress=None: [r for r in rows_ if a <= XT.wall(int(r["t"] // 60000))[:10] <= b]
+    real_br = globals()["bars"]
+    globals()["bars"] = lambda ticker, size, a, b, rth=True, progress=None: rows_cols([r for r in rows_ if a <= XT.wall(int(r["t"] // 60000))[:10] <= b])
     try:
         h1 = _intraday_build("T", "1h", "2024-03-04", "2024-03-05")   # the assembly itself (the kept candles are rigged below)
         w = lambda rs: sum(r["vw"] * r["v"] for r in rs) / sum(r["v"] for r in rs)
@@ -987,26 +1074,30 @@ def _selftest():
             and h1[0]["key"] == "2024-03-04#%d" % cal.open("2024-03-04") and minute_key(int(h1[0]["t"] // 60000) + 59, 60, False) == h1[0]["key"])
         chk("AN HOUR CANDLE'S VWAP = the volume-weighted VWAP of its 60 minutes (by hand)", abs(h1[0]["vw"] - w(day("2024-03-04")[:60])) < 1e-12)
     finally:
-        globals()["minutes"] = real_br
+        globals()["bars"] = real_br
     dly_ = [{"date": "2024-03-04", "di": 0, "o": 10, "h": 11, "l": 9, "c": 10, "v": 2.0, "vw": 10.2}, {"date": "2024-03-05", "di": 1, "o": 10, "h": 10, "l": 10, "c": 10, "v": 0.0, "vw": None},
             {"date": "2024-03-06", "di": 2, "o": 10, "h": 12, "l": 10, "c": 11, "v": 6.0, "vw": 11.4}]
     wk_ = period_candles(dly_, "1W")
     chk("A WEEK'S VWAP = its days' VWAPs weighted by their volume; a day with no trades (no VWAP, no volume) counts for nothing",
         len(wk_) == 1 and abs(wk_[0]["vw"] - (10.2 * 2 + 11.4 * 6) / 8) < 1e-12)
-    # THE REGULAR SESSION IS THE EXCHANGE'S: on an early close (2025-11-28, 13:00) the minutes from 13:00 are after-hours, not session
-    real_mb = pm.month_bars
-    def fake_mb(ticker, y, m, key, ix):
-        out = []
-        for d, hhmm in (("2025-11-26", "09:29"), ("2025-11-26", "09:30"), ("2025-11-26", "15:59"), ("2025-11-26", "16:00"), ("2025-11-28", "12:59"), ("2025-11-28", "13:00"), ("2025-11-28", "15:30")):
-            out.append({"t": XT.et(d, hhmm) * 60000, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1})
-        return out
-    pm.month_bars = fake_mb
+    # THE REGULAR SESSION IS THE EXCHANGE'S: on an early close (2025-11-28, 13:00) the minutes from 13:00 are after-hours, not session -
+    # through the one read (bars()), the candle store's rows given, nothing asked
+    import candle_store as _cs
+    real3 = (_cs.read, globals()["_held"], dq._load, XT.today)
+    rows3 = [{"t": XT.et(d, hhmm) * 60000, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1, "vw": 1, "n": 1}
+             for d, hhmm in (("2025-11-26", "09:29"), ("2025-11-26", "09:30"), ("2025-11-26", "15:59"), ("2025-11-26", "16:00"), ("2025-11-28", "12:59"), ("2025-11-28", "13:00"), ("2025-11-28", "15:30"))]
     try:
-        kept = [XT.wall(int(r["t"] // 60000)) for r in pm.bars_range("T", "2025-11-26", "2025-11-28", key="x", rth=True)]
+        _cs.read = lambda size, scope, t0, t1, arch=None, root=None: rows_cols([r for r in rows3 if t0 <= r["t"] < t1])
+        globals()["_held"] = lambda size, scope, a, b, progress=None: None
+        dq._load = lambda: {"by_t": {}}
+        XT.today = lambda: "2026-01-02"
+        kept = [XT.wall(int(t // 60000)) for t in bars("T", "1minute", "2025-11-26", "2025-11-28", rth=True)["t"]]
+        allk = [XT.wall(int(t // 60000)) for t in bars("T", "1minute", "2025-11-26", "2025-11-28", rth=False)["t"]]
     finally:
-        pm.month_bars = real_mb
-    chk("THE REGULAR SESSION IS THE CALENDAR'S: 09:30 and 15:59 kept, 09:29 and 16:00 dropped; on the early close 12:59 kept, 13:00 and 15:30 (after-hours) dropped",
-        kept == ["2025-11-26 09:30", "2025-11-26 15:59", "2025-11-28 12:59"])
+        _cs.read, dq._load, XT.today = real3[0], real3[2], real3[3]
+        globals()["_held"] = real3[1]
+    chk("THE REGULAR SESSION IS THE CALENDAR'S: 09:30 and 15:59 kept, 09:29 and 16:00 dropped; on the early close 12:59 kept, 13:00 and 15:30 (after-hours) dropped; extended hours keep all seven",
+        kept == ["2025-11-26 09:30", "2025-11-26 15:59", "2025-11-28 12:59"] and len(allk) == 7)
     # READING ONE SERIES AT ANOTHER'S CANDLES (2026-10-06): a week is known at its last session's close, a day at its close
     cal_ = _cal()
     wk1 = [d for d in cal_.dates if "2025-11-17" <= d <= "2025-11-21"]                  # Mon .. Fri
@@ -1033,30 +1124,39 @@ def _selftest():
     cm = minute_candles([{"t": m * 60000, "c": float(v)} for m, v in zip(range(cal_.open(wk1[0]), cal_.open(wk1[0]) + 30), range(30))], 15, closes_only=True)
     chk("the one minute assembler, closes only: two 15-minute candles, each its last minute's close, no open, high, low or volume",
         [(c_["c"], c_["o"], c_["h"], c_["v"]) for c_ in cm] == [(14.0, None, None, None), (29.0, None, None, None)])
-    # THE CUT A SESSION AT A TIME (2026-10-07): every minute from 04:00 to 20:00 of a full session, Thanksgiving's early close and the
-    # day before, at every candle size - the keys and spans equal minute_key's and _minute_span's, minute for minute; the regular session's
-    # rows equal the per-minute calendar test
+    # THE COLUMN ASSEMBLER KEEPS THE REDUCER'S RULE (2026-10-08 - the seam between assemble and Running): every minute from 04:00 to 20:00
+    # of a full session, Thanksgiving's early close and the day before, with gaps in every field (no open, no VWAP, no volume, zero volume)
+    # - at every size, with and without the pooled extended hours and closes only, assemble() equals bucket_ohlc keyed by minute_key
     days3 = ["2025-11-26", "2025-11-28", "2025-12-01"]
-    mins_ = [m for d in days3 for m in range(cal_.parts(d)[0], cal_.parts(d)[3])]
+    rows4 = []
+    for j, m in enumerate(m for d in days3 for m in range(cal_.parts(d)[0], cal_.parts(d)[3])):
+        r = {"t": m * 60000, "o": 50 + (j % 17) * 0.01, "h": 50.5 + (j % 23) * 0.01, "l": 49.5 - (j % 7) * 0.01, "c": 50.1 + (j % 13) * 0.01, "v": float(j % 9), "vw": 50.0 + (j % 11) * 0.01}
+        if j % 31 == 0:
+            r["o"] = None
+        if j % 37 == 0:
+            r["vw"] = None
+        if j % 41 == 0:
+            r["v"] = None
+        rows4.append(r)
     okk = True
     for n_ in (1, 5, 15, 60, 120, 240):
-        ks_, sp_ = minute_keys(mins_, n_)
-        firsts = {}
-        for k, m in zip(ks_, mins_):
-            firsts.setdefault(k, m)
-        okk = okk and ks_ == [minute_key(m, n_) for m in mins_] and all(sp_[k] == _minute_span(k, firsts[k], n_) for k in firsts)
-    chk("the one cut a session at a time: every minute of three days (pre-market to after-hours, an early close) keyed and spanned as minute_key and _minute_span, at 1, 5, 15, 60, 120 and 240 minutes", okk)
-    rows_ = [{"t": m * 60000} for m in mins_]
-    want_ = [r for r in rows_ if cal_.session_at(r["t"] // 60000) is not None and days3[0] <= XT.at_ms(r["t"]).date().isoformat() <= days3[1]]
-    chk("the regular session's rows walked a session at a time are the per-minute calendar test's, the window's last day bounding them (Thanksgiving's early close at 13:00)",
-        pm.rth_rows(rows_, days3[0], days3[1]) == want_ and len(want_) == 390 + 210)
+        for col_ in (False, True):
+            for co_ in (False, True):
+                rr = [dict(r, o=r["c"], h=r["c"], l=r["c"]) for r in rows4 if r.get("c") is not None] if co_ else rows4
+                want = bucket_ohlc(rr, lambda r: minute_key(int(r["t"] // 60000), n_, col_))
+                got = assemble(rows_cols(rows4), n_, collapse=col_, closes_only=co_)
+                same = len(want) == len(got) and all(w_["key"] == g_["key"] and (co_ or all(
+                    (w_[k] is None and g_[k] is None) or (w_[k] is not None and g_[k] is not None and abs(w_[k] - g_[k]) <= 1e-9 * max(1.0, abs(w_[k]))) for k in ("o", "h", "l", "c", "v", "vw")))
+                    and (not co_ or (g_["c"] == w_["c"] and g_["o"] is None and g_["vw"] is None)) for w_, g_ in zip(want, got))
+                okk = okk and same
+    chk("the column assembler keeps the reducer's rule: three days pre-market to after-hours (an early close), gaps in every field, at 1, 5, 15, 60, 120 and 240 minutes, pooled or not, closes only or not - candle for candle the old reducer's", okk)
     # FINISHED SESSIONS KEPT (2026-10-07): three sessions of minutes, "today" the third - the kept part and today's joined equal one build of
     # the whole window; asked again, nothing is built for the finished part; a month written again (another version) builds it again
-    real = (globals()["minutes"], globals()["_intra_version"], XT.today)
+    real = (globals()["bars"], globals()["_intra_version"], XT.today)
     builds, ver = [], ["v1"]
     try:
-        globals()["minutes"] = lambda t, a, b, rth=True, progress=None: (builds.append((a, b)) or [{"t": m * 60000, "o": 1.0, "h": 2.0, "l": 0.5, "c": 1.5, "v": 10.0, "vw": 1.2}
-                                                                                                 for d in days3 if a <= d <= b for m in range(cal_.open(d), cal_.close(d), 7)])
+        globals()["bars"] = lambda t, size, a, b, rth=True, progress=None: (builds.append((a, b)) or rows_cols([{"t": m * 60000, "o": 1.0, "h": 2.0, "l": 0.5, "c": 1.5, "v": 10.0, "vw": 1.2}
+                                                                                                          for d in days3 if a <= d <= b for m in range(cal_.open(d), cal_.close(d), 7)]))
         globals()["_intra_version"] = lambda t, a, b: (ver[0],)
         XT.today = lambda: days3[2]
         _INTRA.clear()
@@ -1070,36 +1170,33 @@ def _selftest():
         b3 = list(builds)
         chk("finished sessions kept: the kept part and today's built fresh join into one build of the whole window, candle for candle",
             first == whole and again == whole and len(whole) > 10)
-        chk("...the first ask builds the finished part and today; asked again only today is built; the minutes written again (another version) build the finished part again",
+        chk("...the first ask builds the finished part and today; asked again only today is built; a reply kept since (another version) builds the finished part again",
             b1[1:] == [(days3[0], days3[1]), (days3[2], days3[2])] and b2 == [(days3[2], days3[2])] and b3 == [(days3[0], days3[1]), (days3[2], days3[2])])
     finally:
-        globals()["minutes"], globals()["_intra_version"], XT.today = real
+        globals()["bars"], globals()["_intra_version"], XT.today = real
         _INTRA.clear()
     # THE KEPT CANDLES' STAMP IS WHAT THEY ARE BUILT FROM (2026-10-07): the dataset rebuilt with the same facts keeps it; a split recorded,
-    # a label changed, a month of minutes written again each make another version; the month stamps come from one look at the store
-    real_v = (dq._load, pm._mstore.index)
+    # a label changed, a reply kept in the archive (its pack grew) each make another version
+    import tempfile
+    import paths as _paths
+    real_v = (dq._load, _paths.ARCHIVE)
     rec_ = {"t": "RIG", "label": "RIG", "labels": [["RIG", "2024-01-02", "2026-12-31"]], "splits": []}
-    stamps_, looks_ = {("RIG", 2025, 1): 10.0, ("RIG", 2025, 2): 11.0}, []
-
-    class _Look:
-        def __init__(self):
-            looks_.append(1)
-
-        def mtime(self, t, y, m):
-            return stamps_.get((t, y, m))
     try:
-        pm._mstore.index = _Look
+        _paths.ARCHIVE = Path(tempfile.mkdtemp(prefix="orchard-stamp-"))
+        pk_ = arc.path_of("1minute", "RIG")
+        pk_.parent.mkdir(parents=True, exist_ok=True)
+        pk_.write_bytes(b"x" * 100)
         vs_ = []
         for mt_, r_ in ((1.0, rec_), (2.0, dict(rec_)), (3.0, dict(rec_, splits=[["2025-02-03", 2.0]])),
                         (4.0, dict(rec_, labels=[["OLD", "2024-01-02", "2025-01-31"], ["RIG", "2025-02-03", "2026-12-31"]])), (5.0, rec_)):
             dq._load = lambda r_=r_, mt_=mt_: {"by_t": {"RIG": r_}, "mtime": mt_}
             if mt_ == 5.0:
-                stamps_[("RIG", 2025, 2)] = 12.0
+                pk_.write_bytes(b"x" * 140)
             vs_.append(_intra_version("RIG", "2025-01-02", "2025-02-28"))
     finally:
-        dq._load, pm._mstore.index = real_v
-    chk("THE KEPT CANDLES' STAMP IS WHAT THEY ARE BUILT FROM: the dataset rebuilt with the same facts keeps it; a split recorded, a label changed, a month written again each change it; one look at the store per stamp",
-        vs_[0] == vs_[1] and len({vs_[0], vs_[2], vs_[3], vs_[4]}) == 4 and len(looks_) == 5)
+        dq._load, _paths.ARCHIVE = real_v
+    chk("THE KEPT CANDLES' STAMP IS WHAT THEY ARE BUILT FROM: the dataset rebuilt with the same facts keeps it; a split recorded, a label changed, a reply kept in the archive each change it",
+        vs_[0] == vs_[1] and len({vs_[0], vs_[2], vs_[3], vs_[4]}) == 4)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

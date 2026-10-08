@@ -77,14 +77,14 @@ WARM = ("SPY", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "BRK-B",
 
 
 def warm(log=print):
-    """The minute months the suite's intraday steps will need, fetched into the shared store now rather than inside a timed step."""
+    """The minute months the suite's intraday steps will need, asked into the shared candle archive now rather than inside a timed step."""
     import datetime as dt
     import candles as _cndl
     end = dt.date.today(); start = end - dt.timedelta(days=210)
     t0 = time.time()
     for tk in WARM:
         try:
-            n = len(_cndl.minutes(tk, start.isoformat(), end.isoformat()))
+            n = len(_cndl.bars(tk, "1minute", start.isoformat(), end.isoformat())["t"])
             log("warm %s: %d minute bars" % (tk, n))
         except Exception as ex:
             log("warm %s: %s" % (tk, str(ex)[:100]))

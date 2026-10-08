@@ -26,7 +26,6 @@ import candles as _c
 import dataset_query as dq
 import exchange_time as XT
 import fundq
-import polygon_minute as pm
 
 MACRO_JSON = paths.MACRO
 
