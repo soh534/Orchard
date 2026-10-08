@@ -488,8 +488,8 @@ def named_on(ticker, date, ds=None):
 
 
 def carrier_of(ticker, ds=None):
-    """The permanent id of the security that carried `ticker` LAST, by any stretch of its history (FB is Meta's - it carried FB until it
-    became META; BBBY is Beyond's, which carried it until it became NXH); None when no security ever carried it."""
+    """The permanent id of the security that carried `ticker` LAST, by any stretch of its history (BBBY is Beyond's - it carried BBBY until
+    it became NXH); None when no security ever carried it."""
     ds = ds or _load()
     car = _cache(ds, "carriers")
     if not car:
@@ -506,7 +506,7 @@ def resolve(text):
     """THE TYPED NAME (2026-10-08): inside, a security is its permanent id and a ticker is exact - Polygon's are case-sensitive
     (a lowercase letter marks a kind: CpN is Citigroup's preferred N, CPN was Calpine; r a right, w when-issued) - so text a person
     types becomes a security HERE and nowhere else: a permanent id as itself; else the security holding the ticker typed exactly, else
-    its upper case ("aapl" is Apple, "cpn" Calpine, "CpN" Citigroup's); else the one that carried it last (FB is Meta); None when none
+    its upper case ("aapl" is Apple, "cpn" Calpine, "CpN" Citigroup's); else the one that carried it last (BBBY is Beyond's - a fund holds FB now, so FB is not Meta); None when none
     did. A dot is Polygon's form of the dataset's dash (BRK.B is BRK-B)."""
     ds = _load()
     t = str(text).strip().replace(".", "-")
