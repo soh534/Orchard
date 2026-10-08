@@ -6,6 +6,7 @@ per-ticker aggs cache this module used to fill (`.local/cache/aggs`) is retired:
 the whole market per session, and every name's history is a column of it.
 """
 
+import gzip
 import json
 import time
 import urllib.error
@@ -44,14 +45,16 @@ def get(url, key, timeout=60):
 
 
 def get_raw(url, key, timeout=60):
-    """One authenticated GET -> the reply's bytes exactly as sent. A TRANSPORT failure (DNS lookup, connection reset, timeout — not an
-    HTTP status) is retried once after a short pause: tens of thousands of fresh connections in a facts pass
-    see the occasional resolver hiccup, and one blip must not abort a pass or strand a record."""
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
+    """One authenticated GET -> the reply's bytes exactly as sent. Asked COMPRESSED on the wire (2026-10-08: a month of 1-minute candles
+    came in 1.2 s instead of 3.2 s, a quarter of the bytes) and unpacked here - the bytes returned are the reply's own. A TRANSPORT
+    failure (DNS lookup, connection reset, timeout — not an HTTP status) is retried once after a short pause: tens of thousands of fresh
+    connections in a facts pass see the occasional resolver hiccup, and one blip must not abort a pass or strand a record."""
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key, "Accept-Encoding": "gzip"})
     for attempt in (1, 2):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+                body = r.read()
+                return gzip.decompress(body) if (r.headers.get("Content-Encoding") or "").lower() == "gzip" else body
         except urllib.error.HTTPError:
             raise                                   # a status code is an answer (404 = unknown symbol, 429/5xx = the caller's problem), not a blip
         except (urllib.error.URLError, TimeoutError, OSError):

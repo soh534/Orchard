@@ -89,18 +89,15 @@ def minutes_of(tk, t):
     o, h, l, c}. A feed error is no minutes this round, said once per name and date."""
     import candles as _cndl
     try:
-        rows = _cndl.minutes(tk, t, t, rth=True)                 # THE SECURITY's minutes (labels, splits): the candle layer's one door
+        cols = _cndl.bars(tk, "1minute", t, t, rth=True)          # THE SECURITY's minutes (labels, splits): the candle layer's one read
     except Exception as ex:
         if _MINUTES_SAID.get((tk, t)) != str(ex)[:80]:
             _MINUTES_SAID[(tk, t)] = str(ex)[:80]
             say("[minutes] %s %s: %s: %s - no minutes this round" % (tk, t, type(ex).__name__, str(ex)[:120]))
         return []
-    out = []
-    for r in rows:
-        if r.get("c") is None:
-            continue
-        out.append({"t": int(r["t"] // 60000), "o": r.get("o"), "h": r.get("h"), "l": r.get("l"), "c": r.get("c")})
-    return out
+    nn = lambda x: None if x != x else x
+    return [{"t": int(t // 60000), "o": nn(o), "h": nn(h), "l": nn(l), "c": c}
+            for t, o, h, l, c in zip(cols["t"].tolist(), cols["o"].tolist(), cols["h"].tolist(), cols["l"].tolist(), cols["c"].tolist()) if c == c]
 
 
 def real_bars_of(tk, t):

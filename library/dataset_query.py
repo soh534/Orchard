@@ -217,7 +217,7 @@ def _split_factors(ds, m):
 def series(ds, m, field):
     """THE ONE READ OF A RECORD'S DAILY FACTS (2026-10-02): its window [first..last] in real units (prices $, volume millions of
     shares), the security's splits applied - every bar dated before a split's first session has its prices x factor and its volume
-    / factor, the rule candles.adjusted applies to its minutes - NaN where the store has no value. The cells hold the bars as
+    / factor, the rule candles.bars applies to its minutes - NaN where the store has no value. The cells hold the bars as
     traded (exact, never too large to store); a split-adjusted price of trillions of dollars a share (a serial reverse-splitter's
     early years) is computed here, in 64-bit floating point, never stored."""
     raw = _ints(ds, m, field)

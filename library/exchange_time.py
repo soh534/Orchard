@@ -56,6 +56,7 @@ class Calendar:
         self._ix = {d: k for k, d in enumerate(self.dates)}
         self._period_last = {}
         self._parts = {}
+        self._part_arrays = None
 
     @staticmethod
     @functools.lru_cache(maxsize=1)
@@ -107,6 +108,14 @@ class Calendar:
             self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(date, POST_END))
         return self._parts[date]
 
+    def part_arrays(self):
+        """Every session day's parts at once (2026-10-08): numpy arrays of the pre-market's start, the open, the close and the after-hours'
+        end - parts() for each date, in date order, kept."""
+        if self._part_arrays is None:
+            import numpy as np
+            self._part_arrays = tuple(np.array(x, dtype=np.int64) for x in zip(*[self.parts(d) for d in self.dates]))
+        return self._part_arrays
+
     def last_opened(self, t):
         """The index of the last session whose open is before t (the session under way at t, or the last one if none is), else None."""
         k = bisect.bisect_left(self.opens, t) - 1
@@ -157,6 +166,28 @@ def cut(cal, t, n):
         a, b = (cl, post) if t >= cl else (pre, op)
     s = a + ((t - a) // n) * n
     return s, min(s + n, b)
+
+
+def cut_many(cal, t, n, pool=False):
+    """THE ONE CUT FOR MANY MINUTES AT ONCE (2026-10-08: the candles of any size built from minute columns): numpy arrays (start, end,
+    session index) - cut()'s answer for every minute of `t` (whole minutes since the epoch), rigged equal; a minute outside every part of
+    every session day gets index -1 (cut() says None). pool=True: the pre-market and the after-hours are one candle each (the chart's
+    collapse)."""
+    import numpy as np
+    t = np.asarray(t, dtype=np.int64)
+    pre, op, cl, post = cal.part_arrays()
+    k = np.searchsorted(pre, t, side="right") - 1
+    kk = np.clip(k, 0, None)
+    inside = (k >= 0) & (t < post[kk])
+    early, late = t < op[kk], t >= cl[kk]
+    a = np.where(early, pre[kk], np.where(late, cl[kk], op[kk]))
+    b = np.where(early, op[kk], np.where(late, post[kk], cl[kk]))
+    s = a + ((t - a) // n) * n
+    e = np.minimum(s + n, b)
+    if pool:
+        ext = early | late
+        s, e = np.where(ext, a, s), np.where(ext, b, e)
+    return s, e, np.where(inside, k, -1)
 
 
 def period(date, res):
@@ -241,6 +272,18 @@ def _selftest():
         and c120 == [("09:30", "11:30"), ("11:30", "13:30"), ("13:30", "15:30"), ("15:30", "16:00")] and e60[-1] == ("12:30", "13:00") and len(e60) == 4
         and hm(cut(cal, op1 - 1, 60)) == ("09:00", "09:30") and hm(cut(cal, et(d1, "04:00"), 60)) == ("04:00", "05:00") and hm(cut(cal, cl1 + 5, 60)) == ("16:00", "17:00")
         and hm(cut(cal, cle + 5, 60)) == ("13:00", "14:00") and cut(cal, et("2024-03-02", "10:00"), 60) is None, str((c60, c120, e60)))
+    # THE ONE CUT FOR MANY MINUTES: cut_many equals cut() for every minute of three days (an early close and a daylight-saving change among
+    # them) from 04:00 to 20:00, at five sizes; a weekend minute is outside every part
+    import numpy as np
+    span = [m for d in ("2024-03-08", "2024-03-11", "2025-11-28") for m in range(et(d, "04:00"), et(d, "20:00"))]
+    ok_many = True
+    for n_ in (1, 5, 15, 60, 240):
+        s_, e_, k_ = cut_many(cal, span, n_)
+        want = [cut(cal, m, n_) for m in span]
+        ok_many &= all(int(k_[j]) >= 0 and (int(s_[j]), int(e_[j])) == want[j] for j in range(len(span)))
+    s_, e_, k_ = cut_many(cal, [et("2024-03-09", "12:00")], 15)
+    ok_many &= int(k_[0]) == -1
+    chk("THE ONE CUT FOR MANY MINUTES: equal to cut() for every minute of three days 04:00-20:00 at 1, 5, 15, 60 and 240 minutes; a weekend minute outside every part", ok_many)
     # THE TIMESTAMP IN EXCHANGE TIME, DAYLIGHT SAVING BY THE RULES: 2026-03-06 15:00 UTC is 10:00 EST; 2026-03-09 14:00 UTC is 10:00 EDT
     a1 = at_ms(int(dt.datetime(2026, 3, 6, 15, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))
     a2 = at_ms(int(dt.datetime(2026, 3, 9, 14, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))

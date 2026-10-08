@@ -87,10 +87,10 @@ class TapeSource(Source):
 
 
 class StoreSource(Source):
-    """The app's stores: the day store's settled daily candles and the minute store's regular-session minutes (a month fetched and
-    cached on its first ask), read under the ticker the security carried on each day (candles.label_stretches: an ended security
-    under a reused ticker, T~YEAR, and a renamed one are fetched by the label they traded under). A session with no minutes is None -
-    absent data, never an empty day."""
+    """The app's stores: the day store's settled daily candles and the security's regular-session 1-minute candles (the one read,
+    candles.bars - a month read on its first ask), under the ticker the security carried on each day (an ended security under a reused
+    ticker, T~YEAR, and a renamed one are read by the label they traded under). A session with no minutes is None - absent data, never
+    an empty day."""
 
     def __init__(self):
         self._d = {}
@@ -109,12 +109,13 @@ class StoreSource(Source):
             import calendar as _cal
             import candles as _c
             y, m = int(date[:4]), int(date[5:7])
-            rows = _c.minutes(name, "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1]), rth=True)   # THE SECURITY's minutes - the candle layer's one door (identity, splits)
+            cols = _c.bars(name, "1minute", "%04d-%02d-01" % (y, m), "%04d-%02d-%02d" % (y, m, _cal.monthrange(y, m)[1]), rth=True)   # THE SECURITY's minutes - the candle layer's one read (identity, splits)
             by = {}
-            for r in rows:
-                t = int(r["t"] // 60000)
-                d = XT.wall(t)[:10]
-                by.setdefault(d, []).append({"t": t, "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": r.get("v"), "vw": r.get("vw")})
+            ks = XT.cut_many(XT.Calendar.xnys(), cols["t"] // 60000, 1)[2]
+            dates = XT.Calendar.xnys().dates
+            nn = lambda x: None if x != x else x
+            for t, k, o, h, l, c, v, vw in zip((cols["t"] // 60000).tolist(), ks.tolist(), *(cols[f].tolist() for f in ("o", "h", "l", "c", "v", "vw"))):
+                by.setdefault(dates[k], []).append({"t": t, "o": nn(o), "h": nn(h), "l": nn(l), "c": nn(c), "v": nn(v), "vw": nn(vw)})
             self._m[key] = by
         rows = self._m[key].get(date)
         return rows if rows else None

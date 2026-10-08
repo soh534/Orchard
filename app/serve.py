@@ -583,7 +583,7 @@ def _ibkr_snapshot_via(c):
 
 def _nullctx():
     """NO PER-NAME MINUTE LOCK ANY MORE (2026-09-26): a 6-month ask used to queue behind a 5-year fetch of the same name until every month had
-    landed. Months in flight are shared inside polygon_minute.month_bars (one download per month, whoever asks) and the store serializes its own
+    landed. Months in flight are asked once (candles._held: one ask per name at a time, whoever asks) and the candle archive serializes its own
     writes, so no request waits for another request's work it does not need."""
     import contextlib
     return contextlib.nullcontext()
