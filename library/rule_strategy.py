@@ -65,9 +65,7 @@ class SwingWords:
     unit on the real ranges, the breaks of the last confirmed levels as known at the previous close)."""
 
     def __init__(self, spec):
-        name, ps, unit = I.parse_spec(spec)
-        if unit != "b":
-            raise ValueError("a rule reads periods counted in candles, not days: %r" % spec)
+        name, ps = I.parse_spec(spec)
         if not _sw.is_name(name):
             raise ValueError("a rule's event source is a swings chip, not %r" % spec)
         q = _sw.parse(name)
@@ -164,9 +162,7 @@ class ValueWords:
                     raise ValueError("bad ratio operand %r" % part)
                 self.sides.append(ValueWords(m_.group(1), m_.group(2)))
             return
-        name, ps, unit = I.parse_spec(src)
-        if unit != "b":
-            raise ValueError("a rule reads periods counted in candles, not days: %r" % src)
+        name, ps = I.parse_spec(src)
         if name in I.SERIES_FN:
             raise ValueError("%r says events, not a value" % src)
         if name in I.BENCH_NEEDS:
@@ -609,7 +605,7 @@ def _selftest():
             (103, 103, 92, 93), (93, 94, 90, 91), (91, 92, 90, 91)]
     cands = [{"date": d, "o": o, "h": h, "l": l, "c": c, "v": 1000, "vw": c} for d, (o, h, l, c) in zip(days, rows)]
     src = TL.TapeSource({"T": cands}, {("T", c["date"]): [{"t": cal.open(c["date"]), "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": 1000, "vw": c["c"]}] for c in cands})
-    S10 = "swings:10b"                                           # a 10 % turn: day 2 confirms the high 102 (downturn at 91.8), day 4 the low 85 (upturn at 93.5), day 7 the high 104 (downturn at 93.6)
+    S10 = "swings:10"                                           # a 10 % turn: day 2 confirms the high 102 (downturn at 91.8), day 4 the low 85 (upturn at 93.5), day 7 the high 104 (downturn at 93.6)
     turn = {"buy": [{"when": W(S10, "upturn")}], "sell": [{"when": W(S10, "downturn")}]}
 
     def fills(rule, *ex):
@@ -631,12 +627,12 @@ def _selftest():
             return None
         except ValueError as e:
             return str(e)
-    state = {"buy": [{"while": [W("sma:3b", "price_above")]}], "sell": [{"while": [W("sma:3b", "price_below")]}]}
+    state = {"buy": [{"while": [W("sma:3", "price_above")]}], "sell": [{"while": [W("sma:3", "price_below")]}]}
     r1 = refused(state, "resting", "next_open")
     r2 = refused(turn, "next_open", "at_close")
-    r3 = refused({"buy": [{"when": W("swingscl:10b", "upturn")}], "sell": [{"when": W("swingscl:10b", "downturn")}]}, "next_open", "resting")
-    r4_ = refused({"buy": [{"while": [W("beta:63b", "above", {"num": 1})]}], "sell": state["sell"]}, "next_open", "next_open")
-    r5 = refused({"buy": [{"when": W("rsi:14b", "cross_up", {"num": 30})}], "sell": turn["sell"]}, "resting", "resting")
+    r3 = refused({"buy": [{"when": W("swingscl:10", "upturn")}], "sell": [{"when": W("swingscl:10", "downturn")}]}, "next_open", "resting")
+    r4_ = refused({"buy": [{"while": [W("beta:63", "above", {"num": 1})]}], "sell": state["sell"]}, "next_open", "next_open")
+    r5 = refused({"buy": [{"when": W("rsi:14", "cross_up", {"num": 30})}], "sell": turn["sell"]}, "resting", "resting")
     r6 = refused({"buy": [{"on": {"src": S10, "ev": "upturn"}}], "sell": [{"on": {"src": S10, "ev": "downturn"}}]}, "next_open", "next_open")
     chk("refused, each said: a line of conditions alone cannot rest; next open and the close never mix; a swings indicator on the closes acts only at the next open; an indicator reading a benchmark is not on the engine yet; a level's cross has no price to rest at; a rule written before the vocabulary",
         r1 and "cannot rest" in r1 and r2 and "one moment" in r2 and r3 and "next open" in r3 and r4_ and "benchmark" in r4_ and r5 and "cannot rest" in r5 and r6 and "before the rules' vocabulary" in r6, (r1, r2, r3, r4_, r5, r6))
@@ -658,7 +654,7 @@ def _selftest():
         return [(b, a, round(px, 4)) for b, a, px, _w in r["fills"]]
     NR = ("next_open", "resting")
     NN = ("next_open", "next_open")
-    SWs = "swings:10b"
+    SWs = "swings:10"
     up, dn, bu, bd = ({"when": W(SWs, e)} for e in ("upturn", "downturn", "breakup", "breakdown"))
     turn10 = {"buy": [up], "sell": [dn]}
     h2 = [{"o": 100, "h": 100, "l": 100, "c": 100}, {"o": 104, "h": 112, "l": 103, "c": 111}, {"o": 115, "h": 121, "l": 114, "c": 120}, {"o": 105, "h": 106, "l": 104, "c": 105}]
@@ -682,7 +678,7 @@ def _selftest():
     tape = zz([1.5, 1.5, 4, 4, 1.5, 4, 2.5, 1.2, 3, 1.3, 3.5, 1.2, 4, 1.5, 1.4, 5, 1.2, 3], jag=0.02)
     cs_t, sr_t = mk(tape)
     for label, rule, chip, ex_ in (("swing turn", turn10, "swturn", NR), ("swing break", {"buy": [bu], "sell": [bd]}, "swbreak", NR),
-                                   ("swing turn on the closes", {"buy": [{"when": W("swingscl:10b", "upturn")}], "sell": [{"when": W("swingscl:10b", "downturn")}]}, "swturncl", NN),
+                                   ("swing turn on the closes", {"buy": [{"when": W("swingscl:10", "upturn")}], "sell": [{"when": W("swingscl:10", "downturn")}]}, "swturncl", NN),
                                    ("swing turn as two states (no event: in while in an up-swing, out while in a down-swing) at the next open", {"buy": [{"while": [W(SWs, "up_swing")]}], "sell": [{"while": [W(SWs, "down_swing")]}]}, "swturn", NN)):
         a = run_(rule, tape, *ex_)
         sw = SS.run_swing("T", chip, [10], sr_t, cal, execution=E.Execution(*ex_), start=cs_t[0]["date"], end=cs_t[-1]["date"])[0]
@@ -699,20 +695,20 @@ def _selftest():
     o_in = [f[0] for f in run_({"buy": [up, bu], "sell": [dn]}, tape, *NR) if f[1] == "in"]
     chk("OR: with 'up-turn OR break-up' the first entry is the earlier of the two rules' first entries, and every entry is the candle after an up-turn or a break-up",
         o_in and o_in[0] == min(t_in[0], b_in[0]) and all((i - 1) in ev_bars["upturn"] or (i - 1) in ev_bars["breakup"] for i in o_in), (o_in[:4], t_in[:4], b_in[:4]))
-    above3 = W("sma:3b", "price_above")
+    above3 = W("sma:3", "price_above")
     h3 = closes((100, 100, 100, 111, 121, 108, 96, 107, 118, 105))
     r0 = run_(turn10, h3, *NR)
     r1 = run_({"buy": [dict(up, **{"while": [above3]})], "sell": [dn]}, h3, *NR)
     chk("AND with a value, by hand: up-turns on bars 3 and 7 (the plain rule enters at bars 4 and 8); at bar 3 the close before, 100, is not above its SMA(3) 100, at bar 7 the close before, 96, is below its 108.3 - both refused",
         [f[0] for f in r0 if f[1] == "in"] == [4, 8] and r1 == [], (r0, r1))
-    below3 = W("sma:3b", "price_below")
+    below3 = W("sma:3", "price_below")
     r2 = run_({"buy": [dict(up, **{"while": [below3]})], "sell": [dn]}, h3, *NR)
     chk("the mirror: 'the close before BELOW its SMA(3)' takes the bar-7 turn (96 < 108.3; in at bar 8) and refuses bar 3", [f[0] for f in r2 if f[1] == "in"] == [8], r2)
     h3b = [dict(c) for c in h3]; h3b[7] = {"o": 140, "h": 140, "l": 140, "c": 140}
     r2b = run_({"buy": [dict(up, **{"while": [below3]})], "sell": [dn]}, h3b, *NR)
     chk("NO LOOK-AHEAD: the event candle's own close does not reach the decision - bar 7 at 140 instead of 107 leaves the entry at bar 8", [(f[0], f[1]) for f in r2b][:1] == [(8, "in")], r2b)
-    r3 = run_({"buy": [dict(up, **{"while": [W("sma:3b", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
-    r3u = run_({"buy": [dict(up, **{"while": [W("sma:9b", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
+    r3 = run_({"buy": [dict(up, **{"while": [W("sma:3", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
+    r3u = run_({"buy": [dict(up, **{"while": [W("sma:9", "price_above", neg=True)]})], "sell": [dn]}, h3, *NR)
     chk("NOT: 'not (the close before above its SMA)' takes both turns; a value not known yet satisfies nothing, negated or not", [f[0] for f in r3 if f[1] == "in"] == [4, 8] and r3u == [], (r3, r3u))
     lost = {"fact": "lost"}
     seq = zz([1.5, 1.5, 4, 4, 1.5, 4])
@@ -751,9 +747,9 @@ def _selftest():
     T_ = len(tape) * 2 // 3
     full = run_(mixed, tape, *NR); part = run_(mixed, tape[:T_ + 1], *NR)
     chk("causal: the fills up to bar t are the same whether the tape ends at t or runs on", [f for f in full if f[0] <= T_] == part and len(part) >= 4, (len(full), len(part)))
-    rv, av, wvv = ValueWords("rangepct:21b~/~wiggle:b"), ValueWords("rangepct:21b"), ValueWords("wiggle:b")
+    rv, av, wvv = ValueWords("rangepct:21~/~wiggle"), ValueWords("rangepct:21"), ValueWords("wiggle")
     ser = [(rv.step(c), av.step(c), wvv.step(c)) for c in tape]
-    hot = W("rangepct:21b~/~wiggle:b", "above", {"num": 1.0})
+    hot = W("rangepct:21~/~wiggle", "above", {"num": 1.0})
     rq = run_({"buy": [dict(up, **{"while": [hot]})], "sell": [dn]}, tape, *NR)
     chk("a ratio is a value like any other: rangepct 21 / wiggle equals the two machines divided candle by candle, and 'on up-turn while the ratio is above 1' enters only where the ratio at the close before the turn was above 1",
         all((r is None) == (a is None or w is None) and (r is None or abs(r - a / w) < 1e-12) for r, a, w in ser) and len(rq) >= 2
@@ -761,21 +757,21 @@ def _selftest():
 
     # ---- THE INDICATORS' OWN WORDS (2026-10-05): each kind, by hand or against the indicator's own machine
     hx = closes((10, 10, 10, 12, 9, 13, 13, 13))
-    rx = run_({"buy": [{"when": W("sma:3b", "price_cross_up")}], "sell": [{"when": W("sma:3b", "price_cross_down")}]}, hx, *NN)
+    rx = run_({"buy": [{"when": W("sma:3", "price_cross_up")}], "sell": [{"when": W("sma:3", "price_cross_down")}]}, hx, *NN)
     chk("a price line's cross, by hand (closes 10 10 10 12 9 13, SMA(3) 10, 10.67, 10.33, 11.33): the price crosses above on bar 3 (10 <= 10, 12 > 10.67) -> in at bar 4's open 9; below on bar 4 (9 < 10.33) -> out at bar 5's open 13; above again on bar 5 -> in at bar 6's open 13",
         rx == [(4, "in", 9.0), (5, "out", 13.0), (6, "in", 13.0)], rx)
     import numpy as _np
-    rxn = run_({"buy": [{"when": W("sma:3b", "price_cross_up")}], "sell": [{"when": W("sma:3b", "price_cross_down")}]},
+    rxn = run_({"buy": [{"when": W("sma:3", "price_cross_up")}], "sell": [{"when": W("sma:3", "price_cross_down")}]},
                [{k: _np.float64(v) for k, v in c.items()} for c in hx], *NN)
     chk("the same prices as numpy numbers (a cluster's line is one) make the same trades: every word answers Python's True or False", rxn == rx, rxn)
-    mv = [(ValueWords("macd:3,6,3b", "line"), ValueWords("macd:3,6,3b", "sig"))]
+    mv = [(ValueWords("macd:3,6,3", "line"), ValueWords("macd:3,6,3", "sig"))]
     ms = [tuple(v.step(c) for v in mv[0]) for c in tape]
     mup = {i for i in range(1, len(ms)) if None not in ms[i][:2] + ms[i - 1][:2] and ms[i - 1][0] <= ms[i - 1][1] and ms[i][0] > ms[i][1]}
     mdn = {i for i in range(1, len(ms)) if None not in ms[i][:2] + ms[i - 1][:2] and ms[i - 1][0] >= ms[i - 1][1] and ms[i][0] < ms[i][1]}
-    rm = run_({"buy": [{"when": W("macd:3,6,3b", "cross_up_signal")}], "sell": [{"when": W("macd:3,6,3b", "cross_down_signal")}]}, tape, *NN)
+    rm = run_({"buy": [{"when": W("macd:3,6,3", "cross_up_signal")}], "sell": [{"when": W("macd:3,6,3", "cross_down_signal")}]}, tape, *NN)
     chk("MACD's line crossing its signal, against MACD's own machine: entries the open after an up-cross, exits after a down-cross, the first entry after the first up-cross (%d fills)" % len(rm),
         len(rm) >= 6 and all((f[0] - 1) in (mup if f[1] == "in" else mdn) for f in rm) and rm[0][0] - 1 == min(mup), (rm[:4], sorted(mup)[:4]))
-    rh = run_({"buy": [{"while": [W("macd:3,6,3b", "above_signal"), W("macd:3,6,3b", "above_zero")]}], "sell": [{"while": [W("macd:3,6,3b", "above_signal", neg=True)]}]}, tape, *NN)
+    rh = run_({"buy": [{"while": [W("macd:3,6,3", "above_signal"), W("macd:3,6,3", "above_zero")]}], "sell": [{"while": [W("macd:3,6,3", "above_signal", neg=True)]}]}, tape, *NN)
     hot_ = [i for i in range(len(ms)) if None not in ms[i] and ms[i][0] > ms[i][1] and ms[i][0] > 0]
     chk("MACD's conditions alone: in at the open after a close where the line was above its signal and above zero, out after one where it was not above its signal; the first entry follows the first such close - against the machine (%d fills)" % len(rh),
         len(rh) >= 4 and all((ms[f[0] - 1][0] > ms[f[0] - 1][1] and ms[f[0] - 1][0] > 0) if f[1] == "in" else not (ms[f[0] - 1][0] > ms[f[0] - 1][1]) for f in rh)
@@ -786,16 +782,16 @@ def _selftest():
     f7, _r = fills(nds, "next_open", "next_open")
     chk("a swing's state, by hand: day 2 confirms the first turn, a down-turn (a down-swing); day 4 confirms the low 85 as an up-turn - in an up-swing -> in at day 5's open (95); day 7 confirms the high 104 - a down-swing -> out at day 8's open (93); before the first turn there is no state, so 'not in a down-swing' buys nothing on days 0 and 1 and makes the same trades",
         f6 == [(5, "in", 95.0), (8, "out", 93.0)] and f7 == f6, (f6, f7))
-    rsi_w = ValueWords("rsi:3b")
+    rsi_w = ValueWords("rsi:3")
     rs = [rsi_w.step(c) for c in tape]
     rup = {i for i in range(1, len(rs)) if None not in (rs[i], rs[i - 1]) and rs[i - 1] <= 60 < rs[i]}
-    rr = run_({"buy": [{"when": W("rsi:3b", "cross_up", {"num": 60})}], "sell": [{"when": W("rsi:3b", "cross_down", {"num": 40})}]}, tape, *NN)
+    rr = run_({"buy": [{"when": W("rsi:3", "cross_up", {"num": 60})}], "sell": [{"when": W("rsi:3", "cross_down", {"num": 40})}]}, tape, *NN)
     chk("a level's cross of a number, against RSI's own machine: every entry the open after RSI(3) went from at-or-below 60 to above it (%d fills)" % len(rr),
         len(rr) >= 4 and all((f[0] - 1) in rup for f in rr if f[1] == "in") and rr[0][0] - 1 == min(rup), (rr[:4], sorted(rup)[:4]))
-    vs = {sp_: vocabulary(sp_) for sp_ in ("macd:3,6,3b", "sma:20b", "rsi:14b", "swings:10b", "rsi:14d", "swings:0b", "beta:63b", "boll:20,2b")}
-    chk("the editor's words are what the engine reads: MACD, a price line, a level and swings speak their family's words; periods in days, an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
-        [vs[k]["family"] for k in ("macd:3,6,3b", "sma:20b", "rsi:14b", "swings:10b")] == ["macd", "price_line", "level", "swings"]
-        and "not days" in vs["rsi:14d"]["refused"] and "auto k" in vs["swings:0b"]["refused"] and "benchmark" in vs["beta:63b"]["refused"] and vs["boll:20,2b"] is None, vs)
+    vs = {sp_: vocabulary(sp_) for sp_ in ("macd:3,6,3", "sma:20", "rsi:14", "swings:10", "rsi:14d", "swings:0", "beta:63", "boll:20,2")}
+    chk("the editor's words are what the engine reads: MACD, a price line, a level and swings speak their family's words; a period with a unit (no spec: an indicator is fed a count of candles), an automatic turn size and a benchmark are refused, each said by its reader; an indicator with no words gets none",
+        [vs[k]["family"] for k in ("macd:3,6,3", "sma:20", "rsi:14", "swings:10")] == ["macd", "price_line", "level", "swings"]
+        and "no unit" in vs["rsi:14d"]["refused"] and "auto k" in vs["swings:0"]["refused"] and "benchmark" in vs["beta:63"]["refused"] and vs["boll:20,2"] is None, vs)
     # AN INDICATOR ON ANOTHER SOURCE, READ BY A RULE (2026-10-06): S's weekly line read on T's daily candles - never inside S's week
     wd = [d for d in cal.dates if "2025-03-03" <= d <= "2025-04-04"]                  # five whole weeks, Mon .. Fri
     s_close = {0: 10.0, 1: 12.0, 2: 11.0, 3: 13.0, 4: 13.0}
@@ -803,7 +799,7 @@ def _selftest():
     tape2 = {"T": [{"date": d, "o": 50.0, "h": 50.0, "l": 50.0, "c": 50.0, "v": 1000, "vw": 50.0} for d in wd],
              "S": [{"date": d, "o": s_close[wk_of[d]], "h": s_close[wk_of[d]], "l": s_close[wk_of[d]], "c": s_close[wk_of[d]], "v": 1000, "vw": s_close[wk_of[d]]} for d in wd]}
     src2 = TL.TapeSource(tape2, {(n, d): [{"t": cal.open(d), "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": 1000, "vw": r["c"]}] for n in tape2 for d, r in ((r["date"], r) for r in tape2[n])})
-    rs = {"buy": [{"while": [W("sma:2b~sS/1W", "price_above")]}], "sell": [{"while": [W("sma:2b~sS/1W", "price_below")]}]}
+    rs = {"buy": [{"while": [W("sma:2~sS/1W", "price_above")]}], "sell": [{"while": [W("sma:2~sS/1W", "price_below")]}]}
     wall_fills = lambda r_: [(XT.wall(f["t"]), f["side"]) for f in r_["result"].fills]
     r2 = run_rule("T", rs, src2, cal, execution=E.Execution("next_open", "next_open"), start=wd[0], end=wd[-1])[0]
     got2 = wall_fills(r2)
@@ -815,9 +811,9 @@ def _selftest():
     row = lambda d, v: {"date": d, "o": float(v), "h": float(v), "l": float(v), "c": float(v), "v": 1000, "vw": float(v)}
     tape3 = {"S": [row(d, v) for d, v in zip(dd, s_cl)], "T": [row(d, 50) for d in dd[5:]]}
     src3 = TL.TapeSource(tape3, {(n, r["date"]): [{"t": cal.open(r["date"]), "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"], "v": 1000, "vw": r["c"]}] for n in tape3 for r in tape3[n]})
-    w3 = SwingWords("swingscl:5b")
+    w3 = SwingWords("swingscl:5")
     ups = [k for k, r in enumerate(tape3["S"]) if "upturn" in w3.step(dict(r))]
-    rs3 = {"buy": [{"when": W("swingscl:5b~sS", "upturn")}], "sell": [{"when": W("swingscl:5b~sS", "downturn")}]}
+    rs3 = {"buy": [{"when": W("swingscl:5~sS", "upturn")}], "sell": [{"when": W("swingscl:5~sS", "downturn")}]}
     r3 = run_rule("T", rs3, src3, cal, execution=E.Execution("next_open", "next_open"), start=dd[5], end=dd[-1])[0]
     got3 = [(tape3["T"][b]["date"], a) for b, a, px, _w in r3["fills"]]
     chk("A SOURCE'S EVENT IS THE CANDLE'S IN WHICH IT HAPPENS: S turns up on day 2 and on day 7 (its own reader), T trades from day 5 - \"buy when S's swings turn up\" buys T at day 8's open; the turn of day 2 (and the down-turn of day 4) are S's past on T's first day, never read as events then",
@@ -832,7 +828,7 @@ def _selftest():
     min4 = {(n, d): [{"t": cal.open(d) + 60 * b, "o": hv(n, k, b), "h": hv(n, k, b), "l": hv(n, k, b), "c": hv(n, k, b), "v": 1000, "vw": hv(n, k, b)} for b in range(7)]
             for n in ("S", "T") for k, d in enumerate(hd)}
     src4 = TL.TapeSource(tape4, min4)
-    rs4 = {"buy": [{"while": [W("sma:2b~sS/1h", "price_above")]}], "sell": [{"while": [W("sma:2b~sS/1h", "price_below")]}]}
+    rs4 = {"buy": [{"while": [W("sma:2~sS/1h", "price_above")]}], "sell": [{"while": [W("sma:2~sS/1h", "price_below")]}]}
     r4 = run_rule("T", rs4, src4, cal, execution=E.Execution("next_open", "next_open"), start=hd[0], end=hd[-1])[0]
     got4, got5 = wall_fills(r4), wall_fills(run_rule("T", rs4, src4, cal, execution=E.Execution("at_close", "at_close"), start=hd[0], end=hd[-1])[0])
     chk("A RULE READS AN INTRADAY SOURCE AS IT STOOD, AT ITS HOURS (2026-10-07: it reads hours alone, so it decides at each hour's close on T's daily chart): at day 3's last hour S (12) is above its 2-hour average (11) - the session's close, so bought at day 4's open; day 4's first hour (10) is below (11) - sold at the next open of an hour, 10:30; day 5's last hour (8) below (9) holds nothing; day 6's first hour (10) above (9) - bought at 10:30",
@@ -847,26 +843,26 @@ def _selftest():
                  for k, d in enumerate(d4)] for n in ("S", "T")}
     min5 = {(n, d): [{"t": cal.open(d) + 60 * b, "o": hrow(n, k, b), "h": hrow(n, k, b), "l": hrow(n, k, b), "c": hrow(n, k, b), "v": 1000, "vw": hrow(n, k, b)} for b in range(7)]
             for n in ("S", "T") for k, d in enumerate(d4)}
-    rs5 = {"buy": [{"while": [W("sma:2b~sS/1D", "price_above")]}], "sell": [{"while": [W("sma:2b~sS/1h", "price_below")]}]}
+    rs5 = {"buy": [{"while": [W("sma:2~sS/1D", "price_above")]}], "sell": [{"while": [W("sma:2~sS/1h", "price_below")]}]}
     r5 = run_rule("T", rs5, TL.TapeSource(tape5, min5), cal, execution=E.Execution("next_open", "next_open"), start=d4[0], end=d4[-1])[0]
     got6 = wall_fills(r5)
     chk("EACH LINE AT ITS OWN WORDS' CLOSES: day 1's close puts S (12) above its 2-day average (11) - bought at day 2's open; day 2's first hour (9 < 10.5) sells at 10:30; the buy, still true as of day 1, is not read again until day 2's close (14 > 13) - bought back at day 3's open, never at 11:30",
         got6 == [(d4[2] + " 09:30", "BUY"), (d4[2] + " 10:30", "SELL"), (d4[3] + " 09:30", "BUY")] and r5["strategy"].res == "60m", got6)
-    dres = [decision_res(r_, cr_) for r_, cr_ in ((rs5, "1D"), (rs4, "1D"), (rs, "1D"), ({"buy": [{"when": W("swingscl:5b", "upturn")}], "sell": [{"while": [W("sma:2b~sSPY/4h", "price_below")]}]}, "1D"),
-                                                   ({"buy": [{"when": W("swingscl:5b", "upturn")}], "sell": [{"when": W("swingscl:5b", "downturn")}]}, "15m"), ({"buy": [{"while": [W("sma:2b~sSPY/1W", "price_above")]}], "sell": [{"while": [W("sma:2b", "price_below")]}]}, "1D"))]
+    dres = [decision_res(r_, cr_) for r_, cr_ in ((rs5, "1D"), (rs4, "1D"), (rs, "1D"), ({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"while": [W("sma:2~sSPY/4h", "price_below")]}]}, "1D"),
+                                                   ({"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}, "15m"), ({"buy": [{"while": [W("sma:2~sSPY/1W", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}, "1D"))]
     try:
-        decision_res({"buy": [{"while": [W("sma:2b~sSPY/15m", "price_above")]}], "sell": [{"while": [W("sma:2b", "price_below")]}]}, "10m")
+        decision_res({"buy": [{"while": [W("sma:2~sSPY/15m", "price_above")]}], "sell": [{"while": [W("sma:2", "price_below")]}]}, "10m")
         nodiv = None
     except ValueError as e_:
         nodiv = str(e_)
     chk("THE DECISION SIZE IS THE FINEST ITS WORDS READ, a word without a source reading the chart's: S's day and hour -> 60m; hours alone -> 60m; weeks alone -> 1W; the chart's day and SPY's 4 hours -> 240m; the chart's alone on a 15-minute chart -> 15m; SPY's week and the chart's day -> 1D; 10- and 15-minute candles, whose closes are not each other's, refused",
         dres == ["60m", "60m", "1W", "240m", "15m", "1D"] and nodiv is not None and "10 and 15" in nodiv, (dres, nodiv))
-    sw6 = {"buy": [{"when": W("swingscl:5b", "upturn")}], "sell": [{"when": W("swingscl:5b", "downturn")}]}
+    sw6 = {"buy": [{"when": W("swingscl:5", "upturn")}], "sell": [{"when": W("swingscl:5", "downturn")}]}
     chk("a swing event on the chart's own candles rests only while the rule steps at the chart's size: alone, both sides can; beside an hourly word the rule steps hourly and reads it through the chart's finished days, which give no level inside the hour - neither side rests",
-        facts(sw6, "1D")[1:] == (True, True) and facts(dict(sw6, sell=[{"when": W("swingscl:5b", "downturn")}, {"while": [W("sma:2b~sSPY/1h", "price_below")]}]), "1D")[1:] == (False, False), facts(sw6, "1D"))
-    vs_ = vocabulary("swingsclwig20:2b~sSPY/1W")
+        facts(sw6, "1D")[1:] == (True, True) and facts(dict(sw6, sell=[{"when": W("swingscl:5", "downturn")}, {"while": [W("sma:2~sSPY/1h", "price_below")]}]), "1D")[1:] == (False, False), facts(sw6, "1D"))
+    vs_ = vocabulary("swingsclwig20:2~sSPY/1W")
     chk("the editor's words for an indicator on another source: its family's, read by the engine's own reader on the source - at an intraday size too",
-        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3b~sSPY/1h") or {}).get("family") == "price_line", vs_)
+        vs_ and vs_.get("family") == "swings" and [w[0] for w in vs_["while"]] == ["up_swing", "down_swing"] and (vocabulary("sma:3~sSPY/1h") or {}).get("family") == "price_line", vs_)
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

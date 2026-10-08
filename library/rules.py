@@ -140,11 +140,11 @@ def check(rule):
 
 # ---------------------------------------------------------------- the spec ---
 def decode(spec):
-    """'rule:<base64url JSON>b' -> the rule (checked). The page builds it from the strategy's editor."""
+    """'rule:<base64url JSON>' -> the rule (checked). The page builds it from the strategy's editor."""
     import base64, json
-    if not (spec.startswith("rule:") and spec.endswith("b")):
+    if not spec.startswith("rule:"):
         raise ValueError(f"not a rule spec: {spec[:40]!r}")
-    raw = spec[5:-1]
+    raw = spec[5:]
     try:
         rule = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
     except Exception as e:
@@ -154,7 +154,7 @@ def decode(spec):
 
 def encode(rule):
     import base64, json
-    return "rule:" + base64.urlsafe_b64encode(json.dumps(rule, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=") + "b"
+    return "rule:" + base64.urlsafe_b64encode(json.dumps(rule, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
 
 
 # ---------------------------------------------------------------- the rigs ---
@@ -165,38 +165,38 @@ def _selftest():
         print(("PASS  " if cond else "FAIL  ") + name + ("" if cond else "  got " + str(got)))
         if not cond:
             fails.append(name)
-    SW = "swings:10b"
+    SW = "swings:10"
     up, dn = ({"when": {"src": SW, "what": e}} for e in ("upturn", "downturn"))
     turn = {"buy": [up], "sell": [dn]}
     sp_ = encode(turn)
     chk("the spec round-trips through base64url", decode(sp_) == turn, sp_)
     chk("each indicator's family read off its spec: swings, macd, a price line, a level, a ratio; one that speaks none",
-        [family(s) for s in ("swingscl:10b", "macd:12,26,9b", "sma:200b", "rsi:14b", "rangepct:21b~/~wiggle:b", "boll:20,2b")] == ["swings", "macd", "price_line", "level", "level", None])
-    v = vocabulary("macd:12,26,9b")
+        [family(s) for s in ("swingscl:10", "macd:12,26,9", "sma:200", "rsi:14", "rangepct:21~/~wiggle", "boll:20,2")] == ["swings", "macd", "price_line", "level", "level", None])
+    v = vocabulary("macd:12,26,9")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
-        v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line above the signal", None] in v["while"] and vocabulary("boll:20,2b") is None, v)
+        v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
     chk("no family says rising / falling or compares a line with another line; a price line speaks of the price alone; swings have their two states",
         not any(w in ("rising", "falling", "hist_rising", "hist_falling") or o_ == "line" for f_ in WORDS.values() for part_ in f_.values() for w, (_t, o_) in part_.items())
-        and [w[0] for w in vocabulary("sma:200b")["while"]] == ["price_above", "price_below"] and [w[0] for w in vocabulary("sma:200b")["when"]] == ["price_cross_up", "price_cross_down"]
+        and [w[0] for w in vocabulary("sma:200")["while"]] == ["price_above", "price_below"] and [w[0] for w in vocabulary("sma:200")["when"]] == ["price_cross_up", "price_cross_down"]
         and [w[0] for w in vocabulary(SW)["while"]] == ["up_swing", "down_swing"])
-    good = {"buy": [{"when": {"src": "macd:12,26,9b", "what": "cross_up_signal"}, "while": [{"src": "sma:200b", "what": "price_above"}, {"src": "rsi:14b", "what": "below", "obj": {"num": 70}, "not": True}]},
-                    {"while": [{"src": SW, "what": "up_swing"}, {"src": "ema:20b", "what": "price_above"}]}],
-            "sell": [{"when": {"src": "rsi:14b", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"fact": "lost", "not": True}]})]}
+    good = {"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal"}, "while": [{"src": "sma:200", "what": "price_above"}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}, "not": True}]},
+                    {"while": [{"src": SW, "what": "up_swing"}, {"src": "ema:20", "what": "price_above"}]}],
+            "sell": [{"when": {"src": "rsi:14", "what": "cross_down", "obj": {"num": 50}}}, dict(dn, **{"while": [{"fact": "delay", "op": "<=", "r": 3}, {"fact": "lost", "not": True}]})]}
     chk("a rule in every word kind is accepted: a MACD cross with a price line and a negated level as conditions, a line of conditions alone (in an up-swing, the price above an EMA), a level's cross, a swing event with its delay and a trade fact",
         check(good) is good)
     bad = []
     for rr in ({"buy": [up]},
                {"buy": [{"when": {"src": SW, "what": "sideways"}}], "sell": [dn]},
                {"buy": [{"while": []}], "sell": [dn]},
-               {"buy": [{"when": {"src": "rsi:14b", "what": "cross_up"}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "sma:20b", "what": "cross_up", "obj": {"src": "sma:50b"}}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "macd:12,26,9b", "what": "cross_up_signal", "obj": {"num": 1}}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "boll:20,2b", "what": "rising"}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "rsi:14", "what": "cross_up"}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "sma:20", "what": "cross_up", "obj": {"src": "sma:50"}}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "macd:12,26,9", "what": "cross_up_signal", "obj": {"num": 1}}}], "sell": [dn]},
+               {"buy": [{"when": {"src": "boll:20,2", "what": "rising"}}], "sell": [dn]},
                {"buy": [{"when": {"src": SW, "what": "up_swing"}}], "sell": [dn]},
-               {"buy": [{"when": {"src": "rsi:14b", "what": "cross_up", "obj": {"num": 30}}, "while": [{"fact": "delay", "op": "<=", "r": 2}]}], "sell": [dn]},
+               {"buy": [{"when": {"src": "rsi:14", "what": "cross_up", "obj": {"num": 30}}, "while": [{"fact": "delay", "op": "<=", "r": 2}]}], "sell": [dn]},
                {"buy": [{"on": {"src": SW, "ev": "upturn"}}], "sell": [{"on": {"src": SW, "ev": "downturn"}}]},
                {"buy": [up], "sell": [dn], "exec": "open"},
-               {"buy": [{"while": [{"src": "rsi:14b", "what": "rising"}]}], "sell": [dn]}):
+               {"buy": [{"while": [{"src": "rsi:14", "what": "rising"}]}], "sell": [dn]}):
         try:
             check(rr)
         except ValueError as e:

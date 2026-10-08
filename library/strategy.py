@@ -357,7 +357,7 @@ def _signal_runs(cfg, src, cal, end):
         base, ex = _ec.split_execution(base)
         if ex is None:
             raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % spec)
-        name, ps, _unit = I.parse_spec(base)
+        name, ps = I.parse_spec(base)
         runs = SS.run_swing(tk, name, ps, src, cal, execution=ex, res=res, start=since, end=end, since=since)
     else:
         import execution as E

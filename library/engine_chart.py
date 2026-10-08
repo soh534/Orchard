@@ -5,7 +5,7 @@ filled by the matcher on real minutes, the swings read only through the door. Th
 law): the engine is causal (proven: the full and the cut run agree up to the cut), so the run as of any bar IS the full run's beginning -
 one run per chart, cut at the visible bar, never a second computation.
 
-  split_execution(spec)   'swturnwigtrailwig:2,1b~xresting/resting/trailing/hit' -> ('swturnwigtrailwig:2,1b', Execution checked against the
+  split_execution(spec)   'swturnwigtrailwig:2,1~xresting/resting/trailing/hit' -> ('swturnwigtrailwig:2,1', Execution checked against the
                           strategy's own facts: its stop trails, its swings read a price known at the candle's end); no suffix -> (spec, None)
   text(execution)         the suffix
   chart(ticker, name, ps, execution, cands, res, i1)  -> {cols, marks, vlines, rects, meta} in the chart's bar space, like every chip
@@ -47,7 +47,7 @@ def describe(spec):
     buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision' - the execution's words only where stated."""
     import indicators as I
     base, ex = split_execution(spec)
-    name, ps, _u = I.parse_spec(base)
+    name, ps = I.parse_spec(base)
     q = _rd.parse(name)
     k = ps[0] if ps else (2.0 if q["sunit"] else 3.0)
     uw = lambda u, w: UNIT_WORDS[u] + ("(%d)" % w if w else "")                      # a windowed wiggle says its window: 2x wiggle(63)
@@ -426,15 +426,15 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
 
     cal = XT.Calendar.xnys()
-    b, ex = split_execution("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced")
-    b2, ex2_ = split_execution("swturnwigfixedwig:2,1b~xresting/resting/hit")
+    b, ex = split_execution("swturnwigtrailwigre:2,0.5~xnext_open/resting/replaced")
+    b2, ex2_ = split_execution("swturnwigfixedwig:2,1~xresting/resting/hit")
     chk("the spec carries its execution, only what applies: split and written back (the books' flagship: no unclear minute; a fixed stop: no form)",
-        b == "swturnwigtrailwigre:2,0.5b" and (ex.entry, ex.exit, ex.stop, ex.unclear) == ("next_open", "resting", "replaced", None) and text(ex) == "~xnext_open/resting/replaced"
-        and (ex2_.stop, ex2_.unclear) == (None, "hit") and text(ex2_) == "~xresting/resting/hit" and split_execution("swturnwig:2b") == ("swturnwig:2b", None))
+        b == "swturnwigtrailwigre:2,0.5" and (ex.entry, ex.exit, ex.stop, ex.unclear) == ("next_open", "resting", "replaced", None) and text(ex) == "~xnext_open/resting/replaced"
+        and (ex2_.stop, ex2_.unclear) == (None, "hit") and text(ex2_) == "~xresting/resting/hit" and split_execution("swturnwig:2") == ("swturnwig:2", None))
     bad = []
-    for spec_ in ("swturnwig:2b~xnext_open/at_close", "swturnwigtrailwig:2,1b~xresting/next_open/trailing", "swturnwig:2b~xresting/resting",
-                  "swturnwigtrailwig:2,1b~xnext_open/resting/replaced/hit", "swturnwig:2b~xnext_open/resting/replaced", "swturnwigtrailwig:2,1b~xnext_open/resting",
-                  "swturnclwig:2b~xnext_open/resting"):
+    for spec_ in ("swturnwig:2~xnext_open/at_close", "swturnwigtrailwig:2,1~xresting/next_open/trailing", "swturnwig:2~xresting/resting",
+                  "swturnwigtrailwig:2,1~xnext_open/resting/replaced/hit", "swturnwig:2~xnext_open/resting/replaced", "swturnwigtrailwig:2,1~xnext_open/resting",
+                  "swturnclwig:2~xnext_open/resting"):
         try:
             split_execution(spec_)
             bad.append(False)
@@ -442,8 +442,8 @@ def _selftest():
             bad.append(True)
     chk("an execution that cannot be is refused in the spec: two moments, IBKR's trail not resting, a missing or a needless unclear minute, a form on a stop that does not trail or none on one that does, the closes not at the next open", all(bad), str(bad))
     chk("a strategy's spec in words, as a book's row says it",
-        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced") == "swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7 buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision",
-        describe("swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced"))
+        describe("swturnwigtrailwigre:2,0.5~xnext_open/resting/replaced") == "swing turn 2\u00d7wiggle \u00b7 trailing 0.5\u00d7wiggle \u2192 re-enter \u00b7 buy at the next open \u00b7 exits resting at their levels \u00b7 stop replaced at each decision",
+        describe("swturnwigtrailwigre:2,0.5~xnext_open/resting/replaced"))
     rng = random.Random(7)
     k0 = cal.index("2019-01-02")
     px, cands = 50.0, []

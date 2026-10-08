@@ -288,7 +288,7 @@ def _selftest():
     L = "⌀test"
     daily[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
     src = TL.TapeSource(daily, closes_only=(L,))
-    rule = {"buy": [{"when": {"src": "sma:2b", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2b", "what": "price_cross_down"}}]}
+    rule = {"buy": [{"when": {"src": "sma:2", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2", "what": "price_cross_down"}}]}
     NN = E.Execution("next_open", "next_open")
     out = run_basket(rule_basket(L, ["A", "B", "C"], rule, NN), src, cal, start=days[0], end=days[-1])
     tr = out["trades"]
@@ -311,9 +311,9 @@ def _selftest():
         [(c["date"], c["c"], c["o"], c["h"]) for c in wk] == [(days[4], 108.0, None, None), (days[9], 107.0, None, None)], wk)
     bad = []
     for mk_ in (lambda: rule_basket(L, ["A"], rule, E.Execution("resting", "resting")),
-                lambda: rule_basket(L, ["A"], {"buy": [{"when": {"src": "swings:10b", "what": "upturn"}}], "sell": rule["sell"]}, NN),
-                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "atr:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
-                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "sma:5b~/~adx:14b", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
+                lambda: rule_basket(L, ["A"], {"buy": [{"when": {"src": "swings:10", "what": "upturn"}}], "sell": rule["sell"]}, NN),
+                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "atr:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
+                lambda: rule_basket(L, ["A"], {"buy": [{"while": [{"src": "sma:5~/~adx:14", "what": "above", "obj": {"num": 1}}]}], "sell": rule["sell"]}, NN),
                 lambda: swing_basket(L, ["A"], "swturn", [3], NN),
                 lambda: swing_basket(L, ["A"], "swturnshortcl", [3], NN),
                 lambda: swing_basket(L, ["A"], "swturncl", [3], E.Execution("resting", "resting"))):
@@ -323,26 +323,26 @@ def _selftest():
         except ValueError as e:
             bad.append(str(e))
     chk("refused, each said: an execution other than the next open; swings read on highs and lows; an indicator that reads highs and lows; a ratio with such a side; a swing strategy on highs and lows, its short side, its resting orders",
-        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "atr:14b" in bad[2] and bad[3] and "adx:14b" in bad[3]
+        bad[0] == NEXT_OPEN_ONLY and bad[1] and "swings on the closes" in bad[1] and bad[2] and "atr:14" in bad[2] and bad[3] and "adx:14" in bad[3]
         and bad[4] and "on the closes" in bad[4] and bad[5] == SHORT_NOT_BUILT and bad[6] == NEXT_OPEN_ONLY, bad)
-    sw_rule = {"buy": [{"when": {"src": "swingscl:3b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3b", "what": "downturn"}}]}
+    sw_rule = {"buy": [{"when": {"src": "swingscl:3", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:3", "what": "downturn"}}]}
     a_ = run_basket(swing_basket(L, ["A", "B", "C"], "swturncl", [3], NN), src, cal, start=days[0], end=days[-1])
     b_ = run_basket(rule_basket(L, ["A", "B", "C"], sw_rule, NN), src, cal, start=days[0], end=days[-1])
     key_ = lambda o: [(t["entry"], t["exit"], round(t["value"], 12)) for t in o["trades"]] + [("open", (o["open"] or {}).get("entry"))]
     chk("THE SEAM: a swing turn on the cluster's line (3 %% turns on its closes) trades the members exactly as its buy / sell rule does (when the swings turn up / down) - %d trades" % len(a_["trades"]),
         key_(a_) == key_(b_) and len(a_["trades"]) >= 1, (key_(a_), key_(b_)))
-    sw_ok = rule_basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10b", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10b", "what": "downturn"}}]}, NN)
-    chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9b", "what": "above_signal"}, {"src": "rsi:14b", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
+    sw_ok = rule_basket(L, ["A"], {"buy": [{"when": {"src": "swingscl:10", "what": "upturn"}}], "sell": [{"when": {"src": "swingscl:10", "what": "downturn"}}]}, NN)
+    chk("swings on the closes and indicators that read closes run on the line", sw_ok is not None and refusal({"buy": [{"while": [{"src": "macd:12,26,9", "what": "above_signal"}, {"src": "rsi:14", "what": "below", "obj": {"num": 70}}]}], "sell": rule["sell"]}) is None)
     # A CLUSTER'S RULE READING ANOTHER TICKER (2026-10-06): X's own candles, highs and lows included - the market filter on a cluster chart
     xc = [10, 10, 10, 10, 12, 9, 9, 9, 9, 9, 9, 9]
     flat = lambda v: [{"date": d, "o": v, "h": v + 0.5, "l": v - 0.5, "c": v, "v": 1000, "vw": v} for d in days]
     tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: daily[L],
               "X": [{"date": d, "o": float(v), "h": v + 0.5, "l": v - 0.5, "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(days, xc)]}
-    rx = {"buy": [{"while": [{"src": "sma:2b~sX", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2b~sX", "what": "price_below"}]}]}
+    rx = {"buy": [{"while": [{"src": "sma:2~sX", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2~sX", "what": "price_below"}]}]}
     ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), TL.TapeSource(tape_x, closes_only=(L,)), cal, start=days[0], end=days[-1])
     gx = [(t["entry"], t["exit"]) for t in ox["trades"]]
     chk("A CLUSTER'S RULE READING ANOTHER TICKER: \"in while X is above its SMA 2\" - X rises above it on day 4 (12 > 11) and falls below on day 5 (9 < 10.5): the members bought at day 5's open, sold at day 6's; the cluster's own line, crossing on days 3 and 7, plays no part; X's highs and lows are no refusal",
-        gx == [(days[5], days[6])] and ox["open"] is None and refusal({"buy": [{"while": [{"src": "atr:14b~sX", "what": "above", "obj": {"num": 1}}]}], "sell": rx["sell"]}) is None, gx)
+        gx == [(days[5], days[6])] and ox["open"] is None and refusal({"buy": [{"while": [{"src": "atr:14~sX", "what": "above", "obj": {"num": 1}}]}], "sell": rx["sell"]}) is None, gx)
     # A BASKET TRADED AT AN INTRADAY SIZE (2026-10-07): the line hourly - 100 by 10:30, 105 by 11:30, 95 by 12:30 (its minutes, closes alone)
     d1 = days[1]
     op = cal.open(d1)
@@ -352,7 +352,7 @@ def _selftest():
     dly = {n: [{"date": d1, "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1000, "vw": 1.0}] for n in ("A", "B")}
     dly[L] = [{"date": d1, "o": None, "h": None, "l": None, "c": 95.0, "v": None, "vw": None}]
     srcI = LineSource(TL.TapeSource(dly, mins_), L, dly[L], minutes_of=lambda day: lm.get((L, day)))
-    ri = {"buy": [{"while": [{"src": "sma:2b", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2b", "what": "price_below"}]}]}
+    ri = {"buy": [{"while": [{"src": "sma:2", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2", "what": "price_below"}]}]}
     oi = run_basket(rule_basket(L, ["A", "B"], ri, NN, "60m"), srcI, cal, start=d1, end=d1)
     ti = oi["trades"]
     fa_ = [(f["t"] - op, f["side"], f["price"]) for n in ("A", "B") for f in oi["result"].fills.get(n, [])]
@@ -366,7 +366,7 @@ def _selftest():
     up = [100.0 + k for k in range(len(days))]
     dailyB = dict(daily)
     dailyB[L] = [{"date": d, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for d, v in zip(days, up)]
-    inn = {"buy": [{"while": [{"src": "sma:4b", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:4b", "what": "price_below"}]}]}
+    inn = {"buy": [{"while": [{"src": "sma:4", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:4", "what": "price_below"}]}]}
     first_buy = lambda o_: min((f["t"] for n in ("A", "B", "C") for f in o_["result"].fills.get(n, []) if f["side"] == "BUY"), default=None)
     b5 = cal.close(days[5])
     oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), TL.TapeSource(dailyB, closes_only=(L,)), cal, start=days[0], end=days[-1])

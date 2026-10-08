@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """THE SWING STRUCTURE (an indicator family, whole-series): the zigzag on the wicks or the closes at a threshold that is a fixed %
-("swings:3b" = 3 %), k x the trailing ATR % ("swingsatr:2b") or k x the stock's own wiggle ("swingswig:2b"); its EVENTS as resting
+("swings:3" = 3 %), k x the trailing ATR % ("swingsatr:2") or k x the stock's own wiggle ("swingswig:2"); its EVENTS as resting
 orders - a turn's confirmation (turn_events), the touch of a confirmed level (break_events); AUTO K (k = 0 on a unit: the rung in
 force per bar, chosen from the past); the swing efficiency; and the two chips the chart draws (swings, sweff). Split out of
 indicators.py 2026-09-28: the structure here, the readers that trade it in library/readers.py (they import this module; this

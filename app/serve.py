@@ -575,12 +575,12 @@ def _ibkr_snapshot_via(c):
         cash = _amt(s.get("totalCashValue") or s.get("totalcashvalue"))
     except Exception as e:                            # surface, don't swallow: a blank net-liq must read as "feed down", not a real $0
         summary_err = f"{type(e).__name__}: {e}"
-    for p_ in pos:                                    # each stock position carries its latest daily Wilder ATR(14) (viz/indicators.py, the chart's atr:14b) — the rows' "ATRs to the stop" read it
+    for p_ in pos:                                    # each stock position carries its latest daily Wilder ATR(14) (viz/indicators.py, the chart's atr:14) — the rows' "ATRs to the stop" read it
         p_["atr"] = None
         if p_.get("sec") == "STK" and p_.get("t"):
             try:
                 import indicators as _ind
-                col = _ind.indicators(["atr:14b"], ticker=p_["t"], res="1D")["cols"].get("atr:14b") or []
+                col = _ind.indicators(["atr:14"], ticker=p_["t"], res="1D")["cols"].get("atr:14") or []
                 p_["atr"] = next((v for v in reversed(col) if v is not None), None)
             except Exception:
                 p_["atr"] = None
@@ -1090,7 +1090,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             import re as _re
             import derivations
             q = parse_qs(urlparse(self.path).query)
-            specs = [s for s in _re.split(r",(?=[a-z][a-z0-9]*:)", (q.get("ind") or [""])[0]) if s.strip()]   # a name may carry digits after its first letter (indicators._SPEC: swingswig63:2b); macd:12,26,9b holds commas — split only on commas that start a new name:params token
+            specs = [s for s in _re.split(r",(?=[a-z])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
             tk = (q.get("ticker") or [""])[0]
             res = (q.get("res") or ["1D"])[0]
             a = (q.get("start") or [None])[0]

@@ -484,7 +484,7 @@ def _selftest():
     check("shelves: the net rule colours by close vs previous close (90.9 < 91 -> red)", shelf_rays(o, c3, vw, v3, 0, m - 1, net=True)[0]["color"] == "#f0455a")
     # 5. ribbon: a straight 1/bar rise -> every decidable bar is UP (needs 10 prior moves -> from bar 11)
     import indicators as I
-    cl = [100.0 + t for t in range(40)]; hull = I._run("hull:%db" % ribbon_period(0, 39), [{"c": x} for x in cl])
+    cl = [100.0 + t for t in range(40)]; hull = I._run("hull:%d" % ribbon_period(0, 39), [{"c": x} for x in cl])
     rb = trend_ribbon(cl, hull, 0, 39)
     check("ribbon: all up from bar 11", [x["t"] for x in rb] == list(range(11, 40)) and all(x["up"] for x in rb))
     check("ribbon period = view/8, floor 5 (Math.round: 36 bars -> 5, 44 -> 6)", ribbon_period(0, 39) == 5 and ribbon_period(0, 35) == 5 and ribbon_period(0, 43) == 6 and _jsround(2.5) == 3)

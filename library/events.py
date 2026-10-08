@@ -1,6 +1,6 @@
 """EVENTS on the chart (L2): the earnings markers with their EPS bars, and the market-wide macro lines (FOMC /
 CPI / jobs from viz/macro.json; OpEx, quad witching, month-end and Russell days from calendar math over the
-trading calendar) — LANDED ON THE CANDLES SERVER-SIDE. The browser asks for `earn:b` / `macro:b` on the same
+trading calendar) — LANDED ON THE CANDLES SERVER-SIDE. The browser asks for `earn` / `macro` on the same
 series address as /candles and draws lines/letters/bars at the bar positions it gets; it joins nothing.
 
 Bar positions are FRACTIONAL where the event sits in a gap: a pre-open release (08:30 ET) or an earnings
