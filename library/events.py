@@ -189,10 +189,10 @@ def earn_events(ticker, cands, res, eth="0"):
     bars = []
     if tpos:
         try:
-            q = (fundq.quarters(ticker) or {}).get("q") or []
+            q = (fundq.quarters(dq.ticker_now(m)) or {}).get("q") or []   # the filings are keyed by the ticker the security carries today (it has earnings only while it holds it)
         except Exception:
             q = []
-        g = fundq.guidance(ticker)
+        g = fundq.guidance(dq.ticker_now(m))
         close_of = {c["date"]: c["c"] for c in _c.candles(ticker, "1D")}   # the reaction day's RAW daily close, whatever the shown resolution or lens — a P/E is a real-price fact (on an own-moves chart the drawn closes are residual dollars; a P/E off them would be a fake multiple)
         claimed = set(); MAXLAG = 140
         for d in sorted(tpos):

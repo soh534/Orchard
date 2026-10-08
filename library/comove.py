@@ -60,7 +60,7 @@ CLU_MIN_GROUP = 3
 CMV_MIN_OVERLAP = 40                        # index.html 4457: the co-move MATRIX's overlap floor is the literal 40, not CLU_MIN_OVERLAP (30) — kept apart on purpose
 
 from paths import DERIVED
-CACHE_DIR = DERIVED / "comove"                      # .local/derived: disposable, rebuilt from the store
+CACHE_DIR = DERIVED / "comove_by_id"                # .local/derived: disposable, rebuilt from the store; 2026-10-08 a new location - its trees, names and chains name securities by permanent id (the "comove" folder, by ticker, is removed by hand)
 _SWEPT_FOR = None                                  # the day the cache dir was last swept: once per process per day
 _AGED_KINDS = ("wtree_", "names_")                 # content-addressed kinds: never stale, only unused - swept by age (a housekeeping budget)
 _RETIRED_KINDS = ("cnames_", "struct_", "vint_")   # kinds no code writes or reads any more (the 26-frame identity and its structures, retired 2026-09-07)

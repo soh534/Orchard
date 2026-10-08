@@ -82,12 +82,10 @@ def _universe_build(ds, key, kind, floor):
         if mask.any():
             stocks.append(rec_of(m, mask))
     INSTR = {r["t"]: r for r in stocks}
-    spy = rsp = None
-    for m in ds["recs"]:
-        if m["t"] == "SPY":
-            spy = rec_of(m, None)
-        elif m["t"] == "RSP":
-            rsp = rec_of(m, None)
+    spy_m = ds["by_t"].get(dq.holder_of("SPY", ds))              # the benchmarks: the securities holding SPY and RSP today (an edge - the code names them); their slots below keep the role's name
+    rsp_m = ds["by_t"].get(dq.holder_of("RSP", ds))
+    spy = rec_of(spy_m, None) if spy_m is not None else None
+    rsp = rec_of(rsp_m, None) if rsp_m is not None else None
     if spy is not None:
         INSTR["SPY"] = {"t": "SPY", "o": spy["o"], "px": spy["px"]}   # the browser's BENCH.SPY: open + close ONLY (no h/l — an ATR stop on SPY uses close-to-close ranges there, so here too)
     if rsp is not None:

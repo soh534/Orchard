@@ -83,13 +83,31 @@ def say(msg):
 _MINUTES_SAID = {}
 
 
+def _broker_names(ids, t):
+    """THE BOOK'S LIST IN THE BROKER'S WORDS (2026-10-08): a book names securities by their permanent ids (books/*.json, a rule list's
+    picks); its ledger and its broker speak tickers - each id becomes the ticker the security carried on exchange date t
+    (dataset_query.ticker_on). One that carried none then cannot be traded: refused, naming it."""
+    import dataset_query as dq
+    out = []
+    for sid in ids:
+        tk = dq.ticker_on(sid, t)
+        if tk is None:
+            raise ValueError("%s carried no ticker on %s - it cannot be traded" % (sid, t))
+        out.append(tk)
+    return out
+
+
 def minutes_of(tk, t):
     """THE FINEST BARS for a sim (2026-09-29; the matcher's form 2026-10-02): exchange date t's regular-session minutes from the candle
     layer - the settled months, and today's not-yet-settled tail (Polygon's 15-minute-delayed feed) - each {t: the minute's instant,
     o, h, l, c}. A feed error is no minutes this round, said once per name and date."""
     import candles as _cndl
+    import dataset_query as dq
     try:
-        cols = _cndl.bars(tk, "1minute", t, t, rth=True)          # THE SECURITY's minutes (labels, splits): the candle layer's one read
+        sid = dq.named_on(tk, t)                                  # the ledger's ticker names a security on t (2026-10-08)
+        if sid is None:
+            raise LookupError("%s named no security on %s" % (tk, t))
+        cols = _cndl.bars(sid, "1minute", t, t, rth=True)         # THE SECURITY's minutes (labels, splits): the candle layer's one read
     except Exception as ex:
         if _MINUTES_SAID.get((tk, t)) != str(ex)[:80]:
             _MINUTES_SAID[(tk, t)] = str(ex)[:80]
@@ -101,9 +119,14 @@ def minutes_of(tk, t):
 
 
 def real_bars_of(tk, t):
-    """The day store's daily bars for `tk` up to and including exchange date t."""
+    """The daily bars of the security the broker's ticker `tk` named on exchange date t (dataset_query.named_on, 2026-10-08), up to and
+    including t; none when it named no security then (the cycle says "no bar")."""
     import candles as _c
-    bars = _c.candles(tk, "1D", None, t, forming=False)
+    import dataset_query as dq
+    sid = dq.named_on(tk, t)
+    if sid is None:
+        return []
+    bars = _c.candles(sid, "1D", None, t, forming=False)
     return [b for b in bars if b.get("date") is not None and b["date"] <= t and not b.get("forming")]   # NEVER A FORMING BAR: the day store's settled sessions only - a live, 15-minute-delayed partial day is not a close
 
 
@@ -257,7 +280,7 @@ def cycle(book, t, broker, bars_of, root, at, names_of=None, log=say, others=Non
         return "positions differ - waiting"
     # 3. pick
     if st.status != "removed" and B.is_pick_date(book, t, st.picked_on):
-        names = B.universe(book, t, names_of or picks.names_of)   # a rule list's names as of t, walk-forward (library/picks.py)
+        names = _broker_names(B.universe(book, t, names_of or picks.names_of), t)   # a rule list's names as of t, walk-forward (library/picks.py); the ledger keeps the broker's words
         was = set(st.names)
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = t
@@ -311,7 +334,8 @@ def handled(st, ledger, t):
 
 def latest_date(book):
     import candles as _c
-    names = book.list.get("names") or ["SPY"]
+    import dataset_query as dq
+    names = book.list.get("names") or [dq.holder_of("SPY")]
     last = None
     for tk in names:
         bars = _c.candles(tk, "1D", forming=False)
@@ -615,7 +639,7 @@ def rederive(book, st, root, t, brokers, at, n, log=say, bars_of=real_bars_of):
     from that close now, its pick first when one is due (the cycle never got there); a resize filled, the close the standing orders
     came from."""
     if st.status != "removed" and B.is_pick_date(book, n, st.picked_on):
-        names = B.universe(book, n, picks.names_of)
+        names = _broker_names(B.universe(book, n, picks.names_of), n)
         L.append(root, book.name, {"t": t, "kind": "pick", "names": names})
         st.names = names; st.picked_on = n
         log("[%s %s] picked %d names as of %s's close" % (book.name, t, len(names), n))
@@ -744,6 +768,7 @@ def _selftest():
     _cmd_at = lambda d: XT.stamp(XT.moment(XT.et(d, "08:00")))   # a rig's command acts at 08:00 of its date: after the last close, before the next open
     _no_minutes = lambda tk, d: []                                # a rig's tapes have daily candles only: a day that needs its minutes stops the run (matcher.Halt)
     _at = lambda d: XT.stamp(XT.moment(XT.et(d, "16:00")))   # a rig's orders go to the broker at its date's 16:00
+    globals()["_broker_names"] = lambda ids, t: list(ids)          # the rig's books name its tapes, already in the broker's words (the dataset's ids are not the rig's subject; this process ends with the rig)
     import math, random, tempfile, shutil
     ok = True
     def chk(nm, cond, note=""):

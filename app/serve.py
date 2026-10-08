@@ -216,17 +216,19 @@ def _books_view():
             recs = L.read(str(_books_root()), bk.name)
             fills_by[bk.name] = [r for r in recs if r["kind"] == "fill"]
             st = L.replay(bk.name, bk.capital, recs)
-            curve = L.equity_curve(bk.name, bk.capital, recs, _dq.close_asof)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
-            marks = {tk: (_dq.close_asof(tk, st.last_t) if st.last_t else None) for tk in st.positions}
+            mark_of = lambda tk, d: _dq.close_asof(_dq.named_on(tk, d), d)   # THE LEDGER SPEAKS THE BROKER'S TICKERS (2026-10-08): a position is priced as the security its ticker named on the date
+            curve = L.equity_curve(bk.name, bk.capital, recs, mark_of)   # THE EQUITY BY COMPLETED DATE: the ledger's, each position at its last close on or before the date (2026-10-03)
+            marks = {tk: (mark_of(tk, st.last_t) if st.last_t else None) for tk in st.positions}
             if curve:
                 equity = curve[-1][1]                                # AT THE LAST CLOSE = the equity at the last completed date (None: a held name has no price yet - said, never guessed)
             else:
-                vals = {tk: _dq.close_asof(tk, XT.today()) for tk in st.positions}
+                vals = {tk: mark_of(tk, XT.today()) for tk in st.positions}
                 equity = None if any(v is None for v in vals.values()) else st.cash + sum(p.qty * vals[tk] for tk, p in st.positions.items())
             last_orders = L.last_orders(recs)
             out.append({"name": bk.name, "mode": bk.mode, "rule": bk.rule, "rule_words": _ec_words(bk), "list": bk.list, "slots": bk.slots, "capital": st.capital, "capital_file": bk.capital, "repick": bk.repick,
                         "status": st.status, "reason": st.reason, "last_t": st.last_t, "picked_on": st.picked_on, "names": st.names, "cash": round(st.cash, 2), "equity": round(equity, 2) if equity is not None else None, "ret": _pct(equity, st.capital),
-                        "positions": [{"ticker": tk, "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk), "mark_pct": _pct(marks.get(tk), p.entry)} for tk, p in st.positions.items()],
+                        "positions": [{"ticker": tk, "sid": _dq.named_on(tk, st.last_t or XT.today()), "qty": p.qty, "entry": p.entry, "t": p.t, "why": p.why, "mark": marks.get(tk), "mark_pct": _pct(marks.get(tk), p.entry)} for tk, p in st.positions.items()],
+                        "list_tickers": {sid: _dq.ticker_on(sid, XT.today()) for sid in (bk.list.get("names") or []) if sid in _dq._load()["by_t"]},   # the book's list names securities by id; the pane shows the tickers they carry
                         "resting": (last_orders or {}).get("orders", []), "resting_from": (last_orders or {}).get("from"), "pending": L.pending_commands(str(_books_root()), bk.name, recs),
                         "curve": curve, "maxdd": L.max_drawdown(curve), "fills": sum(1 for r in recs if r["kind"] == "fill"), "tail": recs[-30:]})
             out[-1]["equity_now"] = None                                        # THE HEADLINE IS NOW (2026-09-26): a paper book's from the broker's verdict, a sim book's from its positions at a live quote; None = the pane says "at the last close"
@@ -318,6 +320,16 @@ def _relaunch():
             subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True, timeout=30)
     threading.Thread(target=end_old, daemon=True).start()
     return {"ok": True, "keeper": "a new console running app/launch.bat", "ending": pid, "note": "this server goes with the old supervisor; the new one answers in about half a minute"}
+
+
+def _ticker_now(sid):
+    """A request names a security by its permanent id; the stores keyed by ticker (the SEC quarters, the guidance, the earnings
+    announcements) are read under the ticker it carries today - None once another security took it. An unknown id is refused."""
+    import dataset_query as dq
+    m = dq._load()["by_t"].get(sid)
+    if m is None:
+        raise LookupError("%s: no such security in the dataset" % sid)
+    return dq.ticker_now(m)
 
 
 def _account_cmd(q):
@@ -950,15 +962,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # day by /derive); &i=<day> -> the tickers whose membership holds
         # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
         # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
-        # ?find=<typed text> -> the record the text names (dataset_query.resolve: exactly, else its upper case; none = absent).
+        # ?find=<typed text> -> the security the text names (dataset_query.resolve: an id, the holder of the ticker exactly, else of its
+        # upper case, else its last carrier; none = absent). ?held=SPY,QQQ -> {ticker: the id of the security holding it today}.
         if self.path.startswith("/members"):
             from urllib.parse import urlparse, parse_qs
             import dataset_query
             q = parse_qs(urlparse(self.path).query)
             names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()]
             find = (q.get("find") or [""])[0]
+            held = [t for t in (q.get("held") or [""])[0].split(",") if t]
             try:
-                if find:
+                if held:                                            # ?held=SPY,QQQ,XLK -> the permanent ids of the securities holding the tickers the PAGE names (its benchmarks, its sector panes): an edge, asked once at boot
+                    body = json.dumps({"held": {t: dataset_query.holder_of(t) for t in held}}).encode("utf-8")
+                elif find:
                     tk = dataset_query.resolve(find)
                     body = dataset_query.members_named([tk]) if tk else json.dumps({"members": []}).encode("utf-8")
                 elif names:
@@ -1459,7 +1475,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     out = dict(out, lineage=_cmv.world_lineage(U, wa_, wb_, int(prev)), prevWb=int(prev))   # a shallow copy: the cached tree object is never mutated
                 import dataset_query as _dq
                 pw = int(prev) if prev.isdigit() else None
-                out = dict(out, macro=_dq.MACRO_FAMILY, names=_cmv.cluster_names_resolved(U, wa_, wb_, pw), events=(_cmv.world_events(U, wa_, wb_, pw) if pw is not None else {}))
+                _by = _dq._load()["by_t"]
+                out = dict(out, labels={s_["t"]: (_by.get(s_["t"]) or {}).get("label") for s_ in U["stocks"]},   # the tickers of the securities in the tree (ids inside, tickers on screen)
+                           macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(U, wa_, wb_, pw), events=(_cmv.world_events(U, wa_, wb_, pw) if pw is not None else {}))
                 self._reply(json.dumps(out).encode(), code=200)
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
@@ -1646,12 +1664,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/fin"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0]
+            sid = (q.get("ticker") or [""])[0]
             try:
-                if not tk:
-                    raise RuntimeError("no ticker")
+                if not sid:
+                    raise RuntimeError("no security")
                 import fundq
-                body = json.dumps({"t": tk, **fundq.quarters(tk)}).encode()   # ONE store logic (viz/fundq.py) shared with the events layer's EPS bars
+                tk = _ticker_now(sid)
+                body = json.dumps({"t": sid, **(fundq.quarters(tk) if tk else {"q": []})}).encode()   # ONE store logic (viz/fundq.py) shared with the events layer's EPS bars
                 self._reply(body, code=200)
             except Exception as e:
                 body = json.dumps({"error": str(e)}).encode()
@@ -1664,9 +1683,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/guidance"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0]
+            sid = (q.get("ticker") or [""])[0]
             import fundq
-            body = json.dumps({"t": tk, "g": fundq.guidance(tk)}).encode()
+            tk = _ticker_now(sid) if sid else None
+            body = json.dumps({"t": sid, "g": fundq.guidance(tk) if tk else {}}).encode()
             self._reply(body, code=200)
             return
         # Quarterly NET-INCOME ANATOMY (the Fund panel): operating income / interest / taxes /
@@ -1676,17 +1696,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/fundamentals"):
             from urllib.parse import urlparse, parse_qs
             q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0]
+            sid = (q.get("ticker") or [""])[0]
             try:
-                if not tk:
-                    raise RuntimeError("no ticker")
+                if not sid:
+                    raise RuntimeError("no security")
                 import fundq
                 import datetime as _dt
-                rec = fundq.quarters(tk)                  # the SAME store the EPS bars and P/E read — the anatomy rides in the same rows
-                ann = fundq.latest_announcement(tk)
+                tk = _ticker_now(sid)
+                rec = fundq.quarters(tk) if tk else {"q": []}   # the SAME store the EPS bars and P/E read — the anatomy rides in the same rows
+                ann = fundq.latest_announcement(tk) if tk else ""
                 newest = max((r.get("end") or "" for r in rec.get("q", [])), default="")
                 gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
-                body = json.dumps({"t": tk, "announced": ann or None,
+                body = json.dumps({"t": sid, "announced": ann or None,
                                    "awaitingXbrl": bool(gap > 50),   # an announced quarter (ends ~2-6 weeks before its announcement) not yet in companyfacts
                                    **rec}).encode()
                 self._reply(body)

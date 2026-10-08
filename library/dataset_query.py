@@ -50,6 +50,17 @@ _WORLDS_MAX = 6
 _WORLDS_LOCK = threading.Lock()
 
 
+def listed(m, names):
+    """The lists in the code (the macro instruments, the world's wrappers and exclusions) name securities by the tickers they carry
+    today: a security is on one while it HOLDS a ticker in it (2026-10-08 - a record's key is its permanent id)."""
+    return bool(m.get("holder")) and m.get("label") in names
+
+
+def macro_family(m):
+    """The macro family of a security (MACRO_FAMILY: GLD metals, TLT rates ..), None for every other."""
+    return MACRO_FAMILY.get(m.get("label")) if m.get("holder") else None
+
+
 def _cache(ds, name):
     """A world's own cache (slices, masks, membership answers): a rebuilt dataset or a world as of another close starts empty."""
     return ds.setdefault("_" + name, {})
@@ -65,7 +76,7 @@ MACRO_FAMILY = {
     "USO": "energy", "BNO": "energy", "UGA": "energy", "UNG": "energy",
     "CORN": "agri", "WEAT": "agri", "SOYB": "agri", "CANE": "agri",
 }
-META_KEYS = ("t", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
+META_KEYS = ("t", "label", "holder", "name", "sector", "sector_src", "gics", "sic", "cik", "issuer_primary", "type", "kind", "shares", "class_shares", "eps", "earn", "first", "last")   # a record's METADATA: the identity facts the browser keeps (no arrays; sector is the derived label + its provenance; no market cap — computed per day)
 
 
 def _load():
@@ -168,7 +179,7 @@ def _load_full():
     else:
         raise RuntimeError(f"{BIN.name} ({len(buf)} B) does not match its manifest (blob_len={man.get('blob_len')}) — rebuild in progress or an incomplete build")
     for m in man["members"]:                                     # the display sector is DERIVED here, at load, from the two stored facts (gics, sic) — never stored in the view
-        m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), MACRO_FAMILY.get(m["t"]))
+        m["sector"], m["sector_src"] = _dm.display_sector(m.get("gics"), m.get("sic"), m.get("kind"), macro_family(m))
     fresh = dict(mtime=mt, buf=buf, recs=man["members"], dates=man["dates"], by_t={m["t"]: m for m in man["members"]},
                  cell=np.dtype(man["cell"]), scales=man["scales"], null=man["null"], fields=man["fields"], coverage=man.get("coverage") or {})
     liq = {}                                                     # TOTAL dollar volume over a listing's life — only for the multi-listing issuers (a few thousand records, once per dataset); total, not mean: a when-issued stub that traded heavily for a week (KVUEw) must not outrank the enduring listing
@@ -277,7 +288,7 @@ def umask(ds, m, kind, floor):
     if kind == "sp500":
         return _bytes(ds, m, "in_sp").astype(bool)
     if kind == "sp500macro":
-        return np.ones(w, dtype=bool) if m.get("t") in MACRO_FAMILY else _bytes(ds, m, "in_sp").astype(bool)
+        return np.ones(w, dtype=bool) if listed(m, MACRO_FAMILY) else _bytes(ds, m, "in_sp").astype(bool)
     # expanded = the "what's growing" cross-asset detector universe:
     #   - STOCKS (common stock, ADR): liquid — trailing-63d median $-vol >= floor. The floor is how
     #     ~24k listings sift down to the ones that matter; it is a STOCK rule.
@@ -307,9 +318,9 @@ def umask(ds, m, kind, floor):
         # spot bitcoin — atoms by necessity: no finer US-listed decomposition exists), MINUS the
         # someone else's precomputed cut — the aggregate should FORM in the clustering, not be
         # imported; IAU is a duplicate wrapper of the same atom GLD).
-        if m["t"] in WORLD_EXCLUDE:
+        if listed(m, WORLD_EXCLUDE):
             mask = np.zeros(w, dtype=bool)
-        elif m["t"] in WORLD_WRAPPERS:
+        elif listed(m, WORLD_WRAPPERS):
             mask = np.ones(w, dtype=bool)                          # curated whole-life membership, like the commodity set
         elif m.get("kind") == "commodity":
             mask = np.ones(w, dtype=bool)
@@ -423,22 +434,97 @@ def members(kind="sp500", floor=FLOOR, i=None):
     return body
 
 
+def holder_of(ticker, ds=None):
+    """THE SECURITY A TICKER NAMES TODAY (2026-10-08): the permanent id of the record that holds `ticker` - exactly, in the dataset's
+    dash form (identity: the record that carried it last, it being its last ticker). THE EDGE FROM THE WORLD'S NAMES TO THE IDS: a
+    benchmark the code names (SPY, QQQ, RSP), a symbol IBKR reports, a line a person wrote in the watchlist. None when no security holds
+    it now - never another's."""
+    ds = ds or _load()
+    held = _cache(ds, "holders")
+    if not held:
+        held.update({m["label"]: m["t"] for m in ds["recs"] if m.get("holder")})
+    return held.get(ticker)
+
+
+def ticker_now(m):
+    """The ticker a security carries today - its label while it HOLDS it (identity: the record that carried it last); None once another
+    security took it. THE EDGE FROM AN ID TO THE WORLD'S NAMES: what the facts keyed by ticker are read by - Polygon's live rows and the
+    session under way, the reference store, IBKR's symbol."""
+    return m["label"] if m.get("holder") else None
+
+
+def ticker_on(sid, date, ds=None):
+    """The ticker security `sid` carried on `date` (its labels); after the dataset's last session, the one it holds now (ticker_now);
+    None when it carried none then. An unknown id is refused."""
+    ds = ds or _load()
+    m = ds["by_t"].get(sid)
+    if m is None:
+        raise LookupError("%s: no such security in the dataset" % sid)
+    for lab, a, b in m.get("labels") or []:
+        if a <= date <= b:
+            return lab
+    if date > ds["dates"][-1]:
+        return ticker_now(m)
+    return None
+
+
+def named_on(ticker, date, ds=None):
+    """THE SECURITY A TICKER NAMED ON A DATE (2026-10-08): the permanent id of the security whose history shows `ticker` on `date`.
+    The broker's words and the ledger's (a fill, a position, a pick) name a security by the ticker it carried that day - the ledger keeps
+    them as said and every price read for them asks here. After the dataset's last session: the holder. None when no security carried
+    the ticker then."""
+    ds = ds or _load()
+    idx = _cache(ds, "label_index")
+    if not idx:
+        for m in ds["recs"]:
+            for lab, a, b in m.get("labels") or []:
+                idx.setdefault(lab, []).append((a, b, m["t"]))
+    for a, b, t in idx.get(ticker, ()):
+        if a <= date <= b:
+            return t
+    if date > ds["dates"][-1]:
+        return holder_of(ticker, ds)
+    return None
+
+
+def carrier_of(ticker, ds=None):
+    """The permanent id of the security that carried `ticker` LAST, by any stretch of its history (FB is Meta's - it carried FB until it
+    became META; BBBY is Beyond's, which carried it until it became NXH); None when no security ever carried it."""
+    ds = ds or _load()
+    car = _cache(ds, "carriers")
+    if not car:
+        last = {}
+        for m in ds["recs"]:
+            for lab, a, b in m.get("labels") or []:
+                if lab not in last or b > last[lab][0]:
+                    last[lab] = (b, m["t"])
+        car.update({lab: t for lab, (b, t) in last.items()})
+    return car.get(ticker)
+
+
 def resolve(text):
-    """THE TYPED NAME (2026-10-08): a ticker is exact everywhere inside - Polygon's are case-sensitive (a lowercase letter
-    marks a kind: CpN is Citigroup's preferred N, CPN was Calpine; r a right, w when-issued) - so text a person types becomes a ticker HERE
-    and nowhere else: the record whose ticker it is exactly, else the one whose ticker is its upper case ("aapl" is AAPL, "cpn" Calpine,
-    "CpN" Citigroup's); None when neither exists. A dot is Polygon's form of the dataset's dash (BRK.B is BRK-B)."""
+    """THE TYPED NAME (2026-10-08): inside, a security is its permanent id and a ticker is exact - Polygon's are case-sensitive
+    (a lowercase letter marks a kind: CpN is Citigroup's preferred N, CPN was Calpine; r a right, w when-issued) - so text a person
+    types becomes a security HERE and nowhere else: a permanent id as itself; else the security holding the ticker typed exactly, else
+    its upper case ("aapl" is Apple, "cpn" Calpine, "CpN" Citigroup's); else the one that carried it last (FB is Meta); None when none
+    did. A dot is Polygon's form of the dataset's dash (BRK.B is BRK-B)."""
     ds = _load()
     t = str(text).strip().replace(".", "-")
-    for c in (t, t.upper()):
-        if c and c in ds["by_t"]:
-            return c
+    if not t:
+        return None
+    if t in ds["by_t"]:
+        return t
+    for find in (holder_of, carrier_of):
+        for c in (t, t.upper()):
+            got = find(c, ds)
+            if got is not None:
+                return got
     return None
 
 
 def members_named(tickers):
-    """Metadata records for specific tickers (benchmarks, watchlist names, any-name search) —
-    the dataset's identity facts about a name, no universe. A name the dataset lacks is simply absent."""
+    """Metadata records for specific securities by their permanent ids (benchmarks, watchlist names, any-name search) - the
+    dataset's identity facts about each, no universe. An id the dataset lacks is simply absent."""
     ds = _load()
     want = set(tickers)
     return json.dumps({"members": [_meta(m) for m in ds["recs"] if m["t"] in want]}).encode("utf-8")
@@ -544,14 +630,33 @@ def _selftest():
         _WORLDS.clear()
     if not ok_ctx:
         fails.append("inside as_of every load is that world, outside it the whole dataset; each world keeps its own caches")
-    # THE TYPED NAME (2026-10-08): exactly, else its upper case, else none - a ticker is exact (CpN is not CPN)
+    # THE TYPED NAME (2026-10-08): an id as itself; the holder of the ticker typed exactly, else its upper case; else its last
+    # carrier; else none - a ticker is exact (CpN is not CPN)
     real_load = globals()["_load"]
     try:
-        tw = {"by_t": {"CpN": {}, "CPN": {}, "AAPL": {}, "BRK-B": {}}}
+        trecs = [{"t": "CpN@2018-01-02", "label": "CpN", "holder": True, "labels": [["CpN", "2018-01-02", "2026-10-07"]]},
+                 {"t": "CPN@2018-01-02", "label": "CPN", "holder": True, "labels": [["CPN", "2018-01-02", "2018-03-08"]]},
+                 {"t": "AAPL@2018-01-02", "label": "AAPL", "holder": True, "labels": [["AAPL", "2018-01-02", "2026-10-07"]]},
+                 {"t": "BRK-B@2018-01-02", "label": "BRK-B", "holder": True, "labels": [["BRK-B", "2018-01-02", "2026-10-07"]]},
+                 {"t": "FB@2018-01-02", "label": "META", "holder": True, "labels": [["FB", "2018-01-02", "2022-06-08"], ["META", "2022-06-09", "2026-10-07"]]},
+                 {"t": "BBBY@2018-01-02", "label": "BBBY", "holder": False, "labels": [["BBBY", "2018-01-02", "2023-05-02"]]},
+                 {"t": "OSTK@2018-01-02", "label": "NXH", "holder": True, "labels": [["OSTK", "2018-01-02", "2023-11-03"], ["BBBY", "2025-08-29", "2026-08-14"], ["NXH", "2026-08-17", "2026-10-07"]]}]
+        tw = {"recs": trecs, "by_t": {m["t"]: m for m in trecs}}
         globals()["_load"] = lambda: tw
-        got = [resolve(x) for x in ("CpN", "cpn", "CPN", "aapl", "brk.b", " AAPL ", "ZZZZ", "")]
-        if got != ["CpN", "CPN", "CPN", "AAPL", "BRK-B", "AAPL", None, None]:
-            fails.append(f"resolve: exactly, else the upper case, else none: {got}")
+        got = [resolve(x) for x in ("CpN", "cpn", "CPN", "aapl", "brk.b", " AAPL ", "AAPL@2018-01-02", "FB", "meta", "BBBY", "ZZZZ", "")]
+        want = ["CpN@2018-01-02", "CPN@2018-01-02", "CPN@2018-01-02", "AAPL@2018-01-02", "BRK-B@2018-01-02", "AAPL@2018-01-02", "AAPL@2018-01-02",
+                "FB@2018-01-02", "FB@2018-01-02", "OSTK@2018-01-02", None, None]
+        if got != want:
+            fails.append(f"resolve: an id as itself; the holder exactly, else the upper case; else the last carrier; else none: {got}")
+        if (holder_of("BBBY", tw), holder_of("NXH", tw), carrier_of("BBBY", tw), holder_of("FB", tw)) != (None, "OSTK@2018-01-02", "OSTK@2018-01-02", None):
+            fails.append("holder_of: the security holding the ticker today, none when nobody does; carrier_of: the last to carry it")
+        tw["dates"] = ["2018-01-02", "2026-10-07"]
+        if (named_on("BBBY", "2020-06-01", tw), named_on("BBBY", "2025-12-01", tw), named_on("BBBY", "2024-01-02", tw), named_on("FB", "2021-01-04", tw),
+                named_on("NXH", "2026-10-09", tw), named_on("FB", "2026-10-09", tw)) != ("BBBY@2018-01-02", "OSTK@2018-01-02", None, "FB@2018-01-02", "OSTK@2018-01-02", None):
+            fails.append("named_on: the security whose history shows the ticker on the date (Bed Bath's BBBY in 2020, Beyond's in 2025, nobody's in 2024); after the data, the holder")
+        if (ticker_on("OSTK@2018-01-02", "2020-06-01", tw), ticker_on("OSTK@2018-01-02", "2026-01-05", tw), ticker_on("OSTK@2018-01-02", "2026-10-09", tw),
+                ticker_on("BBBY@2018-01-02", "2026-10-09", tw), ticker_on("FB@2018-01-02", "2021-01-04", tw)) != ("OSTK", "BBBY", "NXH", None, "FB"):
+            fails.append("ticker_on: the ticker the security carried on the date; after the data, the one it holds (none once another took it)")
     finally:
         globals()["_load"] = real_load
     print("dataset_query selftest:", "PASS" if not fails else "FAIL: " + " | ".join(fails))
@@ -578,13 +683,13 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
             if any(a.get(k) != b_.get(k) for a, b_ in zip(mem["members"], n["members"])):
                 fails.append(f"{kind}: metadata field {k} differs from the slice")
         for a in n["members"]:                                       # two producers reading one field agree by construction, so the label itself is checked
-            fam = MACRO_FAMILY.get(a["t"])
+            fam = macro_family(a)
             if fam and (a["sector"], a["sector_src"]) != ("macro · " + fam, "macro"):
                 fails.append(f"{kind}: {a['t']} serves sector {a['sector']!r} / {a['sector_src']!r}, not its macro family")
     ds = _load()
     N = len(ds["dates"])
     sp_ = set(json.loads(members("sp500", i=N - 1))["names"]); wm_ = set(json.loads(members("world", i=N - 1))["names"]); got_ = set(json.loads(members("sp500macro", i=N - 1))["names"])
-    macro_ = {t for t in MACRO_FAMILY if t in wm_}                   # the macro instruments alive on the last day (the world holds all of them by construction)
+    macro_ = {holder_of(t, ds) for t in MACRO_FAMILY if holder_of(t, ds) in wm_}   # the macro instruments alive on the last day (the world holds all of them by construction)
     print(f"sp500macro {len(got_)} names on the last day = {len(sp_)} index members + {len(macro_)} macro instruments")
     if got_ != sp_ | macro_ or len(macro_) < 20 or (sp_ & macro_):
         fails.append(f"sp500macro: the last day's members are not the index's plus the macro instruments ({len(got_)} vs {len(sp_ | macro_)})")
@@ -601,24 +706,25 @@ if __name__ == "__main__":   # smoke test + rigged checks of the metadata / memb
         print(f"{kind:9} day {i}: {len(got)} members (mask) · {len(want)} with a price · gap-days {len(mask_only - want)}")
         if got != mask_only:
             fails.append(f"{kind} day {i}: /members names != umask")
-    for t in ("AAPL", "SPY", "RSP"):
-        m = next(m for m in ds["recs"] if m["t"] == t)
+    for t in (holder_of("AAPL", ds), holder_of("SPY", ds), holder_of("RSP", ds)):
+        m = ds["by_t"][t]
         px = series(ds, m, "px")
         want = float(px[~np.isnan(px)][-1])
         if last_close(t) != want:
             fails.append(f"last_close {t}: {last_close(t)} != {want}")
     if last_close("NOPE_X") is not None:
         fails.append("last_close of an unknown name is not None")
-    mA = ds["by_t"]["AAPL"]; pxA = series(ds, mA, "px"); kA = len(pxA) - 40
+    aapl = holder_of("AAPL", ds)
+    mA = ds["by_t"][aapl]; pxA = series(ds, mA, "px"); kA = len(pxA) - 40
     dA = ds["dates"][mA["first"] + kA]
-    if close_asof("AAPL", dA) != float(pxA[kA]) or close_asof("AAPL", "1900-01-01") is not None or close_asof("NOPE_X", dA) is not None:
+    if close_asof(aapl, dA) != float(pxA[kA]) or close_asof(aapl, "1900-01-01") is not None or close_asof("NOPE_X", dA) is not None:
         fails.append("close_asof: the close on a session, None before the name's first, None for an unknown name")
     sat = next(d for d in ("2026-09-26", "2025-09-27") if d not in ds["dates"])
     prior = ds["dates"][__import__("bisect").bisect_right(ds["dates"], sat) - 1]
-    if close_asof("AAPL", sat) != close_asof("AAPL", prior):
+    if close_asof(aapl, sat) != close_asof(aapl, prior):
         fails.append("close_asof on a day with no session is the close of the session before")
-    nm = json.loads(members_named(["spy", "AAPL", "NOPE_X"]))["members"]
-    if sorted(x["t"] for x in nm) != ["AAPL", "SPY"]:
+    nm = json.loads(members_named([holder_of("SPY", ds), aapl, "AAPL", "NOPE_X"]))["members"]
+    if sorted(x["t"] for x in nm) != sorted([aapl, holder_of("SPY", ds)]):
         fails.append(f"members_named: {[x['t'] for x in nm]}")
     print("PASS" if not fails else "FAIL: " + " | ".join(fails))
     sys.exit(1 if fails else 0)

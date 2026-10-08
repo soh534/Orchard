@@ -9,6 +9,9 @@
 //
 // It saves and restores the persisted view, so running it never clobbers the saved layout.
 (async () => {
+  // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
+  // here, by the server (the page's own HELD, and the rest asked the same way)
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE"].join(",")).then(r => r.json())).held);
   const t0 = Date.now(), fails = [], errs = [];
   window.addEventListener("error", e => errs.push(String(e.message).slice(0, 100)));
   window.addEventListener("unhandledrejection", e => errs.push("promise: " + String((e.reason && e.reason.message) || e.reason).slice(0, 90)));   // also catch rejected fetch/.then chains (server-derive callbacks) — a swallowed async error is the exact false-pass the "no uncaught errors" check must catch
@@ -159,7 +162,7 @@
       wantTk = (() => { const d = target && d3.select(target).datum(); const s = d && d.data && d.data.row && d.data.row.s; return s ? s.t : null; })();
       if (!target || !wantTk) { break; }
       click(target); paint();
-      drew = await until(() => visible($("stockpane")) && $("stockTk").textContent.trim().startsWith(wantTk), 6000);
+      drew = await until(() => visible($("stockpane")) && selectedTicker === wantTk && $("stockTk").textContent.trim().startsWith(tickerOf(wantTk)), 6000);   // the clicked security charted, its ticker in the header
     }
     log(drew, "open chart via tile click", drew ? wantTk + " charted" : "wanted " + wantTk + ", got \"" + $("stockTk").textContent.trim().split(" ")[0] + "\"");
   });
@@ -452,11 +455,11 @@
       notes.push("(a) map showing: chart stayed closed=" + !_dockOpen.chart + " · status '" + $("status").textContent.slice(0, 60) + "'" + (barOwned ? " (a compute bar owned the status - text not judged)" : ""));
       click($("dockMap")); paint();                  // no view pane showing
       click(chips[0]); paint();
-      okB = _dockOpen.chart && await until(() => $("stockTk").textContent.includes(chips[0].dataset.tk), 12000);
+      okB = _dockOpen.chart && await until(() => selectedTicker === chips[0].dataset.tk && $("stockTk").textContent.includes(tickerOf(chips[0].dataset.tk)), 12000);
       notes.push("(b) no view pane: chart opened on " + chips[0].dataset.tk + "=" + okB);
       click($("dockMap")); paint();                  // the treemap back, beside the open chart
       click(chips[1]); paint();
-      okC = _dockOpen.map && _dockOpen.chart && await until(() => $("stockTk").textContent.includes(chips[1].dataset.tk), 12000);
+      okC = _dockOpen.map && _dockOpen.chart && await until(() => selectedTicker === chips[1].dataset.tk && $("stockTk").textContent.includes(tickerOf(chips[1].dataset.tk)), 12000);
       notes.push("(c) chart already open beside the map: charts " + chips[1].dataset.tk + ", map stays=" + okC);
     } catch (e) { notes.push("THREW: " + (e && e.message || e)); }
     finally {
@@ -516,8 +519,8 @@
     const iv = $("stockInterval").value, intra = INTRA_BARS.has(iv);
     const shown = (txt, lbl) => { const m = new RegExp(lbl + " ([+-]?[0-9.]+)%").exec(txt); return m ? +m[1] : null; };
     const truth = tk => { const st = intra ? ensureCandles(...secCandleArgs(tk, iv, _ssa, _ssb)) : dailyFamilyCandles(tk, iv, _ssb); if (!st || !st.candles) { return null; } const bv = barsViewFromCandles(st), w = intra ? { a: 0, b: bv.n - 1 } : windowToBars(bv, _ssa, _ssb); let p0 = null, p1 = null; for (let k = Math.max(0, w.a); k <= w.b; k++) { if (bv.c[k] != null) { p0 = intra ? bv.o[k] : bv.c[k]; break; } } for (let k = w.b; k >= Math.max(0, w.a); k--) { if (bv.c[k] != null) { p1 = bv.c[k]; break; } } return (p0 > 0 && p1 != null) ? (p1 / p0 - 1) * 100 : null; };
-    const rowsG = hdrs().map(h => { const tk = h.querySelector("b").textContent; return { tk, g: shown(h.textContent, tk), ex: shown(h.textContent, "vs SPY"), want: truth(tk) }; });
-    const spyRow = rowsG.find(r2 => r2.tk === "SPY"), etfs = rowsG.filter(r2 => r2.tk !== "SPY");
+    const rowsG = hdrs().map(h => { const b = h.querySelector("b"), sh = b.textContent, tk = b.dataset.tk; return { tk, shown: sh, g: shown(h.textContent, sh), ex: shown(h.textContent, "vs SPY"), want: truth(tk) }; });
+    const spyRow = rowsG.find(r2 => r2.shown === "SPY"), etfs = rowsG.filter(r2 => r2.shown !== "SPY");
     const gainOk = rowsG.every(r2 => r2.g != null && r2.want != null && Math.abs(r2.g - r2.want) <= 0.051);
     const exOk = !!spyRow && etfs.length === 11 && etfs.every(r2 => r2.ex != null && Math.abs(r2.g - spyRow.g - r2.ex) <= 0.151);
     const orderOk = etfs.every((r2, k) => k === 0 || etfs[k - 1].ex >= r2.ex);
@@ -525,7 +528,7 @@
     const back = await until(() => $("priceChart").style.display !== "none" && (!$("secStack") || $("secStack").style.display === "none"), 8000);
     log(okPanes && back && gainOk && exOk && orderOk, "sectors view: 12 panes + volumes", nP + " panes, " + nS + " svgs" + (back ? "" : " — did not return to the stock chart")
       + " · the served gains equal the candles' over the window (" + iv + ")=" + gainOk + ", each excess = its gain less SPY's=" + exOk + ", in order of excess=" + orderOk
-      + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.tk !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
+      + (gainOk && exOk ? "" : " " + JSON.stringify(rowsG.filter(r2 => r2.g == null || r2.want == null || Math.abs(r2.g - r2.want) > 0.051 || (r2.shown !== "SPY" && (r2.ex == null || !spyRow || Math.abs(r2.g - spyRow.g - r2.ex) > 0.151))).slice(0, 3))));
   });
 
   // THE GROUP'S AVERAGE, BOUGHT AND HELD (2026-10-04): the switch shows beside a group average only; on "bought and held" the drawn line
@@ -535,8 +538,8 @@
     let ok = false, note = "";
     const tkWas = selectedTicker, avgWas = $("groupAvg").value, dockWas = _dockOpen.chart;
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();
-      await until(() => _shownBv && _shownBv.t === "AAPL", 20000); paint();
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; paint();
+      await until(() => _shownBv && _shownBv.t === ID.AAPL, 20000); paint();
       const hiddenForStock = $("groupAvg").style.display === "none";
       const key = "\u2300suite basket";
       chartGroupAvg("suite basket", rigRecipe(dates.length - 260, 1, 4), "suite");
@@ -619,9 +622,9 @@
     $("slider").value = dates.length - 1;
     setView({ anchor: "live", span: 21, res: "1D" });
     const stuck = $("stockInterval").value === "1D";
-    chartAtCursor("AAPL");                                   // the map leaf's own handler call
+    chartAtCursor(ID.AAPL);                                   // the map leaf's own handler call
     paint();
-    const ok = stuck && $("stockInterval").value === "2h" && view.span === 21 && selectedTicker === "AAPL";
+    const ok = stuck && $("stockInterval").value === "2h" && view.span === 21 && selectedTicker === ID.AAPL;
     log(ok, "tile click: bar size re-pairs from the span",
         ok ? "1M window: 1D -> 2h on a plain stock click, span kept" : `stuck=${stuck} interval=${$("stockInterval").value} span=${view.span} tk=${selectedTicker}`);
     $("slider").value = keepSlider; selectedTicker = keepTk; view = { ...keepView }; _viewSig = ""; _applyView(); _stockKey = ""; render(); paint();
@@ -700,7 +703,7 @@
   // work" readings during development were measuring a warm path.
   await step("any wait shows a bar: the chart names what it is waiting on", async () => {
     const wasTk = selectedTicker, realFetch = window.fetch;
-    const fresh = stocks.length ? stocks[stocks.length - 1].t : "SPY";   // a name nothing else in the suite charts: its candles are certain to be fetched
+    const fresh = stocks.length ? stocks[stocks.length - 1].t : ID.SPY;   // a name nothing else in the suite charts: its candles are certain to be fetched
     let during = "", bar = false, cleared = false, asked = false, stuck = "";
     try {
       window.fetch = function (u) {                                       // hold the candle replies: the wait exists by construction. Armed BEFORE the first paint, so the fresh name's very first candle request is the held one — the rig must not depend on which bar size the previous check left behind (armed after the pick, it only bit when the period click changed the resolution)
@@ -728,7 +731,7 @@
   // one-line slot and the bar is one line, so the content below sits at the same pixel idle, busy and after.
   await step("a wait does not move the UI: the bar fills a reserved line", async () => {
     const wasTk = selectedTicker, wasSide = $("sideBusy").textContent;
-    selectedTicker = stocks.length ? stocks[0].t : "SPY"; _dockOpen.chart = true; _stockKey = ""; paint();
+    selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; _stockKey = ""; paint();
     const top = el => el ? Math.round(el.getBoundingClientRect().top) : null;
     const hrow = $("stockHead").querySelector(".hrow"), price = $("priceChart"), head = $("sideHead");
     const idle = [top(hrow), top(price), top(head)];
@@ -761,7 +764,7 @@
     const ok0 = await until(settled, 90000);
     const p0 = pos(), nodes0 = $("chart").childElementCount, dock0 = dockShape();
     const md = { key: "macd", id: _indSeq++, color: pickIndColor() };                // the panel's other strategy: a Signal test of MACD against zero on the charted stock (the two the panel keeps, 2026-10-02)
-    activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = "AAPL"; }
+    activeInds.push(md); signalIndId = md.id; if (!selectedTicker) { selectedTicker = ID.AAPL; }
     $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
     const busy = $("sideBusy").textContent, kept = $("chart").childElementCount === nodes0 && !/backtesting /.test($("sideHead").textContent);
     const inflight = $("side").classList.contains("recomputing");
@@ -804,7 +807,7 @@
   // the chart blanked to SPY. Window/period were already kept; now the NAME is too.
   await step("strategy pick: the charted stock stays charted", async () => {
     const wasTk = selectedTicker, wasSk = $("strategy").value;
-    exitSectors(); selectedTicker = stocks.length ? stocks[0].t : "SPY"; _dockOpen.chart = true; paint();
+    exitSectors(); selectedTicker = stocks.length ? stocks[0].t : ID.SPY; _dockOpen.chart = true; paint();
     const pinned = selectedTicker;
     if (!panelOpen) { click($("dockStrat")); paint(); }
     $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); paint();
@@ -822,11 +825,11 @@
   // and three fake bars dated past the calendar are appended, so the check is market-state-independent.
   await step("live edge: unbounded ask, day-blind tail, said out loud", async () => {
     const wasTk = selectedTicker, realFetch = window.fetch;
-    const fresh = stocks.length ? stocks[Math.floor(stocks.length / 2)].t : "SPY";
+    const fresh = stocks.length ? stocks[Math.floor(stocks.length / 2)].t : ID.SPY;
     const urls = []; let bv = null, range = "";
     try {
       window.fetch = function (u) {
-        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + fresh) > 0 && u.indexOf("res=5m") > 0) {
+        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0 && u.indexOf("res=5m") > 0) {
           urls.push(u);
           return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
             if (d && d.candles && d.candles.length) {
@@ -848,7 +851,7 @@
       bv = _intra && _intra.bv; range = $("stockRange").textContent;
     } finally {
       window.fetch = realFetch;
-      for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && (e._args[0] === fresh || e._args[0] === "SPY") && e._args[1] === "5m") { delete _candleS.map[k]; } }   // purge the poisoned entries (read from what each entry was asked)
+      for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && (e._args[0] === fresh || e._args[0] === ID.SPY) && e._args[1] === "5m") { delete _candleS.map[k]; } }   // purge the poisoned entries (read from what each entry was asked)
       _intra = null; selectedTicker = wasTk; _stockKey = ""; setView({ anchor: "live", span: 251, res: "1D" });
     }
     const askedLive = urls.length > 0 && urls.every(u => u.indexOf("end=") < 0);
@@ -868,7 +871,7 @@
   // market-state-independent.
   await step("forming daily bar: shown at the live edge, invisible to day queries", async () => {
     const wasTk = selectedTicker, realFetch = window.fetch;
-    const fresh = INSTR["ADBE"] ? "ADBE" : "SPY";   // a CURRENT member: the day-query assert compares against the calendar's last day, which a delisted name's series never reaches (the first draw picked ESRX, dead since 2018)
+    const fresh = INSTR[ID.ADBE] ? ID.ADBE : ID.SPY;   // a CURRENT member: the day-query assert compares against the calendar's last day, which a delisted name's series never reaches (the first draw picked ESRX, dead since 2018)
     const be = $("bktEnd"), wasBe = be.value;       // AND the check owns its WINDOW: "shown at the live edge" is only
     be.value = dates.length - 1;                    // meaningful when the window ENDS at the live edge, and an earlier
     be.dispatchEvent(new Event("change", { bubbles: true }));   // check may have left the panel's end short (it did — this
@@ -876,7 +879,7 @@
     let bv = null, range = "", rangeAnch = "";
     try {
       window.fetch = function (u) {
-        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + fresh) > 0 && u.indexOf("res=1D") > 0 && u.indexOf("start=") < 0) {
+        if (typeof u === "string" && u.indexOf("/candles?") === 0 && u.indexOf("ticker=" + encodeURIComponent(fresh)) > 0 && u.indexOf("res=1D") > 0 && u.indexOf("start=") < 0) {
           return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
             if (d && d.candles && d.candles.length) {
               const last = d.candles[d.candles.length - 1];
@@ -1557,7 +1560,7 @@
       $("search").value = insideName; enter();
       const g2 = [...$("map").querySelectorAll("g.nodeleaf")].find(g => d3.select(g).datum().leaves().some(L => L.data.row && L.data.row.s.t === insideName));
       massPulse = !!g2 && g2.querySelector("rect").getAttribute("stroke") === "#fff";
-      massSaid = new RegExp(insideName + " sits inside .* collapsed at this pane size").test($("status").textContent);
+      massSaid = new RegExp(tickerOf(insideName) + " sits inside .* collapsed at this pane size").test($("status").textContent);
     }
     const tileName = tiles.length ? tiles[0].data.row.s.t : "";
     $("search").value = tileName; enter();
@@ -2007,7 +2010,7 @@
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
       const brought = activeInds.filter(x => x.key === "swings" && x.unit === "wig" && x.period === 2).length === swingsBefore + 1;
       const spec = d ? indSpec(d, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const cols = r && r.cols ? Object.keys(r.cols) : [];
       const answered = cols.includes(spec + ":sig") && cols.includes(spec + ":stop") && !!(r.meta && r.meta[spec] && r.meta[spec].stop === "trail");
       ok = stopHiddenUnderSwings && stopShown && boxesHiddenUnderNone && distShown && barsShown && !!d && spec === "swturnwigtrailatr:2,1.5b~xnext_open/resting/replaced" && /swing turn 2\u00d7wiggle on highs and lows \u00b7 trailing 1\.5\u00d7ATR/.test(indLabel(d)) && brought && answered;
@@ -2055,7 +2058,7 @@
       $("indAdd").click();
       const ds = activeInds.slice(n0).filter(x => x.key === "swturn"), d = ds[0], d2 = ds[1];
       const spec = d ? indSpec(d, 0, 10) : "", spec2 = d2 ? indSpec(d2, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(spec2)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, rects = (r.rects || {})[spec] || [], m2 = (r.meta || {})[spec2] || {};
       ok = inputShown && closesFixed && freed && waits && refused && noCloseExit && noIbkr && flagshipClear && asks && refused2
         && spec === "swturnwigtrailwig:2,0.5b~xresting/resting/trailing/hit" && /resting buy \u00b7 exits resting \u00b7 IBKR trailing stop \u00b7 unclear minute: stop hit/.test(indLabel(d))
@@ -2091,7 +2094,7 @@
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
       const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&start=2025-06-02&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {}, f = followsTurns((r.rects || {})[spec] || [], (r.marks || {})[specW] || []);
       ok = offered && fixed && spec === "swturnvwwig:2b~xnext_open/next_open" && specW === "swingsvwwig:2b" && /on VWAP/.test(indLabel(d)) && /on VWAP/.test(indLabel(sw))
         && m.engine === true && m.vwap === true && mw.vwap === true && !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok;
@@ -2149,7 +2152,7 @@
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings");
       const spec = d ? indSpec(d, 0, 10) : "", specW = sw ? indSpec(sw, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&start=2024-06-03&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&start=2024-06-03&end=2026-09-30&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(specW)).then(x => x.json());
       const m = (r.meta || {})[spec] || {}, mw = (r.meta || {})[specW] || {};
       ok = hiddenAtr && shownWig && numShown && stopHiddenAtr && stopShown && spec === "swturnwig63trailwig20:2,0.5b~xnext_open/resting/replaced" && specW === "swingswig63:2b"
         && /2\u00d7wiggle\(63\)/.test(indLabel(d)) && /trailing 0\.5\u00d7wiggle\(20\)/.test(indLabel(d)) && /2\u00d7wiggle\(63\)/.test(indLabel(sw))
@@ -2190,12 +2193,12 @@
     let ok = false, note = "";
     try {
       const wallHM = ms => new Date(ms).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour12: false, hour: "2-digit", minute: "2-digit" });
-      const cd = await fetch("/candles?ticker=NVDA&res=1h&start=2026-08-03&end=2026-08-04").then(x => x.json());
+      const cd = await fetch("/candles?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h&start=2026-08-03&end=2026-08-04").then(x => x.json());
       const cs = cd.candles || cd;
       const cut = cs.length === 14 && wallHM(cs[0].t) === "09:30" && wallHM(cs[0].tEnd) === "10:30" && wallHM(cs[6].t) === "15:30" && wallHM(cs[6].tEnd) === "16:00";
       const res = [];
       for (const [S, W] of [["swturnclwig:2b~xnext_open/next_open", "swingsclwig:2b"], ["swturnvwwig:2b~xnext_open/next_open", "swingsvwwig:2b"]]) {
-        const r = await fetch("/indicators?ticker=NVDA&res=1h&start=2026-08-03&end=2026-09-30&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
+        const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.NVDA) + "&res=1h&start=2026-08-03&end=2026-09-30&ind=" + encodeURIComponent(S) + "," + encodeURIComponent(W)).then(x => x.json());
         const m = (r.meta || {})[S] || {}, mw = (r.meta || {})[W] || {}, f = followsTurns((r.rects || {})[S] || [], (r.marks || {})[W] || []);
         res.push({ S, ok: !m.error && !mw.error && m.thrLast === mw.thrLast && f.ok, n: f.n, thr: [m.thrLast, mw.thrLast], err: m.error || mw.error });
       }
@@ -2211,7 +2214,7 @@
     const n0 = activeInds.length, typeWas = $("indType").value, unitWas = $("indUnit").value, perWas = $("indPeriod").value, sideWas = $("indSide").value, tkWas = selectedTicker, dockWas = { ..._dockOpen };
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       $("indType").value = "swings"; $("indType").dispatchEvent(new Event("change")); $("indInput").value = "hl"; $("indInput").dispatchEvent(new Event("change"));
       const sideHiddenUnderSwings = $("indSide").style.display === "none";
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change")); await stExec();
@@ -2220,7 +2223,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const sig = (r.cols || {})[spec + ":sig"] || [], rects = (r.rects || {})[spec] || [];
       const vals = new Set(sig.filter(v => v != null)), sides = new Set(rects.map(x => x.side));
       const gainOk = rects.every(x => x.pct == null || Math.abs(x.pct - (x.side === "short" ? (1 - x.p1 / x.p0) : (x.p1 / x.p0 - 1)) * 100) < 1e-6);
@@ -2269,12 +2272,12 @@
       $("slider").value = dates.length - 300;
       chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
       const a0 = view.anchor, want0 = dates.length - 300 + 1 + view.span - 1;   // the window STARTS on the first honest day (the day after the cursor)
-      chartAtCursor("AAPL"); paint(); const a1 = view.anchor, t1 = selectedTicker;
-      chartAtCursor("MSFT"); paint(); const a1b = view.anchor;
+      chartAtCursor(ID.AAPL); paint(); const a1 = view.anchor, t1 = selectedTicker;
+      chartAtCursor(ID.MSFT); paint(); const a1b = view.anchor;
       $("slider").value = dates.length - 200;
-      chartAtCursor("MSFT"); paint(); const a2 = view.anchor;
-      chartAtCursor("AAPL"); paint(); const a3 = view.anchor;
-      ok = a0 === want0 && a1 === a0 && t1 === "AAPL" && a1b === a0 && a2 === dates.length - 200 && a3 === a2 && selectedTicker === "AAPL";
+      chartAtCursor(ID.MSFT); paint(); const a2 = view.anchor;
+      chartAtCursor(ID.AAPL); paint(); const a3 = view.anchor;
+      ok = a0 === want0 && a1 === a0 && t1 === ID.AAPL && a1b === a0 && a2 === dates.length - 200 && a3 === a2 && selectedTicker === ID.AAPL;
       note = "cluster chart anchored at " + dates[a0] + " (window from " + dates[dates.length - 300 + 1] + ") · AAPL then MSFT clicks at the same cursor: anchor " + dates[a1] + ", " + dates[a1b] + " · after a scrub to " + dates[dates.length - 200] + ": MSFT anchors " + dates[a2] + ", a further click " + dates[a3];
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { $("slider").value = sliderWas; selectedTicker = tkWas; delete INSTR["⌀rig win"]; setView(snap); _stockKey = ""; render(); }
@@ -2297,7 +2300,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0] = await Promise.all([spec, "swturnwigfixedpct:2,0.5b~xnext_open/resting"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const [r, r0] = await Promise.all([spec, "swturnwigfixedpct:2,0.5b~xnext_open/resting"].map(sp => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
       const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwigfixedpct:2,0.5b~xnext_open/resting"] || []).length;
       const wait = (r.cols || {})[spec + ":wait"] || [], waiting = wait.filter(v => v != null).length, m = r.meta && r.meta[spec];
       ok = hiddenWithoutStop && hiddenWithTime && shownWithFixed && !!d && d.reenter === true && spec === "swturnwigfixedpctre:2,0.5b~xnext_open/resting" && /fixed 0\.5% \u2192 re-enter/.test(indLabel(d)) && n > nPlain && waiting > 0 && !!m && m.re === true && m.reentries > 0 && n === nPlain + m.reentries;
@@ -2311,7 +2314,7 @@
     let ok = false, note = "";
     try {
       const sp = "swbreakwigtrailwigre:2,1b~xnext_open/resting/replaced"   /* the leg rule on its own (2026-10-01: the max delay is an option not yet on the engine) */, sw = "swingswig:2b";
-      const [r, e] = await Promise.all([sp, sw].map(x => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(x)).then(x => x.json())));
+      const [r, e] = await Promise.all([sp, sw].map(x => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(x)).then(x => x.json())));
       const wait = (r.cols || {})[sp + ":wait"] || [], marks = ((e.marks || {})[sw] || []).slice().sort((a, b) => a.t - b.t), m = r.meta && r.meta[sp];
       let waiting = 0, against = 0;
       wait.forEach((v, i) => {
@@ -2323,7 +2326,7 @@
       });
       const down = {}; marks.forEach(mk => { if (mk.dir === "down") { down[mk.t] = mk; } });
       const rects = (r.rects || {})[sp] || [], turns = rects.filter(x => x.why === "turn");
-      const csR = await fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), openR = i => (csR.candles[i] || {}).o;
+      const csR = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json()), openR = i => (csR.candles[i] || {}).o;
       let atLevel = 0, atOpen = 0, atOpenThrough = 0, stray = 0;
       turns.forEach(x => { if (down[x.b] && Math.abs(x.p1 - down[x.b].lvl) < 1e-6) { atLevel++; } else if (down[x.b] && Math.abs(x.p1 - openR(x.b)) < 1e-6 && down[x.b].lvl >= openR(x.b) - 1e-9) { atOpenThrough++; } else if (down[x.b - 1]) { atOpen++; } else { stray++; } });   // THE ONE READING (2026-09-30): the entry is the open; a bar that opened through the confirmation level takes the position out at that open at once
       const flagged = rects.filter(x => x.re === true).length;
@@ -2351,7 +2354,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0, rb, rb0] = await Promise.all([spec, "swturnwig:1b~xnext_open/resting", "swbreakwiglate:1,2b~xnext_open/resting", "swbreakwig:1b~xnext_open/resting"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const [r, r0, rb, rb0] = await Promise.all([spec, "swturnwig:1b~xnext_open/resting", "swbreakwiglate:1,2b~xnext_open/resting", "swbreakwig:1b~xnext_open/resting"].map(sp => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
       const n = ((r.rects || {})[spec] || []).length, nPlain = ((r0.rects || {})["swturnwig:1b~xnext_open/resting"] || []).length, m = r.meta && r.meta[spec];
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /late/.test(x.note || ""));
       const mb = rb.meta && rb.meta["swbreakwiglate:1,2b~xnext_open/resting"], nb = ((rb.rects || {})["swbreakwiglate:1,2b~xnext_open/resting"] || []).length, nb0 = ((rb0.rects || {})["swbreakwig:1b~xnext_open/resting"] || []).length, hollowB = ((rb.marks || {})["swbreakwiglate:1,2b~xnext_open/resting"] || []).filter(x => x.hollow && /late|no turn/.test(x.note || ""));
@@ -2376,7 +2379,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0] = await Promise.all([spec, "swturnwig:2b~xnext_open/resting"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const [r, r0] = await Promise.all([spec, "swturnwig:2b~xnext_open/resting"].map(sp => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
       const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swturnwig:2b~xnext_open/resting"] || [], m = r.meta && r.meta[spec];
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /last low/.test(x.note || ""));
       const plainAt = new Set(plain.map(x => x.a)), subset = rects.every(x => plainAt.has(x.a));
@@ -2407,7 +2410,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swbreak"), spec = d ? indSpec(d, 0, 10) : "";
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const rects = (r.rects || {})[spec] || [], m = r.meta && r.meta[spec], wait = (r.cols || {})[spec + ":wait"] || [];
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && /^skipped: leg /.test(x.note || ""));
       const armedOk = rects.every(x => wait[x.a] == null || (x.side === "long" ? x.p0 >= wait[x.a] - 1e-9 : x.p0 <= wait[x.a] + 1e-9));
@@ -2430,7 +2433,7 @@
       const viewFree = w1 === "swingswig:2b" && w2 === w1 && c1 === "swingsclwig:2b" && c2 === c1;
       const oldSays = indSpec(old, 0, 10) === null && /not drawn: made before the swings input/.test(indLabel(old)) && !indRequests(0, 10).some(r => r.d === old);
       const specC = c1, specW = w1;
-      const [rc, rw, cd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(specC)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(specW)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [rc, rw, cd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(specC)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(specW)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const bars = cd.candles || cd, mc = rc.meta && rc.meta[specC], mw = rw.meta && rw.meta[specW];
       const pc = (rc.marks || {})[specC] || [], pw = (rw.marks || {})[specW] || [];
       const zc = (rc.cols || {})[specC + ":zig"] || [];
@@ -2450,7 +2453,7 @@
       const last = dates.length - 1;
       const [sp, mx, wd] = await Promise.all(["sp500", "sp500macro", "world"].map(k => fetch("/members?set=" + k + "&i=" + last).then(x => x.json())));
       const S = new Set(sp.names), M = new Set(mx.names), W = new Set(wd.names), extra = [...M].filter(t => !S.has(t));
-      ok = optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(t) && !S.has(t)) && uniLabel("sp500macro") === "S&P 500 + macro";
+      ok = optsOf("mapUniverse") === "sp500,sp500macro,world" && optsOf("cmUniverse") === "sp500,sp500macro,world" && [...S].every(t => M.has(t)) && extra.length >= 20 && extra.length <= 24 && extra.every(t => W.has(t)) && ["GLD", "TLT", "IBIT", "USO", "FXE"].every(t => M.has(ID[t]) && !S.has(ID[t])) && uniLabel("sp500macro") === "S&P 500 + macro";
       note = "map options " + optsOf("mapUniverse") + " \u00b7 pane options " + optsOf("cmUniverse") + " \u00b7 last day: " + S.size + " index members + " + extra.length + " macro instruments = " + M.size + " (" + extra.slice(0, 6).join(" ") + " \u2026) \u00b7 label '" + uniLabel("sp500macro") + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     log(ok, "S&P 500 + macro: both universe dropdowns offer it between the index and the world; on the last day its members are exactly the index's plus the macro instruments (gold, the long bond, bitcoin among them), and it names itself in the labels", note);
@@ -2476,7 +2479,7 @@
       $("indSmK").value = "1"; $("indSmE").checked = true; $("indSmR").checked = true;
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", brought = activeInds.slice(n0).filter(x => x.key === "swings").map(x => x.period).sort().join(",");
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json());
       const m = r.meta && r.meta[spec], hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && x.note === "waiting for the small turn");
       ok = hiddenUnderAuto && closedHidden && guardHiddenWithoutRe && guardShownWithRe && /wiggle/.test(unitEcho) && !!d && !!d.small && d.small.k === 1 && d.small.e === true && d.small.r === true && spec === "swturnwigtrailwigresmesmr:3,1,1b~xnext_open/resting/replaced" && /small swing 1\u00d7wiggle times the entry, guards the re-entry/.test(indLabel(d)) && brought === "1,3" && !!m && m.small === 1 && m.smallWaited > 0 && hollow.length === m.smallWaited && m.smallArmed > 0 && m.smallArmed <= m.smallWaited;
       note = "hidden under auto=" + hiddenUnderAuto + ", number and rules only while checked=" + closedHidden + ", the guard only with re-enter=" + (guardHiddenWithoutRe && guardShownWithRe) + " \u00b7 unit echo '" + unitEcho + "' \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 swings chips brought " + brought + " \u00b7 " + (m && m.smallWaited) + " events waited (" + hollow.length + " hollow), " + (m && m.smallArmed) + " filled at a small turn";
@@ -2501,10 +2504,10 @@
       $("indAlb").checked = true;
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0] = await Promise.all([spec, "swturnwigtrailwigre:2,1b~xnext_open/resting/replaced"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const [r, r0] = await Promise.all([spec, "swturnwigtrailwigre:2,1b~xnext_open/resting/replaced"].map(sp => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
       const rects = (r.rects || {})[spec] || [], plain = (r0.rects || {})["swturnwigtrailwigre:2,1b~xnext_open/resting/replaced"] || [], m = r.meta && r.meta[spec], wait = (r.cols || {})[spec + ":wait"] || [];
       const hollow = ((r.marks || {})[spec] || []).filter(x => x.hollow && x.note === "skipped: after a loss, waiting for a break"), brk = rects.filter(x => x.brk === true);
-      const csA = await fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), openA = i => (csA.candles[i] || {}).o;
+      const csA = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json()), openA = i => (csA.candles[i] || {}).o;
       const brkOk = brk.every(x => wait[x.a - 1] != null && Math.abs(x.p0 - openA(x.a)) < 1e-6);   // THE ONE READING (2026-09-30): the break level rested the day before, the entry is that day's open (a market-on-open)
       ok = hiddenForEma && shownForBreak && shownForTurn && !!d && d.alb === true && spec === "swturnwigtrailwigrealb:2,1b~xnext_open/resting/replaced" && /after a loss, only a break/.test(indLabel(d)) && !!m && m.alb === true && m.albSkipped > 0 && hollow.length === m.albSkipped && hollow.every(x => x.lvl != null) && m.albBreaks > 0 && brk.length === m.albBreaks && brkOk && rects.length < plain.length;
       note = "box: hidden for an EMA=" + hiddenForEma + ", shown for the break=" + shownForBreak + ", for the turn=" + shownForTurn + " \u00b7 chip '" + (d ? indLabel(d) : "?") + "' spec " + spec + " \u00b7 " + (m && m.albSkipped) + " turns refused (" + hollow.length + " hollow), " + (m && m.albBreaks) + " break entries (" + brk.length + " flagged boxes, each the open after the day its level rested=" + brkOk + ") \u00b7 rects " + rects.length + " vs the plain " + plain.length;
@@ -2519,7 +2522,7 @@
     let ok = false, note = "";
     try {
       $("showVP").checked = true; $("showVP").dispatchEvent(new Event("change", { bubbles: true }));
-      selectedTicker = "AAPL"; _dockOpen.chart = true; _dockKey = ""; paint();
+      selectedTicker = ID.AAPL; _dockOpen.chart = true; _dockKey = ""; paint();
       await until(() => $("priceChart").dataset.vpdiv && _svx && _spx, 20000); paint();
       const a = _lastStockArgs.a, b = _lastStockArgs.b;
       const same = $("priceChart").dataset.vpdiv === $("volChart").dataset.vpdiv && Math.abs(_spx(a) - _svx(a)) < 1e-6 && Math.abs(_spx(b) - _svx(b)) < 1e-6;
@@ -2566,7 +2569,7 @@
       const opened = $("indPeriod").value === "20" && $("indSigma").style.display !== "none" && $("indSigma").value === "2" && $("indPeriodLbl").textContent === "window";
       $("indUnit").value = "b"; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "boll"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const cl = c.candles.map(k => k.c), t = cl.length - 1, w = cl.slice(t - 19, t + 1), m = w.reduce((s2, v) => s2 + v, 0) / 20, sd = Math.sqrt(w.reduce((s2, v) => s2 + (v - m) * (v - m), 0) / 20);
       const mid = r.cols[spec + ":mid"], up = r.cols[spec + ":up"], lo = r.cols[spec + ":lo"];
       const math = Math.abs(mid[t] - m) < 1e-6 && Math.abs(up[t] - (m + 2 * sd)) < 1e-6 && Math.abs(lo[t] - (m - 2 * sd)) < 1e-6 && mid[18] == null && mid[19] != null;
@@ -2599,21 +2602,21 @@
   await step("bar-lock holds when a chart is opened from the map or the List: locked on daily bars over 2 years, opening another name (at the latest day and at a past cursor) keeps daily; locked weekly, a List open keeps weekly; the size dropdown still changes it; unlocked, an open re-pairs the size", async () => {
     const was = { ...view }, lockWas = barLock, tkWas = selectedTicker, dockWas = _dockOpen.chart; let ok = false, note = "";
     try {
-      _dockOpen.chart = true; selectedTicker = "AAPL";
+      _dockOpen.chart = true; selectedTicker = ID.AAPL;
       setView({ anchor: "live", span: 504, res: "1D" }, true);
       $("barLockBtn").click();                                         // the real control
       const locked = barLock === true && $("barLockBtn").classList.contains("on");
-      chartAtCursor("MSFT"); paint();
-      const atLive = $("stockInterval").value === "1D" && selectedTicker === "MSFT";
-      chartAtCursor("NVDA", undefined, undefined, dates.length - 300); paint();
-      const atPast = $("stockInterval").value === "1D" && selectedTicker === "NVDA";
+      chartAtCursor(ID.MSFT); paint();
+      const atLive = $("stockInterval").value === "1D" && selectedTicker === ID.MSFT;
+      chartAtCursor(ID.NVDA, undefined, undefined, dates.length - 300); paint();
+      const atPast = $("stockInterval").value === "1D" && selectedTicker === ID.NVDA;
       $("stockInterval").value = "1W"; $("stockInterval").dispatchEvent(new Event("change"));
       const picked = $("stockInterval").value === "1W" && view.res === "1W";
-      chartAtCursor("AAPL", 126, true, dates.length - 1, true); paint();   // the List's open (a span and daily forced)
+      chartAtCursor(ID.AAPL, 126, true, dates.length - 1, true); paint();   // the List's open (a span and daily forced)
       const list = $("stockInterval").value === "1W";
       $("barLockBtn").click();
       setView({ anchor: "live", span: 504, res: "1D" }, true);
-      chartAtCursor("MSFT"); paint();
+      chartAtCursor(ID.MSFT); paint();
       const freed = barLock === false && _resolveRes(view) === "1W";     // unlocked, a 2-year window re-pairs to weekly
       ok = locked && atLive && atPast && picked && list && freed;
       note = "locked=" + locked + " · map open at the latest day keeps 1D=" + atLive + " · at a past cursor=" + atPast + " · a person's pick 1W goes through=" + picked + " · a List open keeps 1W=" + list + " · unlocked re-pairs to 1W=" + freed + " (" + _resolveRes(view) + ")";
@@ -2633,7 +2636,7 @@
       const listed = [...$("indRatA").options].some(o => o.value === String(d21.id));
       $("indRatA").value = String(d21.id); $("indRatB").value = String(d63.id); $("indAdd").click(); const q = activeInds[activeInds.length - 1];
       const s21 = indSpec(d21, 0, 10), s63 = indSpec(d63, 0, 10), sq = indSpec(q, 0, 10);
-      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + [s21, s63, sq].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + [s21, s63, sq].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const k = c.candles, t = k.length - 1; let sum = 0, n = 0;
       for (let i = t; i >= 0 && n < 21; i--) { if (k[i].v != null) { sum += k[i].v * (k[i].vw != null ? k[i].vw : k[i].c); n++; } }   // the candles' own: the last 21 bars with volume
       const want = sum / n, a = r.cols[s21], b = r.cols[s63], qq = r.cols[sq];   // v is served in millions of shares, so v x vwap is $M already
@@ -2655,7 +2658,7 @@
       $("indType").value = "ratio"; $("indType").dispatchEvent(new Event("change"));
       const listed = [...$("indRatA").options].some(o => o.value === String(d.id));
       const spec = indSpec(d, 0, 10);
-      const [r, c, m] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), fetch("/candles?ticker=SPY&res=1D").then(x => x.json())]);
+      const [r, c, m] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1D").then(x => x.json())]);
       const k = c.candles, t = k.length - 1, spy = new Map(m.candles.map(x => [x.date, x.c]));
       const pairs = [];                                          // the hand regression: the last 252 return pairs by date
       for (let i = t; i >= 1 && pairs.length < 252; i--) { const a = spy.get(k[i].date), b = spy.get(k[i - 1].date); if (k[i].c != null && k[i - 1].c != null && a != null && b != null) { pairs.push([k[i].c / k[i - 1].c - 1, a / b - 1]); } }
@@ -2716,10 +2719,10 @@
       const shownForTurn = $("indMemoLbl").style.display !== "none";
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2"; $("indMemo").checked = true; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", plain = spec.replace("memo:", ":");
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain) + ",swingswig:2b").then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain) + ",swingswig:2b").then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const M = r.rects[spec], P = r.rects[plain], wait = r.cols[spec + ":wait"] || [];
-      const csM = await fetch("/candles?ticker=AAPL&res=1D").then(x => x.json()), openM = i => (csM.candles[i] || {}).o;
+      const csM = await fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json()), openM = i => (csM.candles[i] || {}).o;
       const mks = ((r.marks || {})["swingswig:2b"] || []).slice().sort((a, b) => a.t - b.t), paidAt = {};
       let lastUp = null;
       mks.forEach(mk => { if (mk.dir === "up") { lastUp = mk; } else if (lastUp) { const fo = openM(mk.t), fi = openM(lastUp.t); paidAt[mk.t] = (fo <= mk.lvl ? fo : mk.lvl) > (fi >= lastUp.lvl ? fi : lastUp.lvl); } });
@@ -2767,7 +2770,7 @@
       click("addl", "buy"); set("buy.1.when", "chip", String(sw.id)); set("buy.1.when", "what", "breakup"); click("addc", "buy.1"); set("buy.1.while.0", "chip", "fact:last");
       const orText = ruleText(d), orSpec = indSpec(d, 0, 10);
       const sq = indSpec(q, 0, 10);
-      const r = await fetch("/indicators?ticker=VOO&res=1D&ind=" + [plainSpec, hotSpec, notSpec, orSpec, "swturnwig:2b~xnext_open/resting", sq].map(encodeURIComponent).join(",")).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [plainSpec, hotSpec, notSpec, orSpec, "swturnwig:2b~xnext_open/resting", sq].map(encodeURIComponent).join(",")).then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6), ratio = r.cols[sq];
       const A = r.rects[plainSpec], B = r.rects["swturnwig:2b~xnext_open/resting"], H = r.rects[hotSpec], Nn = r.rects[notSpec], O = r.rects[orSpec];
@@ -2816,7 +2819,7 @@
       const spec = indSpec(d, 0, 10), text = ruleText(d);
       const textOk = text === "buy: when " + indLabel(mc) + " line crosses above the signal while the price above " + indLabel(s20) + "   \u00b7   sell: when " + indLabel(mc) + " line crosses below the signal";
       const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10);
-      const [r, cj] = await Promise.all([fetch("/indicators?ticker=VOO&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=VOO&res=1D").then(x => x.json())]);
+      const [r, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
       const L = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], S = r.cols[a20], C = cj.candles.map(x => x.c), R = r.rects[spec], N = L.length;
       const known = (...v) => v.every(x => x != null);
@@ -2860,8 +2863,8 @@
       const traded = x ? mem.filter(t => day[t][dec]) : [];
       const hand = x ? traded.reduce((v, t) => v + (1 / traded.length) * day[t][eb].o / day[t][ea].o, 0) - 1 : null;
       const pctOk = !!x && R.length >= 5 && traded.length === 3 && Math.abs(hand * 100 - x.pct) < 1e-6;
-      selectedTicker = "AAPL"; _stockKey = ""; render();
-      const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === "AAPL" && !legend().includes("not drawn: a strategy") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
+      selectedTicker = ID.AAPL; _stockKey = ""; render();
+      const onStock = await until(() => { paint(); const bv = _shownBv; return bv && bv.t === ID.AAPL && !legend().includes("not drawn: a strategy") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 30000);
       ok = onGroup && pctOk && afterBorn && onStock;
       note = "group average: trades drawn, the rule reading ATR refused saying why, no 'trades a security' refusal=" + onGroup + " | " + R.length + " trades; the first, decided " + dec + ": the members bought at " + ea + "'s open and sold at " + eb + "'s, by hand " + (hand == null ? "-" : (hand * 100).toFixed(4)) + " %, the box " + (x ? x.pct.toFixed(4) : "-") + " %: " + pctOk + " | AAPL: its trades drawn with no refusal=" + onStock;
       note += " | members " + mem.join(" ") + ", chosen at " + born + "'s close; the line from " + line.candles[0].date + ", every trade bought after that close=" + afterBorn;
@@ -2902,19 +2905,19 @@
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
       const shown = $("indOn").style.display !== "none" && $("indSres").style.display !== "none";
-      $("indOn").value = "SPY"; $("indSres").value = "1W"; $("indPeriod").value = "3"; $("indUnit").value = "b";
+      $("indOn").value = ID.SPY; $("indSres").value = "1W"; $("indPeriod").value = "3"; $("indUnit").value = "b";
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
-      const named = d.key === "sma" && d.on === "SPY" && d.sres === "1W" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 weekly") && $("showSpy").checked;
+      const named = d.key === "sma" && d.on === ID.SPY && d.sres === "1W" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 weekly") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10);
-      const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()),
-                                             fetch("/candles?ticker=SPY&res=1W").then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()),
+                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1W").then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
       const W = wk.candles, D = dl.candles, got = r.cols[sp], lastStart = W[W.length - 1].dateStart;
       let bad = 0, n = 0;
@@ -2926,7 +2929,7 @@
         if (!((want == null && got[i] == null) || (want != null && got[i] != null && Math.abs(got[i] - want) < 1e-9 * want))) { bad++; }
       }
       const rc = ruleChips(0, 10).find(x => x.x === d), greyed = !!rc && !rc.why;   // a rule reads it (2026-10-06): offered, not greyed
-      ok = shown && named && drawn && n > 1000 && bad === 0 && greyed && sp.endsWith("~sSPY/1W");
+      ok = shown && named && drawn && n > 1000 && bad === 0 && greyed && sp.endsWith("~s" + ID.SPY + "/1W");
       note = "on / candles shown for an SMA=" + shown + " | " + indLabel(d) + ", the SPY pane on=" + named + " | drawn on the SPY pane=" + drawn + " | " + n + " days: each the last completed week's average, mismatches " + bad + " | offered to the rule editor=" + greyed + " (" + (rc && rc.why) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
@@ -2939,7 +2942,7 @@
     const n0 = activeInds.length;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "VOO";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.VOO;
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       $("showNdq").checked = false; $("showNdq").dispatchEvent(new Event("change"));
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
@@ -2948,21 +2951,21 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change")); $("indWin").value = "20";
       $("indInput").value = "cl"; await execCtl();
-      $("indOn").value = "QQQ"; $("indSres").value = "1W";
+      $("indOn").value = ID.QQQ; $("indSres").value = "1W";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
-      const sw = activeInds.find(x => x.key === "swings" && x.on === "QQQ" && x.sres === "1W" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);   // brought along, or one already on the chart (a restored layout)
-      const placed = !!d && d.on === "QQQ" && d.sres === "1W" && !!sw && sw.on === "QQQ" && sw.sres === "1W" && $("showNdq").checked;
+      const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === "1W" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);   // brought along, or one already on the chart (a restored layout)
+      const placed = !!d && d.on === ID.QQQ && d.sres === "1W" && !!sw && sw.on === ID.QQQ && sw.sres === "1W" && $("showNdq").checked;
       const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
-      const sp = indSpec(d, 0, 10), base = sp.replace("~sQQQ/1W", "");
-      const [r, rw, wk, dl] = await Promise.all([fetch("/indicators?ticker=VOO&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=QQQ&res=1W&ind=" + encodeURIComponent(base)).then(x => x.json()),
-                                                 fetch("/candles?ticker=QQQ&res=1W").then(x => x.json()), fetch("/candles?ticker=VOO&res=1D").then(x => x.json())]);
+      const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1W", "");
+      const [r, rw, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1W&ind=" + encodeURIComponent(base)).then(x => x.json()),
+                                                 fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1W").then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
       if (r.error || rw.error) { throw new Error(r.error || rw.error); }
       const D = dl.candles, W = wk.candles, A = ((r.rects || {})[sp] || []).filter(x => x.why !== "open"), B = ((rw.rects || {})[base] || []).filter(x => x.why !== "open");
       const inWeek = (date, w) => date >= W[w].dateStart && date <= W[w].date;
       const same = A.length >= 5 && A.length === B.length && A.every((x, i) => inWeek(D[x.a].date, B[i].a) && inWeek(D[x.b].date, B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
       const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
-      ok = shown && placed && drawn && same && held && sp.endsWith("~sQQQ/1W");
+      ok = shown && placed && drawn && same && held && sp.endsWith("~s" + ID.QQQ + "/1W");
       note = "on / candles shown for a swing turn=" + shown + " | the turn and its swings on QQQ weekly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ weekly chart's " + B.length + ", same weeks and %=" + same + " | held buy day .. day before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
@@ -2975,11 +2978,11 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = "";
-      const key = "GEV";
+      const key = ID.GEV;
       chartAtCursor(key, undefined, undefined, dates.length - 1);   // the window at the live edge: GEV's own months
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
-      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 2, unit: "wig", win: 20, on: "QQQ", sres: "1W" };
-      const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" }, on: "QQQ", sres: "1W" };
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 2, unit: "wig", win: 20, on: ID.QQQ, sres: "1W" };
+      const st = { key: "swturn", input: "cl", unit: "wig", win: 20, period: 2, id: _indSeq++, color: "#13c08a", exec: { entry: "next_open", exit: "next_open" }, on: ID.QQQ, sres: "1W" };
       activeInds.push(sw, st); $("showNdq").checked = true; renderChips(); _stockKey = ""; render();
       const drawn = await until(() => { paint(); return selectedTicker === key && /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 30000);
       const s1 = indSpec(sw, 0, 10), s2 = indSpec(st, 0, 10), addr = seriesQuery(key, "1D", undefined, undefined, undefined, groupLens(key));
@@ -3000,10 +3003,10 @@
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
-      $("indOn").value = "SPY"; $("indSres").value = "1W"; $("indPeriod").value = "3"; $("indUnit").value = "b"; $("indAdd").click();
+      $("indOn").value = ID.SPY; $("indSres").value = "1W"; $("indPeriod").value = "3"; $("indUnit").value = "b"; $("indAdd").click();
       const sm = activeInds[activeInds.length - 1];
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }; activeInds.push(mc); renderChips();
       $("indOn").value = ""; $("indSres").value = "";
@@ -3023,8 +3026,8 @@
       click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sm.id)); set("buy.0.while.0", "what", "price_above");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), text = ruleText(d);
-      const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()),
-                                             fetch("/candles?ticker=SPY&res=1W").then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, wk, dl] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + [sp, ms].map(encodeURIComponent).join(",")).then(x => x.json()),
+                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1W").then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
       const W = wk.candles, D = dl.candles, L = r.cols[ms + ":line"], G = r.cols[ms + ":sig"], R = r.rects[sp] || [], N = Math.min(D.length, L.length);
       const lastWeek = i => { let j = -1; while (j + 1 < W.length && W[j + 1].date <= D[i].date) { j++; } return j; };   // the last SPY week whose last session has passed by this day
@@ -3050,7 +3053,7 @@
       const key = "\u2300rig qqq rule";
       chartGroupAvg("rig qqq rule", rigRecipe(dates.findIndex(d => d >= "2022-06-14"), 5, 8), "suite");
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));
-      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20, on: "QQQ", sres: "1D" };
+      const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#7bd88f", period: 3, unit: "wig", win: 20, on: ID.QQQ, sres: "1D" };
       const turns = s2 => ({ buy: [{ when: { chip: s2.id, what: "upturn", obj: null }, while: [] }], sell: [{ when: { chip: s2.id, what: "downturn", obj: null }, while: [] }] });
       const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: turns(sw), exec: { entry: "next_open", exit: "next_open" } };
       activeInds.push(sw, d); renderChips(); _stockKey = ""; render();
@@ -3062,7 +3065,7 @@
       const sq = indSpec(d2, 0, 10);
       activeInds.splice(activeInds.indexOf(own), 2);
       const [r, line, rq, qq] = await Promise.all([fetch("/indicators?" + addr + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/candles?" + addr).then(x => x.json()),
-                                                  fetch("/indicators?ticker=QQQ&res=1D&ind=" + encodeURIComponent(sq)).then(x => x.json()), fetch("/candles?ticker=QQQ&res=1D").then(x => x.json())]);
+                                                  fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D&ind=" + encodeURIComponent(sq)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1D").then(x => x.json())]);
       for (const x of [r, line, rq, qq]) { if (x.error) { throw new Error(x.error); } }
       const L = line.candles, Q = qq.candles, first = line.from;   // the first session after the close the members were chosen at: nothing is traded before it
       const A = ((r.rects || {})[sp] || []).map(x => L[x.a].date + ">" + L[x.b].date);
@@ -3081,19 +3084,19 @@
     const ctl = ["indType", "indOn", "indSres", "indPeriod", "indUnit"].map(id => [id, $(id).value]);
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       setView({ anchor: "live", span: 5, res: "15m" });
       $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
       const sizes = [...$("indSres").options].map(o => o.value).join() === ",1D,1W,1M,4h,2h,1h,15m,5m,1m";
-      $("indOn").value = "SPY"; $("indSres").value = "1h"; $("indPeriod").value = "3"; $("indUnit").value = "b";
+      $("indOn").value = ID.SPY; $("indSres").value = "1h"; $("indPeriod").value = "3"; $("indUnit").value = "b";
       $("indAdd").click();
       const d = activeInds[activeInds.length - 1];
-      const named = d.key === "sma" && d.on === "SPY" && d.sres === "1h" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
+      const named = d.key === "sma" && d.on === ID.SPY && d.sres === "1h" && indLabel(d).endsWith(" \u00b7 SPY \u00b7 1 hour") && $("showSpy").checked;
       const drawn = await until(() => { paint(); return $("spyChart").style.display !== "none" && $("spyChart").textContent.includes(indLabel(d)); }, 30000);
       const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0";
-      const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
-                                             fetch("/candles?ticker=SPY&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=AAPL&res=15m" + q).then(x => x.json())]);
+      const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
+                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
       const H = hr.candles, D = qd.candles, got = r.cols[sp], today = D[D.length - 1].date;
       let bad = 0, n = 0, j = -1;
@@ -3104,7 +3107,7 @@
         if (!((want == null && got[i] == null) || (want != null && got[i] != null && Math.abs(got[i] - want) < 1e-9 * want))) { bad++; }
       }
       const rc = ruleChips(0, 10).find(x => x.x === d), offered = !!rc && !rc.why;
-      ok = sizes && named && drawn && n > 100 && bad === 0 && offered && sp.endsWith("~sSPY/1h");
+      ok = sizes && named && drawn && n > 100 && bad === 0 && offered && sp.endsWith("~s" + ID.SPY + "/1h");
       note = "the intraday sizes offered=" + sizes + " | " + indLabel(d) + ", the SPY pane on=" + named + " | drawn on the SPY pane=" + drawn + " | " + n + " fifteen-minute candles: each SPY's last completed hour's average, mismatches " + bad + " | offered to the rule editor=" + offered + " (" + (rc && rc.why) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indType").dispatchEvent(new Event("change")); $("showSpy").checked = spyWas; $("showSpy").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
@@ -3117,29 +3120,29 @@
     const n0 = activeInds.length;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       setView({ anchor: "live", span: 5, res: "15m" });
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
       $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indWinOn").checked = true; $("indWinOn").dispatchEvent(new Event("change")); $("indWin").value = "20";
       $("indInput").value = "cl"; await execCtl();
-      $("indOn").value = "QQQ"; $("indSres").value = "1h";
+      $("indOn").value = ID.QQQ; $("indSres").value = "1h";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn");
-      const sw = activeInds.find(x => x.key === "swings" && x.on === "QQQ" && x.sres === "1h" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
-      const placed = !!d && d.on === "QQQ" && d.sres === "1h" && !!sw && $("showNdq").checked;
+      const sw = activeInds.find(x => x.key === "swings" && x.on === ID.QQQ && x.sres === "1h" && x.input === "cl" && x.unit === "wig" && x.win === 20 && x.period === 2);
+      const placed = !!d && d.on === ID.QQQ && d.sres === "1h" && !!sw && $("showNdq").checked;
       const drawn = await until(() => { paint(); return /[+\-\u2212]\d+\.\d%/.test($("qqqChart").textContent); }, 60000);
-      const sp = indSpec(d, 0, 10), base = sp.replace("~sQQQ/1h", ""), q = "&start=" + dates[dates.length - 15] + "&eth=0";
-      const [r, rh, hr, qd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=QQQ&res=1h" + q + "&ind=" + encodeURIComponent(base)).then(x => x.json()),
-                                                 fetch("/candles?ticker=QQQ&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=AAPL&res=15m" + q).then(x => x.json())]);
+      const sp = indSpec(d, 0, 10), base = sp.replace("~s" + ID.QQQ + "/1h", ""), q = "&start=" + dates[dates.length - 15] + "&eth=0";
+      const [r, rh, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q + "&ind=" + encodeURIComponent(base)).then(x => x.json()),
+                                                 fetch("/candles?ticker=" + encodeURIComponent(ID.QQQ) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error || rh.error) { throw new Error(r.error || rh.error); }
       const D = qd.candles, H = hr.candles, today = D[D.length - 1].date;
       const A = ((r.rects || {})[sp] || []).filter(x => x.why !== "open" && D[x.b].date < today), B = ((rh.rects || {})[base] || []).filter(x => x.why !== "open" && H[x.b].date < today);
       const inHour = (c, h) => c.t >= H[h].t && c.t < H[h].tEnd;
       const same = A.length >= 3 && A.length === B.length && A.every((x, i) => inHour(D[x.a], B[i].a) && inHour(D[x.b], B[i].b) && Math.abs(x.pct - B[i].pct) < 1e-9);
       const sig = (r.cols || {})[sp + ":sig"] || [], held = A.every(x => { for (let k = x.a; k < x.b; k++) { if (sig[k] !== 1) { return false; } } return sig[x.b] === 0; });
-      ok = placed && drawn && same && held && sp.endsWith("~sQQQ/1h");
+      ok = placed && drawn && same && held && sp.endsWith("~s" + ID.QQQ + "/1h");
       note = "the turn and its swings on QQQ hourly, the QQQ pane on=" + placed + " | trades drawn on the QQQ pane=" + drawn + " | " + A.length + " trades = QQQ's 1-hour chart's " + B.length + ", same hours and %=" + same + " | held from the candle bought to the one before the sale=" + held + " | dock " + dockShape() + " | QQQ pane " + Math.round($("qqqChart").getBoundingClientRect().width) + "x" + Math.round($("qqqChart").getBoundingClientRect().height) + " '" + $("qqqChart").textContent.slice(0, 80) + "'";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds = keep.slice(); for (const [id, v] of ctl) { $(id).value = v; } $("indWinOn").checked = winOnWas; $("indType").dispatchEvent(new Event("change")); $("showNdq").checked = qqqWas; $("showNdq").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = dockWas; _dockKey = ""; setView(viewWas, true); renderChips(); _stockKey = ""; paint(); }
@@ -3151,9 +3154,9 @@
     const ctl = ["indType", "indOn", "indSres"].map(id => [id, $(id).value]);
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       setView({ anchor: "live", span: 5, res: "15m" });
-      const sm = { key: "sma", id: _indSeq++, color: "#4cc9f0", period: 3, unit: "b", on: "SPY", sres: "1h" };
+      const sm = { key: "sma", id: _indSeq++, color: "#4cc9f0", period: 3, unit: "b", on: ID.SPY, sres: "1h" };
       activeInds.push(sm); renderChips();
       $("indOn").value = ""; $("indSres").value = "";
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change"));
@@ -3174,8 +3177,8 @@
       const text = ruleText(d), legend = () => $("priceChart").textContent;
       const drawn = await until(() => { paint(); return !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 60000);
       const sp = indSpec(d, 0, 10), q = "&start=" + dates[dates.length - 8] + "&eth=0";
-      const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=AAPL&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
-                                             fetch("/candles?ticker=SPY&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=AAPL&res=15m" + q).then(x => x.json())]);
+      const [r, hr, qd] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q + "&ind=" + encodeURIComponent(sp)).then(x => x.json()),
+                                             fetch("/candles?ticker=" + encodeURIComponent(ID.SPY) + "&res=1h" + q).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=15m" + q).then(x => x.json())]);
       if (r.error || (r.meta && r.meta[sp] && r.meta[sp].error)) { throw new Error(r.error || r.meta[sp].error); }
       const H = hr.candles, D = qd.candles, today = D[D.length - 1].date, want = [];
       let pos = 0, a0 = null, j = -1;
@@ -3199,7 +3202,7 @@
     const keep = activeInds.filter(d => !d.auto), edWas = _ruleEdId, tkWas = selectedTicker;
     let ok = false, note = "";
     try {
-      selectedTicker = "AAPL";
+      selectedTicker = ID.AAPL;
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" }, s20 = { key: "sma", id: _indSeq++, color: "#ffd166", period: 20, unit: "b" };
       const W = (chip, what) => ({ chip, what, obj: null, not: false }), cp = x => JSON.parse(JSON.stringify(x));
       const mk = rule => ({ key: "rule", id: _indSeq++, color: pickIndColor(), rule, exec: { entry: "next_open", exit: "next_open" } });
@@ -3235,7 +3238,7 @@
     let ok = false, note = "";
     const settle = async (f, ms) => { const s0 = Date.now(); while (Date.now() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
     try {
-      _dockOpen.map = false; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.map = false; _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       setView({ anchor: "live", span: 126, res: "1D" });
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 4, unit: "wig", win: 20 };
       activeInds.push(sw); renderChips();
@@ -3267,7 +3270,7 @@
     const keep = activeInds.slice(), edWas = _ruleEdId, tkWas = selectedTicker, typeWas = $("indType").value;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       setView({ anchor: "live", span: 252, res: "1D" });
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 3.7, unit: "wig", win: 20 };
       activeInds.push(sw); renderChips();
@@ -3310,7 +3313,7 @@
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d), turn = "swturnwig:2b~xnext_open/next_open";
       const textOk = text === "buy: while " + indLabel(sw) + " in an up-swing   \u00b7   sell: while " + indLabel(sw) + " in a down-swing";
-      const r = await fetch("/indicators?ticker=VOO&res=1D&ind=" + [spec, turn].map(encodeURIComponent).join(",")).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, turn].map(encodeURIComponent).join(",")).then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6);
       const A = r.rects[spec], B = r.rects[turn];
@@ -3341,7 +3344,7 @@
       $("indRatA").value = String(r21.id); $("indRatB").value = String(wg.id); $("indAdd").click(); const q1 = activeInds[activeInds.length - 1];
       $("indRatA").value = String(r21.id); $("indRatB").value = String(r63.id); $("indAdd").click(); const q2 = activeInds[activeInds.length - 1];
       const s21 = indSpec(r21, 0, 10), sw = indSpec(wg, 0, 10), s1 = indSpec(q1, 0, 10), s2 = indSpec(q2, 0, 10);
-      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + [s21, sw, s1, s2].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + [s21, sw, s1, s2].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const k = c.candles, t = k.length - 1; let sum = 0;
       for (let i = t - 20; i <= t; i++) { const pc = k[i - 1].c; sum += (Math.max(k[i].h, pc) - Math.min(k[i].l, pc)) / k[i].c; }
       const want = 100 * sum / 21, a21 = r.cols[s21], aw = r.cols[sw], q = r.cols[s1];
@@ -3368,7 +3371,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
       $("indSit").checked = true; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), spec = d ? indSpec(d, 0, 10) : "", plain = spec.replace("sit:", ":");
-      const r = await fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain)).then(x => x.json());
+      const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec) + "," + encodeURIComponent(plain)).then(x => x.json());
       const real = r.rects[spec] || [], ghosts = (r.ghosts || {})[spec] || [], all = (r.rects[plain] || []), k = x => x.a + "|" + x.b + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6);
       const same = [...real, ...ghosts].sort((x, y) => x.a - y.a || x.b - y.b).map(k).join(",") === all.map(k).join(",");
       const gset = new Set(ghosts.map(k)); let watching = false, rule = true;
@@ -3390,7 +3393,7 @@
       const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "window" && $("indPeriod").style.display !== "none";
       $("indUnit").value = "b"; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "chop"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const k = c.candles, t = k.length - 1; let ground = 0, hi = -Infinity, lo = Infinity;
       for (let i = t - 13; i <= t; i++) { const pc = k[i - 1].c; ground += Math.max(k[i].h - k[i].l, Math.abs(k[i].h - pc), Math.abs(pc - k[i].l)); hi = Math.max(hi, k[i].h); lo = Math.min(lo, k[i].l); }
       const want = 100 * Math.log10(ground / (hi - lo)) / Math.log10(14), got = r.cols[spec], vals = got.filter(v => v != null);
@@ -3411,7 +3414,7 @@
       const opened = $("indPeriod").value === "14" && $("indPeriodLbl").textContent === "period" && $("indPeriod").style.display !== "none";
       $("indUnit").value = "b"; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "adx"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const k = c.candles, n = 14;
       const wav = () => { const seed = []; let o = null; return x => { if (o === null) { seed.push(x); if (seed.length === n) { o = seed.reduce((a, b) => a + b, 0) / n; } } else { o = (o * (n - 1) + x) / n; } return o; }; };
       const T = wav(), P = wav(), Mn = wav(), A = wav(), want = [null];
@@ -3447,7 +3450,7 @@
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "1";
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swbreak"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent("swbreakwig:1b~xnext_open/resting")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, r0, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent("swbreakwig:1b~xnext_open/resting")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const cl = c.candles.map(k => k.c), rects = (r.rects || {})[spec] || [], nPlain = ((r0.rects || {})["swbreakwig:1b~xnext_open/resting"] || []).length, m = r.meta && r.meta[spec];
       const upAt = i => { const w = cl.slice(i - 20, i), mu = w.reduce((s2, v) => s2 + v, 0) / 20, sd = Math.sqrt(w.reduce((s2, v) => s2 + (v - mu) * (v - mu), 0) / 20); return mu + 2 * sd; };
       const fresh = rects.filter(x => !x.re && x.a >= 21), outside = fresh.every(x => c.candles[x.a - 1].h >= upAt(x.a - 1) - 1e-6);   // THE LAW (2026-09-30): the event's candle (the one before the entry) reached at or above the band known at its previous close - the break at once above it, or the armed order AT its edge (2026-09-18: the band arms, the price triggers); the entry is the next open
@@ -3477,7 +3480,7 @@
       $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "swturn"), sw = activeInds.slice(n0).find(x => x.key === "swings"), spec = d ? indSpec(d, 0, 10) : "", sspec = sw ? indSpec(sw, 0, 10) : "";
       const N = dates.length, i1 = N - 1, i0 = N - 301;
-      const [rA, rB, rT] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sspec) + "&i1=" + i1).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sspec) + "&i1=" + i0).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec) + "&i1=" + i1).then(x => x.json())]);
+      const [rA, rB, rT] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sspec) + "&i1=" + i1).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sspec) + "&i1=" + i0).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec) + "&i1=" + i1).then(x => x.json())]);
       const kA = rA.cols[sspec + ":autok"] || [], kB = rB.cols[sspec + ":autok"] || [], ladder = [0.5, 0.75, 1, 1.5, 2, 3, 4, 6];
       let same = kB.length > 100; for (let t = 0; t < kB.length; t++) { if (kB[t] != null && kA[t] !== kB[t]) { same = false; break; } }
       const inLadder = kA.every(v => v == null || ladder.includes(v)), rungs = [...new Set(kA.filter(v => v != null))], m = rT.meta && rT.meta[spec];
@@ -3501,13 +3504,13 @@
       const boxShown = $("indEffBack").style.display !== "none" && $("indEffBack").value === "2";
       $("indEffBack").value = "3"; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "sweff"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, rs, c] = await Promise.all([fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent("swingswig:2b")).then(x => x.json()), fetch("/candles?ticker=AAPL&res=1D").then(x => x.json())]);
+      const [r, rs, c] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(spec)).then(x => x.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent("swingswig:2b")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D").then(x => x.json())]);
       const eff = (r.cols || {})[spec + ":eff"] || [], vals = eff.filter(v => v != null), inRange = vals.length > 100 && vals.every(v => v >= -1.0000001 && v <= 1.0000001);
       const piv = (((rs.marks || {})["swingswig:2b"]) || []).slice().sort((p2, q2) => p2.t - q2.t), cl = c.candles.map(k => k.c), t = cl.length - 1;
       const known = piv.filter(m => m.t <= t).map(m => m.v).slice(-5);   // the latest pivot and the four before it (an odd 3 was lifted to 4)
       let ground = Math.abs(Math.log(cl[t] / known[4])); for (let i = 0; i < 4; i++) { ground += Math.abs(Math.log(known[i + 1] / known[i])); }
       const want = Math.log(cl[t] / known[0]) / ground, matches = Math.abs(eff[t] - want) < 1e-9;
-      const dockWas = { ..._dockOpen }, tkWas = selectedTicker; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; paint();
+      const dockWas = { ..._dockOpen }, tkWas = selectedTicker; _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; paint();
       const paneOf = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + d.id), box = () => paneOf() && [...paneOf().querySelectorAll("text")].find(t2 => t2.textContent.slice(2, 10) === "absolute");   // the legend text also holds its hover title, so match the start: the box glyph, a space, the word
       await until(() => box() && paneOf().querySelector("path"), 20000);
       const offFirst = !!box() && box().textContent.startsWith("\u2610") && !d.abs;
@@ -3532,7 +3535,7 @@
     try {
       const rs = { key: "rsi", id: _indSeq++, color: pickIndColor(), period: 14 }; activeInds.push(rs);
       const rdA = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: "#b07cff", period: 2, unit: "wig", sit: true }, rdB = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: "#13c08a", period: 2, unit: "wig" }; activeInds.push(rdA, rdB); renderChips();   // TWO WINDOW-DEPENDENT READERS (2026-09-21): every window move puts their request in flight - the RSI alone never did, so this step never saw the hold it names
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; paint();
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; paint();
       const pane = () => [...document.querySelectorAll("#stockBody svg.subpane")].find(s2 => s2.dataset.wkey === "ind" + rs.id);
       await until(() => pane() && pane().querySelector("path"), 20000);
       await until(() => document.querySelectorAll("#priceChart rect.tstrip").length > 0, 20000);
@@ -3546,7 +3549,7 @@
         rowsSame.push(rowsNow() === rows0);           // THE ROWS STAY PUT: the same sources in the same slots, whatever the window holds
       }
       const rowOrder = (() => { const ys = [rdA, rdB].map(d2 => { const el = document.querySelector('#priceChart text.tstripTot[data-src="chip' + d2.id + '"]'); return el ? +el.getAttribute("y") : null; }); return ys[0] != null && ys[1] != null && ys[0] < ys[1]; })();   // top to bottom = the chip bar left to right   // read IMMEDIATELY after each move: the new window's request cannot have landed yet
-      selectedTicker = "MSFT"; paint();
+      selectedTicker = ID.MSFT; paint();
       const frameOnAnotherStock = !!pane();
       ok = landed && held.every(Boolean) && frameOnAnotherStock && inFlight.every(Boolean) && heldOver.every(Boolean) && rowsSame.every(Boolean) && rowOrder;
       const askedF = indRequests(_ssa, _ssb).filter(r => r.kind !== "flow").map(r => r.spec), heldF = _indHeld ? _indHeld.specs.split(",") : [];
@@ -3570,7 +3573,7 @@
       const offered = $("indSwGnd").style.display !== "none" && (o2 => o2[0] === "" && o2.includes(String(sml.id)) && !o2.includes(String(big.id)))([...$("indSwGnd").options].map(o => o.value)) && $("indEffBack").style.display !== "none";   // the same chip first, the other swings chips after it (the layout may hold more), never the chosen one itself
       $("indSwGnd").value = String(sml.id); $("indEffBack").value = "2"; $("indAdd").click();
       const d = activeInds.slice(n0).find(x => x.key === "sweff"), spec = d ? indSpec(d, 0, 10) : "";
-      const [r, r0] = await Promise.all([spec, "sweffwig:3,2b"].map(sp => fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
+      const [r, r0] = await Promise.all([spec, "sweffwig:3,2b"].map(sp => fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(sp)).then(x => x.json())));
       const e2 = (r.cols || {})[spec + ":eff"] || [], e1 = (r0.cols || {})["sweffwig:3,2b:eff"] || [];
       let both = 0, within = 0; for (let t = 0; t < e2.length; t++) { if (e2[t] != null && e1[t] != null) { both++; if (Math.abs(e2[t]) <= Math.abs(e1[t]) + 1e-9) { within++; } } }
       activeInds.splice(activeInds.indexOf(sml), 1);
@@ -3587,7 +3590,7 @@
     const was = $("volOffex").checked, tkWas = selectedTicker, dockWas = { ..._dockOpen };
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       $("volOffex").checked = false; $("volOffex").dispatchEvent(new Event("change")); paint();
       const offReqs = Object.keys(_indS.map).filter(k => k.includes("offex:") && k.includes("AAPL")).length;
       const legOff = [...$("volChart").querySelectorAll("text")].map(t => t.textContent).find(t => /^[☐☑] off-exchange/.test(t)) || "";
@@ -3605,7 +3608,7 @@
     const n0 = activeInds.length, sigWas = signalIndId, tkWas = selectedTicker, skWas = $("strategy").value, dockWas = { ..._dockOpen };
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();   // the chart on AAPL: the test's stock is what the chart shows when the test starts (its own state, 89bc253) - a request exists for a STARTED test only
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; paint();   // the chart on AAPL: the test's stock is what the chart shows when the test starts (its own state, 89bc253) - a request exists for a STARTED test only
       const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting", stop: "replaced" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig", stop: { kind: "trail", unit: "wig", k: 2 } };
       const md = { key: "macd", id: _indSeq++, color: pickIndColor(), mode: "classic" };
       activeInds.push(rd, md); renderChips();
@@ -3632,20 +3635,20 @@
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd); renderChips();
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = rd.id; sigExecShow(); paint();
       const idx = activeInds.indexOf(rd);
       click(document.querySelector("#indChips .cx[data-idx=\"" + idx + "\"]"));   // the real x on the tested chip
-      const a1 = selectedTicker === "AAPL" && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null && !activeInds.includes(rd);
+      const a1 = selectedTicker === ID.AAPL && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null && !activeInds.includes(rd);
       const rd2 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd2); renderChips();
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); signalIndId = rd2.id; populateSigPick(); paint();
       $("sigPick").value = ""; $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker set to none
-      const a2 = selectedTicker === "AAPL" && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null;
+      const a2 = selectedTicker === ID.AAPL && _dockOpen.chart === true && $("strategy").value === "none" && signalIndId === null;
       ok = a1 && a2;
-      note = "x on the tested chip: stock kept=" + (selectedTicker === "AAPL") + ", chart open=" + _dockOpen.chart + ", strategy none=" + ($("strategy").value === "none") + " · picker to none: " + a2;
+      note = "x on the tested chip: stock kept=" + (selectedTicker === ID.AAPL) + ", chart open=" + _dockOpen.chart + ", strategy none=" + ($("strategy").value === "none") + " · picker to none: " + a2;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); signalIndId = sigWas; $("strategy").value = skWas; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); selectedTicker = tkWas; Object.assign(_dockOpen, dockWas); _dockKey = ""; renderChips(); _stockKey = ""; paint(); }
     log(ok, "signal test: removing its chip, or picking no signal, ends the test and keeps the chart and its stock", note);
@@ -3655,7 +3658,7 @@
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, panelWas = panelOpen;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; panelOpen = true;
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; panelOpen = true;
       const r1 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(r1, r2); renderChips(); populateSigPick();
       $("sigPick").value = String(r1.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));
@@ -3681,7 +3684,7 @@
     const tradesChip = () => activeInds.some(d => d.key === "trades" && d.auto);
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
       const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd); renderChips(); populateSigPick();
@@ -3689,7 +3692,7 @@
       const a1 = $("strategy").value === "signal" && signalIndId === rd.id && tradesChip();
       const idx = activeInds.indexOf(rd);
       click(document.querySelector("#indChips .cx[data-idx=\"" + idx + "\"]"));   // the real x on the tested chip ends the test
-      const a2 = $("strategy").value === "none" && signalIndId === null && !tradesChip() && selectedTicker === "AAPL";
+      const a2 = $("strategy").value === "none" && signalIndId === null && !tradesChip() && selectedTicker === ID.AAPL;
       const rd2 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd2); renderChips(); populateSigPick();
       $("sigPick").value = String(rd2.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // a new pick brings the trades chip back
@@ -3706,7 +3709,7 @@
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, viewWas = { ...view };
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       $("stockInterval").value = "1D"; $("stockInterval").dispatchEvent(new Event("change"));   // the test runs at the chart's candle size (an earlier step leaves weekly): daily here, held to the chart's daily trades
       $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));
       const sw = { key: "swings", input: "hl", id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
@@ -3714,10 +3717,10 @@
       activeInds.push(sw, d); renderChips(); populateSigPick();
       const listed = [...$("sigPick").options].some(o => o.value === String(d.id));
       $("sigPick").value = String(d.id); $("sigPick").dispatchEvent(new Event("change", { bubbles: true }));   // the picker enters the Signal test
-      const entered = $("strategy").value === "signal" && signalIndId === d.id && _sigStock === "AAPL" && $("sigExec").style.display === "none";
+      const entered = $("strategy").value === "signal" && signalIndId === d.id && _sigStock === ID.AAPL && $("sigExec").style.display === "none";
       const cfg = signalCfg(), a = dates.length - 400, b = dates.length - 1;
       const specOk = !!cfg && cfg.res === "1D" && cfg.spec.startsWith("rule:") && cfg.spec.endsWith("~xnext_open/next_open");
-      const [bt, ch] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b))).then(r => r.json()), fetch("/indicators?ticker=AAPL&res=1D&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json())]);
+      const [bt, ch] = await Promise.all([fetch(_btS.url(...btArgs("signal", 21, a, b))).then(r => r.json()), fetch("/indicators?ticker=" + encodeURIComponent(ID.AAPL) + "&res=1D&ind=" + encodeURIComponent(cfg.spec)).then(r => r.json())]);
       if (bt.error || ch.error) { throw new Error(bt.error || ch.error); }
       const legs = bt.bt.legs.filter(x => x.inIdx > a && x.outIdx != null && x.outIdx < b).map(x => x.inIdx + "|" + x.outIdx + "|" + x.inPrice.toFixed(6) + "|" + x.outPrice.toFixed(6));
       const rects = ch.rects[cfg.spec].filter(x => x.a > a && x.b < b).map(x => x.a + "|" + x.b + "|" + x.p0.toFixed(6) + "|" + x.p1.toFixed(6));
@@ -3734,17 +3737,17 @@
     const keep = activeInds.filter(d => !d.auto), tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId, sigStockWas = _sigStock;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint();
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; paint();
       const rd = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(rd); renderChips(); signalIndId = rd.id;
       $("strategy").value = "signal"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the SELECT starts the test: its stock is the chart's
-      const a1 = _sigStock === "AAPL" && signalCfg() && signalCfg().tk === "AAPL" && /AAPL/.test($("sideHead").textContent);
+      const a1 = _sigStock === ID.AAPL && signalCfg() && signalCfg().tk === ID.AAPL && /AAPL/.test($("sideHead").textContent);
       click($("dockChart"));                                                    // the real chart-close control: the pin goes, the test keeps its stock
-      const a2 = selectedTicker === null && _sigStock === "AAPL" && signalCfg() && signalCfg().tk === "AAPL" && /AAPL/.test($("sideHead").textContent);
+      const a2 = selectedTicker === null && _sigStock === ID.AAPL && signalCfg() && signalCfg().tk === ID.AAPL && /AAPL/.test($("sideHead").textContent);
       click($("dockChart")); paint();                                            // reopened: the chart follows the test's stock
-      const a3 = _dockOpen.chart && selectedTicker === null && _shownStock === "AAPL";
-      selectedTicker = "MSFT"; _stockKey = ""; paint();                          // a pin while the test runs = test this
-      const a4 = _sigStock === "MSFT" && signalCfg().tk === "MSFT";
+      const a3 = _dockOpen.chart && selectedTicker === null && _shownStock === ID.AAPL;
+      selectedTicker = ID.MSFT; _stockKey = ""; paint();                          // a pin while the test runs = test this
+      const a4 = _sigStock === ID.MSFT && signalCfg().tk === ID.MSFT;
       $("strategy").value = "none"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // the test ends: its stock goes
       const a5 = _sigStock === null && signalIndId === null;
       ok = a1 && a2 && a3 && a4 && a5;
@@ -3759,7 +3762,7 @@
     let ok = false, note = "";
     try {
       if (!panelOpen) { click($("dockStrat")); }
-      if (!_dockOpen.chart || !selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL"; _stockKey = ""; paint(); }   // a chart open at its span: the click moves ITS window (alone, the step began with no chart and no span to keep)
+      if (!_dockOpen.chart || !selectedTicker) { _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL; _stockKey = ""; paint(); }   // a chart open at its span: the click moves ITS window (alone, the step began with no chart and no span to keep)
       $("strategy").value = "netflow"; $("strategy").dispatchEvent(new Event("change", { bubbles: true }));   // a single-name strategy: its list IS the trades (in -> out rows); a basket's list is its holdings or its ledger (event rows), never trade rows
       _panelList = "trades"; _listKey = ""; _dockFocusPanel = "strategy"; _dockKey = ""; paint();
       await until(() => document.querySelectorAll("#tradesList .trow[data-i]").length > 3, 60000);
@@ -3800,7 +3803,7 @@
     const n0 = activeInds.length, tkWas = selectedTicker, dockWas = { ..._dockOpen }, skWas = $("strategy").value, sigWas = signalIndId;
     let ok = false, note = "";
     try {
-      _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       const r1 = { key: "swturn", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" }, r2 = { key: "swbreak", input: "hl", exec: { entry: "next_open", exit: "resting" }, id: _indSeq++, color: pickIndColor(), period: 2, unit: "wig" };
       activeInds.push(r1, r2); renderChips();
       if (!panelOpen) { click($("dockStrat")); }
@@ -4278,17 +4281,17 @@
     const selfTk = () => { for (const g of $("map").querySelectorAll("g.leaf")) { const d = d3.select(g).datum(), r = d && d.data && d.data.row; if (r && r.ego && r.ego.self) { return r.s.t; } } return null; };   // the ego focus of the CURRENTLY-rendered frame (rows[k].ego.self, index.html:8151)
     const pick = async t => { selectedTicker = t; _stockKey = ""; paint(); await until(() => selfTk() === t && tickers().length > 1, 8000); return tickers(); };   // ego is SERVER-computed (egoGet): the map keeps the last (stale) frame until the fetch lands, so poll on the focus tile becoming `t` — never a fixed beat
     $("mapGroup").value = "ego"; $("mapGroup").dispatchEvent(new Event("input"));
-    const msft = await pick("MSFT");
-    const amat = await pick("AMAT");
-    const follows = msft.length > 1 && amat.length > 1 && msft.join() !== amat.join() && msft.includes("MSFT") && amat.includes("AMAT") && !amat.includes("MSFT_NEVER");   // PRESENT, not first: territories are sorted by area, so the focus tile is not necessarily leaf 0 (the first version of this check asserted position and failed a working feature)
+    const msft = await pick(ID.MSFT);
+    const amat = await pick(ID.AMAT);
+    const follows = msft.length > 1 && amat.length > 1 && msft.join() !== amat.join() && msft.includes(ID.MSFT) && amat.includes(ID.AMAT) && !amat.includes("MSFT_NEVER");   // PRESENT, not first: territories are sorted by area, so the focus tile is not necessarily leaf 0 (the first version of this check asserted position and failed a working feature)
     const sl = $("slider");                          // the SAME focus at a different cursor date must re-strike the crowd
     sl.value = Math.max(300, Math.floor(dates.length * 0.25)); sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
-    await until(() => selfTk() === "AMAT" && tickers().join() !== amat.join(), 8000); _stockKey = ""; paint();   // same focus, earlier cursor -> a fresh per-date egoGet; wait for the re-struck crowd, not a fixed beat
+    await until(() => selfTk() === ID.AMAT && tickers().join() !== amat.join(), 8000); _stockKey = ""; paint();   // same focus, earlier cursor -> a fresh per-date egoGet; wait for the re-struck crowd, not a fixed beat
     const past = tickers();
     sl.value = wasI; sl.dispatchEvent(new Event("input", { bubbles: true })); _stockKey = ""; paint();
     const perBar = past.length > 0 && past.join() !== amat.join();
     $("sizeMetric").value = "cmw"; $("sizeMetric").dispatchEvent(new Event("change", { bubbles: true })); _stockKey = ""; paint();
-    await awaitFrame(() => mapStamp("size") === "cmw" && mapStamp("focus") === "AMAT" && $("map").querySelectorAll("g.leaf").length >= 3, 8000);   // measure the RESOLVED cmw frame — a leaf-count wait was satisfied by the kept mcap-sized frame, and passed or failed with whether an earlier check had warmed the same cache key
+    await awaitFrame(() => mapStamp("size") === "cmw" && mapStamp("focus") === ID.AMAT && $("map").querySelectorAll("g.leaf").length >= 3, 8000);   // measure the RESOLVED cmw frame — a leaf-count wait was satisfied by the kept mcap-sized frame, and passed or failed with whether an earlier check had warmed the same cache key
     const ds = [...$("map").querySelectorAll("g.leaf")].map(g => d3.select(g).datum()).filter(Boolean)
       .map(d => ({ c: d.data.row.ego ? d.data.row.ego.c : null, a: (d.x1 - d.x0) * (d.y1 - d.y0) })).filter(x => x.c != null && x.a > 0).sort((x, y) => y.a - x.a);
     let honest = false, note2 = "no weighted tiles";
@@ -4441,7 +4444,7 @@
         && shape(v1) === "rank+events" && shape(v2) === "row(chart,rank+events)" && sz(v2) === "76/24" && shape(v3) === "row(col(map,chart),rank+events)" && sz(v3) === "76/24"
         && shape(nm) === "row(chart,rank+events)" && sz(nm) === "76/24";   // the main area beside the lists, never a strip at the window's edge   // a pane beside a whole group comes back beside the group, at its own share, however often
       // the real drag: the default layout, then the Chart tab onto the treemap's right edge
-      _dockOpen.map = true; selectedTicker = "AAPL"; _dockTree = null; _dockVer++; _stockKey = ""; render();
+      _dockOpen.map = true; selectedTicker = ID.AAPL; _dockTree = null; _dockVer++; _stockKey = ""; render();
       await until(() => { paint(); return !!dockFind(_dockTree, "chart") && $("stockpane").offsetParent != null && $("mappane").offsetParent != null; }, 20000);
       const stacked = (() => { const f = dockFind(_dockTree, "map"); return f && f.parent && f.parent.t === "col"; })();
       const tab = [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Chart")), tr = tab.getBoundingClientRect();
@@ -4460,7 +4463,7 @@
       [...document.querySelectorAll(".dtab")].find(t => t.textContent.startsWith("Chart")).querySelector(".dx").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
       paint();
       const closed = !!dockFind(_dockTree, "chart") && !dockPids(_dockShown).includes("chart");   // hidden in its place: still in the layout, not drawn
-      selectedTicker = "AAPL"; $("dockChart").click(); paint();
+      selectedTicker = ID.AAPL; $("dockChart").click(); paint();
       const back = besides();
       $("dockReset").click(); paint();
       const reset = (() => { const fm = dockFind(_dockTree, "map"), fc = dockFind(_dockTree, "chart"); return !!fm && !!fc && fm.parent === fc.parent && fm.parent.t === "col" && fc.i === fm.i + 1; })();
@@ -4476,7 +4479,7 @@
     const dockWas = { ..._dockOpen }, tkWas = selectedTicker, foldWas = { ..._paneFold }, qqqWas = $("showNdq").checked, treeWas = JSON.parse(JSON.stringify(_dockTree));
     let ok = false, note = "";
     try {
-      _dockOpen.map = true; _dockOpen.chart = true; _dockKey = ""; selectedTicker = "AAPL";
+      _dockOpen.map = true; _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
       for (const k in _paneFold) { _paneFold[k] = false; }
       $("showNdq").checked = false; $("showNdq").dispatchEvent(new Event("change"));
       _stockKey = ""; render();

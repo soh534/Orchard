@@ -1,4 +1,5 @@
-"""Per-ticker filed fundamentals: the QUARTERS store (EDGAR XBRL, ONE source — revenue, net income, diluted EPS and
+"""Per-ticker filed fundamentals (keyed by the ticker a security carries today - a caller holding a permanent id asks through
+dataset_query.ticker_now; a security whose ticker another took has none here): the QUARTERS store (EDGAR XBRL, ONE source — revenue, net income, diluted EPS and
 the net-income anatomy per fiscal quarter; edgar_fin.quarters) and the guidance cache, with their announcement-driven
 freshness — ONE place, used by /fin, /fundamentals, /guidance, the events layer (EPS bars) and the manifest's TTM EPS. The freshness rule: the EARN cache knows when the company
 last announced; a store whose newest quarter predates the newest announcement by more than a reporting lag is

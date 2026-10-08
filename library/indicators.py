@@ -1209,7 +1209,7 @@ def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, re
     -> {} (no intraday composite exists). bars: SPY's whole candle instead of its close (a composite is a level - it has no open)."""
     ds = dq._load()
     if kind == "spy":
-        cs = _c.candles("SPY", res if sessions_dates is None else "1D", start if sessions_dates is None else None, end if sessions_dates is None else None, eth)
+        cs = _c.candles(dq.holder_of("SPY", ds), res if sessions_dates is None else "1D", start if sessions_dates is None else None, end if sessions_dates is None else None, eth)
         return {_key_of(c): (c if bars else c["c"]) for c in cs}
     if bars:
         raise ValueError("a composite (%s) is a level: it has no candle" % kind)
@@ -1366,12 +1366,12 @@ def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth=
     return _c.candles(ticker, res, start, end, eth, own=own)
 
 
-_SOURCE = re.compile(r"~s([A-Z][A-Z0-9.\-]*)?(?:/(%s))?(?=~|$)" % "|".join(_c.DAILY_RES + _c.INTRA_RES))   # the chart's sizes, the one list
+_SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/(%s))?(?=~|$)" % "|".join(_c.DAILY_RES + _c.INTRA_RES))   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
 
 
 def split_source(spec):
     """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
-    'sma:200b~sSPY/1W' -> ('sma:200b', 'SPY', '1W') - computed on SPY's weekly candles, read at the chart's; '~s/1W' = this series at
+    'sma:200b~sSPY@2018-01-02/1W' -> ('sma:200b', 'SPY@2018-01-02', '1W') - computed on SPY's weekly candles (the source is the security's permanent id), read at the chart's; '~s/1W' = this series at
     weekly candles; '~sQQQ' = QQQ at the chart's size; '~sSPY/1h' = SPY's hours (2026-10-07: 4h, 2h, 1h, 15m, 5m, 1m - the chart's
     sizes). No source -> (spec, None, None)."""
     m = _SOURCE.search(spec)
