@@ -46,7 +46,7 @@ import exchange_time as XT                         # noqa: E402
 
 _UNSET = object()                              # status(): "read the real value" (None is a real value: no dataset)
 _w = {"lock": threading.Lock(), "thread": None, "phase": None, "prog": None, "started": None,
-      "sync": None, "build": None, "error": None, "last_ok": None, "status_written": 0.0}
+      "sync": None, "build": None, "candles": None, "error": None, "last_ok": None, "status_written": 0.0}
 
 
 def dataset_through():
@@ -109,9 +109,41 @@ def dataset_stale():
     return max(_newest_mtime(DAYS, _is_store_fact), _newest_mtime(EARN, _is_fact_file), _newest_mtime(QUARTERS, _is_fact_file), _newest_mtime(REF, _is_fact_file)) > bm
 
 
+CANDLE_SET = "sp500macro"
+CANDLE_ALSO = ("SPY", "QQQ", "RSP")  # ...and the reference instruments every chart reads beside it (an indicator or a rule "on QQQ / SPY", the equal-weight benchmark)
+
+
+def candle_stretches():
+    """[(the name Polygon knows a security by, from, to)] for every security that was ever in CANDLE_SET since the store's start, and
+    CANDLE_ALSO - each
+    by the names it carried (identity's label stretches), its whole life: the stretches whose 1-minute candles the archive keeps."""
+    import candles
+    import dataset_query as dq
+    ds = dq._load()
+    D = ds["dates"]
+    out = []
+    for m in ds["recs"]:
+        if m["t"] in CANDLE_ALSO or dq.umask(ds, m, CANDLE_SET, dq.FLOOR).any():
+            for lab, a, b in candles.label_stretches(m["t"], D[m["first"]], D[m["last"]], ds):
+                out.append((lab.replace("-", "."), a, b))
+    return out
+
+
+def _candles(prog):
+    """The 1-minute candles that must exist for CANDLE_SET, asked (ingest.sync_candles: a budget a pass, the rest next pass)."""
+    import ingest
+    _w.update(phase="sync", prog=None)
+    rep = ingest.sync_candles("1minute", candle_stretches(), progress=prog)
+    _w["candles"] = dict(rep, errors=rep["errors"][:3], when=_dt.datetime.now().isoformat(timespec="seconds"))
+    if rep["errors"]:
+        print(f"candle archive: {len(rep['errors'])} asks failed ({rep['errors'][0]})", flush=True)
+    if rep["asked"]:
+        print(f"candle archive: {rep['kept']} of {rep['asked']} asks kept, {rep['left']} left", flush=True)
+
+
 def _worker():
-    """sync -> (build -> audit if the store is complete and the dataset is stale). Every transition writes
-    the status; any exception becomes the status' error and ends this pass."""
+    """sync -> (build -> audit if the store is complete and the dataset is stale) -> the 1-minute candles of CANDLE_SET once the dataset
+    is current. Every transition writes the status; any exception becomes the status' error and ends this pass."""
     import ingest
     try:
         _w.update(phase="sync", prog=None, started=_dt.datetime.now().isoformat(timespec="seconds"))
@@ -136,6 +168,7 @@ def _worker():
             if not rep.get("errors"):
                 _w["error"] = None
                 _w["last_ok"] = _dt.datetime.now().isoformat(timespec="seconds")
+            _candles(prog)                                         # the dataset is current: the universe's candles, a budget a pass
             return
         _w.update(phase="build", prog=None)
         write_status()
@@ -154,6 +187,7 @@ def _worker():
             print(f"data audit: {fails} FAIL, {warns} WARN", flush=True)
         except Exception as e:
             print(f"data audit skipped ({str(e)[:120]})", flush=True)
+        _candles(prog)                                             # the dataset is current again: the universe's candles, a budget a pass
     except Exception as e:
         _w["error"] = {"where": _w.get("phase") or "refresh", "msg": f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds")}
         print(f"refresh {_w.get('phase')} FAILED: {e}", flush=True)
@@ -366,6 +400,21 @@ def _selftest():
         s = status(now, facts=FX, edgar=ED, store=dict(base, missing=["2026-08-18"], target="2026-08-18"), through="2026-08-17")
         if s["state"] != "waiting" or s["error"] is not None:
             fails.append(f"stale sync error survived a clean sync: {s['state']} {s['error']}")
+        # THE CANDLES THAT MUST EXIST (2026-10-08): a clean sync with a current dataset asks the universe's 1-minute candles, once a pass
+        asked_c = []
+        real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"])
+        ingest.sync = lambda progress=None: {"errors": [], "changed": False}
+        ingest.store_status = lambda root=None, target=None: dict(base, missing=[])
+        globals()["dataset_stale"] = lambda: False
+        globals()["candle_stretches"] = lambda: [("AAA", "2026-08-03", "2026-08-17")]
+        ingest.sync_candles = lambda size, stretches, progress=None: asked_c.append((size, stretches)) or {"size": size, "work": 1, "asked": 1, "kept": 1, "left": 0, "errors": [], "aborted": False, "budget_spent": False}
+        try:
+            _worker()
+        finally:
+            ingest.sync, ingest.store_status, ingest.sync_candles = real[:3]
+            globals()["dataset_stale"], globals()["candle_stretches"] = real[3:]
+        if asked_c != [("1minute", [("AAA", "2026-08-03", "2026-08-17")])] or (_w.get("candles") or {}).get("kept") != 1:
+            fails.append(f"a current dataset did not ask the universe's 1-minute candles: {asked_c} {_w.get('candles')}")
         # note_error from a caller
         _w["error"] = None
         note_error("page-load", ValueError("boom"))

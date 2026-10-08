@@ -23,6 +23,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed, Future
 from pathlib import Path
 
+import candles_archive as _arc       # the candle archive (2026-10-08): every reply kept as sent
 import exchange_time as XT           # every exchange-time fact (2026-10-02): no converter of the store's own
 import minute_store as _mstore       # the minute store (minute_store.py: exact 64-bit cells)
 import polygon_fetch as pf                       # THE Polygon client and key (2026-10-03: this module's own copies, without the retry, removed)
@@ -38,16 +39,12 @@ def _month_bounds(y, m):
 
 
 def _fetch_month(ticker, y, m, key):
-    poly = ticker.replace("-", ".")                  # Polygon uses BRK.B not BRK-B
+    """A month's 1-minute candles asked of Polygon (polygon_fetch.candles: RAW, as traded - the candle layer applies the security's splits);
+    the reply kept in the candle archive as sent (2026-10-08), its candles returned."""
     a, b = _month_bounds(y, m)
-    url = (f"https://api.polygon.io/v2/aggs/ticker/{poly}/range/1/minute/{a}/{b}"
-           f"?adjusted=false&sort=asc&limit=50000")                    # RAW, as traded (2026-10-02): the candle layer applies the security's splits
-    rows = []
-    while url:
-        d = pf.get(url, key, timeout=90)
-        rows += d.get("results", [])
-        url = d.get("next_url")
-    return rows
+    reply = pf.candles("1minute", ticker.replace("-", "."), a, b, key)   # Polygon uses BRK.B not BRK-B
+    _arc.add(reply)
+    return pf.results(reply)
 
 
 def month_bars(ticker, y, m, key, ix):

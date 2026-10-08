@@ -39,17 +39,55 @@ def key():
 
 
 def get(url, key, timeout=60):
-    """One authenticated GET -> parsed JSON. A TRANSPORT failure (DNS lookup, connection reset, timeout — not an
+    """One authenticated GET -> parsed JSON (get_raw's bytes, parsed)."""
+    return json.loads(get_raw(url, key, timeout))
+
+
+def get_raw(url, key, timeout=60):
+    """One authenticated GET -> the reply's bytes exactly as sent. A TRANSPORT failure (DNS lookup, connection reset, timeout — not an
     HTTP status) is retried once after a short pause: tens of thousands of fresh connections in a facts pass
     see the occasional resolver hiccup, and one blip must not abort a pass or strand a record."""
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + key})
     for attempt in (1, 2):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
+                return r.read()
         except urllib.error.HTTPError:
             raise                                   # a status code is an answer (404 = unknown symbol, 429/5xx = the caller's problem), not a blip
         except (urllib.error.URLError, TimeoutError, OSError):
             if attempt == 2:
                 raise
             time.sleep(2)
+
+
+MARKET = "@market"                                 # the scope of a reply that holds the whole market (grouped daily) - no ticker has an "@"
+SIZES = {"1minute": (1, "minute"), "1day": (1, "day")}   # a candle's size as Polygon names it: multiplier and timespan
+
+
+def candles(size, scope, frm, to, key, timeout=90):
+    """THE ONE ASK FOR CANDLES OF ANY SIZE (2026-10-08: a candle's size is only a parameter) -> the REPLY, kept as sent:
+    {"size", "scope", "url", "asked": {"from", "to"}, "asked_at", "got_at", "pages": [bytes, ...]}. `scope` is a ticker as Polygon
+    names it (BRK.B) or MARKET (the whole market's candles of one session: `frm` == `to`). RAW, as traded (adjusted=false): splits are
+    applied when read, by the security's identity. Every page's bytes are kept (candles_archive keeps them; results() reads them)."""
+    mult, span = SIZES[size]
+    if scope == MARKET:
+        if size != "1day" or frm != to:
+            raise ValueError("the whole market is asked one session of 1-day candles at a time, not %s %s..%s" % (size, frm, to))
+        url = f"https://api.polygon.io/v2/aggs/grouped/locale/us/market/stocks/{frm}?adjusted=false"
+    else:
+        url = f"https://api.polygon.io/v2/aggs/ticker/{scope}/range/{mult}/{span}/{frm}/{to}?adjusted=false&sort=asc&limit=50000"
+    asked_at = time.time()
+    pages, nxt = [], url
+    while nxt:
+        body = get_raw(nxt, key, timeout)
+        pages.append(body)
+        nxt = json.loads(body).get("next_url")
+    return {"size": size, "scope": scope, "url": url, "asked": {"from": frm, "to": to}, "asked_at": asked_at, "got_at": time.time(), "pages": pages}
+
+
+def results(reply):
+    """A reply's candles: every page's "results", in order (Polygon's dicts as sent)."""
+    out = []
+    for body in reply["pages"]:
+        out += json.loads(body).get("results") or []
+    return out

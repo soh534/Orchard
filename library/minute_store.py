@@ -45,45 +45,8 @@ _FORMAT = {"cell": CELL, "scales": SC}
 class StoreFormat(Exception):
     """The manifest on disk describes another format: its cells are not read with this one's arithmetic."""
 
-_WLOCK = threading.RLock()
+_WLOCK = threading.RLock()                     # ONE lock for the manifest's readers AND its writer (threaded server, single worker): Windows cannot os.replace a file another thread is holding open to read — an unlocked reader in a concurrent request made a writer's swap fail with WinError 5 and the whole /indicators request 500 (2026-08-20, two off-exchange chips of a cold ETF in flight at once). Re-entrant: the writer loads the manifest inside its own hold
 
-
-class _FileLock:
-    """ONE WRITER ACROSS PROCESSES (2026-09-28): a lock file beside the blob, held for the append and the manifest update - the live
-    server and a verify instance (the gate's suite) share one store. Windows: msvcrt.locking on the first byte, retried until held."""
-    def __init__(self, path):
-        self.path = path
-        self.fh = None
-
-    def __enter__(self):
-        import time as _t
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.fh = open(self.path, "a+b")
-        if os.name == "nt":
-            import msvcrt
-            for _ in range(600):                                    # up to a minute: a month's write takes milliseconds
-                try:
-                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1); break
-                except OSError:
-                    _t.sleep(0.1)
-            else:
-                self.fh.close(); raise RuntimeError("the minute store's lock (%s) was not released in a minute" % self.path)
-        else:
-            import fcntl
-            fcntl.flock(self.fh.fileno(), fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, *a):
-        try:
-            if os.name == "nt":
-                import msvcrt
-                self.fh.seek(0); msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.fh.fileno(), fcntl.LOCK_UN)
-        finally:
-            self.fh.close()
-        return False                             # ONE lock for the manifest's readers AND its writer (threaded server, single worker): Windows cannot os.replace a file another thread is holding open to read — an unlocked reader in a concurrent request made a writer's swap fail with WinError 5 and the whole /indicators request 500 (2026-08-20, two off-exchange chips of a cold ETF in flight at once). Re-entrant: the writer loads the manifest inside its own hold
 _man = None
 _man_mtime = None
 
@@ -193,7 +156,7 @@ def write_month(ticker, y, m, rows, mtime):
     `rows` still records a segment (an empty month is a real, cacheable answer)."""
     cols = [(f, _encode_col(f, rows)) for f in FIELDS]   # encode outside the lock (CPU only)
     n = len(rows)
-    with _WLOCK, _FileLock(BIN.with_suffix(".lock")):
+    with _WLOCK, fileio.FileLock(BIN.with_suffix(".lock")):
         global _man, _man_mtime
         _man = None; _man_mtime = None                     # another process may have written since: the manifest is re-read under the lock
         man = _load_man()
