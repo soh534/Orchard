@@ -62,6 +62,11 @@ class LineSource(TL.Source):
     def horizon(self):
         return self._in.horizon()
 
+    def under_way(self, name):
+        """A member's session under way is its own (timeline.Source.under_way); the line's is not worked out yet - it decides on its
+        settled sessions alone."""
+        return None if name == self.line else self._in.under_way(name)
+
     def closes_only(self, name):
         return name == self.line or self._in.closes_only(name)
 
