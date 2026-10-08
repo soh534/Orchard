@@ -425,7 +425,7 @@ def members(kind="sp500", floor=FLOOR, i=None):
 
 def resolve(text):
     """THE TYPED NAME (2026-10-08): a ticker is exact everywhere inside - Polygon's are case-sensitive (a lowercase letter
-    marks a class: CpN is Citigroup's preferred N, CPN was Calpine; w a warrant, r a right) - so text a person types becomes a ticker HERE
+    marks a kind: CpN is Citigroup's preferred N, CPN was Calpine; r a right, w when-issued) - so text a person types becomes a ticker HERE
     and nowhere else: the record whose ticker it is exactly, else the one whose ticker is its upper case ("aapl" is AAPL, "cpn" Calpine,
     "CpN" Citigroup's); None when neither exists. A dot is Polygon's form of the dataset's dash (BRK.B is BRK-B)."""
     ds = _load()
