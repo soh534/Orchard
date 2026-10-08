@@ -1037,11 +1037,19 @@ REGISTRY = {
     "streak": (lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0), "bar", None),   # streak:n,tol,net
     "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
 }
-_SPEC = re.compile(r"^([a-z][a-z0-9]*)(?::([0-9.,]+))?$")   # params may be empty (rvwap:b) or decimal (swingsatr:2.5b); a name may carry digits after its first letter (a wiggle window: swingswig63:2b)
+_NAME = re.compile(r"[a-z][a-z0-9]*")                  # an indicator's name: a letter, then letters or digits (a wiggle window: swingswig63)
+_SPEC = re.compile(r"^(%s)(?::([0-9.,]+))?$" % _NAME.pattern)   # name or name:params - params decimal or not (swingsatr:2.5); none at all (rvwap, wiggle)
+
+
+def spec_name(spec):
+    """THE NAME OF A SPEC - what it begins with, before its parameters (:), its source (~s), its differences (~d) and its costs (~c):
+    'sma:200~sSPY@2018-01-02/1W' -> 'sma', 'wiggle' -> 'wiggle', 'swingsclwig20:4' -> 'swingsclwig20'; None when it begins with no name."""
+    m = _NAME.match(spec) if isinstance(spec, str) else None
+    return m.group(0) if m else None
 
 
 RATIO_SEP = "~/~"
-_OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9b:hist)
+_OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9:hist)
 
 
 def _ratio_cols(a, b):

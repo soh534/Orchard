@@ -58,12 +58,14 @@ RATIO_SEP = "~/~"                                    # indicators.RATIO_SEP: a r
 
 
 def family(spec):
-    """The family whose words an indicator speaks, read off its spec's name - None for one that speaks none."""
-    if not isinstance(spec, str) or ":" not in spec:
+    """The family whose words an indicator speaks, read off its spec's name (indicators.spec_name: a spec may have no parameters - wiggle)
+    - None for one that speaks none."""
+    import indicators as _ind
+    if not isinstance(spec, str):
         return None
     if RATIO_SEP in spec:
         return "level"
-    name = spec.split(":", 1)[0]
+    name = _ind.spec_name(spec) or ""
     if name.startswith("swings"):
         return "swings"
     if name == "macd":
@@ -170,8 +172,9 @@ def _selftest():
     turn = {"buy": [up], "sell": [dn]}
     sp_ = encode(turn)
     chk("the spec round-trips through base64url", decode(sp_) == turn, sp_)
-    chk("each indicator's family read off its spec: swings, macd, a price line, a level, a ratio; one that speaks none",
-        [family(s) for s in ("swingscl:10", "macd:12,26,9", "sma:200", "rsi:14", "rangepct:21~/~wiggle", "boll:20,2")] == ["swings", "macd", "price_line", "level", "level", None])
+    chk("each indicator's family read off its spec: swings, macd, a price line, a level, a ratio; one that speaks none; a spec with no parameters (wiggle) and one on another source",
+        [family(s) for s in ("swingscl:10", "macd:12,26,9", "sma:200", "rsi:14", "rangepct:21~/~wiggle", "boll:20,2", "wiggle", "wiggle~sSPY@2018-01-02/1W", "sma:20~sSPY@2018-01-02/1W")]
+        == ["swings", "macd", "price_line", "level", "level", None, "level", "level", "price_line"])
     v = vocabulary("macd:12,26,9")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
         v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
