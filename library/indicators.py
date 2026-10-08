@@ -4,21 +4,14 @@
 window) it asked /candles for, plus a spec list, and receives one value per candle — arrays aligned to
 the candle index. It draws them; it computes nothing.
 
-THE UNIT CONTRACT: an indicator's period is either
-  - candle-width based (`b`): N candles at the shown resolution. Computed by running the indicator
-    over the candle series itself (a 20b EMA on 5m candles is a 20-candle EMA).
-  - day based (`d`): N SESSIONS. Computed over the daily session series and LANDED on each candle:
-      * a daily-family candle (1D/1W/1M) carries the value as of its LAST session (all its sessions
-        are complete — the last bucket is server-truncated at the window end);
-      * an intraday candle carries the state through the last COMPLETED session, stepped once with
-        the day's PARTIAL session up to and including this candle (running open/high/low, current
-        close) — everything known at that bar, nothing after it. A 200d EMA on a 5m chart is the
-        real 200-session EMA as it stood at that minute, never a 200-candle one, never tomorrow's.
-Every indicator is a streaming STATE MACHINE (step(bar) -> value); the unit only chooses which bars
-it eats. That is what makes the two units, the partial-session extension and warm-up one code path.
+AN INDICATOR IS FED HOW MANY CANDLES, AND OF WHAT SIZE (replacing the unit contract): its period is a count
+of candles of the size it is computed on - the chart's, or a set size on a source (~s, below: SPY's weeks, the stock's hours) read at
+the chart's candles by the one rule (candles.known_index: each chart candle carries what the source had COMPLETED by its end). There is
+no unit: the day is one candle size among the others (the 'days' unit, whose daily value moved inside the day on an intraday chart, is
+gone - a candle is a fact once it has closed, the door's law). Every indicator is a streaming STATE MACHINE (step(bar) -> value) run over
+the candles it is fed.
 
-Spec grammar: `name:params unit` — "ema:20b", "ema:200d", "sma:50d", "rsi:14b", "atr:14d",
-"macd:12,26,9b". Output column names are the specs (macd fans out to spec+":line|sig|hist";
+Spec grammar: `name:params` (or `name` alone) - "ema:20", "rsi:14", "atr:14", "macd:12,26,9". Output column names are the specs (macd fans out to spec+":line|sig|hist";
 spectrum — the EMA spectrum, its param = the MAX period — fans to spec+":<period>" for every
 period in its geometric ladder, so the column SET follows the param, not the name; align:126b —
 the same ladder collapsed to the aligned-pair FRACTION — fans to spec+":v|hi|lo", hi/lo being the
@@ -676,7 +669,7 @@ def _tape(name, ps, cands, a, b):
     elif name == "shelves":
         out["rays"] = tape.shelf_rays(o, cl, vw, v, a, b, net=bool(ps and ps[0]))
     elif name == "ribbon":
-        hull = _run("hull:%db" % tape.ribbon_period(a, b), cands)
+        hull = _run("hull:%d" % tape.ribbon_period(a, b), cands)
         out["ribbon"] = tape.trend_ribbon(cl, hull, a, b)
     return out
 
@@ -698,7 +691,7 @@ WINDOW_FN = {n: _tape for n in ("consol", "coil", "setup", "absorb", "wallsig", 
 
 
 class CLOSE:
-    """The close itself as a spec ("close:b") — the base of a derivative chain (close:b~d = change per bar)."""
+    """The close itself as a spec ("close:b") — the base of a derivative chain (close~d = change per bar)."""
     def copy(self): return CLOSE()
     def step(self, v): return v
 
@@ -1044,11 +1037,11 @@ REGISTRY = {
     "streak": (lambda ps: STREAK(int(ps[0]), int(ps[1]) if len(ps) > 1 else 1, int(ps[2]) if len(ps) > 2 else 0), "bar", None),   # streak:n,tol,net
     "impact": (lambda ps: IMPACT(int(ps[0]) if ps else 0), "bar", ("impact", "depth")),                                          # impact:gapless
 }
-_SPEC = re.compile(r"^([a-z][a-z0-9]*):([0-9.,]*)([bd])$")   # params may be empty (rvwap:b) or decimal (swingsatr:2.5b); a name may carry digits after its first letter (a wiggle window: swingswig63:2b)
+_SPEC = re.compile(r"^([a-z][a-z0-9]*)(?::([0-9.,]+))?$")   # params may be empty (rvwap:b) or decimal (swingsatr:2.5b); a name may carry digits after its first letter (a wiggle window: swingswig63:2b)
 
 
 RATIO_SEP = "~/~"
-_OPERAND = re.compile(r"^(.+?[bd](?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9b:hist)
+_OPERAND = re.compile(r"^(.+?(?:~d)*)(?::([a-z]+))?$")   # an operand = a spec, and - for a chip with several columns - the column after it (macd:12,26,9b:hist)
 
 
 def _ratio_cols(a, b):
@@ -1057,7 +1050,7 @@ def _ratio_cols(a, b):
 
 
 def split_costs(spec):
-    """'swturnwig:2,0.5b~c0.005/1/100/0' -> ('swturnwig:2,0.5b', the cost model); no suffix -> (spec, None)."""
+    """'swturnwig:2,0.5~c0.005/1/100/0' -> ('swturnwig:2,0.5', the cost model); no suffix -> (spec, None)."""
     if "~c" not in spec:
         return spec, None
     base, _, tail = spec.rpartition("~c")
@@ -1066,7 +1059,7 @@ def split_costs(spec):
 
 
 def split_deriv(spec):
-    """'ema:20b~d~d' -> ('ema:20b', 2): a spec may carry a chain of `~d` suffixes = repeated first differences
+    """'ema:20~d~d' -> ('ema:20', 2): a spec may carry a chain of `~d` suffixes = repeated first differences
     (change per bar) of the base spec's column — the browser's derivative chip, composable server-side."""
     base, k = spec.strip(), 0
     while base.endswith("~d"):
@@ -1103,12 +1096,15 @@ FIGURES = {"gain"}   # window figures: ONE set of numbers over the visible bars,
 
 
 def parse_spec(spec):
-    """'ema:20b' -> ('ema', [20], 'b'). Loud on anything else — a silently-ignored spec is a lie."""
+    """'ema:20' -> ('ema', [20]); 'rvwap' -> ('rvwap', []). AN INDICATOR IS FED HOW MANY CANDLES, AND OF WHAT SIZE: a
+    period is a count of candles of the size the indicator is computed on - the chart's, or its source's (~s); there is no unit (the
+    'days' unit and its partial-session landing are gone: a day is one candle size among the others). Loud on anything else - a
+    silently-ignored spec is a lie."""
     spec, _k = split_deriv(spec)
     m = _SPEC.match(spec.strip())
     if not m or (m.group(1) not in REGISTRY and m.group(1) not in SERIES_FN and m.group(1) not in WINDOW_FN and m.group(1) not in EVENT_FN and m.group(1) not in FIGURES):
-        raise ValueError(f"bad indicator spec {spec!r} (name:params[b|d], names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(FIGURES)})")
-    return m.group(1), [(float(x) if "." in x else int(x)) for x in m.group(2).split(",") if x], m.group(3)
+        raise ValueError(f"bad indicator spec {spec!r} (name or name:params - a count of candles, no unit; names: {sorted(REGISTRY) + [SERIES_GRAMMAR] + sorted(WINDOW_FN) + sorted(EVENT_FN) + sorted(FIGURES)})")
+    return m.group(1), [(float(x) if "." in x else int(x)) for x in (m.group(2) or "").split(",") if x]
 
 
 def _feed(machine, kind, bar):
@@ -1117,7 +1113,7 @@ def _feed(machine, kind, bar):
 
 def _run(spec, bars):
     """Run one indicator over a bar list -> list of values (or dicts for fan-out), aligned to bars."""
-    name, ps, _ = parse_spec(spec)
+    name, ps = parse_spec(spec)
     ctor, kind, _fan = REGISTRY[name]
     m = ctor(ps)
     return [_feed(m, kind, b) for b in bars]
@@ -1234,15 +1230,6 @@ def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, re
 
 
 # ---------------------------------------------------------------- landing day-based on candles ------
-def _session_bars(ticker, group, own=None):
-    """The daily SESSION series (whole life, unmasked) an indicator's day-unit runs over: the record's
-    daily bars (or its own-moves path under `own` — the same series the candles hold), or a group's daily
-    index (closes only)."""
-    if group is not None:
-        return _c.group_candles(dq._load(), group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
-    return _c.candles(ticker, "1D", own=own)
-
-
 def _with_bench(bars, keyf, b1, b2, r1=None, r2=None, date1=False, date2=False):
     """Copy of `bars` with bench_c / bench2_c (levels) and, when given, bench_r / bench2_r (the benchmark's
     RETURN into the bar) attached from key->value maps (None where absent). A machine prefers the return
@@ -1266,47 +1253,6 @@ def _with_bench(bars, keyf, b1, b2, r1=None, r2=None, date1=False, date2=False):
         if r2 is not None:
             d["bench2_r"] = r2.get(k2)
         out.append(d)
-    return out
-
-
-def _day_based(spec, cands, res, sessions, intra_bench=None):
-    """Land a day-unit indicator on `cands` at resolution `res`, using the session series. intra_bench:
-    {candle key -> (bench_c, bench2_c)} for the intraday PARTIAL step (SPY has a partial candle; a
-    composite has none -> the machine carries)."""
-    name, ps, _ = parse_spec(spec)
-    ctor, kind, _fan = REGISTRY[name]
-    out = [None] * len(cands)
-    if not sessions:
-        return out
-    if res in _c.DAILY_RES:                                       # value as of the candle's LAST session (complete)
-        vals = _run(spec, sessions)
-        at = {s["di"]: v for s, v in zip(sessions, vals)}
-        for i, c in enumerate(cands):
-            out[i] = at.get(c["di"])
-        return out
-    # intraday: state through the last COMPLETED session, then one step with the day's partial session
-    by_date = {}
-    for s in sessions:
-        by_date[s["date"]] = s
-    dates = [s["date"] for s in sessions]
-    m = ctor(ps)
-    fed = 0                                                       # sessions fed so far (chronological)
-    day = None; run = None; snap = None
-    for i, c in enumerate(cands):
-        d = XT.at_ms(c["t"]).date().isoformat()
-        if d != day:                                              # a new intraday day: advance the machine through every session BEFORE it
-            day = d
-            while fed < len(dates) and dates[fed] < d:
-                _feed(m, kind, sessions[fed]); fed += 1
-            snap = m                                              # state through the last completed session
-            partial = _c.Running()                                # THE ONE REDUCER, a candle at a time: the day's partial session (2026-10-02 - its VWAP fell back to the close)
-        partial.add(c)
-        run = dict(partial.candle() or {"o": None, "h": None, "l": None, "c": None, "v": None, "vw": None})
-        if intra_bench is not None:                               # the benchmark's own partial (SPY's candle at this bucket); a composite has none -> None -> carry
-            bb = intra_bench.get(_key_of(c), (None, None))
-            run["bench_c"], run["bench2_c"] = bb[0], bb[1]
-        trial = snap.copy()                                       # never mutate the settled state with a partial day
-        out[i] = _feed(trial, kind, run)
     return out
 
 
@@ -1371,7 +1317,7 @@ _SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/(%s))?(?=~|$)" % "|".join(_
 
 def split_source(spec):
     """AN INDICATOR ON ANOTHER SOURCE (2026-10-06: an indicator on SPY or QQQ, or on a set candle size, drawn on the chart):
-    'sma:200b~sSPY@2018-01-02/1W' -> ('sma:200b', 'SPY@2018-01-02', '1W') - computed on SPY's weekly candles (the source is the security's permanent id), read at the chart's; '~s/1W' = this series at
+    'sma:200~sSPY@2018-01-02/1W' -> ('sma:200', 'SPY@2018-01-02', '1W') - computed on SPY's weekly candles (the source is the security's permanent id), read at the chart's; '~s/1W' = this series at
     weekly candles; '~sQQQ' = QQQ at the chart's size; '~sSPY/1h' = SPY's hours (2026-10-07: 4h, 2h, 1h, 15m, 5m, 1m - the chart's
     sizes). No source -> (spec, None, None)."""
     m = _SOURCE.search(spec)
@@ -1486,7 +1432,7 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
         pspec, execution_ = _ec.split_execution(pspec)
         if execution_ is None:
             raise ValueError("a strategy states its entry, exits, stop and unclear minute: %r has none" % base)
-        name, ps, _unit = parse_spec(pspec)
+        name, ps = parse_spec(pspec)
         what = ("swing", name, tuple(ps))
         run = lambda tk, **kw: _ec.chart(tk, name, ps, execution_, cands, res, i1, run_res=s_res, **kw)
     if s_tk:
@@ -1516,7 +1462,6 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
     cols, marks, vlines, rects, meta = {}, {}, {}, {}, {}
     ghosts = {}                                                  # a reader's WATCHED trades (sit out after a loss): followed, not taken - never mixed into rects
     shades, rays, ribbon, events = {}, {}, {}, {}
-    sessions = None
     for k_spec, spec_in in enumerate(specs):
         _sw.tick(k_spec, len(specs))
         base_s, s_tk, s_res = split_source(spec_in)
@@ -1594,7 +1539,7 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         except ValueError as ex_:
             meta[spec], marks[spec], vlines[spec], rects[spec] = {"error": str(ex_)}, [], [], []
             continue
-        name, ps, unit = parse_spec(pspec)
+        name, ps = parse_spec(pspec)
         if _rd.is_name(name):                                    # A SWING STRATEGY IS THE ENGINE'S RUN (library/engine_chart.py, step 3): one run per chart, cut at the visible end
             import matcher as _mt
             import timeline as _tl
@@ -1663,26 +1608,11 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
             k1, k2 = BENCH_NEEDS[name]
             comp = lambda k: k in ("sec", "sub")
-            if unit == "b":
-                b1 = bench_map(k1, ticker, group, res, start, end, eth)
-                b2 = bench_map(k2, ticker, group, res, start, end, eth) if k2 else None
-                r1 = bench_map(k1, ticker, group, res, start, end, eth, rets=True) if (comp(k1) and res == "1D") else None   # daily: the composite's return stream (null days skipped, as the browser did); W/M: level ratio = the bucket return
-                r2 = bench_map(k2, ticker, group, res, start, end, eth, rets=True) if (k2 and comp(k2) and res == "1D") else None
-                vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2, date1=comp(k1), date2=bool(k2 and comp(k2))))
-            else:
-                if sessions is None:
-                    sessions = _session_bars(ticker, group, own)
-                b1 = bench_map(k1, ticker, group, "1D", None, None, eth, sessions_dates=True)
-                b2 = bench_map(k2, ticker, group, "1D", None, None, eth, sessions_dates=True) if k2 else None
-                r1 = bench_map(k1, ticker, group, "1D", None, None, eth, sessions_dates=True, rets=True) if comp(k1) else None
-                r2 = bench_map(k2, ticker, group, "1D", None, None, eth, sessions_dates=True, rets=True) if (k2 and comp(k2)) else None
-                sess_b = _with_bench(sessions, lambda b: b["date"], b1, b2, r1, r2)
-                ib = None
-                if res not in _c.DAILY_RES:                      # intraday partial: SPY's candle at each bucket; composites None
-                    i1m = bench_map(k1, ticker, group, res, start, end, eth) if k1 == "spy" else {}
-                    i2m = bench_map(k2, ticker, group, res, start, end, eth) if k2 == "spy" else {}
-                    ib = {_key_of(c): (i1m.get(_key_of(c)), i2m.get(_key_of(c))) for c in cands}
-                vals = _day_based(spec, cands, res, sess_b, intra_bench=ib)
+            b1 = bench_map(k1, ticker, group, res, start, end, eth)
+            b2 = bench_map(k2, ticker, group, res, start, end, eth) if k2 else None
+            r1 = bench_map(k1, ticker, group, res, start, end, eth, rets=True) if (comp(k1) and res == "1D") else None   # daily: the composite's return stream (null days skipped, as the browser did)
+            r2 = bench_map(k2, ticker, group, res, start, end, eth, rets=True) if (k2 and comp(k2) and res == "1D") else None
+            vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2, date1=comp(k1), date2=bool(k2 and comp(k2))))
             cols[spec] = vals
             continue
         if name in WINDOWED:
@@ -1707,12 +1637,8 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             vals = [None] * len(cands)
             for i, v in zip(range(lo, hi + 1), _run(spec, seg)):
                 vals[i] = v
-        elif unit == "b":
-            vals = _run(spec, cands)
         else:
-            if sessions is None:
-                sessions = _session_bars(ticker, group, own)
-            vals = _day_based(spec, cands, res, sessions)
+            vals = _run(spec, cands)
         if fan:
             for k in fan:
                 cols[spec + ":" + k] = [(v[k] if isinstance(v, dict) else None) for v in vals]
@@ -1740,7 +1666,7 @@ def _selftest():
         fails.append(name) if not cond else None
         print(("PASS " if cond else "FAIL "), name, note)
     def bars(closes): return [{"c": c, "h": c, "l": c, "o": c} for c in closes]
-    v = _run("ema:3b", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
+    v = _run("ema:3", bars([5, 5, 5, 5, 5]));            chk("EMA null until p values, then the SMA seed", v[:2] == [None, None] and v[2] == 5 and v[4] == 5)
     wb = [{"o": 9, "c": None}, {"o": 8, "c": 10}, {"o": 11, "c": 12}, {"o": 12, "c": None}, {"o": 14, "c": 15}, None]
     chk("the window gain: the first priced close 10 to the last priced close 15 (+50 %); from the open, the first priced bar's open 8 (+87.5 %); nothing priced = none",
         window_gain(wb) == 0.5 and window_gain(wb, True) == 15 / 8 - 1 and window_gain([None, {"c": None}]) is None and window_gain([{"o": 0, "c": 1}, {"c": 2}], True) is None, str(window_gain(wb)))
@@ -1748,21 +1674,21 @@ def _selftest():
     wg2 = window_gains([{"c": 10}, {"c": 11}], [{"c": 100}, {"c": 105}])
     chk("the window gains: SPY over the bars it has a candle for (one bar here = no move); the excess the difference, none without both",
         abs(wg["gain"] - 0.1) < 1e-12 and wg["spy"] == 0.0 and abs(wg["ex"] - 0.1) < 1e-12 and abs(wg2["ex"] - 0.05) < 1e-12 and window_gains([], [])["ex"] is None, str((wg, wg2)))
-    v = _run("ema:2b", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
-    v = _run("ema:2b", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
-    v = _run("sma:3b", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
-    v = _run("boll:3,2b", bars([1, 2, 3, 4])); sd3 = (2.0 / 3.0) ** 0.5   # the closes 1,2,3: mean 2, population variance 2/3
+    v = _run("ema:2", bars([1, 3, 5]));                  chk("EMA hand value (seed 2, then 4.0)", v[1] == 2 and abs(v[2] - 4.0) < 1e-12, str(v))
+    v = _run("ema:2", bars([1, 3, None, 5]));            chk("EMA null gap carries the last value", v[2] == 2)
+    v = _run("sma:3", bars([1, 2, 3, 4]));               chk("SMA(3) = [None,None,2,3]", v == [None, None, 2, 3], str(v))
+    v = _run("boll:3,2", bars([1, 2, 3, 4])); sd3 = (2.0 / 3.0) ** 0.5   # the closes 1,2,3: mean 2, population variance 2/3
     chk("Bollinger(3, 2 sigma): no band until the window is full, then the mean +- 2 population sd (2 +- 1.633, 3 +- 1.633); 2.5 sigma and the default width parse",
         v[0] == {"mid": None, "up": None, "lo": None} and v[1]["mid"] is None and abs(v[2]["mid"] - 2) < 1e-12 and abs(v[2]["up"] - (2 + 2 * sd3)) < 1e-12 and abs(v[2]["lo"] - (2 - 2 * sd3)) < 1e-12
-        and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_run("boll:3,2.5b", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_run("boll:3b", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
-    v = _run("rsi:14b", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
-    v = _run("rsi:2b", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
-    v = _run("atr:14b", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)
-    v = _run("macd:3,5,2b", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
-    v = _run("wma:3b", bars([1, 2, 3, 4]));               chk("WMA(3): 14/6 then 20/6", v[:2] == [None, None] and abs(v[2] - 14 / 6) < 1e-12 and abs(v[3] - 20 / 6) < 1e-12, str(v))
-    v = _run("hull:4b", bars([5] * 10));                  chk("Hull of a constant = the constant once warm", v[-1] == 5 and v[0] is None)
-    v = _run("kama:2b", bars([1, 2, 3, 4, 5]));           chk("KAMA seeds at the first bar with p priced bars behind it, then adapts (3, 3+4/9)", v[:2] == [None, None] and v[2] == 3 and abs(v[3] - (3 + 4 / 9)) < 1e-12, str(v))
-    v = _run("rvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
+        and abs(v[3]["mid"] - 3) < 1e-12 and abs(v[3]["up"] - (3 + 2 * sd3)) < 1e-12 and abs(_run("boll:3,2.5", bars([1, 2, 3]))[2]["up"] - (2 + 2.5 * sd3)) < 1e-12 and abs(_run("boll:3", bars([1, 2, 3]))[2]["up"] - (2 + 2 * sd3)) < 1e-12, str(v))
+    v = _run("rsi:14", bars(list(range(1, 30))));        chk("RSI of a monotone rise = 100", v[-1] == 100)
+    v = _run("rsi:2", bars([10, 11, 10]));               chk("RSI hand value (Wilder, seeded on the first change)", v[1] == 100 and abs(v[2] - 50) < 1e-12, str(v))
+    v = _run("atr:14", [{"o": 10, "h": 11, "l": 9, "c": 10}] * 20); chk("ATR of constant 2-point ranges = 2 once seeded", v[13] is None and abs(v[14] - 2) < 1e-12 and abs(v[19] - 2) < 1e-12)
+    v = _run("macd:3,5,2", bars([7] * 12));              chk("MACD on a constant = 0/0/0 once warm", v[-1] == {"line": 0.0, "sig": 0.0, "hist": 0.0})
+    v = _run("wma:3", bars([1, 2, 3, 4]));               chk("WMA(3): 14/6 then 20/6", v[:2] == [None, None] and abs(v[2] - 14 / 6) < 1e-12 and abs(v[3] - 20 / 6) < 1e-12, str(v))
+    v = _run("hull:4", bars([5] * 10));                  chk("Hull of a constant = the constant once warm", v[-1] == 5 and v[0] is None)
+    v = _run("kama:2", bars([1, 2, 3, 4, 5]));           chk("KAMA seeds at the first bar with p priced bars behind it, then adapts (3, 3+4/9)", v[:2] == [None, None] and v[2] == 3 and abs(v[3] - (3 + 4 / 9)) < 1e-12, str(v))
+    v = _run("rvwap", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}, {"c": 30, "v": 0, "vw": 30}])
     chk("range VWAP: running Σ(vw·v)/Σv; a zero-volume bar keeps the running value", v == [10.0, 17.5, 17.5], str(v))
     b1 = {"h": 12, "l": 8, "c": 11, "v": 2}; b2 = {"h": 12, "l": 8, "c": 9, "v": 2}; bad = {"h": 10, "l": 10, "c": 10, "v": 5}   # mfm ±0.5, v 2 -> m ±1; `bad` (h==l) never enters
     import random as _rnd
@@ -1774,38 +1700,38 @@ def _selftest():
     rH = [b.get("h") for b in rtape]; rL = [b.get("l") for b in rtape]; rC = [b.get("c") for b in rtape]
     same_ = lambda got, want: all((g is None and w is None) or (g is not None and w is not None and abs(g - 100.0 * w) < 1e-9) for g, w in zip(got, want))
     chk("range %: the chip is the x ATR unit's own arithmetic with the window a parameter - equal to _sw.trail_atr_pct bar for bar at 21 and at 63, on a tape with a missing bar and a closes-only bar; in percent",
-        same_(_run("rangepct:21b", rtape), _sw.trail_atr_pct(rH, rL, rC, win=21)) and same_(_run("rangepct:63b", rtape), _sw.trail_atr_pct(rH, rL, rC, win=63)) and _run("rangepct:21b", rtape)[3] is None and _run("rangepct:21b", rtape)[4] is not None)
+        same_(_run("rangepct:21", rtape), _sw.trail_atr_pct(rH, rL, rC, win=21)) and same_(_run("rangepct:63", rtape), _sw.trail_atr_pct(rH, rL, rC, win=63)) and _run("rangepct:21", rtape)[3] is None and _run("rangepct:21", rtape)[4] is not None)
     # $ VOLUME: the mean of v x vwap over the window in $M; a bar with no volume is skipped (the value carries); a traded bar without a vwap is refused (the close never stands in); None until five are in
     dtape = [{"c": 10.0 + i, "v": 1000.0 * (i + 1), "vw": 10.0 + i + 0.5} for i in range(30)]
     dtape[7] = {"c": 17.0, "v": None, "vw": 17.5}; dtape[12] = {"c": 22.0, "v": None}
     dv_ = [(b["v"] * b["vw"]) if b.get("v") is not None else None for b in dtape]
     try:
-        _run("dvol:5b", dtape[:12] + [{"c": 22.0, "v": 13000.0}]); refusedV = None
+        _run("dvol:5", dtape[:12] + [{"c": 22.0, "v": 13000.0}]); refusedV = None
     except ValueError as ex:
         refusedV = str(ex)
     chk("a traded bar without a VWAP is refused, never priced at its close", refusedV is not None and "VWAP" in refusedV, refusedV)
     def dwant(i, n):
         vals = [x for x in dv_[:i + 1] if x is not None][-n:]
         return (sum(vals) / len(vals)) if len(vals) >= 5 else None
-    got_d = _run("dvol:5b", dtape); want_d = [dwant(i, 5) for i in range(30)]
+    got_d = _run("dvol:5", dtape); want_d = [dwant(i, 5) for i in range(30)]
     chk("$ volume: the mean of the last n bars' volume (millions of shares) x vwap = $M - a bar with no volume is skipped (the value carries: bars 7 and 12), None until five are in",
         all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9 * max(1.0, abs(w)))) for g, w in zip(got_d, want_d)) and got_d[3] is None and got_d[4] is not None and got_d[7] == got_d[6] and got_d[12] == got_d[11],
         str([None if g is None else round(g, 6) for g in got_d[:14]]))
     chk("wiggle: the chip is the x wiggle unit - equal to _sw.wiggle_pct bar for bar, None until 20 bars are in, a missing bar carries it forward; in percent",
-        same_(_run("wiggle:b", rtape), _sw.wiggle_pct(rH, rL, rC)) and _run("wiggle:b", rtape)[18] is None and _run("wiggle:b", rtape)[20] is not None and _run("wiggle:b", rtape)[77] == _run("wiggle:b", rtape)[76])
+        same_(_run("wiggle", rtape), _sw.wiggle_pct(rH, rL, rC)) and _run("wiggle", rtape)[18] is None and _run("wiggle", rtape)[20] is not None and _run("wiggle", rtape)[77] == _run("wiggle", rtape)[76])
     chk("the ratio of two chips: A / B bar by bar, None where either side is unknown or B is 0; an operand may name a column",
-        _ratio_cols([2.0, None, 3.0, 1.0], [4.0, 1.0, None, 0]) == [0.5, None, None, None] and _OPERAND.match("macd:12,26,9b:hist").groups() == ("macd:12,26,9b", "hist") and _OPERAND.match("ema:20b~d").groups() == ("ema:20b~d", None) and _OPERAND.match("wiggle:b").groups() == ("wiggle:b", None))
+        _ratio_cols([2.0, None, 3.0, 1.0], [4.0, 1.0, None, 0]) == [0.5, None, None, None] and _OPERAND.match("macd:12,26,9:hist").groups() == ("macd:12,26,9", "hist") and _OPERAND.match("ema:20~d").groups() == ("ema:20~d", None) and _OPERAND.match("wiggle").groups() == ("wiggle", None))
     cb = lambda x: {"h": x, "l": x, "c": x}
-    v = _run("chop:4b", [cb(x) for x in (10, 11, 10, 11, 10, 11, 12, 13, 14)])
+    v = _run("chop:4", [cb(x) for x in (10, 11, 10, 11, 10, 11, 12, 13, 14)])
     chk("choppiness: a pure back-and-forth reads 100 (four bars of ground 1 each inside a box of 1), half way out of it reads 50, a straight run reads 100*log10(4/3)/log10(4) = 20.8 (four steps of ground inside a box of three), None until the window is full",
         v[:3] == [None, None, None] and abs(v[4] - 100.0) < 1e-9 and abs(v[5] - 100.0) < 1e-9 and abs(v[8] - 100.0 * math.log10(4 / 3) / math.log10(4)) < 1e-9 and abs(v[6] - 50.0) < 1e-9 and v[8] == v[7] < v[6] < v[5], str(v))
-    v = _run("chop:3b", [{"h": 12, "l": 8, "c": 10}, {"h": 13, "l": 9, "c": 12}, {"h": 15, "l": 11, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}])
+    v = _run("chop:3", [{"h": 12, "l": 8, "c": 10}, {"h": 13, "l": 9, "c": 12}, {"h": 15, "l": 11, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}, {"h": 14, "l": 14, "c": 14}])
     chk("choppiness on real ranges: three bars of true range 4 in a box 15-8 = 100*log10(12/7)/log10(3); a flat box (nothing moved for the whole window) is None, not a division by zero",
         abs(v[2] - 100.0 * math.log10(12 / 7) / math.log10(3)) < 1e-9 and v[5] is None, str(v))
     # ADX by hand, n = 2: bar 1 +DM 1 TR 2; bar 2 +DM 1 TR 2 -> averages +DM 1, -DM 0, TR 2: +DI 50, -DI 0, DX 100; bar 3 -DM 1 TR 2.5
     # -> +DM 0.5, -DM 0.5, TR 2.25: DX 0, ADX (100 + 0) / 2 = 50; bar 4 -DM 0.5 TR 1.5 -> +DM 0.25, -DM 0.5, TR 1.875: +DI 13.33,
     # -DI 26.67, DX 33.33, ADX (50 + 33.33) / 2 = 41.67
-    v = _run("adx:2b", [{"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 11.5, "l": 9, "c": 9.5}, {"h": 10, "l": 8.5, "c": 9}, {"c": None}])
+    v = _run("adx:2", [{"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 11.5, "l": 9, "c": 9.5}, {"h": 10, "l": 8.5, "c": 9}, {"c": None}])
     chk("ADX by hand (n = 2): None until the 4th bar, then 50 and 41.67 (DX 100, 0, 33.33 under Wilder's average); a bar with no close carries it",
         v[:3] == [None, None, None] and abs(v[3] - 50.0) < 1e-9 and abs(v[4] - 125.0 / 3) < 1e-9 and v[5] == v[4], str(v))
 
@@ -1836,15 +1762,15 @@ def _selftest():
             out.append(adx)
         return out
     atape = [{"h": max(a, b) * (1 + 0.004 * (i % 5)), "l": min(a, b) * (1 - 0.003 * (i % 7)), "c": b} for i, (a, b) in enumerate(zip(rt_px, rt_px[1:]))]
-    got_a, want_a = _run("adx:14b", atape), wilder_sums(atape, 14)
+    got_a, want_a = _run("adx:14", atape), wilder_sums(atape, 14)
     chk("ADX (14) equals Wilder's running-sum bookkeeping bar for bar on a %d-bar tape; the first value at the 28th bar; every value in [0, 100]" % len(atape),
         all(((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9)) for g, w in zip(got_a, want_a)) and got_a[26] is None and got_a[27] is not None and all(0 <= g <= 100 for g in got_a if g is not None),
         str([None if g is None else round(g, 4) for g in got_a[25:32]]))
     w_ = ATR(3)
     chk("the ATR on Wilder's shared average: None until three true ranges are in, then their mean 2, then (2 x 2 + 2.5) / 3", [w_.step(b) for b in ({"h": 10, "l": 8, "c": 9}, {"h": 11, "l": 9, "c": 10.5}, {"h": 12, "l": 10, "c": 11}, {"h": 13, "l": 11, "c": 12.5}, {"h": 13, "l": 10.5, "c": 11})][1:] == [None, None, 2.0, (4.0 + 2.5) / 3])
-    v = _run("cmf:2b", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
+    v = _run("cmf:2", [b1, b1, b1, b1, b1, b2, b2, bad, bad, bad])
     chk("CMF: valid bars only, index-aged window, min(N,5) valid needed", v[0] is None and v[1] == 0.5 and v[5] == 0.0 and v[6] == -0.5 and v[7] is None, str(v))
-    v = _run("cmffine:2b", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
+    v = _run("cmffine:2", [{"mfv": 1, "lit": 2}, {"mfv": None, "lit": None}, {"mfv": -1, "lit": 2}])
     chk("CMF fine: rolls over ALL candles (a minute-less candle = 0 flow), Σmfv/Σlit", v == [None, 0.5, -0.5], str(v))
     hs = [100, 110, 121, 108, 112, 130]; ls = [99, 109, 120, 107, 111, 129]; cs_ = [100, 110, 121, 108, 112, 130]   # the 10 % swing tape: the 121 high confirmed on bar 3, the 107 low on bar 5
     r5 = _series_asof(_sw.chip, "swings", [10], [{"h": h, "l": l, "c": c} for h, l, c in zip(hs, ls, cs_)], 4)
@@ -1857,12 +1783,12 @@ def _selftest():
         br[0]["members"] == 3 and abs(br[0]["pct"] - ((13 / 11 + 26 / 20 + 1) / 3 - 1) * 100) < 1e-9 and br[0]["cl"] == 0.0
         and br[1]["members"] == 2 and abs(br[1]["pct"] - (-((12 / 10 + 24 / 20) / 2 - 1) * 100)) < 1e-9 and abs(br[1]["cl"] - 30.0) < 1e-9, str(br))
     G = {"o": 1, "c": 2}; R = {"o": 2, "c": 1}
-    v = _run("streak:2,1,0b", [G, R, G, R, R, R]);          chk("streak(2, skip 1): +1 on the 2nd green with one red skipped, -1 after two reds", v == [-1, -1, 1, 1, -1, -1], str(v))
-    v = _run("streak:2,0,0b", [G, R, G, G]);                chk("streak strict: an opposite candle resets the count", v == [-1, -1, -1, 1], str(v))
-    v = _run("impact:0b", [{"o": 100, "c": 101, "v": 2, "vw": 100.5}]);   chk("impact = (c/o−1)/(vw·v); depth = 1/|impact|", abs(v[0]["impact"] - 0.01 / 201.0) < 1e-15 and abs(v[0]["depth"] - 201.0 / 0.01) < 1e-9)
-    v = _run("impact:1b", [{"o": 100, "c": 100, "v": 1, "vw": 100}, {"o": 100, "c": 102, "v": 1, "vw": 101}])
+    v = _run("streak:2,1,0", [G, R, G, R, R, R]);          chk("streak(2, skip 1): +1 on the 2nd green with one red skipped, -1 after two reds", v == [-1, -1, 1, 1, -1, -1], str(v))
+    v = _run("streak:2,0,0", [G, R, G, G]);                chk("streak strict: an opposite candle resets the count", v == [-1, -1, -1, 1], str(v))
+    v = _run("impact:0", [{"o": 100, "c": 101, "v": 2, "vw": 100.5}]);   chk("impact = (c/o−1)/(vw·v); depth = 1/|impact|", abs(v[0]["impact"] - 0.01 / 201.0) < 1e-15 and abs(v[0]["depth"] - 201.0 / 0.01) < 1e-9)
+    v = _run("impact:1", [{"o": 100, "c": 100, "v": 1, "vw": 100}, {"o": 100, "c": 102, "v": 1, "vw": 101}])
     chk("impact gapless: from the PREVIOUS close (2%); the first bar falls back to its open (0)", v[0]["impact"] == 0 and abs(v[1]["impact"] - 0.02 / 101.0) < 1e-15)
-    v = [x for x in _run("close:b", [{"c": 1}, {"c": 4}, {"c": 9}])];   d1 = _diff(v); d2 = _diff(d1)
+    v = [x for x in _run("close", [{"c": 1}, {"c": 4}, {"c": 9}])];   d1 = _diff(v); d2 = _diff(d1)
     chk("~d chain: first and second differences", d1 == [None, 3, 5] and d2 == [None, None, 2])
     # residual family: stock doubles while the bench halves over 2 bars -> geometric ratio 4.0 exactly (the arithmetic form would say 2.5)
     rb = [{"c": 100, "bench_c": 100}, {"c": 141.4213562373095, "bench_c": 70.71067811865476}, {"c": 200, "bench_c": 50}]
@@ -1883,68 +1809,59 @@ def _selftest():
             cov = sum((a - mi) * (b - mm) for a, b in w) / k; var = sum((b - mm) ** 2 for _, b in w) / k
             out.append(cov / var)
         return out
-    got_b = _run("beta:25b", bt2); want_b = hand_beta(bt2, 25)
+    got_b = _run("beta:25", bt2); want_b = hand_beta(bt2, 25)
     same_b = all((g is None and w is None) or (g is not None and w is not None and abs(g - w) < 1e-9) for g, w in zip(got_b, want_b))
     bt3 = [dict(b) for b in bt2]; bt3[24] = {"c": bt2[24]["c"]}                        # bar 24 has no benchmark: no pair; the value carries, and the next bar's pair spans the gap
-    got_b3 = _run("beta:25b", bt3)
+    got_b3 = _run("beta:25", bt3)
     chk("beta: cov / var over the last n return pairs equals the hand regression bar for bar (partial window from 20 pairs), None before 20 pairs; a bar without the benchmark carries the value",
         same_b and got_b[19] is None and got_b[20] is not None and got_b3[24] == got_b3[23] and got_b3[25] is not None, str([None if g is None else round(g, 4) for g in got_b[18:26]]) + " vs " + str([None if w is None else round(w, 4) for w in want_b[18:26]]))
-    v = _run("rspy:0b", rb);   chk("rspy ratio telescopes to (A_end/A_start)/(B_end/B_start) = 4.0", v[0] is None and abs(v[2] - 4.0) < 1e-12, str(v))
-    v = _run("rspy:1b", rb);   chk("rspy roll 1 = the 1-bar % change of the ARITHMETIC excess index (needs two index values: bar 2 = +70.71%)", v[1] is None and abs(v[2] - ((1 + (200/141.4213562373095 - 1) - (50/70.71067811865476 - 1)) - 1) * 100) < 1e-9, str(v))
-    v = _run("rsec:0b", [{"c": 100, "bench_r": None}, {"c": 110, "bench_r": None}, {"c": 121, "bench_r": 0.10}])
+    v = _run("rspy:0", rb);   chk("rspy ratio telescopes to (A_end/A_start)/(B_end/B_start) = 4.0", v[0] is None and abs(v[2] - 4.0) < 1e-12, str(v))
+    v = _run("rspy:1", rb);   chk("rspy roll 1 = the 1-bar % change of the ARITHMETIC excess index (needs two index values: bar 2 = +70.71%)", v[1] is None and abs(v[2] - ((1 + (200/141.4213562373095 - 1) - (50/70.71067811865476 - 1)) - 1) * 100) < 1e-9, str(v))
+    v = _run("rsec:0", [{"c": 100, "bench_r": None}, {"c": 110, "bench_r": None}, {"c": 121, "bench_r": 0.10}])
     chk("a composite's null-return day is SKIPPED (stock return ignored that day too), then steps: 1.10/1.10 = 1.0", v[1] is None and abs(v[2] - 1.0) < 1e-12, str(v))
-    v = _run("secavg:b", [{"bench_c": 1.5}, {"bench_c": None}]);   chk("secavg = the composite level per bar (None where none)", v == [1.5, None])
-    v = _run("secspy:b", [{"bench_r": 0.10, "bench2_r": 0.0}, {"bench_r": 0.0, "bench2_r": 0.10}])
+    v = _run("secavg", [{"bench_c": 1.5}, {"bench_c": None}]);   chk("secavg = the composite level per bar (None where none)", v == [1.5, None])
+    v = _run("secspy", [{"bench_r": 0.10, "bench2_r": 0.0}, {"bench_r": 0.0, "bench2_r": 0.10}])
     chk("chain ratio = Π(1+rA)/(1+rB): 1.10 then 1.10/1.10 = 1.0", abs(v[0] - 1.1) < 1e-12 and abs(v[1] - 1.0) < 1e-12, str(v))
-    v = _run("kalman:20b", bars([5.0] * 30));   chk("Kalman on a constant stays on it (seeded at the first value)", v[0] == 5.0 and abs(v[-1] - 5.0) < 1e-9)
-    v = _run("kalman:20b", bars([1.0, None, None]));   chk("Kalman coasts on the trend across a null bar (level carried, slope 0)", v[1] == 1.0 and v[2] == 1.0)
-    v = _run("poly:5b", bars([float(i * i) for i in range(8)]));   chk("trailing quadratic fits an exact parabola: value at the bar = y", v[3] is None and all(abs(v[i] - i * i) < 1e-6 for i in range(4, 8)), str(v))
-    v = _run("vwema:2b", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}])   # k=2/3: num=10*1 -> 20*3*(2/3)+10/3 = 43.33 ; den=1 -> 3*(2/3)+1/3 = 2.333 -> 18.571
+    v = _run("kalman:20", bars([5.0] * 30));   chk("Kalman on a constant stays on it (seeded at the first value)", v[0] == 5.0 and abs(v[-1] - 5.0) < 1e-9)
+    v = _run("kalman:20", bars([1.0, None, None]));   chk("Kalman coasts on the trend across a null bar (level carried, slope 0)", v[1] == 1.0 and v[2] == 1.0)
+    v = _run("poly:5", bars([float(i * i) for i in range(8)]));   chk("trailing quadratic fits an exact parabola: value at the bar = y", v[3] is None and all(abs(v[i] - i * i) < 1e-6 for i in range(4, 8)), str(v))
+    v = _run("vwema:2", [{"c": 10, "v": 1, "vw": 10}, {"c": 20, "v": 3, "vw": 20}])   # k=2/3: num=10*1 -> 20*3*(2/3)+10/3 = 43.33 ; den=1 -> 3*(2/3)+1/3 = 2.333 -> 18.571
     chk("VWEMA = EMA(vw·v)/EMA(v), seeded at the first bar", abs(v[0] - 10) < 1e-12 and abs(v[1] - (43.333333333333336 / 2.3333333333333335)) < 1e-9, str(v))
-    v = _run("nvwap:b", [{"c": 10, "v": 1, "vw": 10}, {"c": 30, "v": 1, "vw": 30}])   # $vol 10 and 30 -> (10*10 + 30*30)/(10+30) = 25
+    v = _run("nvwap", [{"c": 10, "v": 1, "vw": 10}, {"c": 30, "v": 1, "vw": 30}])   # $vol 10 and 30 -> (10*10 + 30*30)/(10+30) = 25
     chk("net $VWAP: Σ(p·$vol)/Σ($vol) from birth (dollar-weighted, not share-weighted): 25", v == [10.0, 25.0], str(v))
-    sessions = [{"date": f"2026-01-{d:02d}", "di": i, "c": float(i + 1), "o": None, "h": None, "l": None} for i, d in enumerate([5, 6, 7, 8, 9, 12, 13, 14, 15, 16])]
-    v = _day_based("sma:5d", [{"di": 4, "date": "2026-01-09"}, {"di": 9, "date": "2026-01-16"}], "1W", sessions)
-    chk("1W candle carries the 5-session SMA as of its LAST session", v == [3.0, 8.0], str(v))
-    def ms(day, hh, mm): return int(dt.datetime(2026, 1, day, hh, mm, tzinfo=dt.timezone(dt.timedelta(hours=-5))).timestamp() * 1000)
-    intra = [{"t": ms(16, 9, 30), "o": 20, "h": 21, "l": 19, "c": 20}, {"t": ms(16, 9, 35), "o": 20, "h": 30, "l": 19, "c": 30}]
-    v = _day_based("sma:5d", intra, "5m", sessions);      chk("5m: SMA(5d) = 4 completed sessions + the day's partial close, per candle", v == [10.0, 12.0], str(v))
-    v = _day_based("atr:2d", intra, "5m", [dict(s, o=s["c"], h=s["c"] + 1, l=s["c"] - 1) for s in sessions])
-    chk("5m: ATR(2d) partial day uses the RUNNING high/low, prev close = last completed session", v == [7.0, 11.5], str(v))
-    v = _day_based("ema:2d", intra, "5m", sessions);      chk("intraday day-based never sees the day's final close", all(x is not None for x in v) and v[0] != v[1])
     ps = spectrum_periods(200);                           chk("spectrum ladder: 2..200 geometric, ~20 lines, strictly increasing", ps[0] == 2 and ps[-1] == 200 and 18 <= len(ps) <= 21 and all(x < y for x, y in zip(ps, ps[1:])), str(ps))
     chk("spectrum ladder: tiny maxes stay honest", spectrum_periods(2) == [2] and spectrum_periods(3) == [2, 3] and spectrum_periods(1) == [1])
     b6 = bars([1, 2, 3, 4, 5, 6])
-    v = _run("spectrum:5b", b6)
-    chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2b", b6) and [x["5"] for x in v] == _run("ema:5b", b6), str(v[-1]))
+    v = _run("spectrum:5", b6)
+    chk("spectrum EMAs == the standalone EMAs, period by period", [x["2"] for x in v] == _run("ema:2", b6) and [x["5"] for x in v] == _run("ema:5", b6), str(v[-1]))
     fan = REGISTRY["spectrum"][2]([5]);                   chk("spectrum fan keys == its ladder", fan == ("2", "3", "4", "5"), str(fan))
-    up = _run("align:5b", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
+    up = _run("align:5", bars(list(range(1, 13))))       # ladder [2,3,4,5]: longest seeds at bar 5
     chk("alignment: None until the LONGEST EMA seeds, then 1.0 on a straight rise", all(x["v"] is None for x in up[:4]) and up[5]["v"] == 1.0 and up[-1]["v"] == 1.0, str([x["v"] for x in up]))
-    dn = _run("align:5b", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
-    fl = _run("align:5b", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
+    dn = _run("align:5", bars(list(range(13, 1, -1))));  chk("alignment: 0.0 on a straight fall", dn[-1]["v"] == 0.0)
+    fl = _run("align:5", bars([7] * 12));                chk("alignment: ties are strictly NOT aligned -> 0.0 on constant closes", fl[-1]["v"] == 0.0)
     chk("alignment: hi/lo split == v masked at the 0.5 majority", all((x["hi"] == x["v"] and x["lo"] is None) if (x["v"] is not None and x["v"] > 0.5) else (x["hi"] is None and x["lo"] == x["v"]) for x in up + dn if x["v"] is not None))
     chk("the whole-series registry composes the two grammars: a structure name and a reader name are in, a stop on the structure is not, and each name goes to its own module",
         "swingsclwig" in SERIES_FN and "swturnbothclwigtrailwigre" in SERIES_FN and "swingswigtrailwig" not in SERIES_FN and "swtrailatr" not in SERIES_FN
         and SERIES_FN["swingswig"] is _sw.chip and _raises(lambda: SERIES_FN["swturnwig"]) and _raises(lambda: SERIES_FN["ema"]) and SERIES_GRAMMAR.startswith(_sw.GRAMMAR))
-    base_sp, cm = split_costs("swturnwig:2,0.5b~c0.005/1/100/0.05")
-    chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swturnwig:2,0.5b" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20b") == ("ema:20b", None))
+    base_sp, cm = split_costs("swturnwig:2,0.5~c0.005/1/100/0.05")
+    chk("split_costs: the base spec and the model; no suffix -> None", base_sp == "swturnwig:2,0.5" and cm["slip"] == 0.05 and cm["shares"] == 100 and split_costs("ema:20") == ("ema:20", None))
     # AN INDICATOR ON ANOTHER SOURCE (2026-10-06): the tag, and the source's outputs placed on the chart's candles
     chk("the source tag: another ticker at a set size, this series at a set size, another ticker at the chart's size; a derivative chain stays on the source; none",
-        split_source("sma:200b~sSPY/1W") == ("sma:200b", "SPY", "1W") and split_source("swingsclwig20:2b~s/1W") == ("swingsclwig20:2b", None, "1W")
-        and split_source("macd:12,26,9b~sQQQ") == ("macd:12,26,9b", "QQQ", None) and split_source("sma:20b~sSPY/1W~d") == ("sma:20b~d", "SPY", "1W")
-        and split_source("sma:20b") == ("sma:20b", None, None))
+        split_source("sma:200~sSPY/1W") == ("sma:200", "SPY", "1W") and split_source("swingsclwig20:2~s/1W") == ("swingsclwig20:2", None, "1W")
+        and split_source("macd:12,26,9~sQQQ") == ("macd:12,26,9", "QQQ", None) and split_source("sma:20~sSPY/1W~d") == ("sma:20~d", "SPY", "1W")
+        and split_source("sma:20") == ("sma:20", None, None))
     K = [None, None, 0, 0, 1, 1, 3]                                   # a chart of 7 candles reading a source of 4: the source's candle 2 completes inside chart candle 6 with candle 3
-    sub = {"cols": {"sw:2b:zig": [10, 12, 14, 16], "other:1b": [1, 2, 3, 4]}, "marks": {"sw:2b": [{"t": 1, "v": 5}, {"t": 2, "v": 6}]}, "rects": {"sw:2b": [{"a": 0, "b": 3, "pct": 1.0}]}}
-    pl = _place_on(sub, "sw:2b", "sw:2b~sSPY/1W", K, 7)
+    sub = {"cols": {"sw:2:zig": [10, 12, 14, 16], "other:1": [1, 2, 3, 4]}, "marks": {"sw:2": [{"t": 1, "v": 5}, {"t": 2, "v": 6}]}, "rects": {"sw:2": [{"a": 0, "b": 3, "pct": 1.0}]}}
+    pl = _place_on(sub, "sw:2", "sw:2~sSPY/1W", K, 7)
     chk("placed on the chart's candles: each carries what the source had completed by its end (nothing before the first); a mark lands where its source candle completed - candle 2 completed inside chart candle 6; a box likewise; another spec's columns are not taken",
-        pl["cols"] == {"sw:2b~sSPY/1W:zig": [None, None, 10, 11.5, 13, 14.5, 16]} and pl["marks"]["sw:2b~sSPY/1W"] == [{"t": 4, "v": 5}, {"t": 6, "v": 6}]
-        and pl["rects"]["sw:2b~sSPY/1W"] == [{"a": 2, "b": 6, "pct": 1.0}], pl)
+        pl["cols"] == {"sw:2~sSPY/1W:zig": [None, None, 10, 11.5, 13, 14.5, 16]} and pl["marks"]["sw:2~sSPY/1W"] == [{"t": 4, "v": 5}, {"t": 6, "v": 6}]
+        and pl["rects"]["sw:2~sSPY/1W"] == [{"a": 2, "b": 6, "pct": 1.0}], pl)
     K2 = [1, 1, 2, 3]                                                 # a chart that begins after the source's candles 0 and 1 completed
-    sub2 = {"cols": {"sw:2b": [1, 2, 3, 4]}, "marks": {"sw:2b": [{"t": 0, "v": 1}, {"t": 1, "v": 2}, {"t": 3, "v": 4}]},
-            "rects": {"sw:2b": [{"a": 0, "b": 1}, {"a": 1, "b": 3}, {"a": 2, "b": 3}]}}
-    pl2 = _place_on(sub2, "sw:2b", "sw:2b~sQQQ/1W", K2, 4, before=1)
+    sub2 = {"cols": {"sw:2": [1, 2, 3, 4]}, "marks": {"sw:2": [{"t": 0, "v": 1}, {"t": 1, "v": 2}, {"t": 3, "v": 4}]},
+            "rects": {"sw:2": [{"a": 0, "b": 1}, {"a": 1, "b": 3}, {"a": 2, "b": 3}]}}
+    pl2 = _place_on(sub2, "sw:2", "sw:2~sQQQ/1W", K2, 4, before=1)
     chk("what completed before the chart began is not on it: its marks are left out (never piled on the first candle), a box that ended there is left out, one that began there is cut at the first candle",
-        pl2["marks"]["sw:2b~sQQQ/1W"] == [{"t": 3, "v": 4}] and pl2["rects"]["sw:2b~sQQQ/1W"] == [{"a": 0, "b": 3}, {"a": 2, "b": 3}] and pl2["cols"]["sw:2b~sQQQ/1W"] == [2, 2, 3, 4], pl2)
+        pl2["marks"]["sw:2~sQQQ/1W"] == [{"t": 3, "v": 4}] and pl2["rects"]["sw:2~sQQQ/1W"] == [{"a": 0, "b": 3}, {"a": 2, "b": 3}] and pl2["cols"]["sw:2~sQQQ/1W"] == [2, 2, 3, 4], pl2)
     # THE ZIGZAG FROM A LARGER CANDLE IS STRAIGHT LEGS (2026-10-08): a source line up 10 -> 16 (turn at 3), down to 10 (turn at 6), a gap,
     # then a leg 20 -> 22; a chart of two candles per source candle that begins inside the first leg
     zz = [10, 12, 14, 16, 14, 12, 10, None, 20, 22]
@@ -1956,7 +1873,7 @@ def _selftest():
     got_z = _polyline(zz, fz, Kz, len(Kz))
     want_z = [12.0, 13.0, 14.0, 15.0, 16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, None, None, None, 20.0, 21.0, 22.0, None]
     chk("the zigzag from a larger candle is straight legs: from the chart's first candle (the value the leg had there) to the turn at 16 on the candle its source candle completed, straight down to the turn at 10, nothing across the gap, the next leg 20 -> 22 straight; a held line stays held",
-        [None if v is None else round(v, 9) for v in got_z] == want_z and _place_on({"cols": {"sw:2b:ph": [1, 2, 3, 4]}}, "sw:2b", "x", [None, 0, 0, 1], 4)["cols"]["x:ph"] == [None, 1, 1, 2], got_z)
+        [None if v is None else round(v, 9) for v in got_z] == want_z and _place_on({"cols": {"sw:2:ph": [1, 2, 3, 4]}}, "sw:2", "x", [None, 0, 0, 1], 4)["cols"]["x:ph"] == [None, 1, 1, 2], got_z)
     print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
     return not fails
 

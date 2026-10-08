@@ -156,7 +156,7 @@ def rule_parts(rule):
     base, ex = _ec.split_execution(rule)
     if ex is None:
         raise ValueError("rule %r states no execution (~x<entry>/<exit>[/<trailing stop form>][/<unclear minute>])" % rule)
-    name, ps, _unit = I.parse_spec(base)
+    name, ps = I.parse_spec(base)
     return name, ps, ex
 
 
@@ -539,12 +539,12 @@ def _selftest():
         nonlocal ok
         ok = ok and bool(cond)
         print(("PASS " if cond else "FAIL "), name, note)
-    good = {"name": "sphb", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
+    good = {"name": "sphb", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000}
     b = validate(good)
     chk("a valid book: the swing turn on SPHB at a day's candle, one slot, sim by default, never re-picked", b.mode == "sim" and b.repick == "never" and b.slots == 1 and b.res == "1D")
-    chk("a weekly book on the closes with a wiggle over the last 20 candles: valid", validate(dict(good, rule="swturnclwig20:4b~xnext_open/next_open", res="1W")).res == "1W")
-    bad = [dict(good, extra=1), dict(good, mode="live"), dict(good, rule="swturnwigtrailwigre:2,0.5b~xnext_open/resting/replaced"), dict(good, rule="swturnwigmemo:2b~xnext_open/next_open"),
-           dict(good, rule="swturnwigshort:2b~xnext_open/next_open"), dict(good, rule="swturnwig:2b"), dict(good, res="15m"), {k: v for k, v in good.items() if k != "res"}, dict(good, list={"names": []}),
+    chk("a weekly book on the closes with a wiggle over the last 20 candles: valid", validate(dict(good, rule="swturnclwig20:4~xnext_open/next_open", res="1W")).res == "1W")
+    bad = [dict(good, extra=1), dict(good, mode="live"), dict(good, rule="swturnwigtrailwigre:2,0.5~xnext_open/resting/replaced"), dict(good, rule="swturnwigmemo:2~xnext_open/next_open"),
+           dict(good, rule="swturnwigshort:2~xnext_open/next_open"), dict(good, rule="swturnwig:2"), dict(good, res="15m"), {k: v for k, v in good.items() if k != "res"}, dict(good, list={"names": []}),
            dict(good, list={"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}), dict(good, name="../x"), {k: v for k, v in good.items() if k != "capital"}]
     refused = 0
     for d in bad:
@@ -563,7 +563,7 @@ def _selftest():
     for i in range(700):                                          # a trend that turns every few months under daily noise: the weekly swings trade on it
         o = px_ * (1 + rg_.gauss(0, 0.007)); c = o * (1 + 0.02 * math.sin(i / 11.0) + rg_.gauss(0, 0.012))
         daily_.append({"date": cal_.dates[k0_ + i], "o": o, "h": max(o, c) * (1 + abs(rg_.gauss(0, 0.005))), "l": min(o, c) * (1 - abs(rg_.gauss(0, 0.005))), "c": c}); px_ = c
-    for wk_rule, wk_res, every in (("swturnclwig20:2b~xnext_open/next_open", "1W", 1), ("swturnwig:2b~xnext_open/next_open", "1D", 3)):
+    for wk_rule, wk_res, every in (("swturnclwig20:2~xnext_open/next_open", "1W", 1), ("swturnwig:2~xnext_open/next_open", "1D", 3)):
         bw = validate({"name": "w", "rule": wk_rule, "res": wk_res, "list": {"names": ["T"]}, "slots": 1, "capital": 100000})
         stg_ = model(bw, "T")
         full_ = _S.run(stg_, "T", _TL.TapeSource(daily={"T": daily_}), cal_, unclear=stg_.ex.matcher_unclear)
@@ -580,7 +580,7 @@ def _selftest():
         chk("THE MODEL AT A CLOSE IS THE ENGINE'S RUN AT THAT CLOSE (%s, %s): at %d closes alpha's resting orders are the full run's fills at the next open and its holding the run's position then (%d orders, held at %d closes, %d trades in the run)"
             % (wk_res, wk_rule.split("~")[0], len(range(60, len(daily_) - 1, every)), n_rows, n_held, sum(1 for f in full_.fills if f["side"] == "SELL")),
             not bad_ and n_rows >= 5 and n_held >= 5, str(bad_[:2]))
-    beta = validate({"name": "beta20", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
+    beta = validate({"name": "beta20", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"rule": "beta", "universe": "sp500macro", "top": 20, "window": 252}, "slots": 20, "capital": 100000, "repick": "quarterly"})
     chk("universe: a constant list is itself; a rule list asks the provider as of the date and refuses more names than top", universe(b, "2026-09-24") == ["SPHB"] and universe(beta, "2026-09-24", lambda L, t: ["A", "B"]) == ["A", "B"])
     try:
         universe(beta, "2026-09-24", lambda L, t: ["X"] * 21); chk("too many names refused", False)
@@ -678,10 +678,10 @@ def _selftest():
     v6 = broker_verdict([], {"SPHB": 657}, {"orders": [], "fills": [], "positions": {"SPHB": {"qty": 657, "avg": 152.5267, "mark": None}}}, cash=-206.76)
     chk("no mark at IBKR = no equity now (never a guess)", v6["equity_now"] is None and v6["positions"][0]["state"] == "held")
     chk("without the ledger's cash there is no equity now", "equity_now" in v4 and v4["equity_now"] is None)
-    bc = validate({"name": "c", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
+    bc = validate({"name": "c", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "min": 1.0, "slip": 0.0}})
     chk("a book may carry its cost model", bc.costs == {"per_share": 0.005, "min": 1.0, "slip": 0.0})
     try:
-        validate({"name": "c", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
+        validate({"name": "c", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "costs": {"per_share": 0.005, "fee": 1}}); chk("a cost model with an unknown key is refused", False)
     except ValueError:
         chk("a cost model with an unknown key is refused", True)
     bm = validate(dict(asdict(beta), repick="monthly"))
@@ -696,14 +696,14 @@ def _selftest():
     rz = risk(beta, stA, [Order("A", "BUY", "MOO", None, 50, "resize"), Order("A", "SELL", "MOO", None, 40, "resize")], {"A": 250.0})
     chk("risk lets a resize buy add to a held name and a resize sell take part of it", len(rz) == 2)
     # THE MIRROR (2026-09-29)
-    bp_ = validate({"name": "px", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
+    bp_ = validate({"name": "px", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper"})
     mm = mirror_of(bp_)
     chk("a paper book's mirror: <name>.mirror, mode sim, the same rule / list / slots / capital / repick, IBKR's fixed pricing as its costs when the book names none",
         mm and mm.name == "px.mirror" and mm.mode == "sim" and (mm.rule, mm.list, mm.slots, mm.capital, mm.repick) == (bp_.rule, bp_.list, bp_.slots, bp_.capital, bp_.repick) and mm.costs == MIRROR_COSTS and is_mirror(mm) and not is_mirror(bp_))
-    bc_ = validate({"name": "pc", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
+    bc_ = validate({"name": "pc", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 100000, "mode": "ibkr-paper", "costs": {"per_share": 0.01, "min": 2.0, "slip": 0.02}})
     chk("a book that names costs hands them to its mirror; a sim book has no mirror; with_mirrors puts each mirror right after its book",
-        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
-        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwig:2b~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
+        mirror_of(bc_).costs == {"per_share": 0.01, "min": 2.0, "slip": 0.02} and mirror_of(validate({"name": "s1", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000})) is None
+        and [b.name for b in with_mirrors([bp_, validate({"name": "s1", "rule": "swturnwig:2~xnext_open/next_open", "res": "1D", "list": {"names": ["SPHB"]}, "slots": 1, "capital": 1000}), bc_])] == ["px", "px.mirror", "s1", "pc", "pc.mirror"])
     # THE ROWS IBKR GETS (2026-09-29)
     odF = {"coid": "p_AMAT_20260928_reentry", "ticker": "AMAT", "side": "BUY", "type": "STP", "level": 479.98, "qty": 4, "why": "re-entry", "children": [{"type": "TRAIL", "pct": 0.0158, "floor": None, "why": "trail"}, {"type": "STP", "level": 456.88, "why": "swing-end"}]}
     rwf = ibkr_rows(odF, fill=506.32); rwl = ibkr_rows(odF)

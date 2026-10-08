@@ -527,7 +527,7 @@
       <select id="indExit" style="font-size:11px;display:none" title="HOW IT SELLS - every exit, its own and its stop. Resting: each exit rests at its level. Next open: the candle that reached an exit level is judged at its close and sold at the next open. At the close: judged a minute before the close and sold at the closing auction. A strategy decides at one moment, so the next open and the close cannot be mixed."><option value="">exits: choose</option><option value="resting">exits resting at their levels</option><option value="next_open">exits at the next open</option><option value="at_close">exits at the close, decided a minute before</option></select>
       <select id="indUnclear" style="font-size:11px;display:none" title="THE UNCLEAR MINUTE (part of what the strategy is): a minute bar cannot say whether a resting exit was touched after the buy when both happened inside it. Assumed hit: the stop fired. Assumed missed: it did not. It exists only when the other choices allow such a minute - exits resting AND a resting buy or IBKR's trailing stop (library/execution.py); otherwise the select is greyed and says why."><option value="">unclear minute: choose</option><option value="hit">unclear minute: stop assumed hit</option><option value="missed">unclear minute: stop assumed missed</option><option value="-" disabled hidden></option></select>
       <span id="indDecides" style="font-size:11px;color:#6b7480;display:none"></span>
-      <select id="indUnit" style="font-size:11px;display:none" title="what the period counts. BARS = candles of the current chart (an EMA 500 on weekly candles = 500 WEEKS — the DUK lesson). DAYS = trading sessions, converted to the chart's bar size at draw time (500 days on weekly = 100 bars; the line label shows the conversion) — the same line whatever bar size you view"><option value="b">bars</option><option value="d">days</option></select><span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · spectrum EMA: the MAX period — the server draws every EMA of its ladder up to it (red = fastest, violet = slowest) · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><label id="indWinLbl" style="display:none;align-items:center;gap:3px;font-size:11px;color:#6b7480" title="THE WIGGLE'S WINDOW: checked = the median of the candles' range over the last N candles of the size in use (63 on 15-minute candles = the last 63 fifteen-minute candles), no wiggle - so no swing - before N candles exist; unchecked = the lifetime median"><input type="checkbox" id="indWinOn">window</label><input id="indWin" type="number" min="2" step="1" value="63" style="width:48px;display:none" title="the window: this many candles of the size in use"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indMode" style="font-size:11px;display:none" title="RATIO = the relationship itself (stock ÷ benchmark), parameter-free — its level is arbitrary, its shape and trailing percentile are the content (the gold/silver reading). ROLL % = its N-bar rate of change (the 'roll bars' box), zero = keeping pace."><option value="ratio">ratio</option><option value="roll">roll %</option></select>
+      <select id="indUnit" style="font-size:11px;display:none" title="the swing's turn size: a multiple of the ATR or of the wiggle, or a percent - automatic or a number (an indicator's period has no unit: it is a count of candles of the size set beside it)"></select><span id="indPeriodLbl" style="font-size:11px;color:#6b7480">period</span><input id="indPeriod" type="number" min="1" value="20" title="EMA/SMA/KAMA/RSI/CMF: period in bars · spectrum EMA: the MAX period — the server draws every EMA of its ladder up to it (red = fastest, violet = slowest) · ATR: Wilder smoothing period (14 = the classic, and what the Portfolio pane shows) · VWAP takes no number — each candle's OWN volume-weighted average price (where that bar's business was done; the shelves anchor to the same value)"><label id="indWinLbl" style="display:none;align-items:center;gap:3px;font-size:11px;color:#6b7480" title="THE WIGGLE'S WINDOW: checked = the median of the candles' range over the last N candles of the size in use (63 on 15-minute candles = the last 63 fifteen-minute candles), no wiggle - so no swing - before N candles exist; unchecked = the lifetime median"><input type="checkbox" id="indWinOn">window</label><input id="indWin" type="number" min="2" step="1" value="63" style="width:48px;display:none" title="the window: this many candles of the size in use"><select id="indTol" style="font-size:11px;display:none" title="candle streak: how many OPPOSITE candles may be SKIPPED without resetting the count. 1 = a single red inside a green run is ignored. 0 = strictly consecutive."><option value="1">skip 1</option><option value="0">strict</option><option value="2">skip 2</option></select><select id="indMode" style="font-size:11px;display:none" title="RATIO = the relationship itself (stock ÷ benchmark), parameter-free — its level is arbitrary, its shape and trailing percentile are the content (the gold/silver reading). ROLL % = its N-bar rate of change (the 'roll bars' box), zero = keeping pace."><option value="ratio">ratio</option><option value="roll">roll %</option></select>
       <span id="indSigmaLbl" style="font-size:11px;color:#6b7480;display:none">σ</span><input id="indSigma" type="number" min="0.1" step="0.1" value="2" style="width:40px;display:none" title="BOLLINGER'S WIDTH: the bands sit this many standard deviations of the window's closes above and below their mean; 2 by convention.">
       <span id="indStopLbl" style="font-size:11px;color:#6b7480;display:none">stop</span><select id="indStop" style="display:none" title="THE STOP on a swing reader: none = the rule's own flip exits; trailing = the peak close less a distance; fixed = the entry close less a distance; last swing low = the structure's last confirmed low; time = after N bars. Exit on the close, whichever comes first; having left early, the position waits for the rule's next fresh entry. THE STOP IS LIVE FROM THE FILL: placed from the entry fill and judged on the entry day as far as a daily bar can order it - an entry at the open leaves the whole day after it (the low decides), an entry at a level inside the day is judged by the close (the last print; a low beyond the stop with the close back above it waits for the next day). A same-day stop-out is a one-day trade."><option value="">none</option><option value="trail">trailing</option><option value="fixed">fixed</option><option value="swing">last swing low</option><option value="time">time</option></select>
       <input id="indStopK" type="number" min="0.1" step="0.1" value="2" style="width:44px;display:none" title="the stop's distance: this many of the unit beside it (an empty box takes the default: 2 units, or 5 %). Number then unit, so the stop reads as a sentence - trailing 1 %; the swing's own unit comes before its k because that selector can replace the number (auto).">
@@ -536,7 +536,7 @@
       <span id="indStopBarsLbl" style="font-size:11px;color:#6b7480;display:none">bars</span><input id="indStopBars" type="number" min="1" step="1" value="10" style="width:44px;display:none" title="the time stop: leave after this many bars in the trade">
       <label id="indReenterLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="RE-ENTRY: after a stop-out a resting entry sits at the stop-out price - a buy-stop for a long, a sell-stop for a short - in force from the next bar; the price coming back through it re-enters (at the level, at the open through it); the stop restarts from that fill; the rule's next turn cancels it, and so does the swing turning against the side (re-enter only while the swing's leg is still going up); a position the re-entry opened leaves when its swing is confirmed ended - at the confirmation level, beside its stop (its label says turn). The resting level draws as a dotted stair while it waits."><input type="checkbox" id="indReenter"> re-enter</label>
       <label id="indTrendLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE HIGHER-TURN GATE: an up-turn is taken only when its low sits above the previous swing low; a down-turn (the short side) only when its high sits below the previous swing high - the turn must extend the trend in the swing's own structure. The series' first turn of a kind has no reference and is refused. A refused turn is drawn hollow with a stem to the previous low (or high) it failed to clear."><input type="checkbox" id="indTrend"> higher turn</label>
-      <label id="indLateOnLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE MAX DELAY: a turn is taken only when its confirmation came no more than this many bars (or sessions) after the pivot it confirms; a break only when it came no more than this many after the low of the turn that preceded it (delay from the turn itself) - a late confirmation is likely too late to react on. A refused entry is drawn hollow with a stem to its pivot. Empty = off."><input type="checkbox" id="indLateOn"> max delay</label><input id="indLate" type="number" min="1" step="1" value="2" style="width:44px;display:none" title="the most bars, or sessions, from the turn itself to the entry"><select id="indLateUnit" style="font-size:11px;display:none" title="what the delay counts: BARS = candles of the current chart; DAYS = trading sessions whatever the bar size (a weekly bucket counts as its last session)"><option value="b">bars</option><option value="d">days</option></select>
+      <label id="indLateOnLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE MAX DELAY: a turn is taken only when its confirmation came no more than this many candles after the pivot it confirms; a break only when it came no more than this many after the low of the turn that preceded it (delay from the turn itself) - a late confirmation is likely too late to react on. A refused entry is drawn hollow with a stem to its pivot. Empty = off."><input type="checkbox" id="indLateOn"> max delay</label><input id="indLate" type="number" min="1" step="1" value="2" style="width:44px;display:none" title="the most candles from the turn itself to the entry">
       <label id="indBBLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE OUTSIDE-BAND GATE: an entry is taken only when its fill sits outside the Bollinger band AS KNOWN AT THE PREVIOUS CLOSE - a long above the upper band, a short below the lower. Nothing of the entry bar is used, so the check is placeable on a resting order. A refused entry is drawn hollow with a stem to the band edge it failed to clear and stays ARMED until the reader's next event: an order rests at the band's edge (the dotted stair), moved each bar with the band, and fills when the price reaches it."><input type="checkbox" id="indBB"> outside band</label><input id="indBBN" type="number" min="2" step="1" value="20" style="width:40px;display:none" title="the band's window, in bars"><span id="indBBKLbl" style="font-size:11px;color:#6b7480;display:none">σ</span><input id="indBBK" type="number" min="0.1" step="0.1" value="2" style="width:40px;display:none" title="the band's width in standard deviations">
       <label id="indRngLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="SKIP RANGES (equal waves, one long leg, equal waves - take the middle, not the rest): at an entry, the leg it rides - from the leg's starting spike to the fill, as a percent - is compared with the AMPLITUDE of the waves before it, the largest of the last N legs, up or down alike. Not longer than the margin times that amplitude = the waves are still the same size = the entry is refused. A refused entry stays ARMED until the reader's next event: an order rests where the leg will have outgrown the waves (the dotted resting-entry line) and fills if the price gets there. A refused entry draws hollow with its leg and the waves' size."><input type="checkbox" id="indRng"> skip ranges</label><input id="indRngM" type="number" min="1" step="0.1" value="1.5" style="width:44px;display:none" title="the margin: the leg must be longer than this many times the waves' amplitude"><span id="indRngMLbl" style="font-size:11px;color:#6b7480;display:none">× the last</span><input id="indRngN" type="number" min="1" step="1" value="4" style="width:40px;display:none" title="how many completed legs make the waves it is compared against (the largest of them is the amplitude)"><span id="indRngNLbl" style="font-size:11px;color:#6b7480;display:none">legs</span>
       <label id="indSmLbl" style="font-size:11px;color:#9aa3ad;display:none;align-items:center;gap:3px" title="THE SMALL SWING: the reader consults a second, finer zigzag at its own unit - say 1 x wiggle under a 3 x reader. A big swing confirms weeks late; the small one turns first. Two rules use it, each its own box. The reader brings the small swings chip onto the chart beside the big one."><input type="checkbox" id="indSm"> small swing</label><input id="indSmK" type="number" min="0.1" step="0.1" value="1" style="width:44px;display:none" title="the small swing's size, in the reader's own unit"><span id="indSmULbl" style="font-size:11px;color:#6b7480;display:none"></span>
@@ -1629,7 +1629,7 @@ const _gainHeld = {};                                 // per series: the last fi
 function windowFig(entry, i0, i1, fromOpen) {         // a candle entry (its _args = the series) + the visible bars i0..i1 -> the served {gain, spy, ex}; fromOpen = from the first bar's open (intraday), else its close; null before any landed for the series or when the server said no
   const A = (entry && entry._args) || [];
   if (!A.length || !(i0 <= i1)) { return null; }
-  const e = _gainS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "gain:" + (fromOpen ? "1" : "") + "b", i0, i1), sk = A.slice(0, 6).join("|");
+  const e = _gainS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], (fromOpen ? "gain:1" : "gain"), i0, i1), sk = A.slice(0, 6).join("|");
   if (e.loading) { return _gainHeld[sk] || null; }
   if (e.err) { return null; }
   _gainHeld[sk] = e.fig;
@@ -1649,7 +1649,7 @@ function stripFigs(groups, merge) {                   // {row key -> [[a, b, pct
   _stripHeld = e.rows;
   return e.rows;
 }
-const TAPE_BOXES = [["showConsol", () => "consol:b"], ["showCoil", () => "coil:b"], ["showSetup", () => "setup:b"], ["showAbsorb", () => "absorb:b"], ["showWallSig", () => "wallsig:b"], ["showWallSig2", () => "wallrev:b"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon:b"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
+const TAPE_BOXES = [["showConsol", () => "consol"], ["showCoil", () => "coil"], ["showSetup", () => "setup"], ["showAbsorb", () => "absorb"], ["showWallSig", () => "wallsig"], ["showWallSig2", () => "wallrev"], ["showShelves", () => "shelves:" + (candleNet() ? 1 : 0) + "b"], ["showTrend", () => "ribbon"]];   // the tape row's checkboxes -> server specs (viz/tape.py): every one is window-relative (its window is a fraction of the visible span), so they ride with the windowed request
 // chip -> server spec. The unit is the chip's: `d` (sessions) or `b` (candles at the shown res) — the
 // server honors it (viz/indicators.py); the client never converts periods. `windowed` specs are ONE value
 // over the visible bars (range VWAP): requested with the visible bar range, refetched as the window moves.
@@ -1708,7 +1708,7 @@ async function rulePanelAsk(d) {                     // the rule decides which c
   const key = rulePanelKey(d); if (!key || (_rulePanels[d.id] && _rulePanels[d.id].key === key)) { return; }
   _rulePanels[d.id] = { key, p: null };
   const sr = ruleServer(d, 0, 10);
-  const p = await fetch("/execution?rule=" + encodeURIComponent("rule:" + b64url(JSON.stringify(sr)) + "b") + "&entry=" + (d.exec.entry || "") + "&exit=" + (d.exec.exit || "") + "&res=" + view.res).then(r => r.json()).catch(e => ({ error: String(e) }));
+  const p = await fetch("/execution?rule=" + encodeURIComponent("rule:" + b64url(JSON.stringify(sr))) + "&entry=" + (d.exec.entry || "") + "&exit=" + (d.exec.exit || "") + "&res=" + view.res).then(r => r.json()).catch(e => ({ error: String(e) }));
   if (rulePanelKey(d) !== key) { return; }          // a newer choice is being asked: its answer applies
   _rulePanels[d.id] = { key, p };
   if (!p.error) { d.exec.entry = p.values.entry; d.exec.exit = p.values.exit; if (p.unclear.state !== "choose") { delete d.exec.unclear; } _rulePanels[d.id].key = rulePanelKey(d); }
@@ -1850,37 +1850,38 @@ function indSpec(d, a, b) {                          // a chip's spec: its own, 
   const s = indSpecOwn(d, a, b);
   return s && (d.on || d.sres) ? s + "~s" + (d.on || "") + (d.sres ? "/" + d.sres : "") : s;
 }
+function daysMade(d) { return d.unit === "d" || d.lateUnit === "d"; }   // made with a period counted in days (before 2026-10-08): not converted - its label says to remove it and add it again
 function indSpecOwn(d, a, b) {
-  const u = d.unit === "d" ? "d" : "b";
-  if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g + u; }
-  if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)) + "b"; }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
-  if (d.key === "rvwap" || d.key === "nvwap") { return d.key + ":b"; }
+  if (daysMade(d)) { return null; }
+  if (d.key === "macd") { const [f, s, g] = macdLens(d); return "macd:" + f + "," + s + "," + g; }
+  if (d.key === "hull") { return "hull:" + Math.max(4, Math.round((b - a + 1) / 8)); }   // Hull is window-relative BY DEFINITION (span/8): the parameter follows the visible span; the computation is the server's
+  if (d.key === "rvwap" || d.key === "nvwap") { return d.key; }
   if (d.key === "sweff") {                        // SWING EFFICIENCY reads the swings chip it points at (and, when chosen, a second one for the ground): the same units, turn sizes and view; a missing chip = no request
     const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null;
     if (!src || (d.gnd != null && !gnd)) { return null; }
     const un = c2 => c2.unit === "atr" ? "atr" : c2.unit === "wig" ? "wig" + (c2.win || "") : "";
-    return "sweff" + swBasis(src) + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "") + "b";
+    return "sweff" + swBasis(src) + un(src) + (gnd ? "g" + (un(gnd) || "pct") : "") + ":" + (src.autoK ? 0 : src.period) + "," + (d.back || 2) + (gnd ? "," + (gnd.autoK ? 0 : gnd.period) : "");
   }   // SWING EFFICIENCY reads the swings chip it points at: the same unit, turn size and view; no chip = no request
-  if (d.key === "rule") { const sr = ruleServer(d, a, b), xs = ruleExecSuffix(d); return sr && xs !== null ? "rule:" + b64url(JSON.stringify(sr)) + "b" + xs + costSuffix(d) : null; }
-  if (d.key === "wiggle") { return "wiggle:b"; }   // the lifetime median day's range: no parameter, no window
+  if (d.key === "rule") { const sr = ruleServer(d, a, b), xs = ruleExecSuffix(d); return sr && xs !== null ? "rule:" + b64url(JSON.stringify(sr)) + xs + costSuffix(d) : null; }
+  if (d.key === "wiggle") { return "wiggle"; }   // the lifetime median day's range: no parameter, no window
   if (d.key === "ratio") {
-    const side = v => { if (v === "price") { return "close:b"; } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };
+    const side = v => { if (v === "price") { return "close"; } const x = activeInds.find(y => y.id === v); return (x && RATIO_OK.includes(x.key)) ? indSpec(x, a, b) : null; };
     const A = side(d.a), B = side(d.b);
     return (A && B) ? A + "~/~" + B : null;
   }
-  if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2) + u; }   // Bollinger bands: the window, then the width in sigmas
-  if (d.key === "cmffine") { return "cmffine:" + d.period + "b"; }   // the 1-minute attribution is per candle by construction; the window is N candles
+  if (d.key === "boll") { return "boll:" + d.period + "," + (d.sigma || 2); }   // Bollinger bands: the window, then the width in sigmas
+  if (d.key === "cmffine") { return "cmffine:" + d.period; }   // the 1-minute attribution is per candle by construction; the window is N candles
   if ((d.key === "swings" || d.key === "swbreak" || d.key === "swturn") && (!d.input || (d.key !== "swings" && !d.exec))) { return null; }   // made before the swings input and the execution: nothing to ask for (the chip's label says so)
-  if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.bb ? "," + d.bb.n + "," + d.bb.k : "") + (d.rng ? "," + d.rng.m + "," + d.rng.n : "") + (d.small ? "," + d.small.k : "") + "b" + execSuffix(d) + costSuffix(d); }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
-  if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0) + "b"; }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
-  if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0) + "b"; }   // return from the previous close in gapless painting, else from the open
-  if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0) + (d.unit === "d" ? "d" : "b"); }   // ratio (0) or rolling n-BAR %: bars of this view by default (the labels say bars; the ratio's level is the same either way — it telescopes); DAYS as the option = the daily relationship landed on the candles
-  if (IND_COMPOSITE.has(d.key)) { return d.key + ":" + (d.unit === "d" ? "d" : "b"); }
+  if (d.key === "swings" || d.key === "swbreak" || d.key === "swturn") { return swSpecName(d) + ":" + d.period + (d.stop && d.stop.kind === "time" ? "," + d.stop.bars : (d.stop && (d.stop.kind === "trail" || d.stop.kind === "fixed")) ? "," + d.stop.k : "") + (d.late ? "," + d.late : "") + (d.bb ? "," + d.bb.n + "," + d.bb.k : "") + (d.rng ? "," + d.rng.m + "," + d.rng.n : "") + (d.small ? "," + d.small.k : "") + execSuffix(d) + costSuffix(d); }   // the threshold's own unit: k×trailing ATR (the `atr` twin) or a fixed %
+  if (d.key === "streak") { return "streak:" + d.period + "," + (d.tol == null ? 1 : d.tol) + "," + (candleNet() ? 1 : 0); }   // the candle-colour rule the chart paints with (net for hollow/gapless) rides in the spec
+  if (d.key === "impact") { return "impact:" + ($("viewMode").value === "gapless" ? 1 : 0); }   // return from the previous close in gapless painting, else from the open
+  if (IND_RESID.has(d.key)) { return d.key + ":" + (d.mode === "roll" ? residRollN(d) : 0); }   // ratio (0) or rolling n-BAR %: bars of this view by default (the labels say bars; the ratio's level is the same either way — it telescopes); DAYS as the option = the daily relationship landed on the candles
+  if (IND_COMPOSITE.has(d.key)) { return d.key; }
   if (d.key === "deriv") {                          // a derivative CHAIN: the source chip's spec + "~d" (the server differences it); price = close:b
     const src = d.src === "price" ? null : activeInds.find(x => x.id === d.src);
-    return (src ? indSpec(src, a, b) : "close:b") + "~d";
+    return (src ? indSpec(src, a, b) : "close") + "~d";
   }
-  return d.key + ":" + d.period + u;
+  return d.key + ":" + d.period;
 }
 const RSPEC_HS = [5, 10, 21, 42, 63, 126, 252];      // the spectrum's horizons: a week to a year, log-spaced, in bars of THIS view
 function indRequests(a, b) {                          // the visible chips the server computes, with their specs (stable order -> a stable store key)
@@ -1888,20 +1889,21 @@ function indRequests(a, b) {                          // the visible chips the s
   for (const d of activeInds) {
     if (d.hide || !IND_SERVER[d.key]) { continue; }
     if (d.key === "rspec") {                          // the SPECTRUM = the rolling residual at every horizon at once: seven specs from one chip, one heat pane
-      const bench = d.bench || "rsec", u = d.unit === "d" ? "d" : "b";   // horizons are BARS OF THIS VIEW by design (5b..252b: a week to a year on daily, 5 weeks..5 years on weekly) — bar-for-bar at the shown resolution unless the chip says days
-      for (const h of RSPEC_HS) { out.push({ d, spec: bench + ":" + h + u, kind: "heat", windowed: false, h, u }); }
+      if (daysMade(d)) { continue; }
+      const bench = d.bench || "rsec";   // horizons are BARS OF THIS VIEW by design (5b..252b: a week to a year on daily, 5 weeks..5 years on weekly) — bar-for-bar at the shown resolution unless the chip says days
+      for (const h of RSPEC_HS) { out.push({ d, spec: bench + ":" + h, kind: "heat", windowed: false, h }); }
       continue;
     }
-    if ((d.key === "sweff" || d.key === "ratio" || d.key === "rule" || d.key === "swings" || d.key === "swbreak" || d.key === "swturn") && !indSpec(d, a, b)) { continue; }   // its swings chip was removed: nothing to ask for (the chip's label says so)
+    if (!indSpec(d, a, b)) { continue; }   // its swings chip was removed: nothing to ask for (the chip's label says so)
     out.push({ d, spec: indSpec(d, a, b), kind: IND_SERVER[d.key], windowed: IND_WINDOWED.has(d.key) });
   }
   for (const [box, specOf] of TAPE_BOXES) { if ($(box).checked) { out.push({ d: null, spec: specOf(), kind: "tape", windowed: true }); } }
   const dl = $("volDollar").checked ? 1 : 0;         // the volume pane's derivations, server-computed on the pane's own unit (shares or dollars): effort = v vs the prior-20 median, rarity = percentile among the prior 250; the off-exchange split (daily family: the minute months for the visible days, cold ones report progress) rides as its OWN windowed request so the candles and chips never wait for it
-  out.push({ d: null, spec: "effort:20," + dl + "b", kind: "vol", windowed: false });
-  out.push({ d: null, spec: "effpct:250," + dl + "b", kind: "vol", windowed: false });
-  if (!isIntraday() && $("volOffex").checked) { out.push({ d: null, spec: "offex:20b", kind: "flow", windowed: true }); }
-  if ($("showEarn").checked) { out.push({ d: null, spec: "earn:b", kind: "events", windowed: false }); }    // earnings markers + EPS bars, landed on these candles by the server (viz/events.py)
-  if ($("showMacro").checked) { out.push({ d: null, spec: "macro:b", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
+  out.push({ d: null, spec: "effort:20," + dl, kind: "vol", windowed: false });
+  out.push({ d: null, spec: "effpct:250," + dl, kind: "vol", windowed: false });
+  if (!isIntraday() && $("volOffex").checked) { out.push({ d: null, spec: "offex:20", kind: "flow", windowed: true }); }
+  if ($("showEarn").checked) { out.push({ d: null, spec: "earn", kind: "events", windowed: false }); }    // earnings markers + EPS bars, landed on these candles by the server (viz/events.py)
+  if ($("showMacro").checked) { out.push({ d: null, spec: "macro", kind: "events", windowed: false }); }  // FOMC / CPI / jobs / OpEx / witching / month-end / Russell lines
   return out;
 }
 let _stripMerge = true;
@@ -1941,7 +1943,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
   if (st3) {
     if (st3.loading) { vol.offexNote = "loading"; vol.offexProg = st3.prog || null; }
     else if (st3.err) { vol.offexNote = "err"; }
-    else if (st3.cols) { vol.offexFrac = st3.cols["offex:20b:frac"] || null; vol.offexHot = st3.cols["offex:20b:hot"] || null; }
+    else if (st3.cols) { vol.offexFrac = st3.cols["offex:20:frac"] || null; vol.offexHot = st3.cols["offex:20:hot"] || null; }
   }
   reqs = reqs.filter(r => r.kind !== "vol");
   const lines = [], panes = [], markers = [], vlines = [], trades = [], shades = [], rays = [], shelves = [], ribbon = [], earn = [], earnBars = [], macro = [], bands = [];
@@ -1979,7 +1981,7 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
         const pane = { d, opts: { heat: { name: bn + " spectrum — rolling ± vs benchmark by horizon (bars) · green = leading", rows: [] } } };
         heat.set(d.id, pane); panes.push(pane);
       }
-      heat.get(d.id).opts.heat.rows.push({ label: r.h + r.u, arr: C[r.spec] || [] });   // "5b" = 5 candles of this view; "5d" = 5 sessions
+      heat.get(d.id).opts.heat.rows.push({ label: String(r.h), arr: C[r.spec] || [] });   // 5 = 5 candles of this view
       continue;
     }
     if (d.key === "rule") {                           // THE STRATEGY CHIP draws as a swing chip does: a mark at every fill, a box per trade, its own strip row and sum - all from the server (library/rules.py)
@@ -2203,7 +2205,7 @@ function dailyFamilyCandles(tk, res, sb, own) {    // the daily-family entry to 
 }
 // several server requests — the bars, every indicator chip, the volume profile, the own-moves lens — and only
 // the bars had a loading state, so a pending chip updated the chart silently seconds later (measured: changing
-// the period with the off-exchange chip on left `ind:NVDA|1W|...|offex:20b` in flight ~9s with nothing on
+// the period with the off-exchange chip on left `ind:NVDA|1W|...|offex:20` in flight ~9s with nothing on
 // screen). This is store-generic on purpose: every lazyStore entry is addressed by the series it belongs to
 // (ticker|res|...), so a NEW dependency added later is covered without being remembered here. The last frame
 // stays up (no flicker); the bar is the cue, and it carries the server's real counts wherever the compute
@@ -2813,11 +2815,11 @@ function swUnitTxt(u) { return u === "atr" ? "\u00d7ATR" : u === "wig" ? "\u00d7
 function swStopLbl(d) {
   const st = d.stop; if (!st) { return ""; }
   const wTxt = st.unit === "wig" && st.win ? "(" + st.win + ")" : "";
-  return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) + wTxt : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) + wTxt : st.kind === "swing" ? "last swing low" : "time " + st.bars + "b") + (d.reenter ? " \u2192 re-enter" : "");
+  return " \u00b7 " + (st.kind === "trail" ? "trailing " + st.k + swUnitTxt(st.unit) + wTxt : st.kind === "fixed" ? "fixed " + st.k + swUnitTxt(st.unit) + wTxt : st.kind === "swing" ? "last swing low" : "time " + st.bars + " candles") + (d.reenter ? " \u2192 re-enter" : "");
 }
 function swSideLbl(d) { return d.side === "both" ? " \u00b7 bidirectional" : d.side === "short" ? " \u00b7 short" : ""; }
 function swBasis(d) { return d && (d.input === "cl" || d.input === "vw") ? d.input : ""; }
-function swSpecName(d) { return d.key + (d.side || "") + swBasis(d) + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" + (d.win || "") : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit + (d.stop.unit === "wig" && d.stop.win ? d.stop.win : "") : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? (d.lateUnit === "d" ? "lateday" : "late") : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : "") + (d.sit ? "sit" : "") + (d.memo ? "memo" : ""); }
+function swSpecName(d) { return d.key + (d.side || "") + swBasis(d) + (d.unit === "atr" ? "atr" : d.unit === "wig" ? "wig" + (d.win || "") : "") + (d.stop ? d.stop.kind + ((d.stop.kind === "trail" || d.stop.kind === "fixed") ? d.stop.unit + (d.stop.unit === "wig" && d.stop.win ? d.stop.win : "") : "") + (d.reenter && d.stop.kind !== "time" ? "re" : "") : "") + (d.trend ? "trend" : "") + (d.late ? "late" : "") + (d.bb ? "bb" : "") + (d.rng ? "rng" : "") + (d.small && d.small.e ? "sme" : "") + (d.small && d.small.r ? "smr" : "") + (d.alb ? "alb" : "") + (d.sit ? "sit" : "") + (d.memo ? "memo" : ""); }
 function swTrendLbl(d) { return d.trend ? (d.side === "short" ? " \u00b7 lower high" : d.side === "both" ? " \u00b7 higher low, lower high" : " \u00b7 higher low") : ""; }
 function swMemoLbl(d) { return d.memo ? " \u00b7 memo after a loss" : ""; }
 function swSitLbl(d) { return d.sit ? " \u00b7 sits out after a loss" : ""; }
@@ -2825,11 +2827,11 @@ function swAlbLbl(d) { return d.alb ? " \u00b7 after a loss, only a break" : "";
 function swSmallLbl(d) { return d.small ? " \u00b7 small swing " + d.small.k + swUnitTxt(d.unit) + " " + [d.small.e ? "times the entry" : "", d.small.r ? "guards the re-entry" : ""].filter(Boolean).join(", ") : ""; }
 function swRngLbl(d) { return d.rng ? " \u00b7 skip ranges " + d.rng.m + "\u00d7 the last " + d.rng.n + " legs" : ""; }
 function swBBLbl(d) { return d.bb ? " \u00b7 outside Bollinger " + d.bb.n + "\u00b7" + d.bb.k + "\u03c3" : ""; }
-function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + (d.lateUnit === "d" ? " days" : " bars") : ""; }
+function swLateLbl(d) { return d.late ? " \u00b7 delay \u2264 " + d.late + " candles" : ""; }
 function swThrLbl(d) { return (d.autoK ? "auto" : d.period) + (d.unit === "atr" ? "\u00d7ATR" : d.unit === "wig" ? "\u00d7wiggle" + (d.win ? "(" + d.win + ")" : "") : "%"); }
 const SRES_WORDS = { "1D": "daily", "1W": "weekly", "1M": "monthly", "4h": "4 hours", "2h": "2 hours", "1h": "1 hour", "15m": "15 minutes", "5m": "5 minutes", "1m": "1 minute" };
 function indLabel(d) {                            // chip + pane label: its own, and where it lives when that is another source
-  const s = indLabelOwn(d);
+  const s = indLabelOwn(d) + (daysMade(d) ? " \u00b7 not drawn: made with a period in days - an indicator is fed a count of candles now: remove it and add it again" : "");
   return (d.on || d.sres) ? s + (d.on ? " \u00b7 " + tickerOf(d.on) : "") + (d.sres ? " \u00b7 " + SRES_WORDS[d.sres] : "") : s;
 }
 function indLabelOwn(d) {
@@ -2858,16 +2860,16 @@ function indLabelOwn(d) {
   if (d.key === "swturn") { return "swing turn " + swThrLbl(d) + swInputLbl(d) + swStaleLbl(d) + swSideLbl(d) + swStopLbl(d) + swExecLbl(d) + costLbl(d) + swTrendLbl(d) + swLateLbl(d) + swBBLbl(d) + swRngLbl(d) + swSmallLbl(d) + swAlbLbl(d) + swSitLbl(d) + swMemoLbl(d); }
   if (d.key === "sweff") { const src = activeInds.find(x => x.id === d.src && x.key === "swings"), gnd = d.gnd != null ? activeInds.find(x => x.id === d.gnd && x.key === "swings") : null; return "swing efficiency of " + (src ? indLabel(src) : "(removed)") + (d.gnd != null ? " \u00b7 ground " + (gnd ? indLabel(gnd) : "(removed)") : "") + " \u00b7 " + (d.back || 2) + " back" + (d.abs ? " \u00b7 absolute" : ""); }
   if (d.key === "rule") { return "strategy \u00b7 " + ruleText(d) + (ruleOld(d) ? "" : !d.exec ? " \u00b7 made before chips stated their entry and exits - remove it and add it again" : d.exec.entry && d.exec.exit ? " \u00b7 " + EXEC_WORDS.entry[d.exec.entry] + " \u00b7 " + EXEC_WORDS.exit[d.exec.exit] + (d.exec.unclear ? " \u00b7 " + EXEC_WORDS.unclear[d.exec.unclear] : "") : " \u00b7 choose its entry and exits"); }
-  if (d.key === "rangepct") { return "range % " + d.period + (d.unit === "d" ? "d" : ""); }
-  if (d.key === "dvol") { return "$ volume " + d.period + (d.unit === "d" ? "d" : ""); }
-  if (d.key === "beta") { return "beta " + d.period + (d.unit === "d" ? "d" : ""); }
+  if (d.key === "rangepct") { return "range % " + d.period; }
+  if (d.key === "dvol") { return "$ volume " + d.period; }
+  if (d.key === "beta") { return "beta " + d.period; }
   if (d.key === "wiggle") { return "wiggle (lifetime)"; }
   if (d.key === "ratio") { const nm = v => { if (v === "price") { return "price"; } const x = activeInds.find(y => y.id === v); return x ? indLabel(x) : "(removed)"; }; return nm(d.a) + " \u00f7 " + nm(d.b); }
-  if (d.key === "chop") { return "choppiness " + d.period + (d.unit === "d" ? "d" : ""); }
-  if (d.key === "boll") { return "Bollinger " + d.period + (d.unit === "d" ? "d" : "") + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
-  if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period + (d.unit === "d" ? "d" : ""); }   // ≤ says the param is the ladder's MAX, not a length
-  if (d.key === "align") { return "alignment \u2264" + d.period + (d.unit === "d" ? "d" : ""); }
-  return d.key.toUpperCase() + " " + d.period + (d.unit === "d" ? "d" : "");   // "EMA 500d" = trading days, converted per bar size (the pane label shows the resolved bar count)
+  if (d.key === "chop") { return "choppiness " + d.period; }
+  if (d.key === "boll") { return "Bollinger " + d.period + " \u00b7 " + (d.sigma || 2) + "\u03c3"; }   // the window, then the width in sigmas
+  if (d.key === "spectrum") { return "spectrum EMA \u2264" + d.period; }   // ≤ says the param is the ladder's MAX, not a length
+  if (d.key === "align") { return "alignment \u2264" + d.period; }
+  return d.key.toUpperCase() + " " + d.period;   // "EMA 500" = 500 candles of the size it is computed on
 }
 function srcLabel(src) {
   if (src === "price") { return "price"; }
@@ -3291,7 +3293,7 @@ function drawSectorPanes(a, b) {
                : useCurves ? { lines: [], curves: { o: src.o, h: src.h, l: src.l, c: src.c } }
                            : { lines: [{ name: r.tk, arr: vm === "vwap" ? src.vw : src.c, color: "#cfd6de", w: 1.2 }] };
     let macroB = null;
-    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro:b"); macroB = (me.events && me.events["macro:b"]) ? me.events["macro:b"].macro : null; }
+    if (macroOn && r.st && r.st._args) { const A = r.st._args, me = _indS.ensure(A[0], A[1], A[2], A[3], A[4], A[5], "macro"); macroB = (me.events && me.events["macro"]) ? me.events["macro"].macro : null; }
     opts.xlabels = src.xlabels; opts.macro = macroB; opts.pinSpan = pinSpan; opts.onBarClick = pinCb;
     plotPane(psvg, src.a, src.b, opts);
     if (src.v) {
@@ -3594,9 +3596,7 @@ $("indAdd").addEventListener("click", async () => {
   else if (key === "secavg" || key === "subavg" || key === "impact" || key === "hull" || key === "rvwap" || key === "nvwap") { /* sector/subsector avg, impact, window-relative Hull + range/net VWAP take no parameters */ }
   else if (key === "swings" || key === "swbreak" || key === "swturn") { d.input = $("indInput").value; const v = +$("indPeriod").value, us = swUnitSel(); d.period = v > 0 ? Math.round(v * 100) / 100 : (us.unit === "pct" ? 3 : 2); if (us.auto) { d.autoK = true; d.period = 0; } }   // AUTO K: k = 0 on a unit = the rung in force is chosen from the past   // a THRESHOLD, not a period: any positive number, decimals kept (k = 1 or 1.5 x ATR is the point), the server's own default when the box is empty (k = 1 became 2 under the period floor below)
   else { d.period = Math.max(2, +$("indPeriod").value || 20); }   // the period-based indicators degenerate below 2
-  if (["ema", "spectrum", "align", "sma", "boll", "kama", "vwema", "rsi", "atr", "adx", "chop", "rangepct", "dvol", "beta", "macd"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }
   if (key === "boll") { const sg = +$("indSigma").value; d.sigma = sg > 0 ? Math.round(sg * 100) / 100 : 2; }   // Bollinger's width in sigmas
-  if (["rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(key) && $("indUnit").value === "d") { d.unit = "d"; }   // the residual family: bars of the view by default (roll n BARS, the spectrum's 5b..252b); days = the daily relationship landed on the candles   // period counts trading SESSIONS: the server computes the indicator on the session series and lands it on whatever candles are shown (a 200d EMA on 5m bars is the real 200-session EMA as of that minute) — the unit is honored server-side, never converted here
   if ((key === "swings" || key === "swbreak" || key === "swturn") && (swUnitSel().unit === "atr" || swUnitSel().unit === "wig")) { d.unit = swUnitSel().unit; }
   if ((key === "swings" || key === "swbreak" || key === "swturn") && d.unit === "wig" && !swUnitSel().auto && $("indWinOn").checked) { d.win = Math.max(2, Math.round(+$("indWin").value || 63)); }
   if (key === "streak") { d.tol = +$("indTol").value; }
@@ -3625,7 +3625,7 @@ $("indAdd").addEventListener("click", async () => {
     if ($("indRng").checked) { const rm = +$("indRngM").value, rn = Math.round(+$("indRngN").value); d.rng = { m: rm >= 1 ? Math.round(rm * 100) / 100 : 1.5, n: rn >= 1 ? rn : 4 }; }   // SKIP RANGES: the leg against the waves before it
     if ($("indBB").checked) { const bn = Math.round(+$("indBBN").value), bk = +$("indBBK").value; d.bb = { n: bn >= 2 ? bn : 20, k: bk > 0 ? Math.round(bk * 100) / 100 : 2 }; }   // THE OUTSIDE-BAND GATE: the fill outside the Bollinger band known at the previous close
     const lt = Math.round(+$("indLate").value);
-    if ($("indLateOn").checked) { d.late = lt > 0 ? lt : 2; d.lateUnit = $("indLateUnit").value === "d" ? "d" : "b"; }
+    if ($("indLateOn").checked) { d.late = lt > 0 ? lt : 2; }
     if (st === "trail" || st === "fixed") { const kv = +$("indStopK").value, su = $("indStopUnit").value; d.stop = { kind: st, unit: su, k: kv > 0 ? Math.round(kv * 100) / 100 : (su === "pct" ? 5 : 2) }; if (su === "wig" && $("indStopWinOn").checked) { d.stop.win = Math.max(2, Math.round(+$("indStopWin").value || 63)); } }   // the stop's own window
     else if (st === "swing") { d.stop = { kind: "swing" }; }
     else if (st === "time") { d.stop = { kind: "time", bars: Math.max(1, Math.round(+$("indStopBars").value || 10)) }; }
@@ -3728,7 +3728,7 @@ function swingStopCtl() {
   $("indRngM").style.display = $("indRngMLbl").style.display = $("indRngN").style.display = $("indRngNLbl").style.display = (reader && $("indRng").checked) ? "" : "none";
   $("indBBLbl").style.display = reader ? "flex" : "none";
   $("indBBN").style.display = $("indBBKLbl").style.display = $("indBBK").style.display = (reader && $("indBB").checked) ? "" : "none";
-  $("indLateOnLbl").style.display = reader ? "flex" : "none"; $("indLate").style.display = $("indLateUnit").style.display = (reader && $("indLateOn").checked) ? "" : "none"; if ($("indLateOn").checked && !(+$("indLate").value > 0)) { $("indLate").value = 2; }
+  $("indLateOnLbl").style.display = reader ? "flex" : "none"; $("indLate").style.display = (reader && $("indLateOn").checked) ? "" : "none"; if ($("indLateOn").checked && !(+$("indLate").value > 0)) { $("indLate").value = 2; }
   const dist = st === "trail" || st === "fixed";
   $("indStopUnit").style.display = $("indStopK").style.display = dist ? "" : "none";
   $("indStopBarsLbl").style.display = $("indStopBars").style.display = st === "time" ? "" : "none";
@@ -3758,7 +3758,6 @@ function syncAddRow() {
   if (swType) { $("indUnit").innerHTML = '<option value="atr">\u00d7ATR</option><option value="wig">\u00d7wiggle</option><option value="pct">%</option><option value="autoatr">auto \u00d7ATR</option><option value="autowig">auto \u00d7wiggle</option>'; }
   $("indPeriod").min = swType ? "0.1" : "1"; $("indPeriod").step = swType ? "0.1" : "1";   // a threshold takes decimals and goes below 1; a period is whole bars
   if (swType) { swingParamLbl(); }
-  else { $("indUnit").innerHTML = '<option value="b">bars</option><option value="d">days</option>'; }   // the MA unit pair restored (the select is SHARED, repopulated per type like indPreset)
   $("indSigmaLbl").style.display = $("indSigma").style.display = v === "boll" ? "" : "none";
   if (v === "rangepct") { $("indPeriod").value = 21; }   // a month of sessions: the window the measured ratio used
   if (v === "dvol") { $("indPeriod").value = 21; }   // the same month, so the two ratios read side by side
@@ -3766,7 +3765,7 @@ function syncAddRow() {
   if (v === "chop") { $("indPeriod").value = 14; }   // the choppiness index opens at its own usual 14
   if (v === "adx") { $("indPeriod").value = 14; }   // the ADX opens at Wilder's own 14
   if (v === "boll") { $("indPeriod").value = 20; }
-  $("indUnit").style.display = (["ema", "spectrum", "align", "sma", "boll", "kama", "vwema", "rsi", "atr", "adx", "chop", "rangepct", "dvol", "beta", "macd", "rspy", "rbeta", "rsec", "rsub", "secavg", "subavg", "secspy", "subsec", "rspec"].includes(v) || swType) ? "" : "none";   // bars/days unit for every server-computed indicator; xATR/% for swings
+  $("indUnit").style.display = swType ? "" : "none";
   swingStopCtl(); costsCtl(); execCtl(); winCtl();
   $("indTol").style.display = v === "streak" ? "" : "none";   // the skip-tolerance knob belongs to the candle streak alone
   $("indMode").style.display = vsK ? "" : "none";   // ratio-vs-roll mode belongs to the vs family alone
@@ -4353,7 +4352,7 @@ $("chartLog").addEventListener("change", render);
 // --- persist & restore the last view (localStorage) ---
 const VIEWKEY = "orchard.viz.view";
 const VIEW_IDS = ["cmFreeze", "cmFreezeAt", "mapFreeze", "mapFreezeAt", "cmMacro", "tileWindow", "step", "mapUniverse", "sizeMetric", "colorMetric", "colorOffset", "mapGroup", "cmWindow", "cluOrder", "measureAs", "mapUnheld", "clusterTile", "mapPredict", "cmPredict", "cmPeriod", "cmColorWin", "cmSlider", "cmStep", "cmUniverse", "cmLayout", "cmNode", "tileCrowdWin", "colCrowdWin", "egoWin", "rankN", "syncWin", "sizeLog", "markBands", "colorZero", "showPrice", "strategy", "stratWindow", "fixPeriod", "chartLog", "bktStart", "bktEnd", "slider", "showNdq", "showSpy", "volDollar", "volOffex", "viewMode", "ownMode", "groupAvg", "showEarn", "showMacro", "showConsol", "showCoil", "showSetup", "showAbsorb", "showWallSig", "showWallSig2", "showShelves", "showTrend", "ethMode", "showVP", "vpSrc", "vpBars", "stockInterval", "stepAmt", "momN", "momVol", "rankMetric", "rankWindow", "rankDir", "rankUniv", "evUniv",
-  "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indLateUnit", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
+  "indType", "indInput", "indWinOn", "indWin", "indStopWinOn", "indStopWin", "indEntry", "indExit", "indUnclear", "indStopForm", "indCosts", "indCostPS", "indCostMin", "indCostSh", "indCostSlip", "indUnit", "indPeriod", "indStop", "indStopUnit", "indStopK", "indStopBars", "indSigma", "indSide", "indTrend", "indLateOn", "indLate", "indBB", "indBBN", "indBBK", "indRng", "indRngM", "indRngN", "indSm", "indSmK", "indSmE", "indSmR", "indAlb", "indSit", "indMemo", "indReenter", "indTol", "indMode", "rankSlider"];
 let _viewStamp = 0;                                // the newest saved-view timestamp THIS tab has seen (loaded or written) — the stale-tab guard's memory
 function saveView() {
   // STALE-TAB GUARD (2026-08-27, for the launch.bat-restart workflow): every restart opens a NEW

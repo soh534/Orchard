@@ -47,7 +47,7 @@ def names_of(spec, t, members_of=None, bars_of=None, bench=None):
         bars = bars_of(tk, t)
         if len(bars) < window + 8 or bars[-1].get("date") != t:
             continue
-        beta = I._run("beta:%db" % window, [dict(b, bench_c=spyc.get(b["date"])) for b in bars])
+        beta = I._run("beta:%d" % window, [dict(b, bench_c=spyc.get(b["date"])) for b in bars])
         if beta[-1] is None:
             continue
         scored.append((beta[-1], tk))

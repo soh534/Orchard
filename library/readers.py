@@ -14,7 +14,7 @@ ENTRIES = ("swbreak", "swturn")                    # the readers of the swings
 SIDES = ("", "both", "short")
 STOP_KINDS = ("trail", "fixed", "swing", "time")
 STOP_UNITS = ("atr", "wig", "pct")
-GRAMMAR = "sw(break|turn)[both|short][cl|vw][atr|wig[N]][swing|time|(trail|fixed)(atr|wig[N]|pct)][re][trend][late|lateday][bb][rng][sme][smr][alb][sit][memo]"
+GRAMMAR = "sw(break|turn)[both|short][cl|vw][atr|wig[N]][swing|time|(trail|fixed)(atr|wig[N]|pct)][re][trend][late][bb][rng][sme][smr][alb][sit][memo]"
 
 
 def parse(name):
@@ -46,7 +46,7 @@ def parse(name):
     if e == "swturn" and rest.startswith("trend"):
         trend, rest = True, rest[5:]
     late = ""
-    for tk in ("lateday", "late"):
+    for tk in ("late",):
         if rest.startswith(tk):
             late, rest = tk, rest[len(tk):]
             break
@@ -192,9 +192,9 @@ def _selftest():
         and not in_family("swbreaktrail") and not in_family("swturnwigtrail")
         and parse("swturnatrswing") == dict(base, sunit="atr", stop="swing") and _sw.parse("swingswig")["entry"] == "swings"
         and parse("swturnbothwigtrailatr")["side"] == "both" and parse("swbreakshort") == dict(base, entry="swbreak", side="short"))
-    chk("the options parse in their order and only where they belong: the max delay in bars or sessions, the band, ranges, the small swing, after a loss, sitting out, the memo on the turn only",
-        parse("swbreakshortlateday") == dict(base, entry="swbreak", side="short", late="lateday") and parse("swturnwiglateday") == dict(base, sunit="wig", late="lateday")
-        and parse("swturnwigtrailwigretrendlateday")["trend"] is True and parse("swbreakbb")["bb"] is True and parse("swturnwigtrailwigrebbrng")["rng"] is True
+    chk("the options parse in their order and only where they belong: the max delay (a count of candles - no unit), the band, ranges, the small swing, after a loss, sitting out, the memo on the turn only",
+        parse("swbreakshortlate") == dict(base, entry="swbreak", side="short", late="late") and parse("swturnwiglate") == dict(base, sunit="wig", late="late")
+        and not in_family("swturnwiglateday") and parse("swturnwigtrailwigretrendlate")["trend"] is True and parse("swbreakbb")["bb"] is True and parse("swturnwigtrailwigrebbrng")["rng"] is True
         and parse("swturnwigtrailwigresmesmr")["sme"] is True and parse("swturnwigtrailwigresmesmr")["smr"] is True and parse("swbreakwigtrailwigresmesmralb")["alb"] is True
         and parse("swturnwigtrailwigrealbsit")["sit"] is True and parse("swturnwigtrailwigrememo")["memo"] is True
         and not in_family("swbreakmemo") and not in_family("swingsmemo") and not in_family("swingsbb") and not in_family("swbreaklateroom")

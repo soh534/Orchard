@@ -41,17 +41,13 @@ def target(v, side):
 
 
 def _machine_spec(spec, res):
-    """The base spec the machine reads and the number of differences: a session-unit chip on daily candles is its candle-unit self."""
+    """The base spec the machine reads and the number of differences."""
     base, nd = I.split_deriv(spec)
-    name, ps, unit = I.parse_spec(base)
+    name, ps = I.parse_spec(base)
     if name in I.WINDOWED:
         raise ValueError("%r belongs to the window drawn - it has no value one candle at a time" % base)
     if name in I.NEEDS_FLOW:
         raise ValueError("%r reads the minutes' buy and sell split - not written for the engine yet" % base)
-    if unit == "d":
-        if res != "1D":
-            raise ValueError("%r counts sessions - on %s candles it is not written for the engine yet" % (base, res))
-        base = base[:-1] + "b"
     return base, nd
 
 
@@ -149,25 +145,24 @@ def _selftest():
     src = TL.TapeSource(daily={"T": tape})
     NO = E.Execution("next_open", "next_open")
     # the derivative of the close: the change since the last close; long while it rises, out when it falls - at the next open
-    r = run_hold("T", "close:b~d", "close:b~d", "long", src, cal, execution=NO)
+    r = run_hold("T", "close~d", "close~d", "long", src, cal, execution=NO)
     got = [(f["session"], f["side"], f["price"], f["why"]) for f in r.fills]
     want = [(days[2], "BUY", 103.5, "entry"), (days[4], "SELL", 100.5, "signal"), (days[8], "BUY", 102.5, "entry"), (days[11], "SELL", 99.5, "signal")]
     chk("long while the close rises (its derivative above zero): in at the open after the first rise (day 1 -> day 2's open 103.5), out at the open after the first fall (day 3 -> day 4's 100.5); again from day 7's rise to day 10's fall",
         got == want, str(got))
-    r2 = run_hold("T", "close:b~d", "close:b~d", "both", src, cal, execution=NO)
+    r2 = run_hold("T", "close~d", "close~d", "both", src, cal, execution=NO)
     got2 = [(f["session"], f["side"], f["why"]) for f in r2.fills]
     chk("both sides: at the fall the long leaves and the short opens at the same open, two orders, the exit first; at the rise the reverse",
         got2[:4] == [(days[2], "BUY", "entry"), (days[4], "SELL", "signal"), (days[4], "SELL", "entry"), (days[8], "BUY", "signal")] and abs(r2.book.pos) <= 1, str(got2))
     mins = {("T", b["date"]): [{"t": cal.open(b["date"]), "o": b["o"], "h": b["o"], "l": b["o"], "c": b["o"]},
                                {"t": cal.open(b["date"]) + 378, "o": b["c"], "h": b["c"], "l": b["c"], "c": b["c"]}] for b in tape}   # the open's minute and the 15:48 minute, at the close's price
-    r3 = run_hold("T", "close:b~d", "close:b~d", "long", TL.TapeSource(daily={"T": tape}, minutes=mins), cal, execution=E.Execution("at_close", "at_close"))
+    r3 = run_hold("T", "close~d", "close~d", "long", TL.TapeSource(daily={"T": tape}, minutes=mins), cal, execution=E.Execution("at_close", "at_close"))
     got3 = [(f["session"], f["side"], f["price"]) for f in r3.fills]
     chk("at the close: decided a minute before it on the candle so far (day 1's 102 against day 0's 100: rising), bought at that same close; out at day 3's close 103",
         got3 == [(days[1], "BUY", 102), (days[3], "SELL", 103), (days[7], "BUY", 100), (days[10], "SELL", 102)], str(got3))
-    chk("refused by name: a window-relative chip, a chip that counts sessions on weekly candles, a column the chip does not have, resting orders",
-        raises(lambda: Hold("T", "rvwap:b", "rvwap:b", "long", NO)) and raises(lambda: Hold("T", "ema:20d", "ema:20d", "long", NO, res="1W"))
-        and raises(lambda: Hold("T", "macd:12,26,9b", "macd:12,26,9b:nope", "long", NO)) and raises(lambda: Hold("T", "ema:3b", "ema:3b", "long", E.Execution("resting", "next_open"))))
-    chk("a session-unit chip on daily candles is its candle-unit self", Hold("T", "ema:3d", "ema:3d", "long", NO).base == "ema:3b")
+    chk("refused by name: a window-relative chip, a period with a unit (an indicator is fed a count of candles - 'ema:20d' is no spec), a column the chip does not have, resting orders",
+        raises(lambda: Hold("T", "rvwap", "rvwap", "long", NO)) and raises(lambda: Hold("T", "ema:20d", "ema:20d", "long", NO))
+        and raises(lambda: Hold("T", "macd:12,26,9", "macd:12,26,9:nope", "long", NO)) and raises(lambda: Hold("T", "ema:3", "ema:3", "long", E.Execution("resting", "next_open"))))
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 
