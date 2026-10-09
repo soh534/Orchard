@@ -921,6 +921,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
         # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
         # writes at every transition; served back as-is.
+        if self.path.startswith("/calendar"):               # THE EXCHANGE'S SESSIONS FOR THE CHART'S TIME (2026-10-09): each session's regular open and close (ms) from `from` through today - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
+            from urllib.parse import urlparse, parse_qs
+            import exchange_time as _XT
+            q = parse_qs(urlparse(self.path).query)
+            cal = _XT.Calendar.xnys()
+            frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.today()
+            ds = [d for d in cal.dates if frm <= d <= today]
+            self._reply(json.dumps({"dates": ds, "open": [cal.open(d) * 60000 for d in ds], "close": [cal.close(d) * 60000 for d in ds]}).encode(), code=200)
+            return
         if self.path.startswith("/datastatus"):
             try:
                 body = json.dumps(dict(refresh.status(), alerts=_alerts())).encode()   # the alert bar rides the status poll (2026-10-03)   # derived IN-PROCESS (the worker that writes the file is this process): no reader ever holds the file open while the writer replaces it (the Windows rename race)

@@ -1399,64 +1399,102 @@ let stockView = null, _ssa = 0, _ssb = 0, _lastStockArgs = null;   // stock-char
 let _quiz = null, _quizScore = { n: 0, w: 0 };     // chart quiz: {t, cut, hzn, revealed, ret, correct, died} + session score
 function quizMax() { return (_quiz && !_quiz.revealed) ? _quiz.cut : dates.length - 1; }   // right-edge fence for the stock pane while a quiz answer is hidden
 
-// ===== THE VIEW MODEL — the chart's canonical time-state =====
-// One struct answers "what am I looking at": { anchor, span, res }.
-//   anchor: dates[] index of the window's RIGHT edge, or "live" (follow the newest session)
-//   span:   trading days visible (fractional for sub-day periods), or "max" (the whole history)
-//   res:    bar size ("5m"…"1M"), or "auto" (paired from the span, IBKR-style)
-// Every DISCRETE intent (period buttons, start/now, List/tile/case jumps, interval select, ⟨ ⟩,
-// restore) goes through setView(patch) — pass only what the intent MEANS and everything else is
-// preserved by construction. The old fragments (stockView / _intraDays / _intraEnd / interval)
-// still exist but are DERIVED by _applyView(); continuous gestures (pan/wheel/◀▶) move those
-// fragments directly for smoothness, and _syncView() folds them back into the struct at the next
-// discrete intent. This replaces eight half-independent variables that every jump had to
-// hand-reconcile — the root cause of the span-stomping / highlight-lying / wall-skipping bugs.
+// same at 2 hours and at 5 years; the candle size only says which candles are drawn over it) =====
+// TRADING TIME T: a session's index (dates[]) plus the fraction of its regular session gone (its open = k, its close = k + 1; before the open it
+// is k, from the close to the next open k + 1) - the exchange's own clock, read from the server's calendar (/calendar: each session's open and
+// close), never computed here. One struct answers "what am I looking at": { mid, len, res }.
+//   mid: the window's middle in T, or "live" (it ends at the newest data)
+//   len: its length in sessions (2h = 0.31, 1D = 1, 6M = 126), or "max" (the whole history)
+//   res: the candle size ("5m"…"1M"), or "auto" (paired from the length, IBKR-style)
+// A daily candle is drawn when its session's middle lies in the window, an intraday candle when its own middle does - one rule at every size.
+// Every discrete intent goes through setView(patch); gestures (a drag, a zoom, the arrows) move the drawn candles for per-frame smoothness and
+// _syncView() folds what is drawn back into the struct.
 const DEFAULT_SPAN = 126;
-let view = { anchor: "live", span: DEFAULT_SPAN, res: "auto" };
-let _viewSig = "";                                 // last applied anchor|span|res — unchanged patches must not discard fetched intraday bars (or "now" at the live edge would refetch for nothing)
-function _resolveRes(v) {                          // "auto" -> the span->bars ladder the period buttons document (2h->1m … 3M->4h; 6M+->daily/weekly/monthly)
+let view = { mid: "live", len: DEFAULT_SPAN, res: "auto" };
+let _viewSig = "";                                 // last applied mid|len|res|name — an unchanged patch must not discard fetched intraday bars
+let _calT = null;                                  // THE EXCHANGE'S SESSIONS (/calendar): { o: opens, c: closes } in ms - session k is dates[k], then the sessions after the dataset's through today
+function tOfMs(ms) {                               // a moment in trading time
+  const o = _calT.o, c = _calT.c;
+  let lo = 0, hi = o.length - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (o[m] <= ms) { k = m; lo = m + 1; } else { hi = m - 1; } }
+  if (k < 0) { return 0; }
+  return ms >= c[k] ? k + 1 : k + (ms - o[k]) / (c[k] - o[k]);
+}
+function _barT0(bv, k) { return tOfMs(bv.candles[k].t); }
+function _barT1(bv, k) { const c = bv.candles[k]; return tOfMs(c.tEnd != null ? c.tEnd : c.t + (INTRA_IM[$("stockInterval").value] || 1) * 60000); }
+function _barLenT() { return (INTRA_IM[$("stockInterval").value] || 1) / 390; }   // one candle's length in sessions (a regular session is 390 minutes)
+function _candleT(bv, k) {                         // the stretch of time candle k covers: an intraday candle its own minutes, a daily-family candle its sessions
+  if (isIntraday()) { return [_barT0(bv, k), _barT1(bv, k)]; }
+  const d1 = bv.dateIndexOf(k), d0 = bv.dayStartOf(k), e = d1 == null ? dates.length : d1;   // the forming candle past the settled calendar: the next session
+  return [d0 == null ? e : d0, e + 1];
+}
+function momentPos(bv, T) {                        // a moment as a fractional candle position: candle k spans [k - 0.5, k + 0.5); null outside the candles
+  if (!bv.n) { return null; }
+  let lo = 0, hi = bv.n - 1;
+  if (T < _candleT(bv, 0)[0] || T > _candleT(bv, hi)[1]) { return null; }
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (_candleT(bv, m)[0] <= T) { lo = m; } else { hi = m - 1; } }
+  const [a, b] = _candleT(bv, lo);
+  return lo - 0.5 + (b > a ? Math.min(1, Math.max(0, (T - a) / (b - a))) : 0);
+}
+function _barAt(bv, T) {                           // the first candle whose middle is at or after T (bv.n when none)
+  let lo = 0, hi = bv.n;
+  while (lo < hi) { const m = (lo + hi) >> 1; if ((_barT0(bv, m) + _barT1(bv, m)) / 2 < T) { lo = m + 1; } else { hi = m; } }
+  return lo;
+}
+function _resolveRes(v) {                          // "auto" -> the length->candles ladder the period buttons document (2h->1m … 3M->4h; 6M+->daily/weekly/monthly)
   if (v.res !== "auto") { return v.res; }
-  const s = v.span === "max" ? dates.length : v.span;
+  const s = v.len === "max" ? dates.length : v.len;
   if (s <= 0.5) { return "1m"; } if (s <= 2) { return "5m"; } if (s <= 5) { return "15m"; } if (s <= 21) { return "2h"; } if (s <= 63) { return "4h"; }
   return s <= 189 ? "1D" : s <= 2016 ? "1W" : "1M";
 }
-function _syncView() {                             // fold gesture-moved fragments back into the struct: pan/wheel/step operate on the derived state for per-frame smoothness, so the struct re-reads THE TRUTH before any discrete intent builds on it
-  const lim = quizMax();
-  if (isIntraday()) {
-    view = { anchor: _intraEnd == null ? "live" : Math.min(lim, _intraEnd), span: _intraDays != null ? _intraDays : view.span, res: $("stockInterval").value };
-  } else {
-    const b = stockView ? Math.min(lim, stockView.b) : lim;
-    const stillMax = view.span === "max" && stockView && stockView.a <= dataFloor();   // "max" survives while the window still reaches the first bar — so a later anchor jump means "everything up to THERE", not "2142 days" (which the wall would shove back to the live edge)
-    view = { anchor: b >= liveEdge() ? "live" : b, span: stillMax ? "max" : (stockView ? Math.max(1, b - stockView.a + 1) : DEFAULT_SPAN), res: $("stockInterval").value };   // TRUE span, incl. pre-calendar emptiness — birth views keep their width through syncs. A window ending at a delisted name's final session is still "live" (folding it to a number stranded later name-switches in its era)
-  }
-}
-function liveEdge() {                              // THE definition of "live", in one place: the newest session THAT EXISTS for the shown name — the global edge for living names, the FINAL session for delisted/acquired ones. Data (the record's `last`), never a dead-name mode. _applyView resolves with it; _syncView folds with it.
+function liveEdge() {                              // THE definition of "live", in one place: the newest session THAT EXISTS for the shown name — the global edge for living names, the FINAL session for delisted/acquired ones
   const lim = quizMax(), c = chartCeil(selectedTicker);
   return c != null ? Math.min(lim, c) : lim;
 }
-function _applyView() {                            // derive the legacy fragments from the struct (render layer + gestures read these)
-  const lim = quizMax();
-  const i = view.anchor === "live" ? liveEdge() : Math.max(0, Math.min(lim, view.anchor));
-  const res = _resolveRes(view);
-  const spanD = view.span === "max" ? Math.max(1, i - dataFloor() + 1) : view.span;
-  const sig = (view.anchor === "live" ? "live" : i) + "|" + spanD + "|" + res + "|" + selectedTicker;
+function winT() {                                  // THE WINDOW: [T0, T1) - its place and its length. The future is not drawn: a window reaching past the newest session ends there
+  const end = liveEdge() + 1;
+  if (view.len === "max") { return [dataFloor(), end]; }
+  const T1 = view.mid === "live" ? end : Math.min(end, view.mid + view.len / 2);
+  return [T1 - view.len, T1];
+}
+function viewEndingAt(T1) { _syncView(); return { mid: typeof view.len === "number" ? T1 - view.len / 2 : T1 }; }   // the place that ends the window at T1, its length kept
+function _syncView() {                             // fold what is drawn back into the window: a drag, a zoom or a step moves the drawn candles, and the window re-reads its place and length from them
+  const res = $("stockInterval").value;
+  if (isIntraday()) {
+    if (!_intra || !_intra.bv || !_intra.bv.n) { return; }          // nothing drawn yet: the window is as asked
+    const bv = _intra.bv, va = _intra.view.a, vb = Math.min(bv.n - 1, Math.max(0, _intra.view.b));
+    const T1 = _barT1(bv, vb);
+    let T0 = _barT0(bv, Math.min(vb, Math.max(0, va)));
+    if (va < 0) { T0 -= (-va) * _barLenT(); }                       // emptiness left of the first candle (a birth view) keeps its length
+    view = { mid: (_intraEnd == null && vb >= bv.n - 1) ? "live" : (T0 + T1) / 2, len: Math.max(0.01, T1 - T0), res };   // pinned at the newest candle of a live window: live
+    return;
+  }
+  if (!stockView) { return; }
+  const lim = quizMax(), a = stockView.a, b = Math.min(lim, stockView.b);
+  const stillMax = view.len === "max" && a <= dataFloor();         // "max" survives while the window still reaches the first candle
+  view = { mid: b >= liveEdge() ? "live" : (a + b + 1) / 2, len: stillMax ? "max" : Math.max(1, b - a + 1), res };   // a window ending at the newest session is live
+}
+function _applyView() {                            // derive what is drawn from the window
+  const lim = quizMax(), res = _resolveRes(view);
+  const [T0, T1] = winT();
+  const sig = (view.mid === "live" ? "live" : (+view.mid).toFixed(5)) + "|" + view.len + "|" + res + "|" + selectedTicker;
   if ($("stockInterval").value !== res) { $("stockInterval").value = res; }
   if (INTRA_BARS.has(res)) {
-    if (sig !== _viewSig) { _intra = null; if (_intraViewWant !== "birth" || view.anchor === "live") { _intraViewWant = null; } }   // a real change refetches/reslices; an identical re-apply keeps the loaded bars and scroll position. The "birth" placement wish (set by start just before its setView) rides through to the anchored rebuild — but dies on a live re-anchor, so a jump elsewhere mid-fetch can't inherit it.
-    _intraDays = spanD; _intraEnd = view.anchor === "live" ? null : i;
-    stockView = { a: Math.max(0, i - Math.max(2, Math.ceil(spanD)) + 1), b: i };   // daily shadow, so a later bar-size switch lands on the same dates
+    if (sig !== _viewSig) { _intra = null; }      // a real change re-lands the candles on the window; an identical re-apply keeps the loaded bars
+    _intraEnd = view.mid === "live" ? null : Math.max(0, Math.min(lim, Math.ceil(T1) - 1));   // the window's last session: the bars are asked around it (intradayFetchArgs)
+    stockView = { a: Math.max(0, Math.ceil(T0 - 0.5)), b: Math.max(0, Math.min(lim, Math.ceil(T1 - 0.5) - 1)) };   // the daily shadow (the sector stack)
   } else {
-    _intra = null; _intraDays = null; _intraEnd = null; _intraViewWant = null;
-    const b = Math.max(bEdgeMin(spanD, lim), Math.min(lim, i));       // the left wall: the right edge never passes the first-candle-at-right-edge view
-    let a = b - spanD + 1;                                            // may be NEGATIVE: pre-calendar emptiness (birth views on dataset-edge names keep their span too)
-    if (b >= lim) { a = Math.max(a, Math.min(b, dataFloor())); }      // LIVE trailing windows never reach into the pre-listing calendar (a 6M click on a 78d-old name shows its 78d); windows ANCHORED BACK may (the birth view puts the first candle at the right edge)
+    _intra = null; _intraEnd = null;
+    let a = Math.ceil(T0 - 0.5), b = Math.ceil(T1 - 0.5) - 1;     // the sessions whose middle lies in the window: its daily candles (a may be NEGATIVE: emptiness before the calendar)
+    const bMin = bEdgeMin(b - a + 1, lim);
+    if (b < bMin) { a += bMin - b; b = bMin; }                     // the left wall: the right edge never passes the first-candle-at-right-edge view
+    if (b >= lim) { a = Math.max(a, Math.min(b, dataFloor())); }  // LIVE trailing windows never reach into the pre-listing calendar
     stockView = { a, b };
   }
   _viewSig = sig;
 }
 function setView(patch, pick) {
   _syncView();
-  _chartCursor = null;                             // a discrete move ends the cursor hold (chartAtCursor sets it again after its own write)
   const p = { ...patch };
   if (barLock && !pick && "res" in p) { p.res = view.res; }
   view = { ...view, ...p };
@@ -1465,30 +1503,29 @@ function setView(patch, pick) {
 }
 
 // --- view history (browser-style ⟨ ⟩): snapshots on discrete jumps only — period clicks, selection zooms, interval changes, "now", quiz. Pan/wheel are naturally reversible and never recorded.
-let _navBack = [], _navFwd = [], _intraViewWant = null;
-function viewSnap() {                              // the snapshot IS the view struct (+ ticker: cross-stock jumps must be undoable; + the exact intraday bar-window as a best-effort nicety)
+let _navBack = [], _navFwd = [];
+function viewSnap() {                              // the snapshot IS the window (+ the name: cross-stock jumps must be undoable) - time, so it lands the same at any candle size
   _syncView();
-  return { tk: selectedTicker, v: { ...view }, ivw: (_intra && isIntraday()) ? { ..._intra.view } : null };
+  return { tk: selectedTicker, v: { ...view } };
 }
 function navPush() {
-  const s = viewSnap(), top = _navBack[_navBack.length - 1];
-  if (top && JSON.stringify(top) === JSON.stringify(s)) { return; }          // no duplicate entries
-  _navBack.push(s); if (_navBack.length > 50) { _navBack.shift(); }
+  const s2 = viewSnap(), top = _navBack[_navBack.length - 1];
+  if (top && JSON.stringify(top) === JSON.stringify(s2)) { return; }          // no duplicate entries
+  _navBack.push(s2); if (_navBack.length > 50) { _navBack.shift(); }
   _navFwd = []; navBtns();
 }
-function navApply(s) {
-  if (s.tk && s.tk !== selectedTicker && INSTR[s.tk]) { exitSectors(); selectedTicker = s.tk; }   // the snapshot may live on another stock — restore the name first
-  _viewSig = "";                                   // force a re-derive: the snapshot may equal the struct while the fragments moved (gestures)
-  view = { ...s.v };
+function navApply(s2) {
+  if (s2.tk && s2.tk !== selectedTicker && INSTR[s2.tk]) { exitSectors(); selectedTicker = s2.tk; }   // the snapshot may live on another stock — restore the name first
+  _viewSig = "";                                   // force a re-derive
+  view = { ...s2.v };
   _applyView();
-  _intraViewWant = s.ivw ? { ...s.ivw } : null;    // after _applyView (which clears it on change) — land on the remembered bars once they load
   _stockKey = ""; render();
 }
 function navBack() {
   if (!_navBack.length) { return; }
-  _navFwd.push(viewSnap()); navApply(_navBack.pop()); navBtns();
+  _navFwd.push(viewSnap()); navApply(_navBack.pop()); navBtns(); chartPushDate();
 }
-function navFwd() { if (!_navFwd.length) { return; } _navBack.push(viewSnap()); navApply(_navFwd.pop()); navBtns(); }
+function navFwd() { if (!_navFwd.length) { return; } _navBack.push(viewSnap()); navApply(_navFwd.pop()); navBtns(); chartPushDate(); }
 function navBtns() { $("navBackBtn").disabled = !_navBack.length; $("navFwdBtn").disabled = !_navFwd.length; }
 $("navBackBtn").addEventListener("click", () => { navBack(); });   // the buttons were rendered but never wired — Alt+arrows had a (broken) gate, clicks had nothing
 $("navFwdBtn").addEventListener("click", () => { navFwd(); });
@@ -2998,7 +3035,6 @@ function startPaneDrag(e, a, b) {
   document.addEventListener("mousemove", onMove); document.addEventListener("mouseup", onUp);
 }
 let _intra = null;   // intraday scroll state: { key: ticker|interval, agg, min, view:{a,b} } — scroll/zoom moves view within the already-fetched bars (no refetch)
-let _intraDays = null;   // when a period button maps to an intraday bar size, how many trading days the initial view should span (else the ~150-bar default)
 let _intraEnd = null;    // daily index of the intraday window's RIGHT edge (null = the latest session) — lets you zoom into intraday bars anywhere in history
 function ethOn() { return $("ethMode").value !== "off"; }   // extended-hours candles requested (bars or 1-candle collapse)
 // --- new bars while the market trades: NOT a mode. The server's /candles already returns every bar
@@ -3015,7 +3051,7 @@ function candleTick() {                            // re-ask /candles while new 
   const interval = $("stockInterval").value;
   if ((_quiz && !_quiz.revealed) || document.hidden || !_liveHours()) { return; }
   if (!INTRA_BARS.has(interval)) {                 // a DAILY-FAMILY view at the live edge ticks too: the forming bar (today rolled up from its minutes) moves while the session trades. Anchored windows, lensed series (a residual has no live semantics) and sector mode stay settled
-    if (sectorsMode || !_shownStock || view.anchor !== "live" || chartOwn(_shownStock)) { return; }
+    if (sectorsMode || !_shownStock || view.mid !== "live" || chartOwn(_shownStock)) { return; }
     _candleS.refresh(_shownStock, interval);
     _candleS.refresh(held("SPY"), "1D");           // the header gain companion
     for (const p of BENCH_PANES) { if ($(p.box).checked) { _candleS.refresh(p.tk, interval); } }
@@ -3071,7 +3107,7 @@ function _etParts(t) {                             // ET date + minute-of-day + 
   const mo = p2(d.getUTCMonth() + 1), dd = p2(d.getUTCDate()), hh = p2(d.getUTCHours()), mm = p2(d.getUTCMinutes());
   return { date: d.getUTCFullYear() + "-" + mo + "-" + dd, mins: d.getUTCHours() * 60 + d.getUTCMinutes(), label: mo + "-" + dd + " " + hh + ":" + mm };
 }
-let _intraExt = { key: null, extra: 0, pending: false };   // scroll-back extension: extra trading days fetched when the pan hits the left edge of the loaded bars
+let _intraExt = { key: null, extra: 0, right: 0, pending: false };   // the bars loaded AROUND the window: extra trading days to the left (a pan back) and to the right (a pan toward now) - a cache, never the window's place
 function extendIntraday() {                        // pan pushed into the left edge -> widen the fetch window backward (per-month caches: only NEW months download)
   if (!_intra || _intraExt.pending || _intraExt.extra >= 460 || _intraExt.atFloor) { return; }   // cap ~2y of scroll-back; atFloor: the fetch window already reaches the calendar start — nothing older exists, don't spam fetch attempts at the birth wall
   _intraExt.extra += 60; _intraExt.pending = true; _intraExt.dir = "left";
@@ -3080,12 +3116,9 @@ function extendIntraday() {                        // pan pushed into the left e
 }
 function extendIntradayRight() {
   if (!_intra || _intraExt.pending || _intraEnd == null) { return; }
-  const t = _lastStockArgs ? _lastStockArgs.t : _shownStock, iv = $("stockInterval").value;
-  const newEnd = Math.min(quizMax(), _intraEnd + 60);
-  if (newEnd <= _intraEnd) { return; }             // already at the fence (quiz cut / live edge) -> nothing newer to pull
-  _intraExt.extra += newEnd - _intraEnd;           // grow the window rightward: the LEFT edge stays put, so existing bars keep their indices
-  _intraEnd = newEnd;                              // anchored even AT the last session — the window right edge reaches today without the live-mode flip that reset the fetch state
-  _intraExt.key = t + "|" + iv + "|" + $("ethMode").value + "|" + _intraEnd;   // EXACT ekey format (incl. ethMode!) — a mismatched key made the renderer treat every forward extension as an anchor change: fetch state reset, window refetched small, view teleported to its right edge
+  const cur = _intraEnd + (_intraExt.right || 0), newEnd = Math.min(quizMax(), cur + 60);
+  if (newEnd <= cur) { return; }                   // already at the fence (quiz cut / live edge) -> nothing newer to pull
+  _intraExt.right = newEnd - _intraEnd;            // the LOADED bars reach further right (their left edge stays, so existing bars keep their indices); the window - its place, _intraEnd - does not move: it moved 60 sessions a click when this was the window's end (2026-10-09)
   _intraExt.pending = true; _intraExt.dir = "right";
   $("status").textContent = "fetching newer minute bars… (cold months ~10s; the chart keeps working meanwhile)";
   redrawStock();
@@ -3098,12 +3131,14 @@ function togglePin(cand) {
 }
 let _impactInv = false, _impactLog = true;         // impact pane inverted (depth = 1/impact) instead of Amihud illiquidity; in depth mode, log (outlier-comparable) or linear (true proportions) heights — both toggled by clicking the pane legend, persisted
 function intradayFetchArgs(t, interval) {          // the ONE window computation: which day-window of candles the chart asks the server for (also the refresh tick's source of truth — never a second copy of this math)
-  const N = dates.length, sb = _intraEnd == null ? N - 1 : Math.min(N - 1, _intraEnd);
+  const N = dates.length, we = _intraEnd == null ? N - 1 : Math.min(N - 1, _intraEnd);   // the WINDOW's right edge
+  const sb = _intraEnd == null ? N - 1 : Math.min(N - 1, we + (_intraExt.right || 0));     // the LOADED bars' right edge: the window's, plus what panning toward now pulled in - a cache around the window, never its place
   // Fetch enough days to cover the CHOSEN PERIOD, not just a bar-size default; INTRA_BASE stays the
   // FLOOR for free scrolling and keeps the historical-anchor 3× scrub runway.
-  const baseBack = Math.max(_intraDays ? Math.ceil(_intraDays) : 0, INTRA_BASE[interval] * (_intraEnd == null ? 1 : 3));
+  const [T0w, T1w] = winT();
+  const baseBack = Math.max(Math.ceil(T1w - Math.max(0, T0w)) + 1, INTRA_BASE[interval] * (_intraEnd == null ? 1 : 3));   // the window's sessions, at least the size's floor (an anchored window gets a scrub runway)
   const daysBack = baseBack + _intraExt.extra;
-  const sa = Math.max(0, sb - daysBack + 1);
+  const sa = Math.max(0, we - daysBack + 1);
   const gl = groupLens(t);                          // a group's averaging rides the lens slot, intraday too (2026-10-07)
   return { sa, sb, args: [t, interval, dates[sa], _intraEnd == null ? null : dates[sb], ethSrv()].concat(gl ? [gl] : []) };   // LIVE = NO right-hand bound: the server answers through the latest bar it has (today's 15-min-delayed minutes included). The address stays stable all day, so the 60s candleTick refreshes IN PLACE and new bars follow the pinned edge. An anchored view keeps its explicit end.
 }
@@ -3117,12 +3152,12 @@ function _intraView() {                            // the current view, clamped 
   return { bv, src: _intra.src, rawVa, va: Math.max(0, rawVa), vb: Math.min(bv.n - 1, Math.max(0, _intra.view.b)) };
 }
 function intradayBars(t, interval) {               // sub-daily fetch/view bookkeeping: ensure the /candles window, keep _intra.view sane across landings; returns {bv,rawVa,va,vb} or {loading}
-  const N = dates.length, sb = _intraEnd == null ? N - 1 : Math.min(N - 1, _intraEnd);
-  const ekey = t + "|" + interval + "|" + $("ethMode").value + "|" + (_intraEnd == null ? "live" : sb);   // eth MODE in the key -> switching off/bars/collapse rebuilds from the right bar set
-  if (_intraExt.key !== ekey) { _intraExt = { key: ekey, extra: 0, pending: false }; }   // new ticker/interval/anchor -> reset the scroll-back extension
+  const N = dates.length, we = _intraEnd == null ? N - 1 : Math.min(N - 1, _intraEnd);
+  const ekey = t + "|" + interval + "|" + $("ethMode").value + "|" + (_intraEnd == null ? "live" : we);   // the window's identity (eth MODE in the key -> switching off/bars/collapse rebuilds from the right bar set)
+  if (_intraExt.key !== ekey) { _intraExt = { key: ekey, extra: 0, right: 0, pending: false }; }   // new ticker/interval/window -> the bars load around the window again
   const fa = intradayFetchArgs(t, interval);
   if (fa.sa === 0) { _intraExt.atFloor = true; }    // the fetch window reaches the calendar start — nothing older exists
-  const ikey = ekey + "|" + _intraExt.extra;
+  const ikey = ekey + "|" + _intraExt.extra + "|" + (_intraExt.right || 0);
   const st = ensureCandles(...fa.args);
   if (_intra && _intra.key === ikey && _intra.src === st) { return _intraView(); }   // unchanged window, unchanged data
   const prev = (_intra && _intra.key.indexOf(t + "|" + interval + "|") === 0) ? _intra : null;   // same ticker+interval -> an extension/refresh is in flight
@@ -3133,46 +3168,28 @@ function intradayBars(t, interval) {               // sub-daily fetch/view bookk
   }
   const bv = barsViewFromCandles(st);
   if (!bv.n) { return { loading: "no intraday data for this window" }; }
-  let view;
+  let slice;
   if (prev && prev.key === ikey) {                  // SAME window, newer data (a background refresh brought new bars): pinned-at-edge FOLLOWS, scrolled-back stays put
     const pinned = prev.view.b >= prev.bv.n - 1, span = prev.view.b - prev.view.a;
-    view = pinned ? { a: Math.max(0, bv.n - 1 - span), b: bv.n - 1 } : { a: prev.view.a, b: Math.min(bv.n - 1, prev.view.b) };
-  } else if (prev && _intraExt.dir === "right") {   // newer days APPENDED at the right: existing bars keep their indices, view stays put
-    view = { a: prev.view.a, b: Math.min(bv.n - 1, prev.view.b) };
-  } else if (prev) {                                // older days PREPENDED: shift the view so the user's position doesn't move
+    slice = pinned ? { a: Math.max(0, bv.n - 1 - span), b: bv.n - 1 } : { a: prev.view.a, b: Math.min(bv.n - 1, prev.view.b) };
+  } else if (prev && _intraExt.dir === "right") {   // newer days APPENDED at the right: existing bars keep their indices, slice stays put
+    slice = { a: prev.view.a, b: Math.min(bv.n - 1, prev.view.b) };
+  } else if (prev) {                                // older days PREPENDED: shift the slice so the user's position doesn't move
     const shift = bv.n - prev.bv.n;
-    view = { a: prev.view.a + shift, b: Math.min(bv.n - 1, prev.view.b + shift) };
+    slice = { a: prev.view.a + shift, b: Math.min(bv.n - 1, prev.view.b + shift) };
     if (_panS && _panS.intra) { _panS.a += shift; _panS.b += shift; }   // mid-drag: shift the drag origin too, so the hand doesn't jump
-  } else if (_intraViewWant && _intraViewWant !== "birth" && _intraViewWant.t0 == null) {   // nav back/forward: land exactly on the remembered bars
-    view = { a: Math.min(_intraViewWant.a, bv.n - 1), b: Math.max(0, Math.min(_intraViewWant.b, bv.n - 1)) };
-    if (view.b - view.a < 1) { view = { a: Math.max(0, bv.n - 150), b: bv.n - 1 }; }
-    _intraViewWant = null;
-  } else if (_intraViewWant && _intraViewWant !== "birth" && _intraViewWant.t0 != null) {   // bar-size switch: land on the same TIME range at the new size
-    const va2 = barIndexOfT(bv, _intraViewWant.t0), vb2 = Math.max(va2 + 5, barIndexOfT(bv, _intraViewWant.t1));
-    view = { a: va2, b: Math.min(bv.n - 1, vb2) };
-    _intraViewWant = null;
-  } else {
-    const im = INTRA_IM[interval];
-    let viewBars = 150;                             // default: recent ~150 bars
-    if (_intraDays) {                               // a period button asked for a span -> show that many trading days of bars
-      const days = new Set(); for (const c of bv.candles) { days.add(c.key.slice(0, 10)); }
-      const perDay = Math.max(1, bv.n / Math.max(1, days.size));
-      viewBars = Math.max(20, Math.round(_intraDays * Math.max(perDay, Math.round(390 / im))));   // theoretical RTH bars/day as the floor — a truncated first session must not shrink the period
-    }
-    if (_intraViewWant === "birth") {               // "start": THE FIRST-EVER CANDLE AT THE VERY RIGHT of a FULL-PERIOD-WIDE window; emptiness fills what has no data
-      const bd = dates[sb];
-      let j0 = 0; for (let j = 0; j < bv.n; j++) { if (_etParts(bv.candles[j].t).date === bd) { j0 = j; break; } }
-      view = { a: j0 - viewBars + 1, b: j0 };
-      _intraViewWant = null;
-    } else if (_intraDays) {
-      view = { a: bv.n - viewBars, b: bv.n - 1 };   // a PERIOD is set -> hold its FULL width; a may go negative so changing candle size NEVER shrinks the period to the loaded bars
-    } else {
-      view = { a: Math.max(0, bv.n - Math.min(bv.n, viewBars)), b: bv.n - 1 };   // free intraday (no period) -> recent N bars, no emptiness
-    }
+  } else {                                          // A LANDING: the window's own stretch of time sliced from the bars - its candles are those whose middle lies in it (2026-10-09: the window is time; the candle size only what is drawn over it)
+    let [T0, T1] = winT();                            // (the drawn slice is `slice`; the window is read through winT)
+    if (_intraEnd == null) { const L = T1 - T0; T1 = _barT1(bv, bv.n - 1); T0 = T1 - L; }   // live: it ends at the newest candle
+    let b = _barAt(bv, T1) - 1, a = _barAt(bv, T0);
+    if (b < 0) { b = 0; } if (b > bv.n - 1) { b = bv.n - 1; }
+    if (T0 < _barT0(bv, 0)) { a = -Math.round((_barT0(bv, 0) - T0) / _barLenT()); }   // emptiness left of the first candle (a birth view) keeps the window's length
+    if (a > b) { a = b; }
+    slice = { a, b };
   }
-  _intra = { key: ikey, src: st, bv, view };
+  _intra = { key: ikey, src: st, bv, view: slice };
   _intraExt.pending = false;
-  if (_intraEnd != null && _intraExt.extra === 0) { // an ANCHORED landing is a history investigation: pre-warm NOW so the first drags never hit a cold fetch wall
+  if (_intraEnd != null && _intraExt.extra === 0 && !_intraExt.right) { // an ANCHORED landing is a history investigation: pre-warm NOW (once) so the first drags never hit a cold fetch wall
     if (_intraEnd < dates.length - 1) { extendIntradayRight(); } else { extendIntraday(); }
   }
   return _intraView();
@@ -3182,10 +3199,9 @@ function stockWindow(a, bEnd) {                   // the visible [a,b]: explicit
   if (stockView) { const b = Math.min(qb, stockView.b); return { a: Math.min(stockView.a, b - 1), b }; }   // a may be NEGATIVE (pre-calendar emptiness on birth views) — data consumers clamp, the x-domain doesn't
   const b = Math.min(qb, bEnd); return { a: Math.max(0, b - DEFAULT_SPAN), b };  // default: the last 6 months (Max button widens to full history)
 }
-function curSpanDays() {                          // the visible span in daily-index terms — used to keep the user's chosen period across quiz / case jumps (no auto-reset to 1Y)
-  if (stockView) { return Math.max(2, stockView.b - stockView.a + 1); }
-  if (_intraDays) { return Math.max(2, Math.round(_intraDays)); }
-  return DEFAULT_SPAN;                            // the default period when nothing explicit is set
+function curSpanDays() {                          // the window's length in sessions — kept across quiz / case jumps (no auto-reset to 1Y)
+  _syncView();
+  return typeof view.len === "number" ? Math.max(2, Math.round(view.len)) : DEFAULT_SPAN;
 }
 function dailyFamilyIv() {                        // keep the user's bar size, but quiz/case need daily-sourced history -> intraday falls back to 1D
   const iv = $("stockInterval").value;
@@ -3491,7 +3507,8 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   layoutChartPanes();
 }
 function drawStock(t, i, a, b, legs, adds) {
-  if (view.anchor === "live" && t && !_viewSig.endsWith("|" + t)) {           // a LIVE anchor re-resolves when the shown NAME changes: "live" means the newest session THAT EXISTS for this name (a delisted name's final session; the global edge for the living) — the intent is unchanged, its resolution follows the name
+  if (t && !_panS && !_placeT && chartPlace(true, true) && stockView) { a = stockView.a; b = stockView.b; if (_lastStockArgs) { _lastStockArgs.a = a; _lastStockArgs.b = b; } }
+  if (view.mid === "live" && t && !_viewSig.endsWith("|" + t)) {           // a LIVE anchor re-resolves when the shown NAME changes: "live" means the newest session THAT EXISTS for this name (a delisted name's final session; the global edge for the living) — the intent is unchanged, its resolution follows the name
     _applyView();
     if (stockView) { a = stockView.a; b = stockView.b; if (_lastStockArgs) { _lastStockArgs.a = a; _lastStockArgs.b = b; } }
   }
@@ -3561,9 +3578,8 @@ function drawStock(t, i, a, b, legs, adds) {
     $("stockRange").innerHTML = (sa >= 0 ? dates[sa] : "‹ pre-data") + " → " + (liveT ? _shownBv.candles[_shownBv.n - 1].date : dates[sb]) + " · " + (sb - sa + 1) + "d" + _gainHtml(tickerOf(_shownStock), fig && fig.gain) + _gainHtml("SPY", fig && fig.spy)
       + (liveT ? ' <span style="color:#e0a52e">· today LIVE (15-min delayed)</span>' : "");
   }
-  const ci = Math.max(sa, Math.min(sb, i)), cb = _shownBv ? barIndexOf(_shownBv, ci, false) : -1;   // the cursor's DAY -> the shown BAR (bar space ≠ day space: a name listed after dates[0] has bar 0 at its own first day)
-  const inWin = interval === "1D" && i >= sa && i <= sb && cb >= 0;   // hide the cursor outside the window (and always in intraday)
-  const setCur = (el, xf) => { const c = d3.select(el).select(".scursor"); if (inWin) { c.attr("x1", xf(cb)).attr("x2", xf(cb)).attr("opacity", 0.5); } else { c.attr("opacity", 0); } };
+  const cpos = _shownBv && _shownBv.n ? momentPos(_shownBv, cursorMoment()) : null;   // THE CURSOR AT ITS MOMENT (2026-10-09: a moment, never a day - it was drawn on daily candles alone): a fractional candle position at every size
+  const setCur = (el, xf) => { const c = d3.select(el).select(".scursor"), dm = xf.domain(), inWin = cpos != null && cpos >= dm[0] - 0.5 && cpos <= dm[1] + 0.5; if (inWin) { c.attr("x1", xf(cpos)).attr("x2", xf(cpos)).attr("opacity", 0.5); } else { c.attr("opacity", 0); } };
   if (_spx) { setCur($("priceChart"), _spx); }
   if (_svx) { setCur($("volChart"), _svx); }
   for (const s of _subxs) { setCur(s.svg, s.x); }
@@ -3944,8 +3960,9 @@ $("vpBars").addEventListener("change", e => { e.target.blur(); _stockKey = ""; r
 $("stockInterval").addEventListener("change", () => {
   navPush();
   const v = $("stockInterval").value, p = { res: v };
-  if (!INTRA_BARS.has(v) && view.span !== "max" && view.span < 2) { p.span = 2; }   // sole guard: a sub-2-day span can't render as daily-family candles (a 2h-period view switched to 1D bars would be <1 candle)
+  if (!INTRA_BARS.has(v) && view.len !== "max" && view.len < 2) { p.len = 2; }   // sole guard: a sub-2-day span can't render as daily-family candles (a 2h-period view switched to 1D bars would be <1 candle)
   setView(p, true);
+  chartPlace();                                    // with the shared date on, the window stays at the date
 });
 function highlightPeriod() {                      // light exactly ONE preset — the closest to the visible span (within ±25%) — or none when between presets
   let span = null;                                 // visible span in trading days (fractional for intraday: exact traded minutes / 390)
@@ -3953,7 +3970,7 @@ function highlightPeriod() {                      // light exactly ONE preset �
     if (_intra && _intra.view.a >= 0) {
       const va = Math.max(0, _intra.view.a), vb = Math.min(_intra.bv.n - 1, _intra.view.b);
       span = (vb - va + 1) * (INTRA_IM[$("stockInterval").value] || 1) / 390;   // bars × minutes-per-bar / RTH-day — same ±25% preset match as the exact minute count gave
-    } else if (_intraDays != null) { span = _intraDays; }   // bars still loading, or a BIRTH VIEW (pre-data emptiness left of bar 0): light what was ASKED — measuring traded minutes there unlit the user's period (the Unity report: "period changed" when only the highlight died)
+    } else if (typeof view.len === "number") { span = view.len; }   // bars still loading, or a BIRTH VIEW (pre-data emptiness left of bar 0): light what was ASKED — measuring traded minutes there unlit the user's period (the Unity report: "period changed" when only the highlight died)
   } else { span = _ssb - _ssa + 1; }
   const btns = [...$("stockPeriod").querySelectorAll("button")];
   let best = null, bestScore = 0.25;
@@ -3986,7 +4003,8 @@ $("stockPeriod").addEventListener("click", e => {                            // 
   const btn = e.target.closest("button"); if (!btn) { return; }
   navPush();                                                                  // period jump -> remember where we were
   const d = +btn.dataset.d;
-  setView({ anchor: "live", span: d === 0 ? "max" : d, res: "auto" });
+  setView({ len: d === 0 ? "max" : d, res: "auto" });
+  chartPlace();
   const lim = quizMax(), fl = dataFloor(), avail = lim - fl + 1;             // a click must never be MUTE: when the preset exceeds the stock's whole life the window can't change — say why, or the button feels dead (the VCX report: 6M on a 78d-old name)
   if (!isIntraday() && d !== 0 && Math.ceil(d) >= avail) { $("status").textContent = tickerOf(selectedTicker) + " listed " + dates[fl] + " — only " + avail + "d of data, so " + btn.textContent + " shows its whole history (= Max)"; }
 });
@@ -4115,14 +4133,14 @@ function stepChart(dir) {                        // ◀ / ▶ (and ← / →): s
     if (nb < 0) { na += -nb; nb = 0; }             // the wall: the FIRST bar stays at the right edge; na may be negative (pre-data emptiness)
     if (dir > 0 && _intraEnd != null && nb > bv.n - 1 - span) { extendIntradayRight(); }   // read-ahead: within a page of the anchored right edge -> pull newer bars
     if (dir < 0 && na < span * 3) { extendIntraday(); }                      // within THREE pages of the loaded left edge -> pull older history early enough that stepping never stalls
-    _intra.view = { a: na, b: Math.min(bv.n - 1, nb) }; redrawStock(); return;
+    _intra.view = { a: na, b: Math.min(bv.n - 1, nb) }; redrawStock(); chartPushDate(); return;
   }
   const lim = quizMax(), A = stockView ? stockView.a : _ssa, B = stockView ? Math.min(lim, stockView.b) : _ssb;   // current window even if a coalesced repaint hasn't landed yet; A may be NEGATIVE at the birth view — clamping it collapsed the span (End after ◀ gave a 2d window)
   const span = B - A + 1, step = sel === "page" ? span : STEP_DAYS[sel], bMin = bEdgeMin(span, lim);
   let na = A + dir * step, nb = B + dir * step;
   if (nb > lim) { na -= nb - lim; nb = lim; }
   if (nb < bMin) { na += bMin - nb; nb = bMin; }
-  stockView = { a: na, b: Math.min(lim, nb) }; redrawStock();   // na may be negative at the birth wall — the pane shows pre-data emptiness
+  stockView = { a: na, b: Math.min(lim, nb) }; redrawStock(); chartPushDate();   // na may be negative at the birth wall — the pane shows pre-data emptiness
 }
 function stepToStart() {                         // jump to the FIRST BAR OF DATA — placed at the RIGHT EDGE of the window (ledger-at-birth: step ▶ from here and watch it build) — the mirror of "now". ONE meaning at EVERY bar size: an intraday view switches to daily bars at the birth (minute history is a ~2y scroll-back window and can't reach most births — "start = left edge of whatever minutes were loaded" made the button mean something different on intraday, the XBI report). Wheel-in from the birth view for minutes where they exist.
   if (chartFloor(selectedTicker) == null) {                                  // the stock's candles haven't landed — its first bar is not known yet; land the moment they do (the candle store's landing hook re-runs this), at the TRUE first bar
@@ -4131,14 +4149,14 @@ function stepToStart() {                         // jump to the FIRST BAR OF DAT
     return;
   }
   navPush();                                                                 // "start" is a jump -> remember where we were
-  if (isIntraday()) { _intraViewWant = "birth"; _viewSig = ""; }             // place the FIRST-EVER candle at the VERY RIGHT once the anchored bars land (pre-floor bars give look-left context where minutes exist); force the re-derive — pressing start while ALREADY anchored at the birth must still snap the view (same sig would skip the rebuild and strand the wish)
-  setView({ anchor: dataFloor() });
+  if (view.len === "max") { return; }                                        // the whole history is already shown
+  setView(viewEndingAt(dataFloor() + 1)); chartPushDate();
 }
 function stepToNow() {                           // jump back to the latest session (or the quiz cut), keeping the current span
   navPush();                                                                 // "now" is a jump -> remember where we were
   const fenced = _quiz && !_quiz.revealed;
-  if (isIntraday() && _intraEnd == null && _intra && !fenced) { const span = _intra.view.b - _intra.view.a + 1; _intra.view = { a: Math.max(0, _intra.bv.n - span), b: _intra.bv.n - 1 }; redrawStock(); return; }   // window already ends at the newest session: just slide the loaded bars to the right edge — no refetch
-  setView({ anchor: "live" });
+  if (isIntraday() && _intraEnd == null && _intra && !fenced) { const span = _intra.view.b - _intra.view.a + 1; _intra.view = { a: Math.max(0, _intra.bv.n - span), b: _intra.bv.n - 1 }; redrawStock(); chartPushDate(); return; }   // window already ends at the newest session: just slide the loaded bars to the right edge — no refetch
+  setView({ mid: "live" }); chartPushDate();
 }
 $("stepBack").addEventListener("click", e => { e.currentTarget.blur(); stepChart(-1); });
 $("stepFwd").addEventListener("click", e => { e.currentTarget.blur(); stepChart(1); });
@@ -4166,7 +4184,7 @@ let _panS = null, _gutDrag = null, _selS = null;
 $("priceChart").addEventListener("mousedown", e => {
   e.preventDefault();
   if (_endedJump && _endedJump.tk === selectedTicker) {   // the pane is the "history ended before this window" note: the click IS the jump intent (the chart is empty — nothing else a click here could mean)
-    navPush(); const di = _endedJump.di; _endedJump = null; setView({ anchor: di }); return;
+    navPush(); const di = _endedJump.di; _endedJump = null; setView(viewEndingAt(di + 1)); chartPushDate(); return;
   }
   const pc = $("priceChart"), div = +pc.dataset.vpdiv || 0;
   if (div) {
@@ -4203,6 +4221,7 @@ window.addEventListener("mouseup", () => {
   const s = _selS; _selS = null; s.rect.remove(); document.body.style.userSelect = "";
   if (s.x1 == null || Math.abs(s.x1 - s.x0) < 8 || !_spx) { return; }        // a shift-click, not a selection
   applySelZoom(Math.round(_spx.invert(Math.min(s.x0, s.x1))), Math.round(_spx.invert(Math.max(s.x0, s.x1))));
+  chartPushDate();
 });
 function applySelZoom(pa, pb) {                    // zoom the window to selected pane bars [pa,pb]; bar size rides the same ladder as the wheel (unless bar-locked)
   const interval = $("stockInterval").value;
@@ -4231,10 +4250,7 @@ function applySelZoom(pa, pb) {                    // zoom the window to selecte
   if (!barLock && s < 35) {                        // small selection -> intraday bars over those dates (same handoff as wheel zoom-in)
     const perDay = { "4h": 2, "2h": 4, "1h": 7, "15m": 26, "5m": 78, "1m": 390 };
     const size = IV_ORDER.slice().reverse().find(iv => s * perDay[iv] >= 60) || "1m";
-    $("stockInterval").value = size;
-    _intraEnd = db >= dates.length - 1 ? null : db;                          // historical window -> anchor the intraday chart there
-    _intraDays = s; _intra = null;
-    _stockKey = ""; redrawStock(); return;
+    setView({ mid: db >= dates.length - 1 ? "live" : (da + db + 1) / 2, len: s, res: size }); return;   // the selected sessions, at intraday candles
   }
   if (!barLock) { autoDailyIv(s); }
   redrawStock();
@@ -4255,28 +4271,21 @@ window.addEventListener("mousemove", e => {                                  // 
   }
   else if (na !== _ssa || nb !== _ssb) { stockView = { a: na, b: nb }; redrawStock(); }
 });
-window.addEventListener("mouseup", () => { if (_panS) { _panS = null; $("priceChart").style.cursor = "grab"; document.body.style.userSelect = ""; } });
+window.addEventListener("mouseup", () => { if (_panS) { const moved = _panS.intra ? (_intra && (_intra.view.a !== _panS.a || _intra.view.b !== _panS.b)) : (!!stockView && (stockView.a !== _panS.a || stockView.b !== _panS.b)); /* the window the drag wrote: the drawn _ssa/_ssb land a frame later */ _panS = null; $("priceChart").style.cursor = "grab"; document.body.style.userSelect = ""; if (moved) { chartPushDate(); } } });   // a drag that moved the window moves the shared date (sync on)
 function autoDailyIv(span) {                     // auto-granularity for daily-sourced views (IBKR-style): 1D out to ~9mo, 1W to ~8y, 1M beyond
   const iv = span <= 189 ? "1D" : span <= 2016 ? "1W" : "1M";
   if ($("stockInterval").value !== iv) { $("stockInterval").value = iv; _stockKey = ""; }
 }
-function switchIntraSize(iv, t0, t1) {           // switch bar size preserving the visible TIME range: ask /candles at the new size (server-cached minutes -> fast) and land the view on [t0,t1] when it arrives
-  const t = _lastStockArgs ? _lastStockArgs.t : _shownStock;
-  if (!t || !_intra) { return false; }
-  const oldIv = $("stockInterval").value;
-  const anchor = _intraEnd == null ? "live" : String(Math.min(dates.length - 1, _intraEnd));
-  _intraExt.extra = Math.max(0, (INTRA_BASE[oldIv] + _intraExt.extra) - INTRA_BASE[iv]);   // keep the FETCHED window's day-count constant across the switch -> same day-window, warm server cache
-  _intraExt.key = t + "|" + iv + "|" + $("ethMode").value + "|" + anchor; _intraExt.pending = false;   // EXACT ekey format (incl. ethMode!) — the old omission made intradayBars treat every switch as an anchor change and reset the window
-  $("stockInterval").value = iv;
-  _intraViewWant = { t0, t1 };                     // resolved by intradayBars once the new-size candles land (barIndexOfT)
-  _intra = null;
-  _stockKey = ""; redrawStock();
+function switchIntraSize(iv, t0, t1) {           // another candle size over the time range [t0, t1] (ms): the window is time, so it is that range at the new size
+  if (!_intra) { return false; }
+  const live = _intraEnd == null && t1 === Infinity, T0 = tOfMs(t0), T1 = t1 === Infinity ? _barT1(_intra.bv, _intra.bv.n - 1) : tOfMs(t1);
+  setView({ mid: live ? "live" : (T0 + T1) / 2, len: Math.max(0.01, T1 - T0), res: iv });
   return true;
 }
 $("priceChart").addEventListener("wheel", e => {                             // scroll on the chart to zoom (around the cursor); bar size auto-scales with the zoom (unless bar-locked)
   e.preventDefault();
   const rect = $("priceChart").getBoundingClientRect();
-  const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 50)));
+  const frac = $("syncWin").checked ? 0.5 : Math.max(0, Math.min(1, (e.clientX - rect.left - 44) / Math.max(1, rect.width - 50)));   // with the shared date on, a zoom keeps it: around the window's middle
   const factor = e.deltaY < 0 ? 0.82 : 1.22;
   if (isIntraday()) {                                                        // intraday: zoom WITHIN the fetched bars -> re-slice, no refetch
     if (!_intra) { return; }                                                 // bars still loading -> ignore the zoom rather than falling back to the daily view
@@ -4292,8 +4301,8 @@ $("priceChart").addEventListener("wheel", e => {                             // 
         const d0 = _etParts(bv.candles[Math.max(0, na)].t).date, d1 = _etParts(bv.candles[nb].t).date;
         const bis = ds => { let lo = 0, hi = dates.length; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] < ds) { lo = m + 1; } else { hi = m; } } return lo; };
         const ia = Math.min(dates.length - 1, bis(d0)), ib = Math.min(dates.length - 1, Math.max(ia + 5, bis(d1)));
-        $("stockInterval").value = "1D"; stockView = { a: ia, b: ib }; _intra = null; _intraDays = null; _intraEnd = null;
-        autoDailyIv(ib - ia + 1); _stockKey = ""; redrawStock(); return;
+        const s2 = ib - ia + 1;
+        setView({ mid: ib >= dates.length - 1 ? "live" : (ia + ib + 1) / 2, len: s2, res: s2 <= 189 ? "1D" : s2 <= 2016 ? "1W" : "1M" }); return;   // the same sessions, at daily-family candles
       }
     }
     if (barLock && factor > 1 && na <= 0 && nb === n - 1) { extendIntraday(); }   // locked zoom-out at the fetched wall -> buffer older bars instead of coarsening
@@ -4311,10 +4320,7 @@ $("priceChart").addEventListener("wheel", e => {                             // 
     if (!barLock && factor < 1 && s < 35 && $("stockInterval").value === "1D") {   // zooming IN past daily resolution -> intraday bars over THESE dates (any era; that period's minutes fetch on demand)
       const perDay = { "4h": 2, "2h": 4, "1h": 7, "15m": 26, "5m": 78, "1m": 390 };
       const size = IV_ORDER.slice().reverse().find(iv => s * perDay[iv] >= 60) || "1m";
-      $("stockInterval").value = size;
-      _intraEnd = nb >= N - 1 ? null : nb;                                   // historical window -> anchor the intraday chart there
-      _intraDays = s; _intra = null;
-      _stockKey = ""; redrawStock(); return;
+      setView({ mid: nb >= N - 1 ? "live" : (na + nb + 1) / 2, len: s, res: size }); return;   // the same sessions, at intraday candles
     }
     if (!barLock) { autoDailyIv(s); }
     redrawStock();
@@ -4334,8 +4340,7 @@ $("tradesList").addEventListener("click", e => {
     const d0 = +row.dataset.ci, N = dates.length;
     navPush();                                         // an event deserves context on BOTH sides, so it lands centered rather than at the right edge like the as-of
     selectedTicker = row.dataset.tk; _dockOpen.chart = true;   // clicks from the map/list). ⟨ returns to where you were.
-    const spanD = view && view.span ? view.span : 126;
-    setView({ anchor: Math.min(N - 1, d0 + Math.floor(spanD / 2)), res: "1D" });   // anchor = right edge, so date-at-center = anchor date + half a span. Daily res: ledger events are daily-scale
+    setView({ mid: Math.min(N - 1, d0) + 0.5, res: "1D" }); chartPushDate();   // the event's session at the window's middle. Daily res: ledger events are daily-scale
     return;
   }
   if (row.classList.contains("hrow")) { selectedTicker = row.dataset.tk; render(); return; }   // basket holding: just pin its chart (no window to zoom)
@@ -4345,8 +4350,7 @@ $("tradesList").addEventListener("click", e => {
   const N = dates.length, ti = +row.dataset.i, to = +row.dataset.o, mid = Math.round((ti + to) / 2);
   navPush();
   selectedTicker = row.dataset.tk; _dockOpen.chart = true;                  // show THIS trade's stock on the chart
-  const spanD = (view && typeof view.span === "number") ? view.span : Math.max(1, _ssb - _ssa + 1);
-  setView({ anchor: Math.min(N - 1, mid + Math.floor(spanD / 2)) });        // anchor = right edge, so the trade's midpoint sits at the centre; span and resolution as they are
+  setView({ mid: Math.min(N - 1, mid) + 0.5 }); chartPushDate();            // the trade's middle session at the window's middle; length and candle size as they are
 });
 let panelOpen = false;
 
@@ -4429,7 +4433,8 @@ function saveView() {
   v.rankAtEnd = +$("rankSlider").value >= cursorRange("rank").hi;
   v.sliderAtEnd = +$("slider").value >= cursorRange("map").hi;   // was the treemap cursor on its legal edge? -> follow new sessions on reload
   v.bktEndAtEnd = +$("bktEnd").value >= dates.length - 1;      // same for the backtest window END: a raw index is stranded one day short when a new session appends, so a strategy renders up to the stale last day (the "stuck at yesterday" bug)
-  v.chartView = viewSnap();                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
+  v.chartView = viewSnap();
+  v.cursorT = _cursorT;                                         // the shared cursor moment (a chart-set moment is finer than any slider)                                    // the exact chart window (zoom/anchor/intraday view) — a refresh must not move the view
   try { localStorage.setItem(VIEWKEY, JSON.stringify(v)); } catch (e) {}
 }
 let _saveT = null;
@@ -4495,14 +4500,12 @@ function loadView() {
   if (v.hdrCompact === true) { document.body.classList.add("hdrc"); $("hdrClps").textContent = "⌄"; }   // restore the compact header (every persisted view key must be restored — the fund lesson)
   if (typeof v.sectorsMode === "boolean") { sectorsMode = v.sectorsMode; $("sectorsBtn").classList.toggle("on", sectorsMode); }
   if (v._secH && typeof v._secH === "object") { _secH = v._secH; }
-  if (v.chartView && typeof v.chartView === "object" && v.chartView.v) {   // restore the chart's VIEW STRUCT across refreshes ("live" anchors naturally follow new sessions)
-    const s = v.chartView;
-    view = { anchor: s.v.anchor === "live" ? "live" : Math.max(0, Math.min(dates.length - 1, +s.v.anchor || 0)),
-             span: s.v.span === "max" ? "max" : Math.max(0.1, +s.v.span || DEFAULT_SPAN),
-             res: s.v.res || "auto" };
+  if (typeof v.cursorT === "number") { _cursorT = v.cursorT; }
+  if (v.chartView && typeof v.chartView === "object" && v.chartView.v && v.chartView.v.mid != null) {   // the chart's window across refreshes ("live" follows new sessions); one saved before the window was time is not converted - the default
+    const s2 = v.chartView.v;
+    view = { mid: s2.mid === "live" ? "live" : +s2.mid, len: s2.len === "max" ? "max" : Math.max(0.01, +s2.len || DEFAULT_SPAN), res: s2.res || "auto" };
     _viewSig = "";
     _applyView();
-    _intraViewWant = (s.ivw && typeof s.ivw.a === "number") ? { a: s.ivw.a, b: s.ivw.b } : null;   // after _applyView — land on the remembered intraday bars once they load
   }
   if (selectedTicker && !INSTR[selectedTicker]) {
     if (selectedTicker.startsWith("⌀")) { selectedTicker = null; }   // a saved ⌀-average can't be re-fetched — its membership was a click-time snapshot of a window; clear it instead of asking the dataset for "⌀…"
@@ -4650,27 +4653,19 @@ function renderRankPanel(i, W) {
   const warn = hist ? " · ⚠ HISTORICAL — the List's cursor is at " + dates[i] + ", not the latest session" : "";
   _rankShow(rows, metric, dir, dates[a] + " → " + dates[i] + " · " + W + "d" + ((metric === "impact" || metric === "depth") ? " · min $" + MINDV + "M/day" : "") + " · " + (wOnly ? "watchlist" : "S&P 500") + (metric === "rsred" ? " · excess vs SPY on its ≤−0.5% days (check the up column: defensive names are up-negative, accumulation is up-neutral+)" : "") + ((metric === "vshift" || metric === "dshift") ? " · this window vs every same-length window in its prior 250 sessions — p = percentile, × = vs the median window" : "") + ((metric === "vsurge" || metric === "dsurge") ? " · loudest single day in the window vs its own prior-20-day median — the chart's effort-tint scale (≥2× is what brightens bars)" : "") + (metric === "cmf" ? " · Chaikin Money Flow over the window (−1…+1)" : "") + warn);
 }
-let _chartCursor = null;
-function chartAtCursor(tk, span, forceDaily, atIdx, own) {
-  const i = Math.max(0, Math.min(dates.length - 1, atIdx != null ? atIdx : +$("slider").value));
-  _syncView();                                     // fold gestures first, so the adapt test below reads the TRUE span/res
-  const cur = (own && atIdx != null) ? atIdx : +$("slider").value;
-  const held = (atIdx == null || own) && !span && _dockOpen.chart && !!selectedTicker && _chartCursor === cur;
-  const jump = !held && (i < dates.length - 1 || !!span);
-  const adapt = !barLock && !span && !forceDaily && _resolveRes({ ...view, res: "auto" }) !== _resolveRes(view);   // would re-pairing change the bars? (never while bar-locked: setView keeps the size)
-  if (jump || adapt) { navPush(); }                // BEFORE the ticker mutation — the snapshot must carry the PREVIOUS stock, or ⟨ restores the old window onto the new name
+function chartAtCursor(tk) {
+  _syncView();                                     // what is visible now is the window the new name lands in
   exitSectors();
   selectedTicker = tk; _dockOpen.chart = true;
-  if (!jump && !adapt) { _chartCursor = cur; render(); queueSave(); return; }
-  setView({ ...(jump ? { anchor: i >= dates.length - 1 ? "live" : i } : {}), ...(span ? { span, res: "1D" } : forceDaily ? { res: "1D" } : { res: "auto" }) });
-  _chartCursor = cur;                              // anchored at (or held under) this cursor - set AFTER the view write, which ends any hold: a later click at the same cursor keeps the window, a scrub then a click re-anchors
+  _applyView();
+  _stockKey = ""; render(); queueSave();
 }
 $("rankBody").addEventListener("click", e => {
   const r = e.target.closest(".rrow"); if (!r) { return; }
   const tk = r.dataset.tk, span = +r.dataset.span || 0;
   if (INSTR[tk]) {
-    if (span) { $("showSetup").checked = true; }   // a setup row: open at THE SETUP'S OWN SCALE with the setup lens on, so the shading shows WHY it qualified
-    chartAtCursor(tk, span, !!span, rankCursor(), true);
+    if (span) { $("showSetup").checked = true; }   // a setup row: the setup lens on, so the shading shows WHY it qualified (its own scale no longer forced: a click never changes the period)
+    chartAtCursor(tk);                             // the name alone: the window stays (2026-10-09)
   }
   else { exitSectors(); fetchTicker(tk); }         // market-universe names have no record yet — fetch it on demand (shows the fetching placeholder, same as search)
 });
@@ -5178,7 +5173,7 @@ function drawComoveView() {
         if (k >= 0) {
           const ci = Math.max(0, Math.min(dates.length - 1, +$("cmSlider").value));
           const q2 = (_cmw.hit || [])[k];
-          if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t, 0, false, ci, true); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
+          if (q2 && q2.atom) { if (INSTR[q2.t]) { chartAtCursor(q2.t); pulseTile(q2.t); } else { fetchTicker(q2.t); } }   // an atom charts its name AT the pane's date and pulses its tile (the reverse pointing); a name outside the S&P records fetches on demand
           else if (q2 && q2.nd) { chartGroupAvg(tickerOf(q2.nm) + " \u00b7 " + q2.cnt, { kind: "cluster", set: _cmw.uni || cmUniverse(), as_of: dates[_cmw.wb], window: _cmw.wb - _cmw.wa + 1, node: q2.nd.id, own: false }, cmUniverseLabel() + " " + (_cmw.wlbl || "")); }   // a MASS charts its RECIPE: the node of the tree the pane shows, its window ending at that tree's close
         }   // a still click = select: an atom charts its name AT the pane's date; a MASS charts its equal-weight composite (world-masked) at the same date
       }
@@ -5581,8 +5576,50 @@ function _cursorQueue(o) {                         // rAF for vsync pacing PLUS 
   for (const k2 in o) { if (o[k2]) { _cursorPend[k2] = true; } }
   if (!_cursorRaf && !_cursorTmo) { _cursorRaf = requestAnimationFrame(_cursorFlush); _cursorTmo = setTimeout(_cursorFlush, 48); }
 }
+// sync on, the panes share ONE MOMENT in trading time (_cursorT). The treemap, the List and the clustering pane hold numbers as of each
+// close, so they show the last close at or before it, and moving one of their sliders puts the cursor at that close; the chart's middle is
+// the moment itself, and moving the chart moves the moment anywhere - the panes follow when it passes another close.
+let _cursorT = null;
+function cursorMoment() {                          // the cursor the chart marks: the shared moment (sync on), else the treemap cursor's close
+  if ($("syncWin").checked && _cursorT != null) { return _cursorT; }
+  return Math.max(0, Math.min(dates.length - 1, +$("slider").value)) + 1;
+}
+// date, or ending at the newest session when the date is nearer to it than half the window - and the chart is a fourth cursor: moving it in
+// time (the arrows, start, now, a drag, a selection, a trade's row, ⟨ ⟩) moves the shared date to its middle (last one touched wins); its
+function chartMomentOf() {                         // the moment the chart's window stands for: its middle, or the newest close when it ends there
+  _syncView();
+  return view.mid === "live" || view.len === "max" ? liveEdge() + 1 : view.mid;
+}
+let _placeT = null, _placedFor = null;
+function chartPlace(now, inline) {                 // SYNC ON: the chart's middle is the cursor moment (within half a candle: candles are whole). now: at once (an intraday chart is otherwise placed once the hand settles - each place asks the bars around it); inline: from the chart's own draw, which draws the placed window itself. Returns true when it moved the window
+  if (!$("syncWin").checked || !dates.length || !selectedTicker || (_quiz && !_quiz.revealed) || view.len === "max") { return false; }   // Max shows the whole history: no place to take
+  if (isIntraday() && !now) { clearTimeout(_placeT); _placeT = setTimeout(() => { _placeT = null; chartPlace(true); }, 250); return false; }
+  if (_cursorT == null) { _cursorT = Math.max(0, Math.min(dates.length - 1, +$(_curTouch).value)) + 1; }   // the last-touched cursor's close
+  const T = _cursorT;
+  if (inline && _placedFor === T) { return false; }
+  _placedFor = T;
+  _syncView();                                     // what is drawn now
+  const want = T + view.len / 2 >= liveEdge() + 1 ? "live" : T;   // nearer the newest close than half the window: it ends there
+  const tol = isIntraday() ? _barLenT() / 2 + 1e-9 : 0.5;
+  if (want === "live" ? view.mid === "live" : (view.mid !== "live" && Math.abs(view.mid - want) <= tol)) { return false; }
+  view = { ...view, mid: want }; _applyView();
+  _stockKey = "";
+  if (!inline) { _cursorQueue({ map: true, save: true }); }
+  return true;
+}
+function chartPushDate() {
+  if (!$("syncWin").checked || !dates.length || (_quiz && !_quiz.revealed)) { return; }
+  const T = chartMomentOf(), k = Math.max(0, Math.min(dates.length - 1, Math.floor(T + 1e-9) - 1));   // the last close at or before T: session j closes at T = j + 1
+  _cursorT = T; _placedFor = T;
+  const moved = +$("slider").value !== k;
+  $("slider").value = k;
+  syncCursor("slider", { moment: T });             // the List and the clustering pane at that close; the chart stands at T already
+  if (moved) { _cursorQueue({ map: true, save: true }); } else { _stockKey = ""; redrawStock(); queueSave(); }   // the treemap at its new close, or only the chart's cursor line
+}
 function syncCursor(srcId, opts) {                 // ONE transcription of the cursor-motion law: record the last writer, move the timeline mark, mirror the date while sync is ON (last writer wins, both directions), and schedule the repaints through the coalescer. Mirrors set VALUES directly - never dispatch events - so a mirror can never echo. Windows are NOT touched. opts.scrub marks a continuous drag (tween skipped).
   _curTouch = srcId;
+  { const k = Math.max(0, Math.min(dates.length - 1, +$(srcId).value));   // THE CURSOR MOMENT: a slider names a close; the chart passes its own moment - kept while the slider still shows its close (a restore, a repaint)
+    if (opts && opts.moment != null) { _cursorT = opts.moment; } else if (!(_cursorT != null && Math.floor(_cursorT + 1e-9) - 1 === k)) { _cursorT = k + 1; } }
   tlMark();
   const scrub = !!(opts && opts.scrub);
   const v = Math.max(0, Math.min(dates.length - 1, +$(srcId).value));
@@ -5593,6 +5630,7 @@ function syncCursor(srcId, opts) {                 // ONE transcription of the c
     else { if (+$("slider").value !== v) { $("slider").value = v; } _cursorQueue({ map: true, save: true, scrub }); }
   } else if (srcId === "cmSlider") { _cursorQueue({ pane: true, save: true, scrub }); }
   else if (srcId === "rankSlider") { _cursorQueue({ rank: true, save: true, scrub }); }
+  chartPlace();                                    // with sync on, the chart sits at the shared date
 }
 function cursorRange(kind) {
   const last = dates.length - 1, back = [], fwd = [];
@@ -7334,7 +7372,7 @@ function startQuiz() {
     exitSectors();
     selectedTicker = qz.ticker;
     stockView = { a: Math.max(0, qz.cut - span + 1), b: qz.cut };
-    $("stockInterval").value = dailyFamilyIv(); _intra = null; _intraEnd = null; _intraDays = null; _intraViewWant = null;
+    $("stockInterval").value = dailyFamilyIv(); _intra = null; _intraEnd = null;
     yLock = null; $("yLockBtn").classList.remove("on");
     _stockKey = ""; render();
     quizBar();
@@ -7351,7 +7389,7 @@ function quizGuess(dir) {                           // dir "up"/"down" = a score
     if (dir) { q.correct = (dir === "up") === (ret >= 0); _quizScore.n++; if (q.correct) { _quizScore.w++; } }
     else { q.shown = true; }                                                   // "show answer": revealed but not scored
     stockView = { a: Math.max(0, q.cut - (q.span || DEFAULT_SPAN) + 1), b: Math.min(dates.length - 1, fwd + 10) };    // reveal the outcome; keep the quiz's period on the history side
-    _intra = null; _intraEnd = null; _intraDays = null;                          // keep the quiz's bar size (don't force 1D)
+    _intra = null; _intraEnd = null;                                           // keep the quiz's bar size (don't force 1D)
     _stockKey = ""; render();
     quizBar();
   }).catch(e => { _quizBusy = false; $("status").textContent = "quiz: " + String(e).slice(0, 80); });
@@ -7402,7 +7440,7 @@ function wallCaseJump() {
     const res = dailyFamilyIv();                                             // case study needs daily-sourced bars; a daily-family size is kept as-is
     exitSectors();
     selectedTicker = cs.ticker;
-    setView({ anchor: right >= dates.length - 1 ? "live" : right, span, res });
+    setView({ mid: right >= dates.length - 1 ? "live" : right + 1 - span / 2, len: span, res }); chartPushDate();
     $("status").textContent = "wall case (v" + cs.ver + "): " + cs.ticker + " · " + (cs.dir === "up" ? "LONG" : "SHORT") + " " + (cs.ver === 2 ? "reversal (bar color vs press)" : (cs.hollow ? "breakout (wall broke)" : "bounce (wall held)")) + " · absorbed " + dates[cs.bar];   // after setView's render, so the deal stays readable
   }).catch(e => { $("status").textContent = "wall case: " + String(e).slice(0, 80); });
 }
@@ -7415,7 +7453,7 @@ function chartGroupAvg(name, recipe, srcLbl) {
   INSTR[key] = { t: key, name: "equal-weight avg · " + srcLbl + " · chosen at the close of " + recipe.as_of, sector: recipe.kind === "sector" ? recipe.name : "clusters",
                  earn: [], extra: true, synth: true, recipe: b64url(JSON.stringify(recipe)), members: null, born: null, from: null };
   _stockKey = "";                                  // same key, new identity: the redraw memo must not eat the rebuild
-  chartAtCursor(key, undefined, undefined, Math.min(dates.length - 1, at + 1 + (typeof view.span === "number" ? view.span : DEFAULT_SPAN) - 1));   // the chart opens with its window STARTING on the first session after the close it was chosen at; its past is to the left
+  chartAtCursor(key);                              // the basket charted where the window is (2026-10-09: a click never moves it); the line carries its whole past, the engine trades it from its close
   $("status").textContent = "⌀ " + name + " — its members as of " + recipe.as_of + "'s close, computed on the server";
 }
 function fetchTicker(q) {                          // any-name search: the name's METADATA record comes from THE dataset via /members?names= (the same endpoint the boot and the watchlist extras use; its candles come from /candles like every chart); chart-only extra for this session. NEVER resets the visible window/period — a search keeps you on the same dates, just a different stock. A name the dataset lacks is said so, honestly (the dataset is the complete US market; OTC/foreign extras enter via watchlist.txt -> the next refresh)
@@ -7596,6 +7634,11 @@ async function boot() {
   INSTR = {}; for (const s of stocks) { INSTR[s.t] = s; }
   for (const b of (bench.members || [])) { if (!INSTR[b.t]) { INSTR[b.t] = b; } }   // SPY / RSP: chartable + searchable identity records
   _dayIdx = new Map(dates.map((d, i) => [d, i]));
+  { const calj = await fetch("/calendar?from=" + dates[0]).then(r => r.json());   // THE EXCHANGE'S SESSIONS: the chart's trading time (tOfMs) reads them - session k is dates[k], then the sessions after the dataset's through today
+    const by = new Map(calj.dates.map((d, i) => [d, i])), o = [], c = [];
+    for (const d of dates) { const k = by.get(d); if (k == null) { throw new Error("boot: the exchange calendar has no session " + d); } o.push(calj.open[k]); c.push(calj.close[k]); }
+    for (let k = by.get(dates[dates.length - 1]) + 1; k < calj.dates.length; k++) { o.push(calj.open[k]); c.push(calj.close[k]); }
+    _calT = { o, c }; }
   $("slider").max = dates.length - 1; $("slider").value = dates.length - 1;
   $("bktStart").max = dates.length - 1; $("bktStart").value = 0;
   $("bktEnd").max = dates.length - 1; $("bktEnd").value = dates.length - 1;
