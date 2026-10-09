@@ -12,6 +12,12 @@
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
   const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE"].join(",")).then(r => r.json())).held);
+  const drawnMidT = () => {                         // THE MOMENT IN THE MIDDLE OF WHAT IS DRAWN (2026-10-09: the window is time, the cursor a moment) - read off the drawn candles, not the view's own number
+    paint();
+    if (isIntraday() && _intra && _intra.bv && _intra.bv.n) { const bv = _intra.bv, a = Math.max(0, _intra.view.a), b = Math.min(bv.n - 1, _intra.view.b); return (tOfMs(bv.candles[a].t) + tOfMs(bv.candles[b].tEnd)) / 2; }
+    return (_ssa + _ssb + 1) / 2;
+  };
+  const atClose = (k, slack) => Math.abs(drawnMidT() - (k + 1)) <= (slack || 0.5);   // the drawn middle at session k's close, within half a (daily) candle
   const t0 = Date.now(), fails = [], errs = [];
   window.addEventListener("error", e => errs.push(String(e.message).slice(0, 100)));
   window.addEventListener("unhandledrejection", e => errs.push("promise: " + String((e.reason && e.reason.message) || e.reason).slice(0, 90)));   // also catch rejected fetch/.then chains (server-derive callbacks) — a swallowed async error is the exact false-pass the "no uncaught errors" check must catch
@@ -310,19 +316,20 @@
   await step("start from intraday keeps bars + anchors at birth", async () => {
     await until(() => chartFloor(selectedTicker) != null, 15000);      // the stock's first bar comes from its CANDLES (unmasked, /candles) — the oracle for where "start" must land; wait for them like the app does
     const first = chartFloor(selectedTicker);
-    const daysWas = _intraDays, widthWas = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
+    _syncView(); const lenWas = view.len, widthWas = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
     click($("stepStart")); paint();
-    await until(() => _intra && _intra.view.a < 0, 30000);            // the birth placement landed: pre-data emptiness left of bar 0 (the fetch edge _intraEnd moves forward with the pre-warm — assert the STRUCT's anchor instead)
+    await until(() => { paint(); return _intra && _intra.view.a < 0; }, 30000);   // the birth view landed: emptiness left of the first candle
     const okIv = $("stockInterval").value === "5m";                   // candle size SURVIVES
-    const anchorAt = view.anchor, birthView = !!(_intra && _intra.view.a < 0 && _intra.view.b >= 0);   // the BIRTH VIEW landed: pre-data emptiness left of bar 0, bar 0 on screen
-    const okAnchor = anchorAt === first || birthView;                 // the struct's anchor is the FETCH edge: an anchored landing pre-warms FORWARD (extendIntradayRight), and for a name born within ~60 sessions of the live edge that edge IS today (SPCX: 2122 -> 2165) while the visible window stays at birth — assert what the user sees
-    const okSpan = _intraDays === daysWas;                            // window span SURVIVES
+    const bvS = _intra && _intra.bv, vbS = _intra ? Math.min(bvS.n - 1, _intra.view.b) : -1;
+    const anchorAt = vbS >= 0 ? _dayIdx.get(_etParts(bvS.candles[vbS].t).date) : null, birthView = !!(_intra && _intra.view.a < 0 && _intra.view.b >= 0);   // the window ends with the first session: its last drawn candle there, emptiness to its left
+    const okAnchor = birthView && (anchorAt === first || (bvS && tOfMs(bvS.candles[0].t) >= first + 1));   // (a name whose minutes begin after its first session: its first minute candle)                 // the struct's anchor is the FETCH edge: an anchored landing pre-warms FORWARD (extendIntradayRight), and for a name born within ~60 sessions of the live edge that edge IS today (SPCX: 2122 -> 2165) while the visible window stays at birth — assert what the user sees
+    _syncView(); const okSpan = typeof view.len === "number" && Math.abs(view.len - lenWas) <= Math.max(0.02, lenWas * 0.05);   // the window's length SURVIVES (within a candle's rounding)
     const width = _intra ? (_intra.view.b - _intra.view.a + 1) : null;
     const okWidth = widthWas == null || (width != null && Math.abs(width - widthWas) <= Math.ceil(widthWas * 0.1));
     key("End"); paint();
     click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
     log(okIv && okAnchor && okSpan && okWidth, "start from intraday keeps bars + anchors at birth",
-        (okIv ? "5m kept" : "bars changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: view.anchor=" + anchorAt + " vs first=" + first + " (" + selectedTicker + ")") + " · span " + (okSpan ? "kept" : "changed") + " · width " + (okWidth ? width + "≈" + widthWas + " slots kept" : "CHANGED " + widthWas + "→" + width));
+        (okIv ? "5m kept" : "bars changed to " + $("stockInterval").value) + " · anchor " + (okAnchor ? "@ " + dates[first] : "WRONG: the last drawn session=" + (anchorAt == null ? "none" : dates[anchorAt]) + " vs first=" + first + " (" + selectedTicker + ")") + " · span " + (okSpan ? "kept" : "changed") + " · width " + (okWidth ? width + "≈" + widthWas + " slots kept" : "CHANGED " + widthWas + "→" + width));
   });
 
   // 8 — dock panels. The left stack is TABBED: a panel can be OPEN yet parked behind another tab,
@@ -388,50 +395,44 @@
     $("rankMetric").value = "ret"; $("rankMetric").dispatchEvent(new Event("change")); paint();   // don't leave the EXPENSIVE setup screen selected for every later step's paints
   });
 
-  // 10b — treemap playback: with the date slider scrubbed BACK, a List-row click opens the chart AT
-  // that date (window right edge = cursor) — "check what happened" without manual re-scrubbing.
-  // month but the candle is 1 day" — chartAtCursor's plain form now passes res "auto"). A small
-  // leftover span therefore lands INTRADAY, and a cold historical month fetches minutes for a while
-  // — so the landing is asserted on the VIEW STRUCT (anchor + ticker + paired size), with the drawn
-  // text awaited only in the daily family; the row2 sub-check below still proves a full intraday
-  // landing draws. (The old contract — bar size always kept — died with the 1M/1D report; span
-  // stomps are still the crime: a chosen Max/monthly view keeps span AND, via the ladder, its bars.)
-  await step("scrubbed List click lands at the cursor date", async () => {
-    const iPast = dates.length - 200;
-    $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR (2026-09-16): the List is scrubbed by its own slider, the map's stays where it is
-    await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // wait for rows STAMPED for the scrubbed date — the kept previous-date .rrow satisfied a bare querySelector INSTANTLY (never waited for the real fetch), so a stale-date click could pass
-    const row = $("rankBody").querySelector(".rrow");
-    if (!row) { log(false, "scrubbed List click lands at the cursor date", "no List rows at the scrubbed date (server rankrows never landed)"); return; }
-    const tkc = row.dataset.tk, inInstr = !!INSTR[tkc], univc = $("rankUniv").value, spanc = row.dataset.span || "";   // failure forensics: WHICH row, was it chartable, which universe (a market-universe row fetches async and the read below would be too early)
-    const sldc = $("slider").value, syncc = $("syncWin").checked;                              // more forensics: the slider AT CLICK TIME (a synced/reset slider makes chartAtCursor see the live edge) + sync state
-    row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
-    const viewc = JSON.stringify(view) + " tk=" + selectedTicker;                              // the view struct right after the click
-    const intraLand = isIntraday();                                                           // a small kept span re-pairs into intraday bars — the drawn text then waits on a cold minute fetch, so assert the struct
-    const landed = view.anchor === iPast && selectedTicker === tkc
-                && (intraLand ? _intraEnd === iPast : await until(() => range().includes("→ " + dates[iPast]), 12000));
-    $("slider").value = iPast - 21; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    const followed = intraLand ? (_intraEnd === iPast) : (range().includes("→ " + dates[iPast]) && !range().includes("→ " + dates[iPast - 21]));
-    $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.bar === "5m")); paint();   // click the 1D PERIOD (5m bars), then click a row: the 1-day span the user JUST CHOSE must survive — only the anchor moves (the LUNR report)
-    await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // back at iPast: wait for rows STAMPED for iPast (the slider round-trip to iPast-21 and back refetched), not a kept frame
-    const row2 = $("rankBody").querySelector(".rrow");
-    if (!row2) { log(false, "scrubbed List click lands at the cursor date", "no List rows for the intraday hand-off"); return; }
-    row2.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
-    const ivAt = $("stockInterval").value, endAt = _intraEnd, daysAt = _intraDays;
-    const intraKept = ivAt === "5m" && endAt === iPast && daysAt === 1;   // span 1 day kept -> 5m pairing kept, anchored at the cursor
-    // Drag left = forward.
-    await until(() => _intra, 30000);                // the anchored era's minutes (cached after the first suite run)
-    const pc = $("priceChart"), rc = pc.getBoundingClientRect();
-    pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 500, clientY: rc.top + 60 }));
-    window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
-    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
-    paint();
-    await new Promise(r => setTimeout(r, 400)); paint();   // let an async right-extension / teleport LAND before reading — a teleport that fired after a synchronous read used to escape; now if it teleports, _intraEnd jumps and fwdOk catches it
-    const fwdOk = _intraEnd != null && _intraEnd <= iPast + 60;   // still anchored, at most one right-extension ahead — NOT live, NOT today
-    $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint();
-    click([...document.querySelectorAll("#stockPeriod button")].find(b => b.dataset.d === "126")); paint();   // chart back to daily at the live edge for the remaining checks
-    log(landed && followed && intraKept && fwdOk, "scrubbed List click lands at the cursor date",
-        (landed ? "lands at " + dates[iPast] : "daily missed: " + range() + " · row=" + tkc + " inINSTR=" + inInstr + " univ=" + univc + " rowSpan=" + spanc + " slider@click=" + sldc + " sync=" + syncc + " after=" + viewc) + (followed ? " · slider inert" : " · slider moved the chart (must not)") + (intraKept ? " · period survives" : " · intraday broke: iv=" + ivAt + " end=" + endAt + " days=" + daysAt) + (fwdOk ? " · forward scrub stays anchored" : " · FORWARD SCRUB TELEPORTED: end=" + _intraEnd));
+  // the chart or, with sync on, by the shared date): the List's own date places the chart when sync is on. A FORWARD drag on an anchored
+  // presumably today"). Drag left = forward.
+  await step("a List row charts its name and keeps the window; with sync on the List's own date places the chart; a forward drag on an anchored intraday window walks toward today", async () => {
+    const iPast = dates.length - 200, syncWas = $("syncWin").checked;
+    let ok = false, note = "";
+    try {
+      $("syncWin").checked = false;
+      setView({ mid: (dates.length - 40) + 1 - (126) / 2, len: 126, res: "1D" }, true); paint();
+      const v0 = JSON.stringify(view);
+      $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();   // THE LIST'S OWN CURSOR
+      await awaitFrame(() => rankStamp("asof") === dates[iPast] && $("rankBody").querySelector(".rrow"), 12000);   // rows STAMPED for the scrubbed date
+      const row = $("rankBody").querySelector(".rrow");
+      if (!row) { throw new Error("no List rows at the scrubbed date (server rankrows never landed)"); }
+      const tkc = row.dataset.tk;
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window })); paint();
+      const kept = !INSTR[tkc] || (JSON.stringify(view) === v0 && selectedTicker === tkc);   // a market-universe row fetches its record first
+      $("syncWin").checked = true;
+      $("rankSlider").value = iPast; $("rankSlider").dispatchEvent(new Event("input", { bubbles: true })); paint();
+      const placed = atClose(iPast);
+      $("syncWin").checked = false;
+      setView({ mid: (iPast) + 1 - (1) / 2, len: 1, res: "5m" }, true); paint();
+      await until(() => { paint(); return !!_intra; }, 30000);
+      const pc = $("priceChart"), rc = pc.getBoundingClientRect();
+      pc.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 500, clientY: rc.top + 60 }));
+      window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true, view: window, clientX: rc.left + 200, clientY: rc.top + 60 }));
+      window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, view: window }));
+      paint(); await new Promise(r => setTimeout(r, 400)); paint();   // let an async right-extension LAND before reading
+      paint(); const bvF = _intra.bv, fwd = _dayIdx.get(_etParts(bvF.candles[Math.min(bvF.n - 1, _intra.view.b)].t).date);   // the last drawn session
+      const fwdOk = _intraEnd != null && fwd != null && fwd >= iPast && fwd <= iPast + 60;   // walked forward, still anchored - not today
+      ok = kept && placed && fwdOk;
+      note = "row " + tkc + " charted, the window the same=" + kept + " | sync on: the List at " + dates[iPast] + " puts the chart's middle at its close (off by " + (drawnMidT() - iPast - 1).toFixed(2) + " sessions) =" + placed + " | a forward drag on the 5-minute window at " + dates[iPast] + " ends at " + (fwd == null ? "none" : dates[fwd]) + " =" + fwdOk;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally {
+      $("syncWin").checked = syncWas;
+      $("slider").value = dates.length - 1; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
+      setView({ mid: "live", len: 126, res: "auto" }); paint();   // the chart back to daily at the live edge for the remaining checks
+    }
+    log(ok, "a List row charts its name and keeps the window; with sync on the List's own date places the chart; a forward drag on an anchored intraday window walks toward today", note);
   });
 
   // (a) treemap showing, Chart closed -> the pick only points: the Chart dock stays closed, the status says so; (b) treemap and
@@ -614,19 +615,16 @@
         `12-tick burst -> ${burstRenders} inline render(s)` + (deferred ? ", one deferred" : " — NOT deferred (ran per-tick?)") + (settled ? ", settled on release" : " — release didn't settle"));
   });
 
-  // 1 month but the candle is 1 day" — a setup row's forced daily bars or a restored view's concrete res
-  // stuck to every later treemap click; chartAtCursor's plain form now passes res "auto"). Manufactures the
-  // stuck state at the live edge, clicks a stock the way a tile does, asserts 1D -> 2h with the span kept.
-  await step("tile click: bar size re-pairs from the span", async () => {
+  await step("tile click: the bar size and the period stay", async () => {
     const keepTk = selectedTicker, keepSlider = $("slider").value; _syncView(); const keepView = { ...view };
     $("slider").value = dates.length - 1;
-    setView({ anchor: "live", span: 21, res: "1D" });
-    const stuck = $("stockInterval").value === "1D";
+    setView({ mid: "live", len: 21, res: "1D" }, true);
+    const before = JSON.stringify(view);
     chartAtCursor(ID.AAPL);                                   // the map leaf's own handler call
     paint();
-    const ok = stuck && $("stockInterval").value === "2h" && view.span === 21 && selectedTicker === ID.AAPL;
-    log(ok, "tile click: bar size re-pairs from the span",
-        ok ? "1M window: 1D -> 2h on a plain stock click, span kept" : `stuck=${stuck} interval=${$("stockInterval").value} span=${view.span} tk=${selectedTicker}`);
+    const ok = $("stockInterval").value === "1D" && JSON.stringify(view) === before && selectedTicker === ID.AAPL;
+    log(ok, "tile click: the bar size and the period stay",
+        ok ? "a 1-month window on daily bars: a stock click charts AAPL, 1D and the window kept" : `interval=${$("stockInterval").value} view=${JSON.stringify(view)} before=${before} tk=${selectedTicker}`);
     $("slider").value = keepSlider; selectedTicker = keepTk; view = { ...keepView }; _viewSig = ""; _applyView(); _stockKey = ""; render(); paint();
   });
 
@@ -852,7 +850,7 @@
     } finally {
       window.fetch = realFetch;
       for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && (e._args[0] === fresh || e._args[0] === ID.SPY) && e._args[1] === "5m") { delete _candleS.map[k]; } }   // purge the poisoned entries (read from what each entry was asked)
-      _intra = null; selectedTicker = wasTk; _stockKey = ""; setView({ anchor: "live", span: 251, res: "1D" });
+      _intra = null; selectedTicker = wasTk; _stockKey = ""; setView({ mid: "live", len: 251, res: "1D" });
     }
     const askedLive = urls.length > 0 && urls.every(u => u.indexOf("end=") < 0);
     const tailBlind = !!bv && bv.dateIndexOf(bv.n - 1) == null && bv.dateIndexOf(0) != null;
@@ -904,7 +902,7 @@
       for (const k in _candleS.map) { const e = _candleS.map[k]; if (e && e._args && e._args[0] === fresh && e._args[1] === "1D") { delete _candleS.map[k]; } }
       _shownBv = null; selectedTicker = wasTk; stockView = null; _stockKey = "";
       be.value = wasBe; be.dispatchEvent(new Event("change", { bubbles: true }));
-      setView({ anchor: "live", span: 251, res: "1D" });
+      setView({ mid: "live", len: 251, res: "1D" });
     }
     const tailShown = !!bv && windowToBars(bv, Math.max(0, dates.length - 126), dates.length - 1).b === bv.n - 1;
     const bi = bv ? barIndexOf(bv, dates.length - 1, false) : -1, bc = bv ? barContaining(bv, dates.length - 1) : -1;   // mid-session the REAL server appends its own forming bar under the rigged one — assert the PROPERTY (a day query lands on the settled day), not a hard position
@@ -2264,24 +2262,60 @@
     log(ok, "the add row reopens as left: indicator, unit, k, stop, side and the max delay ride with the saved layout and re-conjure on load; the unit comes before the number", note);
   });
 
-  // anchor - the window's own state - so the check holds in a hidden pane too.
-  await step("the window is the chart's state: a stock click after a cluster chart keeps the window; a scrub then a click re-anchors at the cursor", async () => {
-    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap();
+  await step("a click charts the name, nothing else: a basket's header, a stock, another after the treemap's date moved - the window stays; on a 2-hour chart in the past four clicks leave it where it is (each moved it 60 sessions), and a drag then a click keeps the dragged window", async () => {
+    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap(), syncWas = $("syncWin").checked;
     let ok = false, note = "";
+    const head = () => { const m = ($("stockHead") || {}).textContent.match(/(\d{4}-\d\d-\d\d) \u2192 ([\d-]+(?: [\d:]+)?) \u00b7 (\d+)/); return m ? m[1] + " \u2192 " + m[2] : null; };
+    const landed = t => until(() => { paint(); return !!_intra && _intra.key.startsWith(t + "|") && !!head(); }, 30000);
     try {
+      $("syncWin").checked = false;
+      selectedTicker = ID.AAPL; setView({ mid: (dates.length - 260) + 1 - (126) / 2, len: 126, res: "1D" }, true); paint();
+      const v0 = JSON.stringify(view);
       $("slider").value = dates.length - 300;
-      chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2), "suite"); paint();
-      const a0 = view.anchor, want0 = dates.length - 300 + 1 + view.span - 1;   // the window STARTS on the first honest day (the day after the cursor)
-      chartAtCursor(ID.AAPL); paint(); const a1 = view.anchor, t1 = selectedTicker;
-      chartAtCursor(ID.MSFT); paint(); const a1b = view.anchor;
-      $("slider").value = dates.length - 200;
-      chartAtCursor(ID.MSFT); paint(); const a2 = view.anchor;
-      chartAtCursor(ID.AAPL); paint(); const a3 = view.anchor;
-      ok = a0 === want0 && a1 === a0 && t1 === ID.AAPL && a1b === a0 && a2 === dates.length - 200 && a3 === a2 && selectedTicker === ID.AAPL;
-      note = "cluster chart anchored at " + dates[a0] + " (window from " + dates[dates.length - 300 + 1] + ") · AAPL then MSFT clicks at the same cursor: anchor " + dates[a1] + ", " + dates[a1b] + " · after a scrub to " + dates[dates.length - 200] + ": MSFT anchors " + dates[a2] + ", a further click " + dates[a3];
+      chartGroupAvg("rig win", rigRecipe(dates.length - 300, 1, 2), "suite"); paint(); const vg = JSON.stringify(view);
+      chartAtCursor(ID.AAPL); paint(); const v1 = JSON.stringify(view), t1 = selectedTicker;
+      $("slider").value = dates.length - 200; $("slider").dispatchEvent(new Event("input", { bubbles: true }));
+      chartAtCursor(ID.MSFT); paint(); const v2 = JSON.stringify(view);
+      const daily = vg === v0 && v1 === v0 && v2 === v0 && t1 === ID.AAPL && selectedTicker === ID.MSFT;
+      setView({ mid: (dates.length - 400) + 1 - (21) / 2, len: 21, res: "2h" }, true); await landed(ID.MSFT);
+      const h0 = head(), hs = [];
+      for (const t of [ID.AAPL, ID.NVDA, ID.MSFT, ID.AAPL]) { chartAtCursor(t); await landed(t); await new Promise(r => setTimeout(r, 400)); paint(); hs.push(head()); }
+      const still = hs.every(h => h === h0);
+      const pc = $("priceChart"), r = pc.getBoundingClientRect(), x0 = r.left + r.width * 0.4, y = r.top + r.height / 2;
+      pc.dispatchEvent(new MouseEvent("mousedown", { clientX: x0, clientY: y, bubbles: true }));
+      for (let k = 1; k <= 5; k++) { window.dispatchEvent(new MouseEvent("mousemove", { clientX: x0 - 50 * k, clientY: y, bubbles: true })); }
+      window.dispatchEvent(new MouseEvent("mouseup", { clientX: x0 - 250, clientY: y, bubbles: true }));
+      await new Promise(r2 => setTimeout(r2, 300)); paint(); const hd = head();
+      chartAtCursor(ID.NVDA); await landed(ID.NVDA); await new Promise(r2 => setTimeout(r2, 400)); paint(); const hd2 = head();
+      const dragged = hd !== h0 && hd2 === hd;
+      ok = daily && still && dragged;
+      note = "daily: the header, a stock, another after the date moved - the window the same=" + daily + " | 2-hour at " + dates[dates.length - 400] + ": " + h0 + ", after four clicks " + hs.join(" / ") + " =" + still + " | dragged to " + hd + ", a click: " + hd2 + " =" + dragged;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("slider").value = sliderWas; selectedTicker = tkWas; delete INSTR["⌀rig win"]; setView(snap); _stockKey = ""; render(); }
-    log(ok, "the window is the chart's state: a stock click after a cluster chart keeps the window; a scrub then a click re-anchors at the cursor", note);
+    finally { $("syncWin").checked = syncWas; $("slider").value = sliderWas; delete INSTR["\u2300rig win"]; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, "a click charts the name, nothing else: the window stays through a basket's header, stock clicks and a moved treemap date; on a 2-hour chart in the past four clicks leave it in place and a dragged window stays through a click", note);
+  });
+
+  await step("the chart joins the shared date: with sync on the chart's middle sits on the date, its length kept; the treemap's slider moves it; the chart's step moves the treemap's, the List's and the clustering pane's dates to its middle; a period change and a click keep the date; ticked off, the chart stays when the slider moves", async () => {
+    const sliderWas = $("slider").value, tkWas = selectedTicker, snap = viewSnap(), syncWas = $("syncWin").checked, stepWas = $("stepAmt").value;
+    let ok = false, note = "";
+    const slide = c => { $("slider").value = c; $("slider").dispatchEvent(new Event("input", { bubbles: true })); paint(); };
+    try {
+      $("syncWin").checked = false;
+      selectedTicker = ID.AAPL; setView({ mid: (dates.length - 260) + 1 - (126) / 2, len: 126, res: "1D" }, true); paint();
+      $("syncWin").checked = true;
+      const c1 = dates.length - 500; slide(c1);
+      const placed = atClose(c1) && view.len === 126;
+      $("stepAmt").value = "1M"; stepChart(-1); paint();
+      const c2 = +$("slider").value, follows = c2 === Math.floor(drawnMidT() + 1e-9) - 1 && c2 < c1 && +$("rankSlider").value === c2 && +$("cmSlider").value === c2;   // the panes at the last close at or before the chart's middle
+      $("stockPeriod").querySelector('button[data-d="63"]').click(); paint();
+      const kept = +$("slider").value === c2 && Math.abs(drawnMidT() - _cursorT) <= 0.5 && view.len === 63;
+      chartAtCursor(ID.MSFT); paint(); const clicked = Math.abs(drawnMidT() - _cursorT) <= 0.5 && +$("slider").value === c2;
+      $("syncWin").checked = false; _syncView(); const a0 = JSON.stringify(view); slide(c1); _syncView(); const stays = JSON.stringify(view) === a0;
+      ok = placed && follows && kept && clicked && stays;
+      note = "slider at " + dates[c1] + ": the chart's middle at its close (off by " + (drawnMidT() - c1 - 1).toFixed(2) + ") =" + placed + " | the chart stepped back a month: the shared date " + dates[c2] + ", List " + dates[+$("rankSlider").value] + ", clustering " + dates[+$("cmSlider").value] + " =" + follows + " | 3M: the date kept=" + kept + " | a click kept it=" + clicked + " | sync off, the slider moved: the chart stays=" + stays;
+    } catch (e) { note = "THREW: " + (e && e.message || e); }
+    finally { $("syncWin").checked = syncWas; $("stepAmt").value = stepWas; $("slider").value = sliderWas; navApply(snap); selectedTicker = tkWas; _stockKey = ""; render(); }
+    log(ok, "the chart joins the shared date: its middle sits on the date with its length kept; the slider moves it; its step moves the three cursors to its middle; a period change and a click keep the date; ticked off it stays", note);
   });
 
   // stop out; the spec carries "re"; the server counts re-entries and serves the resting level.
@@ -2584,26 +2618,26 @@
     const was = { ...view }, lockWas = barLock; let ok = false, note = "";
     try {
       const btn = [...$("stockPeriod").querySelectorAll("button")].find(b => b.textContent.trim() === "1M");
-      setView({ anchor: "live", span: 5, res: "15m" });
+      setView({ mid: "live", len: 5, res: "15m" });
       barLock = true; $("barLockBtn").classList.add("on");
       btn.click();
-      const held = _resolveRes(view) === "15m" && view.span === +btn.dataset.d;
+      const held = _resolveRes(view) === "15m" && view.len === +btn.dataset.d;
       barLock = false; $("barLockBtn").classList.remove("on");
       btn.click();
       const freed = view.res === "auto";
       ok = held && freed;
-      note = "locked: bar stays 15m=" + held + " (res " + _resolveRes(view) + ", span " + view.span + ") · unlocked: back to auto=" + freed;
+      note = "locked: bar stays 15m=" + held + " (res " + _resolveRes(view) + ", length " + view.len + ") · unlocked: back to auto=" + freed;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); setView(was, true); }
     log(ok, "bar-lock holds against the period buttons: locked, a period changes only the span; unlocked, the bar size returns to auto", note);
   });
 
   // stock"): the map's, the List's and the clustering pane's opening (chartAtCursor) asked for an automatic size whenever the window re-paired
-  await step("bar-lock holds when a chart is opened from the map or the List: locked on daily bars over 2 years, opening another name (at the latest day and at a past cursor) keeps daily; locked weekly, a List open keeps weekly; the size dropdown still changes it; unlocked, an open re-pairs the size", async () => {
+  await step("bar-lock holds when a chart is opened from the map or the List: locked on daily bars over 2 years, opening another name (at the latest day and at a past cursor) keeps daily; locked weekly, a List open keeps weekly; the size dropdown still changes it; unlocked, an open keeps the size too", async () => {
     const was = { ...view }, lockWas = barLock, tkWas = selectedTicker, dockWas = _dockOpen.chart; let ok = false, note = "";
     try {
       _dockOpen.chart = true; selectedTicker = ID.AAPL;
-      setView({ anchor: "live", span: 504, res: "1D" }, true);
+      setView({ mid: "live", len: 504, res: "1D" }, true);
       $("barLockBtn").click();                                         // the real control
       const locked = barLock === true && $("barLockBtn").classList.contains("on");
       chartAtCursor(ID.MSFT); paint();
@@ -2615,14 +2649,14 @@
       chartAtCursor(ID.AAPL, 126, true, dates.length - 1, true); paint();   // the List's open (a span and daily forced)
       const list = $("stockInterval").value === "1W";
       $("barLockBtn").click();
-      setView({ anchor: "live", span: 504, res: "1D" }, true);
+      setView({ mid: "live", len: 504, res: "1D" }, true);
       chartAtCursor(ID.MSFT); paint();
-      const freed = barLock === false && _resolveRes(view) === "1W";     // unlocked, a 2-year window re-pairs to weekly
+      const freed = barLock === false && _resolveRes(view) === "1D";     // unlocked, a click keeps the chart's size as well (2026-10-09: a click never changes the chart's settings)
       ok = locked && atLive && atPast && picked && list && freed;
-      note = "locked=" + locked + " · map open at the latest day keeps 1D=" + atLive + " · at a past cursor=" + atPast + " · a person's pick 1W goes through=" + picked + " · a List open keeps 1W=" + list + " · unlocked re-pairs to 1W=" + freed + " (" + _resolveRes(view) + ")";
+      note = "locked=" + locked + " · map open at the latest day keeps 1D=" + atLive + " · at a past cursor=" + atPast + " · a person's pick 1W goes through=" + picked + " · a List open keeps 1W=" + list + " · unlocked, a click keeps 1D=" + freed + " (" + _resolveRes(view) + ")";
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { barLock = lockWas; $("barLockBtn").classList.toggle("on", lockWas); selectedTicker = tkWas; _dockOpen.chart = dockWas; setView(was, true); }
-    log(ok, "bar-lock holds when a chart is opened from the map or the List; the size dropdown still changes it; unlocked, an open re-pairs the size", note);
+    log(ok, "bar-lock holds when a chart is opened from the map or the List; the size dropdown still changes it; unlocked, an open keeps the size too", note);
   });
   await step("$ volume: the mean day's dollar volume over a window, in $M; opens at 21 with a window box; served equal to the candles' own v x vwap; a ratio can read it", async () => {
     const n0 = activeInds.length, typeWas = $("indType").value, perWas = $("indPeriod").value;
@@ -3140,7 +3174,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
-      setView({ anchor: "live", span: 5, res: "15m" });
+      setView({ mid: "live", len: 5, res: "15m" });
       $("showSpy").checked = false; $("showSpy").dispatchEvent(new Event("change"));
       $("indType").value = "sma"; $("indType").dispatchEvent(new Event("change"));
       const sizes = [...$("indSres").options].map(o => o.value).join() === ",1D,1W,1M,4h,2h,1h,15m,5m,1m";
@@ -3176,7 +3210,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
-      setView({ anchor: "live", span: 5, res: "15m" });
+      setView({ mid: "live", len: 5, res: "15m" });
       $("indType").value = "swturn"; $("indType").dispatchEvent(new Event("change"));
       $("indStop").value = ""; $("indStop").dispatchEvent(new Event("change"));
       $("indUnit").value = "wig"; $("indUnit").dispatchEvent(new Event("change")); $("indPeriod").value = "2";
@@ -3210,7 +3244,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
-      setView({ anchor: "live", span: 5, res: "15m" });
+      setView({ mid: "live", len: 5, res: "15m" });
       const sm = { key: "sma", id: _indSeq++, color: "#4cc9f0", period: 3, unit: "b", on: ID.SPY, sres: "1h" };
       activeInds.push(sm); renderChips();
       $("indOn").value = ""; $("indSres").value = "";
@@ -3294,7 +3328,7 @@
     const settle = async (f, ms) => { const s0 = Date.now(); while (Date.now() - s0 < ms) { if (f()) { return true; } await new Promise(r => setTimeout(r, 100)); } return false; };   // waits WITHOUT drawing: only the page's own redraw may fix it
     try {
       _dockOpen.map = false; _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
-      setView({ anchor: dates.length - 1 - 21, span: 126, res: "1D" });   // a window a month back: at the live edge the minute tick (candleTick, market hours) may draw the pane again inside the control's wait (2026-10-09)
+      setView({ mid: (dates.length - 1 - 21) + 1 - (126) / 2, len: 126, res: "1D" });   // a window a month back: at the live edge the minute tick (candleTick, market hours) may draw the pane again inside the control's wait (2026-10-09)
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 4, unit: "wig", win: 20 };
       activeInds.push(sw); renderChips();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
@@ -3326,7 +3360,7 @@
     let ok = false, note = "";
     try {
       _dockOpen.chart = true; _dockKey = ""; selectedTicker = ID.AAPL;
-      setView({ anchor: "live", span: 252, res: "1D" });
+      setView({ mid: "live", len: 252, res: "1D" });
       const sw = { key: "swings", input: "cl", id: _indSeq++, color: "#ffd166", period: 3.7, unit: "wig", win: 20 };
       activeInds.push(sw); renderChips();
       $("indType").value = "rule"; $("indType").dispatchEvent(new Event("change")); $("indAdd").click();
@@ -3599,7 +3633,7 @@
       const rowsNow = () => [...document.querySelectorAll("#priceChart text.tstripTot")].map(el => el.getAttribute("data-src") + "@" + el.getAttribute("y")).join(","), rows0 = rowsNow();
       const held = [], heldOver = [], rowsSame = [], inFlight = [];
       for (const k of [1, 2, 3]) {
-        setView({ anchor: dates.length - 1 - 40 * k }); paint(); held.push(!!(pane() && pane().querySelector("path")));
+        setView(viewEndingAt((dates.length - 1 - 40 * k) + 1)); paint(); held.push(!!(pane() && pane().querySelector("path")));
         inFlight.push(Object.values(_indS.map).some(e => e && e.loading));   // the harness must really have something on its way, or it proves nothing
         heldOver.push(document.querySelectorAll("#priceChart rect.tstrip").length > 0);
         rowsSame.push(rowsNow() === rows0);           // THE ROWS STAY PUT: the same sources in the same slots, whatever the window holds
@@ -4092,7 +4126,7 @@
       const key = "\u2300rig intraday";
       chartGroupAvg("rig intraday", rigRecipe(dates.length - 40, 1, 3), "suite");
       $("groupAvg").value = "hold"; $("groupAvg").dispatchEvent(new Event("change"));
-      setView({ anchor: "live", span: 5, res: "15m" });
+      setView({ mid: "live", len: 5, res: "15m" });
       const drawn = await until(() => { paint(); return selectedTicker === key && isIntraday() && _intra && _intra.bv && _intra.bv.n > 20; }, 60000);
       const mem = await groupLanded(key), s0 = dates[dates.length - 6], base = INSTR[key].from;
       const addr = seriesQuery(key, "15m", s0, undefined, undefined, "hold");
@@ -4131,7 +4165,7 @@
       _dockOpen.chart = true; _dockKey = "";
       const key = "\u2300rig 15m trade";
       chartGroupAvg("rig 15m trade", rigRecipe(dates.length - 30, 1, 3), "suite");
-      setView({ anchor: "live", span: 5, res: "15m" });
+      setView({ mid: "live", len: 5, res: "15m" });
       const mc = { key: "macd", id: _indSeq++, color: "#4cc9f0" };
       const d = { key: "rule", id: _indSeq++, color: pickIndColor(), rule: { buy: [{ when: { chip: mc.id, what: "cross_up_signal", obj: null }, while: [] }], sell: [{ when: { chip: mc.id, what: "cross_down_signal", obj: null }, while: [] }] }, exec: { entry: "next_open", exit: "next_open" } };
       activeInds.push(mc, d); renderChips(); _stockKey = ""; render();
