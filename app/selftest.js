@@ -2754,7 +2754,7 @@
       const d = activeInds[activeInds.length - 1], ed = $("ruleEd");
       const sw0 = activeInds.find(x => x.key === "swings" && !x.autoK && !x.on && !x.sres);   // the first swings indicator a rule can read - the step's own, or one a restored layout holds (one on another source is not)
       const words = await until(() => [sw0, sw, q].every(x => ruleVocab(indSpec(x, 0, 10)) !== undefined), 15000);   // the words are the server's: asked when the editor opens
-      const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: when " + indLabel(sw0) + " turns up   \u00b7   sell: when " + indLabel(sw0) + " turns down";
+      const opened = words && d.key === "rule" && _ruleEdId === d.id && ed.style.display !== "none" && ruleText(d) === "buy: at the moment " + indLabel(sw0) + " turns up   \u00b7   sell: at the moment " + indLabel(sw0) + " turns down";
       const el = (p2, f) => ed.querySelector('[data-p="' + p2 + '"]' + (f ? '[data-f="' + f + '"]' : ""));
       const click = (act, p2) => [...ed.querySelectorAll("button")].find(b => b.dataset.act === act && b.dataset.p === p2).click();
       const set = (p2, f, v) => { const e2 = el(p2, f); if (e2.type === "checkbox") { e2.checked = v; } else { e2.value = v; } e2.dispatchEvent(new Event("change", { bubbles: true })); };
@@ -2767,7 +2767,7 @@
       set("buy.0.while.0", "what", "above"); set("buy.0.while.0", "num", "1.6");
       const hotSpec = indSpec(d, 0, 10), hotText = ruleText(d);
       set("buy.0.while.0", "not", true); const notSpec = indSpec(d, 0, 10); set("buy.0.while.0", "not", false);
-      click("addl", "buy"); set("buy.1.when", "chip", String(sw.id)); set("buy.1.when", "what", "breakup"); click("addc", "buy.1"); set("buy.1.while.0", "chip", "fact:last");
+      click("addl", "buy"); set("buy.1.while.0", "chip", String(sw.id)); set("buy.1.while.0", "what", "breakup"); click("addc", "buy.1"); set("buy.1.while.0", "chip", "fact:last");   // a new line comes with a row; its moment word makes it the line's moment
       const orText = ruleText(d), orSpec = indSpec(d, 0, 10);
       const sq = indSpec(q, 0, 10);
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [plainSpec, hotSpec, notSpec, orSpec, "swturnwig:2~xnext_open/resting", sq].map(encodeURIComponent).join(",")).then(x => x.json());
@@ -2777,7 +2777,7 @@
       const equal = A.length > 50 && A.map(k).join() === B.map(k).join();
       const hotOk = H.length > 0 && H.length < A.length && H.every(x => ratio[x.a - 2] > 1.6) && A.filter(y => !H.some(x => x.a === y.a)).every(y => !(ratio[y.a - 2] > 1.6));   // THE LAW (2026-09-30): the condition is read at the close before the event's candle; the entry is the candle after the event - two candles after the reading
       const notOk = Nn.length > 0 && Nn.every(x => ratio[x.a - 2] != null && !(ratio[x.a - 2] > 1.6));
-      const orOk = O.length >= H.length && orText.includes("  |  when " + indLabel(sw) + " breaks up while the last trade lost");
+      const orOk = O.length >= H.length && orText.includes("  |  at the moment " + indLabel(sw) + " breaks up, if the last trade lost");
       activeInds.splice(activeInds.indexOf(q), 1); renderChips();
       const gone = indSpec(d, 0, 10) === null && ruleText(d).includes("(removed)") && !indRequests(0, 10).some(x => x.d === d) && ed.querySelector(".rtext").classList.contains("rbad");
       ok = selectable && opened && unchosen && numBox && /^rule:[A-Za-z0-9_-]+~xnext_open\/resting$/.test(plainSpec) && equal && hotOk && notOk && orOk && gone && hotText.includes(" above 1.6");
@@ -2808,16 +2808,17 @@
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
       const opt = (sel, id) => [...el(sel, "chip").options].find(o => o.value === String(id));
-      const greyed = opt("buy.0.when", rd.id).disabled && opt("buy.0.when", rd.id).textContent.includes("benchmark") && !opt("buy.0.when", mc.id).disabled && !opt("buy.0.when", s20.id).disabled;
-      set("buy.0.when", "chip", String(mc.id)); set("buy.0.when", "what", "cross_up_signal");
-      set("sell.0.when", "chip", String(mc.id)); set("sell.0.when", "what", "cross_down_signal");
+      const greyed = opt("buy.0.while.0", rd.id).disabled && opt("buy.0.while.0", rd.id).textContent.includes("benchmark") && !opt("buy.0.while.0", mc.id).disabled && !opt("buy.0.while.0", s20.id).disabled;
+      set("buy.0.while.0", "chip", String(mc.id)); set("buy.0.while.0", "what", "cross_up_signal");   // a moment word: the row is the line's moment
+      set("sell.0.while.0", "chip", String(mc.id)); set("sell.0.while.0", "what", "cross_down_signal");
       click("addc", "buy.0"); set("buy.0.while.0", "chip", String(s20.id));
-      const whats = [...el("buy.0.while.0", "what").options].map(o => o.value).filter(Boolean).join();
-      const priceOnly = whats === "price_above,price_below,above,below" && !el("buy.0.while.0", "num");   // a moving average speaks of the price and of another line (2026-10-09): no rising / falling, no number box
+      const grp = lbl => [...el("buy.0.while.0", "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')];
+      const whats = grp("while it").map(o => o.value).join();
+      const priceOnly = whats === "price_above,price_below,above,below" && grp("the moment it").length === 4 && grp("the moment it").every(o => o.disabled && /this line has its moment/.test(o.textContent)) && !el("buy.0.while.0", "num");   // a moving average speaks of the price and of another line (2026-10-09): its moments greyed - the line has its moment - no rising / falling, no number box
       set("buy.0.while.0", "what", "price_above");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d);
-      const textOk = text === "buy: when " + indLabel(mc) + " line crosses above the signal while the price above " + indLabel(s20) + "   \u00b7   sell: when " + indLabel(mc) + " line crosses below the signal";
+      const textOk = text === "buy: at the moment " + indLabel(mc) + " line crosses above the signal, if the price is above " + indLabel(s20) + "   \u00b7   sell: at the moment " + indLabel(mc) + " line crosses below the signal";
       const ms = indSpec(mc, 0, 10), a20 = indSpec(s20, 0, 10);
       const [r, cj] = await Promise.all([fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, ms, a20].map(encodeURIComponent).join(",")).then(x => x.json()), fetch("/candles?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D").then(x => x.json())]);
       if (r.error) { throw new Error(r.error); }
@@ -2854,15 +2855,15 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      set("buy.0.when", "chip", String(e50.id)); set("buy.0.when", "what", "cross_up");
+      set("buy.0.while.0", "chip", String(e50.id)); set("buy.0.while.0", "what", "cross_up");
       const offIds = [...el("buy.0.when", "obj").options].filter(o => o.value && !o.disabled).map(o => +o.value), offered = offIds.join();
       const PL = ["sma", "ema", "kama", "vwema", "wma", "hull"];   // the chart may hold other indicators (a restored layout): every one offered must be this chart's price line
       const offeredOk = offIds.includes(s200.id) && offIds.includes(e20w.id) && !offIds.includes(r14.id) && !offIds.includes(spyE.id) && !offIds.includes(e50.id)
         && offIds.every(id => { const x = activeInds.find(y => y.id === id); return !!x && PL.includes(x.key) && (!x.on || x.on === tk0); });
       set("buy.0.when", "obj", String(s200.id));
-      set("sell.0.when", "chip", String(e50.id)); set("sell.0.when", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
+      set("sell.0.while.0", "chip", String(e50.id)); set("sell.0.while.0", "what", "cross_down"); set("sell.0.when", "obj", String(s200.id));
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
-      const text = ruleText(d), textOk = text === "buy: when " + indLabel(e50) + " crosses above " + indLabel(s200) + "   \u00b7   sell: when " + indLabel(e50) + " crosses below " + indLabel(s200);
+      const text = ruleText(d), textOk = text === "buy: at the moment " + indLabel(e50) + " crosses above " + indLabel(s200) + "   \u00b7   sell: at the moment " + indLabel(e50) + " crosses below " + indLabel(s200);
       const cj = await fetch("/candles?ticker=" + encodeURIComponent(tk0) + "&res=1D").then(x => x.json());
       const settled = cj.candles.findLastIndex(x => !x.forming);   // the run is cut at the last settled candle
       const judge = async other => {                 // the rule's trades against the served lines: entries the open after an up-cross, exits after a down-cross
@@ -3074,9 +3075,9 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      const offered = !el("buy.0.when", "chip").querySelector('option[value="' + sm.id + '"]').disabled;
-      set("buy.0.when", "chip", String(mc.id)); set("buy.0.when", "what", "cross_up_signal");
-      set("sell.0.when", "chip", String(mc.id)); set("sell.0.when", "what", "cross_down_signal");
+      const offered = !el("buy.0.while.0", "chip").querySelector('option[value="' + sm.id + '"]').disabled;
+      set("buy.0.while.0", "chip", String(mc.id)); set("buy.0.while.0", "what", "cross_up_signal");
+      set("sell.0.while.0", "chip", String(mc.id)); set("sell.0.while.0", "what", "cross_down_signal");
       click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sm.id)); set("buy.0.while.0", "what", "price_above");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const sp = indSpec(d, 0, 10), ms = indSpec(mc, 0, 10), text = ruleText(d);
@@ -3225,8 +3226,8 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sm.id)); set("buy.0.while.0", "what", "price_above");
-      click("addc", "sell.0"); set("sell.0.while.0", "chip", String(sm.id)); set("sell.0.while.0", "what", "price_below");
+      set("buy.0.while.0", "chip", String(sm.id)); set("buy.0.while.0", "what", "price_above");   // a new line comes with its row
+      set("sell.0.while.0", "chip", String(sm.id)); set("sell.0.while.0", "what", "price_below");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const text = ruleText(d), legend = () => $("priceChart").textContent;
       const drawn = await until(() => { paint(); return !legend().includes("not drawn") && /[+\-\u2212]\d+\.\d%/.test(legend()); }, 60000);
@@ -3360,20 +3361,21 @@
       while (d.rule.buy.length) { click("dell", "buy.0"); }
       while (d.rule.sell.length) { click("dell", "sell.0"); }
       click("addl", "buy"); click("addl", "sell");
-      click("addc", "buy.0"); set("buy.0.while.0", "chip", String(sw.id));
-      const whats = [...el("buy.0.while.0", "what").options].map(o => o.value).filter(Boolean).join();
+      set("buy.0.while.0", "chip", String(sw.id));
+      const grp = lbl => [...el("buy.0.while.0", "what").querySelectorAll('optgroup[label^="' + lbl + '"] option')];   // the word menu's two groups (2026-10-09)
+      const whats = grp("while it").map(o => o.value).join(), moms = grp("the moment it").filter(o => !o.disabled).map(o => o.value).join();
       set("buy.0.while.0", "what", "up_swing");
-      click("addc", "sell.0"); set("sell.0.while.0", "chip", String(sw.id)); set("sell.0.while.0", "what", "down_swing");
+      set("sell.0.while.0", "chip", String(sw.id)); set("sell.0.while.0", "what", "down_swing");
       set("exec.entry", null, "next_open"); set("exec.exit", null, "next_open");
       const spec = indSpec(d, 0, 10), text = ruleText(d), turn = "swturnwig:2~xnext_open/next_open";
-      const textOk = text === "buy: while " + indLabel(sw) + " in an up-swing   \u00b7   sell: while " + indLabel(sw) + " in a down-swing";
+      const textOk = text === "buy: whenever " + indLabel(sw) + " is in an up-swing   \u00b7   sell: whenever " + indLabel(sw) + " is in a down-swing";
       const r = await fetch("/indicators?ticker=" + encodeURIComponent(ID.VOO) + "&res=1D&ind=" + [spec, turn].map(encodeURIComponent).join(",")).then(x => x.json());
       if (r.error) { throw new Error(r.error); }
       const k = x => x.a + "|" + x.b + "|" + x.pct.toFixed(6) + "|" + x.dd.toFixed(6) + "|" + x.cl.toFixed(6);
       const A = r.rects[spec], B = r.rects[turn];
       const equal = A.length > 50 && A.map(k).join() === B.map(k).join();
-      ok = words && whats === "up_swing,down_swing" && textOk && !!spec && equal;
-      note = "the swings' conditions: " + whats + " | text=" + textOk + " (" + text + ") | VOO: " + A.length + " trades = the swing turn's at the next open " + B.length + " with their numbers: " + equal;
+      ok = words && whats === "up_swing,down_swing" && moms === "upturn,downturn,breakup,breakdown" && textOk && !!spec && equal;
+      note = "the swings' states: " + whats + " | its moments, offered while the line has none: " + moms + " | text=" + textOk + " (" + text + ") | VOO: " + A.length + " trades = the swing turn's at the next open " + B.length + " with their numbers: " + equal;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally { activeInds.splice(n0); _ruleEdId = edWas; ruleEdRender(); $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); renderChips(); _stockKey = ""; render(); }
     log(ok, "strategy chip, a swing's state: in while in an up-swing, out while in a down-swing, built in the editor, IS the swing turn at the next open, trade for trade", note);
