@@ -47,20 +47,21 @@ OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >=
 TRADE_FACTS = ("lost", "paid")
 SWING_EVENTS = ("upturn", "downturn", "breakup", "breakdown")
 
-# each family's words: what -> (the words shown, the object it takes: None | "number")
+# each family's words: what -> (the words shown, the object it takes: None | "number" | "line" | "number|line"); a when-word is a moment
+# ("crosses above": true on one candle), a while-word a state ("is above": true as long as it holds) - the editor shows the two groups
 WORDS = {
     "swings": {"when": {"upturn": ("turns up", None), "downturn": ("turns down", None), "breakup": ("breaks up", None), "breakdown": ("breaks down", None)},
-               "while": {"up_swing": ("in an up-swing", None), "down_swing": ("in a down-swing", None)}},
+               "while": {"up_swing": ("is in an up-swing", None), "down_swing": ("is in a down-swing", None)}},
     "macd": {"when": {"cross_up_signal": ("line crosses above the signal", None), "cross_down_signal": ("line crosses below the signal", None),
                       "cross_up_zero": ("line crosses above zero", None), "cross_down_zero": ("line crosses below zero", None)},
-             "while": {"above_signal": ("line above the signal", None), "below_signal": ("line below the signal", None),
-                       "above_zero": ("line above zero", None), "below_zero": ("line below zero", None)}},
+             "while": {"above_signal": ("line is above the signal", None), "below_signal": ("line is below the signal", None),
+                       "above_zero": ("line is above zero", None), "below_zero": ("line is below zero", None)}},
     "price_line": {"when": {"price_cross_up": ("the price crosses above it", None), "price_cross_down": ("the price crosses below it", None),
                             "cross_up": ("crosses above", "line"), "cross_down": ("crosses below", "line")},
-                   "while": {"price_above": ("the price above it", None), "price_below": ("the price below it", None),
-                             "above": ("above", "line"), "below": ("below", "line")}},
+                   "while": {"price_above": ("the price is above it", None), "price_below": ("the price is below it", None),
+                             "above": ("is above", "line"), "below": ("is below", "line")}},
     "level": {"when": {"cross_up": ("crosses above", "number|line"), "cross_down": ("crosses below", "number|line")},
-              "while": {"above": ("above", "number|line"), "below": ("below", "number|line")}},
+              "while": {"above": ("is above", "number|line"), "below": ("is below", "number|line")}},
 }
 OBJECTS = {"number": "a number", "line": "a line it is comparable with"}   # what a word's object may be: "number", "line" or "number|line"
 PRICE_LINES = ("sma", "ema", "kama", "vwema", "wma", "hull")
@@ -224,10 +225,10 @@ def _selftest():
         == ["swings", "macd", "price_line", "level", "level", None, "level", "level", "price_line"])
     v = vocabulary("macd:12,26,9")
     chk("the vocabulary of MACD: its whens and whiles with their words; an indicator with none gets none",
-        v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
+        v["family"] == "macd" and ["cross_up_signal", "line crosses above the signal", None] in v["when"] and ["above_signal", "line is above the signal", None] in v["while"] and vocabulary("boll:20,2") is None, v)
     chk("no family says rising / falling; a price line speaks of the price and of another line; a level of a number or another line; swings have their two states",
         not any(w in ("rising", "falling", "hist_rising", "hist_falling") for f_ in WORDS.values() for part_ in f_.values() for w in part_)
-        and vocabulary("sma:200")["while"] == [["price_above", "the price above it", None], ["price_below", "the price below it", None], ["above", "above", "line"], ["below", "below", "line"]]
+        and vocabulary("sma:200")["while"] == [["price_above", "the price is above it", None], ["price_below", "the price is below it", None], ["above", "is above", "line"], ["below", "is below", "line"]]
         and [w[0] for w in vocabulary("sma:200")["when"]] == ["price_cross_up", "price_cross_down", "cross_up", "cross_down"]
         and vocabulary("rsi:14")["when"] == [["cross_up", "crosses above", "number|line"], ["cross_down", "crosses below", "number|line"]]
         and [w[0] for w in vocabulary(SW)["while"]] == ["up_swing", "down_swing"])

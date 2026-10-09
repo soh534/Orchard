@@ -154,6 +154,7 @@
   #ruleEd .rblk { border-left: 2px solid #2a3140; padding-left: 6px; margin-bottom: 4px; }
   #ruleEd .roff { opacity: .45; }   /* a row switched off (2026-10-07): kept, greyed, left out of the rule the engine runs */
   #ruleEd .rk { min-width: 44px; }
+  #ruleEd .rsay { margin-left: 8px; font-style: italic; }   /* the line as a sentence: at the moment ... / whenever ... */
   #ruleEd select, #ruleEd input { font-size: 11px; }
   #ruleEd select { max-width: 210px; }
   #ruleEd input[type=number] { width: 52px; }
@@ -1682,6 +1683,7 @@ const IND_RESID = new Set(["rspy", "rbeta", "rsec", "rsub"]), IND_COMPOSITE = ne
 //   line = { when: clause | null, while: [cond] }     between lines OR, inside a line AND; a line with no when = in (or out) while its conditions hold
 //   clause = { chip: <an indicator's id>, what: <a word of its family>, obj }     obj = null | { num: x } | { chip: <another line's id> }, as the word takes
 //   cond = clause + { not } | { fact: "lost" | "paid", not } | { fact: "delay", op, r, not }
+// the word moves a row between them; a row and the moment carry `off` (switched off), a line `off`
 // THE WORDS ARE THE ENGINE'S (2026-10-05): each indicator's family and words come from /vocab (rule_strategy.vocabulary), never a copy here
 const b64url = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const _vocab = {}, _vocabAsked = new Set();         // an indicator's spec on the chart -> its words as the engine reads it: {family, when, while, measures} | {refused} | null (it speaks none) | {error}; absent while asked
@@ -1740,13 +1742,14 @@ function ruleServer(d, a, b) {                       // the chip's rule as the e
   const out = { buy: [], sell: [] };
   for (const part of ["buy", "sell"]) {
     for (const ln of R[part]) {
-      if (ruleLineOff(ln)) { continue; }               // a line switched off (2026-10-07) is not part of the rule; a condition switched off, not part of its line
-      const o = {};
-      if (ln.when) { o.when = clause(ln.when); if (!o.when) { return null; } }
+      if (ruleLineOff(ln)) { continue; }               // a line switched off (2026-10-07) is not part of the rule; a row switched off, not part of its line
+      const o = {}, m = ruleMoment(ln);
+      if (m) { o.when = clause(m); if (!o.when) { return null; } }
+      const swing = !!m && ruleFamily(m.chip) === "swings";
       const cs = [];
       for (const c of ln.while.filter(x => !x.off)) {
         let sc;
-        if (c.fact === "delay") { if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "delay", op: c.op, r: +c.r }; }
+        if (c.fact === "delay") { if (!swing) { continue; } if (c.r == null || !isFinite(c.r)) { return null; } sc = { fact: "delay", op: c.op, r: +c.r }; }   // the moment's delay goes with its swing moment: off with it
         else if (c.fact) { sc = { fact: c.fact }; }
         else { sc = clause(c); if (!sc) { return null; } }
         if (c.not) { sc.not = true; }
@@ -1760,8 +1763,10 @@ function ruleServer(d, a, b) {                       // the chip's rule as the e
   }
   return out;
 }
-function ruleLineOff(ln) { return !!ln.off || (!ln.when && ln.while.length > 0 && ln.while.every(c => c.off)); }   // switched off, or conditions alone with every one switched off
-function ruleWords(c, part) {                        // one clause in words: its indicator's name and the engine's words for it
+function ruleMoment(ln) { return ln.when && !ln.when.off ? ln.when : null; }   // the line's moment row, when it is on
+function ruleLineOff(ln) { return !!ln.off || ((!!ln.when || ln.while.length > 0) && !ruleMoment(ln) && ln.while.every(c => c.off)); }   // switched off, or every row of it switched off
+function ruleVocabOf(id) { const x = activeInds.find(y => y.id === id); return x ? ruleVocab(indSpec(x, 0, 10)) : null; }
+function ruleWords(c, part) {                        // one row in words: its indicator's name and the engine's words for it
   const nm = id => { const x = activeInds.find(y => y.id === id); return x ? indLabel(x) : "(removed)"; };
   if (c.chip == null) { return "(choose)"; }
   const x = activeInds.find(y => y.id === c.chip), v = x ? ruleVocab(indSpec(x, 0, 10)) : null;
@@ -1771,27 +1776,39 @@ function ruleWords(c, part) {                        // one clause in words: its
   const t2 = x && x.on ? t.replace("the price", x.on + "'s price") : t;   // a line on another ticker is compared with that ticker's own price
   return (/\bit\b/.test(t2) ? t2.replace(/\bit\b/, nm(c.chip)) : nm(c.chip) + " " + t2) + ob;
 }
+function ruleLineWords(ln) {
+  const m = ruleMoment(ln), swing = !!m && ruleFamily(m.chip) === "swings";
+  const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the moment's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : c.fact ? "the last trade " + c.fact : ruleWords(c, "while"));
+  const cs = ln.while.filter(c => !c.off && (c.fact !== "delay" || swing));
+  if (m) { return "at the moment " + ruleWords(m, "when") + (cs.length ? ", if " + cs.map(cond).join(" and ") : ""); }
+  return cs.length ? "whenever " + cs.map(cond).join(" and ") : "(an empty line)";
+}
 function ruleText(d) {                               // the rule as one line of words - the chip's label and the editor's footer
   const R = d.rule; if (!R) { return "(no rule)"; }
   if (ruleOld(d)) { return "written before the rules' vocabulary - remove it and add it again"; }
-  const cond = c => (c.not ? "not " : "") + (c.fact === "delay" ? "the event's delay " + (c.op === "<=" ? "\u2264 " : "\u2265 ") + (c.r == null ? "?" : c.r) + " candles" : c.fact ? "the last trade " + c.fact : ruleWords(c, "while"));
-  const line = ln => { const cs = ln.while.filter(c => !c.off); return (ln.when ? "when " + ruleWords(ln.when, "when") + (cs.length ? " while " : "") : cs.length ? "while " : "(an empty line)") + cs.map(cond).join(" and "); };   // what runs: the rows switched off are not said
-  const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(line).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
+  const part = k => { const on = R[k].filter(ln => !ruleLineOff(ln)); return on.length ? on.map(ruleLineWords).join("  |  ") : R[k].length ? "(every line switched off)" : "(nothing yet)"; };
   return "buy: " + part("buy") + "   \u00b7   sell: " + part("sell");
 }
 let _ruleEdId = null;                                // the strategy chip whose editor is open
-function ruleEdRender() {                            // the editor: per line a WHEN row (an indicator, its event, an object only where the word takes one) and WHILE rows; what cannot be chosen is greyed with the reason
+function ruleEdRender() {
   const box = $("ruleEd"), d = activeInds.find(x => x.id === _ruleEdId && x.key === "rule");
   if (!d) { _ruleEdId = null; box.style.display = "none"; box.innerHTML = ""; return; }
   const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-  const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 each line: WHEN an event happens (or none) WHILE its conditions hold \u00b7 the indicators are the ones on the chart, each with its own words \u00b7 a condition beside an event is read at the close before it \u00b7 long only</span></span><button data-act="close">close</button></div>`;
+  const head = `<div style="display:flex;justify-content:space-between"><span><b style="color:${d.color}">strategy</b> <span class="rword">\u00b7 a line is its rows, all true together \u00b7 a moment (crosses, turns, breaks) is true on one candle, a while-word as long as it holds \u00b7 one moment per line, and a row beside it is read at the close before it \u00b7 the indicators are the ones on the chart \u00b7 long only</span></span><button data-act="close">close</button></div>`;
   if (ruleOld(d)) { box.innerHTML = head + `<div class="rline"><span class="rword" style="color:#ff4dd2">this strategy was written before the rules' vocabulary - remove it and add it again</span></div>`; box.style.display = ""; return; }
   const C = ruleChips(0, 10).map(r => { const v = r.why ? null : ruleVocab(r.spec); return Object.assign(r, { v, why: r.why || (v === undefined ? "asking the server ..." : v === null ? "it has no words a rule can use" : v.refused || v.error || null) }); });
   const opt = (val, t, cur, dis) => `<option value="${esc(val)}"${cur != null && String(val) === String(cur) ? " selected" : ""}${dis ? " disabled" : ""}>${esc(t)}</option>`;
   const sel = (p, f, inner) => `<select data-p="${p}" data-f="${f}">${inner}</select>`;
-  const chipOpts = (part, id) => C.map(r => { const why = r.why || (r.v[part].length ? null : part === "when" ? "it has no events" : "it has no conditions"); return opt(r.x.id, indLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
+  const chipOpts = (moment, id) => C.map(r => { const why = r.why || (moment && !r.v.when.length ? "it has no moments" : null); return opt(r.x.id, indLabel(r.x) + (why ? "  (" + why + ")" : ""), id, !!why); }).join("")
     + (id != null && !C.some(r => r.x.id === id) ? opt(id, "(removed)", id, true) : "");
-  const wordOpts = (c, part) => { const r = C.find(r_ => r_.x.id === c.chip), ws = r && !r.why ? r.v[part] : []; return (ws.some(w => w[0] === c.what) ? "" : opt("", "choose ...", "", false)) + ws.map(w => opt(w[0], w[1], c.what, false)).join(""); };
+  const wordSel = (ln, c, p, moment) => {            // the word, in its two groups: the moment it... (one per line - greyed on another row while the line has its moment) and while it...
+    const r = C.find(r_ => r_.x.id === c.chip);
+    if (!r || r.why) { return sel(p, "what", opt("", "choose ...", "", false)); }
+    const taken = !moment && !!ln.when, known = r.v.when.concat(r.v.while).some(w => w[0] === c.what);
+    return sel(p, "what", (known ? "" : opt("", "choose ...", "", false))
+      + `<optgroup label="the moment it\u2026 (one per line)">` + r.v.when.map(w => opt(w[0], w[1] + (taken ? "  (this line has its moment)" : ""), c.what, taken)).join("") + `</optgroup>`
+      + `<optgroup label="while it\u2026">` + r.v.while.map(w => opt(w[0], w[1], c.what, false)).join("") + `</optgroup>`);
+  };
   const objHtml = (c, p, part) => {                 // the object a word takes: a level's number, or another line on the chart that measures the same (its words say which: "number", "line", "number|line")
     if (!c.obj) { return ""; }
     const r = C.find(r_ => r_.x.id === c.chip), w = r && !r.why ? r.v[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : ["number"];
@@ -1804,24 +1821,24 @@ function ruleEdRender() {                            // the editor: per line a W
       + (cur != null && cur !== "num" && !lines.some(r2 => r2.x.id === cur) ? opt(cur, "(removed)", cur, true) : ""));
     return pick + ("chip" in c.obj ? "" : num);
   };
-  const whenHtml = (ln, p, i) => {
-    const w = ln.when, pp = p + ".when";
-    let h = `<div class="rline"><input type="checkbox" data-p="${p}" data-f="on"${ln.off ? "" : " checked"} title="this line is part of the rule - untick to run the rule without it (its event and its conditions; the line stays, greyed)"><span class="rword rk">${i ? "or when" : "when"}</span>` + sel(pp, "chip", opt("", "no event (conditions alone)", w ? null : "", false) + chipOpts("when", w ? w.chip : null));
-    if (w) { h += sel(pp, "what", wordOpts(w, "when")) + objHtml(w, pp, "when"); }
-    return h + `<button data-act="dell" data-p="${p}" title="remove this line">\u2715 line</button></div>`;
-  };
-  const whileHtml = (ln, c, p, j) => {
-    const swingWhen = !!ln.when && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : c.fact ? "fact:last" : null;
-    let h = `<div class="rline${c.off ? " roff" : ""}"><input type="checkbox" data-p="${p}" data-f="on"${c.off ? "" : " checked"} title="this condition is part of its line - untick to run the line without it (it stays, greyed)"><span class="rword rk">${j ? "and" : "while"}</span><label><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}> not</label>`;
-    h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts("while", c.fact ? null : c.chip)
-      + opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the event's delay" + (swingWhen ? "" : "  (only beside a swing event)"), cur, !swingWhen));
+  const rowHtml = (ln, c, p, moment) => {            // ONE ROW, the same for a moment and a condition
+    const swing = !!ruleMoment(ln) && ruleFamily(ln.when.chip) === "swings", cur = c.fact === "delay" ? "fact:delay" : c.fact ? "fact:last" : null;
+    const dim = c.off || (c.fact === "delay" && !swing);   // the moment's delay greys with its swing moment
+    let h = `<div class="rline${dim ? " roff" : ""}"><input type="checkbox" data-p="${p}" data-f="on"${c.off ? "" : " checked"} title="this row is part of its line - untick to run the line without it (it stays, greyed)">`
+      + `<label${moment ? ' title="a moment cannot be negated"' : ""}><input type="checkbox" data-p="${p}" data-f="not"${c.not ? " checked" : ""}${moment ? " disabled" : ""}> not</label>`;
+    h += sel(p, "chip", (cur == null && c.chip == null ? opt("", "choose ...", "", false) : "") + chipOpts(moment, c.fact ? null : c.chip)
+      + (moment ? "" : opt("fact:last", "the last trade", cur, false) + opt("fact:delay", "the moment's delay" + (swing ? "" : "  (only beside a swing moment)"), cur, !swing)));
     if (c.fact === "delay") { h += sel(p, "op", opt("<=", "at most", c.op, false) + opt(">=", "at least", c.op, false)) + `<input type="number" step="1" min="0" data-p="${p}" data-f="r" value="${c.r == null ? "" : esc(c.r)}"><span class="rword">candles</span>`; }
     else if (c.fact) { h += sel(p, "what", opt("lost", "lost", c.fact, false) + opt("paid", "paid", c.fact, false)); }
-    else if (c.chip != null) { h += sel(p, "what", wordOpts(c, "while")) + objHtml(c, p, "while"); }
-    return h + `<button data-act="delc" data-p="${p}" title="remove this condition">\u2715</button></div>`;
+    else if (c.chip != null) { h += wordSel(ln, c, p, moment) + objHtml(c, p, moment ? "when" : "while"); }
+    return h + `<button data-act="delc" data-p="${p}" title="remove this row">\u2715</button></div>`;
   };
-  const lineHtml = (ln, p, i) => `<div class="rblk${ln.off ? " roff" : ""}">` + whenHtml(ln, p, i) + ln.while.map((c, j) => whileHtml(ln, c, p + ".while." + j, j)).join("") + `<div class="rline"><button data-act="addc" data-p="${p}">+ and</button></div></div>`;
-  const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? "#13c08a" : "#f0455a"}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
+  const lineHtml = (k, ln, p, i) => `<div class="rblk${ln.off ? " roff" : ""}">`
+    + `<div class="rline"><input type="checkbox" data-p="${p}" data-f="on"${ln.off ? "" : " checked"} title="this line is part of the rule - untick to run the rule without it (it stays, greyed)"><span class="rword rk">${i ? "or line " + (i + 1) : "line 1"}</span><button data-act="dell" data-p="${p}" title="remove this line">\u2715 line</button></div>`
+    + (ln.when ? rowHtml(ln, ln.when, p + ".when", true) : "")
+    + ln.while.map((c, j) => rowHtml(ln, c, p + ".while." + j, false)).join("")
+    + `<div class="rline"><button data-act="addc" data-p="${p}">+ and</button><span class="rword rsay">\u2192 ${k} ${esc(ruleLineWords(ln))}</span></div></div>`;
+  const secHtml = (k, title) => `<div class="rsec"><span class="rhead" style="color:${k === "buy" ? "#13c08a" : "#f0455a"}">${title}</span><div>` + d.rule[k].map((ln, i) => lineHtml(k, ln, k + "." + i, i)).join("") + `<button data-act="addl" data-p="${k}">+ or</button></div></div>`;
   const ready = !!ruleServer(d, 0, 10) && ruleExecSuffix(d) !== null;
   box.innerHTML = head + secHtml("buy", "BUY") + secHtml("sell", "SELL")
     + ruleExecHtml(d, esc)
@@ -1834,20 +1851,27 @@ function ruleEdAt(d, path) {                         // "buy.0.while.1" -> [the 
   for (let i = 0; i < ks.length - 1; i++) { o = o[isNaN(+ks[i]) ? ks[i] : +ks[i]]; }
   return [o, isNaN(+ks[ks.length - 1]) ? ks[ks.length - 1] : +ks[ks.length - 1]];
 }
+function ruleLineAt(d, path) { const ks = path.split("."); return d.rule[ks[0]][+ks[1]]; }   // "buy.0.while.1" -> its line
+function ruleDropDelay(ln) { if (!(ln.when && ruleFamily(ln.when.chip) === "swings")) { ln.while = ln.while.filter(x => x.fact !== "delay"); } }   // the moment's delay belongs to a swing moment: gone with it
 function ruleEdChanged() { renderChips(); ruleEdRender(); _stockKey = ""; render(); queueSave(); }
-function ruleNewClause(v, part, not) {               // the clause for what was just chosen: an indicator's first word and the object that word takes (empty until set), or a trade fact
+function ruleNewClause(v, part, not) {               // the row for what was just chosen: an indicator's first word of the kind (a moment for the moment row, a while-word for a condition) and the object that word takes (empty until set), or a trade fact
   if (v === "") { return part === "when" ? null : { chip: null, what: null, obj: null, not }; }
   if (v === "fact:last") { return { fact: "lost", not }; }
   if (v === "fact:delay") { return { fact: "delay", op: "<=", r: null, not }; }
-  const id = +v, x = activeInds.find(y => y.id === id), voc = x ? ruleVocab(indSpec(x, 0, 10)) : null, w = voc && voc[part] ? voc[part][0] : null;
+  const id = +v, voc = ruleVocabOf(id), w = voc && voc[part] ? voc[part][0] : null;
   const c = { chip: id, what: w ? w[0] : null, obj: null };
   c.obj = ruleNewObj(c, part);
   if (part === "while") { c.not = not; }
   return c;
 }
 function ruleNewObj(c, part) {                       // the object a word takes, empty until set: a level's number (its first kind), or another line
-  const x = activeInds.find(y => y.id === c.chip), voc = x ? ruleVocab(indSpec(x, 0, 10)) : null, w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null;
+  const voc = ruleVocabOf(c.chip), w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null;
   return !w || !w[2] ? null : w[2].split("|")[0] === "line" ? { chip: null } : { num: null };
+}
+function ruleKeepObj(old, c, part) {                 // a row's word changed: the object it had stays where the new word takes that kind (a line, a number), else the new word's empty object
+  const fresh = ruleNewObj(c, part); if (!fresh || !old) { return fresh; }
+  const voc = ruleVocabOf(c.chip), w = voc && voc[part] ? voc[part].find(e => e[0] === c.what) : null, kinds = w && w[2] ? w[2].split("|") : [];
+  return ("chip" in old && kinds.includes("line")) || ("num" in old && kinds.includes("number")) ? old : fresh;
 }
 const RATIO_OK = ["ema", "sma", "kama", "vwema", "rsi", "atr", "adx", "chop", "cmf", "rangepct", "dvol", "beta", "wiggle"];   // the chips a ratio can read: one value per bar
 const IND_WINDOWED = new Set(["rvwap", "cmffine", "swings", "swbreak", "swturn", "sweff", "rule"]);
@@ -3661,9 +3685,26 @@ $("ruleEd").addEventListener("change", e => {        // every control writes str
   if (p.startsWith("exec.")) { if (v) { d.exec[p.slice(5)] = v; } else { delete d.exec[p.slice(5)]; } }
   else if (f === "on") { const [arr, i] = ruleEdAt(d, p); if (v) { delete arr[i].off; } else { arr[i].off = true; } }   // a line ("buy.0") or a condition ("buy.0.while.1") switched on / off
   else {
-    const [o, k] = ruleEdAt(d, p), part = k === "when" ? "when" : "while", c = o[k];
-    if (f === "chip") { o[k] = ruleNewClause(v, part, !!(c && c.not)); if (part === "when" && !(o.when && ruleFamily(o.when.chip) === "swings")) { o.while = o.while.filter(x => x.fact !== "delay"); } }   // the delay is a swing event's
-    else if (f === "what") { if (c.fact) { c.fact = v; } else { c.what = v; c.obj = ruleNewObj(c, part); } }
+    const [o, k] = ruleEdAt(d, p), moment = k === "when", part = moment ? "when" : "while", c = o[k], ln = ruleLineAt(d, p);
+    if (f === "chip") {                              // a row's indicator: its first word of the row's kind; the row keeps its on/off
+      const nc = ruleNewClause(v, part, !!(c && c.not));
+      if (nc && c && c.off) { nc.off = true; }
+      o[k] = nc;
+      ruleDropDelay(ln);
+    }
+    else if (f === "what") {
+      if (c.fact) { c.fact = v; }
+      else {
+        const voc = ruleVocabOf(c.chip), toMoment = !!voc && voc.when.some(w => w[0] === v);
+        if (moment && !toMoment) {                   // the moment row given a while-word: a condition, first among them
+          const nc = { chip: c.chip, what: v, obj: null, not: false }; if (c.off) { nc.off = true; }
+          nc.obj = ruleKeepObj(c.obj, nc, "while"); ln.when = null; ln.while.unshift(nc); ruleDropDelay(ln);
+        } else if (!moment && toMoment) {            // a condition given a moment word: the line's moment (offered only while the line has none)
+          const nc = { chip: c.chip, what: v, obj: null }; if (c.off) { nc.off = true; }
+          nc.obj = ruleKeepObj(c.obj, nc, "when"); ln.while.splice(k, 1); ln.when = nc;
+        } else { c.what = v; c.obj = ruleKeepObj(c.obj, c, part); }
+      }
+    }
     else if (f === "num") { c.obj = { num: v === "" ? null : +v }; }
     else if (f === "obj") { c.obj = v === "num" ? { num: null } : { chip: v === "" ? null : +v }; }   // a number, or the line the word compares it with
     else if (f === "not") { c.not = v; }
@@ -3677,10 +3718,10 @@ $("ruleEd").addEventListener("click", e => {
   const d = activeInds.find(x => x.id === _ruleEdId), act = b.dataset.act, p = b.dataset.p;
   if (act === "close") { _ruleEdId = null; ruleEdRender(); return; }
   if (!d) { return; }
-  if (act === "addl") { d.rule[p].push({ when: null, while: [] }); }
+  if (act === "addl") { d.rule[p].push({ when: null, while: [{ chip: null, what: null, obj: null, not: false }] }); }   // a new line comes with a row to fill
   else if (act === "dell") { const [arr, i] = ruleEdAt(d, p); arr.splice(i, 1); }
   else if (act === "addc") { const [arr, i] = ruleEdAt(d, p); arr[i].while.push({ chip: null, what: null, obj: null, not: false }); }
-  else if (act === "delc") { const [arr, j] = ruleEdAt(d, p); arr.splice(j, 1); }
+  else if (act === "delc") { if (p.endsWith(".when")) { const ln = ruleLineAt(d, p); ln.when = null; ruleDropDelay(ln); } else { const [arr, j] = ruleEdAt(d, p); arr.splice(j, 1); } }
   ruleEdChanged();
 });
 function costsCtl() {                              // CONJURING: the costs checkbox exists only for a strategy; its four boxes only while it is checked
