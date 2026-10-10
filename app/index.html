@@ -1421,7 +1421,7 @@ function tOfMs(ms) {                               // a moment in trading time
   return ms >= c[k] ? k + 1 : k + (ms - o[k]) / (c[k] - o[k]);
 }
 function _barT0(bv, k) { return tOfMs(bv.candles[k].t); }
-function _barT1(bv, k) { const c = bv.candles[k]; return tOfMs(c.tEnd != null ? c.tEnd : c.t + (INTRA_IM[$("stockInterval").value] || 1) * 60000); }
+function _barT1(bv, k) { return tOfMs(bv.candles[k].tEnd); }   // every candle carries its end
 function _barLenT() { return (INTRA_IM[$("stockInterval").value] || 1) / 390; }   // one candle's length in sessions (a regular session is 390 minutes)
 function _candleT(bv, k) {                         // the stretch of time candle k covers: an intraday candle its own minutes, a daily-family candle its sessions
   if (isIntraday()) { return [_barT0(bv, k), _barT1(bv, k)]; }
@@ -1698,7 +1698,7 @@ const _profS = lazyStore(                             // THE profile source (L2)
   { progress: true, slot: (tk, res, a, b, eth, own) => seriesSlot(tk, res, own) });   // minute granularity over daily-family candles fetches minute months cold — the store shows the server's real months-done bar; one profile load per name
 const VP_MINUTE_MAX_SESSIONS = 130;                   // fetch economy, not a mode: a minute profile over more than ~6 months of sessions is not requested (zoom in, or use the session granularity) — the same bound the old client had
 function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the server request for the profile column: {args} for _profS, or {note} when it is not requested. `src` = what to compute, `gran` = out of what: minute / both / delta ask the minutes beneath the visible candles (the fine tick-rule split IS the minute one); walls / $@VWAP use the bars the chart is made of (minutes intraday, sessions on the daily family); daily = sessions; the ledgers = full daily history through the last visible candle's day, at the client's dollar step (the pixel law: row height == candle body width — a rendering PARAMETER, the server bins)
-  const sel = $("vpSrc").value, subDaily = bv.n > 0 && bv.candles[0].t != null;
+  const sel = $("vpSrc").value;
   const lb = vpLookback(), i1 = b, i0 = Math.max(0, lb ? Math.max(a, b - lb + 1) : a);   // profile lookback: the last N candles anchored at the right edge
   const A = (bv.src && bv.src._args) || [bv.t, bv.res];
   if (A[5] && !(INSTR[A[0]] && INSTR[A[0]].synth)) { return { note: "no profile on an own-moves chart: volume-at-price and the ledgers are RAW-price facts — they cannot sit on a residual axis (switch the ÷ lens to price)" }; }   // the server refuses the same request; the column says why instead of asking
@@ -1711,7 +1711,7 @@ function profileRequest(t, bv, inst, a, b) {          // vpSrc + the view -> the
   // chart (the server's session path maps intraday views to their days). Only the per-bar attributions
   // (delta, the ledgers) genuinely need minute data; they force it via `sel`, never via the view.
   const gran = (sel === "minute" || sel === "both" || sel === "delta") ? "minute" : "session";
-  if (gran === "minute" && !subDaily && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
+  if (gran === "minute" && (bv.dateIndexOf(i1) - bv.dayStartOf(i0) + 1) > VP_MINUTE_MAX_SESSIONS) { return { note: "zoom in to ≤ ~6 months for the minute profile (or switch to daily)" }; }
   return { args: [A[0], A[1], A[2], A[3], A[4], A[5], src, gran, i0, i1, 64, $("volDollar").checked, _impactInv, null, sel === "both"] };
 }
 const IND_SERVER = { sweff: "pane", ema: "overlay", spectrum: "overlay", align: "pane", sma: "overlay", boll: "overlay", kama: "overlay", hull: "overlay", rvwap: "overlay", rsi: "pane", atr: "pane", adx: "pane", chop: "pane", rangepct: "pane", dvol: "pane", beta: "pane", wiggle: "pane", ratio: "pane", rule: "overlay", macd: "pane", cmf: "pane", cmffine: "pane", swings: "overlay", swbreak: "overlay", swturn: "overlay", streak: "pane", impact: "pane", deriv: "pane", rspy: "pane", rbeta: "pane", rsec: "pane", rsub: "pane", secavg: "pane", subavg: "pane", secspy: "pane", subsec: "pane", rspec: "heat", kalman: "overlay", poly: "overlay", vwema: "overlay", nvwap: "overlay" };   // keys the server computes so far; the rest of the old chip menu returns as it is ported
@@ -2210,7 +2210,7 @@ function barsViewFromCandles(cd) {
     const k = cs[i];
     o[i] = k.o; h[i] = k.h; l[i] = k.l; c[i] = k.c; v[i] = k.v; vw[i] = k.vw;
     mfm[i] = (k.h != null && k.l != null && k.c != null && k.h !== k.l) ? ((k.c - k.l) - (k.h - k.c)) / (k.h - k.l) : null;
-    di[i] = (k.di != null) ? k.di : dateIdxStrict(k.t != null ? _etParts(k.t).date : k.date);   // daily/weekly/monthly carry di (the FORMING bar/bucket carries di:null and maps by its date); intraday -> ET-date lookup. STRICT: a bar past the settled calendar (today, live/forming) belongs to NO global day — di null, so every day-indexed overlay (legs, earn marks, daily columns) skips it instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday onto today)
+    di[i] = (k.di != null) ? k.di : dateIdxStrict(k.date);   // daily/weekly/monthly carry di (the FORMING bar/bucket carries di:null and maps by its date); intraday -> ET-date lookup. STRICT: a bar past the settled calendar (today, live/forming) belongs to NO global day — di null, so every day-indexed overlay (legs, earn marks, daily columns) skips it instead of borrowing the last settled day's facts (dateIdx's clamp would have painted yesterday onto today)
     lab[i] = (k.label != null) ? k.label : k.date;                  // intraday: HH:MM label; daily family: the date
     offEx[i] = (k.offExchFrac != null) ? k.offExchFrac : null;
   }
@@ -2223,16 +2223,11 @@ function barsViewFromCandles(cd) {
 }
 function bvLabels(bv) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { out[k] = bv.labelAt(k); } return out; }   // x-axis labels for plotPane, in bar space
 function bvDayCol(bv, arr) { const out = new Array(bv.n); for (let k = 0; k < bv.n; k++) { const v = arr[bv.dateIndexOf(k)]; out[k] = v == null ? null : v; } return out; }   // a full-calendar (day-indexed) served column -> this bv's bar space (a W/M bar reads the value at its LAST day)
-function pinSpanFor(bv) {                          // the pinned column mapped into THIS bv's bar space -> [a,b] (plotPane's shape) or null. Sub-daily candles carry their timestamp: a pin with an exact bucket highlights the bar CONTAINING it at this bar size (same key math as the server's bucketer); a day-pin maps through the date index.
+function pinSpanFor(bv) {                          // the pinned stretch of time on THIS bv's candles -> [a,b] (plotPane's shape) or null. ONE RULE AT EVERY SIZE (2026-10-11): the candles whose stretch [t, tEnd) overlaps the pinned candle's - a finer one's candles inside it, a coarser one's that holds it
   if (!_pin || !bv.n) { return null; }
-  if (_pin.ts != null && bv.candles[0].t != null) {
-    for (let k = 0; k < bv.n; k++) { const c = bv.candles[k]; if (c.t <= _pin.ts && _pin.ts < c.tEnd) { return [k, k]; } }   // the candle whose cut holds the pinned instant (the server's cut - library/timeline.cut)
-    return null;
-  }
-  let a = barContaining(bv, _pin.d0), b = barContaining(bv, _pin.d1);
-  if (a < 0) { a = Math.max(0, barIndexOf(bv, _pin.d0, true)); }    // pinned day in a gap: the first bar after it
-  if (b < 0) { b = Math.min(bv.n - 1, barIndexOf(bv, _pin.d1, false)); }   // ... and the last bar before it
-  return a > b ? null : [a, b];
+  let a = -1, b = -1;
+  for (let k = 0; k < bv.n; k++) { const c = bv.candles[k]; if (c.tEnd > _pin.t0 && c.t < _pin.t1) { if (a < 0) { a = k; } b = k; } }
+  return a < 0 ? null : [a, b];
 }
 // bar index in bv whose global date-index brackets g. ge=true -> first bar with di>=g (window start);
 // else last bar with di<=g (window end / marker placement). Binary search over the ascending di. -1/n
@@ -3123,10 +3118,10 @@ function extendIntradayRight() {
   $("status").textContent = "fetching newer minute bars… (cold months ~10s; the chart keeps working meanwhile)";
   redrawStock();
 }
-let _pin = null;                                   // pinned bar column (click a bar in ANY pane): canonical DAY-SPACE span { d0, d1, ts } — survives ticker AND bar-size switches (it re-maps onto whatever chart is showing); clicking the same column clears
+let _pin = null;                                   // the pinned candle (click a candle in ANY pane): the stretch of time it covers { t0, t1 } (epoch-ms) - survives ticker AND candle-size switches (the candles overlapping it are highlighted); clicking the same one clears
 // _dayIdx (date -> index map) is built in boot() (declared at the top of this script)
 function togglePin(cand) {
-  _pin = (_pin && _pin.d0 === cand.d0 && _pin.d1 === cand.d1 && _pin.ts === cand.ts) ? null : cand;
+  _pin = (_pin && _pin.t0 === cand.t0 && _pin.t1 === cand.t1) ? null : cand;
   _stockKey = ""; redrawStock();
 }
 let _impactInv = false, _impactLog = true;         // impact pane inverted (depth = 1/impact) instead of Amihud illiquidity; in depth mode, log (outlier-comparable) or linear (true proportions) heights — both toggled by clicking the pane legend, persisted
@@ -3319,7 +3314,7 @@ function drawSectorPanes(a, b) {
   $("stockRange").innerHTML = dates[sa] + " → " + dates[sb] + " · " + (sb - sa + 1) + "d" + (intra ? " · " + interval + " bars" : "") + _gainHtml("SPY", spyG)
     + (ready < rows.length ? ` <span style="color:#ffd24a">· loading ${intra ? "minute" : "daily"} bars ${ready}/${rows.length}… (first use fetches each ETF once)</span>` : "");
   highlightPeriod();
-  const key = ["SEC", sa, sb, interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainS.seq, _secHv, _pin ? _pin.d0 + "." + _pin.d1 + "." + _pin.ts : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
+  const key = ["SEC", sa, sb, interval, $("viewMode").value, $("showMacro").checked, $("volDollar").checked, $("ethMode").value, _candleS.seq, _gainS.seq, _secHv, _pin ? _pin.t0 + "." + _pin.t1 : ""].join("|");   // _candleS.seq: any candle landing/refresh repaints
   if (key === _stockKey) { return; }
   _stockKey = key;
   stack.innerHTML = ""; _subxs = []; _spx = null; _svx = null; _shownBv = null;
@@ -3336,7 +3331,7 @@ function drawSectorPanes(a, b) {
     const bv = r.bv;
     const src = bv && { o: bv.o, h: bv.h, l: bv.l, c: bv.c, vw: bv.vw, v: bv.v, a: r.a, b: r.b, xlabels: bvLabels(bv) };
     if (!src) { continue; }
-    const pinCb = intra ? null : (t => togglePin({ d0: bv.dateIndexOf(t), d1: bv.dateIndexOf(t), ts: null }));   // day-family panes pin by day (each pane maps through ITS bar space); intraday sector panes skip the pin (bucket sets can differ across ETFs — a misaligned highlight would lie)
+    const pinCb = t => togglePin({ t0: bv.candles[t].t, t1: bv.candles[t].tEnd });   // a pane pins the stretch of time its candle covers; every pane highlights its own candles overlapping it
     const pinSpan = pinCb ? pinSpanFor(bv) : null;
     const hpx = Math.max(60, Math.min(420, _secH[r.tk] || (r.shown === "SPY" ? 150 : 110)));
     const psvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -3411,8 +3406,7 @@ function renderCandles(t, bv, inst, a, b, yLock, note, ind, tr) {   // tr = trad
   const hasHL = !!(inst.h && inst.l && inst.h.some(v => v != null));   // a closes-only series (a ⌀ group average: the server sends o/h/l as null — unknown, not fabricated) draws as a LINE in every view mode; candles of pseudo-extremes would lie
   const vm = $("viewMode").value, useCandle = (vm === "candles" || vm === "hollow" || vm === "gapless") && hasHL, useCurves = vm === "curves" && hasHL;
   const labelArr = bvLabels(bv);
-  const subDaily = bv.n > 0 && bv.candles[0].t != null;   // sub-daily candles carry their timestamp -> pins keep exact-bucket fidelity across bar sizes
-  const pinCb = bar => togglePin({ d0: bv.dateIndexOf(bar), d1: bv.dateIndexOf(bar), ts: subDaily ? bv.candles[bar].t : null });
+  const pinCb = bar => togglePin({ t0: bv.candles[bar].t, t1: bv.candles[bar].tEnd });   // the stretch of time the candle covers
   const pinSpan = pinSpanFor(bv);
   const lines = ((useCandle || useCurves) ? [] : [{ name: vm === "vwap" ? "VWAP" : "price", arr: vm === "vwap" ? inst.vw : px, color: "#cfd6de", w: 1.2 }]).concat(ind ? ind.lines : []);
   const priceOpts = useCandle ? { lines, candles: { o: inst.o, h: inst.h, l: inst.l, c: px, vw: inst.vw }, hollow: vm === "hollow", gapless: vm === "gapless" }

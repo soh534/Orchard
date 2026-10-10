@@ -17,6 +17,7 @@ guidance stated in that release (fundq.guidance) / the reason there is no EPS ba
 """
 
 import paths
+import bisect
 import datetime as dt
 import json
 import math
@@ -28,13 +29,6 @@ import exchange_time as XT
 import fundq
 
 MACRO_JSON = paths.MACRO
-
-
-def _et_ms(d, hh, mm):
-    """Epoch-ms of hh:mm ET on ISO date d (the minute store's own DST rule)."""
-    day = dt.date.fromisoformat(d)
-    local = dt.datetime(day.year, day.month, day.day, hh, mm, tzinfo=XT.ET)
-    return int(local.timestamp() * 1000)
 
 
 def _macro_data():
@@ -85,61 +79,38 @@ def macro_days(dates):
 
 
 # ---------------------------------------------------------------- landing on candles -------------------
-def _land(cands, res, eth):
-    """Closures that place a (date, kind) on this candle series: -> fractional bar position or None."""
-    if res in _c.DAILY_RES:
-        by_date = {c["date"]: i for i, c in enumerate(cands)}
-        starts = [(c.get("dateStart") or c["date"]) for c in cands]
-        def at(d, kind):
-            k = by_date.get(d)
-            if k is None:                                  # inside a W/M bucket
-                for i in range(len(cands) - 1, -1, -1):
-                    if starts[i] <= d <= cands[i]["date"]:
-                        k = i; break
-                if k is None:
-                    return None
-                return float(k)                            # inside the bucket: on the candle
-            if res != "1D" and starts[k] != d:
-                return float(k)
-            return k - 0.5 if kind == "pre" else float(k)
-        return at
-    im = _c.INTRA_IM[res]; collapse = (eth == "collapse")
-    by_key = {c["key"]: i for i, c in enumerate(cands)}
-    first_of_day = {}
-    for i, c in enumerate(cands):
-        d = c["key"].split("#")[0]
-        if d not in first_of_day:
-            first_of_day[d] = i
+_AT = {"pre": "08:30", "mid": "14:00"}      # a release's moment: before the open (CPI, jobs), mid-afternoon (FOMC)
+
+
+def _land(cands):
+    """Closures that place a (date, kind) on this candle series -> a fractional candle position or None. ONE RULE AT EVERY SIZE
+    (2026-10-11): the event is a moment - a whole-day event its trading day's start, a release before the open 08:30, an afternoon one
+    14:00 - and it lands ON the candle whose stretch holds it, else in the gap before the first candle after it (k + 0.5 after the
+    candle before it); outside the trading days the series covers, nowhere."""
+    cal = XT.Calendar.xnys()
+    pre, _op, _cl, post = XT.day_parts(cal)
+    starts = [c["t"] for c in cands]
+    lo = int(pre[XT.days_of(cal, [cands[0]["t"] * 1_000_000])[0]]) // 1_000_000
+    hi = int(post[XT.days_of(cal, [cands[-1]["tEnd"] * 1_000_000 - 1])[0]]) // 1_000_000
     def at(d, kind):
-        f = first_of_day.get(d)
-        if f is None:
+        if not cal.has(d):
             return None
-        if kind == "day":
-            return f - 0.5
-        hh, mm = (14, 0) if kind == "mid" else (8, 30)
-        t_ms = _et_ms(d, hh, mm)
-        k = by_key.get(_c.minute_key(int(t_ms // 60000), im, collapse))
-        if k is not None:
+        m = (XT.parts_ns(cal, d)[0] if kind == "day" else XT.ns_et(d, _AT[kind])) // 1_000_000
+        if m < lo or m >= hi:
+            return None
+        k = bisect.bisect_right(starts, m) - 1
+        if k >= 0 and m < cands[k]["tEnd"]:
             return float(k)
-        if kind == "pre":
-            return f - 0.5                                 # RTH-only candles: the gap before the day's first bar
-        # mid-session on a day without that bucket (half day): the last candle of that day
-        last = f
-        for i in range(f, len(cands)):
-            if cands[i]["key"].split("#")[0] == d:
-                last = i
-            else:
-                break
-        return float(last)
+        return k + 0.5
     return at
 
 
-def macro_lines(cands, res, eth="0"):
+def macro_lines(cands):
     """[{t, color, letter, label}] on this candle series (bar space, fractional t in gaps), sorted."""
     if not cands:
         return []
     ds = dq._load()
-    at = _land(cands, res, eth)
+    at = _land(cands)
     out = []
     for d, kind, color, letter, label in macro_days(ds["dates"]):
         t = at(d, kind)
@@ -166,7 +137,7 @@ def _guid_for(g, react_date):
     return best
 
 
-def earn_events(ticker, cands, res, eth="0"):
+def earn_events(ticker, cands):
     """{earn: [t...], bars: [{t, eps, ni, rev, fq, pe, ttm, mix, guid, gap}]} for this candle series."""
     if not cands:
         return {"earn": [], "bars": []}
@@ -175,7 +146,7 @@ def earn_events(ticker, cands, res, eth="0"):
     if m is None or not m.get("earn"):
         return {"earn": [], "bars": []}
     dates = ds["dates"]
-    at = _land(cands, res, eth)
+    at = _land(cands)
     react_dates = []
     for pos in m["earn"]:                                  # r - 0.5 in the dataset's day space: the reaction session is dates[r]
         r = int(math.ceil(pos))

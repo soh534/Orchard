@@ -24,7 +24,6 @@ The contract: `src` = WHAT to compute, `gran` = OUT OF WHAT (the bars beneath th
 
 import math
 
-import numpy as np
 
 import candles as _c
 import exchange_time as XT
@@ -310,43 +309,21 @@ def _cols(rows):
     return {k: [r.get(k) for r in rows] for k in ("h", "l", "v", "o", "c", "vw")}
 
 
-def _lists(cols, mask=None):
-    """{h,l,v,o,c,vw} column lists out of the one read's columns (candles.bars; NaN -> None)."""
-    return {k: [None if x != x else x for x in (cols[k] if mask is None else cols[k][mask]).tolist()] for k in ("h", "l", "v", "o", "c", "vw")}
-
-
-def _day_of(c):
-    """The ET session date a candle belongs to (daily family carries `date`; intraday carries its epoch-ms `t`)."""
-    return c["date"] if c.get("date") is not None else XT.at_ms(c["t"]).date().isoformat()
-
-
-def _minutes_under(ticker, res, cands, i0, i1, eth, progress=None):
-    """The raw 1-minute bars UNDER candles i0..i1: intraday -> the minutes whose bucket keys are those
-    candles'; daily family -> the minutes of those sessions (the first bucket's dateStart .. the last's date)."""
-    rth = (eth == "0")
-    if res in _c.DAILY_RES:
-        start = cands[i0].get("dateStart") or cands[i0]["date"]; end = cands[i1]["date"]
-        return _lists(_c.bars(ticker, "1minute", start, end, rth=rth, progress=progress))
-    im = _c.INTRA_IM[res]; collapse = (eth == "collapse")
-    cols = _c.bars(ticker, "1minute", _day_of(cands[i0]), _day_of(cands[i1]), rth=rth, progress=progress)
-    s_ = XT.cut_many(_c._cal(), cols["t"] // 60000, im, pool=collapse)[0]       # THE ONE CUT: each minute's candle, by its start
-    return _lists(cols, np.isin(s_, [int(c["t"] // 60000) for c in cands[i0:i1 + 1]]))
-
-
-def _daily(ticker, group, ds, eth):
-    """The stock's (or group's) whole daily history — the ledger's substrate and the session granularity."""
+def _under(ticker, group, ds, size, cands, i0, i1, eth, progress=None):
+    """THE CANDLES OF `size` UNDER the chart's candles i0..i1 (2026-10-11, one rule at every size): those overlapping the stretch the
+    chart's candles cover - a security's through the one accessor (the chart's parts of the trading day), a group's from its line - as
+    the {h,l,v,o,c,vw} column lists the profiles bin (volume in millions, the candle service's one unit)."""
+    t0, t1 = cands[i0]["t"], cands[i1]["tEnd"]
     if group is not None:
-        return _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
-    return _c.candles(ticker, "1D", None, None, eth)
+        got = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], size, hold=group["hold"], base=group.get("from"))
+    else:
+        got = _c.candles(ticker, size, t0 * 1_000_000, t1 * 1_000_000, eth, progress=progress)
+    return _cols(_overlapping(got, t0, t1))
 
 
-def _sessions_under(daily, res, cands, i0, i1):
-    """The daily sessions under candles i0..i1: 1D -> the candles themselves; else the sessions dated within
-    [the first bucket's start day, the last bucket's day]."""
-    if res == "1D":
-        return cands[i0:i1 + 1]
-    d0 = cands[i0].get("dateStart") or _day_of(cands[i0]); d1 = _day_of(cands[i1])
-    return [c for c in daily if d0 <= c["date"] <= d1]
+def _overlapping(got, t0, t1):
+    """The candles whose stretch [t, tEnd) overlaps [t0, t1) - finer ones lie inside it, a coarser one holds part of it."""
+    return [c for c in got if c["tEnd"] > t0 and c["t"] < t1]
 
 
 def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, eth="0", i0=None, i1=None,
@@ -364,7 +341,7 @@ def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, 
         ds = dq._load()
         cands = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], res, start, end, hold=group["hold"], base=group.get("from"))
     else:
-        cands = _c.candles(ticker, res, start, end, eth)
+        cands = _c.candles(ticker, res, *XT.stretch(_c._cal(), start, end), eth)   # the page's dates become moments here, at the edge
     if not cands:
         return {"profile": None, "profile2": None}
     lo_i = max(0, int(i0)) if i0 is not None else 0
@@ -372,21 +349,24 @@ def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, 
     if lo_i > hi_i:
         return {"profile": None, "profile2": None}
     if src in LEDGER_MODE:
-        daily = cands if res == "1D" else _daily(ticker, group, ds, eth)
-        edge = _day_of(cands[hi_i]); sb = -1
-        for j, c in enumerate(daily):
-            if c["date"] <= edge:
+        if group is not None:
+            days = _c.group_candles(ds, group["tickers"], group["set"], group["floor"], "1D", hold=group["hold"])
+        else:
+            days = _c.candles(ticker, "1D", None, cands[hi_i]["tEnd"] * 1_000_000, eth)   # the whole history through the last visible candle
+        sb = -1
+        for j, c in enumerate(days):
+            if c["t"] < cands[hi_i]["tEnd"]:
                 sb = j
         if sb < 0:
             return {"profile": None, "profile2": None}
-        k = _cols(daily)
+        k = _cols(days)
         return {"profile": compute_flow_ledger(k["h"], k["l"], k["v"], k["o"], k["c"], k["vw"], sb, dstep, LEDGER_MODE[src], 1e6), "profile2": None}
     if gran == "minute":
         if group is not None:
             raise ValueError("a group average has no minutes")
-        bars = _minutes_under(ticker, res, cands, lo_i, hi_i, eth, progress)
+        bars = _under(ticker, group, ds, "1m", cands, lo_i, hi_i, eth, progress)
     else:
-        bars = _cols(_sessions_under(cands if res == "1D" else _daily(ticker, group, ds, eth), res, cands, lo_i, hi_i))
+        bars = _under(ticker, group, ds, "1D", cands, lo_i, hi_i, eth, progress)
     if src == "walls":
         prof = compute_impact_profile(bars, nbins, inv)
     elif src == "vwapd":
@@ -397,7 +377,7 @@ def profile(src, gran, ticker=None, group=None, res="1D", start=None, end=None, 
         prof["tag"] = "daily"                                        # the session-granularity POC label says so, as it always did
     prof2 = None
     if daily2 and prof is not None:
-        sess = _cols(_sessions_under(cands if res == "1D" else _daily(ticker, group, ds, eth), res, cands, lo_i, hi_i))
+        sess = _under(ticker, group, ds, "1D", cands, lo_i, hi_i, eth, progress)
         prof2 = compute_profile({"h": sess["h"], "l": sess["l"], "v": sess["v"]}, nbins, dollar)
     return {"profile": prof, "profile2": prof2}
 
@@ -453,11 +433,14 @@ def _selftest():
     s1 = compute_flow_ledger(H, L, V, O, Cc, VW, 1, 1.0, "path", 1e6)
     check("snapshot at an earlier viewing day; grid over the FULL history", eqlist(s1["bins"], [1e7, 2.2e7, 0, 0]) and s1["nbins"] == 4 and close(s1["refPx"], 11.0))
     check("no dstep -> 120 steps over the range", compute_flow_ledger(H, L, V, O, Cc, VW, 2, None, False, 1e6)["nbins"] == 121 and compute_flow_ledger(H, L, V, O, Cc, VW, 2, 0.01, False, 1e6)["nbins"] == 211)
-    # 5. the sessions under W/M candles: dated within [the bucket's start day, its last day]
-    daily = [{"date": f"2026-01-{d:02d}"} for d in range(5, 17)]
-    wk = [{"date": "2026-01-09", "dateStart": "2026-01-05"}, {"date": "2026-01-16", "dateStart": "2026-01-12"}]
-    check("sessions under 1W", [c["date"] for c in _sessions_under(daily, "1W", wk, 1, 1)] == [f"2026-01-{d:02d}" for d in range(12, 17)])
-    check("sessions under 1D = the candles", _sessions_under(daily, "1D", daily, 2, 4) == daily[2:5])
+    # 5. the candles under the chart's candles: the same rule at every size - those overlapping the stretch the chart's candles cover
+    cal = _c._cal()
+    days = [dict(zip(("t", "tEnd"), (x // 1_000_000 for x in XT.stretch(cal, d, d))), date=d) for d in cal.dates[cal.index("2026-01-05"):cal.index("2026-01-16") + 1]]
+    wk = [dict(zip(("t", "tEnd"), (x // 1_000_000 for x in XT.stretch(cal, a, b)))) for a, b in (("2026-01-05", "2026-01-09"), ("2026-01-12", "2026-01-16"))]
+    check("the days under a week: its own five", [c["date"] for c in _overlapping(days, wk[1]["t"], wk[1]["tEnd"])] == ["2026-01-%02d" % d for d in range(12, 17)])
+    check("the days under days: the candles themselves", _overlapping(days, days[2]["t"], days[4]["tEnd"]) == days[2:5])
+    q = XT.ns_et("2026-01-07", "10:00") // 1_000_000
+    check("the day under a quarter-hour: the one that holds it", [c["date"] for c in _overlapping(days, q, q + (XT.ns_et("2026-01-07", "10:15") - XT.ns_et("2026-01-07", "10:00")) // 1_000_000)] == ["2026-01-07"])
     print("FAILS" if fails else "ALL OK", fails)
     return not fails
 

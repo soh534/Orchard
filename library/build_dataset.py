@@ -78,8 +78,8 @@ def load_store(dates, root=None, log=print):
     (NULL where a name has no candle) plus the sorted dash-form name list. `root` is the ingest's folder (ingest.places)."""
     t0 = time.time()
     arch, store = ingest.places(root)[:2]
-    cstore.refresh_market("1day", arch, store)
-    poly = cstore.scopes("1day", store)                                        # Polygon's form (BRK.B); the dataset speaks dash-form (BRK-B)
+    cstore.refresh_market("1D", arch, store)
+    poly = cstore.scopes("1D", store)                                        # Polygon's form (BRK.B); the dataset speaks dash-form (BRK-B)
     names = [t.replace(".", "-") for t in poly]
     order = np.argsort(np.array(names))                                        # dash-form sort order (the dataset's record order)
     poly = [poly[i] for i in order]
@@ -92,8 +92,8 @@ def load_store(dates, root=None, log=print):
     fi = [cstore.FIELDS.index(_FROM[f]) for f in FIELDS]
     cube = np.full((len(names), len(dates), len(FIELDS)), NULL, dtype=CELL)
     for i, t in enumerate(poly):
-        rows = cstore.read_ints("1day", t, store)
-        j = to_ds[cstore.day_index(rows[:, 0])]
+        rows = cstore.read_ints("1D", t, store)
+        j = to_ds[cstore.XT.days_of(cal, rows[:, 0])]                  # each row's trading day: the one holding its start
         ok = j >= 0
         cube[i, j[ok], :] = rows[ok][:, fi]
         if i % 5000 == 0:

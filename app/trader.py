@@ -107,15 +107,14 @@ def minutes_of(tk, t):
         sid = dq.named_on(tk, t)                                  # the ledger's ticker names a security on t (2026-10-08)
         if sid is None:
             raise LookupError("%s named no security on %s" % (tk, t))
-        cols = _cndl.bars(sid, "1minute", t, t, rth=True)         # THE SECURITY's minutes (labels, splits): the candle layer's one read
+        cols = _cndl.rows(sid, "1m", *XT.stretch(_cndl._cal(), t, t))   # THE SECURITY's 1-minute candles of the session on t (labels, splits): the one accessor
     except Exception as ex:
         if _MINUTES_SAID.get((tk, t)) != str(ex)[:80]:
             _MINUTES_SAID[(tk, t)] = str(ex)[:80]
             say("[minutes] %s %s: %s: %s - no minutes this round" % (tk, t, type(ex).__name__, str(ex)[:120]))
         return None
     import timeline as TL
-    keep = cols["c"] == cols["c"]                                  # a minute with no close is no candle
-    return TL.Bars(cols["t"][keep] // 60000, *(cols[f][keep] for f in ("o", "h", "l", "c", "v", "vw")))
+    return TL.Bars.of(cols)
 
 
 def real_bars_of(tk, t):
@@ -126,7 +125,7 @@ def real_bars_of(tk, t):
     sid = dq.named_on(tk, t)
     if sid is None:
         return []
-    bars = _c.candles(sid, "1D", None, t, forming=False)
+    bars = _c.candles(sid, "1D", None, XT.stretch(_c._cal(), None, t)[1], forming=False)
     return [b for b in bars if b.get("date") is not None and b["date"] <= t and not b.get("forming")]   # NEVER A FORMING BAR: the day store's settled sessions only - a live, 15-minute-delayed partial day is not a close
 
 

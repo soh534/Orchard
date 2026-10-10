@@ -130,8 +130,8 @@ def build_world(cal, seq):
         close_ms = XT.parts_ns(cal, d)[2] // MS
         arc.add(reply("1day", pf.MARKET, d, d, [dict(assemble(rows), T=ticker, t=close_ms) for ticker, rows in sorted(per.items())]), cal=cal)
     for _sid, ticker, _d0, _d1 in made.values():
-        cs.refresh("1minute", ticker)
-    cs.refresh_market("1day")
+        cs.refresh("1m", ticker)
+    cs.refresh_market("1D")
     dates = [d for d in cal.dates if min(v[2] for v in made.values()) <= d <= max(v[3] for v in made.values())]   # a candle holding START may begin before it (its week)
     recs = []
     for sid, ticker, d0, d1 in made.values():
@@ -183,7 +183,7 @@ def checks(world, seq):
     for size in SIZES:
         sid, d0, d1 = world[size]
         try:
-            got = C.candles(sid, size, d0, d1, forming=False)
+            got = C.candles(sid, size, *XT.stretch(C._cal(), d0, d1), forming=False)
         except Exception as ex:
             got, note = [], "refused: %r" % (ex,)
         else:

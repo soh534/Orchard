@@ -832,8 +832,9 @@
           return realFetch.apply(this, arguments).then(r => r.json()).then(d => {
             if (d && d.candles && d.candles.length) {
               const last = d.candles[d.candles.length - 1];
-              for (let k = 1; k <= 3; k++) {                                   // three bars dated past the settled calendar (ET date of t decides: +k days)
-                d.candles.push({ ...last, key: "2099-01-0" + k + "#42", t: last.t + k * 86400000, label: "liveRig " + k });
+              for (let k = 1; k <= 3; k++) {                                   // three candles of days past the settled calendar, as the server sends them: their own start, end and trading day, no day index (the dataset has none for them)
+                const t = last.t + k * 86400000, d0 = _etParts(t).date;
+                d.candles.push({ ...last, key: t, t, tEnd: last.tEnd + k * 86400000, date: d0, dateStart: d0, di: null, diStart: null, label: "liveRig " + k });
               }
             }
             return { json: async () => d };                                    // duck: lazyStore only calls r.json()
