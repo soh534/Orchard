@@ -1,0 +1,16 @@
+# THE SAME-AT-EVERY-SIZE RIG'S LIST (app/size_rig.py): the checks that fail today - one real sequence of candles handed to the app as
+# candles of every size must give the same answer counted in candles everywhere. The run is red when a check fails that this list does
+# not name, or passes that it does; `python app/size_rig.py --shrink` drops the passing ones. Done when this list is empty.
+the candles at 1D carry their start and end as the one cut lays them out
+the candles at 1M carry their start and end as the one cut lays them out
+the candles at 1W carry their start and end as the one cut lays them out
+the indicators at 15m loaded from partway: each value the whole history's
+the indicators at 1D loaded from partway: each value the whole history's
+the indicators at 1M loaded from partway: each value the whole history's
+the indicators at 1W loaded from partway: each value the whole history's
+the indicators at 1h loaded from partway: each value the whole history's
+the indicators at 1m loaded from partway: each value the whole history's
+the indicators at 4h loaded from partway: each value the whole history's
+the trades at 15m loaded from partway: the strategy starting there with no position
+the trades at 1h loaded from partway: the strategy starting there with no position
+the trades at 1m loaded from partway: the strategy starting there with no position

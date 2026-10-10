@@ -21,7 +21,7 @@ library/books.py                         size-word         10
 library/brokers/sim.py                   size-word         16
 library/candle_store.py                  built-in-unit      5
 library/candle_store.py                  size-list          1
-library/candle_strategy.py               size-compare      14
+library/candle_strategy.py               size-compare      13
 library/candle_strategy.py               size-helper       28
 library/candle_strategy.py               size-list          4
 library/candle_strategy.py               size-word          4
