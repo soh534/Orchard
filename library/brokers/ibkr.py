@@ -107,7 +107,7 @@ def _answers():
 
 class Ibkr(Broker):
     def __init__(self, config="paper.json", client=None, account=None, store=None, book=None, factory=None, session=None, clock=None):
-        self.clock = clock or (lambda: XT.inst(XT.now()))       # the instant (the rig injects it): when IBKR takes a next-open order
+        self.clock = clock or (lambda: XT.inst(XT.now()))       # the moment (the rig injects it): when IBKR takes a next-open order
         self.cal = XT.Calendar.xnys()
         self.cfg_path = IBKR_DIR / config
         self.mode = "ibkr-paper" if config.startswith("paper") else "ibkr-live"
@@ -343,7 +343,7 @@ class Ibkr(Broker):
                         "fields": sorted(r.keys())})                     # the row's own field names: when no commission shows up, the log says what IBKR did send
         return out
 
-    def settle(self, t, final=True):
+    def settle(self, t):
         """The executions IBKR reports (the last few days), not yet seen, dated by their trade time -> the NEW Fill records for t,
         each execution reported to the caller once (fills(t) keeps every fill of t seen by this process; an execution dated another
         day is kept under its own date and returned when that date is asked)."""
@@ -478,7 +478,7 @@ class Ibkr(Broker):
         return out
 
 
-OPG_AFTER_CLOSE = 5                                               # minutes: IBKR answered next-open orders with "Exchange is closed" at 16:03-16:04 and took them at 16:06-16:08 (2026-09-28..30)
+OPG_AFTER_CLOSE = 300 * XT.NS                                     # five minutes: IBKR answered next-open orders with "Exchange is closed" at 16:03-16:04 and took them at 16:06-16:08 (2026-09-28..30)
 
 
 def opg_open(t, cal):

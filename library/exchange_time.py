@@ -4,10 +4,10 @@ stores, the trader, the server). ONE source for every exchange-time fact:
   Calendar      the New York Stock Exchange's sessions from the exchange_calendars package (XNYS): each session's open and close,
                 early closes, holidays; the market-on-close cutoff; the parts of a day (pre-market, session, after-hours); the session
                 under way at an instant; the last session closed by an instant; the last session of a week or a month.
-  inst / wall / et   an instant (a whole minute since the epoch, UTC) from a datetime, shown in exchange time, from an exchange-time
-                wall clock.
+  inst / wall / et   a moment (a whole nanosecond since the epoch, UTC - the exchanges' own unit, 2026-10-11) from a datetime, shown in
+                exchange time, from an exchange-time wall clock.
   at_ms / now / today   a Polygon timestamp (epoch milliseconds) in exchange time; now in exchange time; today's exchange-time date.
-  cut           THE ONE CUT: the n-minute candle a minute belongs to.
+  span / spans  THE ONE CUT: the candle of any size holding a moment.
   period        THE ONE KEY of a week or a month.
 
 Nothing else in the code may compute an exchange-time offset, a session's hours, a holiday, a week or a month key (the 2026-10-02 rule:
@@ -22,33 +22,35 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
-MOC_CUTOFF = 10          # minutes before the close: NYSE's market-on-close cutoff (15:50, 12:50 on an early close); Nasdaq's is 15:55, so 15:50 is legal on both
+NS = 1_000_000_000      # nanoseconds in a second: every moment is a whole nanosecond since the epoch (UTC)
+MOC_CUTOFF = 600 * NS   # ten minutes before the close: NYSE's market-on-close cutoff (15:50, 12:50 on an early close); Nasdaq's is 15:55, so 15:50 is legal on both
 PRE_START = "00:00"
                         # the pre-market from midnight to the open, the after-hours from the close to the next midnight - every trade Polygon
                         # reports on a date belongs to it (prints at 03:59 and 20:00-20:12 exist: 39 of 9.9 million minutes)
 
 
 def inst(t):
-    """A whole minute since the epoch (UTC), from an aware datetime or a tz-aware pandas Timestamp."""
+    """A moment - a whole nanosecond since the epoch (UTC) - from an aware datetime or a tz-aware pandas Timestamp."""
     if hasattr(t, "value") and hasattr(t, "tz_convert"):
-        return int(t.value // 60_000_000_000)
-    return int((t - EPOCH).total_seconds() // 60)
+        return int(t.value)
+    d = t - EPOCH
+    return (d.days * 86400 + d.seconds) * NS + d.microseconds * 1000
 
 
-def wall(i):
-    """An instant in exchange time, 'YYYY-MM-DD HH:MM'."""
-    return (EPOCH + dt.timedelta(minutes=i)).astimezone(ET).strftime("%Y-%m-%d %H:%M")
+def wall(t, seconds=False):
+    """A moment in exchange time, 'YYYY-MM-DD HH:MM' ('YYYY-MM-DD HH:MM:SS' with `seconds`)."""
+    return moment(t).strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
 
 
-def et(date, hhmm):
-    """The instant of an exchange-time wall clock on a date: et('2025-11-28', '12:50')."""
+def et(date, hhmm, ss=0):
+    """The moment of an exchange-time wall clock on a date: et('2025-11-28', '12:50')."""
     y, m, d = map(int, date.split("-"))
     hh, mm = map(int, hhmm.split(":"))
-    return inst(dt.datetime(y, m, d, hh, mm, tzinfo=ET))
+    return inst(dt.datetime(y, m, d, hh, mm, ss, tzinfo=ET))
 
 
 class Calendar:
-    """The exchange's sessions: dates (ISO), open and close instants, in order."""
+    """The exchange's sessions: dates (ISO), open and close moments (nanoseconds), in order."""
 
     def __init__(self, rows):
         rows = sorted(rows)
@@ -105,7 +107,7 @@ class Calendar:
         return bisect.bisect_left(self.closes, t + MOC_CUTOFF)
 
     def parts(self, date):
-        """A session day's parts as instants: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
+        """A session day's parts as moments: (the pre-market's start, the open, the close, the after-hours' end) - early closes included."""
         if date not in self._parts:
             nxt = (dt.date.fromisoformat(date) + dt.timedelta(days=1)).isoformat()
             self._parts[date] = (et(date, PRE_START), self.open(date), self.close(date), et(nxt, PRE_START))
@@ -130,12 +132,12 @@ class Calendar:
         return k if k >= 0 else None
 
     def schedule(self, k0, k1):
-        """Sessions k0 .. k1-1 as the page needs them (epoch milliseconds): date, the pre-market's start, the open, the close and the
-        after-hours' end - early closes included. The browser reads its sessions from this, never from a calendar of its own."""
+        """Sessions k0 .. k1-1 as the page needs them (epoch milliseconds - the browser's clock): date, the pre-market's start, the open, the
+        close and the after-hours' end - early closes included. The browser reads its sessions from this, never from a calendar of its own."""
         out = []
         for k in range(max(0, k0), min(len(self.dates), k1)):
-            pre, op, cl, post = self.parts(self.dates[k])
-            out.append({"date": self.dates[k], "pre": pre * 60000, "open": op * 60000, "close": cl * 60000, "post": post * 60000})
+            pre, op, cl, post = (x // 1_000_000 for x in self.parts(self.dates[k]))
+            out.append({"date": self.dates[k], "pre": pre, "open": op, "close": cl, "post": post})
         return out
 
     def session_at(self, t):
@@ -152,47 +154,6 @@ class Calendar:
         return self._period_last[key]
 
 
-def cut(cal, t, n):
-    """THE ONE CUT: the n-minute candle a minute belongs to, (start, end) in whole minutes since the epoch. A candle
-    is n minutes counted from the start of its part of the day - the session from its OPEN, the pre-market from midnight, the after-hours
-    from the close (an early close included) - and the part's end cuts its last candle short; no candle spans two parts or two days. The
-    chart's intraday candles (library/candles.py) and the engine's (Door.candles) are this one cut. None for a minute on a day with no
-    session."""
-    k = cal.session_at(t)
-    if k is not None:
-        a, b = cal.opens[k], cal.closes[k]
-    else:
-        date = wall(t)[:10]
-        if not cal.has(date):
-            return None
-        pre, op, cl, post = cal.parts(date)
-        a, b = (cl, post) if t >= cl else (pre, op)
-    s = a + ((t - a) // n) * n
-    return s, min(s + n, b)
-
-
-def cut_many(cal, t, n, pool=False):
-    """THE ONE CUT FOR MANY MINUTES AT ONCE (2026-10-08: the candles of any size built from minute columns): numpy arrays (start, end,
-    session index) - cut()'s answer for every minute of `t` (whole minutes since the epoch), rigged equal; a minute outside every part of
-    every session day gets index -1 (cut() says None). pool=True: the pre-market and the after-hours are one candle each (the chart's
-    collapse)."""
-    import numpy as np
-    t = np.asarray(t, dtype=np.int64)
-    pre, op, cl, post = cal.part_arrays()
-    k = np.searchsorted(pre, t, side="right") - 1
-    kk = np.clip(k, 0, None)
-    inside = (k >= 0) & (t < post[kk])
-    early, late = t < op[kk], t >= cl[kk]
-    a = np.where(early, pre[kk], np.where(late, cl[kk], op[kk]))
-    b = np.where(early, op[kk], np.where(late, post[kk], cl[kk]))
-    s = a + ((t - a) // n) * n
-    e = np.minimum(s + n, b)
-    if pool:
-        ext = early | late
-        s, e = np.where(ext, a, s), np.where(ext, b, e)
-    return s, e, np.where(inside, k, -1)
-
-
 def period(date, res):
     """THE ONE KEY of a week ('1W': its ISO year and week, '2024-W01' - Monday to Friday) or a month ('1M': '2024-01') holding a date: a
     scalar, so the browser can match two series' candles by it."""
@@ -201,7 +162,6 @@ def period(date, res):
         return "%04d-W%02d" % (y, w)
     return date[:7]
 
-NS = 1_000_000_000                                         # nanoseconds in a second: every moment below is a whole nanosecond since the epoch (UTC)
 _SIZE_RX = None
 
 
@@ -270,22 +230,10 @@ def size_of(size):
     return int(m.group(1)), UNITS[m.group(2)]
 
 
-def ns_et(date, hhmm, ss=0):
-    """The moment (nanoseconds) of an exchange-time wall clock on a date: ns_et('2025-11-28', '12:50')."""
-    return et(date, hhmm) * 60 * NS + ss * NS
-
-
-def wall_ns(t):
-    """A moment (nanoseconds) in exchange time, 'YYYY-MM-DD HH:MM:SS'."""
-    return (EPOCH + dt.timedelta(microseconds=t // 1000)).astimezone(ET).strftime("%Y-%m-%d %H:%M:%S")
-
-
 def _day_arrays(cal):
-    """Every trading day's parts in nanoseconds (the pre-market's start, the open, the close, the after-hours' end), kept on the calendar."""
+    """Every trading day's parts (the pre-market's start, the open, the close, the after-hours' end), kept on the calendar."""
     if getattr(cal, "_ns", None) is None:
-        import numpy as np
-        pre, op, cl, post = cal.part_arrays()
-        cal._ns = tuple(np.asarray(a, dtype=np.int64) * (60 * NS) for a in (pre, op, cl, post))
+        cal._ns = cal.part_arrays()
         cal._ns_groups = {}
     return cal._ns
 
@@ -426,6 +374,14 @@ def spans(cal, t0, t1, size, parts=(True, True, True)):
     return out
 
 
+def price_end(cal, end):
+    """The moment a candle ending at `end` stops having prices: its own end, or - when it reaches past its last trading day's session - that
+    session's close (the closing auction is the close's print; the engine reads the regular session)."""
+    import numpy as np
+    k = int(days_of(cal, np.asarray([end - 1], dtype=np.int64))[0])
+    return min(int(end), int(_day_arrays(cal)[2][k])) if k >= 0 else int(end)
+
+
 def session_on_or_before(date, cal=None):
     """The last session at or before a date (ISO), else None."""
     cal = cal or Calendar.xnys()
@@ -454,9 +410,9 @@ def now():
     return dt.datetime.now(ET)
 
 
-def moment(i):
-    """An instant (a whole minute since the epoch) as an exchange-time datetime."""
-    return (EPOCH + dt.timedelta(minutes=i)).astimezone(ET)
+def moment(t):
+    """A moment (nanoseconds since the epoch) as an exchange-time datetime (to the microsecond, Python's finest)."""
+    return (EPOCH + dt.timedelta(microseconds=t // 1000)).astimezone(ET)
 
 
 def stamp(d):
@@ -466,9 +422,8 @@ def stamp(d):
 
 
 def stamped(s):
-    """A ledger stamp (YYYYMMDD-HH:MM:SS, exchange time) as the instant of its minute: 09:30:20 is the 09:30 minute - an order
-    placed in it is after that minute's opening print."""
-    return et("%s-%s-%s" % (s[0:4], s[4:6], s[6:8]), s[9:14])
+    """A ledger stamp (YYYYMMDD-HH:MM:SS, exchange time) as its moment: an order placed at 09:30:20 is after the 09:30 opening print."""
+    return et("%s-%s-%s" % (s[0:4], s[4:6], s[6:8]), s[9:14], int(s[15:17]))
 
 
 def today():
@@ -488,30 +443,21 @@ def _selftest():
     chk("the calendar: 2018-05-09 opens 09:30 and closes 16:00 exchange time; 2025-11-28 closes early at 13:00 and its market-on-close cutoff is 12:50; 2025-12-25 is no session",
         wall(cal.open("2018-05-09")) == "2018-05-09 09:30" and wall(cal.close("2018-05-09")) == "2018-05-09 16:00" and wall(cal.close("2025-11-28")) == "2025-11-28 13:00"
         and wall(cal.moc_cutoff("2025-11-28")) == "2025-11-28 12:50" and not cal.has("2025-12-25"))
+    # the day, the part's end cutting the last
     d1 = "2024-03-04"
     op1, cl1 = cal.open(d1), cal.close(d1)
     hm = lambda ab: (wall(ab[0])[11:], wall(ab[1])[11:])
-    c60 = [hm(x) for x in sorted({cut(cal, t, 60) for t in range(op1, cl1)})]
-    c120 = [hm(x) for x in sorted({cut(cal, t, 120) for t in range(op1, cl1)})]
+    M = size_of("1m")[1].length                                       # the rig steps through every minute of the stretches it lays out
+    c60 = [hm(x) for x in sorted({span(cal, t, "1h") for t in range(op1, cl1, M)})]
+    c120 = [hm(x) for x in sorted({span(cal, t, "2h") for t in range(op1, cl1, M)})]
     ope, cle = cal.open("2025-11-28"), cal.close("2025-11-28")
-    e60 = [hm(x) for x in sorted({cut(cal, t, 60) for t in range(ope, cle)})]
-    chk("THE ONE CUT BY HAND: an hour candle is counted from the open - 09:30-10:30 ... 14:30-15:30, then 15:30-16:00 cut by the close; two hours 09:30-11:30 ... 15:30-16:00; an early close ends 12:30-13:00; the pre-market is cut from 04:00 (its last 09:00-09:30), the after-hours from the close; a day with no session has none",
+    e60 = [hm(x) for x in sorted({span(cal, t, "1h") for t in range(ope, cle, M)})]
+    chk("THE ONE CUT BY HAND: an hour candle is counted from the open - 09:30-10:30 ... 14:30-15:30, then 15:30-16:00 cut by the close; two hours 09:30-11:30 ... 15:30-16:00; an early close ends 12:30-13:00; the pre-market is cut from midnight (its last 09:00-09:30), the after-hours from the close; a day with no session has none",
         c60 == [("09:30", "10:30"), ("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"), ("14:30", "15:30"), ("15:30", "16:00")]
         and c120 == [("09:30", "11:30"), ("11:30", "13:30"), ("13:30", "15:30"), ("15:30", "16:00")] and e60[-1] == ("12:30", "13:00") and len(e60) == 4
-        and hm(cut(cal, op1 - 1, 60)) == ("09:00", "09:30") and hm(cut(cal, et(d1, "04:00"), 60)) == ("04:00", "05:00") and hm(cut(cal, cl1 + 5, 60)) == ("16:00", "17:00")
-        and hm(cut(cal, cle + 5, 60)) == ("13:00", "14:00") and cut(cal, et("2024-03-02", "10:00"), 60) is None, str((c60, c120, e60)))
-    # THE ONE CUT FOR MANY MINUTES: cut_many equals cut() for every minute of three days (an early close and a daylight-saving change among
-    # them) from 04:00 to 20:00, at five sizes; a weekend minute is outside every part
+        and hm(span(cal, op1 - M, "1h")) == ("09:00", "09:30") and hm(span(cal, et(d1, "04:00"), "1h")) == ("04:00", "05:00") and hm(span(cal, cl1 + 5 * M, "1h")) == ("16:00", "17:00")
+        and hm(span(cal, cle + 5 * M, "1h")) == ("13:00", "14:00") and span(cal, et("2024-03-02", "10:00"), "1h") is None, str((c60, c120, e60)))
     import numpy as np
-    mins_ = [m for d in ("2024-03-08", "2024-03-11", "2025-11-28") for m in range(et(d, "04:00"), et(d, "20:00"))]
-    ok_many = True
-    for n_ in (1, 5, 15, 60, 240):
-        s_, e_, k_ = cut_many(cal, mins_, n_)
-        want = [cut(cal, m, n_) for m in mins_]
-        ok_many &= all(int(k_[j]) >= 0 and (int(s_[j]), int(e_[j])) == want[j] for j in range(len(mins_)))
-    s_, e_, k_ = cut_many(cal, [et("2024-03-09", "12:00")], 15)
-    ok_many &= int(k_[0]) == -1
-    chk("THE ONE CUT FOR MANY MINUTES: equal to cut() for every minute of three days 04:00-20:00 at 1, 5, 15, 60 and 240 minutes; a weekend minute outside every part", ok_many)
     # THE TIMESTAMP IN EXCHANGE TIME, DAYLIGHT SAVING BY THE RULES: 2026-03-06 15:00 UTC is 10:00 EST; 2026-03-09 14:00 UTC is 10:00 EDT
     a1 = at_ms(int(dt.datetime(2026, 3, 6, 15, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))
     a2 = at_ms(int(dt.datetime(2026, 3, 9, 14, 0, tzinfo=dt.timezone.utc).timestamp() * 1000))
@@ -532,8 +478,8 @@ def _selftest():
     chk("a moment as the ledger stamps it: the close of 2026-03-06 is 20260306-16:00:00 (EST), of 2026-03-09 20260309-16:00:00 (EDT); a Polygon minute the same form",
         stamp(moment(cal.close("2026-03-06"))) == "20260306-16:00:00" and stamp(moment(cal.close("2026-03-09"))) == "20260309-16:00:00" and stamp(a2) == "20260309-10:00:00"
         and moment(et("2025-11-28", "12:50")).strftime("%H:%M") == "12:50")
-    chk("a stamp read back is its minute: 20260309-09:30:20 is the 09:30 instant (EDT), 20260306-16:00:00 the close (EST)",
-        stamped("20260309-09:30:20") == cal.open("2026-03-09") and stamped("20260306-16:00:00") == cal.close("2026-03-06") and stamped(stamp(moment(cal.open("2026-03-09")))) == cal.open("2026-03-09"))
+    chk("a stamp read back is its moment: 20260309-09:30:20 is twenty seconds after the open (EDT), 20260306-16:00:00 the close (EST)",
+        stamped("20260309-09:30:20") == cal.open("2026-03-09") + 20 * NS and stamped("20260306-16:00:00") == cal.close("2026-03-06") and stamped(stamp(moment(cal.open("2026-03-09")))) == cal.open("2026-03-09"))
     chk("the monthly options expiration: the third Friday (2026-01-16), or the session before it when the Friday is a holiday (2025-04-18 Good Friday -> 2025-04-17)",
         monthly_expiration(2026, 1, cal) == "2026-01-16" and monthly_expiration(2025, 4, cal) == "2025-04-17" and monthly_expiration(2024, 3, cal) == "2024-03-15",
         str((monthly_expiration(2026, 1, cal), monthly_expiration(2025, 4, cal), monthly_expiration(2024, 3, cal))))
@@ -541,45 +487,38 @@ def _selftest():
         session_on_or_before("2025-11-29", cal) == "2025-11-28" and session_on_or_before("2025-11-27", cal) == "2025-11-26" and session_on_or_before("2025-11-26", cal) == "2025-11-26")
     sch = cal.schedule(cal.index("2025-11-26"), cal.index("2025-11-26") + 3)
     chk("the page's schedule: 2025-11-26, then 2025-11-28 closing early at 13:00 (Thanksgiving skipped), then 2025-12-01; instants in milliseconds",
-        [x["date"] for x in sch] == ["2025-11-26", "2025-11-28", "2025-12-01"] and wall(sch[1]["close"] // 60000) == "2025-11-28 13:00" and wall(sch[0]["pre"] // 60000) == "2025-11-26 00:00",
-        str([(x["date"], wall(x["close"] // 60000)) for x in sch]))
+        [x["date"] for x in sch] == ["2025-11-26", "2025-11-28", "2025-12-01"] and wall(sch[1]["close"] * 1_000_000) == "2025-11-28 13:00" and wall(sch[0]["pre"] * 1_000_000) == "2025-11-26 00:00",
+        str([(x["date"], wall(x["close"] * 1_000_000)) for x in sch]))
     # THE ONE CUT IN NANOSECONDS (2026-10-11): one rule for every size
-    M = 60 * NS
-    hms = lambda ab: None if ab is None else (wall_ns(ab[0]), wall_ns(ab[1]))
-    seam = True
-    for n_ in (1, 5, 15, 60, 240):
-        s_, e_, k_ = cut_many(cal, mins_, n_)
-        s2, e2 = span_many(cal, np.asarray(mins_, dtype=np.int64) * M, "%dm" % n_)
-        seam &= bool(np.array_equal(np.where(k_ >= 0, s_ * M, -1), s2) and np.array_equal(np.where(k_ >= 0, e_ * M, -1), e2))
-    t_ = np.asarray(mins_, dtype=np.int64) * M
+    hms = lambda ab: None if ab is None else (wall(ab[0], True), wall(ab[1], True))
+    t_ = np.concatenate([np.arange(et(d, "04:00"), et(d, "20:00"), M, dtype=np.int64) for d in ("2024-03-08", "2024-03-11", "2025-11-28")])
     hours = all(np.array_equal(span_many(cal, t_, a)[0], span_many(cal, t_, b)[0]) and np.array_equal(span_many(cal, t_, a)[1], span_many(cal, t_, b)[1])
                 for a, b in (("1h", "60m"), ("4h", "240m"), ("60s", "1m")))
-    chk("THE ONE CUT IN NANOSECONDS, SEAM: equal to the minute cut for every minute of three days 04:00-20:00 at 1, 5, 15, 60 and 240 minutes; an hour is 60 minutes, 4 hours 240, 60 seconds a minute",
-        seam and hours)
-    op_ = ns_et("2024-03-04", "09:30")
-    cl_ = ns_et("2024-03-04", "16:00")
+    chk("an hour is 60 minutes, 4 hours 240, 60 seconds a minute - for every minute of three days 04:00-20:00 (an early close and a daylight-saving change among them)", hours)
+    op_ = et("2024-03-04", "09:30")
+    cl_ = et("2024-03-04", "16:00")
     chk("seconds by hand: a 10-second candle at 09:30:05 is 09:30:00-09:30:10; 7-second candles from the open, the close cutting the last: 23,400 seconds are 3,342 whole candles and 6 seconds, so 15:59:54-16:00:00 holds 15:59:59; the pre-market's first from 00:00:00",
         hms(span(cal, op_ + 5 * NS, "10s")) == ("2024-03-04 09:30:00", "2024-03-04 09:30:10")
         and hms(span(cal, cl_ - NS, "7s")) == ("2024-03-04 15:59:54", "2024-03-04 16:00:00")
-        and hms(span(cal, ns_et("2024-03-04", "00:00", 3), "7s")) == ("2024-03-04 00:00:00", "2024-03-04 00:00:07"),
+        and hms(span(cal, et("2024-03-04", "00:00", 3), "7s")) == ("2024-03-04 00:00:00", "2024-03-04 00:00:07"),
         str((hms(span(cal, op_ + 5 * NS, "10s")), hms(span(cal, cl_ - NS, "7s")))))
     day = ("2024-03-04 00:00:00", "2024-03-05 00:00:00")
     chk("a trading day by hand - its whole date in New York time: 00:00, 03:59:59, 20:00 and 23:59:59 lie in 2024-03-04 00:00 - 03-05 00:00; the next midnight in the next day; a Saturday in none; the early close of 2025-11-28 still its whole date",
-        all(hms(span(cal, ns_et("2024-03-04", hh, ss), "1D")) == day for hh, ss in (("00:00", 0), ("03:59", 59), ("20:00", 0), ("23:59", 59)))
-        and hms(span(cal, ns_et("2024-03-05", "00:00"), "1D")) == ("2024-03-05 00:00:00", "2024-03-06 00:00:00")
-        and span(cal, ns_et("2024-03-02", "12:00"), "1D") is None
-        and hms(span(cal, ns_et("2025-11-28", "12:00"), "1D")) == ("2025-11-28 00:00:00", "2025-11-29 00:00:00"))
+        all(hms(span(cal, et("2024-03-04", hh, ss), "1D")) == day for hh, ss in (("00:00", 0), ("03:59", 59), ("20:00", 0), ("23:59", 59)))
+        and hms(span(cal, et("2024-03-05", "00:00"), "1D")) == ("2024-03-05 00:00:00", "2024-03-06 00:00:00")
+        and span(cal, et("2024-03-02", "12:00"), "1D") is None
+        and hms(span(cal, et("2025-11-28", "12:00"), "1D")) == ("2025-11-28 00:00:00", "2025-11-29 00:00:00"))
     chk("weeks and months by hand: Thanksgiving week 2025-11-24 00:00 - 11-29 00:00; a week across a month end 2024-01-29 - 02-03 00:00; an ISO week across a year end 2024-12-30 - 2025-01-04 00:00; February 2024 from 02-01 00:00 to 03-01 00:00",
-        hms(span(cal, ns_et("2025-11-26", "12:00"), "1W")) == ("2025-11-24 00:00:00", "2025-11-29 00:00:00")
-        and hms(span(cal, ns_et("2024-01-31", "12:00"), "1W")) == ("2024-01-29 00:00:00", "2024-02-03 00:00:00")
-        and hms(span(cal, ns_et("2024-12-31", "12:00"), "1W")) == ("2024-12-30 00:00:00", "2025-01-04 00:00:00")
-        and hms(span(cal, ns_et("2024-02-15", "12:00"), "1M")) == ("2024-02-01 00:00:00", "2024-03-01 00:00:00"))
-    two = lambda d: hms(span(cal, ns_et(d, "12:00"), "2D"))
+        hms(span(cal, et("2025-11-26", "12:00"), "1W")) == ("2025-11-24 00:00:00", "2025-11-29 00:00:00")
+        and hms(span(cal, et("2024-01-31", "12:00"), "1W")) == ("2024-01-29 00:00:00", "2024-02-03 00:00:00")
+        and hms(span(cal, et("2024-12-31", "12:00"), "1W")) == ("2024-12-30 00:00:00", "2025-01-04 00:00:00")
+        and hms(span(cal, et("2024-02-15", "12:00"), "1M")) == ("2024-02-01 00:00:00", "2024-03-01 00:00:00"))
+    two = lambda d: hms(span(cal, et(d, "12:00"), "2D"))
     chk("two trading days counted from the week's start: Mon-Tue, Wed-Thu, then Fri alone; in Thanksgiving week (no Thursday) Mon-Tue, then Wed with Fri",
         two("2024-03-04") == two("2024-03-05") == ("2024-03-04 00:00:00", "2024-03-06 00:00:00") and two("2024-03-07") == ("2024-03-06 00:00:00", "2024-03-08 00:00:00")
         and two("2024-03-08") == ("2024-03-08 00:00:00", "2024-03-09 00:00:00") and two("2025-11-28") == ("2025-11-26 00:00:00", "2025-11-29 00:00:00"),
         str((two("2024-03-04"), two("2024-03-07"), two("2024-03-08"), two("2025-11-28"))))
-    a0, a1 = ns_et("2024-02-26", "04:00"), ns_et("2024-03-16", "00:00")
+    a0, a1 = et("2024-02-26", "04:00"), et("2024-03-16", "00:00")
     every = np.arange(a0, a1, M, dtype=np.int64)
     lay = True
     for sz in ("15m", "1h", "1D", "1W", "1M"):
@@ -587,7 +526,7 @@ def _selftest():
         want = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0})
         lay &= spans(cal, a0, a1, sz) == want
     s_, e_ = span_many(cal, every, "15m")
-    reg = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0 and a >= cal.open(wall_ns(int(a))[:10]) * M and b <= cal.close(wall_ns(int(a))[:10]) * M})
+    reg = sorted({(int(a), int(b)) for a, b in zip(s_, e_) if a >= 0 and a >= cal.open(wall(int(a))[:10]) and b <= cal.close(wall(int(a))[:10])})
     lay &= spans(cal, a0, a1, "15m", parts=(False, True, False)) == reg
     chk("the candles laid out over three weeks (spans) are exactly the ones holding each minute in them, at 15 minutes, an hour, a trading day, a week and a month; the session alone keeps the candles inside it", lay)
     refused = 0

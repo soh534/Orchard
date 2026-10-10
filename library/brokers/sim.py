@@ -10,33 +10,25 @@ it exists: a market-on-open belongs to the first session that opens after its pl
 whole truth: a placement replaces every live order of every name; an order whose client id has already filled is not placed again
 (a command re-deriving from the last close sends today's filled rows again).
 
-Nothing here reads a file or a clock: the trader hands it each name's settled daily candle (day_of), the session's minutes so far
-(minutes_of: the 15-minute-delayed feed through the day, whole after the close) and the moments. The intraday settle carries a book
-to the end of the last minute present; the day's settle to the session's close. A day the daily candle cannot settle is opened into
-its minutes (the matcher); a day that needs minutes it does not have stops with matcher.Halt - never a guess. A rebuild
-(from_ledger) replays from the last orders record: the state the ledger held then, that record's orders placed at its moment, the
-books carried forward; a fill the ledger already holds (its client id) is carried, not reported again."""
+Nothing here reads a file or a clock: the trader hands it THE DATA AS IT STANDS (`data()`: a timeline.Source by the broker's tickers -
+the store's candles of every size and the feed's of the session under way) and the moments. ONE RULE AT EVERY SETTLE (2026-10-11): a
+book is carried as far as the data reaches on the day (Source.reach - the moment each day is seen up to: the feed's last candle in the
+session, the archive's last ask after it; never past the day's end), the matcher reading the stored candles largest first; a candle that
+cannot settle what it holds is opened into the finer ones inside it; a stretch that needs candles that do not exist stops with
+matcher.Halt - never a guess. A rebuild (from_ledger) replays from the last orders record: the state the ledger held then, that
+record's orders placed at its moment, the books carried forward; a fill the ledger already holds (its client id) is carried, not
+reported again."""
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from brokers.base import Broker
 import books as B
 from books import Fill, Order
+import candles as C
 import exchange_time as XT
 import ledger as L
 import matcher as M
 import timeline as TL
-
-
-class _Src:
-    """The matcher's source over the trader's minutes: a session's timeline.Bars, or None when the name has none."""
-
-    def __init__(self, minutes_of):
-        self.minutes_of = minutes_of
-
-    def minutes(self, name, date):
-        bars = self.minutes_of(name, date) if self.minutes_of else None
-        return bars if bars is not None and len(bars) else None
 
 
 def view_of(positions, rows):
@@ -59,11 +51,10 @@ def view_of(positions, rows):
 class Sim(Broker):
     mode = "sim"
 
-    def __init__(self, costs=None, day_of=None, minutes_of=None, unclear="halt", cal=None):
+    def __init__(self, costs=None, data=None, unclear="halt", cal=None):
         self.cal = cal or XT.Calendar.xnys()
         self.costs = costs                                        # THE COST MODEL the sim pays (the book's costs block): slipped fills, a commission on every fill; None = the pure model
-        self.day_of = day_of                                      # (ticker, date) -> that session's settled daily candle {o, h, l, c}, or None
-        self.src = _Src(minutes_of)                               # (ticker, date) -> that session's regular-hours minutes so far [{t: the minute's instant, o, h, l, c}], or None
+        self.data = data                                          # () -> the data as it stands (a timeline.Source by the broker's tickers), asked at every settle
         self.unclear = unclear                                    # what an unclear minute does (the book's execution; 'halt' where none can happen)
         self.books = {}                                           # ticker -> matcher.Book
         self.upto = {}                                            # ticker -> the instant its book is carried to
@@ -76,12 +67,12 @@ class Sim(Broker):
         self.by_t = {}                                            # exchange date -> [Fill]
 
     @classmethod
-    def from_ledger(cls, recs, name, capital, costs=None, day_of=None, minutes_of=None, unclear="halt", cal=None):
+    def from_ledger(cls, recs, name, capital, costs=None, data=None, unclear="halt", cal=None):
         """A sim broker rebuilt from the book's own records (the broker's memory IS the ledger, in sim): the state the ledger held at
         its last orders record, that record's orders placed at the moment it states, the fills recorded after it carried as they come
         again - so a process that starts fresh in the middle of a session reports nothing twice. A last orders record that does not
         say when it was placed is refused: the sim cannot know from when its orders rest."""
-        b = cls(costs=costs, day_of=day_of, minutes_of=minutes_of, unclear=unclear, cal=cal)
+        b = cls(costs=costs, data=data, unclear=unclear, cal=cal)
         k = next((i for i in range(len(recs) - 1, -1, -1) if recs[i]["kind"] == "orders"), None)
         st = L.replay(name, capital, recs if k is None else recs[:k + 1])
         for tk, p in st.positions.items():
@@ -139,19 +130,18 @@ class Sim(Broker):
             out |= set(by)
         return sorted(out)
 
-    def _target(self, tk, t, final):
-        """How far name tk's book can be carried on exchange date t: the session's close on the day's settle; else the end of the last
-        minute present (the feed's delayed edge), None before the first."""
+    def _target(self, tk, t, src):
+        """How far name tk's book can be carried on exchange date t: as far as the data reaches on that trading day, never past its end;
+        None before any of it has come."""
         if not self.cal.has(t):
             return None
-        if final:
-            return self.cal.close(t)
-        bars = self.src.minutes(tk, t)
-        if bars is None:
+        k = self.cal.index(t)
+        r = src.reach(tk, k)
+        if r == C.NEVER:
             return None
-        return min(int(bars.t[-1]) + 1, self.cal.close(t))
+        return min(r, XT.day_parts(self.cal)[3][k])
 
-    def _carry(self, tk, target):
+    def _carry(self, tk, target, src):
         """Name tk's book carried to `target`, every placement up to it applied at its own moment, in order. Returns the new fills."""
         b = self.books.get(tk) or M.Book()
         t0 = self.upto.get(tk)
@@ -162,12 +152,7 @@ class Sim(Broker):
             stop = nxt[0] if nxt is not None else target
             if t0 is not None and stop > t0:
                 n0 = len(b.fills)
-                days = {}
-                for k in self.cal.overlapping(t0, stop):
-                    d = self.day_of(tk, self.cal.dates[k]) if self.day_of else None
-                    if d is not None:
-                        days[self.cal.dates[k]] = d
-                b, _assumed = M.advance(b, tk, t0, stop, self.src, self.cal, days, "auto", self.unclear)
+                b, _assumed = M.advance(b, tk, t0, stop, src, self.cal, "auto", self.unclear)
                 out += self._report(tk, b.fills[n0:])
                 t0 = stop
             if nxt is None:
@@ -217,15 +202,16 @@ class Sim(Broker):
             out.append(fill)
         return out
 
-    def settle(self, t, final=True):
-        """Exchange date t: every name's book carried as far as the data reaches - to the session's close (final: the day's settle,
-        its daily candle at hand) or to the last minute present (the intraday round). Returns the fills new since the last settle."""
+    def settle(self, t):
+        """Exchange date t: every name's book carried as far as the data reaches on that day (the data as it stands now). Returns the
+        fills new since the last settle."""
+        src = self.data()
         out = []
         for tk in self._names():
-            target = self._target(tk, t, final)
+            target = self._target(tk, t, src)
             if target is None:
                 continue
-            out += self._carry(tk, target)
+            out += self._carry(tk, target, src)
         return out
 
     # ---- what the broker says ------------------------------------------------------------------------------------------------
@@ -257,7 +243,6 @@ class Sim(Broker):
 def _selftest():
     import tempfile
     fails = []
-    _bars = lambda rows: TL.Bars.from_rows(rows) if rows else None   # a rig's hand-made minutes, as the trader hands them (timeline.Bars)
 
     def chk(nm, cond, note=""):
         if not cond:
@@ -270,12 +255,27 @@ def _selftest():
     def m(date, hhmm, o, h, l, c):
         return {"t": XT.et(date, hhmm), "o": o, "h": h, "l": l, "c": c}
 
-    def sim(days=None, mins=None, costs=None, cut=None):
-        """A sim over hand-made candles; cut[tk] limits the minutes to the first n rows (the delayed feed)."""
-        days = days or {}
-        mins = mins or {}
+    DAY, FINE = XT.size_named(1, "day"), C.FINEST
+
+    def tape(days=None, mins=None, cut=None):
+        """() -> the data as it stands: hand-made trading-day candles {(ticker, date): candle} and finest ones {(ticker, date): [rows]},
+        cut[tk] limiting a name's finest candles to the first n (the delayed feed) - read again at every settle."""
+        days = days if days is not None else {}
+        mins = mins if mins is not None else {}
         cut = cut if cut is not None else {}
-        return Sim(costs=costs, day_of=lambda tk, d: days.get((tk, d)), minutes_of=lambda tk, d: _bars(mins.get((tk, d), [])[:cut.get(tk, 10 ** 6)]), cal=cal)
+
+        def now():
+            names = {tk for tk, _d in days} | {tk for tk, _d in mins}
+            by = {}
+            for tk in names:
+                dd = [dict(c, date=d) for (n, d), c in sorted(days.items()) if n == tk]
+                mm = [r for (n, _d), rs in sorted(mins.items()) if n == tk for r in rs][:cut.get(tk, 10 ** 6)]
+                by[tk] = [(DAY, dd), (FINE, mm)]
+            return TL.TapeSource(by)
+        return now
+
+    def sim(days=None, mins=None, costs=None, cut=None):
+        return Sim(costs=costs, data=tape(days, mins, cut), cal=cal)
 
     buy = Order(ticker="T", side="BUY", type="MOO", level=None, qty=10, why="turn", coid="b_T_20260925_turn")
     dayD = {"o": 99.0, "h": 101.0, "l": 97.5, "c": 100.0}
@@ -309,28 +309,31 @@ def _selftest():
         chk("a placement behind a book already carried past it is refused", True)
     # C. THE INTRADAY ROUNDS: the delayed feed's minutes as they come
     cut = {"T": 0}
-    s4 = sim(days={}, mins={("T", D): rows}, cut=cut)
+    days4 = {}
+    s4 = sim(days=days4, mins={("T", D): rows}, cut=cut)
     s4.place(D0, [buy], "20260925-16:00:00")
-    chk("no minutes yet (the pre-market): the intraday round fills nothing, the set rests", s4.settle(D, final=False) == [] and s4.resting() == [buy])
+    chk("no minutes yet (the pre-market): the round fills nothing, the set rests", s4.settle(D) == [] and s4.resting() == [buy])
     cut["T"] = 3
-    f1 = s4.settle(D, final=False)
+    f1 = s4.settle(D)
+    reach1 = s4.upto["T"]
     cut["T"] = 5
-    f2 = s4.settle(D, final=False)
-    s4.day_of = lambda tk, d: dayD if (tk, d) == ("T", D) else None
+    f2 = s4.settle(D)
+    days4[("T", D)] = dayD
     f3 = s4.settle(D)
-    chk("three minutes in: the market-on-open fills on the first minute at its open 99.0, stamped 09:30; two minutes later and at the day's settle nothing more - nothing fills twice",
-        [(x.side, x.price, x.at) for x in f1] == [("BUY", 99.0, "20260928-09:30:00")] and f2 == [] and f3 == [] and len(s4.fills(D)) == 1, str(([(x.side, x.price, x.at) for x in f1], f2, f3)))
+    chk("three minutes in: the market-on-open fills on the first minute at its open 99.0, stamped 09:30, the book carried to 09:33 (as far as the data reaches); two minutes later and with the trading day's candle nothing more - nothing fills twice",
+        [(x.side, x.price, x.at) for x in f1] == [("BUY", 99.0, "20260928-09:30:00")] and reach1 == XT.et(D, "09:33") and f2 == [] and f3 == [] and len(s4.fills(D)) == 1,
+        str(([(x.side, x.price, x.at) for x in f1], XT.wall(reach1), f2, f3)))
     # D. A REBUILD MID-SESSION: the ledger replayed from the last orders record, the fill it holds carried, not reported again
     with tempfile.TemporaryDirectory() as td:
         L.append(td, "rb", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(buy)]})
         L.append(td, "rb", {"t": D, "kind": "fill", "ticker": "T", "side": "BUY", "price": 99.0, "qty": 10, "why": "turn", "coid": buy.coid, "fee": 0.0, "at": "20260928-09:30:00"})
         recs = L.read(td, "rb")
-        s5 = Sim.from_ledger(recs, "rb", 10000.0, minutes_of=lambda tk, d: _bars(rows) if (tk, d) == ("T", D) else None, cal=cal)
-        f5 = s5.settle(D, final=False)
+        s5 = Sim.from_ledger(recs, "rb", 10000.0, data=tape(mins={("T", D): rows}), cal=cal)
+        f5 = s5.settle(D)
         chk("a restart mid-session: rebuilt from the ledger, the walk passes 09:30 again - the buy the ledger holds is carried (held 10 @ 99), not reported again",
             f5 == [] and s5.positions() == {"T": (10, 99.0)}, str((f5, s5.positions())))
         s5.place(D, [buy], "20260928-11:00:00")
-        chk("a command re-sending the filled row (the same client id) after the fill: not placed again - nothing rests, nothing fills", s5.resting() == [] and s5.settle(D, final=False) == [])
+        chk("a command re-sending the filled row (the same client id) after the fill: not placed again - nothing rests, nothing fills", s5.resting() == [] and s5.settle(D) == [])
         L.append(td, "nx", {"t": D0, "kind": "orders", "from": D0, "orders": [B.to_dict(buy)]})
         try:
             Sim.from_ledger(L.read(td, "nx"), "nx", 10000.0, cal=cal)
@@ -350,7 +353,7 @@ def _selftest():
         L.append(td, "rz", {"t": D0, "kind": "fill", "ticker": "Z", "side": "BUY", "price": 50.0, "qty": 100, "why": "turn", "coid": "rz_Z_x", "fee": 0.0, "at": "20260925-09:30:00"})
         rz = Order(ticker="Z", side="BUY", type="MOO", level=None, qty=40, why="resize", coid="rz_Z_20260925_resize")
         L.append(td, "rz", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(rz)]})
-        s7 = Sim.from_ledger(L.read(td, "rz"), "rz", 10000.0, day_of=lambda tk, d: {"o": 52.0, "h": 53.0, "l": 51.0, "c": 52.5} if (tk, d) == ("Z", D) else None, cal=cal)
+        s7 = Sim.from_ledger(L.read(td, "rz"), "rz", 10000.0, data=tape(days={("Z", D): {"o": 52.0, "h": 53.0, "l": 51.0, "c": 52.5}}), cal=cal)
         f7 = s7.settle(D)
         chk("a resize buy fills at the open for its own quantity and adds to the position at the weighted entry",
             [(x.side, x.qty, x.price, x.why) for x in f7] == [("BUY", 40, 52.0, "resize")] and s7.positions()["Z"][0] == 140 and abs(s7.positions()["Z"][1] - (50.0 * 100 + 52.0 * 40) / 140) < 1e-9,
@@ -365,19 +368,19 @@ def _selftest():
         L.append(td, "st", {"t": D0, "kind": "fill", "ticker": "T", "side": "BUY", "price": 100.0, "qty": 10, "why": "turn", "coid": "st_T_x", "fee": 0.0, "at": "20260925-09:30:00"})
         L.append(td, "st", {"t": D0, "kind": "orders", "from": D0, "at": "20260925-16:00:00", "orders": [B.to_dict(stp)]})
         low = {"o": 99.0, "h": 100.0, "l": 96.5, "c": 98.0}
-        s9 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, cal=cal)
+        s9 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, data=tape(days={("T", D): low}), cal=cal)
         try:
             s9.settle(D)
             chk("a stop reached inside the day with no minutes for it: the run stops (matcher.Halt), never a guessed price", False)
         except M.Halt:
             chk("a stop reached inside the day with no minutes for it: the run stops (matcher.Halt), never a guessed price", True)
         rowsS = [m(D, "09:30", 99.0, 99.4, 98.9, 99.1), m(D, "09:31", 98.0, 98.2, 96.9, 97.2), m(D, "09:32", 97.2, 98.0, 96.5, 98.0)]
-        s10 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, minutes_of=lambda tk, d: _bars(rowsS) if (tk, d) == ("T", D) else None, cal=cal)
+        s10 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, data=tape(days={("T", D): low}, mins={("T", D): rowsS}), cal=cal)
         f10 = s10.settle(D)
         chk("with its minutes: the stop fills at its level 97.0 in the 09:31 minute that reached it", [(x.side, x.price, x.at) for x in f10] == [("SELL", 97.0, "20260928-09:31:00")] and s10.positions() == {},
             str([(x.price, x.at) for x in f10]))
         rowsG = [m(D, "09:30", 99.0, 99.4, 98.9, 99.1), m(D, "09:31", 96.8, 97.5, 96.5, 97.2), m(D, "09:32", 97.2, 98.0, 96.5, 98.0)]
-        s11 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, day_of=lambda tk, d: low if (tk, d) == ("T", D) else None, minutes_of=lambda tk, d: _bars(rowsG) if (tk, d) == ("T", D) else None, cal=cal)
+        s11 = Sim.from_ledger(L.read(td, "st"), "st", 10000.0, data=tape(days={("T", D): low}, mins={("T", D): rowsG}), cal=cal)
         chk("a minute that opens through the stop fills it at that minute's open 96.8", [(x.price, x.at) for x in s11.settle(D)] == [(96.8, "20260928-09:31:00")])
     # I. view, cancel
     s12 = sim(days={})

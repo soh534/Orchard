@@ -928,7 +928,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             cal = _XT.Calendar.xnys()
             frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.today()
             ds = [d for d in cal.dates if frm <= d <= today]
-            self._reply(json.dumps({"dates": ds, "open": [cal.open(d) * 60000 for d in ds], "close": [cal.close(d) * 60000 for d in ds]}).encode(), code=200)
+            self._reply(json.dumps({"dates": ds, "open": [cal.open(d) // 1_000_000 for d in ds], "close": [cal.close(d) // 1_000_000 for d in ds]}).encode(), code=200)
             return
         if self.path.startswith("/datastatus"):
             try:

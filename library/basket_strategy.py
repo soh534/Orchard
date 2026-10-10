@@ -33,39 +33,31 @@ import timeline as TL
 import exchange_time as XT
 
 NEXT_OPEN_ONLY = "a cluster's line is known at its close: its members are bought and sold at the next open"
+DAY = XT.size_named(1, "day")                                  # the trading day: whether a member traded, and its last close, are the trading day's
 LINE = "\u2300cluster"                                          # the line's name beside the members in a run's data
 
 
 class LineSource(TL.Source):
-    """The members' data with the cluster's line beside them under the name `line`: its daily rows (date and close; nothing else) and,
-    given `minutes_of(day)` (2026-10-07: candles.group_minute_rows - its value each minute), its minutes (closes alone)."""
+    """The members' data with the cluster's line beside them under the name `line`: its records (candles.group_records - its value each
+    trading day and, inside the day, at its members' finest candles; closes alone). The line's data reaches the end of its newest
+    trading-day value (candles.Rows.seen): the session under way is not worked out for it yet - it decides on its settled days alone
+    (a call owed)."""
 
-    def __init__(self, inner, line, rows, minutes_of=None, born=None):
-        self._in, self.line, self._rows, self._mins = inner, line, list(rows), minutes_of
-        self._born = born                                  # the instant the line exists from: the close its members were chosen at (selection.born)
+    def __init__(self, inner, line, records, born=None):
+        self._in, self.line, self._recs = inner, line, list(records)
+        self._born = born                                  # the moment the line exists from: the close its members were chosen at (selection.born)
+
+    def records(self, name):
+        return self._recs if name == self.line else self._in.records(name)
 
     def born(self, name):
         return self._born if name == self.line else self._in.born(name)
 
-    def daily(self, name):
-        return self._rows if name == self.line else self._in.daily(name)
-
-    def sessions(self, name):
-        return [r["date"] for r in self._rows] if name == self.line else self._in.sessions(name)
-
-    def minutes(self, name, date):
-        if name == self.line:
-            rows = self._mins(date) if self._mins else None
-            return TL.Bars.from_rows(rows) if rows else None
-        return self._in.minutes(name, date)
+    def latest(self):
+        return self._in.latest()
 
     def horizon(self):
         return self._in.horizon()
-
-    def under_way(self, name):
-        """A member's session under way is its own (timeline.Source.under_way); the line's is not worked out yet - it decides on its
-        settled sessions alone."""
-        return None if name == self.line else self._in.under_way(name)
 
     def closes_only(self, name):
         return name == self.line or self._in.closes_only(name)
@@ -90,7 +82,7 @@ def refusal(rule):
     return None
 
 
-def rule_basket(line, members, rule, execution, res="1D"):
+def rule_basket(line, members, rule, execution, res="1D", since=None):
     """A buy / sell rule over the cluster's line, trading its members - on a chart of `res` candles (what a word without a source reads);
     it decides at the closes of the candles its words read (rule_strategy.decision_res)."""
     if execution is None or execution.entry != "next_open" or execution.exit != "next_open":
@@ -98,10 +90,10 @@ def rule_basket(line, members, rule, execution, res="1D"):
     why = refusal(rule)
     if why:
         raise ValueError(why)
-    return Basket(line, members, RS.Rule(line, rule, execution, res))
+    return Basket(line, members, RS.Rule(line, rule, execution, res, since=since))
 
 
-def swing_basket(line, members, spec, ps, execution, res="1D"):
+def swing_basket(line, members, spec, ps, execution, res="1D", since=None):
     """A swing turn or break over the cluster's line, trading its members - its long side (a short side is not built for a cluster)."""
     import readers as _rd
     import swing_strategy as SS
@@ -112,7 +104,7 @@ def swing_basket(line, members, spec, ps, execution, res="1D"):
         raise ValueError("a cluster's line has its closes alone: read the swings on the closes")
     if q["side"] == "short":
         raise ValueError(SHORT_NOT_BUILT)
-    return Basket(line, members, SS.Swing(line, spec, ps, 1, execution, res))
+    return Basket(line, members, SS.Swing(line, spec, ps, 1, execution, res, since=since))
 
 
 SHORT_NOT_BUILT = "the short side of a cluster is not built yet: its long side alone trades"
@@ -126,9 +118,10 @@ class Basket(S.Strategy):
             raise ValueError(NEXT_OPEN_ONLY)
         self.inner, self.ex = inner, inner.ex
         self.line, self.members = line, list(members)
+        self.size, self.before_close, self.since = inner.size, inner.before_close, inner.since
 
-    def times(self, cal, date):
-        return self.inner.times(cal, date)
+    def decision_sizes(self):
+        return self.inner.decision_sizes()
 
     def reads(self, names):
         return [self.line]                                 # it decides from the cluster's line
@@ -155,27 +148,23 @@ class Basket(S.Strategy):
             tr["sold"][n] = tr["sold"].get(n, 0.0) + f["qty"]
             tr["proceeds"] += f["qty"] * f["price"]
 
-    def _last_close(self, door, n, intraday=False):
-        """A member's last price by now: intraday its last minute today when it traded today, else its last daily close."""
-        if intraday:
-            v = self._today_minutes(door, n)
-            if v is not None and len(v):
-                return v.last()["c"]
-        v = door.candles(n, "1D")
+    def _last_close(self, door, n):
+        """A member's last price by now: its trading day's candle so far when it has traded today, else its last trading day's close."""
+        c = door.so_far(n, DAY)
+        if c is not None:
+            return c["c"]
+        v = door.candles(n, DAY)
         return v.last()["c"] if len(v) else None
 
-    def _today_minutes(self, door, n):
-        """A name's minutes of the session under way, closed by now - None when it has none today."""
-        cal = door.calendar()
-        try:
-            return door.candles(n, "1m", day=cal.dates[cal.last_opened(door.now())])
-        except TL.NoData:
-            return None
+    def _traded(self, door, n, day):
+        """Did a member trade in the trading day `day` by now: its candle of that day known, or so far."""
+        v = door.candles(n, DAY)
+        return (len(v) > 0 and v.last()["date"] == day) or door.so_far(n, DAY) is not None
 
     def decide(self, door, books, state):
         cal = door.calendar()
         now = door.now()
-        today = cal.dates[cal.last_opened(now)]
+        today = cal.dates[int(XT.days_of(cal, [now - 1])[0])]    # the trading day the decision's candle ends in
         for n in self.members:                             # the members' fills since the last decision
             fl = books[n].fills
             k0 = self._seen.get(n, 0)
@@ -194,7 +183,7 @@ class Basket(S.Strategy):
                 self._cur = tr = None
         elif tr is not None and tr["phase"] == "selling":   # the sales' session has closed: the stopped members count at their last close
             stopped = {n: q - tr["sold"].get(n, 0.0) for n, q in tr["owned"].items() if q - tr["sold"].get(n, 0.0) > 1e-15}
-            value = tr["cash"] + tr["proceeds"] + sum(q * self._last_close(door, n, tr["kind_out"] == "MKT") for n, q in stopped.items())
+            value = tr["cash"] + tr["proceeds"] + sum(q * self._last_close(door, n) for n, q in stopped.items())
             self.trades.append({"entry": tr["entry"], "exit": tr["exit"], "entry_t": tr["entry_t"], "exit_t": tr["exit_t"], "owned": dict(tr["owned"]), "cash": tr["cash"],
                                 "value": value, "stopped": sorted(stopped), "L0": tr["L0"], "why": tr["why_out"]})
             self._vfills.append(self._vfill("SELL", tr["L0"] * value, tr["exit"], tr["why_out"], cal, tr["exit_t"], tr["kind_out"]))
@@ -206,15 +195,13 @@ class Basket(S.Strategy):
         for od in d.place:
             if od.kind not in ("MOO", "MKT") or od.children:
                 raise ValueError("a cluster trades at the next open only: the strategy placed %s" % ("an order with attached exits" if od.children else "a %s order" % od.kind))
-            if od.kind == "MKT":                           # an intraday candle's end: the members that traded today so far, a market order each, filled at the next minute's open
-                traded = [n for n in self.members if (lambda v: v is not None and len(v) > 0)(self._today_minutes(door, n))]
+            traded = [n for n in self.members if self._traded(door, n, today)]   # the members that traded in the decision's trading day by now
+            L0 = door.candles(self.line, self.size).last()["c"]   # the line at the decision: the close of the candle it was decided on
+            if od.kind == "MKT":                           # inside a session: a market order each, filled at the next print
                 nxt, at = today, now
-                L0 = self._today_minutes(door, self.line).last()["c"]   # the line's last minute by the decision: the close of the candle it was decided on
-            else:                                          # a session's close: the members that traded that session, at the next session's open
-                traded = [n for n in self.members if (lambda v: len(v) and v.last()["date"] == today)(door.candles(n, "1D"))]
+            else:                                          # after a session's close: at the next session's open
                 nxt = self._session_after(cal, now)
                 at = cal.open(nxt)
-                L0 = door.candles(self.line, "1D").last()["c"]
             if od.side == "BUY":
                 if traded:
                     self._cur = {"phase": "buying", "entry": nxt, "entry_t": at, "exit": None, "exit_t": None, "kind": od.kind, "kind_out": None, "owned": {}, "sold": {},
@@ -232,7 +219,7 @@ class Basket(S.Strategy):
     def _vfill(self, side, price, session, why, cal, t, kind):
         """The inner strategy's own fill on the line: one unit at `t` of `session` - the session's open (MOO), or the minute after an
         intraday decision (MKT)."""
-        return {"side": side, "price": price, "qty": 1.0, "session": session, "t": t, "t_end": t, "res": self.inner.res,
+        return {"side": side, "price": price, "qty": 1.0, "session": session, "t": t, "t_end": t, "res": self.inner.size,
                 "at_open": kind == "MOO", "why": why, "order": 0, "parent": None, "kind": kind}
 
     def open_trade(self):
@@ -291,8 +278,11 @@ def _selftest():
             rows.append({"date": d, "o": o, "h": max(o, c) + 0.5, "l": min(o, c) - 0.5, "c": c, "v": 1000, "vw": c})
         daily[n] = rows
     L = "⌀test"
+    FINE = XT.size_named(1, "minute")
+    M_ = XT.size_of(FINE)[1].length                                           # the rig lays out its finest candles one after another
+    tape = lambda by, **kw: TL.TapeSource({n: [(DAY, rs_)] for n, rs_ in by.items()}, **kw)
     daily[L] = [{"date": d, "o": None, "h": None, "l": None, "c": float(v), "v": None, "vw": None} for d, v in zip(days, line)]
-    src = TL.TapeSource(daily, closes_only=(L,))
+    src = tape(daily, closes_only=(L,))
     rule = {"buy": [{"when": {"src": "sma:2", "what": "price_cross_up"}}], "sell": [{"when": {"src": "sma:2", "what": "price_cross_down"}}]}
     NN = E.Execution("next_open", "next_open")
     out = run_basket(rule_basket(L, ["A", "B", "C"], rule, NN), src, cal, start=days[0], end=days[-1])
@@ -310,9 +300,9 @@ def _selftest():
     path = trade_path(tr[1], {n: {r["date"]: r["c"] for r in daily[n]} for n in ("A", "C")}, sessions)
     chk("a trade's path: its value at each close - A's and C's shares at their closes, C held at 66 once it stops",
         [round(v, 10) for v in path] == [round(0.5 * a / 12 + 0.5 * c / 60, 10) for a, c in ((12, 62), (12.2, 66), (12.4, 66), (12.6, 66))], path)
-    door = TL.Door(TL.Clock(cal.close(days[-1])), src, cal)
+    door = TL.Door(TL.Clock(XT.stretch(cal, None, days[-1])[1]), src, cal)
     wk = list(door.candles(L, "1W"))
-    chk("the line's weeks are its closes alone: each week the last close, no open, high or low (the third week, two sessions in, has not closed)",
+    chk("the line's weeks are its closes alone: each week the last close, no open, high or low (the third week, two sessions in, has not ended)",
         [(c["date"], c["c"], c["o"], c["h"]) for c in wk] == [(days[4], 108.0, None, None), (days[9], 107.0, None, None)], wk)
     bad = []
     for mk_ in (lambda: rule_basket(L, ["A"], rule, E.Execution("resting", "resting")),
@@ -344,26 +334,27 @@ def _selftest():
     tape_x = {"A": flat(10.0), "B": flat(20.0), "C": flat(50.0), L: daily[L],
               "X": [{"date": d, "o": float(v), "h": v + 0.5, "l": v - 0.5, "c": float(v), "v": 1000, "vw": float(v)} for d, v in zip(days, xc)]}
     rx = {"buy": [{"while": [{"src": "sma:2~sX", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2~sX", "what": "price_below"}]}]}
-    ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), TL.TapeSource(tape_x, closes_only=(L,)), cal, start=days[0], end=days[-1])
+    ox = run_basket(rule_basket(L, ["A", "B", "C"], rx, NN), tape(tape_x, closes_only=(L,)), cal, start=days[0], end=days[-1])
     gx = [(t["entry"], t["exit"]) for t in ox["trades"]]
     chk("A CLUSTER'S RULE READING ANOTHER TICKER: \"in while X is above its SMA 2\" - X rises above it on day 4 (12 > 11) and falls below on day 5 (9 < 10.5): the members bought at day 5's open, sold at day 6's; the cluster's own line, crossing on days 3 and 7, plays no part; X's highs and lows are no refusal",
         gx == [(days[5], days[6])] and ox["open"] is None and refusal({"buy": [{"while": [{"src": "atr:14~sX", "what": "above", "obj": {"num": 1}}]}], "sell": rx["sell"]}) is None, gx)
     # A BASKET TRADED AT AN INTRADAY SIZE (2026-10-07): the line hourly - 100 by 10:30, 105 by 11:30, 95 by 12:30 (its minutes, closes alone)
     d1 = days[1]
     op = cal.open(d1)
-    lm = {(L, d1): [{"t": op + k, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for k, v in ((0, 100.0), (59, 100.0), (119, 105.0), (179, 95.0), (239, 95.0))]}
-    mm = lambda n, pts: {(n, d1): [{"t": op + k, "o": a, "h": max(a, c), "l": min(a, c), "c": c, "v": 100, "vw": c} for k, a, c in pts]}
-    mins_ = {**lm, **mm("A", ((0, 9.0, 9.0), (120, 10.0, 10.2), (180, 11.0, 11.1))), **mm("B", ((0, 20.0, 20.0), (120, 20.0, 20.5), (180, 19.0, 19.2)))}
+    lm = [{"t": op + k * M_, "o": None, "h": None, "l": None, "c": v, "v": None, "vw": None} for k, v in ((0, 100.0), (59, 100.0), (119, 105.0), (179, 95.0), (239, 95.0))]
+    mm = lambda pts: [{"t": op + k * M_, "o": a, "h": max(a, c), "l": min(a, c), "c": c, "v": 100, "vw": c} for k, a, c in pts]
+    mins_ = {"A": mm(((0, 9.0, 9.0), (120, 10.0, 10.2), (180, 11.0, 11.1))), "B": mm(((0, 20.0, 20.0), (120, 20.0, 20.5), (180, 19.0, 19.2)))}
     dly = {n: [{"date": d1, "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1000, "vw": 1.0}] for n in ("A", "B")}
-    dly[L] = [{"date": d1, "o": None, "h": None, "l": None, "c": 95.0, "v": None, "vw": None}]
-    srcI = LineSource(TL.TapeSource(dly, mins_), L, dly[L], minutes_of=lambda day: lm.get((L, day)))
+    line_day = [{"date": d1, "o": None, "h": None, "l": None, "c": 95.0, "v": None, "vw": None}]
+    import candles as _cndl
+    srcI = LineSource(TL.TapeSource({n: [(DAY, dly[n]), (FINE, mins_[n])] for n in dly}), L, [_cndl.Rows.of(DAY, line_day, cal), _cndl.Rows.of(FINE, lm, cal)])
     ri = {"buy": [{"while": [{"src": "sma:2", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:2", "what": "price_below"}]}]}
-    oi = run_basket(rule_basket(L, ["A", "B"], ri, NN, "60m"), srcI, cal, start=d1, end=d1)
+    oi = run_basket(rule_basket(L, ["A", "B"], ri, NN, "1h"), srcI, cal, start=d1, end=d1)
     ti = oi["trades"]
-    fa_ = [(f["t"] - op, f["side"], f["price"]) for n in ("A", "B") for f in oi["result"].fills.get(n, [])]
+    fa_ = [((f["t"] - op) // M_, f["side"], f["price"]) for n in ("A", "B") for f in oi["result"].fills.get(n, [])]
     chk("A BASKET AT AN INTRADAY SIZE: the line's 10:30-11:30 hour closes at 105, above its 2-hour average (102.5) - A and B bought at 11:30, the next minute's open (10, 20); "
         "the next hour closes at 95, below (100) - sold at 12:30's open (11, 19): (11/10 + 19/20) / 2 - 1 = +2.5 %, the trade's minutes recorded",
-        len(ti) == 1 and (ti[0]["entry_t"] - op, ti[0]["exit_t"] - op) == (120, 180) and abs(ti[0]["value"] - 1.025) < 1e-12
+        len(ti) == 1 and ((ti[0]["entry_t"] - op) // M_, (ti[0]["exit_t"] - op) // M_) == (120, 180) and abs(ti[0]["value"] - 1.025) < 1e-12
         and fa_ == [(120, "BUY", 10.0), (180, "SELL", 11.0), (120, "BUY", 20.0), (180, "SELL", 19.0)], (ti, fa_))
     # a steadily rising line and a rule that wants in once the price is above its 4-day average. Without a birth it buys at day 4's open
     # (the average exists from day 3). Born at day 5's close it reads the line's past at its first decision - the average already has its
@@ -374,16 +365,16 @@ def _selftest():
     inn = {"buy": [{"while": [{"src": "sma:4", "what": "price_above"}]}], "sell": [{"while": [{"src": "sma:4", "what": "price_below"}]}]}
     first_buy = lambda o_: min((f["t"] for n in ("A", "B", "C") for f in o_["result"].fills.get(n, []) if f["side"] == "BUY"), default=None)
     b5 = cal.close(days[5])
-    oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), TL.TapeSource(dailyB, closes_only=(L,)), cal, start=days[0], end=days[-1])
-    ob = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), TL.TapeSource(dailyB, closes_only=(L,), born={L: b5}), cal, start=days[0], end=days[-1])
-    door_ = TL.Door(TL.Clock(cal.close(days[3])), TL.TapeSource(dailyB, closes_only=(L,), born={L: b5}), cal)
+    oc = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(dailyB, closes_only=(L,)), cal, start=days[0], end=days[-1])
+    ob = run_basket(rule_basket(L, ["A", "B", "C"], inn, NN), tape(dailyB, closes_only=(L,), born={L: b5}), cal, start=days[0], end=days[-1])
+    door_ = TL.Door(TL.Clock(cal.close(days[3])), tape(dailyB, closes_only=(L,), born={L: b5}), cal)
     try:
-        door_.candles(L)
+        door_.candles(L, DAY)
         refused = False
     except TL.LookAhead:
         refused = True
-    seen = TL.Door(TL.Clock(b5), TL.TapeSource(dailyB, closes_only=(L,), born={L: b5}), cal).candles(L)
-    chk("A BASKET EXISTS FROM THE CLOSE ITS MEMBERS WERE CHOSEN AT: without a birth the rule buys at day 4's open; born at day 5's close it reads the line's past (its 4-day average whole) and buys at day 6's open, never before; the door refuses the line at day 3 and shows all six days at day 5's close",
+    seen = TL.Door(TL.Clock(XT.stretch(cal, None, days[5])[1]), tape(dailyB, closes_only=(L,), born={L: b5}), cal).candles(L, DAY)
+    chk("A BASKET EXISTS FROM THE CLOSE ITS MEMBERS WERE CHOSEN AT: without a birth the rule buys at day 4's open; born at day 5's close it reads the line's past (its 4-day average whole) and buys at day 6's open, never before; the door refuses the line at day 3 and shows all six days once day 5's candle has ended",
         first_buy(oc) == cal.open(days[4]) and first_buy(ob) == cal.open(days[6]) and refused and len(seen) == 6, (first_buy(oc), first_buy(ob), refused))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails

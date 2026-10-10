@@ -34,7 +34,6 @@ import exchange_time as XT
 import readers as _rd
 import swings as _sw
 
-INTRA_IM = _c.INTRA_IM
 
 
 # ---------------------------------------------------------------- the state machines --------------
@@ -829,10 +828,7 @@ class RESID:
     def step(self, bar):
         c, bc = bar.get("c"), bar.get("bench_c")
         ri = (c / self.pc - 1) if (c is not None and self.pc not in (None, 0)) else None
-        if "bench_r" in bar:                                      # a composite: its return stream (null on a no-composite day)
-            rm = bar.get("bench_r")
-        else:
-            rm = (bc / self.pb - 1) if (bc is not None and self.pb not in (None, 0)) else None
+        rm = (bc / self.pb - 1) if (bc is not None and self.pb not in (None, 0)) else None
         if c is not None:
             self.pc = c
         if bc is not None:
@@ -873,8 +869,8 @@ class CHAIN:
 
     def step(self, bar):
         a, b = bar.get("bench_c"), bar.get("bench2_c")
-        ra = bar.get("bench_r") if "bench_r" in bar else ((a / self.pa - 1) if (a is not None and self.pa not in (None, 0)) else None)
-        rb = bar.get("bench2_r") if "bench2_r" in bar else ((b / self.pb - 1) if (b is not None and self.pb not in (None, 0)) else None)
+        ra = (a / self.pa - 1) if (a is not None and self.pa not in (None, 0)) else None
+        rb = (b / self.pb - 1) if (b is not None and self.pb not in (None, 0)) else None
         if a is not None:
             self.pa = a
         if b is not None:
@@ -1207,18 +1203,18 @@ def _key_of(c):
     return c.get("key") if c.get("key") is not None else c.get("date")
 
 
-def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, rets=False, bars=False):
-    """{bar key -> benchmark close} for `kind` in spy|sec|sub at the requested address, or for the daily
-    session series when sessions_dates is given (then keyed by date). A composite on an intraday address
-    -> {} (no intraday composite exists). bars: SPY's whole candle instead of its close (a composite is a level - it has no open)."""
+def bench_map(kind, ticker, group, res, start, end, eth, bars=False):
+    """{candle key -> the benchmark's close at that candle} for `kind` in spy|sec|sub at the requested address - SPY's own candles of the
+    chart's size; a sector or subsector composite as a LINE (2026-10-11, one rule at every size: its level each trading day it has one -
+    none on a day too few members priced - built at the chart's size by the candle layer's one reducer, like a basket's: a line of one value
+    a trading day builds no candle inside a day, so none comes out there). bars: SPY's whole candle instead of its close (a composite is a
+    level - it has no open)."""
     ds = dq._load()
     if kind == "spy":
-        cs = _c.candles(dq.holder_of("SPY", ds), res if sessions_dates is None else "1D", *(XT.stretch(_c._cal(), start, end) if sessions_dates is None else (None, None)), eth)
+        cs = _c.candles(dq.holder_of("SPY", ds), res, *XT.stretch(_c._cal(), start, end), eth)
         return {_key_of(c): (c if bars else c["c"]) for c in cs}
     if bars:
         raise ValueError("a composite (%s) is a level: it has no candle" % kind)
-    if sessions_dates is None and res not in _c.DAILY_RES:
-        return {}                                                # no intraday composite: unknown, never fabricated
     m = _c._rec(ds, ticker) if ticker else None
     if kind == "sec":
         if not m or not m.get("sector"):
@@ -1230,38 +1226,30 @@ def bench_map(kind, ticker, group, res, start, end, eth, sessions_dates=None, re
         if not name:
             return {}
         rr = composite_rets(ds, members, "sp500", dq.FLOOR, 2)
-    dates = ds["dates"]
-    if rets:                                                      # the composite's RETURN stream (None on a no-composite day: the browser skipped those days entirely)
-        return {dates[i]: v for i, v in enumerate(rr) if v is not None}
-    idx = composite_index(rr)                                     # the composite's LEVEL (carried across a no-composite day); on W/M candles = the level at the bucket's last day (keyed by the candle's date)
-    return {dates[i]: v for i, v in enumerate(idx) if v is not None}
+    idx = composite_index(rr)                                     # the composite's level, compounded from its returns
+    levels = [(i, v) for i, (v, r) in enumerate(zip(idx, rr)) if v is not None and r is not None]   # a day with no composite has no level: its next return spans the gap, as the return stream skipped it
+    return {_key_of(c): c["c"] for c in _c.line_candles(_c.line_records(levels, ds["dates"]), res, start=start, end=end, dates=ds["dates"]) if c.get("c") is not None}
+
+
 
 
 # ---------------------------------------------------------------- landing day-based on candles ------
-def _with_bench(bars, keyf, b1, b2, r1=None, r2=None, date1=False, date2=False):
-    """Copy of `bars` with bench_c / bench2_c (levels) and, when given, bench_r / bench2_r (the benchmark's
-    RETURN into the bar) attached from key->value maps (None where absent). A machine prefers the return
-    stream when present (a composite's no-composite day is a NULL return, not a zero). date1/date2: that
-    benchmark's maps are keyed by DATE (a composite is a daily object landed at the candle's last day),
-    else by the bar's bucket key (SPY's own candles at the same resolution)."""
-    if b1 is None and b2 is None and r1 is None and r2 is None:
+def _with_bench(bars, keyf, b1, b2):
+    """Copy of `bars` with bench_c / bench2_c - each benchmark's close at the bar (by its key; None where it has none)."""
+    if b1 is None and b2 is None:
         return bars
     out = []
     for b in bars:
         k = keyf(b)
-        k1 = b.get("date") if date1 else k
-        k2 = b.get("date") if date2 else k
         d = dict(b)
         if b1 is not None:
-            d["bench_c"] = b1.get(k1)
+            d["bench_c"] = b1.get(k)
         if b2 is not None:
-            d["bench2_c"] = b2.get(k2)
-        if r1 is not None:
-            d["bench_r"] = r1.get(k1)
-        if r2 is not None:
-            d["bench2_r"] = r2.get(k2)
+            d["bench2_c"] = b2.get(k)
         out.append(d)
     return out
+
+
 
 
 def basket_rects(rects, cands, members):
@@ -1320,7 +1308,7 @@ def series_candles(ticker=None, group=None, res="1D", start=None, end=None, eth=
     return _c.candles(ticker, res, *XT.stretch(_c._cal(), start, end), eth, own=own)   # the page's dates become moments here, at the edge
 
 
-_SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/(%s))?(?=~|$)" % "|".join(_c.DAILY_RES + _c.INTRA_RES))   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
+_SOURCE = re.compile(r"~s([A-Z][A-Za-z0-9.@\-]*)?(?:/([1-9][0-9]*[A-Za-z]))?(?=~|$)")   # a source is a security's permanent id (SPY@2018-01-02, 2026-10-08) - a bare ticker is no security: the read refuses it   # the chart's sizes, the one list
 
 
 def split_source(spec):
@@ -1401,23 +1389,17 @@ def _read_on_source(spec_in, base, s_tk, s_res, cands, ticker, group, res, start
     if name is None or _rd.is_name(name) or name in WINDOW_FN or name in FIGURES or name in EVENT_FN:
         raise ValueError("%s reads the chart's own series at the chart's candles" % base)
     s_res_ = s_res or res
-    intra = s_res_ not in _c.DAILY_RES
-    eth = "0" if intra else eth
-    first = XT.wall(_c.candle_start(cands[0], res))[:10] if cands else start   # the session of the chart's first candle: an intraday source is read from it, as a rule's run reads it
-    if s_tk:
-        src = {"ticker": s_tk, "group": None, "own": None}
-        sa, sb = (first, end) if intra else (None, end)          # a daily-family source: its whole history up to the chart's end
-    else:
-        src = {"ticker": ticker, "group": group, "own": own}
-        sa, sb = (first, end) if intra else (start, end)
+    eth = "0"
+    src = {"ticker": s_tk, "group": None, "own": None} if s_tk else {"ticker": ticker, "group": group, "own": own}
+    sa, sb = None, end
     scands = series_candles(src["ticker"], src["group"], s_res_, sa, sb, eth, src["own"])
-    K = _c.known_index(scands, s_res_, cands, res)
+    K = _c.known_index(scands, cands)
     pick = lambda i: (K[int(i)] if 0 <= int(i) < len(K) else None) if i is not None else None
     sub = indicators([base], ticker=src["ticker"], group=src["group"], res=s_res_, start=sa, end=sb, eth=eth, i0=pick(i0), i1=pick(i1), own=src["own"])
     sm = (sub.get("meta") or {}).get(base) or {}
     if sm.get("error"):
         raise ValueError(sm["error"])
-    out = _place_on(sub, base, spec_in, K, len(cands), _c.known_before(scands, s_res_, cands, res))
+    out = _place_on(sub, base, spec_in, K, len(cands), _c.known_before(scands, cands))
     out["meta"] = dict(sm, source={"ticker": s_tk, "res": s_res})
     return out
 
@@ -1444,8 +1426,8 @@ def _strategy_on_source(base, s_tk, s_res, cands, ticker, group, res, start, end
         what = ("swing", name, tuple(ps))
         run = lambda tk, **kw: _ec.chart(tk, name, ps, execution_, cands, res, i1, run_res=s_res, **kw)
     if s_tk:
-        scands = series_candles(s_tk, None, res, start if res not in _c.DAILY_RES else None, end, eth, None)
-        cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, res, cands, res)]   # its own closes on the chart's candles
+        scands = series_candles(s_tk, None, res, None, end, eth, None)
+        cl = [scands[k]["c"] if k is not None else None for k in _c.known_index(scands, cands)]   # its own closes on the chart's candles
         r = run(s_tk, cl=cl, whole=True)                         # another ticker's history is real before the chart begins: read from its start
     elif group is not None:
         if cost_model is not None:
@@ -1615,12 +1597,9 @@ def indicators(specs, ticker=None, group=None, res="1D", start=None, end=None, e
             fan = fan(ps)
         if name in BENCH_NEEDS:                                  # residual family: benchmark closes ride on the bars, aligned server-side
             k1, k2 = BENCH_NEEDS[name]
-            comp = lambda k: k in ("sec", "sub")
             b1 = bench_map(k1, ticker, group, res, start, end, eth)
             b2 = bench_map(k2, ticker, group, res, start, end, eth) if k2 else None
-            r1 = bench_map(k1, ticker, group, res, start, end, eth, rets=True) if (comp(k1) and res == "1D") else None   # daily: the composite's return stream (null days skipped, as the browser did)
-            r2 = bench_map(k2, ticker, group, res, start, end, eth, rets=True) if (k2 and comp(k2) and res == "1D") else None
-            vals = _run(spec, _with_bench(cands, _key_of, b1, b2, r1, r2, date1=comp(k1), date2=bool(k2 and comp(k2))))
+            vals = _run(spec, _with_bench(cands, _key_of, b1, b2))
             cols[spec] = vals
             continue
         if name in WINDOWED:
@@ -1825,11 +1804,11 @@ def _selftest():
         same_b and got_b[19] is None and got_b[20] is not None and got_b3[24] == got_b3[23] and got_b3[25] is not None, str([None if g is None else round(g, 4) for g in got_b[18:26]]) + " vs " + str([None if w is None else round(w, 4) for w in want_b[18:26]]))
     v = _run("rspy:0", rb);   chk("rspy ratio telescopes to (A_end/A_start)/(B_end/B_start) = 4.0", v[0] is None and abs(v[2] - 4.0) < 1e-12, str(v))
     v = _run("rspy:1", rb);   chk("rspy roll 1 = the 1-bar % change of the ARITHMETIC excess index (needs two index values: bar 2 = +70.71%)", v[1] is None and abs(v[2] - ((1 + (200/141.4213562373095 - 1) - (50/70.71067811865476 - 1)) - 1) * 100) < 1e-9, str(v))
-    v = _run("rsec:0", [{"c": 100, "bench_r": None}, {"c": 110, "bench_r": None}, {"c": 121, "bench_r": 0.10}])
-    chk("a composite's null-return day is SKIPPED (stock return ignored that day too), then steps: 1.10/1.10 = 1.0", v[1] is None and abs(v[2] - 1.0) < 1e-12, str(v))
+    v = _run("rsec:0", [{"c": 100, "bench_c": 1.0}, {"c": 110, "bench_c": None}, {"c": 121, "bench_c": 1.1}])
+    chk("a composite's day without a level is SKIPPED (stock return ignored that day too), then the next return spans the gap: 1.10/1.10 = 1.0", v[1] is None and abs(v[2] - 1.0) < 1e-12, str(v))
     v = _run("secavg", [{"bench_c": 1.5}, {"bench_c": None}]);   chk("secavg = the composite level per bar (None where none)", v == [1.5, None])
-    v = _run("secspy", [{"bench_r": 0.10, "bench2_r": 0.0}, {"bench_r": 0.0, "bench2_r": 0.10}])
-    chk("chain ratio = Π(1+rA)/(1+rB): 1.10 then 1.10/1.10 = 1.0", abs(v[0] - 1.1) < 1e-12 and abs(v[1] - 1.0) < 1e-12, str(v))
+    v = _run("secspy", [{"bench_c": 1.0, "bench2_c": 1.0}, {"bench_c": 1.1, "bench2_c": 1.0}, {"bench_c": 1.1, "bench2_c": 1.1}])
+    chk("chain ratio = Π(1+rA)/(1+rB) from the two levels: 1.10 then 1.10/1.10 = 1.0", abs(v[1] - 1.1) < 1e-12 and abs(v[2] - 1.0) < 1e-12, str(v))
     v = _run("kalman:20", bars([5.0] * 30));   chk("Kalman on a constant stays on it (seeded at the first value)", v[0] == 5.0 and abs(v[-1] - 5.0) < 1e-9)
     v = _run("kalman:20", bars([1.0, None, None]));   chk("Kalman coasts on the trend across a null bar (level carried, slope 0)", v[1] == 1.0 and v[2] == 1.0)
     v = _run("poly:5", bars([float(i * i) for i in range(8)]));   chk("trailing quadratic fits an exact parabola: value at the bar = y", v[3] is None and all(abs(v[i] - i * i) < 1e-6 for i in range(4, 8)), str(v))

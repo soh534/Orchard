@@ -398,12 +398,12 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
 
     expected = calendar(target)                                       # 1. THE CALENDAR: the exchange's sessions through the target (exchange_time)
     cal = XT.Calendar.xnys()
-    now_min = XT.inst(XT.now())
+    now_t = XT.inst(XT.now())
 
     # 2. THE DIFF: the sessions the candle archive holds no reply for, asked once each has held (its regular trading over plus the feed's
     #    delay), a few in flight, each reply kept as sent.
     held = arc.held("1day", pf.MARKET, arch, cal)
-    todo = [d for d in expected if d not in held and arc.settled_at(d, cal) <= now_min and _due(_unposted.get((str(root), d)), now, UNPOSTED_COOLDOWN)]
+    todo = [d for d in expected if d not in held and arc.settled_at(d, cal) <= now_t and _due(_unposted.get((str(root), d)), now, UNPOSTED_COOLDOWN)]
     total = len(todo)
     done = 0
     if progress is not None:
@@ -538,7 +538,7 @@ def _keep_day(fetch, date, arch):
 SIZE_WORDS = {"1minute": "1-minute", "1day": "1-day"}
 
 
-def candle_work(size, stretches, arch=None, now_min=None, cal=None, now_s=None, kinds=("missing", "recent", "old")):
+def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, kinds=("missing", "recent", "old")):
     """WHAT MUST BE ASKED (2026-10-08, the contract the sessions have: expected - present = the work; and candles are checked
     periodically and updated): for each (scope, first, last) stretch - a security as Polygon names it (or the whole market) and the dates
     it carried that name - over its sessions from max(first, START) to last whose data has ended (candles_archive.settled_at):
@@ -549,14 +549,14 @@ def candle_work(size, stretches, arch=None, now_min=None, cal=None, now_s=None, 
     confirmation (candles_archive.add), so the next pass knows it was asked. `kinds` picks among the three."""
     import bisect
     cal = cal or XT.Calendar.xnys()
-    now_min = XT.inst(XT.now()) if now_min is None else now_min
+    now_t = XT.inst(XT.now()) if now_t is None else now_t
     now_s = time.time() if now_s is None else now_s
     arch = Path(arch) if arch is not None else ARCHIVE
-    k_last = bisect.bisect_right([arc.settled_at(d, cal) for d in cal.dates[-400:]], now_min) - 1 + len(cal.dates) - 400
+    k_last = bisect.bisect_right([arc.settled_at(d, cal) for d in cal.dates[-400:]], now_t) - 1 + len(cal.dates) - 400
     recent_from = cal.dates[max(0, k_last - RECHECK_RECENT + 1)] if k_last >= 0 else None
     missing, recent, old = [], [], []
     for scope, a, b in stretches:
-        days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):bisect.bisect_right(cal.dates, b)] if arc.settled_at(d, cal) <= now_min]
+        days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):bisect.bisect_right(cal.dates, b)] if arc.settled_at(d, cal) <= now_t]
         if not days:
             continue
         held = arc.held(size, scope, arch, cal)
@@ -582,13 +582,13 @@ def candle_work(size, stretches, arch=None, now_min=None, cal=None, now_s=None, 
     return (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
 
 
-def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_min=None, now_s=None, kinds=("missing", "recent", "old")):
+def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=CANDLE_PASS_BUDGET, now_t=None, now_s=None, kinds=("missing", "recent", "old")):
     """THE CANDLES THAT MUST EXIST, ASKED (2026-10-08): candle_work's asks, CANDLE_PARALLEL at a time, each reply kept in the candle
     archive as sent; asks stop being started once `budget` seconds have passed (the rest is derived again next pass). Consecutive
     failures end the pass (the network is down). progress(done, total, phase). Returns the report."""
     fetch = fetch or Polygon()
     arch = Path(arch) if arch is not None else ARCHIVE
-    work = candle_work(size, stretches, arch, now_min, now_s=now_s, kinds=kinds)
+    work = candle_work(size, stretches, arch, now_t, now_s=now_s, kinds=kinds)
     rep = {"size": size, "work": len(work), "asked": 0, "kept": 0, "errors": [], "aborted": False, "budget_spent": False}
     phase = "months of %s candles" % SIZE_WORDS.get(size, size)
     if progress is not None and work:
@@ -694,7 +694,7 @@ class _Fake:
         i = self.sessions.index(d) + 1
         j = self.tickers.index(t) + 1
         base = float(j * 10 + i)                                      # e.g. AAA d1 = 11.0
-        b = {"T": t, "t": XT.Calendar.xnys().close(d) * 60000, "o": base, "h": base + 0.5, "l": base - 0.5, "c": base + 0.25, "v": float(1000 * j * i + self.bump.get(d, 0) * (t == "AAA")),
+        b = {"T": t, "t": XT.Calendar.xnys().close(d) // 1_000_000, "o": base, "h": base + 0.5, "l": base - 0.5, "c": base + 0.25, "v": float(1000 * j * i + self.bump.get(d, 0) * (t == "AAA")),
              "vw": None if t == "CCC" else base + 0.1, "n": j * i}
         ps = self.post_split.get(t)                                   # a split: the bars from its day on are at the new scale, the history stays as it traded
         if ps and not raw and d >= ps["from"]:
@@ -723,8 +723,8 @@ class _Fake:
         import bisect
         bars = []
         for d in cal.dates[bisect.bisect_left(cal.dates, frm):bisect.bisect_right(cal.dates, to)]:
-            for m, px in ((cal.open(d), 10.0 + self.bump_candles), (cal.close(d) - 1, 10.5 + self.bump_candles)):
-                bars.append({"t": m * 60000, "o": px, "h": px, "l": px, "c": px, "v": 100.25, "vw": px, "n": 3})
+            for m, px in ((cal.open(d), 10.0 + self.bump_candles), (XT.span(cal, cal.close(d) - 1, "1m")[0], 10.5 + self.bump_candles)):   # the session's first and last 1-minute candles
+                bars.append({"t": m // 1_000_000, "o": px, "h": px, "l": px, "c": px, "v": 100.25, "vw": px, "n": 3})
         t = time.time() if self.asked_at is None else self.asked_at
         return {"size": size, "scope": scope, "url": "fake/%s/%s/%s/%s" % (size, scope, frm, to), "asked": {"from": frm, "to": to}, "asked_at": t, "got_at": t,
                 "pages": [json.dumps({"status": "OK", "results": bars}).encode()]}
@@ -909,16 +909,16 @@ def _selftest():
         jan = [d for d in XT.Calendar.xnys().dates if d.startswith("2020-01")]
         if asked != [("AAA", jan[0], jan[-1]), ("AAA", S2[0], S2[-1]), ("BBB.C", S[3], S[5])] or rep["kept"] != 3 or rep["left"] != 0:
             fails.append(f"candle asks: {asked} kept={rep['kept']}")
-        if [c["t"] for c in arc.read("1minute", "BBB.C", S[3], S[5], arch2)] != sorted(m * 60000 for d in S[3:6] for m in (XT.Calendar.xnys().open(d), XT.Calendar.xnys().close(d) - 1)):
+        if [c["t"] for c in arc.read("1minute", "BBB.C", S[3], S[5], arch2)] != sorted(m // 1_000_000 for d in S[3:6] for m in (XT.Calendar.xnys().open(d), XT.span(XT.Calendar.xnys(), XT.Calendar.xnys().close(d) - 1, "1m")[0])):
             fails.append("the kept 1-minute candles are not the ones sent")
         fk.calls.clear()
         rep = sync_candles("1minute", stretches, arch=arch2, fetch=fk)
         if [c for c in fk.calls if c[0] == "candles"] or rep["work"] != 0:
             fails.append("a second pass asked for candles the archive holds")
         cal_l = XT.Calendar.xnys()
-        mid = (cal_l.open(S2[-1]) + 60) * 60                             # asked an hour into the last session
+        mid = cal_l.open(S2[-1]) // XT.NS + 3600                          # asked (epoch seconds) an hour into the last session
         fk.asked_at = mid
-        sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk, now_min=int(mid // 60) + 10)
+        sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk, now_t=(mid + 600) * XT.NS)
         fk.asked_at = None
         fk.calls.clear()
         rep = sync_candles("1minute", [("CCC", S2[0], S2[-1])], arch=arch2, fetch=fk)

@@ -439,8 +439,8 @@ def _selftest():
     wk = [dict(zip(("t", "tEnd"), (x // 1_000_000 for x in XT.stretch(cal, a, b)))) for a, b in (("2026-01-05", "2026-01-09"), ("2026-01-12", "2026-01-16"))]
     check("the days under a week: its own five", [c["date"] for c in _overlapping(days, wk[1]["t"], wk[1]["tEnd"])] == ["2026-01-%02d" % d for d in range(12, 17)])
     check("the days under days: the candles themselves", _overlapping(days, days[2]["t"], days[4]["tEnd"]) == days[2:5])
-    q = XT.ns_et("2026-01-07", "10:00") // 1_000_000
-    check("the day under a quarter-hour: the one that holds it", [c["date"] for c in _overlapping(days, q, q + (XT.ns_et("2026-01-07", "10:15") - XT.ns_et("2026-01-07", "10:00")) // 1_000_000)] == ["2026-01-07"])
+    q = XT.et("2026-01-07", "10:00") // 1_000_000
+    check("the day under a quarter-hour: the one that holds it", [c["date"] for c in _overlapping(days, q, q + (XT.et("2026-01-07", "10:15") - XT.et("2026-01-07", "10:00")) // 1_000_000)] == ["2026-01-07"])
     print("FAILS" if fails else "ALL OK", fails)
     return not fails
 

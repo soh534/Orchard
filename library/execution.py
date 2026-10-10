@@ -36,14 +36,15 @@ Run: python execution.py"""
 import sys
 from dataclasses import dataclass
 
+import exchange_time as XT
 import matcher as M
 
 ENTRIES = ("resting", "next_open", "at_close")
 EXITS = ENTRIES
 STOPS = ("trailing", "replaced")
 UNCLEARS = ("hit", "missed")
-ENGINE_UNCLEAR = {"hit": "stopped", "missed": "held"}             # the matcher's setting for an unclear minute
-MARGIN_MIN = 1
+ENGINE_UNCLEAR = {"hit": "stopped", "missed": "held"}             # the matcher's setting for an unclear candle of the finest prices
+MARGIN = XT.size_of("1m")[1].length
 
 WORDS = {
     ("entry", "resting"): "resting buy at the level",
@@ -185,14 +186,17 @@ def panel(end_input, entry, exit, trail, form, rest_entry=True, rest_exit=True):
             "decides": Execution(entry, exit).reads() if entry and exit else ""}
 
 
-def decision_time(cal, date, t_close, before_close):
-    """The decision instant for a candle ending at `t_close` (minutes): at its end, or - before_close - a minute before the order must go:
-    before the exchange's market-on-close cutoff when the candle ends its session, else a minute before the candle's end."""
+def decision_time(cal, end, before_close):
+    """The decision moment for a candle ending at `end`: at its end, or - before_close - a minute before its close is set: before the
+    exchange's market-on-close cutoff when its prices end at the session's close (the closing auction), else a minute before its prices
+    end (exchange_time.price_end) - one rule at every size."""
     if not before_close:
-        return t_close
-    if t_close == cal.close(date):
-        return cal.moc_cutoff(date) - MARGIN_MIN
-    return t_close - MARGIN_MIN
+        return end
+    pe = XT.price_end(cal, end)
+    k = int(XT.days_of(cal, [pe - 1])[0])
+    if k >= 0 and pe == cal.closes[k]:
+        return cal.moc_cutoff(cal.dates[k]) - MARGIN
+    return pe - MARGIN
 
 
 def act(kind, side, qty, why, *, level=None, reached=False, ends_session=True, children=(), oca=None):
@@ -306,13 +310,15 @@ def _selftest():
     o5 = act("at_close", "SELL", 5.0, "stop", reached=True, ends_session=False)
     chk("the orders: resting = a stop order at the level; next_open reached = a market-on-open; at_close reached = a market-on-close; not reached = nothing; inside a session = a market order",
         (o1.kind, o1.level) == ("STP", 104.5) and o2.kind == "MOO" and o3.kind == "MOC" and o3.qty == 5.0 and o4 is None and o5.kind == "MKT")
-    import exchange_time as XT
     cal = XT.Calendar.xnys()
-    cl = cal.close("2024-03-04")
-    early = cal.close("2025-11-28")
-    chk("the decision time: at the close; a minute before the market-on-close cutoff (15:49) when it acts at the close; 12:49 on an early close; a minute before an intraday candle's end",
-        decision_time(cal, "2024-03-04", cl, False) == cl and XT.wall(decision_time(cal, "2024-03-04", cl, True))[-5:] == "15:49"
-        and XT.wall(decision_time(cal, "2025-11-28", early, True))[-5:] == "12:49" and decision_time(cal, "2024-03-04", cl - 60, True) == cl - 61)
+    end = XT.stretch(cal, "2024-03-04", "2024-03-04")[1]                   # the trading day's candle ends at the next midnight
+    end_e = XT.stretch(cal, "2025-11-28", "2025-11-28")[1]
+    end_w = XT.stretch(cal, "2024-03-04", "2024-03-08")[1]
+    hour = XT.span(cal, XT.et("2024-03-04", "14:00"), "1h")[1]             # 13:30 - 14:30
+    chk("the decision time, one rule at every size: at the candle's end (the trading day's at midnight); acting at the close, a minute before the market-on-close cutoff (15:49) when its prices end at the session's close - a trading day, a week, the session's last hour - 12:49 on an early close; a minute before its end inside the session (14:29)",
+        decision_time(cal, end, False) == end and XT.wall(decision_time(cal, end, True))[-5:] == "15:49" and XT.wall(decision_time(cal, end_w, True)) == "2024-03-08 15:49"
+        and XT.wall(decision_time(cal, end_e, True))[-5:] == "12:49" and XT.wall(decision_time(cal, hour, True))[-5:] == "14:29"
+        and XT.wall(decision_time(cal, XT.span(cal, XT.et("2024-03-04", "15:45"), "1h")[1], True))[-5:] == "15:49")
     chk("the words the chart says: only the choices stated", X("next_open", "resting", "replaced").words() == ["buy at the next open", "exits resting at their levels", "stop replaced at each decision"]
         and X("resting", "resting", None, "hit").words() == ["resting buy at the level", "exits resting at their levels", "unclear minute: stop assumed hit"])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))

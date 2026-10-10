@@ -572,13 +572,10 @@ def lens_universe():
 
 
 def own_candles(tk, kind, res, start=None, end=None, progress=None, U=None):
-    """candles.candles(tk, res, own=kind): the own path as CLOSES-ONLY candles through candles.closes_candles —
-    the same resampler (1W Monday-week / 1M calendar-month keys) every daily-family candle rides — carrying the
-    stock's RAW session volume (a fact of the sessions the path rides on; o/h/l/vw stay null: a residual has
-    no intrabar truth). Intraday res is an error: dividing daily benchmarks into minute bars would fake
-    precision. An undefined lens (own_meta(...)['none']) serves NO candles."""
-    if res not in _c.DAILY_RES:
-        raise ValueError("own-moves are daily-family only (1D/1W/1M): a residual has no intrabar truth")
+    """candles.candles(tk, res, own=kind): the own path as CLOSES-ONLY candles through candles.closes_candles - its value each trading day
+    built at any size by the one reducer, carrying the stock's RAW session volume (a fact of the sessions the path rides on; o/h/l/vw
+    stay null: a residual has no truth inside a day - a record of one value a trading day builds no candle inside a day, so none comes
+    out there). An undefined lens (own_meta(...)['none']) serves NO candles."""
     if U is None:
         U = lens_universe()
     r = own_series(U, tk, kind, progress)
@@ -864,11 +861,8 @@ def _selftest():
     chk("1D own candles: one per own bar, v = the day's raw volume, c = the own path", len(dy) == sum(1 for v in r7["px"] if v is not None) and all(c["c"] is not None for c in dy))
     _OWN.clear()
     chk("own_meta: the lens metadata without the path (kind/t/first, no px)", (lambda m: m["kind"] == "rspy" and m["t"] == "X" and m["first"] == 0 and "px" not in m)(own_meta("X", "rspy", U=U7)))
-    try:
-        own_candles("X", "rspy", "5m", U=U7); bad = False
-    except ValueError:
-        bad = True
-    chk("intraday own-moves = an error, never a fabrication", bad)
+    chk("own-moves at 5 minutes: none - a path of one value a trading day builds no candle inside a day (one rule at every size), never a fabrication",
+        own_candles("X", "rspy", "5m", U=U7) == [])
     chk("an undefined lens serves NO candles (÷pairwise with fewer than 20 candidate peers)", own_candles("X", "rpair", "1D", U=U7) == [] and own_meta("X", "rpair", U=U7).get("none"))
     try:
         own_series(U7, "X", "rclu"); dead = False

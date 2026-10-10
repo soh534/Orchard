@@ -95,7 +95,7 @@ def _land(cands):
     def at(d, kind):
         if not cal.has(d):
             return None
-        m = (XT.parts_ns(cal, d)[0] if kind == "day" else XT.ns_et(d, _AT[kind])) // 1_000_000
+        m = (XT.parts_ns(cal, d)[0] if kind == "day" else XT.et(d, _AT[kind])) // 1_000_000
         if m < lo or m >= hi:
             return None
         k = bisect.bisect_right(starts, m) - 1
